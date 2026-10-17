@@ -19,3 +19,7 @@ spike/out/
 
 # Python bytecode from spike tools
 __pycache__/
+
+# make_fixtures.py working folders
+fixtures/*.staging/
+fixtures/*.old/
