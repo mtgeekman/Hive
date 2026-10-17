@@ -1,0 +1,15 @@
+# Rust
+/target/
+**/target/
+
+# Node / frontend
+node_modules/
+dist/
+
+# Local tooling
+.claude/settings.local.json
+*.log
+
+# OS
+Thumbs.db
+.DS_Store
