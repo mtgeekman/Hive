@@ -16,3 +16,6 @@ Thumbs.db
 
 # Phase 0 spike: raw probe output and build dirs (sanitized fixtures are committed elsewhere)
 spike/out/
+
+# Python bytecode from spike tools
+__pycache__/
