@@ -13,3 +13,6 @@ dist/
 # OS
 Thumbs.db
 .DS_Store
+
+# Phase 0 spike: raw probe output and build dirs (sanitized fixtures are committed elsewhere)
+spike/out/
