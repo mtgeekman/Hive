@@ -63,30 +63,13 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
     ])
 }
 
-/// Top-level session transcripts: `projects/<folder>/<id>.jsonl`, with their sizes.
-fn list_sessions(projects: &Path) -> io::Result<Vec<(PathBuf, u64)>> {
-    let mut out = Vec::new();
-    for project in fs::read_dir(projects)? {
-        let project = project?;
-        if !project.file_type()?.is_dir() {
-            continue;
-        }
-        for entry in fs::read_dir(project.path())? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == "jsonl") && entry.file_type()?.is_file() {
-                out.push((path, entry.metadata()?.len()));
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn index_io(projects: &Path) -> io::Result<String> {
+/// Calls `each` for every top-level session transcript, `projects/<folder>/<id>.jsonl`, with
+/// its metadata from the listing; returns how many project folders there are.
+fn walk_sessions(
+    projects: &Path,
+    mut each: impl FnMut(PathBuf, fs::Metadata) -> io::Result<()>,
+) -> io::Result<usize> {
     let mut folders = 0;
-    let mut sessions = 0;
-    let mut read = 0u64;
-    let mut head = Vec::with_capacity(HEAD_BYTES as usize);
     for project in fs::read_dir(projects)? {
         let project = project?;
         if !project.file_type()?.is_dir() {
@@ -97,13 +80,34 @@ fn index_io(projects: &Path) -> io::Result<String> {
             let entry = entry?;
             let path = entry.path();
             if path.extension().is_some_and(|e| e == "jsonl") && entry.file_type()?.is_file() {
-                let _modified = entry.metadata()?.modified()?;
-                head.clear();
-                read += File::open(&path)?.take(HEAD_BYTES).read_to_end(&mut head)? as u64;
-                sessions += 1;
+                each(path, entry.metadata()?)?;
             }
         }
     }
+    Ok(folders)
+}
+
+/// Top-level session transcripts with their sizes.
+fn list_sessions(projects: &Path) -> io::Result<Vec<(PathBuf, u64)>> {
+    let mut out = Vec::new();
+    walk_sessions(projects, |path, meta| {
+        out.push((path, meta.len()));
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+fn index_io(projects: &Path) -> io::Result<String> {
+    let mut sessions = 0;
+    let mut read = 0u64;
+    let mut head = Vec::with_capacity(HEAD_BYTES as usize);
+    let folders = walk_sessions(projects, |path, meta| {
+        let _modified = meta.modified()?;
+        head.clear();
+        read += File::open(&path)?.take(HEAD_BYTES).read_to_end(&mut head)? as u64;
+        sessions += 1;
+        Ok(())
+    })?;
     Ok(format!(
         "{folders} folders, {sessions} sessions, {} KiB read",
         read / 1024
