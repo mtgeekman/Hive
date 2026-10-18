@@ -91,6 +91,14 @@ pub struct Rescan {
     pub reread: usize,
 }
 
+impl Project {
+    /// What the layout file keys this project by: its path (spec D13), or the folder name when
+    /// no session gave a path.
+    pub fn key(&self) -> &str {
+        self.path.as_deref().unwrap_or(&self.folder)
+    }
+}
+
 impl Index {
     /// Scans every project under `root`.
     pub fn scan(root: &ClaudeRoot) -> Self {

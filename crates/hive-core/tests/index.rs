@@ -110,6 +110,7 @@ fn projects_and_sessions_come_from_the_listing() {
     assert_eq!(s1.started.as_deref(), Some("2026-10-18T10:00:00.000Z#u1"));
     assert_eq!(s1.size, fs::metadata(&a).unwrap().len());
     assert_eq!(index.projects[0].path.as_deref(), Some("E:\\a"));
+    assert_eq!(index.projects[0].key(), "E:\\a");
 }
 
 #[test]
