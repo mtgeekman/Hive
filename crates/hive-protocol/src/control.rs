@@ -1,0 +1,689 @@
+//! The SDK control channel on the CLI's stdin and stdout: Hive's requests and the CLI's
+//! replies, the CLI's permission requests and Hive's answers.
+//!
+//! Correlation is sans-IO: the owner of a child keeps one [`Requests`] for it, sends what
+//! [`Requests::send`] returns, and hands every [`ControlResponse`] to [`Requests::resolve`],
+//! so its loop never waits on a reply.
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::event::typed;
+use crate::outbound::Outbound;
+
+/// A control request Hive sends. The set Phase 0 saw answered on 2.1.296.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    Initialize,
+    /// Stop: ends the current turn, killing a running tool.
+    Interrupt,
+    SetPermissionMode {
+        mode: String,
+    },
+    SetModel {
+        model: String,
+    },
+    GetSettings,
+    GetContextUsage,
+    McpStatus,
+}
+
+impl Request {
+    pub fn subtype(&self) -> &'static str {
+        match self {
+            Self::Initialize => "initialize",
+            Self::Interrupt => "interrupt",
+            Self::SetPermissionMode { .. } => "set_permission_mode",
+            Self::SetModel { .. } => "set_model",
+            Self::GetSettings => "get_settings",
+            Self::GetContextUsage => "get_context_usage",
+            Self::McpStatus => "mcp_status",
+        }
+    }
+
+    pub(crate) fn body(&self) -> Value {
+        match self {
+            Self::Initialize => json!({"subtype": "initialize", "hooks": null}),
+            Self::SetPermissionMode { mode } => {
+                json!({"subtype": "set_permission_mode", "mode": mode})
+            }
+            Self::SetModel { model } => json!({"subtype": "set_model", "model": model}),
+            other => json!({"subtype": other.subtype()}),
+        }
+    }
+
+    /// Decodes a success reply's payload by what this request's replies look like.
+    fn reply(&self, payload: Value) -> Reply {
+        #[derive(Deserialize)]
+        struct Interrupt {
+            #[serde(default)]
+            still_queued: Vec<Value>,
+        }
+        #[derive(Deserialize)]
+        struct Mode {
+            #[serde(default)]
+            mode: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Mcp {
+            #[serde(default, rename = "mcpServers")]
+            servers: Vec<McpServer>,
+        }
+
+        let decoded = match self {
+            Self::Initialize => typed(&payload, |i: InitializeInfo| Reply::Initialize(Box::new(i))),
+            Self::Interrupt => typed(&payload, |i: Interrupt| Reply::Interrupt {
+                still_queued: i.still_queued,
+            }),
+            Self::SetPermissionMode { .. } => {
+                typed(&payload, |m: Mode| Reply::PermissionMode { mode: m.mode })
+            }
+            Self::SetModel { .. } => Ok(Reply::Model),
+            Self::GetSettings => return Reply::Settings(payload),
+            Self::GetContextUsage => return Reply::ContextUsage(payload),
+            Self::McpStatus => typed(&payload, |m: Mcp| Reply::McpStatus(m.servers)),
+        };
+        decoded.unwrap_or_else(|error| Reply::BadShape {
+            error,
+            raw: payload,
+        })
+    }
+}
+
+/// A decoded success reply to a [`Request`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reply {
+    Initialize(Box<InitializeInfo>),
+    /// Turns that were queued behind the interrupted one.
+    Interrupt {
+        still_queued: Vec<Value>,
+    },
+    PermissionMode {
+        mode: Option<String>,
+    },
+    Model,
+    /// Kept as JSON until a phase reads it.
+    Settings(Value),
+    /// Kept as JSON until a phase reads it.
+    ContextUsage(Value),
+    McpStatus(Vec<McpServer>),
+    /// The reply did not have the shape this request's replies had on the tested version.
+    BadShape {
+        error: String,
+        raw: Value,
+    },
+}
+
+/// What `initialize` returns: what the composer lists and what the session runs as.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct InitializeInfo {
+    #[serde(default)]
+    pub commands: Vec<SlashCommand>,
+    #[serde(default)]
+    pub agents: Vec<AgentInfo>,
+    #[serde(default)]
+    pub models: Vec<ModelInfo>,
+    #[serde(default)]
+    pub account: Option<Account>,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub claude_code_version: Option<String>,
+    #[serde(default)]
+    pub current_permission_mode: Option<String>,
+    #[serde(default)]
+    pub output_style: Option<String>,
+    #[serde(default)]
+    pub available_output_styles: Vec<String>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SlashCommand {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default, rename = "argumentHint")]
+    pub argument_hint: Option<String>,
+    /// Absent on project and user commands.
+    #[serde(default)]
+    pub builtin: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AgentInfo {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ModelInfo {
+    /// What `set_model` and `--model` take, e.g. `default` or `haiku`.
+    pub value: String,
+    #[serde(default, rename = "displayName")]
+    pub display_name: Option<String>,
+    #[serde(default, rename = "resolvedModel")]
+    pub resolved_model: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default, rename = "supportsEffort")]
+    pub supports_effort: Option<bool>,
+    #[serde(default, rename = "supportedEffortLevels")]
+    pub supported_effort_levels: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Account {
+    /// `none` when the CLI is not logged in.
+    #[serde(default, rename = "tokenSource")]
+    pub token_source: Option<String>,
+    #[serde(default, rename = "apiProvider")]
+    pub api_provider: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct McpServer {
+    pub name: String,
+    /// `pending`, `connected` or `needs-auth`.
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+/// The CLI's reply to one of Hive's requests.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlResponse {
+    pub request_id: String,
+    /// The success payload (null when the reply carries none), or the error.
+    pub result: Result<Value, ControlError>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlError {
+    pub message: String,
+    /// For example `invalid_mode`.
+    pub code: Option<String>,
+}
+
+impl ControlResponse {
+    /// `Ok(None)` for a subtype other than `success` or `error`.
+    pub(crate) fn from_value(value: &Value) -> Result<Option<Self>, String> {
+        let response = value.get("response");
+        let field = |name: &str| response.and_then(|r| r.get(name));
+        let text = |name: &str| field(name).and_then(Value::as_str).map(str::to_owned);
+        let result = match field("subtype").and_then(Value::as_str) {
+            Some("success") => Ok(field("response").cloned().unwrap_or(Value::Null)),
+            Some("error") => Err(ControlError {
+                message: text("error").unwrap_or_default(),
+                code: text("error_code"),
+            }),
+            Some(_) => return Ok(None),
+            None => return Err("a control_response needs response.subtype".into()),
+        };
+        let request_id =
+            text("request_id").ok_or("a control_response needs response.request_id")?;
+        Ok(Some(Self { request_id, result }))
+    }
+}
+
+/// A control request from the CLI. Every one needs an answer, or the CLI waits forever.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CliRequest {
+    pub request_id: String,
+    pub kind: CliRequestKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CliRequestKind {
+    /// May the model use this tool? Answered with a [`PermissionAnswer`].
+    CanUseTool(PermissionRequest),
+    /// A subtype Hive does not handle. The driver answers it with an error itself, as the
+    /// CLI does for subtypes it does not know.
+    Unsupported { subtype: String, raw: Value },
+    /// A known subtype whose fields did not fit. The driver answers it with an error itself.
+    Malformed {
+        subtype: String,
+        error: String,
+        raw: Value,
+    },
+}
+
+impl CliRequest {
+    /// `None` when the line lacks a request id or subtype, so no answer can be addressed.
+    pub(crate) fn from_value(value: &Value) -> Option<Self> {
+        let request_id = value.get("request_id")?.as_str()?.to_owned();
+        let request = value.get("request")?;
+        let subtype = request.get("subtype")?.as_str()?.to_owned();
+        let kind = match subtype.as_str() {
+            "can_use_tool" => match typed(request, CliRequestKind::CanUseTool) {
+                Ok(kind) => kind,
+                Err(error) => CliRequestKind::Malformed {
+                    subtype,
+                    error,
+                    raw: value.clone(),
+                },
+            },
+            _ => CliRequestKind::Unsupported {
+                subtype,
+                raw: value.clone(),
+            },
+        };
+        Some(Self { request_id, kind })
+    }
+
+    /// The error answer an unsupported or malformed request gets (the driver sends it
+    /// itself); `None` for a request the owner answers.
+    pub fn automatic_answer(&self) -> Option<Answer> {
+        let message = match &self.kind {
+            CliRequestKind::CanUseTool(_) => return None,
+            CliRequestKind::Unsupported { subtype, .. } => {
+                format!("Unsupported control request subtype: {subtype} (Hive)")
+            }
+            CliRequestKind::Malformed { subtype, error, .. } => {
+                format!("Hive could not read the {subtype} request: {error}")
+            }
+        };
+        Some(Answer {
+            request_id: self.request_id.clone(),
+            body: AnswerBody::Error(message),
+        })
+    }
+
+    pub(crate) fn is_known(&self) -> bool {
+        matches!(self.kind, CliRequestKind::CanUseTool(_))
+    }
+}
+
+/// A `can_use_tool` request: the permission card's contents.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PermissionRequest {
+    pub tool_name: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub input: Value,
+    /// `addRules`, `addDirectories` and `setMode` entries, sent back as they are.
+    #[serde(default, rename = "permission_suggestions")]
+    pub suggestions: Vec<Value>,
+    #[serde(default)]
+    pub blocked_path: Option<String>,
+    /// Ties the card to the assistant's `tool_use` block.
+    #[serde(default)]
+    pub tool_use_id: Option<String>,
+}
+
+impl PermissionRequest {
+    /// The suggestions "Always allow" sends: the `addRules` ones only. On 2.1.296, sending
+    /// the `addDirectories` and `setMode` suggestions too also switched the session to
+    /// `acceptEdits`.
+    pub fn always_rules(&self) -> Vec<Value> {
+        self.suggestions
+            .iter()
+            .filter(|s| s.get("type").and_then(Value::as_str) == Some("addRules"))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether "Always allow" can be offered: the CLI suggested at least one rule.
+    pub fn can_allow_always(&self) -> bool {
+        !self.always_rules().is_empty()
+    }
+}
+
+/// Hive's answer to a permission request.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PermissionAnswer {
+    Allow {
+        updated_input: Value,
+    },
+    /// Allow, and have the CLI save these rules (it writes the settings file itself).
+    AllowAlways {
+        updated_input: Value,
+        rules: Vec<Value>,
+    },
+    /// The model is told `message` and replies.
+    Deny {
+        message: String,
+    },
+}
+
+impl PermissionAnswer {
+    pub fn allow(request: &PermissionRequest) -> Self {
+        Self::Allow {
+            updated_input: request.input.clone(),
+        }
+    }
+
+    pub fn allow_always(request: &PermissionRequest) -> Self {
+        Self::AllowAlways {
+            updated_input: request.input.clone(),
+            rules: request.always_rules(),
+        }
+    }
+
+    pub fn deny(message: impl Into<String>) -> Self {
+        Self::Deny {
+            message: message.into(),
+        }
+    }
+
+    fn body(&self) -> Value {
+        match self {
+            Self::Allow { updated_input } => {
+                json!({"behavior": "allow", "updatedInput": updated_input})
+            }
+            Self::AllowAlways {
+                updated_input,
+                rules,
+            } => json!({
+                "behavior": "allow",
+                "updatedInput": updated_input,
+                "updatedPermissions": rules,
+            }),
+            Self::Deny { message } => json!({"behavior": "deny", "message": message}),
+        }
+    }
+}
+
+/// Hive's reply to a [`CliRequest`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    pub request_id: String,
+    pub body: AnswerBody,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnswerBody {
+    Permission(PermissionAnswer),
+    Error(String),
+}
+
+impl Answer {
+    pub fn permission(request: &CliRequest, answer: PermissionAnswer) -> Self {
+        Self {
+            request_id: request.request_id.clone(),
+            body: AnswerBody::Permission(answer),
+        }
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        let response = match &self.body {
+            AnswerBody::Permission(answer) => json!({
+                "subtype": "success",
+                "request_id": self.request_id,
+                "response": answer.body(),
+            }),
+            AnswerBody::Error(message) => json!({
+                "subtype": "error",
+                "request_id": self.request_id,
+                "error": message,
+            }),
+        };
+        json!({"type": "control_response", "response": response})
+    }
+}
+
+/// The control requests one child has not answered yet.
+#[derive(Debug, Default)]
+pub struct Requests {
+    next: u64,
+    pending: HashMap<String, Request>,
+}
+
+/// A reply matched to the request it answers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resolved {
+    pub request_id: String,
+    pub request: Request,
+    pub reply: Result<Reply, ControlError>,
+}
+
+impl Requests {
+    /// Gives `request` the next id (`hive-1`, `hive-2`, ...) and returns the id and the
+    /// message to send.
+    pub fn send(&mut self, request: Request) -> (String, Outbound) {
+        self.next += 1;
+        let request_id = format!("hive-{}", self.next);
+        self.pending.insert(request_id.clone(), request.clone());
+        let message = Outbound::Request {
+            request_id: request_id.clone(),
+            request,
+        };
+        (request_id, message)
+    }
+
+    /// Matches a reply to its request; `None` when no request with that id is pending.
+    pub fn resolve(&mut self, response: ControlResponse) -> Option<Resolved> {
+        let request = self.pending.remove(&response.request_id)?;
+        let reply = response.result.map(|payload| request.reply(payload));
+        Some(Resolved {
+            request_id: response.request_id,
+            request,
+            reply,
+        })
+    }
+
+    pub fn pending(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Takes every pending request, for failing them when the child exits.
+    pub fn drain(&mut self) -> Vec<(String, Request)> {
+        let mut pending: Vec<_> = self.pending.drain().collect();
+        pending.sort_by(|a, b| a.0.cmp(&b.0));
+        pending
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{Event, parse};
+
+    fn permission_request() -> CliRequest {
+        let line = json!({
+            "type": "control_request", "request_id": "cli-7",
+            "request": {
+                "subtype": "can_use_tool", "tool_name": "Bash", "display_name": "Bash",
+                "input": {"command": "touch x", "description": "Create x"},
+                "description": "Create x",
+                "permission_suggestions": [
+                    {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "touch x"}],
+                     "behavior": "allow", "destination": "localSettings"},
+                    {"type": "addDirectories", "directories": ["E:\\x"], "destination": "session"},
+                    {"type": "setMode", "mode": "acceptEdits", "destination": "session"}
+                ],
+                "blocked_path": "E:\\x\\x", "tool_use_id": "toolu_1"
+            }
+        });
+        let Event::ControlRequest(request) = parse(&line.to_string()) else {
+            panic!()
+        };
+        request
+    }
+
+    #[test]
+    fn permission_answers_have_the_recorded_shapes() {
+        let request = permission_request();
+        let CliRequestKind::CanUseTool(ref permission) = request.kind else {
+            panic!("{:?}", request.kind)
+        };
+        assert_eq!(permission.tool_use_id.as_deref(), Some("toolu_1"));
+
+        let allow = Answer::permission(&request, PermissionAnswer::allow(permission));
+        assert_eq!(
+            allow.to_value(),
+            json!({"type": "control_response", "response": {
+                "subtype": "success", "request_id": "cli-7",
+                "response": {"behavior": "allow",
+                             "updatedInput": {"command": "touch x", "description": "Create x"}}
+            }})
+        );
+        let deny = Answer::permission(&request, PermissionAnswer::deny("No."));
+        assert_eq!(
+            deny.to_value()["response"]["response"],
+            json!({"behavior": "deny", "message": "No."})
+        );
+    }
+
+    #[test]
+    fn always_allow_sends_only_the_add_rules_suggestions() {
+        let request = permission_request();
+        let CliRequestKind::CanUseTool(ref permission) = request.kind else {
+            panic!()
+        };
+        assert!(permission.can_allow_always());
+        let always = Answer::permission(&request, PermissionAnswer::allow_always(permission));
+        let sent = &always.to_value()["response"]["response"]["updatedPermissions"];
+        assert_eq!(
+            sent,
+            &json!([{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "touch x"}],
+                     "behavior": "allow", "destination": "localSettings"}])
+        );
+    }
+
+    #[test]
+    fn unsupported_and_malformed_requests_get_an_automatic_error() {
+        let unsupported = parse(
+            &json!({"type": "control_request", "request_id": "c1",
+                    "request": {"subtype": "elicitation"}})
+            .to_string(),
+        );
+        let Event::ControlRequest(unsupported) = unsupported else {
+            panic!()
+        };
+        assert!(!unsupported.is_known());
+        let answer = unsupported.automatic_answer().unwrap().to_value();
+        assert_eq!(answer["response"]["subtype"], "error");
+        assert_eq!(answer["response"]["request_id"], "c1");
+
+        // can_use_tool without a tool name.
+        let malformed = parse(
+            &json!({"type": "control_request", "request_id": "c2",
+                    "request": {"subtype": "can_use_tool", "input": {}}})
+            .to_string(),
+        );
+        let Event::ControlRequest(malformed) = malformed else {
+            panic!()
+        };
+        assert!(matches!(malformed.kind, CliRequestKind::Malformed { .. }));
+        assert_eq!(
+            malformed.automatic_answer().unwrap().to_value()["response"]["request_id"],
+            "c2"
+        );
+        assert_eq!(permission_request().automatic_answer(), None);
+    }
+
+    #[test]
+    fn requests_get_counter_ids_and_resolve_by_id() {
+        let mut requests = Requests::default();
+        let (init_id, init) = requests.send(Request::Initialize);
+        let (mode_id, _) = requests.send(Request::SetPermissionMode {
+            mode: "plan".into(),
+        });
+        assert_eq!((init_id.as_str(), mode_id.as_str()), ("hive-1", "hive-2"));
+        assert_eq!(
+            init.to_value(),
+            json!({"type": "control_request", "request_id": "hive-1",
+                   "request": {"subtype": "initialize", "hooks": null}})
+        );
+        assert_eq!(requests.pending(), 2);
+
+        let error = ControlResponse {
+            request_id: "hive-2".into(),
+            result: Err(ControlError {
+                message: "Cannot set permission mode".into(),
+                code: Some("invalid_mode".into()),
+            }),
+        };
+        let resolved = requests.resolve(error).unwrap();
+        assert_eq!(
+            resolved.request,
+            Request::SetPermissionMode {
+                mode: "plan".into()
+            }
+        );
+        assert!(resolved.reply.is_err());
+        assert_eq!(
+            requests.resolve(ControlResponse {
+                request_id: "hive-2".into(),
+                result: Ok(Value::Null)
+            }),
+            None,
+            "a second reply to the same id is not matched"
+        );
+        assert_eq!(
+            requests.drain(),
+            vec![("hive-1".into(), Request::Initialize)]
+        );
+        assert_eq!(requests.pending(), 0);
+    }
+
+    #[test]
+    fn replies_decode_by_request() {
+        let interrupt = Request::Interrupt.reply(json!({"still_queued": []}));
+        assert_eq!(
+            interrupt,
+            Reply::Interrupt {
+                still_queued: vec![]
+            }
+        );
+        let mcp = Request::McpStatus.reply(json!({"mcpServers": [
+            {"name": "codegraph", "status": "connected", "scope": "user", "source": "user",
+             "config": {"type": "stdio", "command": "x", "args": []}}
+        ]}));
+        assert_eq!(
+            mcp,
+            Reply::McpStatus(vec![McpServer {
+                name: "codegraph".into(),
+                status: Some("connected".into()),
+                scope: Some("user".into())
+            }])
+        );
+        assert_eq!(
+            Request::SetModel {
+                model: "sonnet".into()
+            }
+            .reply(Value::Null),
+            Reply::Model
+        );
+        let bad = Request::Initialize.reply(json!({"commands": "not a list"}));
+        assert!(matches!(bad, Reply::BadShape { .. }));
+    }
+
+    #[test]
+    fn control_responses_from_the_cli() {
+        let success = parse(
+            &json!({"type": "control_response",
+                    "response": {"subtype": "success", "request_id": "hive-3"}})
+            .to_string(),
+        );
+        assert_eq!(
+            success,
+            Event::ControlResponse(ControlResponse {
+                request_id: "hive-3".into(),
+                result: Ok(Value::Null)
+            })
+        );
+        let error = parse(
+            &json!({"type": "control_response", "response": {
+                "subtype": "error", "request_id": "hive-4",
+                "error": "Unsupported control request subtype: x"}})
+            .to_string(),
+        );
+        let Event::ControlResponse(error) = error else {
+            panic!()
+        };
+        assert_eq!(
+            error.result.unwrap_err().message,
+            "Unsupported control request subtype: x"
+        );
+    }
+}

@@ -1,0 +1,671 @@
+//! Lines the CLI writes to stdout, parsed into [`Event`]s.
+//!
+//! [`parse`] is total: every line becomes an event, never an error or a panic. A line whose
+//! `type` (or `subtype`) is new becomes [`Event::Unknown`] with reason
+//! [`UnknownReason::NewType`]; a known type whose fields do not fit (a field changed type, an
+//! identifier went missing) becomes `Unknown` with [`UnknownReason::BadShape`]; a line that is
+//! not JSON becomes [`Event::NotJson`]. Fields Hive does not read are ignored, and every field
+//! it reads is optional unless the event means nothing without it.
+//!
+//! Shapes are from Claude Code 2.1.296 (`reference/protocol-findings` in the wiki).
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
+
+use crate::control::{CliRequest, ControlResponse};
+use crate::message::{ContentBlock, UserContent};
+
+/// One line of the CLI's stdout.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    System(System),
+    Assistant(AssistantLine),
+    User(UserLine),
+    Stream(StreamLine),
+    Result(TurnResult),
+    RateLimit(RateLimitLine),
+    /// The CLI asks Hive something (a permission). Every one needs an answer.
+    ControlRequest(CliRequest),
+    /// The CLI answers one of Hive's control requests.
+    ControlResponse(ControlResponse),
+    Unknown(Unknown),
+    NotJson {
+        line: String,
+        error: String,
+    },
+}
+
+/// A line Hive could not map to a modeled type, kept whole.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unknown {
+    pub reason: UnknownReason,
+    pub raw: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UnknownReason {
+    /// The `type` or `subtype` is not one Hive models.
+    NewType,
+    /// The type is modeled but the fields did not fit; the message says which.
+    BadShape(String),
+}
+
+/// `system` lines.
+#[derive(Debug, Clone, PartialEq)]
+pub enum System {
+    /// Start of every turn (not of the process).
+    Init(Init),
+    /// Busy and idle transitions, and permission mode changes.
+    Status(Status),
+    TaskStarted(TaskStarted),
+    TaskUpdated(TaskUpdated),
+    TaskNotification(TaskNotification),
+    /// The full list of background tasks after every change.
+    BackgroundTasksChanged(BackgroundTasks),
+    ThinkingTokens(ThinkingTokens),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Init {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default, rename = "permissionMode")]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub claude_code_version: Option<String>,
+    /// Feature flags such as `interrupt_receipt_v1`; Hive feature-detects from them on an
+    /// untested CLI version.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub slash_commands: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Status {
+    /// `requesting` while a request is in flight, null otherwise.
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default, rename = "permissionMode")]
+    pub permission_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TaskStarted {
+    pub task_id: String,
+    /// The `tool_use` that started the task; side-job hexes are keyed on it.
+    #[serde(default)]
+    pub tool_use_id: Option<String>,
+    /// `local_agent` for subagents, `local_bash` for shells and monitors.
+    #[serde(default)]
+    pub task_type: Option<String>,
+    #[serde(default)]
+    pub is_backgrounded: Option<bool>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub subagent_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TaskUpdated {
+    pub task_id: String,
+    #[serde(default)]
+    pub patch: TaskPatch,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct TaskPatch {
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub end_time: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TaskNotification {
+    pub task_id: String,
+    #[serde(default)]
+    pub tool_use_id: Option<String>,
+    /// `completed` or `stopped`.
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub output_file: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BackgroundTasks {
+    #[serde(default)]
+    pub tasks: Vec<BackgroundTask>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BackgroundTask {
+    pub task_id: String,
+    #[serde(default)]
+    pub task_type: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub subagent_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ThinkingTokens {
+    #[serde(default)]
+    pub estimated_tokens: Option<u64>,
+}
+
+/// One content block of an assistant reply. A reply spans several lines that share
+/// `message.id`, one per block (thinking, then text, then tool uses).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AssistantLine {
+    #[serde(default)]
+    pub uuid: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Set on a subagent's lines: the `Agent` tool use that started it.
+    #[serde(default)]
+    pub parent_tool_use_id: Option<String>,
+    pub message: AssistantMessage,
+    /// Set when the turn failed before the model answered, e.g. `authentication_failed`.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AssistantMessage {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub content: Vec<ContentBlock>,
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+}
+
+/// A user line: tool results, interrupt markers, and Hive's own messages echoed back.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UserLine {
+    #[serde(default)]
+    pub uuid: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub parent_tool_use_id: Option<String>,
+    pub message: UserMessage,
+    #[serde(default, rename = "isSynthetic")]
+    pub is_synthetic: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UserMessage {
+    pub content: UserContent,
+}
+
+/// A `stream_event` line: one partial-message event from the model's response stream.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct StreamLine {
+    #[serde(default)]
+    pub uuid: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub parent_tool_use_id: Option<String>,
+    pub event: StreamEvent,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StreamEvent {
+    MessageStart {
+        id: Option<String>,
+    },
+    ContentBlockStart {
+        index: u32,
+        block: ContentBlock,
+    },
+    ContentBlockDelta {
+        index: u32,
+        delta: Delta,
+    },
+    ContentBlockStop {
+        index: u32,
+    },
+    MessageDelta {
+        stop_reason: Option<String>,
+    },
+    MessageStop,
+    /// A stream event type Hive does not model, or a known one whose fields did not fit.
+    Unknown(Value),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Delta {
+    Text(String),
+    Thinking(String),
+    /// A fragment of a tool use's input JSON.
+    InputJson(String),
+    Signature,
+    Unknown(Value),
+}
+
+/// The end of a turn, including turns the CLI starts by itself (a background task finishing).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TurnResult {
+    /// `success` or `error_during_execution`.
+    #[serde(default)]
+    pub subtype: Option<String>,
+    #[serde(default)]
+    pub is_error: Option<bool>,
+    /// `completed`, `aborted_tools`, `aborted_streaming` or `api_error`.
+    #[serde(default)]
+    pub terminal_reason: Option<String>,
+    #[serde(default)]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub uuid: Option<String>,
+    #[serde(default)]
+    pub num_turns: Option<u32>,
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    #[serde(default)]
+    pub total_cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct RateLimitLine {
+    #[serde(default)]
+    pub rate_limit_info: RateLimitInfo,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct RateLimitInfo {
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Seconds since the Unix epoch.
+    #[serde(default, rename = "resetsAt")]
+    pub resets_at: Option<i64>,
+    #[serde(default, rename = "rateLimitType")]
+    pub rate_limit_type: Option<String>,
+}
+
+/// Parses one stdout line. Never fails and never panics; see the module docs.
+pub fn parse(line: &str) -> Event {
+    match serde_json::from_str::<Value>(line) {
+        Ok(value) => from_value(value),
+        Err(e) => Event::NotJson {
+            line: line.to_owned(),
+            error: e.to_string(),
+        },
+    }
+}
+
+fn from_value(value: Value) -> Event {
+    let kind = value.get("type").and_then(Value::as_str);
+    let parsed = match kind {
+        Some("system") => return system(value),
+        Some("assistant") => typed(&value, Event::Assistant),
+        Some("user") => typed(&value, Event::User),
+        Some("stream_event") => typed(&value, Event::Stream),
+        Some("result") => typed(&value, Event::Result),
+        Some("rate_limit_event") => typed(&value, Event::RateLimit),
+        Some("control_request") => match CliRequest::from_value(&value) {
+            Some(request) => Ok(Event::ControlRequest(request)),
+            None => Err("a control_request needs a string request_id and request.subtype".into()),
+        },
+        Some("control_response") => match ControlResponse::from_value(&value) {
+            Ok(Some(response)) => Ok(Event::ControlResponse(response)),
+            Ok(None) => return new_type(value),
+            Err(e) => Err(e),
+        },
+        Some(_) => return new_type(value),
+        None => Err("no string `type` field".into()),
+    };
+    parsed.unwrap_or_else(|reason| {
+        Event::Unknown(Unknown {
+            reason: UnknownReason::BadShape(reason),
+            raw: value,
+        })
+    })
+}
+
+fn system(value: Value) -> Event {
+    let parsed = match value.get("subtype").and_then(Value::as_str) {
+        Some("init") => typed(&value, System::Init),
+        Some("status") => typed(&value, System::Status),
+        Some("task_started") => typed(&value, System::TaskStarted),
+        Some("task_updated") => typed(&value, System::TaskUpdated),
+        Some("task_notification") => typed(&value, System::TaskNotification),
+        Some("background_tasks_changed") => typed(&value, System::BackgroundTasksChanged),
+        Some("thinking_tokens") => typed(&value, System::ThinkingTokens),
+        _ => return new_type(value),
+    };
+    match parsed {
+        Ok(system) => Event::System(system),
+        Err(reason) => Event::Unknown(Unknown {
+            reason: UnknownReason::BadShape(reason),
+            raw: value,
+        }),
+    }
+}
+
+fn new_type(raw: Value) -> Event {
+    Event::Unknown(Unknown {
+        reason: UnknownReason::NewType,
+        raw,
+    })
+}
+
+/// Deserializes `value` as `T` and wraps it; the error is the reason for a bad shape.
+pub(crate) fn typed<T: DeserializeOwned, U>(
+    value: &Value,
+    wrap: impl FnOnce(T) -> U,
+) -> Result<U, String> {
+    T::deserialize(value).map(wrap).map_err(|e| e.to_string())
+}
+
+impl<'de> Deserialize<'de> for StreamEvent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        Ok(Self::from_value(value))
+    }
+}
+
+impl StreamEvent {
+    fn from_value(value: Value) -> Self {
+        #[derive(Deserialize)]
+        struct Start {
+            #[serde(default)]
+            message: StartMessage,
+        }
+        #[derive(Default, Deserialize)]
+        struct StartMessage {
+            #[serde(default)]
+            id: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct BlockStart {
+            index: u32,
+            content_block: ContentBlock,
+        }
+        #[derive(Deserialize)]
+        struct BlockDelta {
+            index: u32,
+            delta: Delta,
+        }
+        #[derive(Deserialize)]
+        struct BlockStop {
+            index: u32,
+        }
+        #[derive(Deserialize)]
+        struct MessageDelta {
+            #[serde(default)]
+            delta: MessageDeltaInner,
+        }
+        #[derive(Default, Deserialize)]
+        struct MessageDeltaInner {
+            #[serde(default)]
+            stop_reason: Option<String>,
+        }
+
+        let parsed = match value.get("type").and_then(Value::as_str) {
+            Some("message_start") => {
+                typed(&value, |s: Start| Self::MessageStart { id: s.message.id })
+            }
+            Some("content_block_start") => typed(&value, |s: BlockStart| Self::ContentBlockStart {
+                index: s.index,
+                block: s.content_block,
+            }),
+            Some("content_block_delta") => typed(&value, |d: BlockDelta| Self::ContentBlockDelta {
+                index: d.index,
+                delta: d.delta,
+            }),
+            Some("content_block_stop") => typed(&value, |s: BlockStop| Self::ContentBlockStop {
+                index: s.index,
+            }),
+            Some("message_delta") => typed(&value, |d: MessageDelta| Self::MessageDelta {
+                stop_reason: d.delta.stop_reason,
+            }),
+            Some("message_stop") => Ok(Self::MessageStop),
+            _ => return Self::Unknown(value),
+        };
+        parsed.unwrap_or(Self::Unknown(value))
+    }
+
+    /// Whether this event, and any block or delta inside it, is a modeled type.
+    pub fn is_known(&self) -> bool {
+        match self {
+            Self::Unknown(_) => false,
+            Self::ContentBlockStart { block, .. } => block.is_known(),
+            Self::ContentBlockDelta { delta, .. } => !matches!(delta, Delta::Unknown(_)),
+            _ => true,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Delta {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        let text = |field: &str| value.get(field).and_then(Value::as_str).map(str::to_owned);
+        let parsed = match value.get("type").and_then(Value::as_str) {
+            Some("text_delta") => text("text").map(Self::Text),
+            Some("thinking_delta") => text("thinking").map(Self::Thinking),
+            Some("input_json_delta") => text("partial_json").map(Self::InputJson),
+            Some("signature_delta") => Some(Self::Signature),
+            _ => None,
+        };
+        Ok(parsed.unwrap_or(Self::Unknown(value)))
+    }
+}
+
+impl Event {
+    /// A short name for the event's type, for logs and counters: `system/init`,
+    /// `stream_event`, `unknown`, and so on.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::System(System::Init(_)) => "system/init",
+            Self::System(System::Status(_)) => "system/status",
+            Self::System(System::TaskStarted(_)) => "system/task_started",
+            Self::System(System::TaskUpdated(_)) => "system/task_updated",
+            Self::System(System::TaskNotification(_)) => "system/task_notification",
+            Self::System(System::BackgroundTasksChanged(_)) => "system/background_tasks_changed",
+            Self::System(System::ThinkingTokens(_)) => "system/thinking_tokens",
+            Self::Assistant(_) => "assistant",
+            Self::User(_) => "user",
+            Self::Stream(_) => "stream_event",
+            Self::Result(_) => "result",
+            Self::RateLimit(_) => "rate_limit_event",
+            Self::ControlRequest(_) => "control_request",
+            Self::ControlResponse(_) => "control_response",
+            Self::Unknown(_) => "unknown",
+            Self::NotJson { .. } => "not_json",
+        }
+    }
+
+    /// Whether the line, and everything nested in it (content blocks, stream deltas, control
+    /// request kinds), is a modeled type. Hive counts the lines where it is not.
+    pub fn is_fully_known(&self) -> bool {
+        match self {
+            Self::Unknown(_) | Self::NotJson { .. } => false,
+            Self::Assistant(line) => line.message.content.iter().all(ContentBlock::is_known),
+            Self::User(line) => line.message.content.is_known(),
+            Self::Stream(line) => line.event.is_known(),
+            Self::ControlRequest(request) => request.is_known(),
+            _ => true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::TextBlock;
+    use serde_json::json;
+
+    fn event(value: Value) -> Event {
+        parse(&value.to_string())
+    }
+
+    #[test]
+    fn system_lines() {
+        let status = event(json!({
+            "type": "system", "subtype": "status", "status": null,
+            "permissionMode": "acceptEdits", "uuid": "u", "session_id": "s"
+        }));
+        assert_eq!(
+            status,
+            Event::System(System::Status(Status {
+                status: None,
+                permission_mode: Some("acceptEdits".into())
+            }))
+        );
+        let updated = event(json!({
+            "type": "system", "subtype": "task_updated", "task_id": "t1",
+            "patch": {"status": "completed", "end_time": 1792257773198u64}
+        }));
+        let Event::System(System::TaskUpdated(updated)) = updated else {
+            panic!("{updated:?}")
+        };
+        assert_eq!(updated.patch.end_time, Some(1792257773198));
+    }
+
+    #[test]
+    fn new_types_and_subtypes_are_unknown() {
+        for value in [
+            json!({"type": "keep_alive"}),
+            json!({"type": "system", "subtype": "compact_boundary"}),
+            json!({"type": "system"}),
+            json!({"type": "control_response", "response": {"subtype": "maybe", "request_id": "r"}}),
+        ] {
+            let e = event(value.clone());
+            assert_eq!(
+                e,
+                Event::Unknown(Unknown {
+                    reason: UnknownReason::NewType,
+                    raw: value
+                })
+            );
+            assert!(!e.is_fully_known());
+        }
+    }
+
+    #[test]
+    fn bad_shapes_are_unknown_with_the_reason() {
+        for value in [
+            json!({"type": "assistant"}),
+            json!({"type": "system", "subtype": "task_started", "task_id": 7}),
+            json!({"type": "control_request", "request": {"subtype": "can_use_tool"}}),
+            json!({"no_type": true}),
+            json!([1, 2]),
+        ] {
+            let e = event(value.clone());
+            let Event::Unknown(Unknown {
+                reason: UnknownReason::BadShape(reason),
+                raw,
+            }) = e
+            else {
+                panic!("{value} gave {e:?}")
+            };
+            assert_eq!(raw, value);
+            assert!(!reason.is_empty());
+        }
+    }
+
+    #[test]
+    fn not_json_keeps_the_line() {
+        let e = parse("warning: something {");
+        assert!(matches!(e, Event::NotJson { ref line, .. } if line == "warning: something {"));
+        assert_eq!(e.kind(), "not_json");
+    }
+
+    #[test]
+    fn stream_events_and_deltas() {
+        let delta = event(json!({
+            "type": "stream_event",
+            "event": {"type": "content_block_delta", "index": 1,
+                      "delta": {"type": "text_delta", "text": "ok"}},
+            "session_id": "s", "parent_tool_use_id": null, "uuid": "u"
+        }));
+        let Event::Stream(line) = &delta else {
+            panic!("{delta:?}")
+        };
+        assert_eq!(
+            line.event,
+            StreamEvent::ContentBlockDelta {
+                index: 1,
+                delta: Delta::Text("ok".into())
+            }
+        );
+        let start = event(json!({
+            "type": "stream_event",
+            "event": {"type": "content_block_start", "index": 0,
+                      "content_block": {"type": "text", "text": ""}}
+        }));
+        let Event::Stream(line) = start else { panic!() };
+        assert_eq!(
+            line.event,
+            StreamEvent::ContentBlockStart {
+                index: 0,
+                block: ContentBlock::Text(TextBlock { text: "".into() })
+            }
+        );
+        let stop = event(json!({
+            "type": "stream_event",
+            "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}
+        }));
+        let Event::Stream(line) = stop else { panic!() };
+        assert_eq!(
+            line.event,
+            StreamEvent::MessageDelta {
+                stop_reason: Some("end_turn".into())
+            }
+        );
+    }
+
+    #[test]
+    fn nested_unknowns_keep_the_line_known_but_not_fully() {
+        let delta = event(json!({
+            "type": "stream_event",
+            "event": {"type": "content_block_delta", "index": 0,
+                      "delta": {"type": "citations_delta", "citation": {}}}
+        }));
+        assert_eq!(delta.kind(), "stream_event");
+        assert!(!delta.is_fully_known());
+        let new_event = event(json!({"type": "stream_event", "event": {"type": "ping"}}));
+        assert_eq!(new_event.kind(), "stream_event");
+        assert!(!new_event.is_fully_known());
+        let assistant = event(json!({
+            "type": "assistant",
+            "message": {"id": "m", "content": [{"type": "redacted_thinking", "data": "x"}]}
+        }));
+        assert_eq!(assistant.kind(), "assistant");
+        assert!(!assistant.is_fully_known());
+    }
+
+    #[test]
+    fn results_tolerate_missing_fields() {
+        let result = event(json!({"type": "result"}));
+        assert_eq!(result.kind(), "result");
+        let full = event(json!({
+            "type": "result", "subtype": "error_during_execution", "is_error": true,
+            "terminal_reason": "aborted_tools", "num_turns": 1, "total_cost_usd": 0.05
+        }));
+        let Event::Result(full) = full else { panic!() };
+        assert_eq!(full.terminal_reason.as_deref(), Some("aborted_tools"));
+        assert_eq!(full.is_error, Some(true));
+    }
+}
