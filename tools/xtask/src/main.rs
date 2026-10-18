@@ -153,17 +153,15 @@ fn run_smoke(sandbox: PathBuf, program: String, allow_untested: bool, dry_run: b
             };
             return Ok(runtime.block_on(smoke::run_checks(&target, allow_untested, &|| Ok(()))));
         }
+        record::auth_status(&program)?;
         record::prepare_sandbox(&sandbox)?;
         let sandbox = record::plain_absolute(&sandbox)?;
         let target = smoke::Target::Real {
-            program: program.clone().into(),
+            program: program.into(),
             sandbox: sandbox.clone(),
         };
-        runtime.block_on(async {
-            smoke::require_login(&program.clone().into()).await?;
-            let reset = || record::reset_sandbox(&sandbox);
-            Ok(smoke::run_checks(&target, allow_untested, &reset).await)
-        })
+        let reset = || record::reset_sandbox(&sandbox);
+        Ok(runtime.block_on(smoke::run_checks(&target, allow_untested, &reset)))
     })();
     let outcomes = match outcomes {
         Ok(outcomes) => outcomes,

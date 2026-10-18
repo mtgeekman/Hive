@@ -23,7 +23,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hive_protocol::driver::{ChildEventKind, run_cli};
+use hive_protocol::driver::ChildEventKind;
 use hive_protocol::event::{System, TurnResult};
 use hive_protocol::version::detect;
 use hive_protocol::{
@@ -144,19 +144,6 @@ async fn check_version(target: &Target, allow_untested: bool) -> Outcome {
         )),
         Support::Unavailable(why) => Err(why),
     }
-}
-
-/// The real run also needs the CLI logged in; `claude auth status` says so.
-pub async fn require_login(program: &OsString) -> Result<(), String> {
-    let output = run_cli(program, &["auth", "status"], &[], WAIT)
-        .await
-        .map_err(|e| format!("cannot run claude auth status: {e}"))?;
-    let status: serde_json::Value = serde_json::from_slice(&output.stdout)
-        .map_err(|e| format!("claude auth status did not print JSON ({e})"))?;
-    if status["loggedIn"] != true {
-        return Err("the CLI is not logged in; run `claude auth login` first".into());
-    }
-    Ok(())
 }
 
 const ALLOW_PROMPT: &str = "Use the Bash tool to run exactly this command, nothing else: touch \

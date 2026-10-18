@@ -245,19 +245,18 @@ fn cli_version(program: &str) -> Result<String, String> {
         .output()
         .map_err(|e| format!("cannot run {program} --version: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let version = text.split_whitespace().next().unwrap_or_default();
-    let numeric =
-        version.split('.').count() == 3 && version.split('.').all(|p| p.parse::<u32>().is_ok());
-    if !out.status.success() || !numeric {
-        return Err(format!(
+    // Hive's own reading, so a recording is never made under a folder name Hive cannot parse.
+    match hive_protocol::Version::parse(&text) {
+        Some(version) if out.status.success() => Ok(version.to_string()),
+        _ => Err(format!(
             "{program} --version gave {:?}, not a version",
             text.trim()
-        ));
+        )),
     }
-    Ok(version.to_string())
 }
 
-fn auth_status(program: &str) -> Result<Value, String> {
+/// `claude auth status`, failing unless the CLI is logged in. The smoke script checks the same.
+pub(crate) fn auth_status(program: &str) -> Result<Value, String> {
     let out = harness::scrubbed_command(program)
         .args(["auth", "status"])
         .stdin(Stdio::null())
