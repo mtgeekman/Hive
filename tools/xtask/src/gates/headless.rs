@@ -16,12 +16,9 @@ const PLATFORM: &str = "crates/hive-platform";
 const WINDOWS_CRATES: &[&str] = &["windows", "windows-sys", "windows-core", "winapi"];
 const DEP_TABLES: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
 
-static CFG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bcfg").unwrap());
+/// The start of a cfg predicate: `cfg(`, `cfg!(` or `cfg_attr(`.
+static CFG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bcfg(_attr)?\s*!?\s*\(").unwrap());
 static WINDOWS_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bwindows\b").unwrap());
-/// `windows_subsystem = "windows"` picks the PE subsystem and is ignored off Windows, so it is
-/// not Windows-only code; it is blanked before a line is checked.
-static SUBSYSTEM: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"windows_subsystem\s*=\s*"\w+""#).unwrap());
 
 pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
     let mut found = Vec::new();
@@ -31,19 +28,13 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
             if file.starts_with(&platform) {
                 continue;
             }
-            for (n, line) in read(&file)?.lines().enumerate() {
-                let code = SUBSYSTEM.replace_all(line, "");
-                if code_part(line, "rs").is_some()
-                    && CFG.is_match(&code)
-                    && WINDOWS_WORD.is_match(&code)
-                {
-                    found.push(violation(
-                        root,
-                        &file,
-                        Some(n + 1),
-                        format!("Windows-only cfg outside {PLATFORM}: {}", line.trim()),
-                    ));
-                }
+            for (line, predicate) in windows_predicates(&read(&file)?) {
+                found.push(violation(
+                    root,
+                    &file,
+                    Some(line),
+                    format!("Windows-only cfg outside {PLATFORM}: cfg({predicate})"),
+                ));
             }
         }
     }
@@ -102,6 +93,52 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
         }
     }
     Ok(found)
+}
+
+/// Every cfg predicate in `source` that names `windows`, with the line it starts on. Only the
+/// predicate counts: the whole argument of `cfg(...)` and `cfg!(...)`, the first argument of
+/// `cfg_attr(...)` (so `windows_subsystem = "windows"` in its second argument is not one). A
+/// predicate may span lines; comment lines are blanked first.
+fn windows_predicates(source: &str) -> Vec<(usize, String)> {
+    let code: String = source
+        .lines()
+        .map(|l| code_part(l, "rs").unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut out = Vec::new();
+    for m in CFG.captures_iter(&code) {
+        let whole = m.get(0).expect("match");
+        let is_attr = m.get(1).is_some();
+        let mut depth = 1;
+        let mut end = code.len();
+        let mut first_comma = None;
+        for (i, ch) in code[whole.end()..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                ',' if depth == 1 && first_comma.is_none() => first_comma = Some(whole.end() + i),
+                _ => {}
+            }
+            if depth == 0 {
+                end = whole.end() + i;
+                break;
+            }
+        }
+        let stop = if is_attr {
+            first_comma.unwrap_or(end)
+        } else {
+            end
+        };
+        let predicate = code[whole.end()..stop]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if WINDOWS_WORD.is_match(&predicate) {
+            let line = code[..whole.start()].matches('\n').count() + 1;
+            out.push((line, predicate));
+        }
+    }
+    out
 }
 
 fn violation(root: &Path, path: &Path, line: Option<usize>, message: String) -> Violation {
@@ -205,6 +242,27 @@ mod tests {
         )]);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].message.contains("tauri-utils"));
+    }
+
+    #[test]
+    fn f7_a_cfg_split_across_lines_fails() {
+        let found = run(&[(
+            "crates/hive-core/src/lib.rs",
+            "#[cfg(all(\n    feature = \"x\",\n    windows\n))]\nfn f() {}\n",
+        )]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].line, Some(1));
+    }
+
+    #[test]
+    fn f7_only_the_cfg_predicate_counts() {
+        // `windows` outside the predicate is not Windows-only code; inside it is.
+        let found = run(&[(
+            "crates/hive-core/src/lib.rs",
+            "#[cfg_attr(test, doc = \"runs on windows too\")]\nfn a() {}\n#[cfg_attr(target_os = \"windows\", allow(dead_code))]\nfn b() {}\n",
+        )]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].line, Some(3));
     }
 
     #[test]
