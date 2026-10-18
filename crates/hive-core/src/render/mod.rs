@@ -34,7 +34,7 @@ pub struct Item {
     /// The first line's timestamp, as the CLI wrote it.
     pub time: Option<String>,
     /// Part of a branch the conversation left: a rewind, an edited prompt, a retried or
-    /// withdrawn reply. The UI folds a run of these into one "earlier attempt" row.
+    /// withdrawn reply. The UI is to fold a run of these into one "earlier attempt" row.
     pub abandoned: bool,
     pub body: ItemBody,
 }

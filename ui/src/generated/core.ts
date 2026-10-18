@@ -18,7 +18,7 @@ pos: number,
 time: string | null, 
 /**
  * Part of a branch the conversation left: a rewind, an edited prompt, a retried or
- * withdrawn reply. The UI folds a run of these into one "earlier attempt" row.
+ * withdrawn reply. The UI is to fold a run of these into one "earlier attempt" row.
  */
 abandoned: boolean, body: ItemBody, };
 

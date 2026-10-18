@@ -1,5 +1,6 @@
-//! Hive's headless core: the session index, transcript parser, render model, warm process
-//! pool and layout store.
+//! Hive's headless core: the session index, transcript reader and parser, render model,
+//! transcript cache, layout store and live-elsewhere detection. The warm process pool (spec
+//! Defaults) is not built yet.
 //!
 //! No Tauri dependency, and nothing here assumes Windows; Windows-only code belongs in
 //! `hive-platform`. Only the [`claude_paths`] module names the Claude data directory, and

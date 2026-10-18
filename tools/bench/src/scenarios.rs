@@ -1,10 +1,10 @@
 //! The timed scenarios. Each maps to one row of the spec's performance targets and carries
 //! the share of that row's budget that core's work gets, or no budget when the spec sets none.
 //!
-//! Core's shares (Phase 3 plan, 2026-10-18): 100 ms of the 800 ms launch budget for the index
-//! and the layout (the empty Tauri shell took 413 to 488 ms to first paint in Phase 0), and
-//! 100 ms of each 300 ms cold-open budget for the tail and its items as JSON (IPC and painting
-//! the last 50 lines took 17 to 30 ms in Phase 0).
+//! Core's shares, set at the Phase 3 open (2026-10-18; the spec states only the whole budgets):
+//! 100 ms of the 800 ms launch budget for the index and the layout (the empty Tauri shell took
+//! 413 to 488 ms to first paint in Phase 0), and 100 ms of each 300 ms cold-open budget for the
+//! tail and its items as JSON (IPC and painting the last 50 lines took 17 to 30 ms in Phase 0).
 
 use std::fs;
 use std::io;

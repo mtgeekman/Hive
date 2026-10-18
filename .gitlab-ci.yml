@@ -46,9 +46,11 @@ check:ui:
       npm run lint;
       npm test'
 
-# The synthetic tree is deterministic for a seed, so a breach means the timed code (today only
-# the file I/O floors) or the runner got slower.
-# Fails when a scenario's p90 or max is over the spec budget; the report is kept either way.
+# The synthetic tree is deterministic for a seed, so a breach means the timed code (hive-core's
+# index and cold opens) or the runner got slower.
+# Fails when a scenario's p90 or max is over its budget, which is core's share of a spec budget
+# (tools/bench/src/scenarios.rs); a scenario with no budget is only reported. The report is kept
+# either way.
 bench:synthetic:
   stage: bench
   tags: [fedora, podman]

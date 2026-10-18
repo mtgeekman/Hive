@@ -288,8 +288,9 @@ fn start(mut cmd: Command) -> io::Result<(tokio::process::Child, ProcessTree, u3
     }
 }
 
-/// Runs a short-lived `claude` command (`--version`; later `agents --json`, `auth status`) to
-/// its end, with a session child's environment and process tree. A command still running after
+/// Runs a short-lived `claude` command (`--version`, and `agents --json` for hive-core's live
+/// poll; `auth status` is for a later phase) to its end, with a session child's environment and
+/// process tree. A command still running after
 /// `timeout` is killed, tree and all (the command alone where there are no trees), and the
 /// result is a `TimedOut` error.
 pub async fn run_cli(

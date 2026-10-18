@@ -6,7 +6,8 @@
 //! join is keyed by identity (`uuid`, `message.id`, `tool_use_id`, parent), never by
 //! adjacency, and the result does not depend on the order (a test checks every split).
 //!
-//! Rules, from the Phase 0 survey and the Phase 3 re-survey (`reference/protocol-findings` c):
+//! Rules, from the Phase 0 survey (`reference/protocol-findings` c) and a Phase 3 re-survey of
+//! the user's transcripts:
 //! - Duplicate `uuid`: the first copy in the file wins, at its position (later copies are
 //!   re-writes of old history; taking them breaks the parent chain).
 //! - One assistant reply spans every line sharing its `message.id`.

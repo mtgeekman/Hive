@@ -2,9 +2,10 @@
 //!
 //! `claude agents --json` lists every live session on the machine, interactive and background,
 //! Desktop's included, each with its pid and its session id, as soon as the process has
-//! initialized (protocol-findings d; it took 232 to 310 ms). A session is live elsewhere when
-//! it is listed under a pid Hive did not spawn: Hive then opens it read-only and offers a fork
-//! (spec D9). The same listing gives idle or busy for sessions started outside Hive.
+//! initialized (protocol-findings d: 232 ms in Phase 0; 310 ms when Phase 3 re-checked). A
+//! session is live elsewhere when it is listed under a pid Hive did not spawn: Hive then opens
+//! it read-only and offers a fork (spec D9). The same listing gives idle or busy for sessions
+//! started outside Hive.
 //!
 //! When the command cannot be run or its output cannot be read, the answer is
 //! [`Live::Unavailable`]: live status unknown. The spec's fallback (recent transcript writes
@@ -20,8 +21,9 @@ use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use ts_rs::TS;
 
-/// How often [`LiveWatch`] polls while it is not paused (Hive pauses it while its window is
-/// not focused). Each poll is one short-lived `claude` process.
+/// The interval to pass to [`LiveWatch::start`]: the spec polls every few seconds while Hive's
+/// window is focused, so the shell is to [`LiveWatch::pause`] the watch when focus is lost (no
+/// shell does yet). Each poll is one short-lived `claude` process.
 pub const POLL_EVERY: Duration = Duration::from_secs(5);
 /// How long one `claude agents --json` may take.
 const TIMEOUT: Duration = Duration::from_secs(5);
