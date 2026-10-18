@@ -1,0 +1,364 @@
+/* The Hive view: the honeycomb field with its pan-and-zoom world, tiles, region floors and
+   tags, the drag ghost, the hover card, the painting bar and the footer. */
+
+.field {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: default;
+}
+
+.field.panning,
+.field.space {
+  cursor: grabbing;
+}
+
+.field.painting {
+  cursor: crosshair;
+}
+
+.world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+
+.floor,
+.grid-cell,
+.ghost,
+.paint-cell {
+  position: absolute;
+  clip-path: var(--hex);
+  pointer-events: none;
+}
+
+.floor {
+  width: 160px;
+  height: 185px;
+}
+
+.grid-cell,
+.ghost,
+.paint-cell {
+  width: 148px;
+  height: 171px;
+}
+
+.grid-cell {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.ghost {
+  background: var(--honey);
+  opacity: 0.32;
+}
+
+.paint-cell {
+  background: var(--honey);
+  opacity: 0.22;
+}
+
+.region-tag {
+  position: absolute;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
+  border: 1px solid;
+  font-family: var(--font-label);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.region-tag .count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+.tile {
+  position: absolute;
+  width: 148px;
+  height: 171px;
+  padding: 0;
+  border: 0;
+  clip-path: var(--hex);
+  color: var(--text);
+  -webkit-user-drag: none;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+  outline: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tile {
+    transition: filter 0.15s;
+  }
+}
+
+.tile:hover {
+  filter: brightness(1.18);
+}
+
+.tile:focus-visible {
+  filter: brightness(1.55);
+}
+
+.tile.dragging {
+  cursor: grabbing;
+  filter: brightness(1.25);
+  z-index: 20;
+}
+
+.tile.flash {
+  filter: brightness(1.7);
+}
+
+.field.painting .tile {
+  pointer-events: none;
+  opacity: 0.75;
+}
+
+.tile-fill {
+  position: absolute;
+  inset: 2px;
+  clip-path: var(--hex);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  text-align: center;
+}
+
+.tile-name {
+  font-family: var(--font-label);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.15;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.tile-ago {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.tile-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.tile-state.live {
+  color: var(--blue-text);
+}
+
+.tile-state.live .live-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.tile-state.waiting {
+  color: var(--honey-text);
+}
+
+.tile-state.waiting .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--honey);
+}
+
+.hover-card {
+  position: absolute;
+  z-index: 30;
+  width: 252px;
+  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--card-edge);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+.hover-card .title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hover-card .swatch {
+  width: 13px;
+  height: 15px;
+  flex: none;
+  clip-path: var(--hex);
+}
+
+.hover-card .name {
+  font-family: var(--font-label);
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hover-card .ago {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.hover-card .path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.hover-card .session {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.hover-card .session .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.hover-card .session .label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-soft);
+}
+
+.hover-card .session .state {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.hover-card .hint {
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.menu {
+  position: absolute;
+  z-index: 40;
+  min-width: 180px;
+  padding: 6px;
+  background: var(--card);
+  border: 1px solid var(--card-edge);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+}
+
+.menu button {
+  text-align: left;
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--hover-ground);
+  outline: none;
+}
+
+.paint-bar {
+  position: absolute;
+  z-index: 35;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--card-edge);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  font-size: 12px;
+  color: var(--text-muted);
+  max-width: calc(100% - 32px);
+}
+
+.hidden-list {
+  position: absolute;
+  z-index: 40;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: 300px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px;
+  background: var(--card);
+  border: 1px solid var(--card-edge);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+.hidden-list .row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--text-soft);
+}
+
+.hidden-list .row span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popover-anchor {
+  position: relative;
+}

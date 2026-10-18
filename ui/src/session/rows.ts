@@ -1,0 +1,34 @@
+// How the read-only session view groups items: a run of abandoned items (a rewind, an edited
+// prompt, a retried reply) folds into one "earlier attempt" row, as the user decided for the
+// render model in Phase 3.
+
+import type { Item } from "../generated/core";
+
+export type Row = { kind: "item"; item: Item } | { kind: "abandoned"; id: string; items: Item[] };
+
+export function rows(items: Item[]): Row[] {
+  const out: Row[] = [];
+  for (const item of items) {
+    const last = out[out.length - 1];
+    if (!item.abandoned) out.push({ kind: "item", item });
+    else if (last?.kind === "abandoned") last.items.push(item);
+    else out.push({ kind: "abandoned", id: `abandoned:${item.id}`, items: [item] });
+  }
+  return out;
+}
+
+/** The first line of a tool's input, shortened for a one-line row. */
+export function inputLine(text: string, max = 120): string {
+  let shown = text;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const first = Object.values(value as Record<string, unknown>).find((v) => typeof v === "string");
+      if (typeof first === "string") shown = first;
+    }
+  } catch {
+    // A cut preview is not whole JSON; show it as it is.
+  }
+  const line = shown.split("\n")[0] ?? "";
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}

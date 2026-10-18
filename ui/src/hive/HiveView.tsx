@@ -1,0 +1,624 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
+import type { Cell, Tile as TileData } from "../generated/core";
+import { useNow } from "../clock";
+import { useHive } from "../store";
+import { type Camera, fit, toScreen, toWorld, visible, zoomAt, ZOOM_STEP } from "./camera";
+import {
+  bounds,
+  cellKey,
+  cellsIn,
+  center,
+  type Direction,
+  FLOOR_H,
+  FLOOR_W,
+  nearestInDirection,
+  type Point,
+  sameCell,
+  step,
+  TILE_H,
+  TILE_W,
+  toCell,
+} from "./geometry";
+import { HiveFooter } from "./HiveFooter";
+import { CARD_W, HoverCard } from "./HoverCard";
+import { PaintBar } from "./PaintBar";
+import { editPaint, newPaint, type Paint, stroke } from "./paint";
+import { regionByCell, regionTint, tagPosition, tilesIn } from "./regions";
+import { Tile, type TileHandlers } from "./Tile";
+import "./hive.css";
+
+/** Pixels a pointer moves before a press on a tile becomes a drag. */
+const DRAG_THRESHOLD = 5;
+/** Dragging within this many pixels of the field's edge pans towards it. */
+const EDGE = 40;
+const EDGE_SPEED = 14;
+
+const ARROWS: Record<string, Direction> = {
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  ArrowUp: "up",
+  ArrowDown: "down",
+};
+
+type Drag = {
+  key: string;
+  from: Cell;
+  el: HTMLButtonElement;
+  pointerId: number;
+  start: Point;
+  /** The pointer's offset from the tile's centre, in world units. */
+  offset: Point;
+  pointer: Point;
+  moved: boolean;
+};
+type Pan = { pointerId: number; start: Point; camera: Camera };
+type Stroke = { pointerId: number; erase: boolean; last: string | null };
+type Menu = { key: string; x: number; y: number };
+type Size = { width: number; height: number };
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** The honeycomb of every shown project, which pans, zooms and is rearranged in place. */
+export function HiveView({ active }: { active: boolean }) {
+  const overview = useHive((s) => s.overview);
+  const loadError = useHive((s) => s.loadError);
+  const waiting = useHive((s) => s.waiting);
+  const reveal = useHive((s) => s.reveal);
+  const paletteOpen = useHive((s) => s.paletteOpen);
+  const place = useHive((s) => s.place);
+  const setHidden = useHive((s) => s.setHidden);
+  const openProject = useHive((s) => s.openProject);
+  const createRegion = useHive((s) => s.createRegion);
+  const updateRegion = useHive((s) => s.updateRegion);
+  const deleteRegion = useHive((s) => s.deleteRegion);
+  const tidy = useHive((s) => s.tidy);
+
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<Size>({ width: 0, height: 0 });
+  const [camera, setCameraState] = useState<Camera | null>(null);
+  const now = useNow();
+  const [hover, setHover] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [target, setTarget] = useState<Cell | null>(null);
+  const [panning, setPanning] = useState(false);
+  const [paint, setPaint] = useState<Paint | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [space, setSpace] = useState(false);
+  const [flash, setFlash] = useState<string | null>(null);
+
+  const tiles = useMemo(() => overview?.tiles ?? [], [overview]);
+  const regions = useMemo(() => overview?.regions ?? [], [overview]);
+  const byCell = useMemo(() => regionByCell(regions), [regions]);
+  const waitingProjects = useMemo(() => new Set(waiting.map((w) => w.project)), [waiting]);
+  const waitingSessions = useMemo(() => new Set(waiting.map((w) => w.session)), [waiting]);
+  const everyCell = useMemo(
+    () => [...tiles.map((t) => t.cell), ...regions.flatMap((r) => r.cells)],
+    [tiles, regions],
+  );
+
+  // What the stable tile handlers and the window listeners read when they run.
+  const fitCamera = useCallback(
+    () => fit(bounds(everyCell), size.width, size.height),
+    [everyCell, size],
+  );
+  // Until the user pans, zooms or moves a tile, the hive is shown whole.
+  const fitted = useMemo(() => fitCamera(), [fitCamera]);
+  const cam = camera ?? fitted;
+
+  const cameraRef = useRef<Camera | null>(null);
+  const latest = useRef({ tiles, size, paint, place, openProject, chosen: camera !== null });
+  useLayoutEffect(() => {
+    cameraRef.current = cam;
+    latest.current = { tiles, size, paint, place, openProject, chosen: camera !== null };
+  });
+
+  const setCamera = useCallback((next: Camera) => {
+    cameraRef.current = next;
+    setCameraState(next);
+  }, []);
+
+  useEffect(() => {
+    const el = fieldRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const box = entry?.contentRect;
+      // A hidden view measures 0; keep the last real size.
+      if (box && box.width > 0 && box.height > 0) setSize({ width: box.width, height: box.height });
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const handlers = useMemo<TileHandlers>(() => {
+    const local = (e: { clientX: number; clientY: number }): Point => {
+      const rect = fieldRef.current?.getBoundingClientRect();
+      return { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
+    };
+    const current = (): Camera => {
+      const { width, height } = latest.current.size;
+      return cameraRef.current ?? { x: width / 2, y: height / 2, zoom: 1 };
+    };
+    const drag: { now: Drag | null; frame: number | null; target: Cell | null; suppressClick: boolean } = {
+      now: null,
+      frame: null,
+      target: null,
+      suppressClick: false,
+    };
+    const follow = (d: Drag) => {
+      const w = toWorld(current(), d.pointer);
+      const x = w.x - d.offset.x;
+      const y = w.y - d.offset.y;
+      const home = center(d.from);
+      d.el.style.transform = `translate(${x - home.x}px, ${y - home.y}px) scale(1.05)`;
+      const cell = toCell(x, y);
+      if (!drag.target || !sameCell(cell, drag.target)) {
+        drag.target = cell;
+        setTarget(cell);
+      }
+    };
+    const autopan = () => {
+      const d = drag.now;
+      if (!d || !d.moved) {
+        drag.frame = null;
+        return;
+      }
+      const { width, height } = latest.current.size;
+      const dx = d.pointer.x < EDGE ? EDGE_SPEED : d.pointer.x > width - EDGE ? -EDGE_SPEED : 0;
+      const dy = d.pointer.y < EDGE ? EDGE_SPEED : d.pointer.y > height - EDGE ? -EDGE_SPEED : 0;
+      if (dx !== 0 || dy !== 0) {
+        const cam = current();
+        setCamera({ ...cam, x: cam.x + dx, y: cam.y + dy });
+        follow(d);
+      }
+      drag.frame = requestAnimationFrame(autopan);
+    };
+    const focusCell = (cell: Cell | null) => {
+      if (!cell) return;
+      const tile = latest.current.tiles.find((t) => sameCell(t.cell, cell));
+      if (tile) tileElement(fieldRef.current, tile.key)?.focus();
+    };
+    return {
+      onPointerDown(tile, e) {
+        // A drag's own click comes right after its release; a later press starts afresh.
+        drag.suppressClick = false;
+        if (e.button !== 0 || latest.current.paint) return;
+        // A moved tile would otherwise refit the view under the user's hand.
+        if (!latest.current.chosen) setCamera(current());
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        const p = local(e);
+        const w = toWorld(current(), p);
+        const c = center(tile.cell);
+        drag.now = {
+          key: tile.key,
+          from: tile.cell,
+          el: e.currentTarget,
+          pointerId: e.pointerId,
+          start: p,
+          offset: { x: w.x - c.x, y: w.y - c.y },
+          pointer: p,
+          moved: false,
+        };
+      },
+      onPointerMove(e) {
+        const d = drag.now;
+        if (!d || d.pointerId !== e.pointerId) return;
+        d.pointer = local(e);
+        if (!d.moved) {
+          if (Math.hypot(d.pointer.x - d.start.x, d.pointer.y - d.start.y) < DRAG_THRESHOLD) return;
+          d.moved = true;
+          d.el.classList.add("dragging");
+          setDragging(d.key);
+          setHover(null);
+          drag.frame = requestAnimationFrame(autopan);
+        }
+        follow(d);
+      },
+      onPointerUp(e) {
+        const d = drag.now;
+        if (!d || d.pointerId !== e.pointerId) return;
+        drag.now = null;
+        if (drag.frame !== null) cancelAnimationFrame(drag.frame);
+        drag.frame = null;
+        if (!d.moved) return;
+        drag.suppressClick = true;
+        const to = drag.target;
+        drag.target = null;
+        setDragging(null);
+        setTarget(null);
+        const settle = () => {
+          d.el.style.transform = "";
+          d.el.classList.remove("dragging");
+        };
+        if (to && !sameCell(to, d.from)) void latest.current.place(d.key, to).finally(settle);
+        else settle();
+      },
+      onClick(tile, e) {
+        if (drag.suppressClick) {
+          drag.suppressClick = false;
+          e.preventDefault();
+          return;
+        }
+        latest.current.openProject(tile.key);
+      },
+      onKeyDown(tile, e) {
+        const direction = ARROWS[e.key];
+        if (direction) {
+          e.preventDefault();
+          if (e.shiftKey) void latest.current.place(tile.key, step(tile.cell, direction));
+          else focusCell(nearestInDirection(tile.cell, latest.current.tiles.map((t) => t.cell), direction));
+          return;
+        }
+        if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const p = local({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 });
+          setMenu({ key: tile.key, x: p.x, y: p.y });
+        }
+      },
+      onContextMenu(tile, e) {
+        e.preventDefault();
+        const p = local(e);
+        setMenu({ key: tile.key, x: p.x, y: p.y });
+      },
+      onHover(key) {
+        if (!drag.now?.moved) setHover(key);
+      },
+    };
+  }, [setCamera]);
+
+  // Wheel: scroll pans, Shift + wheel pans sideways, Ctrl + wheel (and a pinch) zooms. React
+  // registers wheel listeners as passive, so this one is added by hand to be able to stop the
+  // page's own zoom.
+  useEffect(() => {
+    const el = fieldRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const cam = cameraRef.current ?? { x: rect.width / 2, y: rect.height / 2, zoom: 1 };
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+      const dx = e.deltaX * unit;
+      const dy = e.deltaY * unit;
+      if (e.ctrlKey) {
+        const p = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        setCamera(zoomAt(cam, p, Math.exp(-dy * 0.0015)));
+      } else if (e.shiftKey) {
+        setCamera({ ...cam, x: cam.x - (dx || dy) });
+      } else {
+        setCamera({ ...cam, x: cam.x - dx, y: cam.y - dy });
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [setCamera]);
+
+  // Keys for the whole view: Ctrl + 0 fits, Ctrl + = and Ctrl + - zoom, Escape closes the menu
+  // or stops painting, and Space held while painting pans.
+  useEffect(() => {
+    if (!active || paletteOpen) return;
+    const zoomCentre = (factor: number) => {
+      const { width, height } = latest.current.size;
+      const cam = cameraRef.current ?? { x: width / 2, y: height / 2, zoom: 1 };
+      setCamera(zoomAt(cam, { x: width / 2, y: height / 2 }, factor));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLInputElement;
+      if (e.key === " " && latest.current.paint && !typing) {
+        e.preventDefault();
+        setSpace(true);
+      } else if (e.ctrlKey && e.key === "0") {
+        e.preventDefault();
+        setCamera(fitCamera());
+      } else if (e.ctrlKey && (e.key === "=" || e.key === "+")) {
+        e.preventDefault();
+        zoomCentre(ZOOM_STEP);
+      } else if (e.ctrlKey && e.key === "-") {
+        e.preventDefault();
+        zoomCentre(1 / ZOOM_STEP);
+      } else if (e.key === "Escape") {
+        setMenu(null);
+        if (!typing) setPaint(null);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === " ") setSpace(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [active, paletteOpen, fitCamera, setCamera]);
+
+  // Ctrl K picked a project: centre it, mark it and focus it.
+  useEffect(() => {
+    if (!reveal) return;
+    const tile = latest.current.tiles.find((t) => t.key === reveal.key);
+    if (!tile) return;
+    const { width, height } = latest.current.size;
+    const zoom = cameraRef.current?.zoom ?? 1;
+    const c = center(tile.cell);
+    setCamera({ zoom, x: width / 2 - c.x * zoom, y: height / 2 - c.y * zoom });
+    setFlash(tile.key);
+    tileElement(fieldRef.current, tile.key)?.focus();
+    const timer = setTimeout(() => setFlash(null), 1500);
+    return () => clearTimeout(timer);
+  }, [reveal, setCamera]);
+
+  const pan = useRef<Pan | null>(null);
+  const brush = useRef<Stroke | null>(null);
+
+  function local(e: { clientX: number; clientY: number }): Point {
+    const rect = fieldRef.current?.getBoundingClientRect();
+    return { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
+  }
+
+  function paintAt(p: Point) {
+    const s = brush.current;
+    if (!s) return;
+    const w = toWorld(cam, p);
+    const cell = toCell(w.x, w.y);
+    const key = cellKey(cell);
+    if (s.last === key) return;
+    s.last = key;
+    setPaint((prev) => (prev ? stroke(prev, cell, s.erase) : prev));
+  }
+
+  function onFieldPointerDown(e: PointerEvent<HTMLDivElement>) {
+    if (!(e.target as Element).closest(".menu")) setMenu(null);
+    if ((e.target as Element).closest(".tile, .region-tag, .paint-bar, .menu")) return;
+    if (camera === null) setCamera(cam);
+    const p = local(e);
+    if (e.button === 1) e.preventDefault();
+    if (paint && e.button === 0 && !space) {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      brush.current = { pointerId: e.pointerId, erase: e.shiftKey || e.altKey, last: null };
+      paintAt(p);
+    } else if (e.button === 1 || (e.button === 0 && (space || !paint))) {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      pan.current = { pointerId: e.pointerId, start: p, camera: cam };
+      setPanning(true);
+    }
+  }
+
+  function onFieldPointerMove(e: PointerEvent<HTMLDivElement>) {
+    const p = local(e);
+    const moving = pan.current;
+    if (moving && moving.pointerId === e.pointerId) {
+      setCamera({
+        ...moving.camera,
+        x: moving.camera.x + p.x - moving.start.x,
+        y: moving.camera.y + p.y - moving.start.y,
+      });
+    } else if (brush.current?.pointerId === e.pointerId) {
+      paintAt(p);
+    }
+  }
+
+  function onFieldPointerUp(e: PointerEvent<HTMLDivElement>) {
+    if (pan.current?.pointerId === e.pointerId) {
+      pan.current = null;
+      setPanning(false);
+    }
+    if (brush.current?.pointerId === e.pointerId) brush.current = null;
+  }
+
+  async function savePaint() {
+    if (!paint) return;
+    const cells = [...paint.cells.values()];
+    const saved =
+      paint.id === null
+        ? await createRegion(paint.name, cells)
+        : await updateRegion(paint.id, paint.name, cells);
+    if (saved) setPaint(null);
+  }
+
+  async function deletePainted() {
+    if (!paint?.id) return;
+    await deleteRegion(paint.id);
+    setPaint(null);
+  }
+
+  const showGrid = dragging !== null || paint !== null;
+  const gridCells = showGrid && size.width > 0 ? cellsIn(visible(cam, size.width, size.height)) : [];
+  const hotRegion = target ? byCell.get(cellKey(target))?.id : undefined;
+  const hovered = hover && !dragging && !paint ? tiles.find((t) => t.key === hover) : undefined;
+  const menuTile: TileData | undefined = menu ? tiles.find((t) => t.key === menu.key) : undefined;
+  const outside = tiles.filter((t) => !byCell.has(cellKey(t.cell))).length;
+
+  let card = null;
+  if (hovered) {
+    const s = toScreen(cam, center(hovered.cell));
+    const reach = (TILE_W / 2 + 10) * cam.zoom;
+    const right = s.x + reach + CARD_W <= size.width || size.width === 0;
+    const top = Math.max(8, Math.min(s.y - (TILE_H / 2) * cam.zoom, size.height - 240));
+    const region = byCell.get(cellKey(hovered.cell));
+    card = (
+      <HoverCard
+        tile={hovered}
+        regionName={region?.name ?? null}
+        waitingSessions={waitingSessions}
+        now={now}
+        left={right ? s.x + reach : s.x - reach - CARD_W}
+        top={top}
+      />
+    );
+  }
+
+  const className = ["field", panning ? "panning" : "", paint ? "painting" : "", space ? "space" : ""]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <>
+      <div
+        ref={fieldRef}
+        className={className}
+        onPointerDown={onFieldPointerDown}
+        onPointerMove={onFieldPointerMove}
+        onPointerUp={onFieldPointerUp}
+        onPointerCancel={onFieldPointerUp}
+        aria-label="Projects"
+      >
+        <div className="world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})` }}>
+          {regions.map((region) => {
+            if (paint?.id === region.id) return null;
+            const tint = regionTint(region);
+            return region.cells.map((cell) => {
+              const c = center(cell);
+              return (
+                <span
+                  key={`${region.id} ${cellKey(cell)}`}
+                  className="floor"
+                  style={{
+                    left: c.x - FLOOR_W / 2,
+                    top: c.y - FLOOR_H / 2,
+                    background: region.id === hotRegion ? tint.hot : tint.floor,
+                  }}
+                />
+              );
+            });
+          })}
+          {gridCells.map((cell) => {
+            const c = center(cell);
+            return (
+              <span
+                key={`grid ${cellKey(cell)}`}
+                className="grid-cell"
+                style={{ left: c.x - TILE_W / 2, top: c.y - TILE_H / 2 }}
+              />
+            );
+          })}
+          {paint &&
+            [...paint.cells.values()].map((cell) => {
+              const c = center(cell);
+              return (
+                <span
+                  key={`paint ${cellKey(cell)}`}
+                  className="paint-cell"
+                  style={{ left: c.x - TILE_W / 2, top: c.y - TILE_H / 2 }}
+                />
+              );
+            })}
+          {target && (
+            <span
+              className="ghost"
+              style={{ left: center(target).x - TILE_W / 2, top: center(target).y - TILE_H / 2 }}
+            />
+          )}
+          {tiles.map((tile) => (
+            <Tile
+              key={tile.key}
+              tile={tile}
+              now={now}
+              lifted={hover === tile.key && !dragging}
+              waiting={waitingProjects.has(tile.key)}
+              flash={flash === tile.key}
+              handlers={handlers}
+            />
+          ))}
+          {regions.map((region) => {
+            if (paint?.id === region.id) return null;
+            const tint = regionTint(region);
+            const at = tagPosition(region.cells);
+            const inside = tilesIn(region, tiles);
+            const live = inside.reduce((sum, t) => sum + t.live, 0);
+            return (
+              <button
+                type="button"
+                key={`tag ${region.id}`}
+                className="region-tag"
+                style={{
+                  left: at.x,
+                  top: at.y,
+                  background: tint.labelBg,
+                  color: tint.labelFg,
+                  borderColor: region.id === hotRegion ? tint.labelFg : tint.labelEdge,
+                }}
+                title="Edit this region"
+                disabled={paint !== null}
+                onClick={() => setPaint(editPaint(region))}
+              >
+                {region.name}
+                <span className="count">
+                  {inside.length}
+                  {live > 0 ? ` · ${live} live` : ""}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {card}
+        {menu && menuTile && (
+          <div className="menu" role="menu" style={{ left: menu.x, top: menu.y }}>
+            <button
+              type="button"
+              role="menuitem"
+              autoFocus
+              onClick={() => {
+                setMenu(null);
+                openProject(menuTile.key);
+              }}
+            >
+              Open latest session
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                void setHidden(menuTile.key, true);
+              }}
+            >
+              Hide project
+            </button>
+          </div>
+        )}
+        {paint && (
+          <PaintBar
+            editing={paint.id !== null}
+            name={paint.name}
+            cells={paint.cells.size}
+            onName={(name) => setPaint({ ...paint, name })}
+            onSave={() => void savePaint()}
+            onCancel={() => setPaint(null)}
+            onDelete={() => void deletePainted()}
+          />
+        )}
+        {overview === null && loadError === null && <p className="empty">Reading your projects…</p>}
+        {overview !== null && tiles.length === 0 && (
+          <p className="empty">
+            {overview.hidden.length > 0
+              ? `All ${plural(overview.hidden.length, "project is", "projects are")} hidden.`
+              : "No Claude Code projects yet. A project appears here once the CLI has run a session in it."}
+          </p>
+        )}
+      </div>
+      <HiveFooter
+        outside={outside}
+        hidden={overview?.hidden ?? []}
+        painting={paint !== null}
+        onShow={(key) => void setHidden(key, false)}
+        onNewRegion={() => setPaint(newPaint())}
+        onTidy={() => void tidy()}
+        onFit={() => setCamera(fitCamera())}
+      />
+    </>
+  );
+}
+
+function tileElement(field: HTMLElement | null, key: string): HTMLButtonElement | undefined {
+  const tiles = field?.querySelectorAll<HTMLButtonElement>(".tile") ?? [];
+  return [...tiles].find((el) => el.dataset.key === key);
+}

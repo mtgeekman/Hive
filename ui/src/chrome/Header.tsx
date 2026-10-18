@@ -1,0 +1,70 @@
+import { useHive } from "../store";
+
+function Logo() {
+  return (
+    <svg width="26" height="30" viewBox="0 0 26 30" aria-hidden="true">
+      <path d="M13 1.5 L24.5 8 L24.5 22 L13 28.5 L1.5 22 L1.5 8 Z" fill="none" stroke="var(--honey)" strokeWidth="2" />
+      <path d="M13 9.5 L18 12.4 L18 17.6 L13 20.5 L8 17.6 L8 12.4 Z" fill="var(--honey)" />
+    </svg>
+  );
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** The header: home, the search box that opens Ctrl K, and the status chips. */
+export function Header() {
+  const live = useHive((s) => s.overview?.live);
+  const sideJobs = useHive((s) => s.sideJobs);
+  const waiting = useHive((s) => s.waiting);
+  const back = useHive((s) => s.back);
+  const openPalette = useHive((s) => s.setPaletteOpen);
+  const openSession = useHive((s) => s.openSession);
+
+  return (
+    <header className="header">
+      <button type="button" className="logo" aria-label="Hive, all projects" onClick={back}>
+        <Logo />
+        <span>Hive</span>
+      </button>
+      <button type="button" className="search-trigger" onClick={() => openPalette(true)}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M20 20l-3.5-3.5" />
+        </svg>
+        <span className="placeholder">Jump to a project or session</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+      <div className="chips">
+        {live && live.sessions !== null && (
+          <span className="chip" title={`${live.busy} busy`}>
+            <span className={`live-dot${live.busy > 0 ? " pulse" : ""}`} />
+            {plural(live.sessions, "live session", "live sessions")}
+          </span>
+        )}
+        {live && live.sessions === null && live.unavailable !== null && (
+          <span className="chip unknown" title={live.unavailable}>
+            Live status unknown
+          </span>
+        )}
+        {sideJobs > 0 && (
+          <span className="chip">
+            <span className="side-job" />
+            {plural(sideJobs, "side job", "side jobs")}
+          </span>
+        )}
+        {waiting.length > 0 && (
+          <button
+            type="button"
+            className="chip needs-you"
+            onClick={() => openSession(waiting[0]!.project, waiting[0]!.session)}
+          >
+            <span className="dot" />
+            {waiting.length} needs you
+          </button>
+        )}
+      </div>
+    </header>
+  );
+}

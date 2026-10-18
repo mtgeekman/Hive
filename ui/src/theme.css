@@ -1,0 +1,186 @@
+/* Hive's visual system (spec Defaults, from the design canvas). Dark only: a light theme is a
+   spec non-goal. Fonts are bundled from the @fontsource packages (SIL OFL); nothing is fetched. */
+
+:root {
+  --ground: #0d1015;
+  --panel: #11151b;
+  --panel-raised: #141920;
+  --card: #161c24;
+  --hairline: #222a34;
+  --edge: #262e39;
+  --edge-strong: #2e3744;
+  --card-edge: #2b3542;
+
+  --text: #e7eaef;
+  --text-soft: #d5dbe4;
+  --text-muted: #a3adbb;
+  --text-faint: #8c96a5;
+
+  --honey: #f2b33d;
+  --honey-hover: #ffc65a;
+  --honey-ink: #1d1505;
+  --honey-text: #f6cb6e;
+  --honey-ground: #2a2110;
+  --honey-edge: #5c4517;
+  --blue: #6ab7ff;
+  --blue-text: #c3e0fc;
+  --green: #7fb59a;
+  --coral: #e98a73;
+  --coral-ground: #2b1814;
+  --coral-edge: #6b3a2f;
+  --idle: #5b6676;
+
+  --chip-ground: #131b25;
+  --chip-edge: #22303f;
+  --chip-text: #c9d6e4;
+  --hover-ground: #1c232d;
+
+  --font-label: "Space Grotesk", system-ui, sans-serif;
+  --font-ui: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --hex: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* A component's own display rule must not undo `hidden`. */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--honey);
+  outline-offset: 2px;
+}
+
+kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  border: 1px solid var(--edge-strong);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.hex {
+  clip-path: var(--hex);
+}
+
+@keyframes hive-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.live-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+  flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .live-dot.pulse {
+    animation: hive-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  background: transparent;
+  border: 1px solid var(--edge-strong);
+  border-radius: 8px;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+.button:hover {
+  background: var(--hover-ground);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.button.accent {
+  background: var(--honey);
+  border-color: var(--honey);
+  color: var(--honey-ink);
+  font-weight: 600;
+}
+
+.button.accent:hover {
+  background: var(--honey-hover);
+}
+
+.text-input {
+  height: 36px;
+  padding: 0 10px;
+  background: var(--ground);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  color: var(--text);
+  outline: none;
+}
+
+.text-input:focus {
+  border-color: var(--honey);
+}

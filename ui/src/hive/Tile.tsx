@@ -1,0 +1,86 @@
+import { memo, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import type { Tile as TileData } from "../generated/core";
+import { ago, freshness, tint } from "./fade";
+import { center, TILE_H, TILE_W } from "./geometry";
+
+export type TileHandlers = {
+  onPointerDown(tile: TileData, e: PointerEvent<HTMLButtonElement>): void;
+  onPointerMove(e: PointerEvent<HTMLButtonElement>): void;
+  onPointerUp(e: PointerEvent<HTMLButtonElement>): void;
+  onClick(tile: TileData, e: MouseEvent<HTMLButtonElement>): void;
+  onKeyDown(tile: TileData, e: KeyboardEvent<HTMLButtonElement>): void;
+  onContextMenu(tile: TileData, e: MouseEvent<HTMLButtonElement>): void;
+  onHover(key: string | null): void;
+};
+
+type Props = {
+  tile: TileData;
+  now: number;
+  lifted: boolean;
+  waiting: boolean;
+  flash: boolean;
+  handlers: TileHandlers;
+};
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** One project's hex, drawn as a rim hex with an inset fill hex, as on the canvas. */
+export const Tile = memo(function Tile({ tile, now, lifted, waiting, flash, handlers }: Props) {
+  const f = freshness(tile.lastActiveMs, now);
+  const colors = tint(tile.hue, f, lifted);
+  const meta = f > 0.3 ? "#b4becb" : "var(--text-faint)";
+  const c = center(tile.cell);
+  const when = ago(tile.lastActiveMs, now);
+  const label =
+    `${tile.name}, active ${when}` +
+    (tile.live > 0 ? `, ${plural(tile.live, "live session", "live sessions")}` : "") +
+    (waiting ? ", needs your input" : "") +
+    ". Enter opens the latest session; Shift and the arrow keys move the tile.";
+  return (
+    <button
+      type="button"
+      className={`tile${flash ? " flash" : ""}`}
+      data-key={tile.key}
+      aria-label={label}
+      draggable={false}
+      style={{ left: c.x - TILE_W / 2, top: c.y - TILE_H / 2, background: colors.rim }}
+      onPointerDown={(e) => handlers.onPointerDown(tile, e)}
+      onPointerMove={handlers.onPointerMove}
+      onPointerUp={handlers.onPointerUp}
+      onPointerCancel={handlers.onPointerUp}
+      onClick={(e) => handlers.onClick(tile, e)}
+      onKeyDown={(e) => handlers.onKeyDown(tile, e)}
+      onContextMenu={(e) => handlers.onContextMenu(tile, e)}
+      onPointerEnter={() => handlers.onHover(tile.key)}
+      onPointerLeave={() => handlers.onHover(null)}
+      onFocus={() => handlers.onHover(tile.key)}
+      onBlur={() => handlers.onHover(null)}
+    >
+      <span className="tile-fill" style={{ background: colors.fill }}>
+        <span className="tile-name">{tile.name}</span>
+        <span className="tile-ago" style={{ color: meta }}>
+          {when}
+        </span>
+        {tile.live > 0 && (
+          <span className="tile-state live">
+            <span className={`live-dot${tile.busy > 0 ? " pulse" : ""}`} />
+            {tile.live} live
+          </span>
+        )}
+        {waiting && (
+          <span className="tile-state waiting">
+            <span className="dot" />
+            needs you
+          </span>
+        )}
+        {tile.live === 0 && !waiting && (
+          <span className="tile-state" style={{ color: meta }}>
+            {plural(tile.sessions.length, "session", "sessions")}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+});
