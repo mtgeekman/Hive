@@ -32,7 +32,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::child_env;
-use crate::event::{Event, parse};
+use crate::event::{Event, parse_counted};
 use crate::lines::{Line, LineReader};
 use crate::outbound::Outbound;
 
@@ -153,6 +153,9 @@ pub struct ChildEvent {
 pub enum ChildEventKind {
     /// One stdout line.
     Event(Event),
+    /// The next `Event` was read only after this many lone-surrogate escapes in its line were
+    /// replaced (see [`crate::json`]).
+    Repaired(usize),
     /// A stdout line longer than 16 MiB, skipped. Holds its length in bytes.
     Oversize(usize),
     /// Reading stdout failed; no more lines come from this child.
@@ -442,9 +445,15 @@ async fn read_stdout<R: AsyncRead + Unpin>(
         };
         let kind = match read {
             Ok(Line::Complete) => {
-                let Some(event) = decode(lines.line()) else {
+                let Some((event, repaired)) = decode(lines.line()) else {
                     continue;
                 };
+                if repaired > 0 {
+                    let kind = ChildEventKind::Repaired(repaired);
+                    if events.send(ChildEvent { child: id, kind }).await.is_err() {
+                        return None;
+                    }
+                }
                 if let Event::ControlRequest(request) = &event
                     && let Some(answer) = request.automatic_answer()
                 {
@@ -464,18 +473,22 @@ async fn read_stdout<R: AsyncRead + Unpin>(
     }
 }
 
-/// One stdout line as an event; `None` for a blank line.
-fn decode(bytes: &[u8]) -> Option<Event> {
+/// One stdout line as an event, with the number of lone-surrogate escapes repaired to read it;
+/// `None` for a blank line.
+fn decode(bytes: &[u8]) -> Option<(Event, usize)> {
     let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return None;
     }
     Some(match std::str::from_utf8(bytes) {
-        Ok(line) => parse(line),
-        Err(e) => Event::NotJson {
-            line: String::from_utf8_lossy(bytes).into_owned(),
-            error: format!("not UTF-8: {e}"),
-        },
+        Ok(line) => parse_counted(line),
+        Err(e) => (
+            Event::NotJson {
+                line: String::from_utf8_lossy(bytes).into_owned(),
+                error: format!("not UTF-8: {e}"),
+            },
+            0,
+        ),
     })
 }
 
@@ -720,6 +733,28 @@ mod tests {
         assert!(lines < 10, "read {lines} lines");
     }
 
+    /// Review R2-1: a line read only after a lone-surrogate repair is reported, never silent.
+    #[tokio::test]
+    async fn r2_1_a_repaired_line_is_reported_before_its_event() {
+        let stdout: &[u8] =
+            b"{\"type\":\"result\",\"result\":\"cut \\ud83d\"}\n{\"type\":\"result\"}\n";
+        let (events, mut received) = mpsc::channel(8);
+        let (answers, _answers) = mpsc::unbounded_channel();
+        let (_exited, exit_seen) = oneshot::channel();
+        let problem =
+            read_stdout(ChildId(1), stdout, events, answers, exit_seen, READER_GRACE).await;
+        assert_eq!(problem, None);
+        let mut kinds = Vec::new();
+        while let Ok(event) = received.try_recv() {
+            kinds.push(match event.kind {
+                ChildEventKind::Repaired(n) => format!("repaired {n}"),
+                ChildEventKind::Event(e) => e.kind().to_owned(),
+                other => format!("{other:?}"),
+            });
+        }
+        assert_eq!(kinds, ["repaired 1", "result", "result"]);
+    }
+
     #[test]
     fn args_follow_the_recorded_order() {
         let mut options = SpawnOptions::new(".", Some(SessionStart::Fork("abc".into())));
@@ -768,9 +803,9 @@ mod tests {
         assert_eq!(decode(b"  \r"), None);
         assert!(matches!(
             decode(b"{\"type\":\"result\"}\r"),
-            Some(Event::Result(_))
+            Some((Event::Result(_), 0))
         ));
-        let Some(Event::NotJson { error, .. }) = decode(b"{\"type\":\"x\xff\"}") else {
+        let Some((Event::NotJson { error, .. }, 0)) = decode(b"{\"type\":\"x\xff\"}") else {
             panic!()
         };
         assert!(error.starts_with("not UTF-8"));

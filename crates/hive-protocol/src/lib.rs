@@ -9,6 +9,7 @@ pub mod child_env;
 pub mod control;
 pub mod driver;
 pub mod event;
+pub mod json;
 mod lines;
 pub mod message;
 pub mod outbound;
@@ -21,6 +22,6 @@ pub use control::{
 pub use driver::{
     Child, ChildEvent, ChildEventKind, ChildId, Closed, Driver, Exit, SessionStart, SpawnOptions,
 };
-pub use event::{Event, parse};
+pub use event::{Event, parse, parse_counted};
 pub use outbound::{Attachment, Outbound, UserInput};
 pub use version::{Support, TESTED, Version};

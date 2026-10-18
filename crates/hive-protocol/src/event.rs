@@ -307,12 +307,21 @@ pub struct RateLimitInfo {
 
 /// Parses one stdout line. Never fails and never panics; see the module docs.
 pub fn parse(line: &str) -> Event {
-    match serde_json::from_str::<Value>(line) {
-        Ok(value) => from_value(value),
-        Err(e) => Event::NotJson {
-            line: line.to_owned(),
-            error: e.to_string(),
-        },
+    parse_counted(line).0
+}
+
+/// [`parse`], plus how many lone-surrogate escapes were replaced to read the line (see
+/// [`crate::json`]). Owners count these.
+pub fn parse_counted(line: &str) -> (Event, usize) {
+    match crate::json::from_str::<Value>(line) {
+        Ok((value, repaired)) => (from_value(value), repaired),
+        Err(e) => (
+            Event::NotJson {
+                line: line.to_owned(),
+                error: e.to_string(),
+            },
+            0,
+        ),
     }
 }
 
@@ -605,6 +614,27 @@ mod tests {
         let e = parse("warning: something {");
         assert!(matches!(e, Event::NotJson { ref line, .. } if line == "warning: something {"));
         assert_eq!(e.kind(), "not_json");
+    }
+
+    #[test]
+    fn r2_1_a_lone_surrogate_line_still_parses_and_ends_the_turn() {
+        // A tool output cut mid-emoji: JavaScript writes the high half alone.
+        let line = r#"{"type":"result","subtype":"success","result":"cut \ud83d"}"#;
+        let (e, repaired) = parse_counted(line);
+        assert!(matches!(e, Event::Result(_)), "{e:?}");
+        assert!(e.ends_turn());
+        assert_eq!(repaired, 1);
+        assert_eq!(parse(line).kind(), "result");
+    }
+
+    #[test]
+    fn lines_without_a_lone_surrogate_are_not_repaired() {
+        let pair = r#"{"type":"result","result":"\ud83d\ude00"}"#;
+        assert!(matches!(parse_counted(pair), (Event::Result(_), 0)));
+        let escaped_text = r#"{"type":"result","result":"\\ud83d"}"#;
+        assert!(matches!(parse_counted(escaped_text), (Event::Result(_), 0)));
+        let cut = r#"{"type":"result","result":"\ud83d"#;
+        assert!(matches!(parse_counted(cut), (Event::NotJson { .. }, 0)));
     }
 
     #[test]
