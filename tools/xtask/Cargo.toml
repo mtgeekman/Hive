@@ -12,6 +12,7 @@ clap = { version = "4", features = ["derive"] }
 hive-protocol = { path = "../../crates/hive-protocol" }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt", "time"] }
 toml = "1"
 uuid = { version = "1", features = ["v4"] }
 

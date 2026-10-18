@@ -273,7 +273,7 @@ fn auth_status(program: &str) -> Result<Value, String> {
     Ok(status)
 }
 
-fn prepare_sandbox(sandbox: &Path) -> Result<(), String> {
+pub(crate) fn prepare_sandbox(sandbox: &Path) -> Result<(), String> {
     let skill_dir = sandbox.join(".claude").join("skills").join("hive-probe");
     fs::create_dir_all(&skill_dir)
         .map_err(|e| format!("cannot create {}: {e}", skill_dir.display()))?;
@@ -281,7 +281,7 @@ fn prepare_sandbox(sandbox: &Path) -> Result<(), String> {
     fs::write(&path, SKILL).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-fn reset_sandbox(sandbox: &Path) -> Result<(), String> {
+pub(crate) fn reset_sandbox(sandbox: &Path) -> Result<(), String> {
     let mut stale = vec![sandbox.join(".claude").join("settings.local.json")];
     for entry in
         fs::read_dir(sandbox).map_err(|e| format!("cannot list {}: {e}", sandbox.display()))?
@@ -303,7 +303,7 @@ fn reset_sandbox(sandbox: &Path) -> Result<(), String> {
 
 /// An absolute path with no `..` and no Windows `\\?\` prefix: the form the CLI sees as its
 /// working directory, and so the form its project folder name is made from.
-fn plain_absolute(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn plain_absolute(path: &Path) -> Result<PathBuf, String> {
     let canonical =
         fs::canonicalize(path).map_err(|e| format!("cannot resolve {}: {e}", path.display()))?;
     let text = canonical.to_string_lossy();
@@ -320,24 +320,8 @@ fn home_dir() -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{fake_claude, repo};
     use serde_json::json;
-
-    fn repo() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-    }
-
-    /// fake-claude from the same build. `cargo test --workspace` builds it before any test runs.
-    fn fake_claude() -> PathBuf {
-        let deps = std::env::current_exe().unwrap();
-        let dir = deps.parent().unwrap().parent().unwrap();
-        let exe = dir.join(format!("fake-claude{}", std::env::consts::EXE_SUFFIX));
-        assert!(
-            exe.is_file(),
-            "{} is missing; run `cargo test --workspace` so it is built",
-            exe.display()
-        );
-        exe
-    }
 
     fn fixture_rows(probe: &str) -> Vec<Value> {
         let path = repo().join(format!("fixtures/cli-2.1.296/stream/{probe}.jsonl"));

@@ -4,12 +4,16 @@
 //!   could not run.
 //! - `synth`: a synthetic Claude data root for the bench (see [`synth`]).
 //! - `record-fixtures`: re-record the CLI fixtures from the real CLI (see [`record`]).
+//! - `smoke`: the real-CLI smoke script, through Hive's own driver (see [`smoke`]).
 
 mod gates;
 mod layout;
 mod record;
 mod rng;
+mod smoke;
 mod synth;
+#[cfg(test)]
+mod testing;
 mod time;
 mod walk;
 
@@ -63,6 +67,22 @@ enum Command {
         #[arg(long, default_value = "claude")]
         program: String,
     },
+    /// Smoke-test the real CLI through Hive's driver (needs its login; spends Haiku turns).
+    Smoke {
+        /// Sandbox project the checks run in; defaults to Hive-sandbox beside the repository.
+        #[arg(long)]
+        sandbox: Option<PathBuf>,
+        /// The CLI to test.
+        #[arg(long, default_value = "claude")]
+        program: String,
+        /// Run the checks on a CLI version Hive was not tested on.
+        #[arg(long)]
+        allow_untested: bool,
+        /// Run the checks against fake-claude (build it first) replaying the committed
+        /// fixtures of the newest tested version: no login, no tokens.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 fn workspace_root() -> PathBuf {
@@ -102,7 +122,85 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::Smoke {
+            sandbox,
+            program,
+            allow_untested,
+            dry_run,
+        } => {
+            let sandbox = sandbox.unwrap_or_else(|| workspace_root().join("../Hive-sandbox"));
+            run_smoke(sandbox, program, allow_untested, dry_run)
+        }
     }
+}
+
+fn run_smoke(sandbox: PathBuf, program: String, allow_untested: bool, dry_run: bool) -> ExitCode {
+    let outcomes = (|| -> Result<_, String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("cannot start a runtime: {e}"))?;
+        if dry_run {
+            let target = smoke::Target::Fake {
+                program: built_fake_claude()?,
+                fixtures: workspace_root().join("fixtures").join(format!(
+                    "cli-{}",
+                    hive_protocol::TESTED
+                        .iter()
+                        .max()
+                        .expect("a tested version")
+                )),
+            };
+            return Ok(runtime.block_on(smoke::run_checks(&target, allow_untested, &|| Ok(()))));
+        }
+        record::prepare_sandbox(&sandbox)?;
+        let sandbox = record::plain_absolute(&sandbox)?;
+        let target = smoke::Target::Real {
+            program: program.clone().into(),
+            sandbox: sandbox.clone(),
+        };
+        runtime.block_on(async {
+            smoke::require_login(&program.clone().into()).await?;
+            let reset = || record::reset_sandbox(&sandbox);
+            Ok(smoke::run_checks(&target, allow_untested, &reset).await)
+        })
+    })();
+    let outcomes = match outcomes {
+        Ok(outcomes) => outcomes,
+        Err(e) => {
+            eprintln!("smoke: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut failed = 0;
+    for (name, outcome) in &outcomes {
+        match outcome {
+            Ok(note) => println!("smoke: PASS {name}: {note}"),
+            Err(why) => {
+                failed += 1;
+                println!("smoke: FAIL {name}: {why}");
+            }
+        }
+    }
+    if failed > 0 {
+        eprintln!("smoke: {failed} of {} checks failed", outcomes.len());
+        return ExitCode::FAILURE;
+    }
+    println!("smoke: all {} checks passed", outcomes.len());
+    ExitCode::SUCCESS
+}
+
+/// fake-claude from the build xtask runs from.
+fn built_fake_claude() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find xtask itself: {e}"))?;
+    let path = exe.with_file_name(format!("fake-claude{}", std::env::consts::EXE_SUFFIX));
+    if !path.is_file() {
+        return Err(format!(
+            "{} is missing; run `cargo build -p fake-claude` first",
+            path.display()
+        ));
+    }
+    Ok(path)
 }
 
 fn run_gates(root: PathBuf) -> ExitCode {
