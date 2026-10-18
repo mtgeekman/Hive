@@ -9,7 +9,7 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::claude_paths;
 
@@ -72,9 +72,10 @@ impl Chunk {
     }
 }
 
-/// Reads complete lines backwards from the end of the file, one chunk per call.
+/// Reads complete lines backwards from the end of the file, one chunk per call. The file is
+/// opened for each read and closed after it, so a history read left paused holds no handle.
 pub struct Backward {
-    file: File,
+    path: PathBuf,
     /// Bytes `[0, next)` are unread.
     next: u64,
     /// Bytes `[next, next + carry.len())`: the front of the file's unreturned part, ending with
@@ -94,10 +95,10 @@ impl Backward {
 
     /// [`Backward::open`] with a chosen chunk size and line cap (tests use small ones).
     pub fn open_with(path: &Path, chunk: usize, max_line: usize) -> io::Result<Self> {
-        let file = claude_paths::open(path)?;
+        let mut file = claude_paths::open(path)?;
         let len = file.metadata()?.len();
         let mut reader = Self {
-            file,
+            path: path.to_owned(),
             next: len,
             carry: Vec::new(),
             skipping: None,
@@ -108,7 +109,7 @@ impl Backward {
         // Everything after the last newline is a line still being written: find that newline.
         while reader.next > 0 {
             let start = reader.next.saturating_sub(chunk as u64);
-            let mut data = read_range(&mut reader.file, start, reader.next)?;
+            let mut data = read_range(&mut file, start, reader.next)?;
             reader.next = start;
             if let Some(nl) = memchr::memrchr(b'\n', &data) {
                 data.truncate(nl + 1);
@@ -162,7 +163,7 @@ impl Backward {
             }
             // Only one line, perhaps partial: read further back for its start.
             let start = self.next.saturating_sub(self.chunk as u64);
-            let mut data = read_range(&mut self.file, start, self.next)?;
+            let mut data = read_range(&mut claude_paths::open(&self.path)?, start, self.next)?;
             data.extend_from_slice(&self.carry);
             self.next = start;
             self.carry = data;
@@ -180,7 +181,7 @@ impl Backward {
     fn skip_step(&mut self, line_end: u64) -> io::Result<Option<Chunk>> {
         let start = self.next.saturating_sub(self.chunk as u64);
         let data = if self.next > 0 {
-            read_range(&mut self.file, start, self.next)?
+            read_range(&mut claude_paths::open(&self.path)?, start, self.next)?
         } else {
             Vec::new()
         };

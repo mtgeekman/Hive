@@ -5,4 +5,5 @@
 //! (`reference/protocol-findings`, section c) and the 2.1.296 fixtures.
 
 pub mod line;
+pub mod open;
 pub mod read;

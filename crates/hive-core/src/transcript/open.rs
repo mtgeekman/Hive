@@ -1,0 +1,214 @@
+//! One session's transcript, open in Hive: its render model, the history still to read behind
+//! the tail, and the reader for what the CLI appends.
+//!
+//! A cold open reads back from the end only until the last screen of messages is in hand
+//! (protocol-findings c: one MiB covered 50 messages in at least 90% of sessions, the worst
+//! took 3.33 MB). The rest of the history comes one chunk per [`OpenTranscript::read_history`]
+//! call, which the owner runs off the UI thread.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use hive_protocol::message::{ContentBlock, ToolResultContent, UserContent};
+
+use crate::claude_paths;
+use crate::render::{Change, PayloadRef, Transcript};
+use crate::transcript::line::{self, Body, Line};
+use crate::transcript::read::{Backward, CHUNK, Forward, Growth, MAX_LINE};
+
+/// Prompts and replies a cold open reads before showing the session.
+pub const TAIL_MESSAGES: usize = 50;
+/// Bytes a cold open reads at most before showing the session, whatever it found.
+pub const TAIL_BYTES: u64 = 4 << 20;
+
+pub struct OpenTranscript {
+    path: PathBuf,
+    model: Transcript,
+    /// `None` once the start of the file has been read.
+    history: Option<Backward>,
+    growth: Forward,
+    chunk: usize,
+    tail: (usize, u64),
+    rebuilds: u32,
+}
+
+/// A content block's whole payload, read back from disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Payload {
+    Text(String),
+    /// An image or a document, base64 as the transcript holds it.
+    Data {
+        media_type: Option<String>,
+        base64: String,
+    },
+}
+
+impl OpenTranscript {
+    /// Opens the transcript at `path` and reads its tail.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        Self::open_with(path, CHUNK, TAIL_MESSAGES, TAIL_BYTES)
+    }
+
+    /// [`OpenTranscript::open`] with a chosen chunk size and tail (tests use small ones).
+    pub fn open_with(path: &Path, chunk: usize, messages: usize, bytes: u64) -> io::Result<Self> {
+        let history = Backward::open_with(path, chunk, MAX_LINE)?;
+        let growth = Forward::new_with(path, history.end(), chunk, MAX_LINE)?;
+        let mut open = Self {
+            path: path.to_owned(),
+            model: Transcript::new(),
+            history: Some(history),
+            growth,
+            chunk,
+            tail: (messages, bytes),
+            rebuilds: 0,
+        };
+        let mut read = 0;
+        while open.history.is_some() && open.model.messages() < messages && read < bytes {
+            read += open.history_step()?.1;
+        }
+        Ok(open)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn model(&self) -> &Transcript {
+        &self.model
+    }
+
+    /// Whether the whole file has been read.
+    pub fn history_done(&self) -> bool {
+        self.history.is_none()
+    }
+
+    /// How many times the file was found rewritten and read again from scratch.
+    pub fn rebuilds(&self) -> u32 {
+        self.rebuilds
+    }
+
+    /// Reads one more chunk of history. Returns nothing once the start of the file is read.
+    pub fn read_history(&mut self) -> io::Result<Vec<Change>> {
+        Ok(self.history_step()?.0)
+    }
+
+    /// One chunk back, and how many bytes it held.
+    fn history_step(&mut self) -> io::Result<(Vec<Change>, u64)> {
+        let Some(history) = &mut self.history else {
+            return Ok((Vec::new(), 0));
+        };
+        match history.next_chunk()? {
+            Some(chunk) => {
+                let read = chunk.data.len() as u64;
+                Ok((self.model.add(&chunk), read))
+            }
+            None => {
+                self.history = None;
+                Ok((self.model.set_complete(), 0))
+            }
+        }
+    }
+
+    /// Reads every complete line the CLI appended since the last call. A file found rewritten
+    /// is read again from scratch: every old item is removed and the new tail inserted.
+    pub fn read_growth(&mut self) -> io::Result<Vec<Change>> {
+        let mut changes = Vec::new();
+        loop {
+            match self.growth.read(&self.path)? {
+                Growth::Nothing => return Ok(changes),
+                Growth::Lines(chunk) => changes.extend(self.model.add(&chunk)),
+                Growth::Replaced => {
+                    let old = self.model.items();
+                    let (messages, bytes) = self.tail;
+                    let rebuilds = self.rebuilds + 1;
+                    *self = Self::open_with(&self.path.clone(), self.chunk, messages, bytes)?;
+                    self.rebuilds = rebuilds;
+                    let mut changes: Vec<Change> = old
+                        .into_iter()
+                        .map(|item| Change::Remove { id: item.id })
+                        .collect();
+                    changes.extend(
+                        self.model
+                            .items()
+                            .into_iter()
+                            .map(|item| Change::Upsert { item }),
+                    );
+                    return Ok(changes);
+                }
+            }
+        }
+    }
+
+    /// The whole payload a preview or an attachment points at.
+    pub fn payload(&self, source: PayloadRef) -> io::Result<Payload> {
+        let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
+        let mut file = claude_paths::open(&self.path)?;
+        let mut bytes = read_exact_at(&mut file, source.offset, source.len + 1)?;
+        if bytes.pop() != Some(b'\n') {
+            return Err(bad("the payload's line no longer ends where it did"));
+        }
+        let Line::Message(message) = line::parse(&bytes).line else {
+            return Err(bad("the payload's line is not a conversation line"));
+        };
+        let block = source.block as usize;
+        let blocks = match message.body {
+            Body::Assistant(a) => a.content,
+            Body::User(u) => match u.content {
+                UserContent::Blocks(blocks) => blocks,
+                UserContent::Text(text) if block == 0 => return Ok(Payload::Text(text)),
+                UserContent::Text(_) => return Err(bad("no such block")),
+            },
+            _ => return Err(bad("the payload's line has no content blocks")),
+        };
+        let block = blocks
+            .into_iter()
+            .nth(block)
+            .ok_or_else(|| bad("no such block"))?;
+        Ok(match block {
+            ContentBlock::Text(t) => Payload::Text(t.text),
+            ContentBlock::Thinking(t) => Payload::Text(t.thinking),
+            ContentBlock::ToolUse(t) => {
+                Payload::Text(serde_json::to_string(&t.input).unwrap_or_default())
+            }
+            ContentBlock::ToolResult(r) => Payload::Text(match r.content {
+                ToolResultContent::Text(text) => text,
+                ToolResultContent::Blocks(blocks) => blocks
+                    .into_iter()
+                    .filter_map(|b| match b {
+                        ContentBlock::Text(t) => Some(t.text),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            }),
+            ContentBlock::Image(image) => data(image.source),
+            ContentBlock::Document(doc) => match doc.source.kind.as_str() {
+                "text" => Payload::Text(doc.source.data.unwrap_or_default()),
+                _ => data(doc.source),
+            },
+            ContentBlock::ToolReference(r) => Payload::Text(r.tool_name),
+            ContentBlock::Unknown(_) => return Err(bad("a block Hive does not model")),
+        })
+    }
+}
+
+fn data(source: hive_protocol::message::Source) -> Payload {
+    Payload::Data {
+        media_type: source.media_type,
+        base64: source.data.unwrap_or_default(),
+    }
+}
+
+fn read_exact_at(file: &mut std::fs::File, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(len).read_to_end(&mut bytes)?;
+    if (bytes.len() as u64) < len {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "the file is shorter than the payload's line",
+        ));
+    }
+    Ok(bytes)
+}
