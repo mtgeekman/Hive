@@ -8,6 +8,10 @@
 //! (to a separate folder). It fails if any file changed, appeared or disappeared, if any
 //! read failed, or if anything panicked. The corpus report lists every session with lines
 //! Hive could not fully read.
+//!
+//! The manifest comparison is the check. The read-only marking only makes a write fail at the
+//! moment it is tried, where the operating system enforces it: on Windows, and for users
+//! other than root elsewhere (root ignores it, as in the Linux CI container).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -348,14 +352,24 @@ mod tests {
         assert!(found[2].starts_with("removed:") && found[2].ends_with("two.jsonl"));
     }
 
+    /// F1: asserts the marking itself, not that a write then fails, which root (the Linux CI
+    /// container's user) is allowed to do anyway.
     #[test]
-    fn the_copy_refuses_writes() {
+    fn f1_every_file_of_the_copy_is_marked_read_only_and_back() {
         let tmp = tempfile::tempdir().unwrap();
-        fs::create_dir_all(tmp.path().join("p")).unwrap();
-        fs::write(tmp.path().join("p/s.jsonl"), "x\n").unwrap();
+        fs::create_dir_all(tmp.path().join("p/sub")).unwrap();
+        let files = [
+            tmp.path().join("p/s.jsonl"),
+            tmp.path().join("p/sub/t.json"),
+        ];
+        for file in &files {
+            fs::write(file, "x\n").unwrap();
+        }
+        let read_only = |file: &PathBuf| fs::metadata(file).unwrap().permissions().readonly();
         set_read_only(tmp.path(), true).unwrap();
-        assert!(fs::write(tmp.path().join("p/s.jsonl"), "y\n").is_err());
+        assert!(files.iter().all(read_only), "marked");
         set_read_only(tmp.path(), false).unwrap();
+        assert!(!files.iter().any(read_only), "unmarked for removal");
     }
 
     #[test]
