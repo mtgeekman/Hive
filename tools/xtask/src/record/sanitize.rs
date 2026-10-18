@@ -369,14 +369,23 @@ fn write_fixtures(inputs: &Inputs, out: &Path, id: &Identity) -> Result<(), Stri
         }
         let path = stream_dir.join(format!("{probe}.jsonl"));
         fs::write(&path, scrub_text(&rows, id)).map_err(|e| io(&path, e))?;
-        copy_transcripts(
+        let skipped = copy_transcripts(
             inputs.transcripts,
             &sessions,
             &out.join("transcripts").join(probe),
             id,
         )?;
-        index["probes"][probe.as_str()] =
-            json!({ "sessions": sessions, "args": args, "rows": row_count });
+        for rel in &skipped {
+            eprintln!(
+                "record-fixtures: {probe}: skipped binary session file {rel} (cannot be leak-scanned)"
+            );
+        }
+        index["probes"][probe.as_str()] = json!({
+            "sessions": sessions,
+            "args": args,
+            "rows": row_count,
+            "skipped_binary": skipped,
+        });
     }
     let index_path = out.join("index.json");
     let text = serde_json::to_string_pretty(&index).expect("index serializes") + "\n";
@@ -398,13 +407,18 @@ fn write_fixtures(inputs: &Inputs, out: &Path, id: &Identity) -> Result<(), Stri
     Ok(())
 }
 
+/// Copies each session's transcript and the files beside it, scrubbed. A file under the session
+/// folder that is not UTF-8 (the CLI keeps images and other tool results there) cannot be
+/// scrubbed or leak-scanned, so it is left out and returned, as a path relative to the
+/// transcripts folder, for index.json to record.
 fn copy_transcripts(
     src_root: &Path,
     sessions: &BTreeSet<String>,
     dst_root: &Path,
     id: &Identity,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let mut skipped = Vec::new();
     for sid in sessions {
         let top = src_root.join(format!("{sid}.jsonl"));
         if !top.is_file() {
@@ -419,8 +433,18 @@ fn copy_transcripts(
             let dst = dst_root.join(&rel);
             fs::create_dir_all(dst.parent().expect("file has a parent"))
                 .map_err(|e| io(&dst, e))?;
-            let text = fs::read_to_string(&src).map_err(|e| io(&src, e))?;
-            let body = if src.extension().is_some_and(|e| e == "jsonl") {
+            let is_transcript = src.extension().is_some_and(|e| e == "jsonl");
+            let bytes = fs::read(&src).map_err(|e| io(&src, e))?;
+            let text = match String::from_utf8(bytes) {
+                Ok(text) => text,
+                // A transcript must be text; anything else beside it may be binary.
+                Err(e) if is_transcript => return Err(format!("{}: {e}", src.display())),
+                Err(_) => {
+                    skipped.push(rel.to_string_lossy().replace('\\', "/"));
+                    continue;
+                }
+            };
+            let body = if is_transcript {
                 let mut out = String::new();
                 for line in text.lines().filter(|l| !l.trim().is_empty()) {
                     let v: Value = serde_json::from_str(line)
@@ -437,7 +461,7 @@ fn copy_transcripts(
             fs::write(&dst, scrub_text(&body, id)).map_err(|e| io(&dst, e))?;
         }
     }
-    Ok(())
+    Ok(skipped)
 }
 
 fn collect(dir: &Path, base: &Path, out: &mut Vec<(PathBuf, PathBuf)>) -> std::io::Result<()> {
@@ -671,6 +695,54 @@ mod tests {
             recorded_on: "2026-10-18",
         };
         run(&inputs, &d.join("fixtures").join("cli-9.9.9"), &ident())
+    }
+
+    #[test]
+    fn f3_binary_session_files_are_skipped_and_recorded() {
+        let (d, probes) = setup(None, None);
+        let tx = d.path().join("transcripts");
+        fs::create_dir_all(tx.join("s1/tool-results")).unwrap();
+        fs::create_dir_all(tx.join("s1/subagents")).unwrap();
+        fs::write(
+            tx.join("s1.jsonl"),
+            "{\"type\":\"user\",\"sessionId\":\"s1\"}\n",
+        )
+        .unwrap();
+        fs::write(
+            tx.join("s1/tool-results/shot.jpg"),
+            [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x80],
+        )
+        .unwrap();
+        fs::write(
+            tx.join("s1/subagents/agent-a.meta.json"),
+            "{\"toolUseId\":\"t\"}",
+        )
+        .unwrap();
+        let inputs = Inputs {
+            recordings: &d.path().join("rec"),
+            probes: &probes,
+            transcripts: &tx,
+            cli_version: "9.9.9",
+            recorded_on: "2026-10-18",
+        };
+        let fx = d.path().join("fixtures").join("cli-9.9.9");
+        run(&inputs, &fx, &ident()).unwrap();
+        let p10 = fx.join("transcripts/p10");
+        assert!(p10.join("s1.jsonl").is_file());
+        assert!(
+            p10.join("s1/subagents/agent-a.meta.json").is_file(),
+            "text files still copied"
+        );
+        assert!(
+            !p10.join("s1/tool-results/shot.jpg").exists(),
+            "binary never copied unscanned"
+        );
+        let index: Value =
+            serde_json::from_str(&fs::read_to_string(fx.join("index.json")).unwrap()).unwrap();
+        assert_eq!(
+            index["probes"]["p10"]["skipped_binary"],
+            json!(["s1/tool-results/shot.jpg"])
+        );
     }
 
     #[test]
