@@ -13,7 +13,8 @@
 //! `fake-claude --version` prints the fixture folder's CLI version the way the CLI does
 //! (`2.1.296 (Claude Code)`, from `index.json`) and exits 0. `fake-claude agents --json`
 //! prints the file `FAKE_CLAUDE_AGENTS` names, as it is, and exits 0; without the variable it
-//! fails with exit code 2, which is how tests make the command fail.
+//! fails with exit code 2, which is how tests make the command fail. `fake-claude auth status`
+//! does the same with the file `FAKE_CLAUDE_AUTH` names.
 //!
 //! It writes nothing but stdout and stderr; in particular it writes no transcript.
 //!
@@ -50,7 +51,10 @@ fn main() -> ExitCode {
 fn run() -> Result<(), (u8, String)> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["agents", "--json"] {
-        return agents();
+        return print_named_file("FAKE_CLAUDE_AGENTS");
+    }
+    if args == ["auth", "status"] {
+        return print_named_file("FAKE_CLAUDE_AUTH");
     }
     let config = Config::from_env().map_err(|m| (EXIT_CONFIG, m))?;
     if std::env::args().nth(1).as_deref() == Some("--version") {
@@ -82,10 +86,9 @@ fn run() -> Result<(), (u8, String)> {
     })
 }
 
-/// `agents --json`: prints the file `FAKE_CLAUDE_AGENTS` names, as it is.
-fn agents() -> Result<(), (u8, String)> {
-    let path = std::env::var_os("FAKE_CLAUDE_AGENTS")
-        .ok_or_else(|| (EXIT_CONFIG, "FAKE_CLAUDE_AGENTS is not set".to_owned()))?;
+/// `agents --json` and `auth status`: prints the file the variable `name` names, as it is.
+fn print_named_file(name: &str) -> Result<(), (u8, String)> {
+    let path = std::env::var_os(name).ok_or_else(|| (EXIT_CONFIG, format!("{name} is not set")))?;
     let text = std::fs::read(&path).map_err(|e| {
         let shown = Path::new(&path).display();
         (EXIT_CONFIG, format!("cannot read {shown}: {e}"))

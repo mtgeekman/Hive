@@ -23,6 +23,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use hive_platform::ProcessTree;
@@ -271,10 +272,20 @@ fn command(program: &OsStr, env: &[(OsString, OsString)]) -> Command {
     cmd
 }
 
+/// Every process [`start`] has started this run.
+static STARTED: AtomicU64 = AtomicU64::new(0);
+
+/// How many `claude` processes this run has started, sessions and short commands alike: the
+/// pillar 2 spawn counter (spec Verifiers). Every spawn goes through [`start`].
+pub fn started() -> u64 {
+    STARTED.load(Ordering::Relaxed)
+}
+
 /// Spawns `cmd` suspended and lets it run inside its own process tree.
 fn start(mut cmd: Command) -> io::Result<(tokio::process::Child, ProcessTree, u32)> {
     hive_platform::prepare(cmd.as_std_mut());
     let mut process = cmd.spawn()?;
+    STARTED.fetch_add(1, Ordering::Relaxed);
     let pid = process
         .id()
         .ok_or_else(|| io::Error::other("the child exited before it started"))?;
@@ -288,9 +299,8 @@ fn start(mut cmd: Command) -> io::Result<(tokio::process::Child, ProcessTree, u3
     }
 }
 
-/// Runs a short-lived `claude` command (`--version`, and `agents --json` for hive-core's live
-/// poll; `auth status` has no caller yet) to its end, with a session child's environment and
-/// process tree. A command still running after
+/// Runs a short-lived `claude` command (`--version`, `auth status`, and `agents --json` for
+/// hive-core's live poll) to its end, with a session child's environment and process tree. A command still running after
 /// `timeout` is killed, tree and all (the command alone where there are no trees), and the
 /// result is a `TimedOut` error.
 pub async fn run_cli(

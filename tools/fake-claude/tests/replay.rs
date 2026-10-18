@@ -345,3 +345,26 @@ fn agents_prints_the_named_file_or_fails_without_one() {
         r.stderr
     );
 }
+
+#[test]
+fn auth_status_prints_the_named_file_or_fails_without_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("auth.json");
+    std::fs::write(&file, "{\"loggedIn\":false}").unwrap();
+    let named = file.to_str().unwrap();
+    let r = run(
+        Path::new("unused"),
+        &[("FAKE_CLAUDE_AUTH", named)],
+        &["auth", "status"],
+        "",
+    );
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.stdout, [json!({"loggedIn": false})]);
+    let r = run(Path::new("unused"), &[], &["auth", "status"], "");
+    assert_eq!(r.code, 2);
+    assert!(
+        r.stderr.contains("FAKE_CLAUDE_AUTH is not set"),
+        "{}",
+        r.stderr
+    );
+}

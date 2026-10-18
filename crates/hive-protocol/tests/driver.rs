@@ -13,7 +13,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use hive_protocol::driver::{ChildEventKind, run_cli};
+use hive_protocol::auth::{self, Login};
+use hive_protocol::driver::{self, ChildEventKind, run_cli};
 use hive_protocol::event::System;
 use hive_protocol::version::detect;
 use hive_protocol::{
@@ -538,6 +539,57 @@ async fn detect_reports_what_went_wrong() {
         panic!()
     };
     assert!(why.contains("FAKE_CLAUDE_FIXTURE"), "{why}");
+}
+
+fn auth_env(dir: &Path, text: &str) -> Vec<(OsString, OsString)> {
+    let file = dir.join("auth.json");
+    fs::write(&file, text).unwrap();
+    vec![("FAKE_CLAUDE_AUTH".into(), file.into())]
+}
+
+#[tokio::test]
+async fn auth_status_reads_logged_in_and_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = fake_claude();
+    let observed = r#"{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}"#;
+    let env = auth_env(tmp.path(), observed);
+    assert_eq!(auth::status(fake.as_os_str(), &env).await, Login::LoggedIn);
+    let env = auth_env(tmp.path(), r#"{"loggedIn": false}"#);
+    assert_eq!(auth::status(fake.as_os_str(), &env).await, Login::LoggedOut);
+}
+
+#[tokio::test]
+async fn auth_status_reports_what_went_wrong() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = repo().join("no-such-program.exe");
+    let Login::Unavailable(why) = auth::status(missing.as_os_str(), &[]).await else {
+        panic!()
+    };
+    assert!(why.contains("cannot run"), "{why}");
+    // fake-claude without FAKE_CLAUDE_AUTH exits 2.
+    let Login::Unavailable(why) = auth::status(fake_claude().as_os_str(), &[]).await else {
+        panic!()
+    };
+    assert!(
+        why.contains("failed") && why.contains("FAKE_CLAUDE_AUTH"),
+        "{why}"
+    );
+    let env = auth_env(tmp.path(), "Usage: claude auth");
+    let Login::Unavailable(why) = auth::status(fake_claude().as_os_str(), &env).await else {
+        panic!()
+    };
+    assert!(why.contains("did not print JSON"), "{why}");
+}
+
+#[tokio::test]
+async fn every_started_process_is_counted() {
+    let before = driver::started();
+    let tmp = tempfile::tempdir().unwrap();
+    auth::status(fake_claude().as_os_str(), &auth_env(tmp.path(), "{}")).await;
+    let missing = repo().join("no-such-program.exe");
+    auth::status(missing.as_os_str(), &[]).await;
+    // Other tests in this binary start processes too, so only a lower bound holds here.
+    assert!(driver::started() > before);
 }
 
 #[tokio::test]
