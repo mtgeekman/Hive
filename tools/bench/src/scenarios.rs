@@ -30,6 +30,8 @@ pub struct Scenario {
 const INDEX_BUDGET_MS: f64 = 100.0;
 /// Core's share of the cold-open budget, for the p90 and the worst-case transcript.
 const OPEN_BUDGET_MS: f64 = 100.0;
+/// Sessions `rescan-grown` treats as grown: a busy day's live sessions.
+const GROWN: usize = 5;
 
 pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
     let projects = root.join("projects");
@@ -46,14 +48,19 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
     let p90_path = sessions[rank.max(1) - 1].0.clone();
     let max_path = sessions[sessions.len() - 1].0.clone();
     let claude = ClaudeRoot::at(root);
-    let layout = LayoutDir::new(&Index::scan(&claude))?;
+    let scanned = Index::scan(&claude);
+    let layout = LayoutDir::new(&scanned)?;
+    let grown = grow_newest(&scanned, GROWN);
 
     Ok(vec![
         Scenario {
             name: "index",
             what: "launch, core's share: scan every project and session, load the layout".into(),
             budget_ms: Some(INDEX_BUDGET_MS),
-            run: Box::new(move || index(&claude, &layout)),
+            run: Box::new({
+                let claude = claude.clone();
+                move || index(&claude, &layout)
+            }),
         },
         Scenario {
             name: "cold-open-p90",
@@ -77,6 +84,23 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
                 .into(),
             budget_ms: None,
             run: Box::new(move || history(&max_path)),
+        },
+        Scenario {
+            name: "rescan",
+            what: "the live tick: scan again, re-reading only sessions that changed since".into(),
+            budget_ms: None,
+            run: Box::new({
+                let claude = claude.clone();
+                move || rescan(&claude, &scanned)
+            }),
+        },
+        Scenario {
+            name: "rescan-grown",
+            what: format!(
+                "the live tick with the {GROWN} newest sessions grown: their heads and tails read again"
+            ),
+            budget_ms: None,
+            run: Box::new(move || rescan(&claude, &grown)),
         },
     ])
 }
@@ -155,6 +179,31 @@ fn index(claude: &ClaudeRoot, layout: &LayoutDir) -> io::Result<String> {
         index.projects.len(),
         loaded.store.layout().projects.len(),
         index.problems.len()
+    ))
+}
+
+/// `index` with the `n` most recently modified sessions recorded one byte shorter, so a rescan
+/// reads them again as it would sessions that grew. The bench never writes the files.
+fn grow_newest(index: &Index, n: usize) -> Index {
+    let mut index = index.clone();
+    let mut sessions: Vec<_> = index
+        .projects
+        .iter_mut()
+        .flat_map(|p| p.sessions.iter_mut())
+        .collect();
+    sessions.sort_by_key(|s| std::cmp::Reverse(s.modified_ms));
+    for session in sessions.into_iter().take(n) {
+        session.size = session.size.saturating_sub(1);
+    }
+    index
+}
+
+fn rescan(claude: &ClaudeRoot, previous: &Index) -> io::Result<String> {
+    let rescan = Index::rescan(claude, previous);
+    let sessions: usize = rescan.index.projects.iter().map(|p| p.sessions.len()).sum();
+    Ok(format!(
+        "{sessions} sessions listed, {} read again",
+        rescan.reread
     ))
 }
 
@@ -262,15 +311,41 @@ mod tests {
         let names: Vec<_> = scenarios.iter().map(|s| s.name).collect();
         assert_eq!(
             names,
-            ["index", "cold-open-p90", "cold-open-max", "history-max"]
+            [
+                "index",
+                "cold-open-p90",
+                "cold-open-max",
+                "history-max",
+                "rescan",
+                "rescan-grown"
+            ]
         );
         let budgets: Vec<_> = scenarios.iter().map(|s| s.budget_ms).collect();
-        assert_eq!(budgets, [Some(100.0), Some(100.0), Some(100.0), None]);
+        assert_eq!(
+            budgets,
+            [Some(100.0), Some(100.0), Some(100.0), None, None, None]
+        );
         // Three sessions: the nearest-rank p90 is the largest one.
         let p90 = (scenarios[1].run)().unwrap();
         let max = (scenarios[2].run)().unwrap();
         assert_eq!(p90, max);
         assert!(p90.contains("messages"), "{p90}");
+    }
+
+    #[test]
+    fn rescans_read_again_only_what_changed() {
+        let _serial = serial();
+        let t = tree();
+        let mut scenarios = all(t.path()).unwrap();
+        assert_eq!(
+            (scenarios[4].run)().unwrap(),
+            "3 sessions listed, 0 read again"
+        );
+        assert_eq!(
+            (scenarios[5].run)().unwrap(),
+            "3 sessions listed, 3 read again",
+            "fewer sessions than GROWN: all of them"
+        );
     }
 
     #[test]

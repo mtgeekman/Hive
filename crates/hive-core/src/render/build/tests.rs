@@ -554,3 +554,19 @@ fn too_long_and_unreadable_lines_become_items() {
         (1, 1)
     );
 }
+
+#[test]
+fn before_pages_back_from_an_offset_in_file_order() {
+    let t = forward(&session());
+    let all = t.items();
+    assert!(all.len() >= 4, "{}", all.len());
+    let last = &all[all.len() - 1];
+    let page = t.before(last.pos, 2);
+    assert_eq!(page, all[all.len() - 3..all.len() - 1]);
+    assert_eq!(t.before(all[0].pos, 5), [], "nothing before the first item");
+    assert_eq!(
+        t.before(u64::MAX, all.len() + 10),
+        all,
+        "a page larger than the rest"
+    );
+}

@@ -342,6 +342,20 @@ impl Transcript {
         items
     }
 
+    /// Up to `n` items that start before file offset `pos`, in file order: the page above an
+    /// item the UI already shows.
+    pub fn before(&self, pos: u64, n: usize) -> Vec<Item> {
+        let mut items: Vec<Item> = self
+            .order
+            .range(..pos)
+            .rev()
+            .take(n)
+            .map(|(_, &k)| self.item(k))
+            .collect();
+        items.reverse();
+        items
+    }
+
     /// Prompts and replies on the active branch: what "the last screen of messages" counts.
     pub fn messages(&self) -> usize {
         self.order
