@@ -9,6 +9,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::index::Index;
@@ -80,12 +81,17 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
     ])
 }
 
-/// A layout file listing every project, in a temporary folder removed when the bench ends.
+/// A layout file listing every project, in a temporary folder of its own, removed when the
+/// bench ends.
 struct LayoutDir(PathBuf);
 
 impl LayoutDir {
     fn new(index: &Index) -> Result<Self, String> {
-        let dir = std::env::temp_dir().join(format!("hive-bench-layout-{}", std::process::id()));
+        // One folder per value: tests build several in one process, in parallel.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("hive-bench-layout-{}-{n}", std::process::id()));
         let mut store = LayoutStore::load(&dir).store;
         for (i, project) in index.projects.iter().enumerate() {
             store.set_cell(project.key(), Some(Cell { q: i as i32, r: 0 }));
@@ -187,6 +193,15 @@ fn history(path: &Path) -> io::Result<String> {
 mod tests {
     use super::*;
 
+    /// The scenario tests run one at a time: they read the process-wide heap counter (F8) and
+    /// would disturb each other's reading.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        SERIAL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn line(cwd: &str, uuid: &str, parent: Option<&str>, kind: &str, content: &str) -> String {
         let message = match kind {
             "user" => serde_json::json!({"role": "user", "content": content}),
@@ -241,6 +256,7 @@ mod tests {
 
     #[test]
     fn scenarios_pick_the_p90_and_largest_sessions() {
+        let _serial = serial();
         let t = tree();
         let mut scenarios = all(t.path()).unwrap();
         let names: Vec<_> = scenarios.iter().map(|s| s.name).collect();
@@ -259,6 +275,7 @@ mod tests {
 
     #[test]
     fn the_index_scenario_scans_and_loads_the_layout() {
+        let _serial = serial();
         let t = tree();
         let mut scenarios = all(t.path()).unwrap();
         assert_eq!(
@@ -269,6 +286,7 @@ mod tests {
 
     #[test]
     fn a_cold_open_stops_at_the_tail_and_history_reads_the_rest() {
+        let _serial = serial();
         let t = tree();
         let mut scenarios = all(t.path()).unwrap();
         let tail = (scenarios[2].run)().unwrap();
@@ -285,6 +303,7 @@ mod tests {
     /// whole by its cold open still holds something.
     #[test]
     fn f8_history_reports_the_whole_models_size() {
+        let _serial = serial();
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("small.jsonl");
         fs::write(&path, session("E:\\a", 20)).unwrap();
@@ -298,8 +317,22 @@ mod tests {
         assert!(held > 0.0, "{detail}");
     }
 
+    /// Re-review (bench flake): parallel tests each build a LayoutDir; one dropping its folder
+    /// must not delete another's.
+    #[test]
+    fn two_layout_dirs_in_one_process_do_not_share_a_folder() {
+        let _serial = serial();
+        let index = Index::default();
+        let first = LayoutDir::new(&index).unwrap();
+        let second = LayoutDir::new(&index).unwrap();
+        assert_ne!(first.0, second.0);
+        drop(first);
+        assert!(second.0.join("layout.json").is_file());
+    }
+
     #[test]
     fn an_empty_root_is_an_error() {
+        let _serial = serial();
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join("projects")).unwrap();
         assert!(
