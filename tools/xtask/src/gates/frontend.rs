@@ -1,10 +1,14 @@
-//! Pillar 3, Hive stays offline: the frontend names no remote URL. Scans `ui/src`,
-//! `ui/index.html` and `ui/public` for absolute or protocol-relative URLs whose host is not
-//! this machine: a `fetch` to an API, a WebSocket, a CDN script, or a CSS `@import` or
-//! `url()` pointing at a font host all fail. Fonts and assets are bundled instead.
+//! Pillar 3, Hive stays offline: neither the frontend nor the shell names a remote URL. Scans
+//! `ui/src`, `ui/index.html`, `ui/public`, the shell's Rust sources (`src-tauri/src`) and its
+//! capability files (`src-tauri/capabilities`) for absolute or protocol-relative URLs whose host
+//! is not this machine: a `fetch` to an API, a WebSocket, a CDN script, a CSS `@import` or
+//! `url()` pointing at a font host, a window or navigation the shell points off the machine
+//! (`WebviewUrl::External`), and a capability granting IPC to a remote origin all fail. Fonts
+//! and assets are bundled instead. `tauri.conf.json` belongs to the CSP gate.
 //!
 //! The CSP blocks remote loads at runtime; this gate keeps them out of the source, where a
-//! dynamic URL the CSP would block is still a bug.
+//! dynamic URL the CSP would block is still a bug. Core crates are out of scope: they have no
+//! webview, and the dependency gate keeps HTTP clients out of them.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -46,6 +50,11 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
     let public = ui.join("public");
     if public.is_dir() {
         files.extend(list(&public, EXTS)?);
+    }
+    files.extend(list(&root.join("src-tauri").join("src"), &["rs"])?);
+    let capabilities = root.join("src-tauri").join("capabilities");
+    if capabilities.is_dir() {
+        files.extend(list(&capabilities, &["json", "toml"])?);
     }
 
     let mut found = Vec::new();
@@ -128,6 +137,30 @@ mod tests {
             "/**\n * See https://react.dev/learn for the hook rules.\n */\nexport const x = 1;\n",
         )]);
         assert_eq!(found, []);
+    }
+
+    #[test]
+    fn f6_remote_urls_in_the_shell_fail() {
+        let found = run(&[
+            (
+                "src-tauri/src/help.rs",
+                "let url = WebviewUrl::External(\"https://docs.example.com\".parse()?);\n",
+            ),
+            (
+                "src-tauri/capabilities/remote.json",
+                "{ \"remote\": { \"urls\": [\"https://app.example.com\"] } }\n",
+            ),
+        ]);
+        let mut paths: Vec<_> = found.iter().map(|v| v.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            [
+                "src-tauri/capabilities/remote.json",
+                "src-tauri/src/help.rs"
+            ],
+            "{found:?}"
+        );
     }
 
     #[test]
