@@ -234,30 +234,33 @@ fn inside(dir: &Path, root: &Path) -> bool {
     lower(&resolve(dir)).starts_with(lower(&resolve(root)))
 }
 
-/// `path` made absolute, its longest existing leading part replaced by what the file system
-/// says that part is (links, short names, real case, and `..` resolved as the OS does: through
-/// a link on Unix, by spelling on Windows), and `.` and `..` folded away in the rest, which
-/// does not exist yet.
+/// `path` made absolute and walked one part at a time: wherever the path so far exists it is
+/// replaced by what the file system says it is (links, short names, real case, and `..` as the
+/// OS takes it: through a link on Unix, by spelling on Windows); while it does not exist yet,
+/// `.` and `..` are folded by spelling. A missing folder's `..` can climb back into folders
+/// that exist, so this is checked after every part, not once.
 fn resolve(path: &Path) -> PathBuf {
     let absolute = match std::env::current_dir() {
         Ok(cwd) if path.is_relative() => cwd.join(path),
         _ => path.to_owned(),
     };
-    let parts: Vec<Component> = absolute.components().collect();
-    let (mut out, rest) = (0..=parts.len())
-        .rev()
-        .find_map(|n| {
-            let lead: PathBuf = parts[..n].iter().collect();
-            fs::canonicalize(&lead).ok().map(|real| (real, &parts[n..]))
-        })
-        .unwrap_or((PathBuf::new(), &parts[..]));
-    for part in rest {
+    let mut out = PathBuf::new();
+    for part in absolute.components() {
         match part {
+            // A drive prefix alone ("C:") would canonicalize to that drive's current folder.
+            Component::Prefix(_) | Component::RootDir => out.push(part),
             Component::CurDir => {}
+            // What is built so far is already resolved wherever it exists (a link replaced by
+            // its target), so dropping its last part is the `..` the OS would take.
             Component::ParentDir => {
                 out.pop();
             }
-            other => out.push(other),
+            Component::Normal(name) => {
+                out.push(name);
+                if let Ok(real) = fs::canonicalize(&out) {
+                    out = real;
+                }
+            }
         }
     }
     out
@@ -389,6 +392,34 @@ mod tests {
         std::os::unix::fs::symlink(root.join("inner"), tmp.path().join("link")).unwrap();
         let through = tmp.path().join("link").join("..").join("hive");
         assert!(inside(&through, &root), "{}", through.display());
+    }
+
+    /// R3-1: a missing folder's `..` climbs back into folders that exist, and a link there is
+    /// still resolved.
+    #[cfg(unix)]
+    #[test]
+    fn r3_1_a_link_after_a_missing_folders_dot_dot_is_resolved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        fs::create_dir_all(root.join("inner")).unwrap();
+        std::os::unix::fs::symlink(root.join("inner"), tmp.path().join("link")).unwrap();
+        let into = tmp
+            .path()
+            .join("missing")
+            .join("..")
+            .join("link")
+            .join("hive");
+        assert!(inside(&into, &root), "{}", into.display());
+        let up = tmp
+            .path()
+            .join("missing")
+            .join("..")
+            .join("link")
+            .join("..")
+            .join("hive");
+        assert!(inside(&up, &root), "{}", up.display());
+        let away = tmp.path().join("missing").join("..").join("other");
+        assert!(!inside(&away, &root), "{}", away.display());
     }
 
     /// F9: another spelling of a place inside the root is still inside it.
