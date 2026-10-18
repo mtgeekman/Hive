@@ -2,5 +2,8 @@
 //! pool and layout store.
 //!
 //! No Tauri dependency, and nothing here assumes Windows; Windows-only code belongs in
-//! `hive-platform`. Paths under the Claude data directory are built only in a
-//! `claude_paths` module, which hands out read-only handles.
+//! `hive-platform`. Paths under the Claude data directory are built only in the
+//! [`claude_paths`] module, which hands out read-only handles.
+
+pub mod claude_paths;
+pub mod transcript;
