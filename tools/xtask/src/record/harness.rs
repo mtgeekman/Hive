@@ -51,12 +51,6 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use serde_json::{Map, Value, json};
 
-/// Variables a Claude host sets for its own child sessions; a probe started from inside a
-/// Claude Code session would otherwise act as that session's child (protocol findings,
-/// Spawn environment).
-const SCRUB_PREFIXES: &[&str] = &["CLAUDE", "MCP_SERVER_CONNECTION", "MCP_CONNECTION"];
-const SCRUB_EXACT: &[&str] = &["ANTHROPIC_BASE_URL", "DISABLE_MICROCOMPACT"];
-
 const POLL: Duration = Duration::from_millis(10);
 const WIND_DOWN: Duration = Duration::from_secs(5);
 
@@ -84,13 +78,11 @@ pub struct StepFailure {
 /// the version under test cannot change mid-recording.
 pub fn scrubbed_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
-    for (key, _) in std::env::vars_os() {
-        let upper = key.to_string_lossy().to_uppercase();
-        if SCRUB_PREFIXES.iter().any(|p| upper.starts_with(p))
-            || SCRUB_EXACT.contains(&upper.as_str())
-        {
-            cmd.env_remove(&key);
-        }
+    // The variables a Claude host sets for its own child sessions: a probe started from inside
+    // a Claude Code session would otherwise act as that session's child. Hive's driver strips
+    // the same list.
+    for key in hive_protocol::child_env::host_vars() {
+        cmd.env_remove(key);
     }
     cmd.env("DISABLE_AUTOUPDATER", "1");
     #[cfg(windows)]
