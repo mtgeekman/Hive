@@ -167,8 +167,9 @@ fn cold_open(path: &Path) -> io::Result<String> {
 }
 
 fn history(path: &Path) -> io::Result<String> {
-    let mut open = OpenTranscript::open(path)?;
+    // From before the open, so the tail's share of the model counts too.
     let before = alloc::current();
+    let mut open = OpenTranscript::open(path)?;
     while !open.history_done() {
         open.read_history()?;
     }
@@ -278,6 +279,23 @@ mod tests {
         );
         let history = (scenarios[3].run)().unwrap();
         assert!(history.starts_with("800 items"), "{history}");
+    }
+
+    /// F8: the size history-max reports is the whole model's, tail included; a session read
+    /// whole by its cold open still holds something.
+    #[test]
+    fn f8_history_reports_the_whole_models_size() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("small.jsonl");
+        fs::write(&path, session("E:\\a", 20)).unwrap();
+        let detail = history(&path).unwrap();
+        let held: f64 = detail
+            .split("holds ")
+            .nth(1)
+            .and_then(|rest| rest.split(' ').next())
+            .and_then(|mb| mb.parse().ok())
+            .unwrap_or_else(|| panic!("{detail}"));
+        assert!(held > 0.0, "{detail}");
     }
 
     #[test]
