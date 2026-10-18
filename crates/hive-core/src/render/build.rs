@@ -18,7 +18,9 @@
 //!   call is, or a line of a reply that is. Other lines hanging off it are abandoned: rewinds,
 //!   edited prompts, retries. Replies a model fallback withdrew are abandoned as well.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use hive_protocol::message::{ContentBlock, ToolResultContent, UserContent};
 use serde::Serialize;
@@ -93,11 +95,11 @@ impl SessionMeta {
     }
 }
 
-/// Interned identities: uuids, message ids and tool-use ids.
+/// Interned identities: uuids, message ids and tool-use ids, each stored once.
 #[derive(Default)]
 struct Names {
-    ids: HashMap<Box<str>, u32>,
-    names: Vec<Box<str>>,
+    ids: HashMap<Arc<str>, u32>,
+    names: Vec<Arc<str>>,
 }
 
 impl Names {
@@ -106,9 +108,15 @@ impl Names {
             return id;
         }
         let id = self.names.len() as u32;
-        self.names.push(name.into());
-        self.ids.insert(name.into(), id);
+        let shared: Arc<str> = name.into();
+        self.names.push(shared.clone());
+        self.ids.insert(shared, id);
         id
+    }
+
+    fn shrink(&mut self) {
+        self.ids.shrink_to_fit();
+        self.names.shrink_to_fit();
     }
 
     fn get(&self, name: &str) -> Option<u32> {
@@ -157,30 +165,41 @@ enum State {
 
 /// What one conversation line contributes.
 #[derive(Debug)]
+///
+/// Every variant with data holds it boxed, so a line costs little until it holds something:
+/// most lines are hidden attachments, and the largest session has over 100,000 lines.
 enum RecBody {
-    Prompt(Prompt),
-    Command {
-        name: String,
-        args: String,
-    },
-    CommandOutput(Preview),
-    ToolResults(Vec<(u32, ToolOutcome)>),
-    Reply {
-        model: Option<String>,
-        blocks: Vec<ReplyBlock>,
-        api_error: Option<String>,
-    },
-    Boundary {
-        trigger: Option<String>,
-    },
-    Summary(String),
-    Notice {
-        kind: String,
-        level: Option<String>,
-        text: String,
-        retracted: Vec<u32>,
-    },
+    Prompt(Box<Prompt>),
+    Command(Box<CommandRec>),
+    CommandOutput(Box<Preview>),
+    ToolResults(Box<[(u32, ToolOutcome)]>),
+    Reply(Box<ReplyRec>),
+    /// The compaction's trigger.
+    Boundary(Option<Box<str>>),
+    Summary(Box<str>),
+    Notice(Box<NoticeRec>),
     Hidden,
+}
+
+#[derive(Debug)]
+struct CommandRec {
+    name: String,
+    args: String,
+}
+
+#[derive(Debug)]
+struct ReplyRec {
+    model: Option<String>,
+    blocks: Vec<ReplyBlock>,
+    api_error: Option<String>,
+}
+
+#[derive(Debug)]
+struct NoticeRec {
+    kind: String,
+    level: Option<String>,
+    text: String,
+    retracted: Vec<u32>,
 }
 
 /// One conversation line, as kept.
@@ -194,7 +213,7 @@ struct Rec {
     msg: Option<u32>,
     source_assistant: Option<u32>,
     boundary: bool,
-    time: Option<String>,
+    time: Option<Box<str>>,
     body: RecBody,
     key: Option<Key>,
     dead: bool,
@@ -285,7 +304,15 @@ impl Transcript {
     /// resolved nowhere now continues from the last message before it.
     pub fn set_complete(&mut self) -> Vec<Change> {
         self.complete = true;
-        self.finish(Touched::default())
+        let changes = self.finish(Touched::default());
+        // Nothing grows after this but the lines the CLI appends: drop the slack.
+        self.names.shrink();
+        self.recs.shrink_to_fit();
+        self.by_uuid.shrink_to_fit();
+        self.items.shrink_to_fit();
+        self.results.shrink_to_fit();
+        self.tool_owner.shrink_to_fit();
+        changes
     }
 
     /// How many items there are.
@@ -325,7 +352,7 @@ impl Transcript {
                 };
                 let rec = &self.recs[first];
                 rec.state != State::Abandoned
-                    && matches!(rec.body, RecBody::Prompt(_) | RecBody::Reply { .. })
+                    && matches!(rec.body, RecBody::Prompt(_) | RecBody::Reply(_))
             })
             .count()
     }
@@ -372,6 +399,9 @@ impl Transcript {
                 }
             }
         }
+        // A retired copy is never read again; keep its slot, not its content.
+        self.recs[index].body = RecBody::Hidden;
+        self.recs[index].time = None;
     }
 
     /// Files a new line under its item, or under the tool calls its results answer.
@@ -379,15 +409,15 @@ impl Transcript {
         let rec = &self.recs[index];
         let key = match &rec.body {
             RecBody::Prompt(_) => Some(Key::Line(rec.uuid)),
-            RecBody::Command { .. } => Some(Key::Command(rec.uuid)),
+            RecBody::Command(_) => Some(Key::Command(rec.uuid)),
             RecBody::CommandOutput(_) => Some(Key::Command(rec.parent.unwrap_or(rec.uuid))),
-            RecBody::Reply { .. } => Some(Key::Reply(rec.msg.unwrap_or(rec.uuid))),
-            RecBody::Boundary { .. } => Some(Key::Compaction(rec.uuid)),
+            RecBody::Reply(_) => Some(Key::Reply(rec.msg.unwrap_or(rec.uuid))),
+            RecBody::Boundary(_) => Some(Key::Compaction(rec.uuid)),
             RecBody::Summary(_) => Some(Key::Compaction(rec.parent.unwrap_or(rec.uuid))),
-            RecBody::Notice { kind, .. } if kind == "api_error" => {
+            RecBody::Notice(notice) if notice.kind == "api_error" => {
                 Some(Key::Retries(rec.parent.unwrap_or(rec.uuid)))
             }
-            RecBody::Notice { .. } => Some(Key::Line(rec.uuid)),
+            RecBody::Notice(_) => Some(Key::Line(rec.uuid)),
             RecBody::ToolResults(_) | RecBody::Hidden => None,
         };
         if let RecBody::ToolResults(results) = &rec.body {
@@ -410,8 +440,9 @@ impl Transcript {
                 }
             }
         }
-        if let (Some(key @ Key::Reply(_)), RecBody::Reply { blocks, .. }) = (key, &rec.body) {
-            let tools: Vec<u32> = blocks
+        if let (Some(key @ Key::Reply(_)), RecBody::Reply(reply)) = (key, &rec.body) {
+            let tools: Vec<u32> = reply
+                .blocks
                 .iter()
                 .filter_map(|b| match b {
                     ReplyBlock::Tool(call) => self.names.get(&call.id),
@@ -533,11 +564,8 @@ impl Transcript {
 
         let mut retracted = HashSet::new();
         for &r in &live {
-            if let RecBody::Notice {
-                retracted: uuids, ..
-            } = &self.recs[r].body
-            {
-                retracted.extend(uuids.iter().filter_map(|&u| lookup(u)));
+            if let RecBody::Notice(notice) = &self.recs[r].body {
+                retracted.extend(notice.retracted.iter().filter_map(|&u| lookup(u)));
             }
         }
         for &r in &retracted {
@@ -690,17 +718,12 @@ impl Transcript {
                     api_error: None,
                 };
                 for rec in &recs {
-                    if let RecBody::Reply {
-                        model,
-                        blocks,
-                        api_error,
-                    } = &rec.body
-                    {
-                        reply.model = reply.model.or_else(|| model.clone());
-                        reply.api_error = reply.api_error.or_else(|| api_error.clone());
+                    if let RecBody::Reply(line) = &rec.body {
+                        reply.model = reply.model.or_else(|| line.model.clone());
+                        reply.api_error = reply.api_error.or_else(|| line.api_error.clone());
                         reply
                             .blocks
-                            .extend(blocks.iter().map(|b| self.with_result(b)));
+                            .extend(line.blocks.iter().map(|b| self.with_result(b)));
                     }
                 }
                 ItemBody::Reply(reply)
@@ -713,11 +736,13 @@ impl Transcript {
                 };
                 for rec in &recs {
                     match &rec.body {
-                        RecBody::Command { name, args } => {
-                            command.name = name.clone();
-                            command.args = args.clone();
+                        RecBody::Command(c) => {
+                            command.name = c.name.clone();
+                            command.args = c.args.clone();
                         }
-                        RecBody::CommandOutput(output) => command.output = Some(output.clone()),
+                        RecBody::CommandOutput(output) => {
+                            command.output = Some(Preview::clone(output));
+                        }
                         _ => {}
                     }
                 }
@@ -730,8 +755,10 @@ impl Transcript {
                 };
                 for rec in &recs {
                     match &rec.body {
-                        RecBody::Boundary { trigger } => compaction.trigger = trigger.clone(),
-                        RecBody::Summary(text) => compaction.summary = Some(text.clone()),
+                        RecBody::Boundary(trigger) => {
+                            compaction.trigger = trigger.as_deref().map(str::to_owned);
+                        }
+                        RecBody::Summary(text) => compaction.summary = Some(text.to_string()),
                         _ => {}
                     }
                 }
@@ -740,13 +767,11 @@ impl Transcript {
             Key::Line(_) | Key::Retries(_) => {
                 let last = recs.last().unwrap_or(first);
                 match &last.body {
-                    RecBody::Prompt(prompt) => ItemBody::Prompt(prompt.clone()),
-                    RecBody::Notice {
-                        kind, level, text, ..
-                    } => ItemBody::Notice(Notice {
-                        subtype: kind.clone(),
-                        level: level.clone(),
-                        text: text.clone(),
+                    RecBody::Prompt(prompt) => ItemBody::Prompt(Prompt::clone(prompt)),
+                    RecBody::Notice(notice) => ItemBody::Notice(Notice {
+                        subtype: notice.kind.clone(),
+                        level: notice.level.clone(),
+                        text: notice.text.clone(),
                         count: recs.len() as u32,
                     }),
                     _ => ItemBody::Unreadable(Unreadable {
@@ -760,7 +785,7 @@ impl Transcript {
         Item {
             id,
             pos: first.pos,
-            time: first.time.clone(),
+            time: first.time.as_deref().map(str::to_owned),
             abandoned: first.state == State::Abandoned,
             body,
         }
@@ -802,7 +827,7 @@ impl Transcript {
                 let body = if m.meta {
                     self.hide("user: isMeta")
                 } else if user.compact_summary {
-                    RecBody::Summary(text_of(&user.content))
+                    RecBody::Summary(text_of(&user.content).into_boxed_str())
                 } else {
                     self.user_body(user.content, &source)
                 };
@@ -818,12 +843,12 @@ impl Transcript {
                         ContentBlock::ToolUse(t) => {
                             self.names.id(&t.id);
                             let input = serde_json::to_string(&t.input).unwrap_or_default();
-                            ReplyBlock::Tool(ToolCall {
+                            ReplyBlock::Tool(Box::new(ToolCall {
                                 id: t.id,
                                 name: t.name,
                                 input: preview(&input, source(i)),
                                 result: None,
-                            })
+                            }))
                         }
                         ContentBlock::Unknown(v) => {
                             self.diagnostics.unknown_blocks += 1;
@@ -839,20 +864,20 @@ impl Transcript {
                         },
                     });
                 }
-                let body = RecBody::Reply {
+                let body = RecBody::Reply(Box::new(ReplyRec {
                     model: a.model,
                     blocks,
                     api_error: a.api_error,
-                };
+                }));
                 (Role::Assistant, body)
             }
             Body::Attachment(att) => {
                 let body = match (att.kind.as_str(), att.prompt) {
-                    ("queued_command", Some(prompt)) => RecBody::Prompt(Prompt {
+                    ("queued_command", Some(prompt)) => RecBody::Prompt(Box::new(Prompt {
                         text: prompt,
                         attachments: Vec::new(),
                         queued: true,
-                    }),
+                    })),
                     (kind, _) => self.hide(&format!("attachment: {kind}")),
                 };
                 (Role::Attachment, body)
@@ -860,11 +885,13 @@ impl Transcript {
             Body::System(s) => {
                 boundary = s.subtype == "compact_boundary";
                 let body = match s.subtype.as_str() {
-                    "compact_boundary" => RecBody::Boundary { trigger: s.trigger },
+                    "compact_boundary" => RecBody::Boundary(s.trigger.map(String::into_boxed_str)),
                     "local_command" => {
                         let content = s.content.unwrap_or_default();
                         match command_output(&content) {
-                            Some(output) => RecBody::CommandOutput(preview(output, source(0))),
+                            Some(output) => {
+                                RecBody::CommandOutput(Box::new(preview(output, source(0))))
+                            }
                             None => notice(s.subtype, s.level, content, Vec::new()),
                         }
                     }
@@ -905,7 +932,11 @@ impl Transcript {
             msg,
             source_assistant,
             boundary,
-            time: m.timestamp,
+            // Only an item's first line shows its time, and a hidden line heads no item.
+            time: m
+                .timestamp
+                .filter(|_| !matches!(body, RecBody::Hidden))
+                .map(String::into_boxed_str),
             body,
             key: None,
             dead: false,
@@ -939,7 +970,7 @@ impl Transcript {
                     _ => {}
                 }
             }
-            return RecBody::ToolResults(results);
+            return RecBody::ToolResults(results.into_boxed_slice());
         }
         let text = text_of(&content);
         let trimmed = text.trim_start();
@@ -948,13 +979,13 @@ impl Transcript {
                 .or_else(|| tag(&text, "command-message"))
                 .unwrap_or_default();
             let args = tag(&text, "command-args").unwrap_or_default();
-            return RecBody::Command {
+            return RecBody::Command(Box::new(CommandRec {
                 name: name.to_owned(),
                 args: args.to_owned(),
-            };
+            }));
         }
         if let Some(output) = command_output(&text) {
-            return RecBody::CommandOutput(preview(output, source(0)));
+            return RecBody::CommandOutput(Box::new(preview(output, source(0))));
         }
         if trimmed.starts_with("<local-command-caveat>") || trimmed.starts_with("<system-reminder>")
         {
@@ -985,17 +1016,17 @@ impl Transcript {
                 }
             }
         }
-        RecBody::Prompt(Prompt {
+        RecBody::Prompt(Box::new(Prompt {
             text,
             attachments,
             queued: false,
-        })
+        }))
     }
 
-    /// A tool result's text and image count.
-    fn result_text(&mut self, content: &ToolResultContent) -> (String, u32) {
+    /// A tool result's text (borrowed when it is one string, as most are) and image count.
+    fn result_text<'a>(&mut self, content: &'a ToolResultContent) -> (Cow<'a, str>, u32) {
         match content {
-            ToolResultContent::Text(text) => (text.clone(), 0),
+            ToolResultContent::Text(text) => (Cow::Borrowed(text), 0),
             ToolResultContent::Blocks(blocks) => {
                 let mut parts = Vec::new();
                 let mut images = 0;
@@ -1010,7 +1041,7 @@ impl Transcript {
                         _ => {}
                     }
                 }
-                (parts.join("\n"), images)
+                (Cow::Owned(parts.join("\n")), images)
             }
         }
     }
@@ -1033,12 +1064,12 @@ fn unreachable_offset() -> ItemBody {
 }
 
 fn notice(kind: String, level: Option<String>, text: String, retracted: Vec<u32>) -> RecBody {
-    RecBody::Notice {
+    RecBody::Notice(Box::new(NoticeRec {
         kind,
         level,
         text,
         retracted,
-    }
+    }))
 }
 
 fn preview(full: &str, source: PayloadRef) -> Preview {

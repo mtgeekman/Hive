@@ -50,12 +50,12 @@ fn no_body_field_collides_with_the_tag() {
         ItemBody::Reply(Reply {
             model: None,
             blocks: vec![
-                ReplyBlock::Tool(ToolCall {
+                ReplyBlock::Tool(Box::new(ToolCall {
                     id: "t".into(),
                     name: "Bash".into(),
                     input: preview(),
                     result: None,
-                }),
+                })),
                 ReplyBlock::Unknown { block_type: None },
             ],
             api_error: None,

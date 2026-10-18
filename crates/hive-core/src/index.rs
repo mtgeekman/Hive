@@ -93,10 +93,15 @@ pub struct Rescan {
 }
 
 impl Project {
-    /// What the layout file keys this project by: its path (spec D13), or the folder name when
-    /// no session gave a path.
+    /// What the layout file keys this project by: its path (spec D13) when the path encodes to
+    /// the folder's name, else the folder name. A path that does not encode to its folder (a
+    /// fallback) could be another project's path too; folder names are unique, and never look
+    /// like a path.
     pub fn key(&self) -> &str {
-        self.path.as_deref().unwrap_or(&self.folder)
+        match &self.path {
+            Some(path) if encode(path) == self.folder => path,
+            _ => &self.folder,
+        }
     }
 }
 

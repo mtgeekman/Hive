@@ -94,7 +94,7 @@ pub enum ReplyBlock {
     Thinking {
         text: String,
     },
-    Tool(ToolCall),
+    Tool(Box<ToolCall>),
     /// A block type Hive does not model.
     #[serde(rename_all = "camelCase")]
     Unknown {

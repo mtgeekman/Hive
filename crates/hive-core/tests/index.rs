@@ -128,10 +128,16 @@ fn the_project_path_is_a_cwd_that_encodes_to_the_folder() {
         "s1",
         &user("u1", "D:\\elsewhere", json!("no match")),
     );
+    let index = r.scan();
     assert_eq!(
-        r.scan().projects[0].path.as_deref(),
+        index.projects[0].path.as_deref(),
         Some("D:\\elsewhere"),
         "else the newest session's"
+    );
+    assert_eq!(
+        index.projects[0].key(),
+        "E--x",
+        "a path that does not encode to the folder could be another project's: key by folder"
     );
 }
 
