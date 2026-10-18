@@ -1336,6 +1336,13 @@ dependencies = [
 [[package]]
 name = "hive-core"
 version = "0.1.0"
+dependencies = [
+ "hive-protocol",
+ "memchr",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "hive-platform"
