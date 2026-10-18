@@ -23,7 +23,7 @@ use hive_protocol::{
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use common::{answer_from, repo, request_from, user_input_from};
+use common::{answer_from, fixture_dirs, repo, request_from, user_input_from};
 
 /// fake-claude from the same build. `cargo test --workspace` builds it before any test runs.
 fn fake_claude() -> PathBuf {
@@ -38,8 +38,13 @@ fn fake_claude() -> PathBuf {
     exe
 }
 
-fn index() -> Value {
-    let text = fs::read_to_string(repo().join("fixtures/cli-2.1.296/index.json")).unwrap();
+/// The fixture folder of the CLI version tested at kickoff, which the probe-specific tests use.
+fn kickoff() -> PathBuf {
+    repo().join("fixtures/cli-2.1.296")
+}
+
+fn index(dir: &Path) -> Value {
+    let text = fs::read_to_string(dir.join("index.json")).unwrap();
     serde_json::from_str(&text).unwrap()
 }
 
@@ -106,19 +111,8 @@ async fn replay(options: &SpawnOptions, mut script: VecDeque<Value>) -> Outcome 
     let mut child = driver.spawn(options).unwrap();
     let mut requests = Requests::default();
     let mut asked: VecDeque<CliRequest> = VecDeque::new();
-    let mut outcome = Outcome {
-        exit: Exit {
-            code: None,
-            killed: false,
-            stderr_tail: String::new(),
-            stderr_truncated: false,
-            problems: Vec::new(),
-        },
-        events: Vec::new(),
-        resolved: Vec::new(),
-        answers: Vec::new(),
-    };
-    loop {
+    let (mut seen, mut resolved, mut answers) = (Vec::new(), Vec::new(), Vec::new());
+    let exit = loop {
         while let Some(msg) = script.front() {
             let outbound = match msg["type"].as_str().unwrap() {
                 "control_request" => requests.send(request_from(msg).unwrap()).1,
@@ -127,7 +121,7 @@ async fn replay(options: &SpawnOptions, mut script: VecDeque<Value>) -> Outcome 
                         break;
                     };
                     let answer = answer_from(msg, &request);
-                    outcome.answers.push(match answer {
+                    answers.push(match answer {
                         PermissionAnswer::Allow { .. } => "allow",
                         PermissionAnswer::AllowAlways { .. } => "always",
                         PermissionAnswer::Deny { .. } => "deny",
@@ -154,22 +148,19 @@ async fn replay(options: &SpawnOptions, mut script: VecDeque<Value>) -> Outcome 
                 asked.push_back(request);
             }
             ChildEventKind::Event(Event::ControlResponse(response)) => {
-                let resolved = requests
+                let reply = requests
                     .resolve(response)
                     .expect("a reply to a request Hive sent");
-                outcome.resolved.push(resolved);
+                resolved.push(reply);
             }
             ChildEventKind::Event(event) => {
                 assert!(event.is_fully_known(), "{event:?}");
-                outcome.events.push(event);
+                seen.push(event);
             }
-            ChildEventKind::Exited(exit) => {
-                outcome.exit = exit;
-                break;
-            }
+            ChildEventKind::Exited(exit) => break exit,
             other => panic!("{other:?}"),
         }
-    }
+    };
     assert_eq!(requests.pending(), 0, "every request was answered");
     assert!(asked.is_empty(), "every permission request was answered");
     drop(driver);
@@ -181,7 +172,12 @@ async fn replay(options: &SpawnOptions, mut script: VecDeque<Value>) -> Outcome 
             .is_none(),
         "Exited is the child's last event"
     );
-    outcome
+    Outcome {
+        exit,
+        events: seen,
+        resolved,
+        answers,
+    }
 }
 
 fn assert_clean(outcome: &Outcome, what: &str) {
@@ -194,47 +190,50 @@ fn assert_clean(outcome: &Outcome, what: &str) {
     );
 }
 
+/// Every process of every probe in every `fixtures/cli-*` folder.
 #[tokio::test]
 async fn every_recorded_process_round_trips() {
-    let index = index();
-    let probes = index["probes"].as_object().unwrap();
-    let mut replayed = 0;
-    for (probe, entry) in probes {
-        let fixture = repo().join(format!("fixtures/cli-2.1.296/stream/{probe}.jsonl"));
-        for (proc_name, args) in entry["args"].as_object().unwrap() {
-            let args: Vec<String> = serde_json::from_value(args.clone()).unwrap();
-            let mut script = in_lines(&fixture, proc_name);
-            if script
-                .iter()
-                .any(|m| m["type"] == "control_request" && request_from(m).is_none())
-            {
-                // p03's no_such_subtype: covered by p03_without_its_unsupported_request.
-                continue;
-            }
-            script.make_contiguous();
-            let options = options_for(&fixture, proc_name, &args);
-            let outcome = replay(&options, script).await;
-            assert_clean(&outcome, &format!("{probe}/{proc_name}"));
-            for resolved in &outcome.resolved {
-                if let Ok(Reply::Initialize(info)) = &resolved.reply {
-                    assert_eq!(info.claude_code_version.as_deref(), Some("2.1.296"));
+    for dir in fixture_dirs() {
+        let index = index(&dir);
+        let version = index["cli_version"].as_str().unwrap();
+        let folder = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let mut replayed = 0;
+        for (probe, entry) in index["probes"].as_object().unwrap() {
+            let fixture = dir.join("stream").join(format!("{probe}.jsonl"));
+            for (proc_name, args) in entry["args"].as_object().unwrap() {
+                let what = format!("{folder}/{probe}/{proc_name}");
+                let args: Vec<String> = serde_json::from_value(args.clone()).unwrap();
+                let script = in_lines(&fixture, proc_name);
+                if script
+                    .iter()
+                    .any(|m| m["type"] == "control_request" && request_from(m).is_none())
+                {
+                    // p03's no_such_subtype: covered by p03_without_its_unsupported_request.
+                    continue;
                 }
-                assert!(
-                    !matches!(resolved.reply, Ok(Reply::BadShape { .. })),
-                    "{probe}: {resolved:?}"
-                );
+                let outcome = replay(&options_for(&fixture, proc_name, &args), script).await;
+                assert_clean(&outcome, &what);
+                for resolved in &outcome.resolved {
+                    if let Ok(Reply::Initialize(info)) = &resolved.reply {
+                        assert_eq!(info.claude_code_version.as_deref(), Some(version));
+                    }
+                    assert!(
+                        !matches!(resolved.reply, Ok(Reply::BadShape { .. })),
+                        "{what}: {resolved:?}"
+                    );
+                }
+                let expected: &[&str] = match probe.as_str() {
+                    "p11-permission-allow" => &["allow"],
+                    "p12-permission-deny" => &["deny"],
+                    "p13-permission-always" => &["always"],
+                    _ => &outcome.answers,
+                };
+                assert_eq!(outcome.answers, expected, "{what}");
+                replayed += 1;
             }
-            let expected = match probe.as_str() {
-                "p11-permission-allow" => vec!["allow"],
-                "p12-permission-deny" => vec!["deny"],
-                "p13-permission-always" => vec!["always"],
-                _ => outcome.answers.clone(),
-            };
-            assert_eq!(outcome.answers, expected, "{probe}");
-            replayed += 1;
         }
+        assert!(replayed >= 19, "{folder}: replayed {replayed} processes");
     }
-    assert!(replayed >= 19, "replayed {replayed} processes");
 }
 
 fn terminal_reasons(outcome: &Outcome) -> Vec<String> {
@@ -249,9 +248,9 @@ fn terminal_reasons(outcome: &Outcome) -> Vec<String> {
 }
 
 async fn replay_probe(probe: &str) -> Outcome {
-    let fixture = repo().join(format!("fixtures/cli-2.1.296/stream/{probe}.jsonl"));
+    let fixture = kickoff().join(format!("stream/{probe}.jsonl"));
     let args: Vec<String> =
-        serde_json::from_value(index()["probes"][probe]["args"]["main"].clone()).unwrap();
+        serde_json::from_value(index(&kickoff())["probes"][probe]["args"]["main"].clone()).unwrap();
     let outcome = replay(
         &options_for(&fixture, "main", &args),
         in_lines(&fixture, "main"),
@@ -295,12 +294,8 @@ async fn background_tasks_arrive_as_typed_task_lines() {
 fn trimmed_fixture(probe: &str, drop: impl Fn(&Value) -> bool) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir_all(tmp.path().join("stream")).unwrap();
-    fs::copy(
-        repo().join("fixtures/cli-2.1.296/index.json"),
-        tmp.path().join("index.json"),
-    )
-    .unwrap();
-    let source = repo().join(format!("fixtures/cli-2.1.296/stream/{probe}.jsonl"));
+    fs::copy(kickoff().join("index.json"), tmp.path().join("index.json")).unwrap();
+    let source = kickoff().join(format!("stream/{probe}.jsonl"));
     let kept: Vec<String> = fs::read_to_string(&source)
         .unwrap()
         .lines()
@@ -321,7 +316,7 @@ async fn p03_without_its_unsupported_request() {
             || row["msg"]["response"]["request_id"] == "r7"
     });
     let args: Vec<String> =
-        serde_json::from_value(index()["probes"]["p03"]["args"]["main"].clone()).unwrap();
+        serde_json::from_value(index(&kickoff())["probes"]["p03"]["args"]["main"].clone()).unwrap();
     let outcome = replay(
         &options_for(&fixture, "main", &args),
         in_lines(&fixture, "main"),
@@ -424,7 +419,7 @@ async fn the_driver_answers_unsupported_cli_requests_itself() {
 
 #[tokio::test]
 async fn kill_ends_a_waiting_child() {
-    let fixture = repo().join("fixtures/cli-2.1.296/stream/p00.jsonl");
+    let fixture = kickoff().join("stream/p00.jsonl");
     let (mut driver, mut events) = Driver::new();
     let child = driver.spawn(&plain_options(&fixture, "0")).unwrap();
     // p00 waits for initialize before writing anything.
@@ -437,7 +432,7 @@ async fn kill_ends_a_waiting_child() {
 
 #[tokio::test]
 async fn shutdown_closes_stdin_first() {
-    let fixture = repo().join("fixtures/cli-2.1.296/stream/p10.jsonl");
+    let fixture = kickoff().join("stream/p10.jsonl");
     let (mut driver, mut events) = Driver::new();
     let mut child = driver.spawn(&plain_options(&fixture, "0")).unwrap();
     let started = Instant::now();
@@ -512,7 +507,7 @@ fn fixture_env(fixture: &Path) -> Vec<(OsString, OsString)> {
 #[tokio::test]
 async fn detect_reads_the_version_and_checks_the_tested_set() {
     let fake = fake_claude();
-    let p00 = repo().join("fixtures/cli-2.1.296/stream/p00.jsonl");
+    let p00 = kickoff().join("stream/p00.jsonl");
     assert_eq!(
         detect(fake.as_os_str(), &fixture_env(&p00)).await,
         Support::Tested(Version::new(2, 1, 296))

@@ -64,11 +64,6 @@ pub fn rows(dir: &Path) -> Vec<Row> {
     out
 }
 
-/// The stream fixture of `probe` for the version tested at kickoff.
-pub fn stream_fixture(probe: &str) -> PathBuf {
-    repo().join(format!("fixtures/cli-2.1.296/stream/{probe}.jsonl"))
-}
-
 /// The request a recorded `control_request` in line carried. `None` for p03's
 /// `no_such_subtype`, which probed the CLI's answer to a request Hive never sends.
 pub fn request_from(msg: &Value) -> Option<Request> {
