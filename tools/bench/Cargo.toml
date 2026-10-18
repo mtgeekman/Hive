@@ -1,0 +1,17 @@
+[package]
+name = "bench"
+description = "Hive's bench harness: times the spec's performance targets on a Claude data root."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
