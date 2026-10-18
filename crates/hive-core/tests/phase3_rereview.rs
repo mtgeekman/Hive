@@ -115,3 +115,22 @@ fn r2_3_remove_waits_for_an_open_in_flight() {
     assert!(cache.get("a").is_none());
     assert!(cache.sessions().is_empty());
 }
+
+/// R2-5: `null` content in a tool result, or `null` thinking, reads as empty, not as a block
+/// Hive does not model.
+#[test]
+fn r2_5_null_block_payloads_read_as_empty() {
+    let mut result = envelope("user", "r1", Some("a1"));
+    result["message"] = json!({"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": null}
+    ]});
+    let mut thinking = envelope("assistant", "a2", Some("r1"));
+    thinking["message"] = json!({"id": "m2", "role": "assistant", "content": [
+        {"type": "thinking", "thinking": null}
+    ]});
+    for line in [result, thinking] {
+        let parsed = parse(serde_json::to_string(&line).unwrap().as_bytes()).line;
+        assert!(matches!(parsed, Line::Message(_)), "{parsed:?}");
+        assert!(parsed.is_fully_known(), "{parsed:?} from {line}");
+    }
+}
