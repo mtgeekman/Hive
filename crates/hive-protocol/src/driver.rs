@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use hive_platform::ProcessTree;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::process::{ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -231,6 +231,7 @@ impl Driver {
             self.events.clone(),
             answers,
             exit_seen,
+            READER_GRACE,
         ));
         let stderr = tokio::spawn(read_stderr(stderr));
         tokio::spawn(supervise(Supervised {
@@ -396,15 +397,17 @@ async fn write_stdin(
 /// Reads stdout to its end and returns a problem if it had to stop early.
 ///
 /// Once `exited` fires (the process is gone), stdout may keep the reader waiting for at most
-/// [`READER_GRACE`] in all; then a descendant is holding it open and reading stops. Only waits
-/// on stdout count: time spent waiting for the owner to take events does not, so a slow owner
-/// loses no lines.
-async fn read_stdout(
+/// `grace_after_exit` in all ([`READER_GRACE`] for a child); then a descendant is holding it
+/// open and reading stops. Only waits on stdout count: time spent waiting for the owner to take
+/// events does not, so a slow owner loses no lines. This bound is what guarantees the child's
+/// Exited event: the supervisor waits for the reader without a timer of its own.
+async fn read_stdout<R: AsyncRead + Unpin>(
     id: ChildId,
-    stdout: ChildStdout,
+    stdout: R,
     events: mpsc::Sender<ChildEvent>,
     answers: mpsc::UnboundedSender<String>,
     mut exited: oneshot::Receiver<()>,
+    grace_after_exit: Duration,
 ) -> Option<String> {
     let mut lines = LineReader::new(BufReader::with_capacity(64 * 1024, stdout), MAX_LINE);
     let mut grace: Option<Duration> = None;
@@ -414,7 +417,7 @@ async fn read_stdout(
             None => tokio::select! {
                 read = lines.next() => read,
                 _ = &mut exited => {
-                    grace = Some(READER_GRACE);
+                    grace = Some(grace_after_exit);
                     continue;
                 }
             },
@@ -427,8 +430,8 @@ async fn read_stdout(
                     }
                     Err(_) => {
                         return Some(format!(
-                            "stdout stayed open {}s after the child exited; stopped reading it",
-                            READER_GRACE.as_secs()
+                            "stdout stayed open {} ms after the child exited; stopped reading it",
+                            grace_after_exit.as_millis()
                         ));
                     }
                 }
@@ -657,6 +660,61 @@ mod tests {
         assert_eq!(tail.text.len(), STDERR_TAIL);
         assert!(tail.truncated);
         assert_eq!(tail.error, None);
+    }
+
+    /// Review R2-2: with stdout held open after the exit (a descendant has it), the reader
+    /// stops once its grace is spent; the child's Exited event depends on this.
+    #[tokio::test]
+    async fn r2_2_stdout_held_open_after_exit_stops_the_reader() {
+        let (_held_open, stdout) = tokio::io::duplex(64);
+        let (events, _events) = mpsc::channel(8);
+        let (answers, _answers) = mpsc::unbounded_channel();
+        let (exited, exit_seen) = oneshot::channel();
+        exited.send(()).unwrap();
+        let grace = Duration::from_millis(200);
+        let started = Instant::now();
+        let reading = read_stdout(ChildId(1), stdout, events, answers, exit_seen, grace);
+        let problem = tokio::time::timeout(Duration::from_secs(10), reading)
+            .await
+            .expect("the reader never stopped");
+        assert_eq!(
+            problem.as_deref(),
+            Some("stdout stayed open 200 ms after the child exited; stopped reading it")
+        );
+        assert!(started.elapsed() >= grace);
+    }
+
+    /// Review R2-2: the grace is spent across reads, so a descendant trickling output cannot
+    /// keep the reader going forever.
+    #[tokio::test]
+    async fn r2_2_the_grace_after_exit_is_spent_across_reads() {
+        let (mut write, stdout) = tokio::io::duplex(1024);
+        let (events, mut received) = mpsc::channel(64);
+        let (answers, _answers) = mpsc::unbounded_channel();
+        let (exited, exit_seen) = oneshot::channel();
+        exited.send(()).unwrap();
+        // Each line comes 150 ms after the last: every read waits less than the 400 ms grace,
+        // but together they spend it.
+        let writer = tokio::spawn(async move {
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                if write.write_all(b"{\"type\":\"result\"}\n").await.is_err() {
+                    break;
+                }
+            }
+        });
+        let grace = Duration::from_millis(400);
+        let reading = read_stdout(ChildId(1), stdout, events, answers, exit_seen, grace);
+        let problem = tokio::time::timeout(Duration::from_secs(10), reading)
+            .await
+            .expect("the reader never stopped");
+        writer.abort();
+        assert!(problem.is_some(), "the trickle outlasted the grace");
+        let mut lines = 0;
+        while received.try_recv().is_ok() {
+            lines += 1;
+        }
+        assert!(lines < 10, "read {lines} lines");
     }
 
     #[test]
