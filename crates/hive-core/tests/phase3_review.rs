@@ -146,3 +146,109 @@ fn f7_null_optional_fields_read_as_absent() {
         assert!(parsed.is_fully_known(), "{parsed:?} from {line}");
     }
 }
+
+/// F4: a CRLF transcript's payloads come back whole.
+#[test]
+fn f4_payloads_of_a_crlf_transcript_come_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut result = envelope("user", "r1", Some("a1"));
+    result["message"] = json!({"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "the output"}
+    ]});
+    result["sourceToolAssistantUUID"] = json!("a1");
+    let lines = [
+        prompt("p1", None, "go"),
+        reply(
+            "a1",
+            "p1",
+            "m1",
+            json!([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]),
+        ),
+        result,
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\r\n")).collect();
+    let open = OpenTranscript::open(&write(tmp.path(), "crlf.jsonl", &text)).unwrap();
+    let items = open.model().items();
+    let ItemBody::Reply(reply) = &items[1].body else {
+        panic!("{:?}", items[1])
+    };
+    let hive_core::render::ReplyBlock::Tool(call) = &reply.blocks[0] else {
+        panic!()
+    };
+    let source = call.result.as_ref().unwrap().text.source;
+    assert_eq!(
+        open.payload(source).unwrap(),
+        Payload::Text {
+            text: "the output".into()
+        }
+    );
+}
+
+/// F5: command output written as text blocks comes back as its preview shows it, untagged.
+#[test]
+fn f5_block_form_command_output_matches_its_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut output = envelope("user", "o1", Some("c1"));
+    output["message"] = json!({"role": "user", "content": [
+        {"type": "text", "text": "<local-command-stdout>Set model</local-command-stdout>"}
+    ]});
+    let lines = [
+        prompt("c1", None, "<command-name>/model</command-name>"),
+        output,
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let open = OpenTranscript::open(&write(tmp.path(), "s.jsonl", &text)).unwrap();
+    let items = open.model().items();
+    let ItemBody::Command(command) = &items[0].body else {
+        panic!("{:?}", items[0])
+    };
+    let preview = command.output.as_ref().unwrap();
+    assert_eq!(preview.text, "Set model");
+    assert_eq!(
+        open.payload(preview.source).unwrap(),
+        Payload::Text {
+            text: preview.text.clone()
+        }
+    );
+}
+
+/// F5 (same mechanism, found while fixing it): a tool result made of blocks previews its tool
+/// references as text, so its payload must too.
+#[test]
+fn f5_a_block_tool_result_payload_matches_its_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut result = envelope("user", "r1", Some("a1"));
+    result["message"] = json!({"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": [
+            {"type": "text", "text": "loaded"},
+            {"type": "tool_reference", "tool_name": "Monitor"}
+        ]}
+    ]});
+    let lines = [
+        prompt("p1", None, "go"),
+        reply(
+            "a1",
+            "p1",
+            "m1",
+            json!([{"type": "tool_use", "id": "t1", "name": "ToolSearch", "input": {}}]),
+        ),
+        result,
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let open = OpenTranscript::open(&write(tmp.path(), "s.jsonl", &text)).unwrap();
+    let items = open.model().items();
+    let ItemBody::Reply(reply) = &items[1].body else {
+        panic!("{:?}", items[1])
+    };
+    let hive_core::render::ReplyBlock::Tool(call) = &reply.blocks[0] else {
+        panic!()
+    };
+    let preview = &call.result.as_ref().unwrap().text;
+    assert_eq!(preview.text, "loaded\nLoaded tool: Monitor");
+    assert_eq!(
+        open.payload(preview.source).unwrap(),
+        Payload::Text {
+            text: preview.text.clone()
+        }
+    );
+}

@@ -13,8 +13,8 @@ mod build;
 use serde::Serialize;
 use ts_rs::TS;
 
-pub(crate) use build::command_output;
 pub use build::{Diagnostics, SessionMeta, Transcript};
+pub(crate) use build::{command_output, text_of, tool_result_text};
 
 /// Bumped on any change to the types below that the UI must know about.
 pub const RENDER_MODEL_VERSION: u32 = 1;

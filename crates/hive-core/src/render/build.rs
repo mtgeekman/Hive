@@ -1034,25 +1034,9 @@ impl Transcript {
 
     /// A tool result's text (borrowed when it is one string, as most are) and image count.
     fn result_text<'a>(&mut self, content: &'a ToolResultContent) -> (Cow<'a, str>, u32) {
-        match content {
-            ToolResultContent::Text(text) => (Cow::Borrowed(text), 0),
-            ToolResultContent::Blocks(blocks) => {
-                let mut parts = Vec::new();
-                let mut images = 0;
-                for block in blocks {
-                    match block {
-                        ContentBlock::Text(t) => parts.push(t.text.clone()),
-                        ContentBlock::Image(_) => images += 1,
-                        ContentBlock::ToolReference(r) => {
-                            parts.push(format!("Loaded tool: {}", r.tool_name))
-                        }
-                        ContentBlock::Unknown(_) => self.diagnostics.unknown_blocks += 1,
-                        _ => {}
-                    }
-                }
-                (Cow::Owned(parts.join("\n")), images)
-            }
-        }
+        let (text, images, unknown) = tool_result_text(content);
+        self.diagnostics.unknown_blocks += unknown;
+        (text, images)
     }
 
     fn hide(&mut self, reason: &str) -> RecBody {
@@ -1098,7 +1082,7 @@ fn preview(full: &str, source: PayloadRef) -> Preview {
 }
 
 /// A user message's text: the string, or its text blocks joined.
-fn text_of(content: &UserContent) -> String {
+pub(crate) fn text_of(content: &UserContent) -> String {
     match content {
         UserContent::Text(text) => text.clone(),
         UserContent::Blocks(blocks) => blocks
@@ -1109,6 +1093,31 @@ fn text_of(content: &UserContent) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n"),
+    }
+}
+
+/// A tool result's text (borrowed when it is one string, as most are), its image count, and
+/// how many of its blocks Hive does not model. Previews and payloads both read results here.
+pub(crate) fn tool_result_text(content: &ToolResultContent) -> (Cow<'_, str>, u32, u64) {
+    match content {
+        ToolResultContent::Text(text) => (Cow::Borrowed(text), 0, 0),
+        ToolResultContent::Blocks(blocks) => {
+            let mut parts = Vec::new();
+            let mut images = 0;
+            let mut unknown = 0;
+            for block in blocks {
+                match block {
+                    ContentBlock::Text(t) => parts.push(t.text.clone()),
+                    ContentBlock::Image(_) => images += 1,
+                    ContentBlock::ToolReference(r) => {
+                        parts.push(format!("Loaded tool: {}", r.tool_name))
+                    }
+                    ContentBlock::Unknown(_) => unknown += 1,
+                    _ => {}
+                }
+            }
+            (Cow::Owned(parts.join("\n")), images, unknown)
+        }
     }
 }
 

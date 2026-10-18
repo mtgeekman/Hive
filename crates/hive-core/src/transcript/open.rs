@@ -9,12 +9,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hive_protocol::message::{ContentBlock, ToolResultContent, UserContent};
+use hive_protocol::message::{ContentBlock, UserContent};
 use serde::Serialize;
 use ts_rs::TS;
 
 use crate::claude_paths;
-use crate::render::{Change, PayloadRef, Transcript, command_output};
+use crate::render::{Change, PayloadRef, Transcript, command_output, text_of, tool_result_text};
 use crate::transcript::line::{self, Body, Line};
 use crate::transcript::read::{Backward, CHUNK, Forward, Growth, MAX_LINE};
 
@@ -149,9 +149,12 @@ impl OpenTranscript {
     pub fn payload(&self, source: PayloadRef) -> io::Result<Payload> {
         let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
         let mut file = claude_paths::open(&self.path)?;
-        let mut bytes = read_exact_at(&mut file, source.offset, source.len + 1)?;
-        if bytes.pop() != Some(b'\n') {
-            return Err(bad("the payload's line no longer ends where it did"));
+        // The line's range leaves out its newline, and a `\r` before it.
+        let mut bytes = read_at_most(&mut file, source.offset, source.len + 2)?;
+        let len = source.len as usize;
+        match &bytes.get(len..) {
+            Some([b'\n', ..]) | Some([b'\r', b'\n']) => bytes.truncate(len),
+            _ => return Err(bad("the payload's line no longer ends where it did")),
         }
         let Line::Message(message) = line::parse(&bytes).line else {
             return Err(bad("the payload's line is not a conversation line"));
@@ -159,7 +162,14 @@ impl OpenTranscript {
         let block = source.block as usize;
         let blocks = match message.body {
             Body::Assistant(a) => a.content,
+            // In a user line only a command's output is a preview of text, and the builder
+            // read it from every text block together.
             Body::User(u) => match u.content {
+                UserContent::Blocks(blocks)
+                    if matches!(blocks.get(block), Some(ContentBlock::Text(_))) =>
+                {
+                    return Ok(whole_text(text_of(&UserContent::Blocks(blocks))));
+                }
                 UserContent::Blocks(blocks) => blocks,
                 UserContent::Text(text) if block == 0 => return Ok(whole_text(text)),
                 UserContent::Text(_) => return Err(bad("no such block")),
@@ -184,17 +194,7 @@ impl OpenTranscript {
                 text: serde_json::to_string(&t.input).unwrap_or_default(),
             },
             ContentBlock::ToolResult(r) => Payload::Text {
-                text: match r.content {
-                    ToolResultContent::Text(text) => text,
-                    ToolResultContent::Blocks(blocks) => blocks
-                        .into_iter()
-                        .filter_map(|b| match b {
-                            ContentBlock::Text(t) => Some(t.text),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                },
+                text: tool_result_text(&r.content).0.into_owned(),
             },
             ContentBlock::Image(image) => data(image.source),
             ContentBlock::Document(doc) => match doc.source.kind.as_str() {
@@ -227,16 +227,11 @@ fn data(source: hive_protocol::message::Source) -> Payload {
     }
 }
 
-fn read_exact_at(file: &mut std::fs::File, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+/// Up to `len` bytes from `offset`; fewer where the file ends.
+fn read_at_most(file: &mut std::fs::File, offset: u64, len: u64) -> io::Result<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     file.seek(SeekFrom::Start(offset))?;
     let mut bytes = Vec::with_capacity(len as usize);
     file.take(len).read_to_end(&mut bytes)?;
-    if (bytes.len() as u64) < len {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "the file is shorter than the payload's line",
-        ));
-    }
     Ok(bytes)
 }
