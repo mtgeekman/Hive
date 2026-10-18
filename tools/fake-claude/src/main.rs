@@ -1,0 +1,146 @@
+//! fake-claude: stands in for the `claude` CLI by replaying a recorded stream fixture.
+//!
+//! Hive's process driver spawns it exactly as it would spawn `claude`, with the real CLI
+//! flags, so it is configured through the environment instead of its arguments:
+//!
+//! - `FAKE_CLAUDE_FIXTURE` (required): path to `fixtures/cli-<version>/stream/<probe>.jsonl`.
+//! - `FAKE_CLAUDE_PROC`: which recorded process to replay (`main`, `b`, `c`); default `main`.
+//! - `FAKE_CLAUDE_SPEED`: 0 (default) writes output as fast as possible; a positive number
+//!   replays the recorded gaps divided by it (1 is real time).
+//! - `FAKE_CLAUDE_CHECK_ARGS=1`: also require the arguments to equal the ones the recorded
+//!   process ran with, from the fixture folder's `index.json`.
+//!
+//! It writes nothing but stdout and stderr; in particular it writes no transcript.
+//!
+//! Exit codes: 0 the recording finished and stdin closed; 2 bad configuration; 3 the caller
+//! strayed from the recording (wrong input, extra input, or wrong arguments); 4 stdin closed
+//! while the recording still expected input; 5 an I/O error.
+
+mod replay;
+mod script;
+
+use std::io::{self, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use serde_json::Value;
+
+use replay::ReplayError;
+
+const EXIT_CONFIG: u8 = 2;
+const EXIT_MISMATCH: u8 = 3;
+const EXIT_EARLY_EOF: u8 = 4;
+const EXIT_IO: u8 = 5;
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err((code, message)) => {
+            eprintln!("fake-claude: {message}");
+            ExitCode::from(code)
+        }
+    }
+}
+
+fn run() -> Result<(), (u8, String)> {
+    let config = Config::from_env().map_err(|m| (EXIT_CONFIG, m))?;
+    let text = std::fs::read_to_string(&config.fixture).map_err(|e| {
+        let shown = config.fixture.display();
+        (EXIT_CONFIG, format!("cannot read fixture {shown}: {e}"))
+    })?;
+    let steps = script::load(&text, &config.proc_name).map_err(|m| (EXIT_CONFIG, m))?;
+    if config.check_args {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        check_args(&config.fixture, &config.proc_name, &args)?;
+    }
+    let stdin = BufReader::new(io::stdin().lock());
+    let stdout = io::stdout().lock();
+    replay::replay(&steps, stdin, stdout, config.speed).map_err(|e| {
+        let code = match e {
+            ReplayError::Mismatch { .. } | ReplayError::Unexpected { .. } => EXIT_MISMATCH,
+            ReplayError::EarlyEof { .. } => EXIT_EARLY_EOF,
+            ReplayError::Io(_) => EXIT_IO,
+        };
+        (code, e.to_string())
+    })
+}
+
+struct Config {
+    fixture: PathBuf,
+    proc_name: String,
+    speed: f64,
+    check_args: bool,
+}
+
+impl Config {
+    fn from_env() -> Result<Self, String> {
+        let fixture = std::env::var_os("FAKE_CLAUDE_FIXTURE")
+            .map(PathBuf::from)
+            .ok_or("FAKE_CLAUDE_FIXTURE is not set")?;
+        let proc_name = std::env::var("FAKE_CLAUDE_PROC").unwrap_or_else(|_| "main".into());
+        let speed = match std::env::var("FAKE_CLAUDE_SPEED") {
+            Err(_) => 0.0,
+            Ok(s) => match s.parse::<f64>() {
+                Ok(v) if v.is_finite() && v >= 0.0 => v,
+                _ => {
+                    return Err(format!(
+                        "FAKE_CLAUDE_SPEED must be a number >= 0, got {s:?}"
+                    ));
+                }
+            },
+        };
+        let check_args = match std::env::var("FAKE_CLAUDE_CHECK_ARGS").as_deref() {
+            Err(_) | Ok("") | Ok("0") => false,
+            Ok("1") => true,
+            Ok(other) => {
+                return Err(format!(
+                    "FAKE_CLAUDE_CHECK_ARGS must be 0 or 1, got {other:?}"
+                ));
+            }
+        };
+        Ok(Self {
+            fixture,
+            proc_name,
+            speed,
+            check_args,
+        })
+    }
+}
+
+/// Compares `args` with the arguments `index.json` recorded for this probe and process.
+fn check_args(fixture: &Path, proc_name: &str, args: &[String]) -> Result<(), (u8, String)> {
+    let config_err = |m: String| (EXIT_CONFIG, m);
+    let probe = fixture
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| config_err(format!("cannot name the probe from {}", fixture.display())))?;
+    let index_path = fixture
+        .parent()
+        .and_then(Path::parent)
+        .map(|dir| dir.join("index.json"))
+        .ok_or_else(|| config_err(format!("no fixture folder above {}", fixture.display())))?;
+    let index: Value = std::fs::read_to_string(&index_path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+        .map_err(|e| config_err(format!("cannot read {}: {e}", index_path.display())))?;
+    let recorded: Vec<&str> = index
+        .pointer(&format!("/probes/{probe}/args/{proc_name}"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            config_err(format!(
+                "index.json records no args for {probe}/{proc_name}"
+            ))
+        })?
+        .iter()
+        .map(|v| v.as_str().unwrap_or_default())
+        .collect();
+    if recorded != args {
+        return Err((
+            EXIT_MISMATCH,
+            format!(
+                "arguments differ from the recording\n  recorded: {recorded:?}\n  got:      {args:?}"
+            ),
+        ));
+    }
+    Ok(())
+}

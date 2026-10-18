@@ -1,0 +1,317 @@
+//! Runs the fake-claude binary over the committed stream fixtures.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+
+fn fixtures_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+}
+
+fn fixture(name: &str) -> PathBuf {
+    fixtures_root()
+        .join("cli-2.1.296/stream")
+        .join(format!("{name}.jsonl"))
+}
+
+struct Run {
+    code: i32,
+    stdout: Vec<Value>,
+    stderr: String,
+}
+
+fn run(fixture: &Path, envs: &[(&str, &str)], args: &[&str], input: &str) -> Run {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fake-claude"))
+        .args(args)
+        .env("FAKE_CLAUDE_FIXTURE", fixture)
+        .envs(envs.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn fake-claude");
+    // A mismatch makes fake-claude exit before reading everything; that write error is fine.
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    let out = child.wait_with_output().expect("wait for fake-claude");
+    Run {
+        code: out.status.code().expect("exit code"),
+        stdout: String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|_| Value::String(l.into())))
+            .collect(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+    }
+}
+
+/// The fixture's rows for `proc`, as (dir, msg).
+fn rows(fixture: &Path, proc: &str) -> Vec<(String, Value)> {
+    std::fs::read_to_string(fixture)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|r| r["proc"] == proc)
+        .map(|r| (r["dir"].as_str().unwrap().to_string(), r["msg"].clone()))
+        .collect()
+}
+
+fn recorded_input(rows: &[(String, Value)]) -> String {
+    input_with(rows, |_| {})
+}
+
+/// The recorded input lines, each passed through `edit` first.
+fn input_with(rows: &[(String, Value)], edit: impl Fn(&mut Value)) -> String {
+    rows.iter()
+        .filter(|(dir, _)| dir == "in")
+        .map(|(_, msg)| {
+            let mut msg = msg.clone();
+            edit(&mut msg);
+            format!("{}\n", serde_json::to_string(&msg).unwrap())
+        })
+        .collect()
+}
+
+fn permission_answer(msg: &mut Value) -> Option<&mut serde_json::Map<String, Value>> {
+    msg.pointer_mut("/response/response")
+        .and_then(Value::as_object_mut)
+}
+
+fn recorded_output(rows: &[(String, Value)]) -> Vec<Value> {
+    rows.iter()
+        .filter(|(dir, _)| dir == "out")
+        .map(|(_, msg)| msg.clone())
+        .collect()
+}
+
+#[test]
+fn every_fixture_process_replays_its_recorded_output() {
+    let mut replayed = 0;
+    for version_dir in std::fs::read_dir(fixtures_root()).unwrap() {
+        let stream_dir = version_dir.unwrap().path().join("stream");
+        for entry in std::fs::read_dir(&stream_dir).unwrap() {
+            let path = entry.unwrap().path();
+            for proc in procs_in(&path) {
+                let rows = rows(&path, &proc);
+                let r = run(
+                    &path,
+                    &[("FAKE_CLAUDE_PROC", &proc)],
+                    &[],
+                    &recorded_input(&rows),
+                );
+                assert_eq!(r.code, 0, "{} {proc}: {}", path.display(), r.stderr);
+                assert_eq!(
+                    r.stdout,
+                    recorded_output(&rows),
+                    "{} {proc}",
+                    path.display()
+                );
+                replayed += 1;
+            }
+        }
+    }
+    // 17 fixtures; p21 recorded three processes and p22 two.
+    assert_eq!(replayed, 20);
+}
+
+fn procs_in(path: &Path) -> Vec<String> {
+    let mut procs: Vec<String> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            serde_json::from_str::<Value>(l).unwrap()["proc"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    procs.sort();
+    procs.dedup();
+    procs
+}
+
+#[test]
+fn output_is_byte_identical_to_compact_json_of_the_recording() {
+    let path = fixture("p10");
+    let rows = rows(&path, "main");
+    let child = Command::new(env!("CARGO_BIN_EXE_fake-claude"))
+        .env("FAKE_CLAUDE_FIXTURE", &path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_ref()
+        .unwrap()
+        .write_all(recorded_input(&rows).as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let expected: String = recorded_output(&rows)
+        .iter()
+        .map(|m| format!("{}\n", serde_json::to_string(m).unwrap()))
+        .collect();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}
+
+#[test]
+fn initialize_response_carries_the_callers_request_id() {
+    let path = fixture("p10");
+    let input = recorded_input(&rows(&path, "main")).replacen("\"init\"", "\"hive-42\"", 1);
+    let r = run(&path, &[], &[], &input);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.stdout[0]["type"], "control_response");
+    assert_eq!(r.stdout[0]["response"]["request_id"], "hive-42");
+}
+
+#[test]
+fn deny_against_an_allow_recording_is_a_mismatch() {
+    let path = fixture("p11-permission-allow");
+    let input = input_with(&rows(&path, "main"), |msg| {
+        if let Some(answer) = permission_answer(msg) {
+            answer.clear();
+            answer.insert("behavior".into(), "deny".into());
+            answer.insert("message".into(), "no".into());
+        }
+    });
+    let r = run(&path, &[], &[], &input);
+    assert_eq!(r.code, 3, "{}", r.stderr);
+    assert!(
+        r.stderr.contains("control_response/success/allow"),
+        "{}",
+        r.stderr
+    );
+}
+
+#[test]
+fn plain_allow_against_an_always_recording_is_a_mismatch() {
+    let path = fixture("p13-permission-always");
+    let rows = rows(&path, "main");
+    let input: String = rows
+        .iter()
+        .filter(|(dir, _)| dir == "in")
+        .map(|(_, msg)| {
+            let mut msg = msg.clone();
+            if let Some(answer) = msg
+                .pointer_mut("/response/response")
+                .and_then(Value::as_object_mut)
+            {
+                answer.remove("updatedPermissions");
+            }
+            format!("{}\n", serde_json::to_string(&msg).unwrap())
+        })
+        .collect();
+    let r = run(&path, &[], &[], &input);
+    assert_eq!(r.code, 3, "{}", r.stderr);
+    assert!(r.stderr.contains("updatedPermissions"), "{}", r.stderr);
+}
+
+#[test]
+fn closing_stdin_mid_recording_exits_4_after_the_output_so_far() {
+    let path = fixture("p11-permission-allow");
+    let rows = rows(&path, "main");
+    // Initialize and the user message, but no answer to the permission request.
+    let input: String = recorded_input(&rows)
+        .lines()
+        .take(2)
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let r = run(&path, &[], &[], &input);
+    assert_eq!(r.code, 4, "{}", r.stderr);
+    // Everything recorded before the third input, and nothing after it.
+    let third_input = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, (dir, _))| dir == "in")
+        .nth(2)
+        .map(|(i, _)| i)
+        .unwrap();
+    assert_eq!(r.stdout, recorded_output(&rows[..third_input]));
+    assert!(
+        r.stdout
+            .iter()
+            .any(|m| m["request"]["subtype"] == "can_use_tool"),
+        "the permission request was written before stdin closed"
+    );
+}
+
+#[test]
+fn extra_input_after_the_recording_exits_3() {
+    let path = fixture("p00");
+    let input = format!(
+        "{}{{\"type\":\"user\"}}\n",
+        recorded_input(&rows(&path, "main"))
+    );
+    let r = run(&path, &[], &[], &input);
+    assert_eq!(r.code, 3, "{}", r.stderr);
+}
+
+#[test]
+fn second_process_of_a_multi_process_fixture_replays_alone() {
+    let path = fixture("p21-resume-fork");
+    let rows = rows(&path, "b");
+    let r = run(
+        &path,
+        &[("FAKE_CLAUDE_PROC", "b")],
+        &[],
+        &recorded_input(&rows),
+    );
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.stdout, recorded_output(&rows));
+}
+
+fn recorded_args(probe: &str, proc: &str) -> Vec<String> {
+    let index: Value = serde_json::from_str(
+        &std::fs::read_to_string(fixtures_root().join("cli-2.1.296/index.json")).unwrap(),
+    )
+    .unwrap();
+    index["probes"][probe]["args"][proc]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn argument_check_accepts_the_recorded_flags_and_rejects_others() {
+    let path = fixture("p11-permission-allow");
+    let input = recorded_input(&rows(&path, "main"));
+    let args = recorded_args("p11-permission-allow", "main");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let check = [("FAKE_CLAUDE_CHECK_ARGS", "1")];
+
+    let r = run(&path, &check, &args, &input);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+
+    let without_verbose: Vec<&str> = args.iter().copied().filter(|a| *a != "--verbose").collect();
+    let r = run(&path, &check, &without_verbose, &input);
+    assert_eq!(r.code, 3, "{}", r.stderr);
+    assert!(r.stderr.contains("arguments differ"), "{}", r.stderr);
+    assert!(
+        r.stdout.is_empty(),
+        "no output before the argument check passes"
+    );
+}
+
+#[test]
+fn configuration_errors_exit_2() {
+    let path = fixture("p00");
+    let unknown_proc = run(&path, &[("FAKE_CLAUDE_PROC", "zzz")], &[], "");
+    assert_eq!(unknown_proc.code, 2, "{}", unknown_proc.stderr);
+
+    let bad_speed = run(&path, &[("FAKE_CLAUDE_SPEED", "fast")], &[], "");
+    assert_eq!(bad_speed.code, 2, "{}", bad_speed.stderr);
+
+    let missing = run(&fixtures_root().join("no-such-fixture.jsonl"), &[], &[], "");
+    assert_eq!(missing.code, 2, "{}", missing.stderr);
+
+    let out = Command::new(env!("CARGO_BIN_EXE_fake-claude"))
+        .env_remove("FAKE_CLAUDE_FIXTURE")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("FAKE_CLAUDE_FIXTURE"));
+}

@@ -1,0 +1,15 @@
+[package]
+name = "fake-claude"
+description = "Replays a recorded Claude Code stream-json session so tests never need the real CLI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# preserve_order keeps each recorded message's key order on replay, as the CLI wrote it.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[lints]
+workspace = true
