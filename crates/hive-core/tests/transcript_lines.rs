@@ -250,13 +250,10 @@ fn retyped_identity_fields_are_bad_shapes() {
 fn cut_lines_are_unreadable_never_a_panic() {
     for line in recorded_lines().iter().step_by(7) {
         let text = serde_json::to_string(line).unwrap();
+        // A cut inside a multi-byte character is not UTF-8; elsewhere it is not JSON.
         for cut in [1, text.len() / 3, text.len() / 2, text.len() - 1] {
-            let mut end = cut;
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
             assert!(matches!(
-                parse(text[..end].as_bytes()).line,
+                parse(&text.as_bytes()[..cut]).line,
                 Line::Unreadable(_)
             ));
         }
