@@ -125,47 +125,61 @@ pub fn run(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-/// A partial recording (`--only`) must not land in the version's own fixture folder: the
-/// folder is always recorded whole, so index.json covers every probe.
+/// A partial recording (`--only`) must stay out of the committed fixtures: a version folder is
+/// always recorded whole, so index.json covers every probe, and sanitizing replaces the
+/// destination folder wholesale. So the destination may be neither the fixtures folder (the
+/// default destination's parent), nor inside it, nor around it.
 fn require_scratch_dest(dest: &Path, default_dest: &Path) -> Result<(), String> {
-    if same_folder(dest, default_dest) {
-        return Err("--only needs --dest: a version's fixture folder is always recorded whole, so index.json \
-                    covers every probe"
-            .into());
+    let fixtures = default_dest.parent().unwrap_or(default_dest);
+    let (d, f) = (resolved(dest), resolved(fixtures));
+    if d.starts_with(&f) || f.starts_with(&d) {
+        return Err(format!(
+            "--only needs a --dest outside {}: a version's fixture folder is always recorded whole, so \
+             index.json covers every probe",
+            fixtures.display()
+        ));
     }
     Ok(())
 }
 
-/// Whether two spellings name one folder: by canonical path when both exist, otherwise by
-/// absolute path with `.` and `..` resolved (ignoring case on Windows, whose paths do).
-fn same_folder(a: &Path, b: &Path) -> bool {
-    if let (Ok(x), Ok(y)) = (fs::canonicalize(a), fs::canonicalize(b)) {
-        return x == y;
-    }
-    let lexical = |p: &Path| {
-        let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-        let mut out = PathBuf::new();
-        for c in abs.components() {
-            match c {
-                std::path::Component::CurDir => {}
-                std::path::Component::ParentDir => {
-                    out.pop();
-                }
-                other => out.push(other),
+/// One spelling per place, for comparing paths that may not exist yet: absolute, `.` and `..`
+/// resolved, the deepest existing ancestor canonicalized (so junctions and subst drives are seen
+/// through) without Windows' `\\?\` prefix, then lowercased on Windows, whose paths ignore case.
+fn resolved(p: &Path) -> PathBuf {
+    let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut lexical = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                lexical.pop();
             }
+            other => lexical.push(other),
         }
-        let text = out.to_string_lossy().into_owned();
-        if cfg!(windows) {
-            text.to_lowercase()
-        } else {
-            text
-        }
-    };
-    lexical(a) == lexical(b)
+    }
+    let mut existing = lexical.clone();
+    let mut missing = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name().map(|n| n.to_os_string()) else {
+            break;
+        };
+        missing.push(name);
+        existing.pop();
+    }
+    let canonical = fs::canonicalize(&existing).unwrap_or(existing);
+    let text = canonical.to_string_lossy();
+    let mut out = PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text));
+    for name in missing.into_iter().rev() {
+        out.push(name);
+    }
+    if cfg!(windows) {
+        PathBuf::from(out.to_string_lossy().to_lowercase())
+    } else {
+        out
+    }
 }
 
-/// Whether a probe ended the way its script says it should.
-/// An expected failure names its step and a piece of its message, so a different failure at
+/// Whether a probe ended the way its script says it should. An expected failure names its step and a piece of its message, so a different failure at
 /// the same step (a crash where a timeout was expected) is caught as a change.
 fn judge(script: &Value, failure: Option<&harness::StepFailure>) -> Result<String, String> {
     let expected = script["expect_failure"]["step"]
@@ -455,13 +469,50 @@ mod tests {
 
     #[test]
     fn f4_shipped_expectations_name_their_failure() {
-        for probe in ["p14-interrupt-tool", "p18-background-shell"] {
-            let script = load_script(&repo().join("tools/probes"), probe).unwrap();
-            assert_eq!(
-                script["expect_failure"]["message_contains"], "timed out after",
-                "{probe}"
-            );
+        let dir = repo().join("tools/probes");
+        let mut with_expectation = Vec::new();
+        for probe in select_probes(&dir, None).unwrap() {
+            let script = load_script(&dir, &probe).unwrap();
+            if script.get("expect_failure").is_some() {
+                let text = script["expect_failure"]["message_contains"]
+                    .as_str()
+                    .unwrap_or("");
+                assert!(
+                    !text.is_empty(),
+                    "{probe}: expect_failure without message_contains"
+                );
+                with_expectation.push(probe);
+            }
         }
+        assert_eq!(
+            with_expectation,
+            ["p14-interrupt-tool", "p18-background-shell"]
+        );
+    }
+
+    #[test]
+    fn r2_only_dest_may_not_contain_or_sit_inside_the_fixtures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fixtures = tmp.path().join("repo").join("fixtures");
+        let default = fixtures.join("cli-2.1.296");
+        fs::create_dir_all(&default).unwrap();
+        assert!(
+            require_scratch_dest(&fixtures, &default).is_err(),
+            "the fixtures folder itself"
+        );
+        assert!(
+            require_scratch_dest(&tmp.path().join("repo"), &default).is_err(),
+            "an ancestor"
+        );
+        assert!(
+            require_scratch_dest(&default.join("x"), &default).is_err(),
+            "inside the version folder"
+        );
+        assert!(
+            require_scratch_dest(&fixtures.join("cli-9.9.9"), &default).is_err(),
+            "another version"
+        );
+        assert!(require_scratch_dest(&tmp.path().join("scratch"), &default).is_ok());
     }
 
     #[test]
