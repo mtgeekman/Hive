@@ -972,7 +972,11 @@ impl Transcript {
                         ));
                     }
                     ContentBlock::Unknown(_) => self.diagnostics.unknown_blocks += 1,
-                    _ => {}
+                    // Not shown beside the results (an interrupt notice is text here); counted.
+                    other => {
+                        let reason = format!("user: {} beside tool results", block_name(other));
+                        self.count_hidden(&reason);
+                    }
                 }
             }
             return RecBody::ToolResults(results.into_boxed_slice());
@@ -1052,12 +1056,16 @@ impl Transcript {
     }
 
     fn hide(&mut self, reason: &str) -> RecBody {
+        self.count_hidden(reason);
+        RecBody::Hidden
+    }
+
+    fn count_hidden(&mut self, reason: &str) {
         *self
             .diagnostics
             .hidden
             .entry(reason.to_owned())
             .or_default() += 1;
-        RecBody::Hidden
     }
 }
 

@@ -94,6 +94,35 @@ fn f2_history_before_a_withdrawn_reply_keeps_its_branches() {
     assert_eq!(abandoned(&t), ["line:p2", "reply:m2", "reply:m3"]);
 }
 
+/// F6: text beside tool results in one user line is not shown; it must at least be counted.
+#[test]
+fn f6_text_beside_tool_results_is_counted() {
+    let mut result = envelope("user", "r1", Some("a1"));
+    result["message"] = json!({"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "stopped", "is_error": true},
+        {"type": "text", "text": "[Request interrupted by user for tool use]"}
+    ]});
+    result["sourceToolAssistantUUID"] = json!("a1");
+    let lines = [
+        prompt("p1", None, "go"),
+        reply(
+            "a1",
+            "p1",
+            "m1",
+            json!([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]),
+        ),
+        result,
+    ];
+    let mut t = Transcript::new();
+    t.add(&chunk(&lines));
+    assert_eq!(
+        t.diagnostics().hidden.get("user: text beside tool results"),
+        Some(&1),
+        "{:?}",
+        t.diagnostics().hidden
+    );
+}
+
 /// F7: `null` in an optional list or flag reads as absent instead of losing the whole line.
 #[test]
 fn f7_null_optional_fields_read_as_absent() {
