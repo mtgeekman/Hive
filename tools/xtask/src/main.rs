@@ -136,12 +136,13 @@ fn run_no_write(source: Option<PathBuf>, copy: Option<PathBuf>, keep: bool) -> E
         }
     };
     println!(
-        "no-write: {} files, {} projects, {} sessions, {} items, {} payloads fetched, {:.1} s",
+        "no-write: {} files, {} projects, {} sessions, {} items, {} payloads fetched, {} sessions through core's state, {:.1} s",
         report.files,
         report.projects,
         report.sessions,
         report.items,
         report.payloads,
+        report.state_sessions,
         started.elapsed().as_secs_f64()
     );
     for line in &report.corpus {

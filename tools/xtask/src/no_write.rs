@@ -5,9 +5,10 @@
 //! file's size, modification time and a hash of its bytes, then runs hive-core over the copy
 //! the way the app will: the session index, every session opened tail first and read to the
 //! start of its history, every preview's payload fetched, growth read once, and a layout saved
-//! (to a separate folder). It fails if any file changed, appeared or disappeared, if any
-//! read failed, or if anything panicked. The corpus report lists every session with lines
-//! Hive could not fully read.
+//! (to a separate folder); then core's window state as the shell drives it (every layout edit, a
+//! rescan, and the newest sessions opened, read and paged back to their start through it). It
+//! fails if any file changed, appeared or disappeared, if any read failed, or if anything
+//! panicked. The corpus report lists every session with lines Hive could not fully read.
 //!
 //! The manifest comparison is the check. The read-only marking only makes a write into a file
 //! fail at the moment it is tried, where the operating system enforces it: on Windows, and for
@@ -25,7 +26,9 @@ use std::time::{Instant, SystemTime};
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::index::Index;
 use hive_core::layout::{Cell, LayoutStore};
+use hive_core::live::Live;
 use hive_core::render::{ItemBody, PayloadRef, ReplyBlock};
+use hive_core::state::{State, read_history};
 use hive_core::transcript::open::OpenTranscript;
 
 /// One file's identity: size, modification time and a hash of its bytes.
@@ -46,6 +49,8 @@ pub struct Report {
     pub sessions: usize,
     pub items: usize,
     pub payloads: usize,
+    /// Sessions opened through core's window state.
+    pub state_sessions: usize,
     /// Files that changed, appeared or disappeared under the copy.
     pub writes: Vec<String>,
     /// Reads that failed and panics, by session.
@@ -145,7 +150,68 @@ fn exercise(root: &Path) -> Report {
             }
         }
     }
+    match catch_unwind(AssertUnwindSafe(|| drive_state(&claude, &index))) {
+        Ok(Ok(sessions)) => report.state_sessions = sessions,
+        Ok(Err(e)) => report.failures.push(format!("state: {e}")),
+        Err(_) => report.failures.push("state: panicked".into()),
+    }
     report
+}
+
+/// Sessions [`drive_state`] opens through core's state: the newest, as a user opens them.
+const STATE_SESSIONS: usize = 20;
+
+/// Drives core's window state over the root as the shell does; returns how many sessions it
+/// opened.
+fn drive_state(claude: &ClaudeRoot, index: &Index) -> Result<usize, String> {
+    let layout_dir =
+        std::env::temp_dir().join(format!("hive-no-write-state-{}", std::process::id()));
+    let result = (|| {
+        let mut state = State::open(claude.clone(), &layout_dir);
+        let overview = state.overview();
+        if let Some(notice) = overview.layout_notice {
+            return Err(format!("layout: {notice}"));
+        }
+        if let Some(first) = overview.tiles.first() {
+            let key = first.key.clone();
+            state.place(&key, Cell { q: 40, r: 40 });
+            state.set_hidden(&key, true);
+            state.set_hidden(&key, false);
+            state
+                .create_region("no-write", &[Cell { q: 40, r: 40 }, Cell { q: 41, r: 40 }])
+                .map_err(|e| e.to_string())?;
+            state.tidy();
+        }
+        state.rescan();
+        state.set_live(Live::Unavailable("not polled in the no-write check".into()));
+        let mut sessions: Vec<_> = index.projects.iter().flat_map(|p| &p.sessions).collect();
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.modified_ms));
+        for session in sessions.iter().take(STATE_SESSIONS) {
+            let (mut page, shared) = state.open_session(&session.id)?;
+            read_history(&shared).map_err(|e| format!("{}: {e}", session.id))?;
+            let mut source = first_preview(&page.items);
+            while let Some(first) = page.items.first().filter(|_| page.more) {
+                page = state.earlier(&session.id, first.pos)?;
+                source = source.or_else(|| first_preview(&page.items));
+            }
+            if let Some(source) = source {
+                state.payload(&session.id, source)?;
+            }
+        }
+        Ok(sessions.len().min(STATE_SESSIONS))
+    })();
+    let _ = fs::remove_dir_all(&layout_dir);
+    result
+}
+
+fn first_preview(items: &[hive_core::render::Item]) -> Option<PayloadRef> {
+    items.iter().find_map(|item| match &item.body {
+        ItemBody::Reply(reply) => reply.blocks.iter().find_map(|block| match block {
+            ReplyBlock::Tool(call) => Some(call.input.source),
+            _ => None,
+        }),
+        _ => None,
+    })
 }
 
 struct SessionRead {
@@ -319,6 +385,7 @@ mod tests {
         assert!(report.passed(), "{report:?}");
         assert!(report.sessions >= 20 + 15, "{report:?}");
         assert!(report.payloads > 100, "{report:?}");
+        assert_eq!(report.state_sessions, STATE_SESSIONS, "{report:?}");
         assert!(report.corpus.is_empty(), "{:?}", report.corpus);
         assert!(!tmp.path().join("copy").exists(), "the copy is removed");
     }
