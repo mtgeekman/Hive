@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Hive repository tasks: the pillar gates, synthetic transcripts and the fixture recorder."
+description = "Hive repository tasks: the pillar gates, synthetic transcripts, the fixture recorder and the real-CLI smoke script."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

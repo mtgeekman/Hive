@@ -12,9 +12,10 @@
 //!   behind, waits for the reader, and sends [`ChildEventKind::Exited`] as the child's last
 //!   event.
 //!
-//! Every child runs in its own process tree (`hive_platform::ProcessTree`), so a kill takes
-//! its MCP servers and shells with it, and everything dies with Hive. Call [`Driver::spawn`]
-//! from inside a tokio runtime.
+//! On Windows every child runs in its own process tree (`hive_platform::ProcessTree`), so a
+//! kill takes its MCP servers and shells with it, and everything dies with Hive. Elsewhere there
+//! is no tree and a kill reaches only the child itself. Call [`Driver::spawn`] from inside a
+//! tokio runtime.
 
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
@@ -286,7 +287,8 @@ fn start(mut cmd: Command) -> io::Result<(tokio::process::Child, ProcessTree, u3
 
 /// Runs a short-lived `claude` command (`--version`; later `agents --json`, `auth status`) to
 /// its end, with a session child's environment and process tree. A command still running after
-/// `timeout` is killed, tree and all, and the result is a `TimedOut` error.
+/// `timeout` is killed, tree and all (the command alone where there are no trees), and the
+/// result is a `TimedOut` error.
 pub async fn run_cli(
     program: &OsStr,
     args: &[&str],
@@ -351,7 +353,8 @@ impl Child {
         self.input = None;
     }
 
-    /// Kills the child's whole process tree now. Its `Exited` event follows.
+    /// Kills the child's whole process tree now (only the child where there are no trees). Its
+    /// `Exited` event follows.
     pub fn kill(&self) {
         // An error means the child is already gone, and its Exited event is on its way.
         let _ = self.kill.send(());

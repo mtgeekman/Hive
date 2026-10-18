@@ -493,7 +493,8 @@ fn spawn(
 /// Closes stdin, gives each process a moment, then kills its tree. A descendant that inherited
 /// the pipes (a background shell, an MCP server) can keep a reader open past its parent's exit;
 /// the wait for readers is bounded and an abandoned reader is noted. Killing descendants
-/// reliably needs a Job Object, which belongs to Hive's own process driver (Phase 2).
+/// reliably needs a Job Object; Hive's own driver has one (`hive_platform::ProcessTree`), this
+/// dev harness does not.
 fn wind_down(procs: &mut BTreeMap<String, Proc>, timeline: &Timeline) {
     for (name, p) in procs.iter_mut() {
         if p.exit_code.is_none() {
