@@ -252,3 +252,86 @@ fn f5_a_block_tool_result_payload_matches_its_preview() {
         }
     );
 }
+
+/// F3: while one session's cold open runs, a session already kept is still served at once.
+#[test]
+fn f3_a_kept_session_is_served_during_another_sessions_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let text = format!("{}\n", prompt("p1", None, "hi"));
+    let kept = write(tmp.path(), "kept.jsonl", &text);
+    let slow = write(tmp.path(), "slow.jsonl", &text);
+    let cache = std::sync::Arc::new(MemoryCache::new());
+    cache
+        .get_or_open("kept", &mut || OpenTranscript::open(&kept))
+        .unwrap();
+
+    let (started_tx, started) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel::<()>();
+    let opener = {
+        let cache = cache.clone();
+        std::thread::spawn(move || {
+            cache
+                .get_or_open("slow", &mut || {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    OpenTranscript::open(&slow)
+                })
+                .unwrap();
+        })
+    };
+    started.recv().unwrap();
+    let (served_tx, served) = mpsc::channel();
+    let reader = {
+        let cache = cache.clone();
+        std::thread::spawn(move || {
+            let hit = cache.get("kept").is_some();
+            let again = cache
+                .get_or_open("kept", &mut || panic!("opened a kept session"))
+                .map(|(_, opened)| opened);
+            served_tx.send((hit, again.ok())).unwrap();
+        })
+    };
+    let during = served.recv_timeout(Duration::from_secs(2));
+    release.send(()).unwrap();
+    opener.join().unwrap();
+    reader.join().unwrap();
+    assert_eq!(
+        during,
+        Ok((true, Some(false))),
+        "blocked behind the other open"
+    );
+    assert_eq!(cache.opened(), 2);
+}
+
+/// F3 (old valid input): two callers opening the same session still parse it once.
+#[test]
+fn f3_one_session_opened_by_two_callers_is_parsed_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = write(
+        tmp.path(),
+        "s.jsonl",
+        &format!("{}\n", prompt("p1", None, "hi")),
+    );
+    let cache = std::sync::Arc::new(MemoryCache::new());
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let cache = cache.clone();
+            let path = path.clone();
+            std::thread::spawn(move || {
+                cache
+                    .get_or_open("s", &mut || {
+                        std::thread::sleep(Duration::from_millis(50));
+                        OpenTranscript::open(&path)
+                    })
+                    .unwrap()
+                    .1
+            })
+        })
+        .collect();
+    let opened: usize = handles
+        .into_iter()
+        .map(|h| usize::from(h.join().unwrap()))
+        .sum();
+    assert_eq!(opened, 1);
+    assert_eq!(cache.opened(), 1);
+}

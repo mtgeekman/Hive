@@ -33,10 +33,15 @@ pub trait TranscriptCache: Send + Sync {
     fn sessions(&self) -> Vec<String>;
 }
 
+/// One session's place in the cache: empty until its transcript is opened.
+type Slot = Arc<Mutex<Option<Shared>>>;
+
 /// Keeps every opened transcript in memory for the run.
 #[derive(Default)]
 pub struct MemoryCache {
-    kept: Mutex<HashMap<String, Shared>>,
+    /// Held only to find or add a slot, never across an open: a cold open of one session must
+    /// not hold up serving another (the 50 ms view-switch target).
+    slots: Mutex<HashMap<String, Slot>>,
     opened: AtomicU64,
 }
 
@@ -50,12 +55,16 @@ impl MemoryCache {
         self.opened.load(Ordering::Relaxed)
     }
 
-    fn kept(&self) -> MutexGuard<'_, HashMap<String, Shared>> {
-        // A panic while holding the lock leaves the map as it was; keep using it.
-        self.kept
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    fn slots(&self) -> MutexGuard<'_, HashMap<String, Slot>> {
+        lock(&self.slots)
     }
+}
+
+/// A panic while a lock was held leaves what it guards as it was; keep using it.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl TranscriptCache for MemoryCache {
@@ -64,27 +73,41 @@ impl TranscriptCache for MemoryCache {
         session: &str,
         open: &mut dyn FnMut() -> io::Result<OpenTranscript>,
     ) -> io::Result<(Shared, bool)> {
-        // Held across the open, so two callers cannot parse the same session twice.
-        let mut kept = self.kept();
-        if let Some(shared) = kept.get(session) {
+        let slot = self.slots().entry(session.to_owned()).or_default().clone();
+        // Held across the open, so two callers cannot parse the same session twice; callers
+        // for other sessions never wait on it.
+        let mut kept = lock(&slot);
+        if let Some(shared) = kept.as_ref() {
             return Ok((shared.clone(), false));
         }
         let shared = Arc::new(Mutex::new(open()?));
         self.opened.fetch_add(1, Ordering::Relaxed);
-        kept.insert(session.to_owned(), shared.clone());
+        *kept = Some(shared.clone());
         Ok((shared, true))
     }
 
     fn get(&self, session: &str) -> Option<Shared> {
-        self.kept().get(session).cloned()
+        let slot = self.slots().get(session).cloned()?;
+        lock(&slot).clone()
     }
 
     fn remove(&self, session: &str) -> Option<Shared> {
-        self.kept().remove(session)
+        let slot = self.slots().remove(session)?;
+        lock(&slot).take()
     }
 
     fn sessions(&self) -> Vec<String> {
-        let mut sessions: Vec<String> = self.kept().keys().cloned().collect();
+        let slots: Vec<(String, Slot)> = self
+            .slots()
+            .iter()
+            .map(|(id, slot)| (id.clone(), slot.clone()))
+            .collect();
+        // A slot whose open is still running, or failed, holds nothing yet.
+        let mut sessions: Vec<String> = slots
+            .into_iter()
+            .filter(|(_, slot)| slot.try_lock().is_ok_and(|kept| kept.is_some()))
+            .map(|(id, _)| id)
+            .collect();
         sessions.sort();
         sessions
     }
