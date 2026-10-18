@@ -12,6 +12,7 @@ pub mod event;
 mod lines;
 pub mod message;
 pub mod outbound;
+pub mod version;
 
 pub use control::{
     Answer, CliRequest, CliRequestKind, ControlResponse, PermissionAnswer, PermissionRequest,
@@ -22,3 +23,4 @@ pub use driver::{
 };
 pub use event::{Event, parse};
 pub use outbound::{Attachment, Outbound, UserInput};
+pub use version::{Support, TESTED, Version};

@@ -10,6 +10,9 @@
 //! - `FAKE_CLAUDE_CHECK_ARGS=1`: also require the arguments to equal the ones the recorded
 //!   process ran with, from the fixture folder's `index.json`.
 //!
+//! `fake-claude --version` prints the fixture folder's CLI version the way the CLI does
+//! (`2.1.296 (Claude Code)`, from `index.json`) and exits 0.
+//!
 //! It writes nothing but stdout and stderr; in particular it writes no transcript.
 //!
 //! Exit codes: 0 the recording finished and stdin closed; 2 bad configuration; 3 the caller
@@ -44,6 +47,14 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), (u8, String)> {
     let config = Config::from_env().map_err(|m| (EXIT_CONFIG, m))?;
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        let index = read_index(&config.fixture)?;
+        let version = index["cli_version"]
+            .as_str()
+            .ok_or_else(|| (EXIT_CONFIG, "index.json records no cli_version".to_owned()))?;
+        println!("{version} (Claude Code)");
+        return Ok(());
+    }
     let text = std::fs::read_to_string(&config.fixture).map_err(|e| {
         let shown = config.fixture.display();
         (EXIT_CONFIG, format!("cannot read fixture {shown}: {e}"))
@@ -114,15 +125,7 @@ fn check_args(fixture: &Path, proc_name: &str, args: &[String]) -> Result<(), (u
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| config_err(format!("cannot name the probe from {}", fixture.display())))?;
-    let index_path = fixture
-        .parent()
-        .and_then(Path::parent)
-        .map(|dir| dir.join("index.json"))
-        .ok_or_else(|| config_err(format!("no fixture folder above {}", fixture.display())))?;
-    let index: Value = std::fs::read_to_string(&index_path)
-        .map_err(|e| e.to_string())
-        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
-        .map_err(|e| config_err(format!("cannot read {}: {e}", index_path.display())))?;
+    let index = read_index(fixture)?;
     let recorded: Vec<&str> = index
         .pointer(&format!("/probes/{probe}/args/{proc_name}"))
         .and_then(Value::as_array)
@@ -143,4 +146,18 @@ fn check_args(fixture: &Path, proc_name: &str, args: &[String]) -> Result<(), (u
         ));
     }
     Ok(())
+}
+
+/// The fixture folder's `index.json`: `<folder>/stream/<probe>.jsonl` -> `<folder>/index.json`.
+fn read_index(fixture: &Path) -> Result<Value, (u8, String)> {
+    let config_err = |m: String| (EXIT_CONFIG, m);
+    let index_path = fixture
+        .parent()
+        .and_then(Path::parent)
+        .map(|dir| dir.join("index.json"))
+        .ok_or_else(|| config_err(format!("no fixture folder above {}", fixture.display())))?;
+    std::fs::read_to_string(&index_path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+        .map_err(|e| config_err(format!("cannot read {}: {e}", index_path.display())))
 }

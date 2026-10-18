@@ -9,7 +9,9 @@ mod common;
 use std::collections::{BTreeMap, HashMap};
 
 use hive_protocol::outbound::Outbound;
-use hive_protocol::{Answer, CliRequest, CliRequestKind, Event, PermissionRequest, parse};
+use hive_protocol::{
+    Answer, CliRequest, CliRequestKind, Event, PermissionRequest, TESTED, Version, parse,
+};
 use serde_json::{Value, json};
 
 use common::{Row, answer_from, fixture_dirs, request_from, rows, user_input_from};
@@ -163,4 +165,19 @@ fn always_allow_drops_only_the_non_rule_suggestions() {
         request.always_rules(),
         vec![json!({"type": "addRules", "rules": []})]
     );
+}
+
+#[test]
+fn the_tested_set_is_the_recorded_fixture_folders() {
+    let mut recorded: Vec<Version> = fixture_dirs()
+        .iter()
+        .map(|dir| {
+            let name = dir.file_name().unwrap().to_str().unwrap();
+            Version::parse(name.strip_prefix("cli-").unwrap()).expect(name)
+        })
+        .collect();
+    recorded.sort();
+    let mut tested = TESTED.to_vec();
+    tested.sort();
+    assert_eq!(recorded, tested);
 }

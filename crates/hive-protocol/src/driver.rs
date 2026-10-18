@@ -17,11 +17,11 @@
 //! from inside a tokio runtime.
 
 use std::collections::VecDeque;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use hive_platform::ProcessTree;
@@ -201,31 +201,13 @@ impl Driver {
 
     /// Starts a child. An error means it is not running.
     pub fn spawn(&mut self, options: &SpawnOptions) -> io::Result<Child> {
-        let mut cmd = Command::new(&options.program);
+        let mut cmd = command(&options.program, &options.env);
         cmd.args(options.args())
             .current_dir(&options.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for name in child_env::host_vars() {
-            cmd.env_remove(name);
-        }
-        for (name, value) in &options.env {
-            cmd.env(name, value);
-        }
-        hive_platform::prepare(cmd.as_std_mut());
-        let mut process = cmd.spawn()?;
-        let pid = process
-            .id()
-            .ok_or_else(|| io::Error::other("the child exited before it started"))?;
-        let tree = match ProcessTree::adopt(pid) {
-            Ok(tree) => tree,
-            Err(e) => {
-                // A prepared child is still suspended; it must not be left behind.
-                let _ = process.start_kill();
-                return Err(e);
-            }
-        };
+        let (mut process, tree, pid) = start(cmd)?;
 
         self.next += 1;
         let id = ChildId(self.next);
@@ -260,6 +242,67 @@ impl Driver {
             kill,
         })
     }
+}
+
+/// A `claude` command with the child environment: Hive's own minus the host variables, plus
+/// `env`.
+fn command(program: &OsStr, env: &[(OsString, OsString)]) -> Command {
+    let mut cmd = Command::new(program);
+    for name in child_env::host_vars() {
+        cmd.env_remove(name);
+    }
+    for (name, value) in env {
+        cmd.env(name, value);
+    }
+    cmd
+}
+
+/// Spawns `cmd` suspended and lets it run inside its own process tree.
+fn start(mut cmd: Command) -> io::Result<(tokio::process::Child, ProcessTree, u32)> {
+    hive_platform::prepare(cmd.as_std_mut());
+    let mut process = cmd.spawn()?;
+    let pid = process
+        .id()
+        .ok_or_else(|| io::Error::other("the child exited before it started"))?;
+    match ProcessTree::adopt(pid) {
+        Ok(tree) => Ok((process, tree, pid)),
+        Err(e) => {
+            // A prepared child is still suspended; it must not be left behind.
+            let _ = process.start_kill();
+            Err(e)
+        }
+    }
+}
+
+/// Runs a short-lived `claude` command (`--version`; later `agents --json`, `auth status`) to
+/// its end, with a session child's environment and process tree. A command still running after
+/// `timeout` is killed, tree and all, and the result is a `TimedOut` error.
+pub async fn run_cli(
+    program: &OsStr,
+    args: &[&str],
+    env: &[(OsString, OsString)],
+    timeout: Duration,
+) -> io::Result<Output> {
+    let mut cmd = command(program, env);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let (process, tree, _) = start(cmd)?;
+    let output = tokio::time::timeout(timeout, process.wait_with_output()).await;
+    drop(tree);
+    output.unwrap_or_else(|_| {
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "{} {} did not finish within {} s",
+                program.to_string_lossy(),
+                args.join(" "),
+                timeout.as_secs_f32()
+            ),
+        ))
+    })
 }
 
 /// The owner's handle on one child. Dropping it closes the child's stdin, which ends the CLI

@@ -13,11 +13,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use hive_protocol::driver::ChildEventKind;
+use hive_protocol::driver::{ChildEventKind, run_cli};
 use hive_protocol::event::System;
+use hive_protocol::version::detect;
 use hive_protocol::{
     Answer, CliRequest, CliRequestKind, Driver, Event, Exit, Outbound, PermissionAnswer, Reply,
-    Request, Requests, Resolved, SessionStart, SpawnOptions,
+    Request, Requests, Resolved, SessionStart, SpawnOptions, Support, Version,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -502,4 +503,66 @@ async fn a_missing_program_fails_to_spawn() {
     let mut options = SpawnOptions::new(repo(), Some(SessionStart::new_session()));
     options.program = repo().join("no-such-program.exe").into();
     assert!(driver.spawn(&options).is_err());
+}
+
+fn fixture_env(fixture: &Path) -> Vec<(OsString, OsString)> {
+    vec![("FAKE_CLAUDE_FIXTURE".into(), fixture.as_os_str().to_owned())]
+}
+
+#[tokio::test]
+async fn detect_reads_the_version_and_checks_the_tested_set() {
+    let fake = fake_claude();
+    let p00 = repo().join("fixtures/cli-2.1.296/stream/p00.jsonl");
+    assert_eq!(
+        detect(fake.as_os_str(), &fixture_env(&p00)).await,
+        Support::Tested(Version::new(2, 1, 296))
+    );
+
+    // A fixture folder recorded on a newer CLI.
+    let (tmp, newer) = trimmed_fixture("p00", |_| false);
+    let mut index: Value =
+        serde_json::from_str(&fs::read_to_string(tmp.path().join("index.json")).unwrap()).unwrap();
+    index["cli_version"] = json!("2.1.300");
+    fs::write(tmp.path().join("index.json"), index.to_string()).unwrap();
+    assert_eq!(
+        detect(fake.as_os_str(), &fixture_env(&newer)).await,
+        Support::Untested(Version::new(2, 1, 300))
+    );
+}
+
+#[tokio::test]
+async fn detect_reports_what_went_wrong() {
+    let missing = repo().join("no-such-program.exe");
+    let Support::Unavailable(why) = detect(missing.as_os_str(), &[]).await else {
+        panic!()
+    };
+    assert!(why.contains("cannot run"), "{why}");
+
+    // fake-claude without a fixture exits 2.
+    let Support::Unavailable(why) = detect(fake_claude().as_os_str(), &[]).await else {
+        panic!()
+    };
+    assert!(why.contains("FAKE_CLAUDE_FIXTURE"), "{why}");
+}
+
+#[tokio::test]
+async fn run_cli_kills_a_command_that_outlives_its_timeout() {
+    // At real speed fake-claude sleeps a minute before its second line.
+    let (_tmp, fixture) = synthetic_fixture(&[
+        (0, "out", json!({"type": "result"})),
+        (60_000, "out", json!({"type": "result"})),
+    ]);
+    let mut env = fixture_env(&fixture);
+    env.push(("FAKE_CLAUDE_SPEED".into(), "1".into()));
+    let started = Instant::now();
+    let err = run_cli(
+        fake_claude().as_os_str(),
+        &[],
+        &env,
+        Duration::from_millis(500),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(10));
 }

@@ -315,3 +315,10 @@ fn configuration_errors_exit_2() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("FAKE_CLAUDE_FIXTURE"));
 }
+
+#[test]
+fn version_prints_the_fixture_folders_cli_version() {
+    let r = run(&fixture("p00"), &[], &["--version"], "");
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.stdout, [Value::String("2.1.296 (Claude Code)".into())]);
+}
