@@ -134,3 +134,32 @@ fn r2_5_null_block_payloads_read_as_empty() {
         assert!(parsed.is_fully_known(), "{parsed:?} from {line}");
     }
 }
+
+/// R2-6: command output whose first block is not text points its preview at the text block.
+#[test]
+fn r2_6_command_output_after_an_image_matches_its_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut output = envelope("user", "o1", Some("c1"));
+    output["message"] = json!({"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}},
+        {"type": "text", "text": "<local-command-stdout>Set model</local-command-stdout>"}
+    ]});
+    let lines = [
+        prompt("c1", None, "<command-name>/model</command-name>"),
+        output,
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let open = OpenTranscript::open(&write(tmp.path(), "s.jsonl", &text)).unwrap();
+    let items = open.model().items();
+    let ItemBody::Command(command) = &items[0].body else {
+        panic!("{:?}", items[0])
+    };
+    let preview = command.output.as_ref().unwrap();
+    assert_eq!(preview.text, "Set model");
+    assert_eq!(
+        open.payload(preview.source).unwrap(),
+        Payload::Text {
+            text: preview.text.clone()
+        }
+    );
+}

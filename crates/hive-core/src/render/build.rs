@@ -991,7 +991,8 @@ impl Transcript {
             }));
         }
         if let Some(output) = command_output(&text) {
-            return RecBody::CommandOutput(Box::new(preview(output, source(0))));
+            let at = first_text_block(&content);
+            return RecBody::CommandOutput(Box::new(preview(output, source(at))));
         }
         if trimmed.starts_with("<local-command-caveat>") || trimmed.starts_with("<system-reminder>")
         {
@@ -1115,6 +1116,18 @@ pub(crate) fn tool_result_text(content: &ToolResultContent) -> (Cow<'_, str>, u3
             }
             (Cow::Owned(parts.join("\n")), images, unknown)
         }
+    }
+}
+
+/// Where a user message's text starts: its first text block (0 for a string). A preview of
+/// the text points there, which is how `payload` knows to read the text back.
+fn first_text_block(content: &UserContent) -> usize {
+    match content {
+        UserContent::Text(_) => 0,
+        UserContent::Blocks(blocks) => blocks
+            .iter()
+            .position(|b| matches!(b, ContentBlock::Text(_)))
+            .unwrap_or(0),
     }
 }
 
