@@ -1,0 +1,14 @@
+# Every text file is stored and checked out with LF, whatever core.autocrlf says.
+* text=auto eol=lf
+
+# Fixtures are compared byte for byte; git never converts them on any OS.
+fixtures/** -text
+
+# Windows command scripts need CRLF to run.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+*.png binary
+*.ico binary
+*.icns binary
+*.woff2 binary

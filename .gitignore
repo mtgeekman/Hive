@@ -23,3 +23,6 @@ __pycache__/
 # make_fixtures.py working folders
 fixtures/*.staging/
 fixtures/*.old/
+
+# Tauri regenerates its capability schemas on every build
+src-tauri/gen/schemas/

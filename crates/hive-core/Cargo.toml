@@ -1,0 +1,10 @@
+[package]
+name = "hive-core"
+description = "Session index, transcript parser, render model, process pool and layout store."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

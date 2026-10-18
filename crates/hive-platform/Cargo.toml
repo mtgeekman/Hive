@@ -1,0 +1,12 @@
+[package]
+name = "hive-platform"
+description = "The only home of Windows-only code in Hive."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Not the workspace lints: Win32 calls need unsafe, so this crate denies it instead of
+# forbidding it, and each unsafe block carries an item-level allow.
+[lints.rust]
+unsafe_code = "deny"
