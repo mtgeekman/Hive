@@ -482,7 +482,14 @@ fn scan(
 mod tests {
     use super::*;
 
+    /// Windows spelling for the scrub tests, which take the Identity as given.
     const HOME: &str = "C:\\Users\\pquinn";
+    /// What `identity` gets in a real run: the home folder in this OS's own spelling.
+    const NATIVE_HOME: &str = if cfg!(windows) {
+        "C:\\Users\\pquinn"
+    } else {
+        "/home/pquinn"
+    };
 
     fn ident() -> Identity {
         Identity {
@@ -520,7 +527,7 @@ mod tests {
             cli_config: &cfg,
             auth_status: None,
             env: &no_env,
-            home: HOME,
+            home: NATIVE_HOME,
             claude_md: None,
         })
         .unwrap();
@@ -541,7 +548,7 @@ mod tests {
             cli_config: &dir.path().join("absent.json"),
             auth_status: Some(&auth),
             env: &no_env,
-            home: HOME,
+            home: NATIVE_HOME,
             claude_md: None,
         })
         .unwrap();
@@ -560,7 +567,7 @@ mod tests {
             cli_config: &dir.path().join("absent.json"),
             auth_status: None,
             env: &no_env,
-            home: HOME,
+            home: NATIVE_HOME,
             claude_md: None,
         })
         .err()
@@ -581,7 +588,7 @@ mod tests {
             cli_config: &dir.path().join("absent.json"),
             auth_status: Some(&json!({ "email": "a@b.example" })),
             env: &no_env,
-            home: HOME,
+            home: NATIVE_HOME,
             claude_md: Some(&md),
         })
         .unwrap();

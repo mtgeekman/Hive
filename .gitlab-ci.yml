@@ -1,0 +1,88 @@
+# Hive CI. Read the wiki page technology/gitlab-runners/_index before changing a job's tags.
+#
+# Linux jobs run on llama ([fedora, podman], shell executor, concurrent = 1). Toolchains come
+# from pinned images through ci/in-container.sh, never from the host; a shell executor ignores
+# image:, so there is none. They cover everything but the Tauri shell (hive-app), which needs
+# WebView libraries the Rust image does not carry.
+#
+# The Windows job runs on MiniServer ([miniserver, windows], pwsh 7 as LocalSystem) with rustup
+# and the VS Build Tools installed machine-wide; the wiki page
+# claude/projects/hive/reference/miniserver-provisioning says how. It covers the whole
+# workspace, the platform crate's Windows code and a Tauri build.
+
+stages:
+  - check
+  - bench
+
+variables:
+  RUST_IMAGE: docker.io/library/rust:1.95.0
+  NODE_IMAGE: docker.io/library/node:24.14.1
+
+check:rust:
+  stage: check
+  tags: [fedora, podman]
+  script:
+    - >-
+      bash ci/in-container.sh "$RUST_IMAGE" . bash -euo pipefail -c '
+      cargo fmt --all --check;
+      cargo clippy --workspace --exclude hive-app --all-targets --locked -- -D warnings;
+      cargo test --workspace --exclude hive-app --locked'
+
+gates:
+  stage: check
+  tags: [fedora, podman]
+  script:
+    - bash ci/in-container.sh "$RUST_IMAGE" . cargo xtask gates
+
+check:ui:
+  stage: check
+  tags: [fedora, podman]
+  script:
+    - >-
+      bash ci/in-container.sh "$NODE_IMAGE" ui bash -euo pipefail -c '
+      npm ci --ignore-scripts;
+      npm run typecheck;
+      npm run lint;
+      npm test'
+
+# The synthetic tree is deterministic for a seed, so a breach means the code got slower.
+# Fails when a scenario's p90 or max is over the spec budget; the report is kept either way.
+bench:synthetic:
+  stage: bench
+  tags: [fedora, podman]
+  needs: [check:rust]
+  script:
+    - >-
+      bash ci/in-container.sh "$RUST_IMAGE" . bash -euo pipefail -c '
+      cargo build --release --locked -p xtask -p bench;
+      /target/release/xtask synth --out /target/synth --profile measured --seed 1 --force;
+      /target/release/bench --root /target/synth --runs 10 --json bench-synthetic.json --check'
+  artifacts:
+    when: always
+    paths: [bench-synthetic.json]
+    expire_in: 30 days
+
+check:windows:
+  stage: check
+  tags: [miniserver, windows]
+  variables:
+    # Keep the cargo target dir between pipelines; a cold Tauri build on this mini PC is slow.
+    # MiniServer has one volume shared with the OS, so the provisioning page covers pruning it.
+    GIT_CLEAN_FLAGS: -ffdx -e target/
+  script:
+    # Toolchain as LocalSystem sees it, for the provisioning page.
+    - rustup show
+    - node --version
+    - npm --version
+    - cargo fmt --all --check
+    - cargo clippy --workspace --all-targets --locked -- -D warnings
+    - cargo test --workspace --locked
+    - cargo xtask gates
+    - cd ui
+    - npm ci --ignore-scripts
+    - npm run typecheck
+    - npm run lint
+    - npm test
+    # A debug build reuses the test build's dependencies; it proves the shell builds and embeds
+    # the frontend. Bundling (MSI, NSIS) is off.
+    - npm run tauri -- build --debug --no-bundle

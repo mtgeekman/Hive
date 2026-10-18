@@ -26,3 +26,6 @@ fixtures/*.old/
 
 # Tauri regenerates its capability schemas on every build
 src-tauri/gen/schemas/
+
+# Bench report written by local runs of the CI bench command
+/bench-synthetic.json
