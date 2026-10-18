@@ -78,8 +78,8 @@ pub struct Init {
     pub permission_mode: Option<String>,
     #[serde(default)]
     pub claude_code_version: Option<String>,
-    /// Feature flags such as `interrupt_receipt_v1`; Hive feature-detects from them on an
-    /// untested CLI version.
+    /// Feature flags such as `interrupt_receipt_v1`, kept for feature detection on an untested
+    /// CLI version (nothing reads them yet).
     #[serde(default)]
     pub capabilities: Vec<String>,
     #[serde(default)]
