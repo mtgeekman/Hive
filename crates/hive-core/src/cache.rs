@@ -118,12 +118,15 @@ impl TranscriptCache for MemoryCache {
         // An open of this session that is running finishes first, and is removed with it.
         let _opening = lock(&slot.opening);
         let mut slots = self.slots();
-        if slots
+        // Another remove may have taken the slot out while this one waited; only the remove
+        // that took it out returns what it held.
+        if !slots
             .get(session)
             .is_some_and(|now| Arc::ptr_eq(now, &slot))
         {
-            slots.remove(session);
+            return None;
         }
+        slots.remove(session);
         slot.kept.get().cloned()
     }
 

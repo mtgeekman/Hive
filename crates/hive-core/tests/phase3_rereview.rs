@@ -163,3 +163,42 @@ fn r2_6_command_output_after_an_image_matches_its_preview() {
         }
     );
 }
+
+/// R3-2: two removes waiting on the same open: only the one that removed the session returns
+/// it.
+#[test]
+fn r3_2_only_one_of_two_removes_returns_the_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = session(tmp.path(), "a.jsonl");
+    let cache = Arc::new(MemoryCache::new());
+    let (started_tx, started) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel::<()>();
+    let opener = {
+        let cache = cache.clone();
+        std::thread::spawn(move || {
+            cache
+                .get_or_open("a", &mut || {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    OpenTranscript::open(&path)
+                })
+                .unwrap();
+        })
+    };
+    started.recv().unwrap();
+    let removers: Vec<_> = (0..2)
+        .map(|_| {
+            let cache = cache.clone();
+            std::thread::spawn(move || cache.remove("a").is_some())
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(300));
+    release.send(()).unwrap();
+    opener.join().unwrap();
+    let returned = removers
+        .into_iter()
+        .map(|r| r.join().unwrap())
+        .filter(|&some| some)
+        .count();
+    assert_eq!(returned, 1);
+}
