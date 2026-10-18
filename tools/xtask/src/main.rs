@@ -6,9 +6,11 @@
 //! - `record-fixtures`: re-record the CLI fixtures from the real CLI (see [`record`]).
 //! - `smoke`: the real-CLI smoke script, through Hive's own driver (see [`smoke`]).
 //! - `ts`: regenerate the UI's TypeScript types from hive-core (`ui/src/generated/core.ts`).
+//! - `no-write`: the pillar 1 check and corpus check on a copy of real data (see [`no_write`]).
 
 mod gates;
 mod layout;
+mod no_write;
 mod record;
 mod rng;
 mod smoke;
@@ -86,6 +88,62 @@ enum Command {
     },
     /// Regenerate ui/src/generated/core.ts from hive-core's types.
     Ts,
+    /// Run hive-core over a read-only copy of a Claude data root and check nothing changed.
+    NoWrite {
+        /// The Claude data root to copy; defaults to the current user's.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// Where to put the copy (an unused folder); defaults to one in the temp folder.
+        #[arg(long)]
+        copy: Option<PathBuf>,
+        /// Keep the copy afterwards.
+        #[arg(long)]
+        keep: bool,
+    },
+}
+
+fn run_no_write(source: Option<PathBuf>, copy: Option<PathBuf>, keep: bool) -> ExitCode {
+    let Some(source) = source.or_else(|| {
+        hive_core::claude_paths::ClaudeRoot::for_current_user().map(|r| r.dir().to_owned())
+    }) else {
+        eprintln!("no-write: no home directory; pass --source");
+        return ExitCode::from(2);
+    };
+    let copy = copy.unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("hive-no-write-{}", std::process::id()))
+    });
+    let started = Instant::now();
+    let report = match no_write::run(&source, &copy, keep) {
+        Ok(report) => report,
+        Err(e) => {
+            eprintln!("no-write: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    println!(
+        "no-write: {} files, {} projects, {} sessions, {} items, {} payloads fetched, {:.1} s",
+        report.files,
+        report.projects,
+        report.sessions,
+        report.items,
+        report.payloads,
+        started.elapsed().as_secs_f64()
+    );
+    for line in &report.corpus {
+        println!("corpus: {line}");
+    }
+    for line in report.writes.iter().chain(&report.failures) {
+        eprintln!("no-write: {line}");
+    }
+    if report.passed() {
+        println!(
+            "no-write: clean ({} sessions with lines Hive could not fully read)",
+            report.corpus.len()
+        );
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// Writes the generated TypeScript; a hive-core test fails until this has run after a change.
@@ -116,6 +174,7 @@ fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Gates { root } => run_gates(root.unwrap_or_else(workspace_root)),
         Command::Ts => run_ts(),
+        Command::NoWrite { source, copy, keep } => run_no_write(source, copy, keep),
         Command::Synth {
             out,
             profile,
