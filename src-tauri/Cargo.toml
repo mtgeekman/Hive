@@ -1,0 +1,16 @@
+[package]
+name = "hive-app"
+description = "Hive's Tauri shell: windows, commands, events and platform glue."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "=2.7.1", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.1", features = [] }
+
+[lints]
+workspace = true
