@@ -1,0 +1,430 @@
+//! `cargo xtask record-fixtures`: re-records `fixtures/cli-<version>/` from the real CLI.
+//!
+//! Run it on the user's machine after a CLI upgrade (it needs the CLI's login and spends a few
+//! Haiku turns). Steps:
+//!
+//! 1. Read the CLI version (`claude --version`) and require `claude auth status` to say
+//!    logged in; its `projectsDirectory` is where the sandbox's transcripts will appear.
+//! 2. Prepare the sandbox project (default: `Hive-sandbox` beside the repository) with the
+//!    `hive-probe` skill. Before each probe, remove what earlier runs left there: the CLI's
+//!    `.claude/settings.local.json` (p13's "always allow" rule would stop p13 prompting) and the
+//!    `hive-probe-*.txt` files the probes create.
+//! 3. Run every script in `tools/probes` through the harness into
+//!    `target/fixture-recording/<version>/<probe>/`. A probe must end the way its script says:
+//!    no failed step, or exactly the failed step its `expect_failure` names. Any other outcome
+//!    means the CLI behaves differently from the last recording; the run stops before
+//!    sanitizing and the fixtures stay untouched.
+//! 4. Sanitize into the fixture folder (see [`sanitize`]).
+//!
+//! The sandbox is a throwaway project the recorder owns; Hive itself never writes there.
+
+pub mod harness;
+pub mod sanitize;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use serde_json::Value;
+
+use crate::layout::folder_name;
+
+const SKILL: &str = "---\nname: hive-probe\ndescription: Probe skill for the Hive Phase 0 spike. \
+Use when asked to run hive-probe.\n---\n\nReply with exactly: PROBE-SKILL-OK\n";
+
+pub struct Args {
+    pub repo: PathBuf,
+    pub probes_dir: PathBuf,
+    pub only: Option<Vec<String>>,
+    pub sandbox: PathBuf,
+    pub dest: Option<PathBuf>,
+    pub program: String,
+}
+
+pub fn run(args: &Args) -> Result<(), String> {
+    let version = cli_version(&args.program)?;
+    let auth = auth_status(&args.program)?;
+    let projects_dir = auth["projectsDirectory"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or("claude auth status gave no projectsDirectory")?;
+
+    let probes = select_probes(&args.probes_dir, args.only.as_deref())?;
+    let default_dest = args.repo.join("fixtures").join(format!("cli-{version}"));
+    let dest = args.dest.clone().unwrap_or_else(|| default_dest.clone());
+    if args.only.is_some() && dest == default_dest {
+        return Err("--only needs --dest: a version's fixture folder is always recorded whole, so index.json \
+                    covers every probe"
+            .into());
+    }
+
+    prepare_sandbox(&args.sandbox)?;
+    let sandbox = plain_absolute(&args.sandbox)?;
+    let recordings = args
+        .repo
+        .join("target")
+        .join("fixture-recording")
+        .join(&version);
+    let mut unexpected = Vec::new();
+    for probe in &probes {
+        reset_sandbox(&sandbox)?;
+        let script = load_script(&args.probes_dir, probe)?;
+        let out = recordings.join(probe);
+        if out.exists() {
+            fs::remove_dir_all(&out).map_err(|e| format!("cannot clear {}: {e}", out.display()))?;
+        }
+        println!("record-fixtures: running {probe}");
+        let opts = harness::Options {
+            program: &args.program,
+            cwd: &sandbox,
+            probes_dir: &args.probes_dir,
+            out: &out,
+            proc_env: &BTreeMap::new(),
+        };
+        let failure = harness::run(&script, &opts)?;
+        match judge(&script, failure.as_ref()) {
+            Ok(note) => println!("record-fixtures: {probe}: {note}"),
+            Err(problem) => {
+                println!("record-fixtures: {probe}: {problem}");
+                unexpected.push(format!("{probe}: {problem}"));
+            }
+        }
+    }
+    if !unexpected.is_empty() {
+        return Err(format!(
+            "{} probe(s) did not end as their scripts expect, so the CLI's behavior has changed; fixtures left \
+             untouched, recordings kept in {}\n  {}",
+            unexpected.len(),
+            recordings.display(),
+            unexpected.join("\n  ")
+        ));
+    }
+
+    let home = home_dir()?;
+    let home_str = home.to_string_lossy().into_owned();
+    let env = |k: &str| std::env::var(k).ok();
+    let id = sanitize::identity(&sanitize::IdentitySources {
+        cli_config: &home.join(".claude.json"),
+        auth_status: Some(&auth),
+        env: &env,
+        home: &home_str,
+        claude_md: Some(&home.join(".claude").join("CLAUDE.md")),
+    })?;
+    let sandbox_str = sandbox.to_string_lossy();
+    let inputs = sanitize::Inputs {
+        recordings: &recordings,
+        probes: &probes,
+        transcripts: &projects_dir.join(folder_name(&sandbox_str)),
+        cli_version: &version,
+        recorded_on: &crate::time::today(),
+    };
+    let files = sanitize::run(&inputs, &dest, &id)?;
+    println!(
+        "record-fixtures: wrote {files} files under {}; leak scan clean",
+        dest.display()
+    );
+    Ok(())
+}
+
+/// Whether a probe ended the way its script says it should.
+fn judge(script: &Value, failure: Option<&harness::StepFailure>) -> Result<String, String> {
+    let expected = script["expect_failure"]["step"]
+        .as_u64()
+        .map(|s| s as usize);
+    match (expected, failure) {
+        (None, None) => Ok("ok".into()),
+        (Some(step), Some(f)) if f.step == step => {
+            Ok(format!("failed at step {step} as expected ({})", f.message))
+        }
+        (Some(step), Some(f)) => Err(format!("expected step {step} to fail, but {}", f.message)),
+        (Some(step), None) => Err(format!(
+            "expected step {step} to fail, but every step passed"
+        )),
+        (None, Some(f)) => Err(f.message.clone()),
+    }
+}
+
+fn select_probes(dir: &Path, only: Option<&[String]>) -> Result<Vec<String>, String> {
+    let mut all: Vec<String> = fs::read_dir(dir)
+        .map_err(|e| format!("cannot list {}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_string))
+        .collect();
+    all.sort();
+    if all.is_empty() {
+        return Err(format!("no probe scripts in {}", dir.display()));
+    }
+    let Some(only) = only else { return Ok(all) };
+    let unknown: Vec<&String> = only.iter().filter(|p| !all.contains(p)).collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "no probe script for {unknown:?} in {}",
+            dir.display()
+        ));
+    }
+    Ok(all.into_iter().filter(|p| only.contains(p)).collect())
+}
+
+fn load_script(dir: &Path, probe: &str) -> Result<Value, String> {
+    let path = dir.join(format!("{probe}.json"));
+    let text =
+        fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{} is not JSON: {e}", path.display()))
+}
+
+fn cli_version(program: &str) -> Result<String, String> {
+    let out = harness::scrubbed_command(program)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run {program} --version: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let version = text.split_whitespace().next().unwrap_or_default();
+    let numeric =
+        version.split('.').count() == 3 && version.split('.').all(|p| p.parse::<u32>().is_ok());
+    if !out.status.success() || !numeric {
+        return Err(format!(
+            "{program} --version gave {:?}, not a version",
+            text.trim()
+        ));
+    }
+    Ok(version.to_string())
+}
+
+fn auth_status(program: &str) -> Result<Value, String> {
+    let out = harness::scrubbed_command(program)
+        .args(["auth", "status"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run {program} auth status: {e}"))?;
+    let status: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("{program} auth status did not print JSON ({e})"))?;
+    if status["loggedIn"] != true {
+        return Err(format!(
+            "the CLI is not logged in; run `{program} auth login` first"
+        ));
+    }
+    Ok(status)
+}
+
+fn prepare_sandbox(sandbox: &Path) -> Result<(), String> {
+    let skill_dir = sandbox.join(".claude").join("skills").join("hive-probe");
+    fs::create_dir_all(&skill_dir)
+        .map_err(|e| format!("cannot create {}: {e}", skill_dir.display()))?;
+    let path = skill_dir.join("SKILL.md");
+    fs::write(&path, SKILL).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+fn reset_sandbox(sandbox: &Path) -> Result<(), String> {
+    let mut stale = vec![sandbox.join(".claude").join("settings.local.json")];
+    for entry in
+        fs::read_dir(sandbox).map_err(|e| format!("cannot list {}: {e}", sandbox.display()))?
+    {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if name.starts_with("hive-probe-") && name.ends_with(".txt") {
+            stale.push(path);
+        }
+    }
+    for path in stale.into_iter().filter(|p| p.is_file()) {
+        fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// An absolute path with no `..` and no Windows `\\?\` prefix: the form the CLI sees as its
+/// working directory, and so the form its project folder name is made from.
+fn plain_absolute(path: &Path) -> Result<PathBuf, String> {
+    let canonical =
+        fs::canonicalize(path).map_err(|e| format!("cannot resolve {}: {e}", path.display()))?;
+    let text = canonical.to_string_lossy();
+    Ok(PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text)))
+}
+
+fn home_dir() -> Result<PathBuf, String> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .ok_or_else(|| "neither USERPROFILE nor HOME is set".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn repo() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    /// fake-claude from the same build. `cargo test --workspace` builds it before any test runs.
+    fn fake_claude() -> PathBuf {
+        let deps = std::env::current_exe().unwrap();
+        let dir = deps.parent().unwrap().parent().unwrap();
+        let exe = dir.join(format!("fake-claude{}", std::env::consts::EXE_SUFFIX));
+        assert!(
+            exe.is_file(),
+            "{} is missing; run `cargo test --workspace` so it is built",
+            exe.display()
+        );
+        exe
+    }
+
+    fn fixture_rows(probe: &str) -> Vec<Value> {
+        let path = repo().join(format!("fixtures/cli-2.1.296/stream/{probe}.jsonl"));
+        fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|l| {
+                let mut row: Value = serde_json::from_str(l).unwrap();
+                row.as_object_mut().unwrap().remove("t_ms");
+                row
+            })
+            .collect()
+    }
+
+    /// Records `probe`'s script against fake-claude replaying that probe's own fixture, then
+    /// sanitizes, and returns the new stream rows without times.
+    fn rerecord(probe: &str, procs: &[&str]) -> Vec<Value> {
+        let tmp = tempfile::tempdir().unwrap();
+        let fixture = repo().join(format!("fixtures/cli-2.1.296/stream/{probe}.jsonl"));
+        let proc_env: BTreeMap<String, Vec<(String, String)>> = procs
+            .iter()
+            .map(|p| {
+                let env = vec![
+                    (
+                        "FAKE_CLAUDE_FIXTURE".to_string(),
+                        fixture.to_string_lossy().into_owned(),
+                    ),
+                    ("FAKE_CLAUDE_PROC".to_string(), p.to_string()),
+                ];
+                (p.to_string(), env)
+            })
+            .collect();
+        let program = fake_claude();
+        let probes_dir = repo().join("tools/probes");
+        let out = tmp.path().join("rec").join(probe);
+        let opts = harness::Options {
+            program: program.to_str().unwrap(),
+            cwd: tmp.path(),
+            probes_dir: &probes_dir,
+            out: &out,
+            proc_env: &proc_env,
+        };
+        let script = load_script(&probes_dir, probe).unwrap();
+        let failure = harness::run(&script, &opts).unwrap();
+        assert_eq!(failure, None, "{probe}");
+
+        let id = sanitize::Identity {
+            values: vec![("nobody@example.invalid".into(), "user@example.com".into())],
+            home: "C:\\Users\\tester".into(),
+            user: "tester".into(),
+            canaries: Vec::new(),
+        };
+        let inputs = sanitize::Inputs {
+            recordings: &tmp.path().join("rec"),
+            probes: &[probe.to_string()],
+            transcripts: &tmp.path().join("no-transcripts"),
+            cli_version: "2.1.296",
+            recorded_on: "2026-10-18",
+        };
+        let dest = tmp.path().join("fixtures");
+        sanitize::run(&inputs, &dest, &id).unwrap();
+        fs::read_to_string(dest.join(format!("stream/{probe}.jsonl")))
+            .unwrap()
+            .lines()
+            .map(|l| {
+                let mut row: Value = serde_json::from_str(l).unwrap();
+                row.as_object_mut().unwrap().remove("t_ms");
+                row
+            })
+            .collect()
+    }
+
+    #[test]
+    fn recording_p11_against_its_own_replay_reproduces_the_fixture() {
+        assert_eq!(
+            rerecord("p11-permission-allow", &["main"]),
+            fixture_rows("p11-permission-allow")
+        );
+    }
+
+    #[test]
+    fn recording_a_three_process_probe_reproduces_the_fixture() {
+        // p21 spawns b and c with --resume ${uuid:session}; the rows interleave per process in
+        // recorded time order, so compare each process's rows on their own.
+        let got = rerecord("p21-resume-fork", &["main", "b", "c"]);
+        let want = fixture_rows("p21-resume-fork");
+        for p in ["main", "b", "c"] {
+            let only = |rows: &[Value]| {
+                rows.iter()
+                    .filter(|r| r["proc"] == p)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(only(&got), only(&want), "process {p}");
+        }
+    }
+
+    #[test]
+    fn judge_accepts_only_the_expected_outcome() {
+        let plain = json!({ "steps": [] });
+        let expects = json!({ "expect_failure": { "step": 3, "reason": "no prompt" } });
+        let at = |step| harness::StepFailure {
+            step,
+            message: format!("step {step} failed: timed out"),
+        };
+        assert!(judge(&plain, None).is_ok());
+        assert!(judge(&plain, Some(&at(3))).is_err());
+        assert!(judge(&expects, Some(&at(3))).is_ok());
+        assert!(judge(&expects, Some(&at(2))).is_err());
+        assert!(
+            judge(&expects, None)
+                .unwrap_err()
+                .contains("every step passed")
+        );
+    }
+
+    #[test]
+    fn probe_selection_and_the_whole_folder_rule() {
+        let dir = repo().join("tools/probes");
+        let all = select_probes(&dir, None).unwrap();
+        assert_eq!(all.len(), 17);
+        let fixtures: Vec<String> = fs::read_dir(repo().join("fixtures/cli-2.1.296/stream"))
+            .unwrap()
+            .map(|e| {
+                e.unwrap()
+                    .path()
+                    .file_stem()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert_eq!(all, fixtures, "one probe script per committed fixture");
+        assert!(select_probes(&dir, Some(&["p99".into()])).is_err());
+        assert_eq!(select_probes(&dir, Some(&["p10".into()])).unwrap(), ["p10"]);
+    }
+
+    #[test]
+    fn sandbox_reset_removes_only_probe_leftovers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = tmp.path();
+        prepare_sandbox(s).unwrap();
+        fs::write(s.join(".claude/settings.local.json"), "{}").unwrap();
+        fs::write(s.join("hive-probe-always.txt"), "").unwrap();
+        fs::write(s.join("notes.txt"), "keep").unwrap();
+        reset_sandbox(s).unwrap();
+        assert!(!s.join(".claude/settings.local.json").exists());
+        assert!(!s.join("hive-probe-always.txt").exists());
+        assert!(s.join("notes.txt").exists());
+        assert!(s.join(".claude/skills/hive-probe/SKILL.md").exists());
+    }
+}

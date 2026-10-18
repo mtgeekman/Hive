@@ -1,0 +1,103 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "a skill typed as a slash command in user text"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "/hive-probe"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "note": "a built-in slash command typed as user text"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "/context"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 60000,
+      "as": "r2"
+    },
+    {
+      "note": "the model invoking the skill itself"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the Skill tool to run the hive-probe skill, then reply with what it told you to say."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r3"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

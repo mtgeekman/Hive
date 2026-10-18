@@ -1,0 +1,201 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local",
+    "--session-id",
+    "${uuid:session}"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Remember the word quince. Reply with exactly: ok"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "a"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    },
+    {
+      "spawn": {
+        "name": "b",
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--include-partial-messages",
+          "--permission-prompt-tool",
+          "stdio",
+          "--model",
+          "haiku",
+          "--strict-mcp-config",
+          "--setting-sources",
+          "project,local",
+          "--resume",
+          "${uuid:session}"
+        ]
+      }
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init_b",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      },
+      "proc": "b"
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init_b"
+      },
+      "timeout_ms": 60000,
+      "proc": "b"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "What word did I ask you to remember? One word."
+        }
+      },
+      "proc": "b"
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "b",
+      "proc": "b"
+    },
+    {
+      "close_stdin": true,
+      "proc": "b"
+    },
+    {
+      "wait_exit": 30000,
+      "proc": "b"
+    },
+    {
+      "spawn": {
+        "name": "c",
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--include-partial-messages",
+          "--permission-prompt-tool",
+          "stdio",
+          "--model",
+          "haiku",
+          "--strict-mcp-config",
+          "--setting-sources",
+          "project,local",
+          "--resume",
+          "${uuid:session}",
+          "--fork-session"
+        ]
+      }
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init_c",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      },
+      "proc": "c"
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init_c"
+      },
+      "timeout_ms": 60000,
+      "proc": "c"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Same question: what word? One word."
+        }
+      },
+      "proc": "c"
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "c",
+      "proc": "c"
+    },
+    {
+      "close_stdin": true,
+      "proc": "c"
+    },
+    {
+      "wait_exit": 30000,
+      "proc": "c"
+    }
+  ]
+}

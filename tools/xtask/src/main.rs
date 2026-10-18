@@ -3,10 +3,14 @@
 //! - `gates`: the pillar gates (see [`gates`]). Exit 0 clean, 1 on a violation, 2 when any gate
 //!   could not run.
 //! - `synth`: a synthetic Claude data root for the bench (see [`synth`]).
+//! - `record-fixtures`: re-record the CLI fixtures from the real CLI (see [`record`]).
 
 mod gates;
+mod layout;
+mod record;
 mod rng;
 mod synth;
+mod time;
 mod walk;
 
 use std::path::PathBuf;
@@ -44,6 +48,21 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Re-record fixtures/cli-<version> from the real CLI (needs its login; spends Haiku turns).
+    RecordFixtures {
+        /// Record only these probes (comma-separated); needs --dest.
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+        /// Sandbox project the probes run in; defaults to Hive-sandbox beside the repository.
+        #[arg(long)]
+        sandbox: Option<PathBuf>,
+        /// Fixture folder to write; defaults to fixtures/cli-<version>.
+        #[arg(long)]
+        dest: Option<PathBuf>,
+        /// The CLI to record.
+        #[arg(long, default_value = "claude")]
+        program: String,
+    },
 }
 
 fn workspace_root() -> PathBuf {
@@ -59,6 +78,30 @@ fn main() -> ExitCode {
             seed,
             force,
         } => run_synth(out, &profile, seed, force),
+        Command::RecordFixtures {
+            only,
+            sandbox,
+            dest,
+            program,
+        } => {
+            let repo = workspace_root();
+            let sandbox = sandbox.unwrap_or_else(|| repo.join("../Hive-sandbox"));
+            let args = record::Args {
+                probes_dir: repo.join("tools/probes"),
+                repo,
+                only,
+                sandbox,
+                dest,
+                program,
+            };
+            match record::run(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("record-fixtures: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
     }
 }
 

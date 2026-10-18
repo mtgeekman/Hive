@@ -1,0 +1,61 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "note": "idle 8 s with nothing on stdin: does anything arrive unprompted?"
+    },
+    {
+      "sleep_ms": 8000
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "req_init_1",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response"
+      },
+      "as": "init_resp",
+      "timeout_ms": 30000
+    },
+    {
+      "sleep_ms": 2000
+    },
+    {
+      "exec": [
+        "claude",
+        "agents",
+        "--json",
+        "--all"
+      ],
+      "as": "agents"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 20000
+    }
+  ]
+}

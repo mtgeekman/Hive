@@ -1,0 +1,109 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the Bash tool to run exactly: sleep 20 && echo finished  Then reply with its output."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "system",
+        "subtype": "task_started"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "sleep_ms": 1500
+    },
+    {
+      "note": "interrupt while the Bash tool is running"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "int1",
+        "request": {
+          "subtype": "interrupt"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "int1"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 60000,
+      "as": "after_interrupt"
+    },
+    {
+      "note": "is the process still usable for another turn?"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with exactly: after"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r2"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

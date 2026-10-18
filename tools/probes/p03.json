@@ -1,0 +1,169 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "r1",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "r1"
+      }
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "r2",
+        "request": {
+          "subtype": "set_permission_mode",
+          "mode": "acceptEdits"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "r2"
+      }
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "r3",
+        "request": {
+          "subtype": "set_permission_mode",
+          "mode": "manual"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "r3"
+      }
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "r4",
+        "request": {
+          "subtype": "set_permission_mode",
+          "mode": "not-a-mode"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "r4"
+      }
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "r5",
+        "request": {
+          "subtype": "set_model",
+          "model": "sonnet"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "r5"
+      }
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "r6",
+        "request": {
+          "subtype": "interrupt"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "r6"
+      }
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "r7",
+        "request": {
+          "subtype": "no_such_subtype"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "r7"
+      },
+      "timeout_ms": 10000
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "r8",
+        "request": {
+          "subtype": "get_settings"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "r8"
+      },
+      "timeout_ms": 10000
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "r9",
+        "request": {
+          "subtype": "get_context_usage"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "r9"
+      },
+      "timeout_ms": 10000
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 20000
+    }
+  ]
+}

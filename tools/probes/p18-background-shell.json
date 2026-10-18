@@ -1,0 +1,108 @@
+{
+  "expect_failure": {
+    "step": 3,
+    "reason": "the background Bash command (sleep) is read-only, so no can_use_tool request comes; the wait times out. Kept: the only capture of an unprompted turn after a background job."
+  },
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the Bash tool with run_in_background set to true to run exactly: sleep 8 && echo bg-finished  Do not wait for it. Reply with the word: started"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool"
+      },
+      "as": "req",
+      "timeout_ms": 120000
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${req.request_id}",
+          "response": {
+            "behavior": "allow",
+            "updatedInput": "${req.request.input}"
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "note": "idle 15 s: does the CLI report the background job finishing on its own?"
+    },
+    {
+      "sleep_ms": 15000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Read the output of the background shell you started and reply with it."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r2"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}
