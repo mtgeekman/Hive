@@ -393,29 +393,55 @@ mod tests {
             .collect()
     }
 
+    /// Asserts that `got` has the same rows as `want` for each of `procs`, each direction in
+    /// order. Directions are compared apart because their interleaving is thread timing: the
+    /// child writes the lines after a can_use_tool at once, and under load the harness can log
+    /// its answer before the stdout thread logs those lines. Across processes, rows interleave
+    /// in recorded time order too.
+    fn assert_same_rows(got: &[Value], want: &[Value], procs: &[&str]) {
+        for p in procs {
+            for dir in ["in", "out"] {
+                let only = |rows: &[Value]| {
+                    rows.iter()
+                        .filter(|r| r["proc"] == *p && r["dir"] == dir)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(only(got), only(want), "process {p}, {dir} rows");
+            }
+        }
+        assert_eq!(got.len(), want.len(), "no rows outside those processes");
+    }
+
     #[test]
     fn recording_p11_against_its_own_replay_reproduces_the_fixture() {
-        assert_eq!(
-            rerecord("p11-permission-allow", &["main"]),
-            fixture_rows("p11-permission-allow")
-        );
+        let got = rerecord("p11-permission-allow", &["main"]);
+        assert_same_rows(&got, &fixture_rows("p11-permission-allow"), &["main"]);
     }
 
     #[test]
     fn recording_a_three_process_probe_reproduces_the_fixture() {
-        // p21 spawns b and c with --resume ${uuid:session}; the rows interleave per process in
-        // recorded time order, so compare each process's rows on their own.
-        let got = rerecord("p21-resume-fork", &["main", "b", "c"]);
-        let want = fixture_rows("p21-resume-fork");
-        for p in ["main", "b", "c"] {
-            let only = |rows: &[Value]| {
-                rows.iter()
-                    .filter(|r| r["proc"] == p)
-                    .cloned()
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(only(&got), only(&want), "process {p}");
-        }
+        // p21 spawns b and c with --resume ${uuid:session}.
+        let procs = ["main", "b", "c"];
+        let got = rerecord("p21-resume-fork", &procs);
+        assert_same_rows(&got, &fixture_rows("p21-resume-fork"), &procs);
+    }
+
+    #[test]
+    fn rows_in_another_interleaving_are_the_same_rows() {
+        let row = |dir: &str, n: u32| serde_json::json!({"proc": "main", "dir": dir, "msg": n});
+        let recorded = [row("out", 1), row("out", 2), row("in", 3), row("out", 4)];
+        let reordered = [row("out", 1), row("in", 3), row("out", 2), row("out", 4)];
+        assert_same_rows(&reordered, &recorded, &["main"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "out rows")]
+    fn rows_out_of_order_within_a_direction_differ() {
+        let row = |dir: &str, n: u32| serde_json::json!({"proc": "main", "dir": dir, "msg": n});
+        let recorded = [row("out", 1), row("out", 2), row("in", 3)];
+        let swapped = [row("out", 2), row("out", 1), row("in", 3)];
+        assert_same_rows(&swapped, &recorded, &["main"]);
     }
 
     #[test]
