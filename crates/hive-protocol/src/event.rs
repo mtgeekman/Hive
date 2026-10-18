@@ -78,8 +78,8 @@ pub struct Init {
     pub permission_mode: Option<String>,
     #[serde(default)]
     pub claude_code_version: Option<String>,
-    /// Feature flags such as `interrupt_receipt_v1`, kept for feature detection on an untested
-    /// CLI version (nothing reads them yet).
+    /// Feature flags such as `interrupt_receipt_v1`: what this CLI build supports, for feature
+    /// detection on an untested version (spec, CLI versions default).
     #[serde(default)]
     pub capabilities: Vec<String>,
     #[serde(default)]

@@ -1,8 +1,7 @@
 //! Which Claude Code version `claude` is, and whether Hive was tested on it.
 //!
 //! The spec's policy (D16): a tested set plus a banner. On a version outside [`TESTED`] Hive
-//! still runs and shows a banner. This module gives the verdict; the banner and any feature
-//! detection from `system/init` capabilities are not built yet.
+//! still runs, behind a banner. This module gives the verdict the banner is drawn from.
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -58,7 +57,7 @@ impl fmt::Display for Version {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Support {
     Tested(Version),
-    /// Hive runs and shows the banner.
+    /// A version outside [`TESTED`]; the spec's policy is to run anyway, behind a banner.
     Untested(Version),
     /// `claude --version` could not be run, failed, or printed something Hive cannot read.
     Unavailable(String),
