@@ -13,6 +13,7 @@ mod build;
 use serde::Serialize;
 use ts_rs::TS;
 
+pub(crate) use build::command_output;
 pub use build::{Diagnostics, SessionMeta, Transcript};
 
 /// Bumped on any change to the types below that the UI must know about.

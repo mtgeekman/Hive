@@ -14,7 +14,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::claude_paths;
-use crate::render::{Change, PayloadRef, Transcript};
+use crate::render::{Change, PayloadRef, Transcript, command_output};
 use crate::transcript::line::{self, Body, Line};
 use crate::transcript::read::{Backward, CHUNK, Forward, Growth, MAX_LINE};
 
@@ -161,9 +161,16 @@ impl OpenTranscript {
             Body::Assistant(a) => a.content,
             Body::User(u) => match u.content {
                 UserContent::Blocks(blocks) => blocks,
-                UserContent::Text(text) if block == 0 => return Ok(Payload::Text { text }),
+                UserContent::Text(text) if block == 0 => return Ok(whole_text(text)),
                 UserContent::Text(_) => return Err(bad("no such block")),
             },
+            // A slash command's output can come as a `system` line; its text is block 0.
+            Body::System(s) if block == 0 => {
+                return s
+                    .content
+                    .map(whole_text)
+                    .ok_or_else(|| bad("the payload's line has no content"));
+            }
             _ => return Err(bad("the payload's line has no content blocks")),
         };
         let block = blocks
@@ -199,6 +206,17 @@ impl OpenTranscript {
             ContentBlock::ToolReference(r) => Payload::Text { text: r.tool_name },
             ContentBlock::Unknown(_) => return Err(bad("a block Hive does not model")),
         })
+    }
+}
+
+/// A line's whole text as its preview showed it: a slash command's output without the tags
+/// around it.
+fn whole_text(text: String) -> Payload {
+    match command_output(&text) {
+        Some(output) => Payload::Text {
+            text: output.to_owned(),
+        },
+        None => Payload::Text { text },
     }
 }
 

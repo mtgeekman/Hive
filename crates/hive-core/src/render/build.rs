@@ -1109,7 +1109,7 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// What a slash command printed, if `text` is its output.
-fn command_output(text: &str) -> Option<&str> {
+pub(crate) fn command_output(text: &str) -> Option<&str> {
     let trimmed = text.trim_start();
     if trimmed.starts_with("<local-command-stdout>") {
         tag(text, "local-command-stdout")

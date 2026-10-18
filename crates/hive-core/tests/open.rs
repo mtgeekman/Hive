@@ -241,3 +241,44 @@ fn payloads_come_back_whole() {
     missing.block = 9;
     assert!(open.payload(missing).is_err());
 }
+
+/// Found by the no-write check: a slash command's output written as a `system` line had a
+/// payload reference that `payload` refused, and output in a user line came back with its
+/// tags while the preview showed it without.
+#[test]
+fn command_output_payloads_match_their_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut command = envelope("user", "c1", None);
+    command["message"] = json!({"role": "user", "content": "<command-name>/model</command-name>"});
+    let mut from_user = envelope("user", "o1", Some("c1"));
+    from_user["message"] = json!({"role": "user", "content": "<local-command-stdout>Set model</local-command-stdout>"});
+    let mut command2 = envelope("user", "c2", Some("o1"));
+    command2["message"] = json!({"role": "user", "content": "<command-name>/cost</command-name>"});
+    let mut from_system = envelope("system", "o2", Some("c2"));
+    from_system["subtype"] = json!("local_command");
+    from_system["content"] = json!("<local-command-stdout>Total: $1</local-command-stdout>");
+    let text = [command, from_user, command2, from_system]
+        .map(line)
+        .concat();
+    let path = write(tmp.path(), &text);
+    let open = OpenTranscript::open(&path).unwrap();
+    let outputs: Vec<_> = open
+        .model()
+        .items()
+        .into_iter()
+        .filter_map(|item| match item.body {
+            ItemBody::Command(c) => c.output,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(outputs.len(), 2);
+    for output in outputs {
+        assert_eq!(
+            open.payload(output.source).unwrap(),
+            Payload::Text {
+                text: output.text.clone()
+            },
+            "{output:?}"
+        );
+    }
+}
