@@ -539,6 +539,11 @@ impl Session {
                     }
                 }
                 Event::Result(r) => result = Some(r),
+                event if event.ends_turn() => {
+                    return Err(format!(
+                        "the turn ended with a result Hive could not read: {event:?}"
+                    ));
+                }
                 event => {
                     if interrupt_id.is_none()
                         && let Some((after, delay)) = plan.interrupt

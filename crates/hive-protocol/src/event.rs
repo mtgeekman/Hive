@@ -262,6 +262,8 @@ pub enum Delta {
 }
 
 /// The end of a turn, including turns the CLI starts by itself (a background task finishing).
+/// Detect turn ends with [`Event::ends_turn`], which also counts a result line that no longer
+/// parses.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TurnResult {
     /// `success` or `error_during_execution`.
@@ -496,6 +498,19 @@ impl Event {
         }
     }
 
+    /// Whether this line ends a turn: a `result` line, including one whose fields no longer fit
+    /// (so a CLI change to a minor field cannot leave a session looking busy forever). Owners
+    /// track busy and idle with this, not by matching [`Event::Result`].
+    pub fn ends_turn(&self) -> bool {
+        match self {
+            Self::Result(_) => true,
+            Self::Unknown(unknown) => {
+                unknown.raw.get("type").and_then(Value::as_str) == Some("result")
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the line, and everything nested in it (content blocks, stream deltas, control
     /// request kinds), is a modeled type. Hive counts the lines where it is not.
     pub fn is_fully_known(&self) -> bool {
@@ -654,6 +669,19 @@ mod tests {
         }));
         assert_eq!(assistant.kind(), "assistant");
         assert!(!assistant.is_fully_known());
+    }
+
+    #[test]
+    fn f2_a_result_ends_the_turn_even_when_unreadable() {
+        assert!(event(json!({"type": "result", "subtype": "success"})).ends_turn());
+        // A changed field type makes the line a bad shape, but the turn still ended.
+        let bad = event(json!({"type": "result", "duration_ms": 2008.4}));
+        assert!(matches!(bad, Event::Unknown(_)), "{bad:?}");
+        assert!(bad.ends_turn());
+        assert!(!event(json!({"type": "assistant", "message": {"content": []}})).ends_turn());
+        assert!(!event(json!({"type": "hive_new_type"})).ends_turn());
+        assert!(!event(json!({"type": "system", "subtype": "result"})).ends_turn());
+        assert!(!parse("result").ends_turn());
     }
 
     #[test]
