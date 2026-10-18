@@ -10,7 +10,7 @@
 
 mod build;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use build::{Diagnostics, SessionMeta, Transcript};
@@ -135,7 +135,7 @@ pub struct Preview {
 }
 
 /// A content block's place on disk: the line's byte range and the block's index in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PayloadRef {
     pub offset: u64,

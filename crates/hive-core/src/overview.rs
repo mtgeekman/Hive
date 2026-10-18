@@ -4,6 +4,7 @@
 //! and sent whole whenever it changes (about 60 projects and 300 session summaries).
 
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 
 use hive_protocol::auth::Login;
 use hive_protocol::{Support, TESTED};
@@ -154,6 +155,23 @@ impl From<&Login> for LoginState {
             },
         }
     }
+}
+
+/// Asks the CLI for its version and its login, both at once.
+pub async fn check_cli(program: &OsStr, env: &[(OsString, OsString)]) -> CliStatus {
+    let (support, login) = tokio::join!(
+        hive_protocol::version::detect(program, env),
+        hive_protocol::auth::status(program, env)
+    );
+    CliStatus {
+        version: (&support).into(),
+        login: (&login).into(),
+    }
+}
+
+/// Asks the CLI whether it is logged in (again, after the banner said it was not).
+pub async fn check_login(program: &OsStr, env: &[(OsString, OsString)]) -> LoginState {
+    (&hive_protocol::auth::status(program, env).await).into()
 }
 
 /// Project keys, most recently active first (ties by key): the order the grid's rules take as
