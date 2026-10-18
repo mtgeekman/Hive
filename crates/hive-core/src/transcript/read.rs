@@ -47,7 +47,7 @@ impl Chunk {
     }
 
     /// Splits `data` (which starts at `start` and ends just after a newline) into lines.
-    fn split(start: u64, data: Vec<u8>, max_line: usize) -> Self {
+    pub(crate) fn split(start: u64, data: Vec<u8>, max_line: usize) -> Self {
         let mut chunk = Self {
             start,
             ..Self::default()

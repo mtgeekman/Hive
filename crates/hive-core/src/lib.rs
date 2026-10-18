@@ -6,4 +6,5 @@
 //! [`claude_paths`] module, which hands out read-only handles.
 
 pub mod claude_paths;
+pub mod render;
 pub mod transcript;

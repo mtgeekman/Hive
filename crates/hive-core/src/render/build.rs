@@ -1,0 +1,1105 @@
+//! Building the render model from transcript lines, whatever order their chunks arrive in.
+//!
+//! A cold open reads the newest chunk first and the history behind it later, and growth adds
+//! newer chunks after that; so a tool result can arrive before its call, the later copy of a
+//! duplicated line before the earlier one, and a compaction summary before its boundary. Every
+//! join is keyed by identity (`uuid`, `message.id`, `tool_use_id`, parent), never by
+//! adjacency, and the result does not depend on the order (a test checks every split).
+//!
+//! Rules, from the Phase 0 survey and the Phase 3 re-survey (`reference/protocol-findings` c):
+//! - Duplicate `uuid`: the first copy in the file wins, at its position (later copies are
+//!   re-writes of old history; taking them breaks the parent chain).
+//! - One assistant reply spans every line sharing its `message.id`.
+//! - Tool results attach to their call by `tool_use_id`.
+//! - The active branch runs back from the last user or assistant line through `parentUuid`,
+//!   across each compaction boundary through `logicalParentUuid` (or, when that resolves
+//!   nowhere once the whole file is read, the last message before the boundary). A line is
+//!   on it too when its parent is and it is an attachment or system line, a tool result whose
+//!   call is, or a line of a reply that is. Other lines hanging off it are abandoned: rewinds,
+//!   edited prompts, retries. Replies a model fallback withdrew are abandoned as well.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use hive_protocol::message::{ContentBlock, ToolResultContent, UserContent};
+use serde::Serialize;
+
+use super::{
+    AttachmentRef, Change, Command, Compaction, Item, ItemBody, Notice, PREVIEW_BYTES, PayloadRef,
+    Preview, Prompt, Reply, ReplyBlock, ToolCall, ToolOutcome, Unreadable,
+};
+use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
+use crate::transcript::read::Chunk;
+
+/// Counts of what was read and what could not be, for diagnostics; never shown as rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnostics {
+    pub lines: u64,
+    /// Line types Hive has never seen, by type.
+    pub unknown_types: BTreeMap<String, u64>,
+    pub bad_shapes: u64,
+    pub unreadable: u64,
+    pub too_long: u64,
+    /// Lone-surrogate escapes replaced to read a line.
+    pub repaired: u64,
+    pub unknown_blocks: u64,
+    /// Lines whose `uuid` was already read.
+    pub duplicates: u64,
+    /// Lines read but not shown, by reason.
+    pub hidden: BTreeMap<String, u64>,
+}
+
+/// What the metadata lines say about the session; the newest line of each kind wins.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionMeta {
+    custom_title: Option<(u64, String)>,
+    ai_title: Option<(u64, String)>,
+    agent_name: Option<(u64, String)>,
+    last_prompt: Option<(u64, String)>,
+}
+
+impl SessionMeta {
+    pub fn custom_title(&self) -> Option<&str> {
+        self.custom_title.as_ref().map(|(_, s)| s.as_str())
+    }
+
+    pub fn ai_title(&self) -> Option<&str> {
+        self.ai_title.as_ref().map(|(_, s)| s.as_str())
+    }
+
+    pub fn agent_name(&self) -> Option<&str> {
+        self.agent_name.as_ref().map(|(_, s)| s.as_str())
+    }
+
+    pub fn last_prompt(&self) -> Option<&str> {
+        self.last_prompt.as_ref().map(|(_, s)| s.as_str())
+    }
+
+    /// Takes in one metadata line at file offset `pos`.
+    pub fn note(&mut self, pos: u64, meta: Meta) {
+        let (slot, value) = match meta {
+            Meta::CustomTitle(s) => (&mut self.custom_title, s),
+            Meta::AiTitle(s) => (&mut self.ai_title, s),
+            Meta::AgentName(s) => (&mut self.agent_name, s),
+            Meta::LastPrompt {
+                prompt: Some(s), ..
+            } => (&mut self.last_prompt, s),
+            Meta::LastPrompt { prompt: None, .. } => return,
+        };
+        if slot.as_ref().is_none_or(|(at, _)| *at < pos) {
+            *slot = Some((pos, value));
+        }
+    }
+}
+
+/// Interned identities: uuids, message ids and tool-use ids.
+#[derive(Default)]
+struct Names {
+    ids: HashMap<Box<str>, u32>,
+    names: Vec<Box<str>>,
+}
+
+impl Names {
+    fn id(&mut self, name: &str) -> u32 {
+        if let Some(&id) = self.ids.get(name) {
+            return id;
+        }
+        let id = self.names.len() as u32;
+        self.names.push(name.into());
+        self.ids.insert(name.into(), id);
+        id
+    }
+
+    fn get(&self, name: &str) -> Option<u32> {
+        self.ids.get(name).copied()
+    }
+
+    fn name(&self, id: u32) -> &str {
+        &self.names[id as usize]
+    }
+}
+
+/// Which item a line belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Key {
+    /// A reply, by `message.id` (or by `uuid` when the line has none).
+    Reply(u32),
+    /// A prompt or a notice, by `uuid`.
+    Line(u32),
+    /// A slash command, by the command line's `uuid` (its output lines name it as parent).
+    Command(u32),
+    /// A compaction, by the boundary's `uuid` (the summary names it as parent).
+    Compaction(u32),
+    /// The retries of one API request, by the parent they share.
+    Retries(u32),
+    /// An unreadable line, by offset.
+    Offset(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    User,
+    Assistant,
+    Attachment,
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// Its ancestry is not read yet.
+    Pending,
+    Active,
+    Abandoned,
+    /// Under a root that is not on the active branch.
+    Detached,
+}
+
+/// What one conversation line contributes.
+#[derive(Debug)]
+enum RecBody {
+    Prompt(Prompt),
+    Command {
+        name: String,
+        args: String,
+    },
+    CommandOutput(Preview),
+    ToolResults(Vec<(u32, ToolOutcome)>),
+    Reply {
+        model: Option<String>,
+        blocks: Vec<ReplyBlock>,
+        api_error: Option<String>,
+    },
+    Boundary {
+        trigger: Option<String>,
+    },
+    Summary(String),
+    Notice {
+        kind: String,
+        level: Option<String>,
+        text: String,
+        retracted: Vec<u32>,
+    },
+    Hidden,
+}
+
+/// One conversation line, as kept.
+#[derive(Debug)]
+struct Rec {
+    uuid: u32,
+    pos: u64,
+    parent: Option<u32>,
+    logical_parent: Option<u32>,
+    role: Role,
+    msg: Option<u32>,
+    source_assistant: Option<u32>,
+    boundary: bool,
+    time: Option<String>,
+    body: RecBody,
+    key: Option<Key>,
+    dead: bool,
+    state: State,
+}
+
+/// One session's render model.
+#[derive(Default)]
+pub struct Transcript {
+    names: Names,
+    recs: Vec<Rec>,
+    /// The live copy of each `uuid`.
+    by_uuid: HashMap<u32, usize>,
+    /// Live lines by offset.
+    by_pos: BTreeMap<u64, usize>,
+    /// Each item's lines, by offset; empty for an unreadable line's item.
+    items: HashMap<Key, Vec<usize>>,
+    /// Items by position.
+    order: BTreeMap<u64, Key>,
+    /// Tool-use id to the line holding its result and the result's index there.
+    results: HashMap<u32, (usize, usize)>,
+    /// Tool-use id to the reply that made the call.
+    tool_owner: HashMap<u32, Key>,
+    unreadable: HashMap<u64, Unreadable>,
+    complete: bool,
+    meta: SessionMeta,
+    diagnostics: Diagnostics,
+}
+
+/// Item keys a batch touched or emptied.
+#[derive(Default)]
+struct Touched {
+    keys: HashSet<Key>,
+    emptied: HashSet<Key>,
+}
+
+impl Transcript {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds one chunk's lines. Chunks may come in any order (newest first for history, newer
+    /// for growth); lines within a chunk are in file order. Returns what changed for the UI.
+    pub fn add(&mut self, chunk: &Chunk) -> Vec<Change> {
+        let mut touched = Touched::default();
+        for &(offset, len) in &chunk.too_long {
+            self.diagnostics.too_long += 1;
+            self.unreadable_item(offset, len, "longer than 16 MiB".into(), &mut touched);
+        }
+        for i in 0..chunk.lines.len() {
+            let bytes = chunk.line(i);
+            let pos = chunk.offset(i);
+            let len = bytes.len() as u64;
+            self.diagnostics.lines += 1;
+            let parsed = line::parse(bytes);
+            self.diagnostics.repaired += parsed.repaired as u64;
+            match parsed.line {
+                Line::Message(m) => self.insert(*m, pos, len, &mut touched),
+                Line::Meta(meta) => self.meta.note(pos, meta),
+                Line::Ignored(_) => {}
+                Line::Unknown(unknown) => match unknown.reason {
+                    UnknownReason::NewType => {
+                        let kind = unknown.kind.unwrap_or_default();
+                        *self.diagnostics.unknown_types.entry(kind).or_default() += 1;
+                    }
+                    UnknownReason::BadShape(why) => {
+                        self.diagnostics.bad_shapes += 1;
+                        let kind = unknown.kind.unwrap_or_default();
+                        if matches!(
+                            kind.as_str(),
+                            "user" | "assistant" | "attachment" | "system"
+                        ) {
+                            let reason = format!("a {kind} line whose fields did not fit: {why}");
+                            self.unreadable_item(pos, len, reason, &mut touched);
+                        }
+                    }
+                },
+                Line::Unreadable(why) => {
+                    self.diagnostics.unreadable += 1;
+                    self.unreadable_item(pos, len, why, &mut touched);
+                }
+            }
+        }
+        self.finish(touched)
+    }
+
+    /// Says the whole file has been read: a compaction boundary whose `logicalParentUuid`
+    /// resolved nowhere now continues from the last message before it.
+    pub fn set_complete(&mut self) -> Vec<Change> {
+        self.complete = true;
+        self.finish(Touched::default())
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    /// Every item, in file order.
+    pub fn items(&self) -> Vec<Item> {
+        self.order.values().map(|&key| self.item(key)).collect()
+    }
+
+    /// The last `n` items, in file order.
+    pub fn tail(&self, n: usize) -> Vec<Item> {
+        let mut items: Vec<Item> = self
+            .order
+            .values()
+            .rev()
+            .take(n)
+            .map(|&k| self.item(k))
+            .collect();
+        items.reverse();
+        items
+    }
+
+    /// Prompts and replies on the active branch: what "the last screen of messages" counts.
+    pub fn messages(&self) -> usize {
+        self.order
+            .values()
+            .filter(|&&key| {
+                let Some(&first) = self.items.get(&key).and_then(|m| m.first()) else {
+                    return false;
+                };
+                let rec = &self.recs[first];
+                rec.state != State::Abandoned
+                    && matches!(rec.body, RecBody::Prompt(_) | RecBody::Reply { .. })
+            })
+            .count()
+    }
+
+    pub fn meta(&self) -> &SessionMeta {
+        &self.meta
+    }
+
+    pub fn diagnostics(&self) -> &Diagnostics {
+        &self.diagnostics
+    }
+
+    fn insert(&mut self, m: line::Message, pos: u64, len: u64, touched: &mut Touched) {
+        let uuid = self.names.id(&m.uuid);
+        if let Some(&existing) = self.by_uuid.get(&uuid) {
+            self.diagnostics.duplicates += 1;
+            if self.recs[existing].pos <= pos {
+                return;
+            }
+            self.retire(existing, touched);
+        }
+        let rec = self.rec(uuid, m, pos, len);
+        let index = self.recs.len();
+        self.recs.push(rec);
+        self.by_uuid.insert(uuid, index);
+        self.by_pos.insert(pos, index);
+        self.attach(index, touched);
+    }
+
+    /// Takes a later copy of a line out, for the earlier copy that replaces it.
+    fn retire(&mut self, index: usize, touched: &mut Touched) {
+        self.recs[index].dead = true;
+        self.by_pos.remove(&self.recs[index].pos);
+        if let Some(key) = self.recs[index].key {
+            self.remove_member(key, index, touched);
+        }
+        if let RecBody::ToolResults(results) = &self.recs[index].body {
+            for &(tool, _) in results {
+                if self.results.get(&tool).is_some_and(|&(r, _)| r == index) {
+                    self.results.remove(&tool);
+                    if let Some(&owner) = self.tool_owner.get(&tool) {
+                        touched.keys.insert(owner);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Files a new line under its item, or under the tool calls its results answer.
+    fn attach(&mut self, index: usize, touched: &mut Touched) {
+        let rec = &self.recs[index];
+        let key = match &rec.body {
+            RecBody::Prompt(_) => Some(Key::Line(rec.uuid)),
+            RecBody::Command { .. } => Some(Key::Command(rec.uuid)),
+            RecBody::CommandOutput(_) => Some(Key::Command(rec.parent.unwrap_or(rec.uuid))),
+            RecBody::Reply { .. } => Some(Key::Reply(rec.msg.unwrap_or(rec.uuid))),
+            RecBody::Boundary { .. } => Some(Key::Compaction(rec.uuid)),
+            RecBody::Summary(_) => Some(Key::Compaction(rec.parent.unwrap_or(rec.uuid))),
+            RecBody::Notice { kind, .. } if kind == "api_error" => {
+                Some(Key::Retries(rec.parent.unwrap_or(rec.uuid)))
+            }
+            RecBody::Notice { .. } => Some(Key::Line(rec.uuid)),
+            RecBody::ToolResults(_) | RecBody::Hidden => None,
+        };
+        if let RecBody::ToolResults(results) = &rec.body {
+            let pos = rec.pos;
+            let tools: Vec<(u32, usize)> = results
+                .iter()
+                .enumerate()
+                .map(|(j, &(t, _))| (t, j))
+                .collect();
+            for (tool, j) in tools {
+                let earlier = self
+                    .results
+                    .get(&tool)
+                    .is_some_and(|&(r, _)| self.recs[r].pos < pos);
+                if !earlier {
+                    self.results.insert(tool, (index, j));
+                    if let Some(&owner) = self.tool_owner.get(&tool) {
+                        touched.keys.insert(owner);
+                    }
+                }
+            }
+        }
+        if let (Some(key @ Key::Reply(_)), RecBody::Reply { blocks, .. }) = (key, &rec.body) {
+            let tools: Vec<u32> = blocks
+                .iter()
+                .filter_map(|b| match b {
+                    ReplyBlock::Tool(call) => self.names.get(&call.id),
+                    _ => None,
+                })
+                .collect();
+            for tool in tools {
+                self.tool_owner.insert(tool, key);
+            }
+        }
+        if let Some(key) = key {
+            self.recs[index].key = Some(key);
+            self.add_member(key, index, touched);
+        }
+    }
+
+    fn add_member(&mut self, key: Key, index: usize, touched: &mut Touched) {
+        let pos = self.recs[index].pos;
+        let members = self.items.entry(key).or_default();
+        let old_first = members.first().map(|&r| self.recs[r].pos);
+        let at = members.partition_point(|&r| self.recs[r].pos < pos);
+        members.insert(at, index);
+        if old_first.is_none_or(|old| pos < old) {
+            if let Some(old) = old_first {
+                self.order.remove(&old);
+            }
+            self.order.insert(pos, key);
+        }
+        touched.keys.insert(key);
+        touched.emptied.remove(&key);
+    }
+
+    fn remove_member(&mut self, key: Key, index: usize, touched: &mut Touched) {
+        let Some(members) = self.items.get_mut(&key) else {
+            return;
+        };
+        let old_first = members.first().map(|&r| self.recs[r].pos);
+        members.retain(|&r| r != index);
+        let new_first = members.first().map(|&r| self.recs[r].pos);
+        if new_first != old_first {
+            if let Some(old) = old_first {
+                self.order.remove(&old);
+            }
+            if let Some(new) = new_first {
+                self.order.insert(new, key);
+            }
+        }
+        if new_first.is_none() {
+            self.items.remove(&key);
+            touched.keys.remove(&key);
+            touched.emptied.insert(key);
+        } else {
+            touched.keys.insert(key);
+        }
+    }
+
+    fn unreadable_item(&mut self, pos: u64, len: u64, reason: String, touched: &mut Touched) {
+        let key = Key::Offset(pos);
+        self.unreadable.insert(pos, Unreadable { reason, len });
+        self.items.insert(key, Vec::new());
+        self.order.insert(pos, key);
+        touched.keys.insert(key);
+    }
+
+    /// Re-derives the active branch, then lists the changes for every item touched.
+    fn finish(&mut self, mut touched: Touched) -> Vec<Change> {
+        for index in self.classify() {
+            if let Some(key) = self.recs[index].key
+                && self.items.get(&key).and_then(|m| m.first()) == Some(&index)
+            {
+                touched.keys.insert(key);
+            }
+        }
+        let mut changes: Vec<Change> = touched
+            .emptied
+            .iter()
+            .filter(|key| !self.items.contains_key(key))
+            .map(|&key| Change::Remove {
+                id: self.key_id(key),
+            })
+            .collect();
+        let mut keys: Vec<(u64, Key)> = touched
+            .keys
+            .into_iter()
+            .filter_map(|key| self.key_pos(key).map(|pos| (pos, key)))
+            .collect();
+        keys.sort_by_key(|&(pos, _)| pos);
+        changes.extend(keys.into_iter().map(|(_, key)| Change::Upsert {
+            item: self.item(key),
+        }));
+        changes
+    }
+
+    fn key_pos(&self, key: Key) -> Option<u64> {
+        match key {
+            Key::Offset(pos) => self.unreadable.contains_key(&pos).then_some(pos),
+            _ => self.items.get(&key)?.first().map(|&r| self.recs[r].pos),
+        }
+    }
+
+    fn key_id(&self, key: Key) -> String {
+        match key {
+            Key::Reply(id) => format!("reply:{}", self.names.name(id)),
+            Key::Line(id) => format!("line:{}", self.names.name(id)),
+            Key::Command(id) => format!("command:{}", self.names.name(id)),
+            Key::Compaction(id) => format!("compaction:{}", self.names.name(id)),
+            Key::Retries(id) => format!("retries:{}", self.names.name(id)),
+            Key::Offset(pos) => format!("offset:{pos}"),
+        }
+    }
+
+    /// Works out every live line's state; returns the lines whose state changed.
+    fn classify(&mut self) -> Vec<usize> {
+        let n = self.recs.len();
+        let mut state = vec![State::Pending; n];
+        let mut done = vec![false; n];
+        let live: Vec<usize> = self.by_pos.values().copied().collect();
+        let lookup = |uuid: u32| self.by_uuid.get(&uuid).copied();
+
+        let mut retracted = HashSet::new();
+        for &r in &live {
+            if let RecBody::Notice {
+                retracted: uuids, ..
+            } = &self.recs[r].body
+            {
+                retracted.extend(uuids.iter().filter_map(|&u| lookup(u)));
+            }
+        }
+        for &r in &retracted {
+            state[r] = State::Abandoned;
+            done[r] = true;
+        }
+
+        let mut accepted_msgs = HashSet::new();
+        let leaf = live
+            .iter()
+            .rev()
+            .copied()
+            .find(|&r| matches!(self.recs[r].role, Role::User | Role::Assistant));
+        let mut cursor = leaf;
+        while let Some(r) = cursor {
+            if done[r] {
+                break;
+            }
+            state[r] = State::Active;
+            done[r] = true;
+            let rec = &self.recs[r];
+            if let (Role::Assistant, Some(msg)) = (rec.role, rec.msg) {
+                accepted_msgs.insert(msg);
+            }
+            cursor = match (rec.parent, rec.boundary) {
+                (Some(parent), _) => lookup(parent),
+                (None, true) => match rec.logical_parent.and_then(lookup) {
+                    Some(logical) => Some(logical),
+                    None if rec.logical_parent.is_none() || self.complete => self
+                        .by_pos
+                        .range(..rec.pos)
+                        .rev()
+                        .map(|(_, &x)| x)
+                        .find(|&x| matches!(self.recs[x].role, Role::User | Role::Assistant)),
+                    None => None,
+                },
+                (None, false) => None,
+            };
+        }
+
+        loop {
+            let mut changed = false;
+            for &r in &live {
+                if done[r] {
+                    continue;
+                }
+                let rec = &self.recs[r];
+                let Some(parent) = rec.parent.and_then(lookup) else {
+                    continue;
+                };
+                if state[parent] != State::Active {
+                    continue;
+                }
+                let joins = match rec.role {
+                    Role::Attachment | Role::System => true,
+                    Role::User => rec
+                        .source_assistant
+                        .and_then(lookup)
+                        .is_some_and(|s| state[s] == State::Active),
+                    Role::Assistant => rec.msg.is_some_and(|m| accepted_msgs.contains(&m)),
+                };
+                if joins {
+                    state[r] = State::Active;
+                    done[r] = true;
+                    if let (Role::Assistant, Some(msg)) = (rec.role, rec.msg) {
+                        accepted_msgs.insert(msg);
+                    }
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        for &start in &live {
+            if done[start] {
+                continue;
+            }
+            let mut path = Vec::new();
+            let mut at = start;
+            let verdict = loop {
+                path.push(at);
+                done[at] = true;
+                let rec = &self.recs[at];
+                let Some(parent_uuid) = rec.parent else {
+                    break State::Detached;
+                };
+                let Some(parent) = lookup(parent_uuid) else {
+                    break State::Pending;
+                };
+                if done[parent] {
+                    break match state[parent] {
+                        State::Active | State::Abandoned => State::Abandoned,
+                        other => other,
+                    };
+                }
+                at = parent;
+            };
+            for r in path {
+                state[r] = verdict;
+            }
+        }
+
+        let mut changed = Vec::new();
+        for &r in &live {
+            if self.recs[r].state != state[r] {
+                self.recs[r].state = state[r];
+                changed.push(r);
+            }
+        }
+        changed
+    }
+
+    /// The item for `key`, built from its lines.
+    fn item(&self, key: Key) -> Item {
+        let id = self.key_id(key);
+        if let Key::Offset(pos) = key {
+            let unreadable = self.unreadable.get(&pos).cloned().unwrap_or(Unreadable {
+                reason: String::new(),
+                len: 0,
+            });
+            return Item {
+                id,
+                pos,
+                time: None,
+                abandoned: false,
+                body: ItemBody::Unreadable(unreadable),
+            };
+        }
+        let members: &[usize] = self.items.get(&key).map(Vec::as_slice).unwrap_or_default();
+        let recs: Vec<&Rec> = members.iter().map(|&r| &self.recs[r]).collect();
+        let Some(first) = recs.first() else {
+            return Item {
+                id,
+                pos: 0,
+                time: None,
+                abandoned: false,
+                body: ItemBody::Unreadable(Unreadable {
+                    reason: "an item with no lines".into(),
+                    len: 0,
+                }),
+            };
+        };
+        let body = match key {
+            Key::Reply(_) => {
+                let mut reply = Reply {
+                    model: None,
+                    blocks: Vec::new(),
+                    api_error: None,
+                };
+                for rec in &recs {
+                    if let RecBody::Reply {
+                        model,
+                        blocks,
+                        api_error,
+                    } = &rec.body
+                    {
+                        reply.model = reply.model.or_else(|| model.clone());
+                        reply.api_error = reply.api_error.or_else(|| api_error.clone());
+                        reply
+                            .blocks
+                            .extend(blocks.iter().map(|b| self.with_result(b)));
+                    }
+                }
+                ItemBody::Reply(reply)
+            }
+            Key::Command(_) => {
+                let mut command = Command {
+                    name: String::new(),
+                    args: String::new(),
+                    output: None,
+                };
+                for rec in &recs {
+                    match &rec.body {
+                        RecBody::Command { name, args } => {
+                            command.name = name.clone();
+                            command.args = args.clone();
+                        }
+                        RecBody::CommandOutput(output) => command.output = Some(output.clone()),
+                        _ => {}
+                    }
+                }
+                ItemBody::Command(command)
+            }
+            Key::Compaction(_) => {
+                let mut compaction = Compaction {
+                    trigger: None,
+                    summary: None,
+                };
+                for rec in &recs {
+                    match &rec.body {
+                        RecBody::Boundary { trigger } => compaction.trigger = trigger.clone(),
+                        RecBody::Summary(text) => compaction.summary = Some(text.clone()),
+                        _ => {}
+                    }
+                }
+                ItemBody::Compaction(compaction)
+            }
+            Key::Line(_) | Key::Retries(_) => {
+                let last = recs.last().unwrap_or(first);
+                match &last.body {
+                    RecBody::Prompt(prompt) => ItemBody::Prompt(prompt.clone()),
+                    RecBody::Notice {
+                        kind, level, text, ..
+                    } => ItemBody::Notice(Notice {
+                        kind: kind.clone(),
+                        level: level.clone(),
+                        text: text.clone(),
+                        count: recs.len() as u32,
+                    }),
+                    _ => ItemBody::Unreadable(Unreadable {
+                        reason: "a line filed under the wrong item".into(),
+                        len: 0,
+                    }),
+                }
+            }
+            Key::Offset(_) => unreachable_offset(),
+        };
+        Item {
+            id,
+            pos: first.pos,
+            time: first.time.clone(),
+            abandoned: first.state == State::Abandoned,
+            body,
+        }
+    }
+
+    /// A reply block with its tool result filled in, if it is a tool call whose result is read.
+    fn with_result(&self, block: &ReplyBlock) -> ReplyBlock {
+        let ReplyBlock::Tool(call) = block else {
+            return block.clone();
+        };
+        let mut call = call.clone();
+        call.result = self
+            .names
+            .get(&call.id)
+            .and_then(|tool| self.results.get(&tool))
+            .and_then(|&(r, j)| match &self.recs[r].body {
+                RecBody::ToolResults(results) => results.get(j).map(|(_, o)| o.clone()),
+                _ => None,
+            });
+        ReplyBlock::Tool(call)
+    }
+
+    /// Turns a parsed conversation line into what is kept of it.
+    fn rec(&mut self, uuid: u32, m: line::Message, pos: u64, len: u64) -> Rec {
+        let source = |block: usize| PayloadRef {
+            offset: pos,
+            len,
+            block: block as u32,
+        };
+        let mut msg = None;
+        let mut source_assistant = None;
+        let mut boundary = false;
+        let (role, body) = match m.body {
+            Body::User(user) => {
+                source_assistant = user
+                    .source_tool_assistant
+                    .as_deref()
+                    .map(|s| self.names.id(s));
+                let body = if m.meta {
+                    self.hide("user: isMeta")
+                } else if user.compact_summary {
+                    RecBody::Summary(text_of(&user.content))
+                } else {
+                    self.user_body(user.content, &source)
+                };
+                (Role::User, body)
+            }
+            Body::Assistant(a) => {
+                msg = a.id.as_deref().map(|id| self.names.id(id));
+                let mut blocks = Vec::new();
+                for (i, block) in a.content.into_iter().enumerate() {
+                    blocks.push(match block {
+                        ContentBlock::Text(t) => ReplyBlock::Text { text: t.text },
+                        ContentBlock::Thinking(t) => ReplyBlock::Thinking { text: t.thinking },
+                        ContentBlock::ToolUse(t) => {
+                            self.names.id(&t.id);
+                            let input = serde_json::to_string(&t.input).unwrap_or_default();
+                            ReplyBlock::Tool(ToolCall {
+                                id: t.id,
+                                name: t.name,
+                                input: preview(&input, source(i)),
+                                result: None,
+                            })
+                        }
+                        ContentBlock::Unknown(v) => {
+                            self.diagnostics.unknown_blocks += 1;
+                            ReplyBlock::Unknown {
+                                block_type: v
+                                    .get("type")
+                                    .and_then(|t| t.as_str())
+                                    .map(str::to_owned),
+                            }
+                        }
+                        other => ReplyBlock::Unknown {
+                            block_type: Some(block_name(&other).into()),
+                        },
+                    });
+                }
+                let body = RecBody::Reply {
+                    model: a.model,
+                    blocks,
+                    api_error: a.api_error,
+                };
+                (Role::Assistant, body)
+            }
+            Body::Attachment(att) => {
+                let body = match (att.kind.as_str(), att.prompt) {
+                    ("queued_command", Some(prompt)) => RecBody::Prompt(Prompt {
+                        text: prompt,
+                        attachments: Vec::new(),
+                        queued: true,
+                    }),
+                    (kind, _) => self.hide(&format!("attachment: {kind}")),
+                };
+                (Role::Attachment, body)
+            }
+            Body::System(s) => {
+                boundary = s.subtype == "compact_boundary";
+                let body = match s.subtype.as_str() {
+                    "compact_boundary" => RecBody::Boundary { trigger: s.trigger },
+                    "local_command" => {
+                        let content = s.content.unwrap_or_default();
+                        match command_output(&content) {
+                            Some(output) => RecBody::CommandOutput(preview(output, source(0))),
+                            None => notice(s.subtype, s.level, content, Vec::new()),
+                        }
+                    }
+                    "api_error" => {
+                        let mut text = s.error.unwrap_or_else(|| "API error".into());
+                        if let (Some(attempt), Some(max)) = (s.retry_attempt, s.max_retries) {
+                            text = format!("{text} (retry {attempt} of {max})");
+                        }
+                        notice(s.subtype, s.level, text, Vec::new())
+                    }
+                    "stop_hook_summary" if s.hook_errors > 0 => {
+                        let text = format!("{} stop hook error(s)", s.hook_errors);
+                        notice(s.subtype, s.level, text, Vec::new())
+                    }
+                    "stop_hook_summary" | "turn_duration" => {
+                        self.hide(&format!("system: {}", s.subtype))
+                    }
+                    "model_refusal_fallback" => {
+                        let retracted = s.retracted.iter().map(|u| self.names.id(u)).collect();
+                        notice(s.subtype, s.level, s.content.unwrap_or_default(), retracted)
+                    }
+                    _ => notice(
+                        s.subtype,
+                        s.level,
+                        s.content.unwrap_or_default(),
+                        Vec::new(),
+                    ),
+                };
+                (Role::System, body)
+            }
+        };
+        Rec {
+            uuid,
+            pos,
+            parent: m.parent.as_deref().map(|p| self.names.id(p)),
+            logical_parent: m.logical_parent.as_deref().map(|p| self.names.id(p)),
+            role,
+            msg,
+            source_assistant,
+            boundary,
+            time: m.timestamp,
+            body,
+            key: None,
+            dead: false,
+            state: State::Pending,
+        }
+    }
+
+    /// A user line that is not injected and not a compaction summary.
+    fn user_body(&mut self, content: UserContent, source: &dyn Fn(usize) -> PayloadRef) -> RecBody {
+        if let UserContent::Blocks(blocks) = &content
+            && blocks
+                .iter()
+                .any(|b| matches!(b, ContentBlock::ToolResult(_)))
+        {
+            let mut results = Vec::new();
+            for (j, block) in blocks.iter().enumerate() {
+                match block {
+                    ContentBlock::ToolResult(r) => {
+                        let (text, images) = self.result_text(&r.content);
+                        let tool = self.names.id(&r.tool_use_id);
+                        results.push((
+                            tool,
+                            ToolOutcome {
+                                text: preview(&text, source(j)),
+                                is_error: r.is_error,
+                                images,
+                            },
+                        ));
+                    }
+                    ContentBlock::Unknown(_) => self.diagnostics.unknown_blocks += 1,
+                    _ => {}
+                }
+            }
+            return RecBody::ToolResults(results);
+        }
+        let text = text_of(&content);
+        let trimmed = text.trim_start();
+        if trimmed.starts_with("<command-name>") || trimmed.starts_with("<command-message>") {
+            let name = tag(&text, "command-name")
+                .or_else(|| tag(&text, "command-message"))
+                .unwrap_or_default();
+            let args = tag(&text, "command-args").unwrap_or_default();
+            return RecBody::Command {
+                name: name.to_owned(),
+                args: args.to_owned(),
+            };
+        }
+        if let Some(output) = command_output(&text) {
+            return RecBody::CommandOutput(preview(output, source(0)));
+        }
+        if trimmed.starts_with("<local-command-caveat>") || trimmed.starts_with("<system-reminder>")
+        {
+            return self.hide("user: injected");
+        }
+        if trimmed.starts_with("<task-notification>") {
+            let summary = tag(&text, "summary").unwrap_or(&text).to_owned();
+            return notice("task".into(), None, summary, Vec::new());
+        }
+        let mut attachments = Vec::new();
+        if let UserContent::Blocks(blocks) = &content {
+            for (j, block) in blocks.iter().enumerate() {
+                match block {
+                    ContentBlock::Image(image) => attachments.push(AttachmentRef {
+                        kind: "image".into(),
+                        media_type: image.source.media_type.clone(),
+                        title: None,
+                        source: source(j),
+                    }),
+                    ContentBlock::Document(doc) => attachments.push(AttachmentRef {
+                        kind: "document".into(),
+                        media_type: doc.source.media_type.clone(),
+                        title: doc.title.clone(),
+                        source: source(j),
+                    }),
+                    ContentBlock::Unknown(_) => self.diagnostics.unknown_blocks += 1,
+                    _ => {}
+                }
+            }
+        }
+        RecBody::Prompt(Prompt {
+            text,
+            attachments,
+            queued: false,
+        })
+    }
+
+    /// A tool result's text and image count.
+    fn result_text(&mut self, content: &ToolResultContent) -> (String, u32) {
+        match content {
+            ToolResultContent::Text(text) => (text.clone(), 0),
+            ToolResultContent::Blocks(blocks) => {
+                let mut parts = Vec::new();
+                let mut images = 0;
+                for block in blocks {
+                    match block {
+                        ContentBlock::Text(t) => parts.push(t.text.clone()),
+                        ContentBlock::Image(_) => images += 1,
+                        ContentBlock::ToolReference(r) => {
+                            parts.push(format!("Loaded tool: {}", r.tool_name))
+                        }
+                        ContentBlock::Unknown(_) => self.diagnostics.unknown_blocks += 1,
+                        _ => {}
+                    }
+                }
+                (parts.join("\n"), images)
+            }
+        }
+    }
+
+    fn hide(&mut self, reason: &str) -> RecBody {
+        *self
+            .diagnostics
+            .hidden
+            .entry(reason.to_owned())
+            .or_default() += 1;
+        RecBody::Hidden
+    }
+}
+
+fn unreachable_offset() -> ItemBody {
+    ItemBody::Unreadable(Unreadable {
+        reason: "an offset key with lines".into(),
+        len: 0,
+    })
+}
+
+fn notice(kind: String, level: Option<String>, text: String, retracted: Vec<u32>) -> RecBody {
+    RecBody::Notice {
+        kind,
+        level,
+        text,
+        retracted,
+    }
+}
+
+fn preview(full: &str, source: PayloadRef) -> Preview {
+    let mut end = full.len().min(PREVIEW_BYTES);
+    while !full.is_char_boundary(end) {
+        end -= 1;
+    }
+    Preview {
+        text: full[..end].to_owned(),
+        full_len: full.len() as u64,
+        source,
+    }
+}
+
+/// A user message's text: the string, or its text blocks joined.
+fn text_of(content: &UserContent) -> String {
+    match content {
+        UserContent::Text(text) => text.clone(),
+        UserContent::Blocks(blocks) => blocks
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+/// The text inside `<name>...</name>`, trimmed.
+fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}>");
+    let close = format!("</{name}>");
+    let start = text.find(&open)? + open.len();
+    let end = text[start..].find(&close)? + start;
+    Some(text[start..end].trim())
+}
+
+/// What a slash command printed, if `text` is its output.
+fn command_output(text: &str) -> Option<&str> {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with("<local-command-stdout>") {
+        tag(text, "local-command-stdout")
+    } else if trimmed.starts_with("<local-command-stderr>") {
+        tag(text, "local-command-stderr")
+    } else {
+        None
+    }
+}
+
+fn block_name(block: &ContentBlock) -> &'static str {
+    match block {
+        ContentBlock::Text(_) => "text",
+        ContentBlock::Thinking(_) => "thinking",
+        ContentBlock::ToolUse(_) => "tool_use",
+        ContentBlock::ToolResult(_) => "tool_result",
+        ContentBlock::Image(_) => "image",
+        ContentBlock::Document(_) => "document",
+        ContentBlock::ToolReference(_) => "tool_reference",
+        ContentBlock::Unknown(_) => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests;
