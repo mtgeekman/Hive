@@ -302,14 +302,8 @@ fn run_step(
         );
         let deadline = Instant::now() + timeout;
         loop {
-            {
-                let lines = p.lines.lock().unwrap();
-                if let Some(off) = lines[p.cursor..]
-                    .iter()
-                    .position(|(_, v)| matches(v, pattern))
-                {
-                    let idx = p.cursor + off;
-                    let (t, v) = lines[idx].clone();
+            match poll_wait(&p.lines, &p.stdout_eof, p.cursor, pattern, || {}) {
+                Poll::Matched(idx, t, v) => {
                     p.cursor = idx + 1;
                     if let Some(name) = step.get("as").and_then(Value::as_str) {
                         ctx.captures.insert(name.to_string(), v);
@@ -321,9 +315,10 @@ fn run_step(
                     );
                     return Ok(());
                 }
-            }
-            if p.stdout_eof.load(Ordering::SeqCst) {
-                return Err(format!("stdout closed before a line matched {pattern}"));
+                Poll::Closed => {
+                    return Err(format!("stdout closed before a line matched {pattern}"));
+                }
+                Poll::Pending => {}
             }
             if Instant::now() >= deadline {
                 return Err(format!(
@@ -335,6 +330,42 @@ fn run_step(
         }
     }
     Err(format!("unrecognized step {step}"))
+}
+
+enum Poll {
+    /// Index, arrival time and value of the first matching line at or after the cursor.
+    Matched(usize, u64, Value),
+    /// stdout is closed and no line from the cursor on matches.
+    Closed,
+    Pending,
+}
+
+/// One look for a line matching `pattern`. `between` runs between reading the lines and
+/// reading the EOF flag; it does nothing in a run and stands in for the reader thread in tests.
+fn poll_wait(
+    lines: &Mutex<Vec<(u64, Value)>>,
+    eof: &AtomicBool,
+    cursor: usize,
+    pattern: &Value,
+    between: impl FnOnce(),
+) -> Poll {
+    {
+        let lines = lines.lock().unwrap();
+        if let Some(off) = lines[cursor..]
+            .iter()
+            .position(|(_, v)| matches(v, pattern))
+        {
+            let idx = cursor + off;
+            let (t, v) = lines[idx].clone();
+            return Poll::Matched(idx, t, v);
+        }
+    }
+    between();
+    if eof.load(Ordering::SeqCst) {
+        Poll::Closed
+    } else {
+        Poll::Pending
+    }
 }
 
 fn spawn(

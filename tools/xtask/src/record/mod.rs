@@ -53,10 +53,8 @@ pub fn run(args: &Args) -> Result<(), String> {
     let probes = select_probes(&args.probes_dir, args.only.as_deref())?;
     let default_dest = args.repo.join("fixtures").join(format!("cli-{version}"));
     let dest = args.dest.clone().unwrap_or_else(|| default_dest.clone());
-    if args.only.is_some() && dest == default_dest {
-        return Err("--only needs --dest: a version's fixture folder is always recorded whole, so index.json \
-                    covers every probe"
-            .into());
+    if args.only.is_some() {
+        require_scratch_dest(&dest, &default_dest)?;
     }
 
     prepare_sandbox(&args.sandbox)?;
@@ -124,6 +122,17 @@ pub fn run(args: &Args) -> Result<(), String> {
         "record-fixtures: wrote {files} files under {}; leak scan clean",
         dest.display()
     );
+    Ok(())
+}
+
+/// A partial recording (`--only`) must not land in the version's own fixture folder: the
+/// folder is always recorded whole, so index.json covers every probe.
+fn require_scratch_dest(dest: &Path, default_dest: &Path) -> Result<(), String> {
+    if dest == default_dest {
+        return Err("--only needs --dest: a version's fixture folder is always recorded whole, so index.json \
+                    covers every probe"
+            .into());
+    }
     Ok(())
 }
 
