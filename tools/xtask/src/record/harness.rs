@@ -340,8 +340,10 @@ enum Poll {
     Pending,
 }
 
-/// One look for a line matching `pattern`. `between` runs between reading the lines and
-/// reading the EOF flag; it does nothing in a run and stands in for the reader thread in tests.
+/// One look for a line matching `pattern`. The EOF flag is read before the lines: the reader
+/// pushes every line before it sets the flag, so a flag seen set means no line is still on its
+/// way, and a last line that arrives together with EOF is matched rather than missed. `between`
+/// runs between the two reads; it does nothing in a run and plays the reader thread in tests.
 fn poll_wait(
     lines: &Mutex<Vec<(u64, Value)>>,
     eof: &AtomicBool,
@@ -349,23 +351,18 @@ fn poll_wait(
     pattern: &Value,
     between: impl FnOnce(),
 ) -> Poll {
-    {
-        let lines = lines.lock().unwrap();
-        if let Some(off) = lines[cursor..]
-            .iter()
-            .position(|(_, v)| matches(v, pattern))
-        {
-            let idx = cursor + off;
-            let (t, v) = lines[idx].clone();
-            return Poll::Matched(idx, t, v);
-        }
-    }
+    let closed = eof.load(Ordering::SeqCst);
     between();
-    if eof.load(Ordering::SeqCst) {
-        Poll::Closed
-    } else {
-        Poll::Pending
+    let lines = lines.lock().unwrap();
+    if let Some(off) = lines[cursor..]
+        .iter()
+        .position(|(_, v)| matches(v, pattern))
+    {
+        let idx = cursor + off;
+        let (t, v) = lines[idx].clone();
+        return Poll::Matched(idx, t, v);
     }
+    if closed { Poll::Closed } else { Poll::Pending }
 }
 
 fn spawn(
@@ -784,6 +781,65 @@ mod tests {
         assert_ne!(a[2], a[3]);
         assert_ne!(a[0], a[2]);
         assert_eq!(a[0].as_str().unwrap().len(), 36);
+    }
+
+    fn poll_kind(p: Poll) -> String {
+        match p {
+            Poll::Matched(i, t, _) => format!("matched {i} at {t}"),
+            Poll::Closed => "closed".into(),
+            Poll::Pending => "pending".into(),
+        }
+    }
+
+    #[test]
+    fn f2_a_last_line_that_arrives_with_eof_is_still_matched() {
+        let lines = Mutex::new(Vec::new());
+        let eof = AtomicBool::new(false);
+        let pattern = json!({"type": "result"});
+        // The reader thread pushes the final line and marks EOF at the worst moment.
+        let poll = poll_wait(&lines, &eof, 0, &pattern, || {
+            lines.lock().unwrap().push((5, json!({"type": "result"})));
+            eof.store(true, Ordering::SeqCst);
+        });
+        assert_eq!(poll_kind(poll), "matched 0 at 5");
+    }
+
+    #[test]
+    fn poll_outcomes_for_settled_states() {
+        let pattern = json!({"type": "result"});
+        let empty = Mutex::new(Vec::new());
+        assert_eq!(
+            poll_kind(poll_wait(
+                &empty,
+                &AtomicBool::new(false),
+                0,
+                &pattern,
+                || {}
+            )),
+            "pending"
+        );
+        assert_eq!(
+            poll_kind(poll_wait(
+                &empty,
+                &AtomicBool::new(true),
+                0,
+                &pattern,
+                || {}
+            )),
+            "closed"
+        );
+        let full = Mutex::new(vec![
+            (1, json!({"type": "x"})),
+            (2, json!({"type": "result"})),
+        ]);
+        assert_eq!(
+            poll_kind(poll_wait(&full, &AtomicBool::new(true), 0, &pattern, || {})),
+            "matched 1 at 2"
+        );
+        assert_eq!(
+            poll_kind(poll_wait(&full, &AtomicBool::new(true), 2, &pattern, || {})),
+            "closed"
+        );
     }
 
     #[test]
