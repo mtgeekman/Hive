@@ -7,6 +7,17 @@
 //! again, and it reports how many it replaced so callers can count the repair.
 
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
+
+/// For `#[serde(default, deserialize_with = "...")]` on an optional flag or list: `null` reads
+/// as the default, as a missing field does. JavaScript writes either.
+pub fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
 
 /// Parses `line` as `T`; on failure, retries with lone surrogate escapes replaced. Returns the
 /// value and the number of escapes replaced (0 when the line parsed as written). The error is

@@ -11,6 +11,7 @@
 
 use std::fmt;
 
+use hive_protocol::json::null_as_default;
 use hive_protocol::message::{ContentBlock, UserContent};
 use serde::de::{self, DeserializeOwned, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -279,9 +280,9 @@ struct RawMessage {
     parent_uuid: Option<String>,
     #[serde(default)]
     logical_parent_uuid: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     is_sidechain: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     is_meta: bool,
     #[serde(default)]
     timestamp: Option<String>,
@@ -293,14 +294,14 @@ struct RawMessage {
     #[serde(default)]
     message: Option<RawInner>,
     // user
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     is_compact_summary: bool,
     #[serde(default, rename = "sourceToolAssistantUUID")]
     source_tool_assistant_uuid: Option<String>,
     // assistant (a string) and system (an object)
     #[serde(default)]
     error: Option<Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     is_api_error_message: bool,
     // attachment
     #[serde(default)]
@@ -316,9 +317,9 @@ struct RawMessage {
     retry_attempt: Option<u32>,
     #[serde(default)]
     max_retries: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     retracted_message_uuids: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     hook_errors: Vec<IgnoredAny>,
     #[serde(default)]
     compact_metadata: Option<CompactMetadata>,

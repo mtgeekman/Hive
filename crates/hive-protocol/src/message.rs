@@ -46,7 +46,7 @@ pub struct ToolResultBlock {
     pub tool_use_id: String,
     #[serde(default)]
     pub content: ToolResultContent,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub is_error: bool,
 }
 
