@@ -7,7 +7,7 @@
 //! | `pillar-1-claude-paths` | Only a `claude_paths.rs` file names the Claude data directory |
 //! | `pillar-3-csp` | The Tauri CSP, window URLs and dev URL allow no remote origin |
 //! | `pillar-3-http-deps` | No HTTP client crate in a product crate's resolved dependencies |
-//! | `pillar-3-frontend-network` | No remote URL in the frontend's source or assets |
+//! | `pillar-3-frontend-network` | No remote URL in the frontend's source or assets, the shell's Rust sources or its capability files |
 //! | `headless-core` | Windows code only in `hive-platform`; no Tauri in `crates/` |
 
 mod claude_paths;

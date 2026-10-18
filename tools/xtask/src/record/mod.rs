@@ -11,9 +11,10 @@
 //!    `hive-probe-*.txt` files the probes create.
 //! 3. Run every script in `tools/probes` through the harness into
 //!    `target/fixture-recording/<version>/<probe>/`. A probe must end the way its script says:
-//!    no failed step, or exactly the failed step its `expect_failure` names. Any other outcome
-//!    means the CLI behaves differently from the last recording; the run stops before
-//!    sanitizing and the fixtures stay untouched.
+//!    no failed step, or exactly the failed step its `expect_failure` names with a failure
+//!    message containing its `message_contains`. Any other outcome means the CLI behaves
+//!    differently from the last recording; the run stops before sanitizing and the fixtures stay
+//!    untouched.
 //! 4. Sanitize into the fixture folder (see [`sanitize`]).
 //!
 //! The sandbox is a throwaway project the recorder owns; Hive itself never writes there.

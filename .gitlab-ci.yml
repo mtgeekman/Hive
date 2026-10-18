@@ -6,9 +6,10 @@
 # WebView libraries the Rust image does not carry.
 #
 # The Windows job runs on MiniServer ([miniserver, windows], pwsh 7 as LocalSystem) with rustup
-# and the VS Build Tools installed machine-wide; the wiki page
-# claude/projects/hive/reference/miniserver-provisioning says how. It covers the whole
-# workspace, the platform crate's Windows code and a Tauri build.
+# (its home is in the user's profile, not the machine-wide folder the wiki runbook prescribes) and
+# the MSVC Build Tools; the wiki page claude/projects/hive/reference/miniserver-provisioning
+# records what the job saw. It covers the whole workspace, the platform crate's Windows code and
+# a Tauri build.
 
 stages:
   - check
@@ -45,7 +46,8 @@ check:ui:
       npm run lint;
       npm test'
 
-# The synthetic tree is deterministic for a seed, so a breach means the code got slower.
+# The synthetic tree is deterministic for a seed, so a breach means the timed code (today only
+# the file I/O floors) or the runner got slower.
 # Fails when a scenario's p90 or max is over the spec budget; the report is kept either way.
 bench:synthetic:
   stage: bench

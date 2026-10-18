@@ -1,7 +1,8 @@
 //! The headless-core default: Windows-only code lives in `crates/hive-platform` alone, and no
-//! crate under `crates/` depends on Tauri. Fails on a `cfg` line naming `windows` in any other
-//! product Rust file, on a `windows`/`windows-sys`/`winapi` dependency or a Windows-only target
-//! table in any other product `Cargo.toml`, and on a `tauri*` dependency in `crates/*`.
+//! crate under `crates/` depends on Tauri. Fails on a `cfg` predicate naming `windows` in any
+//! other product Rust file, on a `windows`/`windows-sys`/`windows-core`/`winapi` dependency or a
+//! Windows-only target table in any other product `Cargo.toml`, and on a `tauri*` dependency in
+//! `crates/*`.
 
 use std::path::Path;
 use std::sync::LazyLock;

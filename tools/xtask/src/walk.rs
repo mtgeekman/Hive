@@ -42,7 +42,8 @@ fn collect(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) -> io::Result<()> 
 /// Skipped: `//` lines and block-comment continuation lines (` * text`, ` *`, ` **bold**`) in
 /// Rust and TypeScript, and a line that is only a `/* */` or `<!-- -->` comment. Code after a
 /// comment that closes on the line (`/* a */ code`, ` */ code`) is scanned, and so is a Rust
-/// deref (`*dir = x`). In CSS, HTML and SVG a line starting with `*` or `//` is code (the
+/// deref (`*dir = x`); a double deref (`**dir = x`) reads as a comment continuation and is not.
+/// In CSS, HTML and SVG a line starting with `*` or `//` is code (the
 /// universal selector, a protocol-relative URL), so a comment continuation line there is
 /// scanned too: a false alarm is the safe side. Line by line, so a block comment opened on an
 /// earlier line is not tracked (deferred: it needs a lexer).

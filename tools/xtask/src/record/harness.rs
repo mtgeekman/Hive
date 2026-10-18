@@ -8,7 +8,8 @@
 //!
 //! ```text
 //! {
-//!   "expect_failure": {"step": 3, "reason": "..."},       // optional, see record::run
+//!   "expect_failure": {"step": 3, "message_contains": "timed out after", "reason": "..."},
+//!                                                           // optional, see record::judge
 //!   "args": ["-p", "--input-format", "stream-json", ...],  // the "main" process
 //!   "env": {"NAME": "value"},                              // added after scrubbing
 //!   "steps": [
