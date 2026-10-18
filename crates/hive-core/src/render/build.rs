@@ -216,7 +216,6 @@ struct Rec {
     time: Option<Box<str>>,
     body: RecBody,
     key: Option<Key>,
-    dead: bool,
     state: State,
 }
 
@@ -384,7 +383,6 @@ impl Transcript {
 
     /// Takes a later copy of a line out, for the earlier copy that replaces it.
     fn retire(&mut self, index: usize, touched: &mut Touched) {
-        self.recs[index].dead = true;
         self.by_pos.remove(&self.recs[index].pos);
         if let Some(key) = self.recs[index].key {
             self.remove_member(key, index, touched);
@@ -944,7 +942,6 @@ impl Transcript {
                 .map(String::into_boxed_str),
             body,
             key: None,
-            dead: false,
             state: State::Pending,
         }
     }
