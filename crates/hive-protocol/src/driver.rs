@@ -299,8 +299,12 @@ pub async fn run_cli(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let (process, tree, _) = start(cmd)?;
-    let output = tokio::time::timeout(timeout, process.wait_with_output()).await;
-    drop(tree);
+    let output = {
+        // Leaving this block drops the tree, which (on Windows) kills anything the command
+        // left running.
+        let _tree = tree;
+        tokio::time::timeout(timeout, process.wait_with_output()).await
+    };
     output.unwrap_or_else(|_| {
         Err(io::Error::new(
             io::ErrorKind::TimedOut,
