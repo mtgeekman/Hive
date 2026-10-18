@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -227,9 +227,44 @@ fn migrate(text: &str) -> Result<Layout, Unreadable> {
 }
 
 /// Whether `dir` is `root` or inside it, ignoring case (Windows paths are case-insensitive).
+/// Both are resolved first, so another spelling of a place inside the root (`..`, a short
+/// name, a link) is still inside it.
 fn inside(dir: &Path, root: &Path) -> bool {
     let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
-    lower(dir).starts_with(lower(root))
+    lower(&resolve(dir)).starts_with(lower(&resolve(root)))
+}
+
+/// `path` made absolute with `.` and `..` folded away, its longest existing ancestor replaced
+/// by what the file system says that ancestor is (links, short names, real case).
+fn resolve(path: &Path) -> PathBuf {
+    let absolute = match std::env::current_dir() {
+        Ok(cwd) if path.is_relative() => cwd.join(path),
+        _ => path.to_owned(),
+    };
+    let mut folded = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                folded.pop();
+            }
+            other => folded.push(other),
+        }
+    }
+    let mut missing = Vec::new();
+    let mut at = folded.as_path();
+    loop {
+        if let Ok(real) = fs::canonicalize(at) {
+            return missing.iter().rev().fold(real, |path, part| path.join(part));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name.to_owned());
+                at = parent;
+            }
+            _ => return folded,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -339,14 +374,28 @@ mod tests {
 
     #[test]
     fn inside_compares_whole_components_ignoring_case() {
-        let root = Path::new("C:\\Users\\me\\data-root");
-        assert!(inside(Path::new("C:\\Users\\me\\data-root"), root));
-        assert!(inside(Path::new("c:\\users\\ME\\Data-Root\\hive"), root));
-        assert!(!inside(
-            Path::new("C:\\Users\\me\\AppData\\Roaming\\Hive"),
-            root
-        ));
-        assert!(!inside(Path::new("C:\\Users\\me\\data-root-other"), root));
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Data-Root");
+        fs::create_dir_all(&root).unwrap();
+        assert!(inside(&root, &root));
+        assert!(inside(&tmp.path().join("data-root").join("hive"), &root));
+        assert!(!inside(&tmp.path().join("AppData").join("Hive"), &root));
+        assert!(!inside(&tmp.path().join("Data-Root-other"), &root));
+    }
+
+    /// F9: another spelling of a place inside the root is still inside it.
+    #[test]
+    fn f9_inside_sees_through_other_spellings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Data-Root");
+        fs::create_dir_all(tmp.path().join("other")).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let via_parent = tmp.path().join("other").join("..").join("Data-Root").join("hive");
+        assert!(inside(&via_parent, &root), "{}", via_parent.display());
+        let via_dot = tmp.path().join(".").join("Data-Root");
+        assert!(inside(&via_dot, &root), "{}", via_dot.display());
+        let not_yet = tmp.path().join("other").join("..").join("elsewhere").join("..").join("x");
+        assert!(!inside(&not_yet, &root), "{}", not_yet.display());
     }
 
     #[test]
