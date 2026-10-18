@@ -2,12 +2,16 @@
 //!
 //! - `gates`: the pillar gates (see [`gates`]). Exit 0 clean, 1 on a violation, 2 when any gate
 //!   could not run.
+//! - `synth`: a synthetic Claude data root for the bench (see [`synth`]).
 
 mod gates;
+mod rng;
+mod synth;
 mod walk;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 
@@ -26,6 +30,20 @@ enum Command {
         #[arg(long)]
         root: Option<PathBuf>,
     },
+    /// Write a synthetic Claude data root: <out>/projects/... and <out>/synth.json.
+    Synth {
+        /// Output folder; it becomes the bench's --root.
+        #[arg(long)]
+        out: PathBuf,
+        /// "measured" (the kickoff distribution, about 1.75 GB) or "small".
+        #[arg(long, default_value = "measured")]
+        profile: String,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Replace a previous synth output (only one carrying synth.json).
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 fn workspace_root() -> PathBuf {
@@ -35,6 +53,12 @@ fn workspace_root() -> PathBuf {
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Gates { root } => run_gates(root.unwrap_or_else(workspace_root)),
+        Command::Synth {
+            out,
+            profile,
+            seed,
+            force,
+        } => run_synth(out, &profile, seed, force),
     }
 }
 
@@ -59,5 +83,42 @@ fn run_gates(root: PathBuf) -> ExitCode {
     } else {
         println!("gates: clean ({} gates)", gates::GATE_COUNT);
         ExitCode::SUCCESS
+    }
+}
+
+fn run_synth(out: PathBuf, profile: &str, seed: u64, force: bool) -> ExitCode {
+    let Some(p) = synth::profile(profile) else {
+        eprintln!("synth: unknown profile {profile:?}; use measured or small");
+        return ExitCode::from(2);
+    };
+    let started = Instant::now();
+    match synth::run(&out, &p, seed, force) {
+        Err(e) => {
+            eprintln!("synth: {e}");
+            ExitCode::FAILURE
+        }
+        Ok(s) => {
+            let mb = |b: u64| b as f64 / 1e6;
+            println!(
+                "synth: {} projects, {} sessions, {} subagent files, {:.1} MB in {:.1} s",
+                s.projects,
+                s.sessions,
+                s.subagent_files,
+                mb(s.total_bytes),
+                started.elapsed().as_secs_f64()
+            );
+            println!(
+                "synth: top-level sizes p50 {:.2} MB, p90 {:.2} MB, p99 {:.2} MB, max {:.2} MB",
+                mb(synth::percentile(&s.sizes, 50.0)),
+                mb(synth::percentile(&s.sizes, 90.0)),
+                mb(synth::percentile(&s.sizes, 99.0)),
+                mb(*s.sizes.last().unwrap_or(&0))
+            );
+            println!(
+                "synth: projects tree at {}",
+                synth::projects_dir(&out).display()
+            );
+            ExitCode::SUCCESS
+        }
     }
 }
