@@ -9,9 +9,10 @@
 //! read failed, or if anything panicked. The corpus report lists every session with lines
 //! Hive could not fully read.
 //!
-//! The manifest comparison is the check. The read-only marking only makes a write fail at the
-//! moment it is tried, where the operating system enforces it: on Windows, and for users
-//! other than root elsewhere (root ignores it, as in the Linux CI container).
+//! The manifest comparison is the check. The read-only marking only makes a write into a file
+//! fail at the moment it is tried, where the operating system enforces it: on Windows, and for
+//! users other than root elsewhere (root ignores it, as in the Linux CI container). On Unix it
+//! does not stop a rename over a file or a new file, which the folder's permissions govern.
 
 use std::collections::BTreeMap;
 use std::fs;
