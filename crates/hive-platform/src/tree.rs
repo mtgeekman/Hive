@@ -7,8 +7,8 @@
 //! Hive even when Hive crashes.
 //!
 //! On other platforms there is no tree. v1 ships on Windows only, so [`prepare`] changes
-//! nothing and [`ProcessTree::kill`] kills nothing there; the caller's kill of its direct child
-//! is all there is.
+//! nothing there and [`ProcessTree::kill`] fails with `Unsupported`: the caller kills its
+//! direct child instead, and that is all there is.
 
 use std::io;
 use std::process::Command;
@@ -34,7 +34,8 @@ impl ProcessTree {
         imp::Tree::adopt(pid).map(|inner| Self { inner })
     }
 
-    /// Kills every process in the tree now.
+    /// Kills every process in the tree now. Fails with `Unsupported` on platforms without
+    /// process trees.
     pub fn kill(&self) -> io::Result<()> {
         self.inner.kill()
     }
@@ -215,14 +216,18 @@ mod imp {
         }
 
         pub fn kill(&self) -> io::Result<()> {
-            Ok(())
+            Err(unsupported())
         }
 
         pub fn contains(&self, _pid: u32) -> io::Result<bool> {
-            Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "process trees exist on Windows only",
-            ))
+            Err(unsupported())
         }
+    }
+
+    fn unsupported() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "process trees exist on Windows only",
+        )
     }
 }

@@ -1,0 +1,558 @@
+//! Runs `claude` child processes and funnels everything they say into one channel.
+//!
+//! The owner (one task that holds all session state) creates a [`Driver`], spawns children
+//! through it, and reads every child's [`ChildEvent`]s from the single receiver
+//! [`Driver::new`] returns. Each child gets four tasks:
+//!
+//! - a stdout reader that parses each line into an [`Event`] (lines over 16 MiB are skipped
+//!   and reported) and answers the CLI's unsupported control requests itself;
+//! - a stdin writer fed by [`Child::send`], never blocking the owner;
+//! - a stderr reader keeping the last 64 KiB;
+//! - a supervisor that handles kills and, once the process has exited, kills what it left
+//!   behind, waits for the reader, and sends [`ChildEventKind::Exited`] as the child's last
+//!   event.
+//!
+//! Every child runs in its own process tree (`hive_platform::ProcessTree`), so a kill takes
+//! its MCP servers and shells with it, and everything dies with Hive. Call [`Driver::spawn`]
+//! from inside a tokio runtime.
+
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+
+use hive_platform::ProcessTree;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use crate::child_env;
+use crate::event::{Event, parse};
+use crate::lines::{Line, next_line};
+use crate::outbound::Outbound;
+
+/// How many events may wait for the owner before the children's readers pause.
+const CHANNEL_CAPACITY: usize = 1024;
+/// The longest stdout line kept; a longer one becomes [`ChildEventKind::Oversize`].
+const MAX_LINE: usize = 16 * 1024 * 1024;
+/// How much of the end of stderr is kept for the exit event.
+const STDERR_TAIL: usize = 64 * 1024;
+/// How long after the process exits its stdout may stay open before the reader is stopped.
+const READER_GRACE: Duration = Duration::from_secs(5);
+
+/// The flags every child gets: stream-json both ways, partial messages, and permission
+/// requests over the control channel (the set Phase 0 ran on 2.1.296).
+const BASE_ARGS: &[&str] = &[
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+];
+
+/// Which session a child runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionStart {
+    /// A new session with the id Hive chose (`--session-id`). The CLI refuses an id it has
+    /// seen before.
+    New(String),
+    /// Continue a session, appending to its transcript (`--resume`).
+    Resume(String),
+    /// Copy a session into a new one with a new id (`--resume <id> --fork-session`).
+    Fork(String),
+}
+
+impl SessionStart {
+    /// A new session with a fresh random id.
+    pub fn new_session() -> Self {
+        Self::New(uuid::Uuid::new_v4().to_string())
+    }
+}
+
+/// How to start one child.
+#[derive(Debug, Clone)]
+pub struct SpawnOptions {
+    /// `claude` (found on PATH) unless set; tests point it at fake-claude.
+    pub program: OsString,
+    pub cwd: PathBuf,
+    /// `None` lets the CLI pick a new session id.
+    pub session: Option<SessionStart>,
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    /// Passed after the model and permission mode, before the session flags.
+    pub extra_args: Vec<String>,
+    /// Set in the child after the host variables are removed, so these win.
+    pub env: Vec<(OsString, OsString)>,
+}
+
+impl SpawnOptions {
+    pub fn new(cwd: impl Into<PathBuf>, session: Option<SessionStart>) -> Self {
+        Self {
+            program: "claude".into(),
+            cwd: cwd.into(),
+            session,
+            model: None,
+            permission_mode: None,
+            extra_args: Vec::new(),
+            env: Vec::new(),
+        }
+    }
+
+    /// The child's arguments, in the order the Phase 0 recordings ran them.
+    pub fn args(&self) -> Vec<String> {
+        let mut args: Vec<String> = BASE_ARGS.iter().map(|&a| a.to_owned()).collect();
+        if let Some(model) = &self.model {
+            args.extend(["--model".to_owned(), model.clone()]);
+        }
+        if let Some(mode) = &self.permission_mode {
+            args.extend(["--permission-mode".to_owned(), mode.clone()]);
+        }
+        args.extend(self.extra_args.iter().cloned());
+        match &self.session {
+            None => {}
+            Some(SessionStart::New(id)) => args.extend(["--session-id".to_owned(), id.clone()]),
+            Some(SessionStart::Resume(id)) => args.extend(["--resume".to_owned(), id.clone()]),
+            Some(SessionStart::Fork(id)) => args.extend([
+                "--resume".to_owned(),
+                id.clone(),
+                "--fork-session".to_owned(),
+            ]),
+        }
+        args
+    }
+}
+
+/// Identifies a child for the life of its [`Driver`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ChildId(pub u64);
+
+impl fmt::Display for ChildId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "child {}", self.0)
+    }
+}
+
+/// Something one child did.
+#[derive(Debug)]
+pub struct ChildEvent {
+    pub child: ChildId,
+    pub kind: ChildEventKind,
+}
+
+#[derive(Debug)]
+pub enum ChildEventKind {
+    /// One stdout line.
+    Event(Event),
+    /// A stdout line longer than 16 MiB, skipped. Holds its length in bytes.
+    Oversize(usize),
+    /// Reading stdout failed; no more lines come from this child.
+    ReadError(String),
+    /// The child's last event.
+    Exited(Exit),
+}
+
+/// How a child ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exit {
+    /// `None` when the process ended without a code (killed by a signal, off Windows).
+    pub code: Option<i32>,
+    /// Whether [`Child::kill`] or a shutdown's grace period ended it.
+    pub killed: bool,
+    /// The last 64 KiB of stderr, lossily decoded.
+    pub stderr_tail: String,
+    /// Whether earlier stderr output was dropped to keep the tail.
+    pub stderr_truncated: bool,
+    /// Things that went wrong around the exit (a failed kill, stdout left open, a failed
+    /// stdin write), so none of them is silent.
+    pub problems: Vec<String>,
+}
+
+/// The stdin writer has stopped: stdin was closed, or the child is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Closed;
+
+impl fmt::Display for Closed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the child's stdin is closed")
+    }
+}
+
+impl std::error::Error for Closed {}
+
+/// Spawns children; its receiver gets every child's events.
+pub struct Driver {
+    events: mpsc::Sender<ChildEvent>,
+    next: u64,
+}
+
+impl Driver {
+    pub fn new() -> (Self, mpsc::Receiver<ChildEvent>) {
+        let (events, receiver) = mpsc::channel(CHANNEL_CAPACITY);
+        (Self { events, next: 0 }, receiver)
+    }
+
+    /// Starts a child. An error means it is not running.
+    pub fn spawn(&mut self, options: &SpawnOptions) -> io::Result<Child> {
+        let mut cmd = Command::new(&options.program);
+        cmd.args(options.args())
+            .current_dir(&options.cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for name in child_env::host_vars() {
+            cmd.env_remove(name);
+        }
+        for (name, value) in &options.env {
+            cmd.env(name, value);
+        }
+        hive_platform::prepare(cmd.as_std_mut());
+        let mut process = cmd.spawn()?;
+        let pid = process
+            .id()
+            .ok_or_else(|| io::Error::other("the child exited before it started"))?;
+        let tree = match ProcessTree::adopt(pid) {
+            Ok(tree) => tree,
+            Err(e) => {
+                // A prepared child is still suspended; it must not be left behind.
+                let _ = process.start_kill();
+                return Err(e);
+            }
+        };
+
+        self.next += 1;
+        let id = ChildId(self.next);
+        let (Some(stdin), Some(stdout), Some(stderr)) = (
+            process.stdin.take(),
+            process.stdout.take(),
+            process.stderr.take(),
+        ) else {
+            unreachable!("all three pipes were requested");
+        };
+        let (input, owner_lines) = mpsc::unbounded_channel();
+        let (answers, automatic_lines) = mpsc::unbounded_channel();
+        let (kill, kill_requests) = mpsc::unbounded_channel();
+
+        let writer = tokio::spawn(write_stdin(stdin, owner_lines, automatic_lines));
+        let reader = tokio::spawn(read_stdout(id, stdout, self.events.clone(), answers));
+        let stderr = tokio::spawn(read_stderr(stderr));
+        tokio::spawn(supervise(Supervised {
+            id,
+            process,
+            tree,
+            kill_requests,
+            reader,
+            writer,
+            stderr,
+            events: self.events.clone(),
+        }));
+        Ok(Child {
+            id,
+            pid,
+            input: Some(input),
+            kill,
+        })
+    }
+}
+
+/// The owner's handle on one child. Dropping it closes the child's stdin, which ends the CLI
+/// about half a second later.
+#[derive(Debug)]
+pub struct Child {
+    id: ChildId,
+    pid: u32,
+    input: Option<mpsc::UnboundedSender<String>>,
+    kill: mpsc::UnboundedSender<()>,
+}
+
+impl Child {
+    pub fn id(&self) -> ChildId {
+        self.id
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Queues one line for the child's stdin; never waits.
+    pub fn send(&self, message: &Outbound) -> Result<(), Closed> {
+        let input = self.input.as_ref().ok_or(Closed)?;
+        input.send(message.to_line()).map_err(|_| Closed)
+    }
+
+    /// Closes stdin once the queued lines are written. The CLI exits when it sees that.
+    pub fn close_stdin(&mut self) {
+        self.input = None;
+    }
+
+    /// Kills the child's whole process tree now. Its `Exited` event follows.
+    pub fn kill(&self) {
+        // An error means the child is already gone, and its Exited event is on its way.
+        let _ = self.kill.send(());
+    }
+
+    /// Closes stdin, then kills the tree if the child is still running after `grace`.
+    pub fn shutdown(&mut self, grace: Duration) {
+        self.close_stdin();
+        let kill = self.kill.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(grace).await;
+            let _ = kill.send(());
+        });
+    }
+}
+
+async fn write_stdin(
+    mut stdin: ChildStdin,
+    mut owner: mpsc::UnboundedReceiver<String>,
+    mut automatic: mpsc::UnboundedReceiver<String>,
+) -> Option<String> {
+    loop {
+        let line = tokio::select! {
+            biased;
+            line = owner.recv() => match line {
+                Some(line) => line,
+                // The owner closed stdin; dropping the pipe tells the CLI.
+                None => return None,
+            },
+            Some(line) = automatic.recv() => line,
+        };
+        let written = async {
+            stdin.write_all(line.as_bytes()).await?;
+            stdin.write_all(b"\n").await?;
+            stdin.flush().await
+        };
+        if let Err(e) = written.await {
+            return Some(format!("writing stdin failed: {e}"));
+        }
+    }
+}
+
+async fn read_stdout(
+    id: ChildId,
+    stdout: ChildStdout,
+    events: mpsc::Sender<ChildEvent>,
+    answers: mpsc::UnboundedSender<String>,
+) {
+    let mut reader = BufReader::with_capacity(64 * 1024, stdout);
+    let mut buf = Vec::new();
+    loop {
+        let kind = match next_line(&mut reader, MAX_LINE, &mut buf).await {
+            Ok(Line::Complete) => {
+                let Some(event) = decode(&buf) else {
+                    continue;
+                };
+                if let Event::ControlRequest(request) = &event
+                    && let Some(answer) = request.automatic_answer()
+                {
+                    // Fails only once the writer has stopped, and then nobody can answer.
+                    let _ = answers.send(Outbound::Answer(answer).to_line());
+                }
+                ChildEventKind::Event(event)
+            }
+            Ok(Line::TooLong(len)) => ChildEventKind::Oversize(len),
+            Ok(Line::End) => return,
+            Err(e) => ChildEventKind::ReadError(e.to_string()),
+        };
+        let stop = matches!(kind, ChildEventKind::ReadError(_));
+        if events.send(ChildEvent { child: id, kind }).await.is_err() || stop {
+            return;
+        }
+    }
+}
+
+/// One stdout line as an event; `None` for a blank line.
+fn decode(bytes: &[u8]) -> Option<Event> {
+    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return None;
+    }
+    Some(match std::str::from_utf8(bytes) {
+        Ok(line) => parse(line),
+        Err(e) => Event::NotJson {
+            line: String::from_utf8_lossy(bytes).into_owned(),
+            error: format!("not UTF-8: {e}"),
+        },
+    })
+}
+
+/// The last [`STDERR_TAIL`] bytes of stderr, and whether anything before them was dropped.
+async fn read_stderr(mut stderr: ChildStderr) -> (String, bool) {
+    let mut tail: VecDeque<u8> = VecDeque::new();
+    let mut truncated = false;
+    let mut chunk = vec![0u8; 8 * 1024];
+    while let Ok(n) = stderr.read(&mut chunk).await {
+        if n == 0 {
+            break;
+        }
+        tail.extend(&chunk[..n]);
+        if tail.len() > STDERR_TAIL {
+            tail.drain(..tail.len() - STDERR_TAIL);
+            truncated = true;
+        }
+    }
+    let bytes: Vec<u8> = tail.into();
+    (String::from_utf8_lossy(&bytes).into_owned(), truncated)
+}
+
+struct Supervised {
+    id: ChildId,
+    process: tokio::process::Child,
+    tree: ProcessTree,
+    kill_requests: mpsc::UnboundedReceiver<()>,
+    reader: JoinHandle<()>,
+    writer: JoinHandle<Option<String>>,
+    stderr: JoinHandle<(String, bool)>,
+    events: mpsc::Sender<ChildEvent>,
+}
+
+async fn supervise(mut s: Supervised) {
+    let mut problems = Vec::new();
+    let mut killed = false;
+    let mut handle_gone = false;
+    let status = loop {
+        tokio::select! {
+            status = s.process.wait() => break status,
+            request = s.kill_requests.recv(), if !handle_gone => match request {
+                Some(()) => {
+                    killed = true;
+                    if let Err(e) = kill_tree(&s.tree, &mut s.process) {
+                        problems.push(e);
+                    }
+                }
+                // The handle was dropped: stdin is closing and the CLI ends on its own.
+                None => handle_gone = true,
+            },
+        }
+    };
+    // The child is gone. Whatever it left running dies now, which also closes any copy of its
+    // stdout a descendant held.
+    if let Err(e) = s.tree.kill()
+        && e.kind() != io::ErrorKind::Unsupported
+    {
+        problems.push(format!("killing what the child left behind failed: {e}"));
+    }
+    if tokio::time::timeout(READER_GRACE, &mut s.reader)
+        .await
+        .is_err()
+    {
+        s.reader.abort();
+        problems.push(format!(
+            "stdout stayed open {}s after the child exited; stopped reading it",
+            READER_GRACE.as_secs()
+        ));
+    }
+    // The supervisor holds no sender to the writer, so it ends once the owner's handle closes
+    // stdin; a write that failed before then is reported.
+    if s.writer.is_finished()
+        && let Ok(Some(e)) = (&mut s.writer).await
+    {
+        problems.push(e);
+    }
+    let (stderr_tail, stderr_truncated) = match tokio::time::timeout(READER_GRACE, s.stderr).await {
+        Ok(Ok(tail)) => tail,
+        _ => {
+            problems.push("stderr stayed open after the child exited".to_owned());
+            (String::new(), false)
+        }
+    };
+    let code = match status {
+        Ok(status) => status.code(),
+        Err(e) => {
+            problems.push(format!("waiting for the child failed: {e}"));
+            None
+        }
+    };
+    let exit = Exit {
+        code,
+        killed,
+        stderr_tail,
+        stderr_truncated,
+        problems,
+    };
+    let _ = s
+        .events
+        .send(ChildEvent {
+            child: s.id,
+            kind: ChildEventKind::Exited(exit),
+        })
+        .await;
+}
+
+/// Kills the tree, or the direct child where there are no trees.
+fn kill_tree(tree: &ProcessTree, process: &mut tokio::process::Child) -> Result<(), String> {
+    match tree.kill() {
+        Ok(()) => Ok(()),
+        Err(tree_error) => process
+            .start_kill()
+            .map_err(|e| format!("killing the child failed: {e} (process tree: {tree_error})")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn args_follow_the_recorded_order() {
+        let mut options = SpawnOptions::new(".", Some(SessionStart::Fork("abc".into())));
+        options.model = Some("haiku".into());
+        options.extra_args = vec!["--strict-mcp-config".into()];
+        let args = options.args();
+        assert_eq!(&args[..BASE_ARGS.len()], BASE_ARGS);
+        assert_eq!(
+            &args[BASE_ARGS.len()..],
+            [
+                "--model",
+                "haiku",
+                "--strict-mcp-config",
+                "--resume",
+                "abc",
+                "--fork-session"
+            ]
+        );
+        options.session = None;
+        options.permission_mode = Some("plan".into());
+        assert!(args_tail(&options).ends_with(&[
+            "--permission-mode".into(),
+            "plan".into(),
+            "--strict-mcp-config".into()
+        ]));
+    }
+
+    fn args_tail(options: &SpawnOptions) -> Vec<String> {
+        options.args()[BASE_ARGS.len()..].to_vec()
+    }
+
+    #[test]
+    fn new_sessions_get_distinct_uuids() {
+        let (SessionStart::New(a), SessionStart::New(b)) =
+            (SessionStart::new_session(), SessionStart::new_session())
+        else {
+            panic!()
+        };
+        assert_ne!(a, b);
+        assert!(uuid::Uuid::parse_str(&a).is_ok());
+    }
+
+    #[test]
+    fn decode_skips_blank_lines_and_flags_bad_bytes() {
+        assert_eq!(decode(b""), None);
+        assert_eq!(decode(b"  \r"), None);
+        assert!(matches!(
+            decode(b"{\"type\":\"result\"}\r"),
+            Some(Event::Result(_))
+        ));
+        let Some(Event::NotJson { error, .. }) = decode(b"{\"type\":\"x\xff\"}") else {
+            panic!()
+        };
+        assert!(error.starts_with("not UTF-8"));
+    }
+}

@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use hive_protocol::{Attachment, CliRequest, CliRequestKind, PermissionAnswer, Request, UserInput};
 use serde_json::Value;
 
 pub fn repo() -> PathBuf {
@@ -66,4 +67,69 @@ pub fn rows(dir: &Path) -> Vec<Row> {
 /// The stream fixture of `probe` for the version tested at kickoff.
 pub fn stream_fixture(probe: &str) -> PathBuf {
     repo().join(format!("fixtures/cli-2.1.296/stream/{probe}.jsonl"))
+}
+
+/// The request a recorded `control_request` in line carried. `None` for p03's
+/// `no_such_subtype`, which probed the CLI's answer to a request Hive never sends.
+pub fn request_from(msg: &Value) -> Option<Request> {
+    let field = |name: &str| msg["request"][name].as_str().unwrap().to_owned();
+    Some(match msg["request"]["subtype"].as_str().unwrap() {
+        "initialize" => Request::Initialize,
+        "interrupt" => Request::Interrupt,
+        "set_permission_mode" => Request::SetPermissionMode {
+            mode: field("mode"),
+        },
+        "set_model" => Request::SetModel {
+            model: field("model"),
+        },
+        "get_settings" => Request::GetSettings,
+        "get_context_usage" => Request::GetContextUsage,
+        "mcp_status" => Request::McpStatus,
+        "no_such_subtype" => return None,
+        other => panic!("unrecorded request {other}"),
+    })
+}
+
+/// The permission answer a recorded `control_response` in line gave to `request`.
+pub fn answer_from(msg: &Value, request: &CliRequest) -> PermissionAnswer {
+    let CliRequestKind::CanUseTool(permission) = &request.kind else {
+        panic!("answered a {:?}", request.kind)
+    };
+    let response = &msg["response"]["response"];
+    match (
+        response["behavior"].as_str().unwrap(),
+        response.get("updatedPermissions").is_some(),
+    ) {
+        ("allow", false) => PermissionAnswer::allow(permission),
+        ("allow", true) => PermissionAnswer::allow_always(permission),
+        ("deny", _) => PermissionAnswer::deny(response["message"].as_str().unwrap()),
+        other => panic!("unrecorded answer {other:?}"),
+    }
+}
+
+/// The user message a recorded `user` in line carried.
+pub fn user_input_from(msg: &Value) -> UserInput {
+    let blocks = match &msg["message"]["content"] {
+        Value::String(text) => return UserInput::text(text.clone()),
+        Value::Array(blocks) => blocks,
+        other => panic!("unrecorded content {other}"),
+    };
+    let mut input = UserInput::text("");
+    for block in blocks {
+        let source = &block["source"];
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        match block["type"].as_str().unwrap() {
+            "text" => input.text = text(&block["text"]),
+            "image" => input.attachments.push(Attachment::Image {
+                media_type: text(&source["media_type"]),
+                data_base64: text(&source["data"]),
+            }),
+            "document" => input.attachments.push(Attachment::TextDocument {
+                title: block["title"].as_str().map(str::to_owned),
+                text: text(&source["data"]),
+            }),
+            other => panic!("unrecorded block {other}"),
+        }
+    }
+    input
 }

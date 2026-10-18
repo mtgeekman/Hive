@@ -8,13 +8,11 @@ mod common;
 
 use std::collections::{BTreeMap, HashMap};
 
-use hive_protocol::outbound::{Attachment, Outbound, UserInput};
-use hive_protocol::{
-    Answer, CliRequest, CliRequestKind, Event, PermissionAnswer, PermissionRequest, Request, parse,
-};
+use hive_protocol::outbound::Outbound;
+use hive_protocol::{Answer, CliRequest, CliRequestKind, Event, PermissionRequest, parse};
 use serde_json::{Value, json};
 
-use common::{Row, fixture_dirs, rows};
+use common::{Row, answer_from, fixture_dirs, request_from, rows, user_input_from};
 
 /// The recorded `type`, or `system/<subtype>` for system lines.
 fn recorded_kind(msg: &Value) -> String {
@@ -90,82 +88,25 @@ fn recorded_permission_requests_are_read_whole() {
     assert!(requests >= 4, "p11, p12, p13 and p19b each recorded one");
 }
 
-/// What Hive's encoder writes for the message a recorded in line carried. `None` for the one
-/// deliberately unsupported request p03 sends.
+/// What Hive's encoder writes for the message a recorded in line carried, with the recorded
+/// request id. `None` for the one deliberately unsupported request p03 sends.
 fn rebuild(row: &Row, permission: Option<&CliRequest>) -> Option<Outbound> {
     let msg = &row.msg;
-    match msg["type"].as_str().unwrap() {
-        "control_request" => {
-            let field = |name: &str| msg["request"][name].as_str().unwrap().to_owned();
-            let request = match msg["request"]["subtype"].as_str().unwrap() {
-                "initialize" => Request::Initialize,
-                "interrupt" => Request::Interrupt,
-                "set_permission_mode" => Request::SetPermissionMode {
-                    mode: field("mode"),
-                },
-                "set_model" => Request::SetModel {
-                    model: field("model"),
-                },
-                "get_settings" => Request::GetSettings,
-                "get_context_usage" => Request::GetContextUsage,
-                "mcp_status" => Request::McpStatus,
-                "no_such_subtype" => return None,
-                other => panic!("{}: unrecorded request {other}", row.probe),
-            };
-            Some(Outbound::Request {
-                request_id: msg["request_id"].as_str().unwrap().to_owned(),
-                request,
-            })
-        }
+    Some(match msg["type"].as_str().unwrap() {
+        "control_request" => Outbound::Request {
+            request_id: msg["request_id"].as_str().unwrap().to_owned(),
+            request: request_from(msg)?,
+        },
         "control_response" => {
             let cli_request = permission.expect("an answer follows a permission request");
-            let CliRequestKind::CanUseTool(request) = &cli_request.kind else {
-                panic!()
-            };
-            let response = &msg["response"]["response"];
-            let answer = match (
-                response["behavior"].as_str().unwrap(),
-                response.get("updatedPermissions").is_some(),
-            ) {
-                ("allow", false) => PermissionAnswer::allow(request),
-                ("allow", true) => PermissionAnswer::allow_always(request),
-                ("deny", _) => PermissionAnswer::deny(response["message"].as_str().unwrap()),
-                other => panic!("{}: {other:?}", row.probe),
-            };
-            Some(Outbound::Answer(Answer::permission(cli_request, answer)))
+            Outbound::Answer(Answer::permission(
+                cli_request,
+                answer_from(msg, cli_request),
+            ))
         }
-        "user" => {
-            let content = &msg["message"]["content"];
-            let input = match content {
-                Value::String(text) => UserInput::text(text.clone()),
-                Value::Array(blocks) => user_input(blocks),
-                other => panic!("{}: {other}", row.probe),
-            };
-            Some(Outbound::User(input))
-        }
+        "user" => Outbound::User(user_input_from(msg)),
         other => panic!("{}: unrecorded in line {other}", row.probe),
-    }
-}
-
-fn user_input(blocks: &[Value]) -> UserInput {
-    let mut input = UserInput::text("");
-    for block in blocks {
-        let source = &block["source"];
-        let text = |v: &Value| v.as_str().unwrap().to_owned();
-        match block["type"].as_str().unwrap() {
-            "text" => input.text = text(&block["text"]),
-            "image" => input.attachments.push(Attachment::Image {
-                media_type: text(&source["media_type"]),
-                data_base64: text(&source["data"]),
-            }),
-            "document" => input.attachments.push(Attachment::TextDocument {
-                title: block["title"].as_str().map(str::to_owned),
-                text: text(&source["data"]),
-            }),
-            other => panic!("unrecorded block {other}"),
-        }
-    }
-    input
+    })
 }
 
 /// The recorded answer as Hive sends it: p13 recorded "Always allow" sending all three

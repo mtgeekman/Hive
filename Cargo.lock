@@ -1351,6 +1351,7 @@ dependencies = [
  "hive-platform",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
 ]

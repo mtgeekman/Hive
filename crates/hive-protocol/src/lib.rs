@@ -5,14 +5,20 @@
 //! variant for unknown message types and fields, and parsing never panics on them. No Tauri
 //! dependency; Windows-only code belongs in `hive-platform`.
 
+pub mod child_env;
 pub mod control;
+pub mod driver;
 pub mod event;
+mod lines;
 pub mod message;
 pub mod outbound;
 
 pub use control::{
     Answer, CliRequest, CliRequestKind, ControlResponse, PermissionAnswer, PermissionRequest,
     Reply, Request, Requests, Resolved,
+};
+pub use driver::{
+    Child, ChildEvent, ChildEventKind, ChildId, Closed, Driver, Exit, SessionStart, SpawnOptions,
 };
 pub use event::{Event, parse};
 pub use outbound::{Attachment, Outbound, UserInput};
