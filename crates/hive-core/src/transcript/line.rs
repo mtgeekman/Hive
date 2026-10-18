@@ -1,0 +1,727 @@
+//! One transcript line, parsed into what the render model and the session index read.
+//!
+//! [`parse`] is total, like the stream parser: every line becomes a [`Line`], never an error
+//! or a panic. A `type` Hive has never seen becomes [`Line::Unknown`] with
+//! [`UnknownReason::NewType`]; a known type whose fields do not fit becomes `Unknown` with
+//! [`UnknownReason::BadShape`]; a line that is not JSON or not UTF-8 becomes
+//! [`Line::Unreadable`]. Fields Hive does not read are skipped without being kept.
+//!
+//! Only `user`, `assistant`, `attachment` and `system` lines carry a `uuid` and take part in
+//! the conversation; the other types are small metadata records (Phase 0 survey, 21 types).
+
+use std::fmt;
+
+use hive_protocol::message::{ContentBlock, UserContent};
+use serde::de::{self, DeserializeOwned, IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
+
+/// Metadata line types Hive knows and does not read.
+const IGNORED: &[&str] = &[
+    "artifact-autoreact-ledger",
+    "artifact-comment-monitor",
+    "atis-latch",
+    "bridge-session",
+    "cost-state",
+    "dev-mods",
+    "file-history-delta",
+    "file-history-snapshot",
+    "frame-link",
+    "mode",
+    "permission-mode",
+    "queue-operation",
+    "relocated",
+];
+
+/// A line and how many lone-surrogate escapes were replaced to read it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parsed {
+    pub line: Line,
+    pub repaired: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Line {
+    /// A conversation line: `user`, `assistant`, `attachment` or `system`.
+    Message(Box<Message>),
+    /// A metadata line Hive reads.
+    Meta(Meta),
+    /// A metadata line type Hive knows and does not read; holds the type.
+    Ignored(String),
+    Unknown(Unknown),
+    /// Not JSON, or not UTF-8; holds the reason.
+    Unreadable(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unknown {
+    /// The line's `type`, when it has a string one.
+    pub kind: Option<String>,
+    pub reason: UnknownReason,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UnknownReason {
+    NewType,
+    /// The type is known but the fields did not fit; the message says which.
+    BadShape(String),
+}
+
+/// The envelope every conversation line carries, and its body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    pub uuid: String,
+    pub parent: Option<String>,
+    /// On a `compact_boundary`: the line the conversation continues from across the boundary.
+    pub logical_parent: Option<String>,
+    pub sidechain: bool,
+    /// `isMeta`: injected by the CLI, not typed by the user.
+    pub meta: bool,
+    pub timestamp: Option<String>,
+    pub cwd: Option<String>,
+    /// The CLI version that wrote the line.
+    pub version: Option<String>,
+    pub body: Body,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body {
+    User(User),
+    Assistant(Assistant),
+    Attachment(Attachment),
+    System(System),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct User {
+    pub content: UserContent,
+    /// The summary that opens the conversation after a compaction.
+    pub compact_summary: bool,
+    /// On a tool result: the assistant line that issued the tool call.
+    pub source_tool_assistant: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Assistant {
+    /// `message.id`: one reply spans several lines sharing it.
+    pub id: Option<String>,
+    pub model: Option<String>,
+    pub content: Vec<ContentBlock>,
+    /// Set on a reply the CLI wrote itself to report an API error: the error code.
+    pub api_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attachment {
+    /// `attachment.type`: 44 kinds seen, most of them reminders and context.
+    pub kind: String,
+    /// On a `queued_command`: the message the user queued while the session was busy.
+    pub prompt: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct System {
+    pub subtype: String,
+    pub level: Option<String>,
+    pub content: Option<String>,
+    /// On an `api_error`: the error's message.
+    pub error: Option<String>,
+    pub retry_attempt: Option<u32>,
+    pub max_retries: Option<u32>,
+    /// On a `model_refusal_fallback`: the assistant lines the fallback withdrew.
+    pub retracted: Vec<String>,
+    /// On a `stop_hook_summary`: how many hooks reported errors.
+    pub hook_errors: usize,
+    /// On a `compact_boundary`: `auto` or `manual`.
+    pub trigger: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Meta {
+    CustomTitle(String),
+    AiTitle(String),
+    AgentName(String),
+    LastPrompt {
+        prompt: Option<String>,
+        leaf: Option<String>,
+    },
+}
+
+impl Line {
+    /// Whether the line, and every content block in it, is a modeled type. Hive counts the
+    /// lines where it is not.
+    pub fn is_fully_known(&self) -> bool {
+        match self {
+            Self::Message(m) => match &m.body {
+                Body::User(user) => user.content.is_known(),
+                Body::Assistant(a) => a.content.iter().all(ContentBlock::is_known),
+                Body::Attachment(_) | Body::System(_) => true,
+            },
+            Self::Meta(_) | Self::Ignored(_) => true,
+            Self::Unknown(_) | Self::Unreadable(_) => false,
+        }
+    }
+}
+
+/// Parses one line (without its newline). Never fails and never panics.
+pub fn parse(bytes: &[u8]) -> Parsed {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => return unreadable(format!("not UTF-8: {e}")),
+    };
+    let (head, repaired) = match hive_protocol::json::from_str::<Head>(text) {
+        Ok(read) => read,
+        Err(e) => return unreadable(format!("not JSON: {e}")),
+    };
+    let (line, read_repaired) = match head.kind.as_deref() {
+        Some(kind @ ("user" | "assistant" | "attachment" | "system")) => message(text, kind),
+        Some(kind @ "custom-title") => meta(text, kind, |raw: RawCustomTitle| {
+            Meta::CustomTitle(raw.custom_title)
+        }),
+        Some(kind @ "ai-title") => meta(text, kind, |raw: RawAiTitle| Meta::AiTitle(raw.ai_title)),
+        Some(kind @ "agent-name") => meta(text, kind, |raw: RawAgentName| {
+            Meta::AgentName(raw.agent_name)
+        }),
+        Some(kind @ "last-prompt") => meta(text, kind, |raw: RawLastPrompt| Meta::LastPrompt {
+            prompt: raw.last_prompt,
+            leaf: raw.leaf_uuid,
+        }),
+        Some(kind) if IGNORED.contains(&kind) => (Line::Ignored(kind.to_owned()), 0),
+        Some(kind) => (
+            Line::Unknown(Unknown {
+                kind: Some(kind.to_owned()),
+                reason: UnknownReason::NewType,
+            }),
+            0,
+        ),
+        None => (
+            Line::Unknown(Unknown {
+                kind: None,
+                reason: UnknownReason::BadShape("no string `type` field".into()),
+            }),
+            0,
+        ),
+    };
+    // Skipping a field does not check its escapes, so the second read can need a repair the
+    // first did not.
+    Parsed {
+        line,
+        repaired: repaired.max(read_repaired),
+    }
+}
+
+fn unreadable(reason: String) -> Parsed {
+    Parsed {
+        line: Line::Unreadable(reason),
+        repaired: 0,
+    }
+}
+
+/// A conversation line of type `kind`, and the escapes repaired to read it.
+fn message(text: &str, kind: &str) -> (Line, usize) {
+    typed(text, kind, |raw: RawMessage| match raw.into_message(kind) {
+        Ok(message) => Line::Message(Box::new(message)),
+        Err(why) => Line::Unknown(Unknown {
+            kind: Some(kind.to_owned()),
+            reason: UnknownReason::BadShape(why.into()),
+        }),
+    })
+}
+
+fn meta<R: DeserializeOwned>(
+    text: &str,
+    kind: &str,
+    wrap: impl FnOnce(R) -> Meta,
+) -> (Line, usize) {
+    typed(text, kind, |raw| Line::Meta(wrap(raw)))
+}
+
+/// Deserializes the line, whose type is `kind`, as `R` and wraps it, with the escapes
+/// repaired to read it; a line whose fields do not fit is a bad shape.
+fn typed<R: DeserializeOwned>(
+    text: &str,
+    kind: &str,
+    wrap: impl FnOnce(R) -> Line,
+) -> (Line, usize) {
+    match hive_protocol::json::from_str::<R>(text) {
+        Ok((raw, repaired)) => (wrap(raw), repaired),
+        Err(e) => (
+            Line::Unknown(Unknown {
+                kind: Some(kind.to_owned()),
+                reason: UnknownReason::BadShape(e.to_string()),
+            }),
+            0,
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct Head {
+    #[serde(rename = "type", default, deserialize_with = "string_or_none")]
+    kind: Option<String>,
+}
+
+/// A `type` that is not a string counts as missing rather than failing the head.
+fn string_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::String(s) => Some(s),
+        _ => None,
+    })
+}
+
+/// Every field Hive reads from the four conversation line types, in one struct: one pass over
+/// the line, with nothing buffered (`serde(flatten)` would buffer the whole line first).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawMessage {
+    uuid: String,
+    #[serde(default)]
+    parent_uuid: Option<String>,
+    #[serde(default)]
+    logical_parent_uuid: Option<String>,
+    #[serde(default)]
+    is_sidechain: bool,
+    #[serde(default)]
+    is_meta: bool,
+    #[serde(default)]
+    timestamp: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    version: Option<String>,
+    // user and assistant
+    #[serde(default)]
+    message: Option<RawInner>,
+    // user
+    #[serde(default)]
+    is_compact_summary: bool,
+    #[serde(default, rename = "sourceToolAssistantUUID")]
+    source_tool_assistant_uuid: Option<String>,
+    // assistant (a string) and system (an object)
+    #[serde(default)]
+    error: Option<Value>,
+    #[serde(default)]
+    is_api_error_message: bool,
+    // attachment
+    #[serde(default)]
+    attachment: Option<AttachmentBody>,
+    // system
+    #[serde(default)]
+    subtype: Option<String>,
+    #[serde(default)]
+    level: Option<String>,
+    #[serde(default, deserialize_with = "string_or_none")]
+    content: Option<String>,
+    #[serde(default)]
+    retry_attempt: Option<u32>,
+    #[serde(default)]
+    max_retries: Option<u32>,
+    #[serde(default)]
+    retracted_message_uuids: Vec<String>,
+    #[serde(default)]
+    hook_errors: Vec<IgnoredAny>,
+    #[serde(default)]
+    compact_metadata: Option<CompactMetadata>,
+}
+
+/// `message` on a user or assistant line.
+#[derive(Deserialize)]
+struct RawInner {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default, deserialize_with = "user_content_or_none")]
+    content: Option<UserContent>,
+}
+
+impl RawMessage {
+    /// The line as a conversation line of type `kind`, or why it does not fit that type.
+    fn into_message(self, kind: &str) -> Result<Message, &'static str> {
+        let body = match kind {
+            "user" => Body::User(User {
+                content: self
+                    .message
+                    .and_then(|m| m.content)
+                    .ok_or("a user line needs `message.content`")?,
+                compact_summary: self.is_compact_summary,
+                source_tool_assistant: self.source_tool_assistant_uuid,
+            }),
+            "assistant" => {
+                let message = self.message.ok_or("an assistant line needs `message`")?;
+                let content = match message.content {
+                    Some(UserContent::Blocks(blocks)) => blocks,
+                    Some(UserContent::Text(_)) => {
+                        return Err("an assistant line's content is a list of blocks");
+                    }
+                    None => Vec::new(),
+                };
+                let error = match self.error {
+                    Some(Value::String(code)) => code,
+                    _ => String::new(),
+                };
+                Body::Assistant(Assistant {
+                    id: message.id,
+                    model: message.model,
+                    content,
+                    api_error: self.is_api_error_message.then_some(error),
+                })
+            }
+            "attachment" => {
+                let attachment = self
+                    .attachment
+                    .ok_or("an attachment line needs `attachment`")?;
+                Body::Attachment(Attachment {
+                    kind: attachment.kind,
+                    prompt: attachment.prompt,
+                })
+            }
+            _ => Body::System(System {
+                subtype: self
+                    .subtype
+                    .ok_or("a system line needs a string `subtype`")?,
+                level: self.level,
+                content: self.content,
+                error: self
+                    .error
+                    .as_ref()
+                    .and_then(|e| e.get("message"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                retry_attempt: self.retry_attempt,
+                max_retries: self.max_retries,
+                retracted: self.retracted_message_uuids,
+                hook_errors: self.hook_errors.len(),
+                trigger: self.compact_metadata.and_then(|m| m.trigger),
+            }),
+        };
+        Ok(Message {
+            uuid: self.uuid,
+            parent: self.parent_uuid,
+            logical_parent: self.logical_parent_uuid,
+            sidechain: self.is_sidechain,
+            meta: self.is_meta,
+            timestamp: self.timestamp,
+            cwd: self.cwd,
+            version: self.version,
+            body,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct AttachmentBody {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default, deserialize_with = "string_or_none")]
+    prompt: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CompactMetadata {
+    #[serde(default, deserialize_with = "string_or_none")]
+    trigger: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawCustomTitle {
+    custom_title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawAiTitle {
+    ai_title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawAgentName {
+    agent_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawLastPrompt {
+    #[serde(default, deserialize_with = "string_or_none")]
+    last_prompt: Option<String>,
+    #[serde(default)]
+    leaf_uuid: Option<String>,
+}
+
+/// A user message's content: a string, or a list of blocks. Read directly rather than through
+/// an untagged enum, which would buffer every block (tool results run to megabytes) first.
+fn user_content<'de, D: Deserializer<'de>>(d: D) -> Result<UserContent, D::Error> {
+    struct Content;
+    impl<'de> Visitor<'de> for Content {
+        type Value = UserContent;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a string or a list of content blocks")
+        }
+
+        fn visit_str<E: de::Error>(self, s: &str) -> Result<UserContent, E> {
+            Ok(UserContent::Text(s.to_owned()))
+        }
+
+        fn visit_string<E: de::Error>(self, s: String) -> Result<UserContent, E> {
+            Ok(UserContent::Text(s))
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<UserContent, A::Error> {
+            let mut blocks = Vec::new();
+            while let Some(block) = seq.next_element::<ContentBlock>()? {
+                blocks.push(block);
+            }
+            Ok(UserContent::Blocks(blocks))
+        }
+    }
+    d.deserialize_any(Content)
+}
+
+fn user_content_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<UserContent>, D::Error> {
+    user_content(d).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn line(value: Value) -> Line {
+        parse(serde_json::to_string(&value).unwrap().as_bytes()).line
+    }
+
+    fn envelope(kind: &str) -> Value {
+        json!({
+            "type": kind, "uuid": "u1", "parentUuid": "u0", "isSidechain": false,
+            "timestamp": "2026-10-18T10:00:00.000Z", "cwd": "E:\\p", "version": "2.1.296",
+            "sessionId": "s", "userType": "external", "entrypoint": "cli", "gitBranch": "main"
+        })
+    }
+
+    fn with(kind: &str, fields: Value) -> Value {
+        let mut v = envelope(kind);
+        for (k, x) in fields.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    }
+
+    #[test]
+    fn a_user_prompt_and_its_envelope() {
+        let Line::Message(m) = line(with(
+            "user",
+            json!({"message": {"role": "user", "content": "hi"}, "promptId": "p"}),
+        )) else {
+            panic!()
+        };
+        assert_eq!(m.uuid, "u1");
+        assert_eq!(m.parent.as_deref(), Some("u0"));
+        assert_eq!(m.cwd.as_deref(), Some("E:\\p"));
+        assert_eq!(m.version.as_deref(), Some("2.1.296"));
+        assert!(!m.meta && !m.sidechain);
+        assert_eq!(
+            m.body,
+            Body::User(User {
+                content: UserContent::Text("hi".into()),
+                compact_summary: false,
+                source_tool_assistant: None
+            })
+        );
+    }
+
+    #[test]
+    fn a_tool_result_names_its_assistant_line() {
+        let Line::Message(m) = line(with(
+            "user",
+            json!({
+                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
+                "sourceToolAssistantUUID": "a1", "toolUseResult": {"stdout": "ok", "stderr": ""}
+            }),
+        )) else {
+            panic!()
+        };
+        let Body::User(user) = m.body else { panic!() };
+        assert_eq!(user.source_tool_assistant.as_deref(), Some("a1"));
+        assert!(
+            matches!(user.content, UserContent::Blocks(ref b) if matches!(b[0], ContentBlock::ToolResult(_)))
+        );
+    }
+
+    #[test]
+    fn assistant_lines_keep_id_model_and_blocks() {
+        let Line::Message(m) = line(with(
+            "assistant",
+            json!({"message": {"id": "msg_1", "model": "claude-haiku-5-5", "role": "assistant",
+                               "content": [{"type": "text", "text": "a"}, {"type": "hive_new_block"}]},
+                   "requestId": "r"}),
+        )) else {
+            panic!()
+        };
+        let Body::Assistant(a) = m.body else { panic!() };
+        assert_eq!(a.id.as_deref(), Some("msg_1"));
+        assert_eq!(a.model.as_deref(), Some("claude-haiku-5-5"));
+        assert_eq!(a.content.len(), 2);
+        assert!(matches!(a.content[1], ContentBlock::Unknown(_)));
+        assert_eq!(a.api_error, None);
+    }
+
+    #[test]
+    fn an_api_error_reply_carries_its_code() {
+        let Line::Message(m) = line(with(
+            "assistant",
+            json!({"message": {"id": "m", "model": "<synthetic>", "content": [{"type": "text", "text": "x"}]},
+                   "isApiErrorMessage": true, "error": "authentication_failed"}),
+        )) else {
+            panic!()
+        };
+        let Body::Assistant(a) = m.body else { panic!() };
+        assert_eq!(a.api_error.as_deref(), Some("authentication_failed"));
+    }
+
+    #[test]
+    fn system_lines_by_subtype() {
+        let system = |fields: Value| {
+            let Line::Message(m) = line(with("system", fields)) else {
+                panic!()
+            };
+            let Body::System(s) = m.body else { panic!() };
+            (m.logical_parent, s)
+        };
+        let (logical, s) = system(json!({
+            "subtype": "compact_boundary", "content": "Conversation compacted", "level": "info",
+            "logicalParentUuid": "u9", "parentUuid": null,
+            "compactMetadata": {"trigger": "auto", "preTokens": 1}
+        }));
+        assert_eq!(logical.as_deref(), Some("u9"));
+        assert_eq!(
+            (s.subtype.as_str(), s.trigger.as_deref()),
+            ("compact_boundary", Some("auto"))
+        );
+        let (_, s) = system(json!({
+            "subtype": "api_error", "level": "error", "retryAttempt": 2, "maxRetries": 10,
+            "retryInMs": 1200.5, "error": {"message": "overloaded", "status": 529}
+        }));
+        assert_eq!(
+            (s.error.as_deref(), s.retry_attempt, s.max_retries),
+            (Some("overloaded"), Some(2), Some(10))
+        );
+        let (_, s) = system(json!({
+            "subtype": "model_refusal_fallback", "content": "x", "retractedMessageUuids": ["a1", "a2"]
+        }));
+        assert_eq!(s.retracted, ["a1", "a2"]);
+        let (_, s) = system(
+            json!({"subtype": "stop_hook_summary", "hookErrors": ["e1", {"x": 1}], "hookCount": 2}),
+        );
+        assert_eq!(s.hook_errors, 2);
+    }
+
+    #[test]
+    fn attachments_keep_their_kind_and_a_queued_prompt() {
+        let Line::Message(m) = line(with(
+            "attachment",
+            json!({"attachment": {"type": "queued_command", "prompt": "also this", "commandMode": "prompt"}}),
+        )) else {
+            panic!()
+        };
+        assert_eq!(
+            m.body,
+            Body::Attachment(Attachment {
+                kind: "queued_command".into(),
+                prompt: Some("also this".into())
+            })
+        );
+        let Line::Message(m) = line(with(
+            "attachment",
+            json!({"attachment": {"type": "hook_additional_context", "content": ["x"], "prompt": {"not": "a string"}}}),
+        )) else {
+            panic!()
+        };
+        assert!(
+            matches!(m.body, Body::Attachment(Attachment { ref kind, prompt: None }) if kind == "hook_additional_context")
+        );
+    }
+
+    #[test]
+    fn metadata_lines_hive_reads() {
+        assert_eq!(
+            line(json!({"type": "custom-title", "customTitle": "T", "sessionId": "s"})),
+            Line::Meta(Meta::CustomTitle("T".into()))
+        );
+        assert_eq!(
+            line(json!({"type": "ai-title", "aiTitle": "A"})),
+            Line::Meta(Meta::AiTitle("A".into()))
+        );
+        assert_eq!(
+            line(json!({"type": "agent-name", "agentName": "N"})),
+            Line::Meta(Meta::AgentName("N".into()))
+        );
+        assert_eq!(
+            line(json!({"type": "last-prompt", "lastPrompt": "go", "leafUuid": "u5"})),
+            Line::Meta(Meta::LastPrompt {
+                prompt: Some("go".into()),
+                leaf: Some("u5".into())
+            })
+        );
+        assert_eq!(
+            line(json!({"type": "queue-operation", "operation": "enqueue"})),
+            Line::Ignored("queue-operation".into())
+        );
+    }
+
+    #[test]
+    fn new_types_and_bad_shapes_are_unknown() {
+        assert_eq!(
+            line(json!({"type": "hive_new_type", "uuid": "x"})),
+            Line::Unknown(Unknown {
+                kind: Some("hive_new_type".into()),
+                reason: UnknownReason::NewType
+            })
+        );
+        for bad in [
+            with("user", json!({"message": {"content": 5}})),
+            with("assistant", json!({"message": "not an object"})),
+            json!({"type": "user", "message": {"content": "no uuid"}}),
+            with("system", json!({"subtype": 3})),
+            json!({"type": "custom-title", "customTitle": null}),
+            json!({"no_type": true}),
+            json!({"type": 7}),
+        ] {
+            let Line::Unknown(Unknown {
+                reason: UnknownReason::BadShape(why),
+                ..
+            }) = line(bad.clone())
+            else {
+                panic!("{bad}")
+            };
+            assert!(!why.is_empty());
+        }
+    }
+
+    #[test]
+    fn unreadable_lines_say_why() {
+        for (bytes, why) in [
+            (&b"{\"type\":\"user\""[..], "not JSON"),
+            (b"[1, 2", "not JSON"),
+            (b"{\"type\":\"x\xff\"}", "not UTF-8"),
+        ] {
+            let Line::Unreadable(reason) = parse(bytes).line else {
+                panic!()
+            };
+            assert!(reason.starts_with(why), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_lone_surrogate_is_repaired_and_counted() {
+        let text = r#"{"type":"custom-title","customTitle":"cut \ud83d"}"#;
+        let parsed = parse(text.as_bytes());
+        assert_eq!(
+            parsed.line,
+            Line::Meta(Meta::CustomTitle("cut \u{fffd}".into()))
+        );
+        assert_eq!(parsed.repaired, 1);
+    }
+}
