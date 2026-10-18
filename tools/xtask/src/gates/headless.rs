@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{Violation, list, read, rel};
-use crate::walk::is_comment;
+use crate::walk::code_part;
 
 pub const GATE: &str = "headless-core";
 const PLATFORM: &str = "crates/hive-platform";
@@ -33,7 +33,10 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
             }
             for (n, line) in read(&file)?.lines().enumerate() {
                 let code = SUBSYSTEM.replace_all(line, "");
-                if !is_comment(line) && CFG.is_match(&code) && WINDOWS_WORD.is_match(&code) {
+                if code_part(line, "rs").is_some()
+                    && CFG.is_match(&code)
+                    && WINDOWS_WORD.is_match(&code)
+                {
                     found.push(violation(
                         root,
                         &file,

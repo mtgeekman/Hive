@@ -36,11 +36,29 @@ fn collect(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) -> io::Result<()> 
     Ok(())
 }
 
-/// Whether a source line is a comment line in Rust, TypeScript, CSS or HTML. Gates skip these
-/// so docs may name what the code must not do.
-pub fn is_comment(line: &str) -> bool {
+/// The part of a source line a gate should scan, or `None` for a comment line, so docs may name
+/// what the code must not do. `ext` is the file's extension.
+///
+/// Skipped: `//` lines and ` * ` block-comment continuation lines in Rust and TypeScript, and a
+/// line that is only a `/* */` or `<!-- -->` comment. Code after a comment that closes on the
+/// same line is scanned. In CSS, HTML and SVG a line starting with `*` or `//` is code (the
+/// universal selector, a protocol-relative URL), so a comment continuation line there is
+/// scanned too: a false alarm is the safe side of this approximation.
+pub fn code_part<'a>(line: &'a str, ext: &str) -> Option<&'a str> {
     let t = line.trim_start();
-    t.starts_with("//") || t.starts_with("/*") || t.starts_with('*') || t.starts_with("<!--")
+    let markup = matches!(ext, "css" | "html" | "svg");
+    for (open, close) in [("/*", "*/"), ("<!--", "-->")] {
+        if let Some(rest) = t.strip_prefix(open) {
+            return rest
+                .split_once(close)
+                .map(|(_, after)| after)
+                .filter(|after| !after.trim().is_empty());
+        }
+    }
+    if !markup && (t.starts_with("//") || t.starts_with('*')) {
+        return None;
+    }
+    Some(line)
 }
 
 #[cfg(test)]
@@ -92,10 +110,28 @@ mod tests {
             " * cont",
             "<!-- c -->",
         ] {
-            assert!(is_comment(line), "{line}");
+            assert_eq!(code_part(line, "ts"), None, "{line}");
         }
         for line in ["let x = 1; // trailing", "\"//not\""] {
-            assert!(!is_comment(line), "{line}");
+            assert_eq!(code_part(line, "rs"), Some(line), "{line}");
         }
+    }
+
+    #[test]
+    fn code_after_a_closed_comment_and_markup_star_lines_are_code() {
+        assert_eq!(
+            code_part("/* fonts */ @import url(x);", "css"),
+            Some(" @import url(x);")
+        );
+        assert_eq!(
+            code_part("<!-- c --> <link href=x>", "html"),
+            Some(" <link href=x>")
+        );
+        assert_eq!(code_part("* { margin: 0 }", "css"), Some("* { margin: 0 }"));
+        assert_eq!(
+            code_part("//fonts.example.com", "css"),
+            Some("//fonts.example.com")
+        );
+        assert_eq!(code_part("/* opens", "css"), None);
     }
 }

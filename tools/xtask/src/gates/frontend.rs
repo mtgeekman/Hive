@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{Violation, host_is_local, list, read, rel, url_host};
-use crate::walk::is_comment;
+use crate::walk::code_part;
 
 pub const GATE: &str = "pillar-3-frontend-network";
 const EXTS: &[&str] = &[
@@ -50,11 +50,15 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
 
     let mut found = Vec::new();
     for file in files {
+        let ext = file
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default();
         for (n, line) in read(&file)?.lines().enumerate() {
-            if is_comment(line) {
+            let Some(code) = code_part(line, ext) else {
                 continue;
-            }
-            for m in URL.find_iter(line) {
+            };
+            for m in URL.find_iter(code) {
                 let url = m.as_str().trim_start_matches(['"', '\'', '`']);
                 let url = url.strip_prefix("url(").map_or(url, str::trim_start);
                 if !is_allowed(url) {
@@ -98,10 +102,32 @@ mod tests {
                 "ui/src/main.tsx",
                 "// Docs: https://react.dev/reference\nexport {};\n",
             ),
+            (
+                "src-tauri/src/main.rs",
+                "// Tauri docs: https://v2.tauri.app\nfn main() {}\n",
+            ),
         ];
         files.extend_from_slice(extra);
         let t = tree(&files);
         check(t.path()).unwrap()
+    }
+
+    #[test]
+    fn f5_css_rules_starting_with_star_or_after_a_comment_are_scanned() {
+        let found = run(&[(
+            "ui/src/reset.css",
+            "* { src: url(https://fonts.gstatic.com/x.woff2) }\n/* fonts */ @import url(\"https://fonts.googleapis.com/css\");\n",
+        )]);
+        assert_eq!(found.len(), 2, "{found:?}");
+    }
+
+    #[test]
+    fn f5_doc_comment_lines_stay_skipped() {
+        let found = run(&[(
+            "ui/src/api.ts",
+            "/**\n * See https://react.dev/learn for the hook rules.\n */\nexport const x = 1;\n",
+        )]);
+        assert_eq!(found, []);
     }
 
     #[test]
