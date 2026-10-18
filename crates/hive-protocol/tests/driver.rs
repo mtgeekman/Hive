@@ -566,3 +566,36 @@ async fn run_cli_kills_a_command_that_outlives_its_timeout() {
     assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(10));
 }
+
+/// Review finding F1: a reader that reached EOF but is waiting for room in the event channel
+/// is not stdout "staying open", and its lines must not be dropped.
+#[tokio::test]
+async fn f1_a_slow_owner_still_gets_every_line_before_exited() {
+    let rows: Vec<(u64, &str, Value)> = (0..1100)
+        .map(|i| {
+            (
+                0,
+                "out",
+                json!({"type": "system", "subtype": "status", "status": i}),
+            )
+        })
+        .collect();
+    let (_tmp, fixture) = synthetic_fixture(&rows);
+    let (mut driver, mut events) = Driver::new();
+    let mut child = driver.spawn(&plain_options(&fixture, "0")).unwrap();
+    // fake-claude writes everything, then exits once stdin closes.
+    child.close_stdin();
+    // Longer than the supervisor's 5 s wait for stdout to close; the channel holds 1,024.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let mut lines = 0;
+    let exit = loop {
+        match next_kind(&mut events).await {
+            ChildEventKind::Event(_) => lines += 1,
+            ChildEventKind::Exited(exit) => break exit,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(lines, 1100);
+    assert!(exit.problems.is_empty(), "{:?}", exit.problems);
+    assert_eq!(exit.code, Some(0), "{}", exit.stderr_tail);
+}

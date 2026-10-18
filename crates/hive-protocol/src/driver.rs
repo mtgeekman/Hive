@@ -22,17 +22,17 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hive_platform::ProcessTree;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::child_env;
 use crate::event::{Event, parse};
-use crate::lines::{Line, next_line};
+use crate::lines::{Line, LineReader};
 use crate::outbound::Outbound;
 
 /// How many events may wait for the owner before the children's readers pause.
@@ -41,7 +41,8 @@ const CHANNEL_CAPACITY: usize = 1024;
 const MAX_LINE: usize = 16 * 1024 * 1024;
 /// How much of the end of stderr is kept for the exit event.
 const STDERR_TAIL: usize = 64 * 1024;
-/// How long after the process exits its stdout may stay open before the reader is stopped.
+/// How long, in all, stdout may keep the reader waiting after the process exits before the
+/// reader stops. Time spent waiting for the owner to take events does not count.
 const READER_GRACE: Duration = Duration::from_secs(5);
 
 /// The flags every child gets: stream-json both ways, partial messages, and permission
@@ -222,8 +223,15 @@ impl Driver {
         let (answers, automatic_lines) = mpsc::unbounded_channel();
         let (kill, kill_requests) = mpsc::unbounded_channel();
 
+        let (exited, exit_seen) = oneshot::channel();
         let writer = tokio::spawn(write_stdin(stdin, owner_lines, automatic_lines));
-        let reader = tokio::spawn(read_stdout(id, stdout, self.events.clone(), answers));
+        let reader = tokio::spawn(read_stdout(
+            id,
+            stdout,
+            self.events.clone(),
+            answers,
+            exit_seen,
+        ));
         let stderr = tokio::spawn(read_stderr(stderr));
         tokio::spawn(supervise(Supervised {
             id,
@@ -231,6 +239,7 @@ impl Driver {
             tree,
             kill_requests,
             reader,
+            exited,
             writer,
             stderr,
             events: self.events.clone(),
@@ -378,18 +387,50 @@ async fn write_stdin(
     }
 }
 
+/// Reads stdout to its end and returns a problem if it had to stop early.
+///
+/// Once `exited` fires (the process is gone), stdout may keep the reader waiting for at most
+/// [`READER_GRACE`] in all; then a descendant is holding it open and reading stops. Only waits
+/// on stdout count: time spent waiting for the owner to take events does not, so a slow owner
+/// loses no lines.
 async fn read_stdout(
     id: ChildId,
     stdout: ChildStdout,
     events: mpsc::Sender<ChildEvent>,
     answers: mpsc::UnboundedSender<String>,
-) {
-    let mut reader = BufReader::with_capacity(64 * 1024, stdout);
-    let mut buf = Vec::new();
+    mut exited: oneshot::Receiver<()>,
+) -> Option<String> {
+    let mut lines = LineReader::new(BufReader::with_capacity(64 * 1024, stdout), MAX_LINE);
+    let mut grace: Option<Duration> = None;
     loop {
-        let kind = match next_line(&mut reader, MAX_LINE, &mut buf).await {
+        let read = match grace {
+            // LineReader::next is cancel-safe, so the exit can interrupt a read.
+            None => tokio::select! {
+                read = lines.next() => read,
+                _ = &mut exited => {
+                    grace = Some(READER_GRACE);
+                    continue;
+                }
+            },
+            Some(left) => {
+                let started = Instant::now();
+                match tokio::time::timeout(left, lines.next()).await {
+                    Ok(read) => {
+                        grace = Some(left.saturating_sub(started.elapsed()));
+                        read
+                    }
+                    Err(_) => {
+                        return Some(format!(
+                            "stdout stayed open {}s after the child exited; stopped reading it",
+                            READER_GRACE.as_secs()
+                        ));
+                    }
+                }
+            }
+        };
+        let kind = match read {
             Ok(Line::Complete) => {
-                let Some(event) = decode(&buf) else {
+                let Some(event) = decode(lines.line()) else {
                     continue;
                 };
                 if let Event::ControlRequest(request) = &event
@@ -401,12 +442,12 @@ async fn read_stdout(
                 ChildEventKind::Event(event)
             }
             Ok(Line::TooLong(len)) => ChildEventKind::Oversize(len),
-            Ok(Line::End) => return,
+            Ok(Line::End) => return None,
             Err(e) => ChildEventKind::ReadError(e.to_string()),
         };
         let stop = matches!(kind, ChildEventKind::ReadError(_));
         if events.send(ChildEvent { child: id, kind }).await.is_err() || stop {
-            return;
+            return None;
         }
     }
 }
@@ -450,7 +491,9 @@ struct Supervised {
     process: tokio::process::Child,
     tree: ProcessTree,
     kill_requests: mpsc::UnboundedReceiver<()>,
-    reader: JoinHandle<()>,
+    reader: JoinHandle<Option<String>>,
+    /// Tells the reader the process is gone, which starts its grace for stdout.
+    exited: oneshot::Sender<()>,
     writer: JoinHandle<Option<String>>,
     stderr: JoinHandle<(String, bool)>,
     events: mpsc::Sender<ChildEvent>,
@@ -482,15 +525,13 @@ async fn supervise(mut s: Supervised) {
     {
         problems.push(format!("killing what the child left behind failed: {e}"));
     }
-    if tokio::time::timeout(READER_GRACE, &mut s.reader)
-        .await
-        .is_err()
-    {
-        s.reader.abort();
-        problems.push(format!(
-            "stdout stayed open {}s after the child exited; stopped reading it",
-            READER_GRACE.as_secs()
-        ));
+    // The reader times stdout from here (see read_stdout), so waiting for it never drops a line
+    // the owner has yet to take, and Exited stays the last event.
+    let _ = s.exited.send(());
+    match (&mut s.reader).await {
+        Ok(None) => {}
+        Ok(Some(problem)) => problems.push(problem),
+        Err(e) => problems.push(format!("the stdout reader failed: {e}")),
     }
     // The supervisor holds no sender to the writer, so it ends once the owner's handle closes
     // stdin; a write that failed before then is reported.
