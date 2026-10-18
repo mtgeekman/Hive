@@ -175,3 +175,19 @@ status: string,
 kind: string | null, cwd: string | null, name: string | null, startedAtMs: number | null, };
 
 export type Whereabouts = { "kind": "notLive" } | { "kind": "inHive" } | { "kind": "elsewhere", busy: boolean, } | { "kind": "unknown" };
+
+export type Cell = { q: number, r: number, };
+
+export type Region = { 
+/**
+ * `r1`, `r2`, ...; never reused while the region exists.
+ */
+id: string, name: string, 
+/**
+ * Which of the UI's floor colours, counted from 0; the UI wraps it to its palette.
+ */
+tint: number, 
+/**
+ * Sorted in reading order (row, then column), with no repeats; never empty.
+ */
+cells: Array<Cell>, };

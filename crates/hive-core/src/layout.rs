@@ -1,6 +1,7 @@
-//! The layout file: where each project's tile sits on the honeycomb and which projects are
-//! hidden. One versioned JSON file per machine (spec D13), in the directory the shell passes
-//! (`%APPDATA%\Hive`); core never works that directory out itself.
+//! The layout file: where each project's tile sits on the honeycomb, which projects are hidden,
+//! and the named regions painted on the floor. One versioned JSON file per machine (spec D13), in
+//! the directory the shell passes (`%APPDATA%\Hive`); core never works that directory out
+//! itself. The rules for moving tiles live in [`crate::grid`].
 //!
 //! Loading never fails. A missing file is an empty layout. A file that cannot be read is moved
 //! aside (`layout.json.bad-<seconds>`) and Hive starts empty, saying so. A file from a newer
@@ -15,11 +16,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::claude_paths::ClaudeRoot;
 
 /// The schema written today. Each older version gets a step in [`migrate`].
-pub const LAYOUT_VERSION: u32 = 1;
+pub const LAYOUT_VERSION: u32 = 2;
+/// The longest region name, in characters; the region's tag is one line on the floor.
+pub const REGION_NAME_MAX: usize = 40;
 const FILE: &str = "layout.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +34,9 @@ pub struct Layout {
     /// default (shown, not yet placed) are listed.
     #[serde(default)]
     pub projects: BTreeMap<String, ProjectLayout>,
+    /// Since version 2. No two regions share a cell.
+    #[serde(default)]
+    pub regions: Vec<Region>,
 }
 
 impl Default for Layout {
@@ -37,6 +44,7 @@ impl Default for Layout {
         Self {
             version: LAYOUT_VERSION,
             projects: BTreeMap::new(),
+            regions: Vec::new(),
         }
     }
 }
@@ -51,12 +59,48 @@ pub struct ProjectLayout {
     pub cell: Option<Cell>,
 }
 
-/// A honeycomb cell in axial coordinates (pointy-top hexes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// A honeycomb cell in axial coordinates (pointy-top hexes): `q` runs along a row, and each
+/// step of `r` is one row down and half a cell to the right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub struct Cell {
     pub q: i32,
     pub r: i32,
 }
+
+/// A named patch of floor. A tile belongs to the region whose cell it sits on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Region {
+    /// `r1`, `r2`, ...; never reused while the region exists.
+    pub id: String,
+    pub name: String,
+    /// Which of the UI's floor colours, counted from 0; the UI wraps it to its palette.
+    pub tint: u32,
+    /// Sorted in reading order (row, then column), with no repeats; never empty.
+    pub cells: Vec<Cell>,
+}
+
+/// Why a region edit was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegionError {
+    NoSuchRegion(String),
+    EmptyName,
+    LongName,
+    NoCells,
+}
+
+impl std::fmt::Display for RegionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoSuchRegion(id) => write!(f, "there is no region {id}"),
+            Self::EmptyName => write!(f, "a region needs a name"),
+            Self::LongName => write!(f, "a region's name is at most {REGION_NAME_MAX} characters"),
+            Self::NoCells => write!(f, "a region needs at least one cell"),
+        }
+    }
+}
+
+impl std::error::Error for RegionError {}
 
 pub struct LayoutStore {
     dir: PathBuf,
@@ -171,7 +215,88 @@ impl LayoutStore {
         self.edit(project, |p| p.cell = cell);
     }
 
-    fn edit(&mut self, project: &str, change: impl FnOnce(&mut ProjectLayout)) {
+    pub fn regions(&self) -> &[Region] {
+        &self.layout.regions
+    }
+
+    /// Paints a new region over `cells`, taking them from any region that held them, and
+    /// returns its id.
+    pub fn create_region(&mut self, name: &str, cells: &[Cell]) -> Result<String, RegionError> {
+        let name = region_name(name)?;
+        let cells = region_cells(cells)?;
+        let number = self
+            .layout
+            .regions
+            .iter()
+            .filter_map(|r| r.id.strip_prefix('r')?.parse::<u64>().ok())
+            .max()
+            .map_or(1, |n| n + 1);
+        let tint = self
+            .layout
+            .regions
+            .iter()
+            .map(|r| r.tint)
+            .max()
+            .map_or(0, |t| t + 1);
+        let id = format!("r{number}");
+        self.claim(&id, &cells);
+        self.layout.regions.push(Region {
+            id: id.clone(),
+            name,
+            tint,
+            cells,
+        });
+        Ok(id)
+    }
+
+    /// Renames a region, repaints it, or both. Repainting takes the new cells from any region
+    /// that held them; a region left with no cells is dropped.
+    pub fn update_region(
+        &mut self,
+        id: &str,
+        name: Option<&str>,
+        cells: Option<&[Cell]>,
+    ) -> Result<(), RegionError> {
+        if !self.layout.regions.iter().any(|r| r.id == id) {
+            return Err(RegionError::NoSuchRegion(id.to_owned()));
+        }
+        let name = name.map(region_name).transpose()?;
+        let cells = cells.map(region_cells).transpose()?;
+        if let Some(cells) = &cells {
+            self.claim(id, cells);
+        }
+        let region = self.layout.regions.iter_mut().find(|r| r.id == id);
+        let region = region.expect("checked above, and claim never drops the region it paints");
+        if let Some(name) = name {
+            region.name = name;
+        }
+        if let Some(cells) = cells {
+            region.cells = cells;
+        }
+        Ok(())
+    }
+
+    /// Removes a region; its tiles stay where they are, outside any region.
+    pub fn delete_region(&mut self, id: &str) -> Result<(), RegionError> {
+        let before = self.layout.regions.len();
+        self.layout.regions.retain(|r| r.id != id);
+        if self.layout.regions.len() == before {
+            return Err(RegionError::NoSuchRegion(id.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Takes `cells` from every region but `id`, dropping a region that loses its last cell.
+    fn claim(&mut self, id: &str, cells: &[Cell]) {
+        for region in self.layout.regions.iter_mut().filter(|r| r.id != id) {
+            region.cells.retain(|c| !cells.contains(c));
+        }
+        self.layout
+            .regions
+            .retain(|r| r.id == id || !r.cells.is_empty());
+    }
+
+    pub(crate) fn edit(&mut self, project: &str, change: impl FnOnce(&mut ProjectLayout)) {
         let entry = self.layout.projects.entry(project.to_owned()).or_default();
         change(entry);
         if *entry == ProjectLayout::default() {
@@ -202,6 +327,28 @@ impl LayoutStore {
     }
 }
 
+fn region_name(name: &str) -> Result<String, RegionError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(RegionError::EmptyName);
+    }
+    if name.chars().count() > REGION_NAME_MAX {
+        return Err(RegionError::LongName);
+    }
+    Ok(name.to_owned())
+}
+
+/// The cells in reading order (row, then column), without repeats.
+fn region_cells(cells: &[Cell]) -> Result<Vec<Cell>, RegionError> {
+    let mut cells = cells.to_vec();
+    cells.sort_by_key(|c| (c.r, c.q));
+    cells.dedup();
+    if cells.is_empty() {
+        return Err(RegionError::NoCells);
+    }
+    Ok(cells)
+}
+
 enum Unreadable {
     /// A version this Hive does not know, and what could be read of it.
     Newer(u32, Layout),
@@ -215,8 +362,17 @@ fn migrate(text: &str) -> Result<Layout, Unreadable> {
         .get("version")
         .and_then(Value::as_u64)
         .ok_or_else(|| Unreadable::Bad("no numeric `version`".into()))?;
+    let read =
+        |value: &Value| Layout::deserialize(value).map_err(|e| Unreadable::Bad(e.to_string()));
     match version {
-        1 => Layout::deserialize(&value).map_err(|e| Unreadable::Bad(e.to_string())),
+        // Version 2 added `regions`; a version 1 file has none.
+        1 => {
+            let mut layout = read(&value)?;
+            layout.version = LAYOUT_VERSION;
+            layout.regions.clear();
+            Ok(layout)
+        }
+        2 => read(&value),
         newer if newer > u64::from(LAYOUT_VERSION) => {
             let mut layout = Layout::deserialize(&value).unwrap_or_default();
             layout.version = LAYOUT_VERSION;
@@ -284,7 +440,7 @@ mod tests {
         store.set_cell("E:\\b", cell(2, -1));
         store.save().unwrap();
         let text = fs::read_to_string(dir.join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 1"), "{text}");
+        assert!(text.contains("\"version\": 2"), "{text}");
         let again = LayoutStore::load(&dir);
         assert_eq!(again.notice, None);
         assert_eq!(again.store.layout(), store.layout());
@@ -369,6 +525,132 @@ mod tests {
         let Loaded { store, notice } = LayoutStore::load(tmp.path());
         assert_eq!(notice, None);
         assert_eq!(store.layout().projects["p"].cell, cell(1, 2));
+    }
+
+    #[test]
+    fn a_version_1_file_migrates_to_version_2_with_no_regions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v1 = r#"{"version": 1, "projects": {"E:\\a": {"hidden": true}, "E:\\b": {"cell": {"q": -1, "r": 2}}}}"#;
+        fs::write(tmp.path().join(FILE), v1).unwrap();
+        let Loaded { store, notice } = LayoutStore::load(tmp.path());
+        assert_eq!(notice, None);
+        assert_eq!(store.layout().version, 2);
+        assert!(store.regions().is_empty());
+        assert!(store.is_hidden("E:\\a"));
+        assert_eq!(store.layout().projects["E:\\b"].cell, cell(-1, 2));
+        assert_eq!(
+            fs::read_to_string(tmp.path().join(FILE)).unwrap(),
+            v1,
+            "loading never writes"
+        );
+        store.save().unwrap();
+        let text = fs::read_to_string(tmp.path().join(FILE)).unwrap();
+        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"regions\": []"), "{text}");
+        assert_eq!(LayoutStore::load(tmp.path()).store.layout(), store.layout());
+    }
+
+    /// A version 1 file never held regions, so anything under that name is not one.
+    #[test]
+    fn a_version_1_file_with_a_regions_key_keeps_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v1 = r#"{"version": 1, "regions": [{"id": "r1", "name": "x", "tint": 0, "cells": [{"q": 0, "r": 0}]}]}"#;
+        fs::write(tmp.path().join(FILE), v1).unwrap();
+        assert!(LayoutStore::load(tmp.path()).store.regions().is_empty());
+    }
+
+    #[test]
+    fn regions_round_trip_and_number_their_ids_and_tints() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = LayoutStore::load(tmp.path()).store;
+        let a = store
+            .create_region("  Active dev ", &[cell(1, 0).unwrap(), cell(0, 0).unwrap()])
+            .unwrap();
+        let b = store
+            .create_region("Archive", &[cell(5, 5).unwrap()])
+            .unwrap();
+        assert_eq!((a.as_str(), b.as_str()), ("r1", "r2"));
+        let first = &store.regions()[0];
+        assert_eq!(first.name, "Active dev", "names are trimmed");
+        assert_eq!(first.tint, 0);
+        assert_eq!(store.regions()[1].tint, 1);
+        store.delete_region("r1").unwrap();
+        let c = store.create_region("Mods", &[cell(9, 9).unwrap()]).unwrap();
+        assert_eq!(c, "r3", "numbered past the highest id");
+        assert_eq!(store.regions()[1].tint, 2);
+        store.save().unwrap();
+        assert_eq!(LayoutStore::load(tmp.path()).store.layout(), store.layout());
+    }
+
+    #[test]
+    fn region_cells_are_kept_in_reading_order_without_repeats() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = LayoutStore::load(tmp.path()).store;
+        let cells = [cell(2, 1), cell(0, 0), cell(-3, 1), cell(0, 0), cell(5, -1)];
+        let cells: Vec<Cell> = cells.into_iter().flatten().collect();
+        store.create_region("x", &cells).unwrap();
+        let expected = [cell(5, -1), cell(0, 0), cell(-3, 1), cell(2, 1)];
+        let expected: Vec<Cell> = expected.into_iter().flatten().collect();
+        assert_eq!(store.regions()[0].cells, expected);
+    }
+
+    #[test]
+    fn painting_takes_cells_from_other_regions_and_drops_an_emptied_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = LayoutStore::load(tmp.path()).store;
+        let (c00, c10, c20) = (
+            cell(0, 0).unwrap(),
+            cell(1, 0).unwrap(),
+            cell(2, 0).unwrap(),
+        );
+        store.create_region("a", &[c00, c10]).unwrap();
+        store.create_region("b", &[c20]).unwrap();
+        store.create_region("c", &[c10]).unwrap();
+        assert_eq!(store.regions()[0].cells, [c00], "a lost the cell c took");
+        store.update_region("r3", None, Some(&[c10, c20])).unwrap();
+        let ids: Vec<&str> = store.regions().iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["r1", "r3"], "b lost its last cell and was dropped");
+        assert_eq!(store.regions()[1].cells, [c10, c20]);
+    }
+
+    #[test]
+    fn region_edits_refuse_bad_input_and_change_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = LayoutStore::load(tmp.path()).store;
+        let c00 = cell(0, 0).unwrap();
+        assert_eq!(
+            store.create_region(" ", &[c00]),
+            Err(RegionError::EmptyName)
+        );
+        assert_eq!(store.create_region("x", &[]), Err(RegionError::NoCells));
+        let long = "n".repeat(REGION_NAME_MAX + 1);
+        assert_eq!(
+            store.create_region(&long, &[c00]),
+            Err(RegionError::LongName)
+        );
+        let at_limit = "n".repeat(REGION_NAME_MAX);
+        store.create_region(&at_limit, &[c00]).unwrap();
+        let before = store.layout().clone();
+        assert_eq!(
+            store.update_region("r9", Some("y"), None),
+            Err(RegionError::NoSuchRegion("r9".into()))
+        );
+        assert_eq!(
+            store.update_region("r1", Some(""), Some(&[cell(4, 4).unwrap()])),
+            Err(RegionError::EmptyName)
+        );
+        assert_eq!(
+            store.update_region("r1", None, Some(&[])),
+            Err(RegionError::NoCells)
+        );
+        assert_eq!(
+            store.delete_region("r9"),
+            Err(RegionError::NoSuchRegion("r9".into()))
+        );
+        assert_eq!(store.layout(), &before);
+        store.update_region("r1", Some("Renamed"), None).unwrap();
+        assert_eq!(store.regions()[0].name, "Renamed");
+        assert_eq!(store.regions()[0].cells, [c00], "a rename keeps the cells");
     }
 
     #[test]
