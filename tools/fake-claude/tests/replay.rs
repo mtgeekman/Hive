@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn fixtures_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
@@ -321,4 +321,18 @@ fn version_prints_the_fixture_folders_cli_version() {
     let r = run(&fixture("p00"), &[], &["--version"], "");
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert_eq!(r.stdout, [Value::String("2.1.296 (Claude Code)".into())]);
+}
+
+#[test]
+fn agents_prints_the_named_file_or_fails_without_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("agents.json");
+    std::fs::write(&file, "[{\"pid\":7,\"sessionId\":\"s\"}]").unwrap();
+    let listed = file.to_str().unwrap();
+    let r = run(&fixture("p00"), &[("FAKE_CLAUDE_AGENTS", listed)], &["agents", "--json"], "");
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.stdout, [json!([{"pid": 7, "sessionId": "s"}])]);
+    let r = run(Path::new("unused"), &[], &["agents", "--json"], "");
+    assert_eq!(r.code, 2);
+    assert!(r.stderr.contains("FAKE_CLAUDE_AGENTS is not set"), "{}", r.stderr);
 }

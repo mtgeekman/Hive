@@ -1,0 +1,297 @@
+//! Which sessions are live right now, and where.
+//!
+//! `claude agents --json` lists every live session on the machine, interactive and background,
+//! Desktop's included, each with its pid and its session id, as soon as the process has
+//! initialized (protocol-findings d; it took 232 to 310 ms). A session is live elsewhere when
+//! it is listed under a pid Hive did not spawn: Hive then opens it read-only and offers a fork
+//! (spec D9). The same listing gives idle or busy for sessions started outside Hive.
+//!
+//! When the command cannot be run or its output cannot be read, the answer is
+//! [`Live::Unavailable`]: live status unknown. The spec's fallback (recent transcript writes
+//! plus the process list) is deferred until the command actually changes (decided 2026-10-18).
+
+use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
+use std::time::Duration;
+
+use hive_protocol::driver::run_cli;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::{mpsc, watch};
+
+/// How often [`LiveWatch`] polls while it is not paused (Hive pauses it while its window is
+/// not focused). Each poll is one short-lived `claude` process.
+pub const POLL_EVERY: Duration = Duration::from_secs(5);
+/// How long one `claude agents --json` may take.
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// One live session as the listing shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agent {
+    pub pid: u32,
+    pub session_id: String,
+    /// `idle` or `busy` today; any other value is kept as written.
+    pub status: String,
+    /// `interactive` for every session seen so far.
+    pub kind: Option<String>,
+    pub cwd: Option<String>,
+    pub name: Option<String>,
+    pub started_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Live {
+    /// Every live session on the machine.
+    Listed(Vec<Agent>),
+    /// Why live status is unknown.
+    Unavailable(String),
+}
+
+/// Where a session is live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Whereabouts {
+    NotLive,
+    /// Listed only under pids Hive spawned.
+    InHive,
+    /// Listed under a pid Hive did not spawn (perhaps also under one it did).
+    Elsewhere {
+        busy: bool,
+    },
+    /// Live status is unknown.
+    Unknown,
+}
+
+impl Live {
+    /// Where `session` is live, given the pids of the processes Hive spawned.
+    pub fn whereabouts(&self, session: &str, hive_pids: &HashSet<u32>) -> Whereabouts {
+        let Live::Listed(agents) = self else {
+            return Whereabouts::Unknown;
+        };
+        let listed: Vec<&Agent> = agents.iter().filter(|a| a.session_id == session).collect();
+        let foreign: Vec<&&Agent> = listed
+            .iter()
+            .filter(|a| !hive_pids.contains(&a.pid))
+            .collect();
+        if !foreign.is_empty() {
+            Whereabouts::Elsewhere {
+                busy: foreign.iter().any(|a| a.status == "busy"),
+            }
+        } else if listed.is_empty() {
+            Whereabouts::NotLive
+        } else {
+            Whereabouts::InHive
+        }
+    }
+}
+
+/// Reads the output of `claude agents --json`. An entry without a pid or a session id (a
+/// process still starting) is left out.
+pub fn parse(stdout: &[u8]) -> Live {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Raw {
+        #[serde(default)]
+        pid: Option<u32>,
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default)]
+        status: Option<String>,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        cwd: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        started_at: Option<Value>,
+    }
+    match serde_json::from_slice::<Vec<Raw>>(stdout) {
+        Ok(raws) => Live::Listed(
+            raws.into_iter()
+                .filter_map(|r| {
+                    Some(Agent {
+                        pid: r.pid?,
+                        session_id: r.session_id?,
+                        status: r.status.unwrap_or_default(),
+                        kind: r.kind,
+                        cwd: r.cwd,
+                        name: r.name,
+                        started_at_ms: r.started_at.as_ref().and_then(Value::as_u64),
+                    })
+                })
+                .collect(),
+        ),
+        Err(e) => Live::Unavailable(format!(
+            "`claude agents --json` printed something Hive cannot read: {e}"
+        )),
+    }
+}
+
+/// Runs `program agents --json` with a session child's environment (plus `env`).
+pub async fn poll(program: &OsStr, env: &[(OsString, OsString)]) -> Live {
+    let shown = program.to_string_lossy();
+    match run_cli(program, &["agents", "--json"], env, TIMEOUT).await {
+        Err(e) => Live::Unavailable(format!("cannot run {shown} agents --json: {e}")),
+        Ok(out) if !out.status.success() => Live::Unavailable(format!(
+            "{shown} agents --json failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Ok(out) => parse(&out.stdout),
+    }
+}
+
+enum Control {
+    Pause,
+    Resume,
+    Now,
+}
+
+/// Polls `claude agents --json` in the background and keeps the latest answer.
+pub struct LiveWatch {
+    latest: watch::Receiver<Option<Live>>,
+    control: mpsc::UnboundedSender<Control>,
+}
+
+impl LiveWatch {
+    /// Starts polling every `every` on the current tokio runtime, beginning now. The task ends
+    /// when the watch is dropped.
+    pub fn start(program: OsString, env: Vec<(OsString, OsString)>, every: Duration) -> Self {
+        let (tx, latest) = watch::channel(None);
+        let (control, mut commands) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut paused = false;
+            let mut due = true;
+            loop {
+                if due {
+                    if tx.send(Some(poll(&program, &env).await)).is_err() {
+                        return;
+                    }
+                    due = false;
+                }
+                let wait = async {
+                    if paused {
+                        std::future::pending::<()>().await
+                    } else {
+                        tokio::time::sleep(every).await
+                    }
+                };
+                tokio::select! {
+                    () = wait => due = true,
+                    command = commands.recv() => match command {
+                        None => return,
+                        Some(Control::Pause) => paused = true,
+                        Some(Control::Resume) => {
+                            paused = false;
+                            due = true;
+                        }
+                        Some(Control::Now) => due = true,
+                    },
+                }
+            }
+        });
+        Self { latest, control }
+    }
+
+    /// Stops polling until [`LiveWatch::resume`] (Hive's window lost focus).
+    pub fn pause(&self) {
+        let _ = self.control.send(Control::Pause);
+    }
+
+    /// Polls now and every interval after.
+    pub fn resume(&self) {
+        let _ = self.control.send(Control::Resume);
+    }
+
+    /// Polls once now, paused or not (right before Hive resumes a session).
+    pub fn poll_now(&self) {
+        let _ = self.control.send(Control::Now);
+    }
+
+    /// The latest answer; `None` before the first poll finishes.
+    pub fn latest(&self) -> Option<Live> {
+        self.latest.borrow().clone()
+    }
+
+    /// Waits for the next answer.
+    pub async fn changed(&mut self) -> Option<Live> {
+        self.latest.changed().await.ok()?;
+        self.latest.borrow_and_update().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(pid: u32, session: &str, status: &str) -> Agent {
+        Agent {
+            pid,
+            session_id: session.into(),
+            status: status.into(),
+            kind: Some("interactive".into()),
+            cwd: None,
+            name: None,
+            started_at_ms: None,
+        }
+    }
+
+    #[test]
+    fn the_listing_parses_and_skips_entries_still_starting() {
+        let out = br#"[
+            {"pid": 10, "cwd": "E:\\a", "kind": "interactive", "startedAt": 1760000000000,
+             "sessionId": "s1", "name": "n", "status": "busy", "future": {"x": 1}},
+            {"pid": 11, "kind": "interactive", "status": "idle"},
+            {"pid": 12, "sessionId": "s2", "status": "waiting_for_input"}
+        ]"#;
+        let Live::Listed(agents) = parse(out) else {
+            panic!()
+        };
+        assert_eq!(agents.len(), 2);
+        assert_eq!(agents[0].started_at_ms, Some(1_760_000_000_000));
+        assert_eq!(agents[0].cwd.as_deref(), Some("E:\\a"));
+        assert_eq!(agents[1].status, "waiting_for_input");
+    }
+
+    #[test]
+    fn output_that_is_not_a_list_is_unavailable() {
+        for out in [
+            &b"not json"[..],
+            b"{\"agents\": []}",
+            b"[{\"pid\": \"ten\"}]",
+            b"",
+        ] {
+            assert!(
+                matches!(parse(out), Live::Unavailable(_)),
+                "{}",
+                String::from_utf8_lossy(out)
+            );
+        }
+        assert_eq!(parse(b"[]"), Live::Listed(Vec::new()));
+    }
+
+    #[test]
+    fn whereabouts_depend_on_whose_pid_lists_the_session() {
+        let live = Live::Listed(vec![
+            agent(1, "ours", "busy"),
+            agent(2, "theirs", "idle"),
+            agent(3, "both", "idle"),
+            agent(4, "both", "busy"),
+        ]);
+        let hive: HashSet<u32> = [1, 3].into();
+        assert_eq!(live.whereabouts("ours", &hive), Whereabouts::InHive);
+        assert_eq!(
+            live.whereabouts("theirs", &hive),
+            Whereabouts::Elsewhere { busy: false }
+        );
+        assert_eq!(
+            live.whereabouts("both", &hive),
+            Whereabouts::Elsewhere { busy: true }
+        );
+        assert_eq!(live.whereabouts("none", &hive), Whereabouts::NotLive);
+        let unknown = Live::Unavailable("x".into());
+        assert_eq!(unknown.whereabouts("ours", &hive), Whereabouts::Unknown);
+    }
+}

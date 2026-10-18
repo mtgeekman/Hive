@@ -9,5 +9,6 @@ pub mod cache;
 pub mod claude_paths;
 pub mod index;
 pub mod layout;
+pub mod live;
 pub mod render;
 pub mod transcript;

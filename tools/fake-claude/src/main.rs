@@ -11,7 +11,9 @@
 //!   process ran with, from the fixture folder's `index.json`.
 //!
 //! `fake-claude --version` prints the fixture folder's CLI version the way the CLI does
-//! (`2.1.296 (Claude Code)`, from `index.json`) and exits 0.
+//! (`2.1.296 (Claude Code)`, from `index.json`) and exits 0. `fake-claude agents --json`
+//! prints the file `FAKE_CLAUDE_AGENTS` names, as it is, and exits 0; without the variable it
+//! fails with exit code 2, which is how tests make the command fail.
 //!
 //! It writes nothing but stdout and stderr; in particular it writes no transcript.
 //!
@@ -46,6 +48,10 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), (u8, String)> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["agents", "--json"] {
+        return agents();
+    }
     let config = Config::from_env().map_err(|m| (EXIT_CONFIG, m))?;
     if std::env::args().nth(1).as_deref() == Some("--version") {
         let index = read_index(&config.fixture)?;
@@ -74,6 +80,17 @@ fn run() -> Result<(), (u8, String)> {
         };
         (code, e.to_string())
     })
+}
+
+/// `agents --json`: prints the file `FAKE_CLAUDE_AGENTS` names, as it is.
+fn agents() -> Result<(), (u8, String)> {
+    let path = std::env::var_os("FAKE_CLAUDE_AGENTS")
+        .ok_or_else(|| (EXIT_CONFIG, "FAKE_CLAUDE_AGENTS is not set".to_owned()))?;
+    let text = std::fs::read(&path).map_err(|e| {
+        let shown = Path::new(&path).display();
+        (EXIT_CONFIG, format!("cannot read {shown}: {e}"))
+    })?;
+    io::Write::write_all(&mut io::stdout().lock(), &text).map_err(|e| (EXIT_IO, e.to_string()))
 }
 
 struct Config {
