@@ -326,15 +326,19 @@ impl PermissionRequest {
     pub fn always_rules(&self) -> Vec<Value> {
         self.suggestions
             .iter()
-            .filter(|s| s.get("type").and_then(Value::as_str) == Some("addRules"))
+            .filter(|s| is_rule(s))
             .cloned()
             .collect()
     }
 
     /// Whether "Always allow" can be offered: the CLI suggested at least one rule.
     pub fn can_allow_always(&self) -> bool {
-        !self.always_rules().is_empty()
+        self.suggestions.iter().any(is_rule)
     }
+}
+
+fn is_rule(suggestion: &Value) -> bool {
+    suggestion.get("type").and_then(Value::as_str) == Some("addRules")
 }
 
 /// Hive's answer to a permission request.
