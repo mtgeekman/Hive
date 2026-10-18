@@ -253,6 +253,25 @@ fn f5_a_block_tool_result_payload_matches_its_preview() {
     );
 }
 
+/// F15 (coverage pin, passes on the code as written): `tail` gives the last items in file
+/// order, or all of them when asked for more.
+#[test]
+fn f15_tail_is_the_end_in_file_order() {
+    let lines = [
+        prompt("p1", None, "one"),
+        reply("a1", "p1", "m1", json!([{"type": "text", "text": "1"}])),
+        prompt("p2", Some("a1"), "two"),
+        reply("a2", "p2", "m2", json!([{"type": "text", "text": "2"}])),
+    ];
+    let mut t = Transcript::new();
+    t.add(&chunk(&lines));
+    let ids =
+        |items: Vec<hive_core::render::Item>| items.into_iter().map(|i| i.id).collect::<Vec<_>>();
+    assert_eq!(ids(t.tail(2)), ["line:p2", "reply:m2"]);
+    assert_eq!(ids(t.tail(10)), ids(t.items()));
+    assert!(t.tail(0).is_empty());
+}
+
 /// F3: while one session's cold open runs, a session already kept is still served at once.
 #[test]
 fn f3_a_kept_session_is_served_during_another_sessions_open() {
