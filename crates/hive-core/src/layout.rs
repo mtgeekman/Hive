@@ -234,40 +234,33 @@ fn inside(dir: &Path, root: &Path) -> bool {
     lower(&resolve(dir)).starts_with(lower(&resolve(root)))
 }
 
-/// `path` made absolute with `.` and `..` folded away, its longest existing ancestor replaced
-/// by what the file system says that ancestor is (links, short names, real case).
+/// `path` made absolute, its longest existing leading part replaced by what the file system
+/// says that part is (links, short names, real case, and `..` resolved as the OS does: through
+/// a link on Unix, by spelling on Windows), and `.` and `..` folded away in the rest, which
+/// does not exist yet.
 fn resolve(path: &Path) -> PathBuf {
     let absolute = match std::env::current_dir() {
         Ok(cwd) if path.is_relative() => cwd.join(path),
         _ => path.to_owned(),
     };
-    let mut folded = PathBuf::new();
-    for part in absolute.components() {
+    let parts: Vec<Component> = absolute.components().collect();
+    let (mut out, rest) = (0..=parts.len())
+        .rev()
+        .find_map(|n| {
+            let lead: PathBuf = parts[..n].iter().collect();
+            fs::canonicalize(&lead).ok().map(|real| (real, &parts[n..]))
+        })
+        .unwrap_or((PathBuf::new(), &parts[..]));
+    for part in rest {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
-                folded.pop();
+                out.pop();
             }
-            other => folded.push(other),
+            other => out.push(other),
         }
     }
-    let mut missing = Vec::new();
-    let mut at = folded.as_path();
-    loop {
-        if let Ok(real) = fs::canonicalize(at) {
-            return missing
-                .iter()
-                .rev()
-                .fold(real, |path, part| path.join(part));
-        }
-        match (at.parent(), at.file_name()) {
-            (Some(parent), Some(name)) => {
-                missing.push(name.to_owned());
-                at = parent;
-            }
-            _ => return folded,
-        }
-    }
+    out
 }
 
 #[cfg(test)]
@@ -384,6 +377,18 @@ mod tests {
         assert!(inside(&tmp.path().join("data-root").join("hive"), &root));
         assert!(!inside(&tmp.path().join("AppData").join("Hive"), &root));
         assert!(!inside(&tmp.path().join("Data-Root-other"), &root));
+    }
+
+    /// R2-4: on Unix the kernel resolves `link/..` through the link, so the guard must too.
+    #[cfg(unix)]
+    #[test]
+    fn r2_4_dot_dot_after_a_link_goes_through_the_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        fs::create_dir_all(root.join("inner")).unwrap();
+        std::os::unix::fs::symlink(root.join("inner"), tmp.path().join("link")).unwrap();
+        let through = tmp.path().join("link").join("..").join("hive");
+        assert!(inside(&through, &root), "{}", through.display());
     }
 
     /// F9: another spelling of a place inside the root is still inside it.
