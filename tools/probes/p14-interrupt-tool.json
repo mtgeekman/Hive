@@ -1,6 +1,7 @@
 {
   "expect_failure": {
     "step": 3,
+    "message_contains": "timed out after",
     "reason": "the Bash command (sleep) is read-only, so no can_use_tool request comes; the wait times out after the turn has run. Kept: it records a tool turn with no permission card."
   },
   "args": [

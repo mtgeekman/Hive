@@ -165,15 +165,27 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether a probe ended the way its script says it should.
+/// An expected failure names its step and a piece of its message, so a different failure at
+/// the same step (a crash where a timeout was expected) is caught as a change.
 fn judge(script: &Value, failure: Option<&harness::StepFailure>) -> Result<String, String> {
     let expected = script["expect_failure"]["step"]
         .as_u64()
         .map(|s| s as usize);
+    let wanted = script["expect_failure"]["message_contains"].as_str();
+    if expected.is_some() && wanted.is_none_or(str::is_empty) {
+        return Err("expect_failure must name the failure with message_contains".into());
+    }
     match (expected, failure) {
         (None, None) => Ok("ok".into()),
-        (Some(step), Some(f)) if f.step == step => {
-            Ok(format!("failed at step {step} as expected ({})", f.message))
-        }
+        (Some(step), Some(f)) if f.step == step => match wanted {
+            Some(text) if f.message.contains(text) => {
+                Ok(format!("failed at step {step} as expected ({})", f.message))
+            }
+            _ => Err(format!(
+                "expected step {step} to fail with {wanted:?}, but {}",
+                f.message
+            )),
+        },
         (Some(step), Some(f)) => Err(format!("expected step {step} to fail, but {}", f.message)),
         (Some(step), None) => Err(format!(
             "expected step {step} to fail, but every step passed"
@@ -409,6 +421,50 @@ mod tests {
     }
 
     #[test]
+    fn f4_judge_requires_the_expected_kind_of_failure() {
+        let expects = json!({ "expect_failure": { "step": 3, "message_contains": "timed out after", "reason": "no prompt" } });
+        let failed = |message: &str| harness::StepFailure {
+            step: 3,
+            message: message.to_string(),
+        };
+        let crashed =
+            failed("step 3 failed: stdout closed before a line matched {\"type\":\"result\"}");
+        assert!(
+            judge(&expects, Some(&crashed))
+                .unwrap_err()
+                .contains("timed out after")
+        );
+        // Old valid outcome: the timeout the script expects.
+        assert!(
+            judge(
+                &expects,
+                Some(&failed(
+                    "step 3 failed: timed out after 120000 ms waiting for x"
+                ))
+            )
+            .is_ok()
+        );
+        // An expectation that does not say which failure is a script error, not a pass.
+        let vague = json!({ "expect_failure": { "step": 3, "reason": "no prompt" } });
+        assert!(
+            judge(&vague, Some(&crashed))
+                .unwrap_err()
+                .contains("message_contains")
+        );
+    }
+
+    #[test]
+    fn f4_shipped_expectations_name_their_failure() {
+        for probe in ["p14-interrupt-tool", "p18-background-shell"] {
+            let script = load_script(&repo().join("tools/probes"), probe).unwrap();
+            assert_eq!(
+                script["expect_failure"]["message_contains"], "timed out after",
+                "{probe}"
+            );
+        }
+    }
+
+    #[test]
     fn f1_only_guard_sees_through_path_spellings() {
         let tmp = tempfile::tempdir().unwrap();
         let repo = tmp.path().join("repo");
@@ -447,7 +503,7 @@ mod tests {
     #[test]
     fn judge_accepts_only_the_expected_outcome() {
         let plain = json!({ "steps": [] });
-        let expects = json!({ "expect_failure": { "step": 3, "reason": "no prompt" } });
+        let expects = json!({ "expect_failure": { "step": 3, "message_contains": "timed out", "reason": "no prompt" } });
         let at = |step| harness::StepFailure {
             step,
             message: format!("step {step} failed: timed out"),
