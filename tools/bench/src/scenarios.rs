@@ -1,28 +1,34 @@
 //! The timed scenarios. Each maps to one row of the spec's performance targets and carries
-//! that row's budget.
+//! the share of that row's budget that core's work gets, or no budget when the spec sets none.
+//!
+//! Core's shares (Phase 3 plan, 2026-10-18): 100 ms of the 800 ms launch budget for the index
+//! and the layout (the empty Tauri shell took 413 to 488 ms to first paint in Phase 0), and
+//! 100 ms of each 300 ms cold-open budget for the tail and its items as JSON (IPC and painting
+//! the last 50 lines took 17 to 30 ms in Phase 0).
 
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+
+use hive_core::claude_paths::ClaudeRoot;
+use hive_core::index::Index;
+use hive_core::layout::{Cell, LayoutStore};
+use hive_core::transcript::open::OpenTranscript;
+
+use crate::alloc;
 
 pub struct Scenario {
     pub name: &'static str,
     pub what: String,
-    pub budget_ms: f64,
+    /// `None`: reported, never over budget.
+    pub budget_ms: Option<f64>,
     pub run: Box<dyn FnMut() -> io::Result<String>>,
 }
 
-/// What the session index reads from the start of each transcript (`cwd` is on line 3,
-/// never past byte 11.3 KB in the Phase 0 survey).
-const HEAD_BYTES: u64 = 16 * 1024;
-/// What a cold open reads from the end at least once (one read covered the last 50 messages in
-/// at least 90% of sessions in the Phase 0 survey).
-const TAIL_BYTES: u64 = 1024 * 1024;
-
-/// Spec budget: launch to an interactive Hive view.
-const INDEX_BUDGET_MS: f64 = 800.0;
-/// Spec budget: cold open to the last screen, for the p90 and the worst-case transcript.
-const OPEN_BUDGET_MS: f64 = 300.0;
+/// Core's share of the launch-to-Hive-view budget.
+const INDEX_BUDGET_MS: f64 = 100.0;
+/// Core's share of the cold-open budget, for the p90 and the worst-case transcript.
+const OPEN_BUDGET_MS: f64 = 100.0;
 
 pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
     let projects = root.join("projects");
@@ -38,29 +44,63 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
     let rank = (0.9 * sessions.len() as f64).ceil() as usize;
     let p90_path = sessions[rank.max(1) - 1].0.clone();
     let max_path = sessions[sessions.len() - 1].0.clone();
+    let claude = ClaudeRoot::at(root);
+    let layout = LayoutDir::new(&Index::scan(&claude))?;
 
     Ok(vec![
         Scenario {
-            name: "index-io",
-            what:
-                "I/O floor of launch to Hive view: list projects, stat sessions, read 16 KiB heads"
-                    .into(),
-            budget_ms: INDEX_BUDGET_MS,
-            run: Box::new(move || index_io(&projects)),
+            name: "index",
+            what: "launch, core's share: scan every project and session, load the layout".into(),
+            budget_ms: Some(INDEX_BUDGET_MS),
+            run: Box::new(move || index(&claude, &layout)),
         },
         Scenario {
-            name: "cold-open-io-p90",
-            what: "I/O floor of a cold open: last MiB of the p90 transcript".into(),
-            budget_ms: OPEN_BUDGET_MS,
-            run: Box::new(move || tail_io(&p90_path)),
+            name: "cold-open-p90",
+            what: "cold open, core's share: the p90 transcript's tail and its items as JSON".into(),
+            budget_ms: Some(OPEN_BUDGET_MS),
+            run: Box::new(move || cold_open(&p90_path)),
         },
         Scenario {
-            name: "cold-open-io-max",
-            what: "I/O floor of a cold open: last MiB of the largest transcript".into(),
-            budget_ms: OPEN_BUDGET_MS,
-            run: Box::new(move || tail_io(&max_path)),
+            name: "cold-open-max",
+            what: "cold open, core's share: the largest transcript's tail and its items as JSON"
+                .into(),
+            budget_ms: Some(OPEN_BUDGET_MS),
+            run: Box::new({
+                let path = max_path.clone();
+                move || cold_open(&path)
+            }),
+        },
+        Scenario {
+            name: "history-max",
+            what: "the largest transcript's whole history behind its tail (off the UI thread)"
+                .into(),
+            budget_ms: None,
+            run: Box::new(move || history(&max_path)),
         },
     ])
+}
+
+/// A layout file listing every project, in a temporary folder removed when the bench ends.
+struct LayoutDir(PathBuf);
+
+impl LayoutDir {
+    fn new(index: &Index) -> Result<Self, String> {
+        let dir = std::env::temp_dir().join(format!("hive-bench-layout-{}", std::process::id()));
+        let mut store = LayoutStore::load(&dir).store;
+        for (i, project) in index.projects.iter().enumerate() {
+            store.set_cell(project.key(), Some(Cell { q: i as i32, r: 0 }));
+        }
+        store
+            .save()
+            .map_err(|e| format!("cannot write the bench's layout in {}: {e}", dir.display()))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for LayoutDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Calls `each` for every top-level session transcript, `projects/<folder>/<id>.jsonl`, with
@@ -97,52 +137,101 @@ fn list_sessions(projects: &Path) -> io::Result<Vec<(PathBuf, u64)>> {
     Ok(out)
 }
 
-fn index_io(projects: &Path) -> io::Result<String> {
-    let mut sessions = 0;
-    let mut read = 0u64;
-    let mut head = Vec::with_capacity(HEAD_BYTES as usize);
-    let folders = walk_sessions(projects, |path, meta| {
-        let _modified = meta.modified()?;
-        head.clear();
-        read += File::open(&path)?.take(HEAD_BYTES).read_to_end(&mut head)? as u64;
-        sessions += 1;
-        Ok(())
-    })?;
+fn index(claude: &ClaudeRoot, layout: &LayoutDir) -> io::Result<String> {
+    let index = Index::scan(claude);
+    let loaded = LayoutStore::load(&layout.0);
+    if let Some(notice) = loaded.notice {
+        return Err(io::Error::other(notice));
+    }
+    let sessions: usize = index.projects.iter().map(|p| p.sessions.len()).sum();
     Ok(format!(
-        "{folders} folders, {sessions} sessions, {} KiB read",
-        read / 1024
+        "{} projects, {sessions} sessions, {} placed, {} problems",
+        index.projects.len(),
+        loaded.store.layout().projects.len(),
+        index.problems.len()
     ))
 }
 
-/// Reads the last MiB, measured when the file is opened: a live session can grow between the
-/// listing and the read, and a length from the listing would read more than the scenario says.
-fn tail_io(path: &Path) -> io::Result<String> {
-    let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
-    let start = len.saturating_sub(TAIL_BYTES);
-    file.seek(SeekFrom::Start(start))?;
-    let mut buf = Vec::with_capacity((len - start) as usize);
-    // Bounded by the measured length: a write landing after metadata() is not read either.
-    let read = (&mut file).take(len - start).read_to_end(&mut buf)?;
-    Ok(format!("{read} bytes of a {:.2} MB file", len as f64 / 1e6))
+fn cold_open(path: &Path) -> io::Result<String> {
+    let open = OpenTranscript::open(path)?;
+    let items = open.model().items();
+    let json = serde_json::to_vec(&items).map_err(io::Error::other)?;
+    let len = fs::metadata(path)?.len();
+    Ok(format!(
+        "{} items, {} messages, {:.0} KiB of JSON, from a {:.2} MB file",
+        items.len(),
+        open.model().messages(),
+        json.len() as f64 / 1024.0,
+        len as f64 / 1e6
+    ))
+}
+
+fn history(path: &Path) -> io::Result<String> {
+    let mut open = OpenTranscript::open(path)?;
+    let before = alloc::current();
+    while !open.history_done() {
+        open.read_history()?;
+    }
+    let kept = alloc::current().saturating_sub(before);
+    let len = fs::metadata(path)?.len();
+    Ok(format!(
+        "{} items, the model holds {:.1} MB, from a {:.2} MB file",
+        open.model().len(),
+        kept as f64 / 1e6,
+        len as f64 / 1e6
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn line(cwd: &str, uuid: &str, parent: Option<&str>, kind: &str, content: &str) -> String {
+        let message = match kind {
+            "user" => serde_json::json!({"role": "user", "content": content}),
+            _ => serde_json::json!({"id": format!("m-{uuid}"), "role": "assistant",
+                                    "content": [{"type": "text", "text": content}]}),
+        };
+        let mut text = serde_json::json!({
+            "type": kind, "uuid": uuid, "parentUuid": parent, "isSidechain": false,
+            "cwd": cwd, "timestamp": "2026-10-18T10:00:00.000Z", "message": message
+        })
+        .to_string();
+        text.push('\n');
+        text
+    }
+
+    /// A session of `turns` prompt and reply pairs, each reply 4,000 bytes of text.
+    fn session(cwd: &str, turns: usize) -> String {
+        let mut text = String::new();
+        let mut parent: Option<String> = None;
+        for t in 0..turns {
+            let p = format!("p{t}");
+            let a = format!("a{t}");
+            text += &line(cwd, &p, parent.as_deref(), "user", "go");
+            text += &line(cwd, &a, Some(&p), "assistant", &"x".repeat(4_000));
+            parent = Some(a);
+        }
+        text
+    }
+
+    /// Two projects; the largest session (1.7 MB) is bigger than one read.
     fn tree() -> tempfile::TempDir {
         let tmp = tempfile::tempdir().unwrap();
         let projects = tmp.path().join("projects");
-        for (folder, files) in [
-            ("E--a", vec![("s1.jsonl", 10usize), ("s2.jsonl", 40_000)]),
-            ("E--b", vec![("s3.jsonl", 2_000_000)]),
+        for (folder, cwd, files) in [
+            (
+                "E--a",
+                "E:\\a",
+                vec![("s1.jsonl", 1usize), ("s2.jsonl", 20)],
+            ),
+            ("E--b", "E:\\b", vec![("s3.jsonl", 400)]),
         ] {
             let dir = projects.join(folder);
             fs::create_dir_all(dir.join("memory")).unwrap();
             fs::write(dir.join("memory/MEMORY.md"), "x").unwrap();
-            for (name, size) in files {
-                fs::write(dir.join(name), vec![b'x'; size]).unwrap();
+            for (name, turns) in files {
+                fs::write(dir.join(name), session(cwd, turns)).unwrap();
             }
         }
         fs::create_dir_all(projects.join("E--notes-only/memory")).unwrap();
@@ -150,53 +239,45 @@ mod tests {
     }
 
     #[test]
-    fn index_reads_heads_of_top_level_sessions_only() {
-        let t = tree();
-        let detail = index_io(&t.path().join("projects")).unwrap();
-        // 10 + 16 KiB + 16 KiB = 32,778 bytes -> 32 KiB; memory files are not sessions.
-        assert_eq!(detail, "3 folders, 3 sessions, 32 KiB read");
-    }
-
-    #[test]
-    fn f8_a_file_that_grew_since_listing_still_reads_one_mib() {
-        let t = tree();
-        let mut scenarios = all(t.path()).unwrap();
-        let big = t.path().join("projects/E--b/s3.jsonl");
-        let mut f = fs::OpenOptions::new().append(true).open(&big).unwrap();
-        std::io::Write::write_all(&mut f, &vec![b'y'; 1_000_000]).unwrap();
-        drop(f);
-        assert_eq!(
-            (scenarios[2].run)().unwrap(),
-            "1048576 bytes of a 3.00 MB file"
-        );
-    }
-
-    #[test]
-    fn tail_reads_at_most_one_mib() {
-        let t = tree();
-        let big = t.path().join("projects/E--b/s3.jsonl");
-        assert_eq!(tail_io(&big).unwrap(), "1048576 bytes of a 2.00 MB file");
-        let small = t.path().join("projects/E--a/s1.jsonl");
-        assert_eq!(tail_io(&small).unwrap(), "10 bytes of a 0.00 MB file");
-    }
-
-    #[test]
     fn scenarios_pick_the_p90_and_largest_sessions() {
         let t = tree();
         let mut scenarios = all(t.path()).unwrap();
         let names: Vec<_> = scenarios.iter().map(|s| s.name).collect();
-        assert_eq!(names, ["index-io", "cold-open-io-p90", "cold-open-io-max"]);
+        assert_eq!(
+            names,
+            ["index", "cold-open-p90", "cold-open-max", "history-max"]
+        );
+        let budgets: Vec<_> = scenarios.iter().map(|s| s.budget_ms).collect();
+        assert_eq!(budgets, [Some(100.0), Some(100.0), Some(100.0), None]);
         // Three sessions: the nearest-rank p90 is the largest one.
+        let p90 = (scenarios[1].run)().unwrap();
+        let max = (scenarios[2].run)().unwrap();
+        assert_eq!(p90, max);
+        assert!(p90.contains("messages"), "{p90}");
+    }
+
+    #[test]
+    fn the_index_scenario_scans_and_loads_the_layout() {
+        let t = tree();
+        let mut scenarios = all(t.path()).unwrap();
         assert_eq!(
-            (scenarios[1].run)().unwrap(),
-            "1048576 bytes of a 2.00 MB file"
+            (scenarios[0].run)().unwrap(),
+            "2 projects, 3 sessions, 2 placed, 0 problems"
         );
-        assert_eq!(
-            (scenarios[2].run)().unwrap(),
-            "1048576 bytes of a 2.00 MB file"
+    }
+
+    #[test]
+    fn a_cold_open_stops_at_the_tail_and_history_reads_the_rest() {
+        let t = tree();
+        let mut scenarios = all(t.path()).unwrap();
+        let tail = (scenarios[2].run)().unwrap();
+        let items: usize = tail.split(' ').next().unwrap().parse().unwrap();
+        assert!(
+            (50..800).contains(&items),
+            "one read holds the tail: {tail}"
         );
-        assert_eq!(scenarios[0].budget_ms, 800.0);
-        assert_eq!(scenarios[1].budget_ms, 300.0);
+        let history = (scenarios[3].run)().unwrap();
+        assert!(history.starts_with("800 items"), "{history}");
     }
 
     #[test]

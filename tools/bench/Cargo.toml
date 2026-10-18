@@ -8,10 +8,13 @@ publish.workspace = true
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+hive-core = { path = "../../crates/hive-core" }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
 tempfile = "3"
 
-[lints]
-workspace = true
+# Not the workspace lints: the counting allocator (alloc.rs) needs unsafe, so this crate
+# denies it instead of forbidding it, and that one impl carries an item-level allow.
+[lints.rust]
+unsafe_code = "deny"

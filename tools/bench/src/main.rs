@@ -6,18 +6,18 @@
 //! ```
 //!
 //! `<dir>` holds `projects/<folder>/<session>.jsonl`, as `~/.claude` does. Each scenario runs N
-//! times and reports p50, p90 and max next to its budget; `--check` exits 1 when a scenario's
-//! p90 or max is over budget (the CI rule). Exit 2 means the bench could not run.
+//! times and reports p50, p90 and max next to its budget, and the peak heap it used; `--check`
+//! exits 1 when a scenario's p90 or max is over budget (the CI rule). A scenario with no budget
+//! is reported only. Exit 2 means the bench could not run.
 //!
-//! Phase 1 has no Hive code to time, so its scenarios measure the file I/O each target cannot
-//! go below: the session index reads every project folder and each session's first 16 KiB
-//! (where `cwd` lives), and a cold open reads at least the last MiB of the transcript. Later
-//! phases replace them with `hive-core`'s index and open, then add memory and the frontend's
-//! switch-to-paint marks.
+//! The scenarios time `hive-core` itself (see [`scenarios`]): the session index and layout,
+//! the cold open of the p90 and the largest transcript, and the largest transcript's whole
+//! history. The frontend's own marks join them in later phases.
 //!
 //! The bench only reads. Files are opened with Rust's default sharing, so a `claude` process
 //! writing a transcript is never blocked.
 
+mod alloc;
 mod scenarios;
 mod stats;
 
@@ -28,6 +28,9 @@ use clap::Parser;
 use serde_json::json;
 
 use scenarios::Scenario;
+
+#[global_allocator]
+static ALLOC: alloc::Counting = alloc::Counting;
 
 #[derive(Parser)]
 #[command(
@@ -74,22 +77,19 @@ fn main() -> ExitCode {
     }
 
     println!(
-        "{:<20} {:>9} {:>9} {:>9} {:>9}  result",
-        "scenario", "p50 ms", "p90 ms", "max ms", "budget"
+        "{:<20} {:>9} {:>9} {:>9} {:>9} {:>9}  result",
+        "scenario", "p50 ms", "p90 ms", "max ms", "budget", "peak MB"
     );
     for r in &results {
+        let budget = r.budget_ms.map_or("-".to_owned(), |b| format!("{b:.0}"));
+        let result = match (r.budget_ms, r.within_budget()) {
+            (None, _) => "reported",
+            (Some(_), true) => "ok",
+            (Some(_), false) => "OVER BUDGET",
+        };
         println!(
-            "{:<20} {:>9.2} {:>9.2} {:>9.2} {:>9.0}  {}",
-            r.name,
-            r.summary.p50,
-            r.summary.p90,
-            r.summary.max,
-            r.budget_ms,
-            if r.within_budget() {
-                "ok"
-            } else {
-                "OVER BUDGET"
-            }
+            "{:<20} {:>9.2} {:>9.2} {:>9.2} {:>9} {:>9.1}  {result}",
+            r.name, r.summary.p50, r.summary.p90, r.summary.max, budget, r.peak_heap_mb
         );
         println!("{:<20} {}", "", r.what);
     }
@@ -122,14 +122,17 @@ fn main() -> ExitCode {
 struct Outcome {
     name: &'static str,
     what: String,
-    budget_ms: f64,
+    budget_ms: Option<f64>,
     samples_ms: Vec<f64>,
     summary: stats::Summary,
+    /// The most heap any run held above what was live when it started.
+    peak_heap_mb: f64,
 }
 
 impl Outcome {
     fn within_budget(&self) -> bool {
-        self.summary.p90 <= self.budget_ms && self.summary.max <= self.budget_ms
+        self.budget_ms
+            .is_none_or(|b| self.summary.p90 <= b && self.summary.max <= b)
     }
 
     fn to_json(&self) -> serde_json::Value {
@@ -140,6 +143,7 @@ impl Outcome {
             "p50_ms": self.summary.p50,
             "p90_ms": self.summary.p90,
             "max_ms": self.summary.max,
+            "peak_heap_mb": self.peak_heap_mb,
             "within_budget": self.within_budget(),
             "samples_ms": self.samples_ms,
         })
@@ -149,10 +153,14 @@ impl Outcome {
 fn run(mut scenario: Scenario, runs: usize) -> Result<Outcome, String> {
     let mut samples = Vec::with_capacity(runs);
     let mut what = String::new();
+    let mut peak = 0;
     for _ in 0..runs {
+        alloc::reset_peak();
+        let before = alloc::current();
         let started = std::time::Instant::now();
         let detail = (scenario.run)().map_err(|e| format!("{}: {e}", scenario.name))?;
         samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        peak = peak.max(alloc::peak().saturating_sub(before));
         what = format!("{} ({detail})", scenario.what);
     }
     Ok(Outcome {
@@ -161,5 +169,6 @@ fn run(mut scenario: Scenario, runs: usize) -> Result<Outcome, String> {
         budget_ms: scenario.budget_ms,
         summary: stats::summarize(&samples),
         samples_ms: samples,
+        peak_heap_mb: peak as f64 / 1e6,
     })
 }

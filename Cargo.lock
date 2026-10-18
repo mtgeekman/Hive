@@ -155,6 +155,7 @@ name = "bench"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "hive-core",
  "serde_json",
  "tempfile",
 ]
