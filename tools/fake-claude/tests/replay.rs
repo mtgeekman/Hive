@@ -329,10 +329,19 @@ fn agents_prints_the_named_file_or_fails_without_one() {
     let file = tmp.path().join("agents.json");
     std::fs::write(&file, "[{\"pid\":7,\"sessionId\":\"s\"}]").unwrap();
     let listed = file.to_str().unwrap();
-    let r = run(&fixture("p00"), &[("FAKE_CLAUDE_AGENTS", listed)], &["agents", "--json"], "");
+    let r = run(
+        &fixture("p00"),
+        &[("FAKE_CLAUDE_AGENTS", listed)],
+        &["agents", "--json"],
+        "",
+    );
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert_eq!(r.stdout, [json!([{"pid": 7, "sessionId": "s"}])]);
     let r = run(Path::new("unused"), &[], &["agents", "--json"], "");
     assert_eq!(r.code, 2);
-    assert!(r.stderr.contains("FAKE_CLAUDE_AGENTS is not set"), "{}", r.stderr);
+    assert!(
+        r.stderr.contains("FAKE_CLAUDE_AGENTS is not set"),
+        "{}",
+        r.stderr
+    );
 }
