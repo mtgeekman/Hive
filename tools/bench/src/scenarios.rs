@@ -122,7 +122,8 @@ fn tail_io(path: &Path) -> io::Result<String> {
     let start = len.saturating_sub(TAIL_BYTES);
     file.seek(SeekFrom::Start(start))?;
     let mut buf = Vec::with_capacity((len - start) as usize);
-    let read = file.read_to_end(&mut buf)?;
+    // Bounded by the measured length: a write landing after metadata() is not read either.
+    let read = (&mut file).take(len - start).read_to_end(&mut buf)?;
     Ok(format!("{read} bytes of a {:.2} MB file", len as f64 / 1e6))
 }
 
