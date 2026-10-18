@@ -70,6 +70,9 @@ check:windows:
     # MiniServer has one volume shared with the OS, so the provisioning page covers pruning it.
     GIT_CLEAN_FLAGS: -ffdx -e target/
   script:
+    # Install the toolchain rust-toolchain.toml pins: rustup's auto-install on first use is
+    # deprecated. --no-self-update keeps CI from replacing the rustup binary on the host.
+    - rustup toolchain install --no-self-update
     # Toolchain as LocalSystem sees it, for the provisioning page.
     - rustup show
     - node --version
