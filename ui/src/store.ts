@@ -142,7 +142,9 @@ export const useHive = create<HiveStore>()((set, get) => {
 
     openSession(project, session) {
       set({ view: { kind: "session", project, session } });
-      if (get().sessions[session]) return;
+      const known = get().sessions[session];
+      // Open once per run; only an open that failed outright is tried again.
+      if (known && !(known.error !== null && known.items.length === 0 && !known.loading)) return;
       set({
         sessions: {
           ...get().sessions,

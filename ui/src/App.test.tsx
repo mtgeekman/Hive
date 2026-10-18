@@ -224,6 +224,26 @@ describe("the session view", () => {
     expect(calls("openSession")).toEqual(["openSession ember-s0", "openSession ember-s1"]);
   });
 
+  test("a session whose open failed is tried again when opened again", async () => {
+    start();
+    const open = fake.openSession.bind(fake);
+    let fail = true;
+    fake.openSession = async (session) => {
+      if (fail) {
+        fake.calls.push(`openSession ${session}`);
+        throw "cannot open the transcript";
+      }
+      return open(session);
+    };
+    fireEvent.click(await tile("atlas"));
+    expect(await screen.findByText("cannot open the transcript")).toBeDefined();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fail = false;
+    fireEvent.click(await tile("atlas"));
+    expect(await screen.findByText("Reply 119")).toBeDefined();
+    expect(calls("openSession")).toEqual(["openSession atlas-s0", "openSession atlas-s0"]);
+  });
+
   test("earlier messages load above the first one shown", async () => {
     start();
     fireEvent.click(await tile("atlas"));
