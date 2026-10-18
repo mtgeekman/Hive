@@ -29,6 +29,10 @@ use crate::time::timestamp;
 /// Written to `<out>/synth.json`. Its presence is what allows `--force` to delete `projects/`.
 pub const MARKER: &str = "synth.json";
 const FORMAT: u64 = 1;
+/// Content scale for the largest session, against the profile's. The real 262 MB transcript
+/// had 101,919 lines at kickoff (2.6 KB a line) while the rest average 3.2 KB, so the
+/// largest file's lines are shorter; parse benches depend on the line count.
+const LARGEST_SCALE: f64 = 0.6;
 
 #[derive(Clone, Debug)]
 pub struct Profile {
@@ -193,11 +197,16 @@ pub fn run(out: &Path, p: &Profile, seed: u64, force: bool) -> Result<Summary, S
             next_session += 1;
             let session_id = rng.uuid();
             let path = dir.join(format!("{session_id}.jsonl"));
+            let scale = if target == p.max_bytes {
+                LARGEST_SCALE
+            } else {
+                1.0
+            };
             let opts = SessionOpts {
                 session_id: session_id.clone(),
                 cwd: cwd.clone(),
                 target,
-                content_scale: p.content_scale,
+                content_scale: p.content_scale * scale,
                 agent_id: None,
                 force_agent_call: with_subagents,
             };
