@@ -25,8 +25,8 @@ use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 use hive_platform::ProcessTree;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -467,23 +467,39 @@ fn decode(bytes: &[u8]) -> Option<Event> {
     })
 }
 
-/// The last [`STDERR_TAIL`] bytes of stderr, and whether anything before them was dropped.
-async fn read_stderr(mut stderr: ChildStderr) -> (String, bool) {
+/// What [`read_stderr`] kept.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StderrTail {
+    /// The last [`STDERR_TAIL`] bytes, lossily decoded.
+    text: String,
+    /// Whether anything before them was dropped.
+    truncated: bool,
+    /// The read error that ended reading early, if one did.
+    error: Option<String>,
+}
+
+async fn read_stderr<R: AsyncRead + Unpin>(mut stderr: R) -> StderrTail {
     let mut tail: VecDeque<u8> = VecDeque::new();
     let mut truncated = false;
     let mut chunk = vec![0u8; 8 * 1024];
-    while let Ok(n) = stderr.read(&mut chunk).await {
-        if n == 0 {
-            break;
-        }
+    let error = loop {
+        let n = match stderr.read(&mut chunk).await {
+            Ok(0) => break None,
+            Ok(n) => n,
+            Err(e) => break Some(format!("reading stderr failed: {e}")),
+        };
         tail.extend(&chunk[..n]);
         if tail.len() > STDERR_TAIL {
             tail.drain(..tail.len() - STDERR_TAIL);
             truncated = true;
         }
-    }
+    };
     let bytes: Vec<u8> = tail.into();
-    (String::from_utf8_lossy(&bytes).into_owned(), truncated)
+    StderrTail {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        truncated,
+        error,
+    }
 }
 
 struct Supervised {
@@ -495,7 +511,7 @@ struct Supervised {
     /// Tells the reader the process is gone, which starts its grace for stdout.
     exited: oneshot::Sender<()>,
     writer: JoinHandle<Option<String>>,
-    stderr: JoinHandle<(String, bool)>,
+    stderr: JoinHandle<StderrTail>,
     events: mpsc::Sender<ChildEvent>,
 }
 
@@ -540,11 +556,22 @@ async fn supervise(mut s: Supervised) {
     {
         problems.push(e);
     }
-    let (stderr_tail, stderr_truncated) = match tokio::time::timeout(READER_GRACE, s.stderr).await {
-        Ok(Ok(tail)) => tail,
-        _ => {
-            problems.push("stderr stayed open after the child exited".to_owned());
-            (String::new(), false)
+    let stderr = match tokio::time::timeout(READER_GRACE, &mut s.stderr).await {
+        Ok(Ok(tail)) => {
+            problems.extend(tail.error.clone());
+            tail
+        }
+        Ok(Err(e)) => {
+            problems.push(format!("the stderr reader failed: {e}"));
+            StderrTail::default()
+        }
+        Err(_) => {
+            s.stderr.abort();
+            problems.push(format!(
+                "stderr stayed open {}s after the child exited; stopped reading it",
+                READER_GRACE.as_secs()
+            ));
+            StderrTail::default()
         }
     };
     let code = match status {
@@ -557,8 +584,8 @@ async fn supervise(mut s: Supervised) {
     let exit = Exit {
         code,
         killed,
-        stderr_tail,
-        stderr_truncated,
+        stderr_tail: stderr.text,
+        stderr_truncated: stderr.truncated,
         problems,
     };
     let _ = s
@@ -583,6 +610,48 @@ fn kill_tree(tree: &ProcessTree, process: &mut tokio::process::Child) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use tokio::io::ReadBuf;
+
+    /// Yields its data once, then fails.
+    struct FailsAfter(Option<&'static [u8]>);
+
+    impl AsyncRead for FailsAfter {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            match self.0.take() {
+                Some(data) => {
+                    buf.put_slice(data);
+                    Poll::Ready(Ok(()))
+                }
+                None => Poll::Ready(Err(io::Error::other("pipe broke"))),
+            }
+        }
+    }
+
+    /// Review finding F4: a stderr read error was dropped without a trace.
+    #[tokio::test]
+    async fn f4_a_stderr_read_error_is_reported() {
+        let tail = read_stderr(FailsAfter(Some(b"partial"))).await;
+        assert_eq!(tail.text, "partial");
+        assert_eq!(
+            tail.error.as_deref(),
+            Some("reading stderr failed: pipe broke")
+        );
+    }
+
+    #[tokio::test]
+    async fn stderr_keeps_only_its_tail() {
+        let long = vec![b'x'; STDERR_TAIL + 10];
+        let tail = read_stderr(&long[..]).await;
+        assert_eq!(tail.text.len(), STDERR_TAIL);
+        assert!(tail.truncated);
+        assert_eq!(tail.error, None);
+    }
 
     #[test]
     fn args_follow_the_recorded_order() {
