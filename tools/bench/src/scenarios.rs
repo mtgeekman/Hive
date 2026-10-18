@@ -36,8 +36,8 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
     }
     sessions.sort_by_key(|(_, len)| *len);
     let rank = (0.9 * sessions.len() as f64).ceil() as usize;
-    let (p90_path, p90_len) = sessions[rank.max(1) - 1].clone();
-    let (max_path, max_len) = sessions[sessions.len() - 1].clone();
+    let p90_path = sessions[rank.max(1) - 1].0.clone();
+    let max_path = sessions[sessions.len() - 1].0.clone();
 
     Ok(vec![
         Scenario {
@@ -52,13 +52,13 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
             name: "cold-open-io-p90",
             what: "I/O floor of a cold open: last MiB of the p90 transcript".into(),
             budget_ms: OPEN_BUDGET_MS,
-            run: Box::new(move || tail_io(&p90_path, p90_len)),
+            run: Box::new(move || tail_io(&p90_path)),
         },
         Scenario {
             name: "cold-open-io-max",
             what: "I/O floor of a cold open: last MiB of the largest transcript".into(),
             budget_ms: OPEN_BUDGET_MS,
-            run: Box::new(move || tail_io(&max_path, max_len)),
+            run: Box::new(move || tail_io(&max_path)),
         },
     ])
 }
@@ -110,8 +110,11 @@ fn index_io(projects: &Path) -> io::Result<String> {
     ))
 }
 
-fn tail_io(path: &Path, len: u64) -> io::Result<String> {
+/// Reads the last MiB, measured when the file is opened: a live session can grow between the
+/// listing and the read, and a length from the listing would read more than the scenario says.
+fn tail_io(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
     let start = len.saturating_sub(TAIL_BYTES);
     file.seek(SeekFrom::Start(start))?;
     let mut buf = Vec::with_capacity((len - start) as usize);
@@ -150,15 +153,26 @@ mod tests {
     }
 
     #[test]
+    fn f8_a_file_that_grew_since_listing_still_reads_one_mib() {
+        let t = tree();
+        let mut scenarios = all(t.path()).unwrap();
+        let big = t.path().join("projects/E--b/s3.jsonl");
+        let mut f = fs::OpenOptions::new().append(true).open(&big).unwrap();
+        std::io::Write::write_all(&mut f, &vec![b'y'; 1_000_000]).unwrap();
+        drop(f);
+        assert_eq!(
+            (scenarios[2].run)().unwrap(),
+            "1048576 bytes of a 3.00 MB file"
+        );
+    }
+
+    #[test]
     fn tail_reads_at_most_one_mib() {
         let t = tree();
         let big = t.path().join("projects/E--b/s3.jsonl");
-        assert_eq!(
-            tail_io(&big, 2_000_000).unwrap(),
-            "1048576 bytes of a 2.00 MB file"
-        );
+        assert_eq!(tail_io(&big).unwrap(), "1048576 bytes of a 2.00 MB file");
         let small = t.path().join("projects/E--a/s1.jsonl");
-        assert_eq!(tail_io(&small, 10).unwrap(), "10 bytes of a 0.00 MB file");
+        assert_eq!(tail_io(&small).unwrap(), "10 bytes of a 0.00 MB file");
     }
 
     #[test]
