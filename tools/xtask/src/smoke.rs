@@ -445,6 +445,7 @@ impl Session {
                 ChildEventKind::Oversize(len) => {
                     self.unknown.push(format!("a {len}-byte line, skipped"));
                 }
+                ChildEventKind::Repaired(n) => self.unknown.push(repaired(n)),
                 ChildEventKind::ReadError(e) => return Err(format!("reading stdout failed: {e}")),
                 ChildEventKind::Exited(exit) => {
                     return Err(format!(
@@ -568,6 +569,7 @@ impl Session {
                 ChildEventKind::Oversize(len) => {
                     self.unknown.push(format!("a {len}-byte line, skipped"));
                 }
+                ChildEventKind::Repaired(n) => self.unknown.push(repaired(n)),
                 ChildEventKind::ReadError(e) => return Err(format!("reading stdout failed: {e}")),
             }
         };
@@ -589,6 +591,11 @@ impl Session {
         }
         Ok(())
     }
+}
+
+/// How a repaired line is listed among the lines Hive could not read as written.
+fn repaired(escapes: usize) -> String {
+    format!("a line read only after replacing {escapes} lone surrogate escape(s)")
 }
 
 #[cfg(test)]
