@@ -5,6 +5,7 @@
 //! - `synth`: a synthetic Claude data root for the bench (see [`synth`]).
 //! - `record-fixtures`: re-record the CLI fixtures from the real CLI (see [`record`]).
 //! - `smoke`: the real-CLI smoke script, through Hive's own driver (see [`smoke`]).
+//! - `ts`: regenerate the UI's TypeScript types from hive-core (`ui/src/generated/core.ts`).
 
 mod gates;
 mod layout;
@@ -83,6 +84,28 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Regenerate ui/src/generated/core.ts from hive-core's types.
+    Ts,
+}
+
+/// Writes the generated TypeScript; a hive-core test fails until this has run after a change.
+fn run_ts() -> ExitCode {
+    let path = workspace_root().join(hive_core::typescript::OUTPUT);
+    let text = hive_core::typescript::typescript();
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, text));
+    match written {
+        Ok(()) => {
+            println!("wrote {}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("ts: cannot write {}: {e}", path.display());
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn workspace_root() -> PathBuf {
@@ -92,6 +115,7 @@ fn workspace_root() -> PathBuf {
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Gates { root } => run_gates(root.unwrap_or_else(workspace_root)),
+        Command::Ts => run_ts(),
         Command::Synth {
             out,
             profile,

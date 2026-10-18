@@ -10,6 +10,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use hive_protocol::message::{ContentBlock, ToolResultContent, UserContent};
+use serde::Serialize;
+use ts_rs::TS;
 
 use crate::claude_paths;
 use crate::render::{Change, PayloadRef, Transcript};
@@ -33,10 +35,14 @@ pub struct OpenTranscript {
 }
 
 /// A content block's whole payload, read back from disk.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Payload {
-    Text(String),
+    Text {
+        text: String,
+    },
     /// An image or a document, base64 as the transcript holds it.
+    #[serde(rename_all = "camelCase")]
     Data {
         media_type: Option<String>,
         base64: String,
@@ -155,7 +161,7 @@ impl OpenTranscript {
             Body::Assistant(a) => a.content,
             Body::User(u) => match u.content {
                 UserContent::Blocks(blocks) => blocks,
-                UserContent::Text(text) if block == 0 => return Ok(Payload::Text(text)),
+                UserContent::Text(text) if block == 0 => return Ok(Payload::Text { text }),
                 UserContent::Text(_) => return Err(bad("no such block")),
             },
             _ => return Err(bad("the payload's line has no content blocks")),
@@ -165,28 +171,32 @@ impl OpenTranscript {
             .nth(block)
             .ok_or_else(|| bad("no such block"))?;
         Ok(match block {
-            ContentBlock::Text(t) => Payload::Text(t.text),
-            ContentBlock::Thinking(t) => Payload::Text(t.thinking),
-            ContentBlock::ToolUse(t) => {
-                Payload::Text(serde_json::to_string(&t.input).unwrap_or_default())
-            }
-            ContentBlock::ToolResult(r) => Payload::Text(match r.content {
-                ToolResultContent::Text(text) => text,
-                ToolResultContent::Blocks(blocks) => blocks
-                    .into_iter()
-                    .filter_map(|b| match b {
-                        ContentBlock::Text(t) => Some(t.text),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            }),
+            ContentBlock::Text(t) => Payload::Text { text: t.text },
+            ContentBlock::Thinking(t) => Payload::Text { text: t.thinking },
+            ContentBlock::ToolUse(t) => Payload::Text {
+                text: serde_json::to_string(&t.input).unwrap_or_default(),
+            },
+            ContentBlock::ToolResult(r) => Payload::Text {
+                text: match r.content {
+                    ToolResultContent::Text(text) => text,
+                    ToolResultContent::Blocks(blocks) => blocks
+                        .into_iter()
+                        .filter_map(|b| match b {
+                            ContentBlock::Text(t) => Some(t.text),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                },
+            },
             ContentBlock::Image(image) => data(image.source),
             ContentBlock::Document(doc) => match doc.source.kind.as_str() {
-                "text" => Payload::Text(doc.source.data.unwrap_or_default()),
+                "text" => Payload::Text {
+                    text: doc.source.data.unwrap_or_default(),
+                },
                 _ => data(doc.source),
             },
-            ContentBlock::ToolReference(r) => Payload::Text(r.tool_name),
+            ContentBlock::ToolReference(r) => Payload::Text { text: r.tool_name },
             ContentBlock::Unknown(_) => return Err(bad("a block Hive does not model")),
         })
     }

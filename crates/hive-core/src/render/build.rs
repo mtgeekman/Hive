@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hive_protocol::message::{ContentBlock, ToolResultContent, UserContent};
 use serde::Serialize;
+use ts_rs::TS;
 
 use super::{
     AttachmentRef, Change, Command, Compaction, Item, ItemBody, Notice, PREVIEW_BYTES, PayloadRef,
@@ -31,7 +32,7 @@ use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
 
 /// Counts of what was read and what could not be, for diagnostics; never shown as rows.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostics {
     pub lines: u64,
@@ -743,7 +744,7 @@ impl Transcript {
                     RecBody::Notice {
                         kind, level, text, ..
                     } => ItemBody::Notice(Notice {
-                        kind: kind.clone(),
+                        subtype: kind.clone(),
                         level: level.clone(),
                         text: text.clone(),
                         count: recs.len() as u32,

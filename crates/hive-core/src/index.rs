@@ -17,6 +17,7 @@ use std::time::UNIX_EPOCH;
 
 use hive_protocol::message::UserContent;
 use serde::Serialize;
+use ts_rs::TS;
 
 use crate::claude_paths::{self, ClaudeRoot};
 use crate::transcript::line::{self, Body, Line};
@@ -32,7 +33,7 @@ const META_TYPES: &[&[u8]] = &[b"\"custom-title\"", b"\"ai-title\"", b"\"last-pr
 /// The longest first prompt kept as a fallback title, in characters.
 const TITLE_CHARS: usize = 200;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Index {
     /// By folder name.
@@ -41,7 +42,7 @@ pub struct Index {
     pub problems: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
     /// The folder's name under `projects/`: the CLI's encoding of the working directory.
@@ -53,7 +54,7 @@ pub struct Project {
     pub sessions: Vec<Session>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     /// The transcript's file name without `.jsonl`: the session id.
@@ -73,7 +74,7 @@ pub struct Session {
 }
 
 /// Where a session's title came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum TitleFrom {
     /// A `custom-title` line near the end of the transcript.

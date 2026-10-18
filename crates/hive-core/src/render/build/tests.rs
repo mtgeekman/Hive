@@ -252,7 +252,7 @@ fn summary(t: &Transcript) -> Vec<String> {
                     c.output.as_ref().map(|o| o.text.as_str())
                 ),
                 ItemBody::Compaction(c) => format!("compaction {:?} {:?}", c.trigger, c.summary),
-                ItemBody::Notice(n) => format!("notice {} {:?} x{}", n.kind, n.text, n.count),
+                ItemBody::Notice(n) => format!("notice {} {:?} x{}", n.subtype, n.text, n.count),
                 ItemBody::Unreadable(u) => {
                     format!("unreadable {}", u.reason.split(':').next().unwrap())
                 }

@@ -18,6 +18,7 @@ use hive_protocol::driver::run_cli;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
+use ts_rs::TS;
 
 /// How often [`LiveWatch`] polls while it is not paused (Hive pauses it while its window is
 /// not focused). Each poll is one short-lived `claude` process.
@@ -26,7 +27,7 @@ pub const POLL_EVERY: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One live session as the listing shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Agent {
     pub pid: u32,
@@ -49,8 +50,8 @@ pub enum Live {
 }
 
 /// Where a session is live.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Whereabouts {
     NotLive,
     /// Listed only under pids Hive spawned.

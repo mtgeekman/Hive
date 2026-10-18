@@ -11,6 +11,7 @@
 mod build;
 
 use serde::Serialize;
+use ts_rs::TS;
 
 pub use build::{Diagnostics, SessionMeta, Transcript};
 
@@ -21,7 +22,7 @@ pub const RENDER_MODEL_VERSION: u32 = 1;
 pub const PREVIEW_BYTES: usize = 4096;
 
 /// One row of the chat.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     /// Stable across changes: `reply:<message id>`, `line:<uuid>`, `command:<uuid>`,
@@ -37,7 +38,7 @@ pub struct Item {
     pub body: ItemBody,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ItemBody {
     /// A message the user sent (or queued while the session was busy).
@@ -54,7 +55,7 @@ pub enum ItemBody {
     Unreadable(Unreadable),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Prompt {
     pub text: String,
@@ -63,7 +64,7 @@ pub struct Prompt {
 }
 
 /// An image or document sent with a prompt; its data stays on disk until asked for.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentRef {
     /// `image` or `document`.
@@ -73,7 +74,7 @@ pub struct AttachmentRef {
     pub source: PayloadRef,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Reply {
     pub model: Option<String>,
@@ -82,7 +83,7 @@ pub struct Reply {
     pub api_error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ReplyBlock {
     /// Markdown source.
@@ -95,12 +96,13 @@ pub enum ReplyBlock {
     },
     Tool(ToolCall),
     /// A block type Hive does not model.
+    #[serde(rename_all = "camelCase")]
     Unknown {
         block_type: Option<String>,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCall {
     pub id: String,
@@ -111,7 +113,7 @@ pub struct ToolCall {
     pub result: Option<ToolOutcome>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOutcome {
     pub text: Preview,
@@ -121,7 +123,7 @@ pub struct ToolOutcome {
 }
 
 /// The first [`PREVIEW_BYTES`] of a payload.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
     pub text: String,
@@ -132,7 +134,7 @@ pub struct Preview {
 }
 
 /// A content block's place on disk: the line's byte range and the block's index in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PayloadRef {
     pub offset: u64,
@@ -140,7 +142,7 @@ pub struct PayloadRef {
     pub block: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Command {
     /// As typed, with its slash: `/model`.
@@ -149,7 +151,7 @@ pub struct Command {
     pub output: Option<Preview>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Compaction {
     /// `auto` or `manual`.
@@ -157,12 +159,12 @@ pub struct Compaction {
     pub summary: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Notice {
     /// The `system` subtype (`api_error`, `model_refusal_fallback`, ...) or `task` for a
-    /// background task's report.
-    pub kind: String,
+    /// background task's report. Not `kind`: that is the item body's tag.
+    pub subtype: String,
     /// `error`, `warning`, `info`, ... as the CLI wrote it.
     pub level: Option<String>,
     pub text: String,
@@ -170,7 +172,7 @@ pub struct Notice {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Unreadable {
     pub reason: String,
@@ -178,7 +180,7 @@ pub struct Unreadable {
 }
 
 /// What the UI applies to its copy of the items.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Change {
     /// Insert the item at its `pos`, or replace the item with its id (moving it if its `pos`

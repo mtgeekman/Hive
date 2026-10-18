@@ -213,11 +213,13 @@ fn payloads_come_back_whole() {
     assert_eq!(result.text.text.len(), PREVIEW_BYTES);
     assert_eq!(
         open.payload(result.text.source).unwrap(),
-        Payload::Text(big)
+        Payload::Text { text: big }
     );
     assert_eq!(
         open.payload(call.input.source).unwrap(),
-        Payload::Text("{\"command\":\"echo 0\"}".into())
+        Payload::Text {
+            text: "{\"command\":\"echo 0\"}".into()
+        }
     );
     let ItemBody::Prompt(prompt) = &items[3].body else {
         panic!("{:?}", items[3])
