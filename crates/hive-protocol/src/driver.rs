@@ -314,8 +314,10 @@ pub async fn run_cli(
     })
 }
 
-/// The owner's handle on one child. Dropping it closes the child's stdin, which ends the CLI
-/// about half a second later.
+/// The owner's handle on one child. Dropping it closes the child's stdin: an idle CLI exits
+/// about half a second later (Phase 0), but one in the middle of a turn may keep working, so
+/// stop a busy child with [`Child::kill`] or [`Child::shutdown`]. Drop the handle once its
+/// `Exited` event arrives; until then its stdin writer stays waiting for lines.
 #[derive(Debug)]
 pub struct Child {
     id: ChildId,

@@ -17,6 +17,8 @@ use std::process::Command;
 ///
 /// On Windows the child starts suspended and without a console window (Hive is a GUI app). It
 /// does not run until `adopt` resumes it, so a caller whose `adopt` fails must kill the child.
+/// This replaces any creation flags set on `cmd` before (the standard library cannot read them
+/// back to add to them), so call it last.
 pub fn prepare(cmd: &mut Command) {
     imp::prepare(cmd);
 }
