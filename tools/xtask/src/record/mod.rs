@@ -128,12 +128,40 @@ pub fn run(args: &Args) -> Result<(), String> {
 /// A partial recording (`--only`) must not land in the version's own fixture folder: the
 /// folder is always recorded whole, so index.json covers every probe.
 fn require_scratch_dest(dest: &Path, default_dest: &Path) -> Result<(), String> {
-    if dest == default_dest {
+    if same_folder(dest, default_dest) {
         return Err("--only needs --dest: a version's fixture folder is always recorded whole, so index.json \
                     covers every probe"
             .into());
     }
     Ok(())
+}
+
+/// Whether two spellings name one folder: by canonical path when both exist, otherwise by
+/// absolute path with `.` and `..` resolved (ignoring case on Windows, whose paths do).
+fn same_folder(a: &Path, b: &Path) -> bool {
+    if let (Ok(x), Ok(y)) = (fs::canonicalize(a), fs::canonicalize(b)) {
+        return x == y;
+    }
+    let lexical = |p: &Path| {
+        let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+        let mut out = PathBuf::new();
+        for c in abs.components() {
+            match c {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        let text = out.to_string_lossy().into_owned();
+        if cfg!(windows) {
+            text.to_lowercase()
+        } else {
+            text
+        }
+    };
+    lexical(a) == lexical(b)
 }
 
 /// Whether a probe ended the way its script says it should.
@@ -378,6 +406,42 @@ mod tests {
             };
             assert_eq!(only(&got), only(&want), "process {p}");
         }
+    }
+
+    #[test]
+    fn f1_only_guard_sees_through_path_spellings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(repo.join("tools/xtask")).unwrap();
+        let default = repo.join("fixtures").join("cli-2.1.296");
+        fs::create_dir_all(&default).unwrap();
+        let dotted = repo
+            .join("tools")
+            .join("xtask")
+            .join("..")
+            .join("..")
+            .join("fixtures")
+            .join("cli-2.1.296");
+        assert!(
+            require_scratch_dest(&dotted, &default).is_err(),
+            "dotted spelling"
+        );
+        if cfg!(windows) {
+            let shouted = repo.join("FIXTURES").join("CLI-2.1.296");
+            assert!(
+                require_scratch_dest(&shouted, &default).is_err(),
+                "case spelling"
+            );
+        }
+        // A version folder that does not exist yet, spelled two ways.
+        let new_default = repo.join("fixtures").join("cli-9.9.9");
+        let new_dotted = repo.join("fixtures").join("x").join("..").join("cli-9.9.9");
+        assert!(
+            require_scratch_dest(&new_dotted, &new_default).is_err(),
+            "not-yet-created folder"
+        );
+        // Old valid input: a real scratch folder passes.
+        assert!(require_scratch_dest(&tmp.path().join("scratch"), &default).is_ok());
     }
 
     #[test]
