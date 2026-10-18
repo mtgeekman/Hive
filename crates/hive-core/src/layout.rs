@@ -255,7 +255,10 @@ fn resolve(path: &Path) -> PathBuf {
     let mut at = folded.as_path();
     loop {
         if let Ok(real) = fs::canonicalize(at) {
-            return missing.iter().rev().fold(real, |path, part| path.join(part));
+            return missing
+                .iter()
+                .rev()
+                .fold(real, |path, part| path.join(part));
         }
         match (at.parent(), at.file_name()) {
             (Some(parent), Some(name)) => {
@@ -390,11 +393,22 @@ mod tests {
         let root = tmp.path().join("Data-Root");
         fs::create_dir_all(tmp.path().join("other")).unwrap();
         fs::create_dir_all(&root).unwrap();
-        let via_parent = tmp.path().join("other").join("..").join("Data-Root").join("hive");
+        let via_parent = tmp
+            .path()
+            .join("other")
+            .join("..")
+            .join("Data-Root")
+            .join("hive");
         assert!(inside(&via_parent, &root), "{}", via_parent.display());
         let via_dot = tmp.path().join(".").join("Data-Root");
         assert!(inside(&via_dot, &root), "{}", via_dot.display());
-        let not_yet = tmp.path().join("other").join("..").join("elsewhere").join("..").join("x");
+        let not_yet = tmp
+            .path()
+            .join("other")
+            .join("..")
+            .join("elsewhere")
+            .join("..")
+            .join("x");
         assert!(!inside(&not_yet, &root), "{}", not_yet.display());
     }
 
