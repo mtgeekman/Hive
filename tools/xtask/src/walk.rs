@@ -39,11 +39,13 @@ fn collect(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) -> io::Result<()> 
 /// The part of a source line a gate should scan, or `None` for a comment line, so docs may name
 /// what the code must not do. `ext` is the file's extension.
 ///
-/// Skipped: `//` lines and ` * ` block-comment continuation lines in Rust and TypeScript, and a
-/// line that is only a `/* */` or `<!-- -->` comment. Code after a comment that closes on the
-/// same line is scanned. In CSS, HTML and SVG a line starting with `*` or `//` is code (the
+/// Skipped: `//` lines and block-comment continuation lines (` * text`, ` *`, ` **bold**`) in
+/// Rust and TypeScript, and a line that is only a `/* */` or `<!-- -->` comment. Code after a
+/// comment that closes on the line (`/* a */ code`, ` */ code`) is scanned, and so is a Rust
+/// deref (`*dir = x`). In CSS, HTML and SVG a line starting with `*` or `//` is code (the
 /// universal selector, a protocol-relative URL), so a comment continuation line there is
-/// scanned too: a false alarm is the safe side of this approximation.
+/// scanned too: a false alarm is the safe side. Line by line, so a block comment opened on an
+/// earlier line is not tracked (deferred: it needs a lexer).
 pub fn code_part<'a>(line: &'a str, ext: &str) -> Option<&'a str> {
     let t = line.trim_start();
     let markup = matches!(ext, "css" | "html" | "svg");
@@ -55,8 +57,18 @@ pub fn code_part<'a>(line: &'a str, ext: &str) -> Option<&'a str> {
                 .filter(|after| !after.trim().is_empty());
         }
     }
-    if !markup && (t.starts_with("//") || t.starts_with('*')) {
-        return None;
+    if !markup {
+        if t.starts_with("//") {
+            return None;
+        }
+        // The closing line of a block comment: whatever follows the closer is code.
+        if let Some(after) = t.strip_prefix("*/") {
+            return Some(after).filter(|after| !after.trim().is_empty());
+        }
+        // A continuation line (` * text`, a bare ` *`, ` **bold**`); `*dir = x` is code.
+        if t == "*" || t.starts_with("* ") || t.starts_with("**") {
+            return None;
+        }
     }
     Some(line)
 }
@@ -114,6 +126,19 @@ mod tests {
         }
         for line in ["let x = 1; // trailing", "\"//not\""] {
             assert_eq!(code_part(line, "rs"), Some(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn r1_rust_deref_lines_and_code_after_a_closer_are_code() {
+        let deref = "    *dir = home.join(\".claude\");";
+        assert_eq!(code_part(deref, "rs"), Some(deref));
+        assert_eq!(
+            code_part(" */ const u = \"https://evil.example\";", "ts"),
+            Some(" const u = \"https://evil.example\";")
+        );
+        for comment in [" * See the docs.", " *", " */", "  **bold** in a doc block"] {
+            assert_eq!(code_part(comment, "ts"), None, "{comment}");
         }
     }
 
