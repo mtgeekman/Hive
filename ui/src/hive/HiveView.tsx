@@ -194,7 +194,7 @@ export function HiveView({ active }: { active: boolean }) {
         if (e.button !== 0 || latest.current.paint) return;
         // A moved tile would otherwise refit the view under the user's hand.
         if (!latest.current.chosen) setCamera(current());
-        e.currentTarget.setPointerCapture?.(e.pointerId);
+        capture(e.currentTarget, e.pointerId);
         const p = local(e);
         const w = toWorld(current(), p);
         const c = center(tile.cell);
@@ -382,11 +382,11 @@ export function HiveView({ active }: { active: boolean }) {
     const p = local(e);
     if (e.button === 1) e.preventDefault();
     if (paint && e.button === 0 && !space) {
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      capture(e.currentTarget, e.pointerId);
       brush.current = { pointerId: e.pointerId, erase: e.shiftKey || e.altKey, last: null };
       paintAt(p);
     } else if (e.button === 1 || (e.button === 0 && (space || !paint))) {
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      capture(e.currentTarget, e.pointerId);
       pan.current = { pointerId: e.pointerId, start: p, camera: cam };
       setPanning(true);
     }
@@ -616,6 +616,16 @@ export function HiveView({ active }: { active: boolean }) {
       />
     </>
   );
+}
+
+/** Keeps a pointer's events coming to `el` while it is pressed, where the browser allows it. */
+function capture(el: Element, pointerId: number) {
+  try {
+    el.setPointerCapture?.(pointerId);
+  } catch {
+    // A pointer the browser does not know (a synthetic one) cannot be captured; the drag still
+    // follows its events.
+  }
 }
 
 function tileElement(field: HTMLElement | null, key: string): HTMLButtonElement | undefined {

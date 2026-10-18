@@ -7,8 +7,11 @@
 //! - `smoke`: the real-CLI smoke script, through Hive's own driver (see [`smoke`]).
 //! - `ts`: regenerate the UI's TypeScript types from hive-core (`ui/src/generated/core.ts`).
 //! - `no-write`: the pillar 1 check and corpus check on a copy of real data (see [`no_write`]).
+//! - `launch-bench`: the release app's launch, switch and drag timings on real data (see
+//!   [`launch_bench`]).
 
 mod gates;
+mod launch_bench;
 mod layout;
 mod no_write;
 mod record;
@@ -88,6 +91,18 @@ enum Command {
     },
     /// Regenerate ui/src/generated/core.ts from hive-core's types.
     Ts,
+    /// Time the release app's launch, view switches and a drag on the real data (local only).
+    LaunchBench {
+        /// The app to run; defaults to the workspace's release build.
+        #[arg(long)]
+        exe: Option<PathBuf>,
+        /// Runs counted, after one uncounted warm-up run.
+        #[arg(long, default_value_t = 20)]
+        runs: usize,
+        /// Fail when the launch or switch p90 is over its budget.
+        #[arg(long)]
+        check: bool,
+    },
     /// Run hive-core over a read-only copy of a Claude data root and check nothing changed.
     NoWrite {
         /// The Claude data root to copy; defaults to the current user's.
@@ -146,6 +161,103 @@ fn run_no_write(source: Option<PathBuf>, copy: Option<PathBuf>, keep: bool) -> E
     }
 }
 
+fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
+    use launch_bench::{LAUNCH_BUDGET_MS, SWITCH_BUDGET_MS, summarize};
+    let args = launch_bench::Args {
+        exe,
+        runs: runs.max(1),
+    };
+    let runs = match launch_bench::run(&args) {
+        Ok(runs) => runs,
+        Err(e) => {
+            eprintln!("launch-bench: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let flat = |pick: fn(&launch_bench::Run) -> &Vec<f64>| -> Vec<f64> {
+        runs.iter().flat_map(|r| pick(r).iter().copied()).collect()
+    };
+    let launch: Vec<f64> = runs.iter().map(|r| r.launch_ms).collect();
+    let since_main: Vec<f64> = runs.iter().map(|r| r.since_main_ms).collect();
+    let rows = [
+        (
+            "launch",
+            launch,
+            Some(LAUNCH_BUDGET_MS),
+            "process start to the populated hive's first painted frame",
+        ),
+        (
+            "launch-from-main",
+            since_main,
+            None,
+            "the same from Rust's main()",
+        ),
+        (
+            "switch",
+            flat(|r| &r.switch_ms),
+            Some(SWITCH_BUDGET_MS),
+            "into an open session and back, to the next painted frame",
+        ),
+        (
+            "cold-open",
+            flat(|r| &r.cold_open_ms),
+            None,
+            "a session's first open, end to end (Phase 5's budget)",
+        ),
+        (
+            "drag-frame",
+            flat(|r| &r.drag_frame_ms),
+            None,
+            "frame times while a tile is dragged across the hive",
+        ),
+    ];
+    println!(
+        "{} runs counted (one warm-up dropped), {} tiles",
+        runs.len(),
+        runs.first().map_or(0, |r| r.tiles)
+    );
+    println!(
+        "{:<18}{:>9}{:>9}{:>9}{:>9}  result",
+        "scenario", "p50 ms", "p90 ms", "max ms", "budget"
+    );
+    let mut over = false;
+    for (name, samples, budget, what) in rows {
+        if samples.is_empty() {
+            println!("{name:<18}{:>9}  no samples ({what})", "-");
+            continue;
+        }
+        let s = summarize(&samples);
+        let result = match budget {
+            Some(b) if s.p90 > b => {
+                over = true;
+                "OVER"
+            }
+            Some(_) => "ok",
+            None => "reported",
+        };
+        let budget = budget.map_or("-".to_owned(), |b| format!("{b:.0}"));
+        println!(
+            "{name:<18}{:>9.1}{:>9.1}{:>9.1}{budget:>9}  {result}",
+            s.p50, s.p90, s.max
+        );
+        println!("{:<18}{what}", "");
+    }
+    let opened: u64 = runs.iter().map(|r| r.opened_during_switches).sum();
+    let started: u64 = runs.iter().map(|r| r.started_during_switches).sum();
+    println!(
+        "pillar 2 during the switches: {opened} transcripts parsed, {started} processes started (the 5 s live poll runs on its own timer)"
+    );
+    if opened > 0 {
+        eprintln!("launch-bench: a switch parsed a transcript again (pillar 2)");
+        over = true;
+    }
+    if check && over {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 /// Writes the generated TypeScript; a hive-core test fails until this has run after a change.
 fn run_ts() -> ExitCode {
     let path = workspace_root().join(hive_core::typescript::OUTPUT);
@@ -174,6 +286,16 @@ fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Gates { root } => run_gates(root.unwrap_or_else(workspace_root)),
         Command::Ts => run_ts(),
+        Command::LaunchBench { exe, runs, check } => run_launch_bench(
+            exe.unwrap_or_else(|| {
+                workspace_root().join(format!(
+                    "target/release/hive-app{}",
+                    std::env::consts::EXE_SUFFIX
+                ))
+            }),
+            runs,
+            check,
+        ),
         Command::NoWrite { source, copy, keep } => run_no_write(source, copy, keep),
         Command::Synth {
             out,

@@ -1,0 +1,47 @@
+//! The bench mode (`HIVE_BENCH=1`; off otherwise): the UI times the launch, view switches and a
+//! drag in the real window and hands each result here, which prints it as one JSON line on
+//! stdout for `cargo xtask launch-bench`. The last result ends the app.
+
+use std::io::Write;
+use std::sync::OnceLock;
+use std::time::Instant;
+
+use tauri::AppHandle;
+
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
+/// Notes when `main` began; called first thing.
+pub fn mark_start() {
+    STARTED.get_or_init(Instant::now);
+}
+
+fn enabled() -> bool {
+    std::env::var_os("HIVE_BENCH").is_some_and(|v| v == "1")
+}
+
+#[tauri::command]
+pub fn bench_mode() -> bool {
+    enabled()
+}
+
+/// Prints `line` with the milliseconds since `main` began; `last` ends the app.
+#[tauri::command]
+pub fn bench_line(app: AppHandle, mut line: serde_json::Value, last: bool) -> Result<(), String> {
+    if !enabled() {
+        return Err("Hive is not in bench mode".into());
+    }
+    let since = STARTED
+        .get()
+        .map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0);
+    if let Some(fields) = line.as_object_mut() {
+        fields.insert("sinceMainMs".into(), since.into());
+    }
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}")
+        .and_then(|()| out.flush())
+        .map_err(|e| format!("cannot write the bench line: {e}"))?;
+    if last {
+        app.exit(0);
+    }
+    Ok(())
+}

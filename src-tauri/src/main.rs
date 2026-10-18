@@ -3,10 +3,12 @@
 
 use tauri::Manager;
 
+mod bench;
 mod commands;
 mod hive;
 
 fn main() {
+    bench::mark_start();
     tauri::Builder::default()
         .setup(|app| Ok(hive::start(app.handle())?))
         .on_window_event(|window, event| {
@@ -27,6 +29,8 @@ fn main() {
             commands::open_session,
             commands::earlier,
             commands::payload,
+            bench::bench_mode,
+            bench::bench_line,
         ])
         .run(tauri::generate_context!())
         .expect("Tauri failed to start Hive");
