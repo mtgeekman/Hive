@@ -60,6 +60,40 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
+/// F2: a line a model fallback withdrew must not end the active branch: the history above it
+/// keeps its rewinds collapsed.
+#[test]
+fn f2_history_before_a_withdrawn_reply_keeps_its_branches() {
+    let mut fallback = envelope("system", "f1", Some("a3"));
+    fallback["subtype"] = json!("model_refusal_fallback");
+    fallback["content"] = json!("retrying on another model");
+    fallback["retractedMessageUuids"] = json!(["a3"]);
+    let lines = [
+        prompt("p1", None, "one"),
+        reply("a1", "p1", "m1", json!([{"type": "text", "text": "1"}])),
+        prompt("p2", Some("a1"), "first try"),
+        reply("a2", "p2", "m2", json!([{"type": "text", "text": "2"}])),
+        prompt("p3", Some("a1"), "second try"),
+        reply(
+            "a3",
+            "p3",
+            "m3",
+            json!([{"type": "text", "text": "refused"}]),
+        ),
+        fallback,
+        reply(
+            "a4",
+            "f1",
+            "m4",
+            json!([{"type": "text", "text": "answer"}]),
+        ),
+    ];
+    let mut t = Transcript::new();
+    t.add(&chunk(&lines));
+    t.set_complete();
+    assert_eq!(abandoned(&t), ["line:p2", "reply:m2", "reply:m3"]);
+}
+
 /// F7: `null` in an optional list or flag reads as absent instead of losing the whole line.
 #[test]
 fn f7_null_optional_fields_read_as_absent() {

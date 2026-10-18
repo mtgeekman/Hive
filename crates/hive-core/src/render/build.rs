@@ -580,15 +580,20 @@ impl Transcript {
             .copied()
             .find(|&r| matches!(self.recs[r].role, Role::User | Role::Assistant));
         let mut cursor = leaf;
+        let mut walked = vec![false; n];
         while let Some(r) = cursor {
-            if done[r] {
+            if walked[r] {
                 break;
             }
-            state[r] = State::Active;
-            done[r] = true;
+            walked[r] = true;
             let rec = &self.recs[r];
-            if let (Role::Assistant, Some(msg)) = (rec.role, rec.msg) {
-                accepted_msgs.insert(msg);
+            // A withdrawn line stays abandoned, but the branch runs on through it.
+            if !retracted.contains(&r) {
+                state[r] = State::Active;
+                done[r] = true;
+                if let (Role::Assistant, Some(msg)) = (rec.role, rec.msg) {
+                    accepted_msgs.insert(msg);
+                }
             }
             cursor = match (rec.parent, rec.boundary) {
                 (Some(parent), _) => lookup(parent),
