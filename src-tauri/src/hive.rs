@@ -23,8 +23,8 @@ pub const CLI_STATUS_EVENT: &str = "cli-status";
 pub const HISTORY_EVENT: &str = "session-history";
 
 pub struct Hive {
-    /// Made by the startup scan.
-    state: Ready<Mutex<State>>,
+    /// Made by the startup scan, or why it failed.
+    state: Ready<Result<Mutex<State>, String>>,
     cli: Mutex<CliStatus>,
     /// Window focus, for the tick.
     focus: mpsc::UnboundedSender<bool>,
@@ -46,9 +46,9 @@ fn program() -> OsString {
 }
 
 impl Hive {
-    /// Core's state, once the startup scan has finished.
-    pub async fn state(&self) -> &Mutex<State> {
-        self.state.get().await
+    /// Core's state, once the startup scan has finished, or why it failed.
+    pub async fn state(&self) -> Result<&Mutex<State>, String> {
+        self.state.get().await.as_ref().map_err(Clone::clone)
     }
 
     pub fn cli_status(&self) -> CliStatus {
@@ -60,10 +60,11 @@ impl Hive {
         self: &Arc<Self>,
         f: impl FnOnce(&mut State) -> T + Send + 'static,
     ) -> Result<T, String> {
-        self.state().await;
+        self.state().await?;
         let hive = self.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let state = hive.state.now().expect("awaited above");
+            let state = hive.state.now().and_then(|s| s.as_ref().ok());
+            let state = state.expect("awaited above, and ready");
             f(&mut lock(state))
         })
         .await
@@ -134,7 +135,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         scanned
             .state
-            .fill(|| Mutex::new(State::open(root, &layout_dir)));
+            .fill(|| Ok(Mutex::new(State::open(root, &layout_dir))));
     });
 
     let (checked, emitter) = (hive.clone(), app.clone());

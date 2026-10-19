@@ -35,10 +35,22 @@ impl<T> Ready<T> {
     pub fn now(&self) -> Option<&T> {
         self.cell.get()
     }
+}
 
-    /// Makes the value with `make` and wakes everyone waiting for it; called once.
-    pub fn fill(&self, make: impl FnOnce() -> T) {
-        if self.cell.set(make()).is_err() {
+impl<T> Ready<Result<T, String>> {
+    /// Makes the value with `make` and wakes everyone waiting for it; called once. A panic in
+    /// `make` becomes the error, so no one is left waiting for a value that will never come.
+    pub fn fill(&self, make: impl FnOnce() -> Result<T, String>) {
+        let value =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).unwrap_or_else(|panic| {
+                let why = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| (*s).to_owned())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "it panicked".to_owned());
+                Err(why)
+            });
+        if self.cell.set(value).is_err() {
             unreachable!("a Ready value is made once");
         }
         self.notify.notify_waiters();
@@ -69,9 +81,10 @@ impl Focus {
     }
 }
 
-/// The rescan timer of the live tick.
+/// The rescan timer of the live tick. Its first tick is one interval away: the startup scan has
+/// just read everything.
 pub fn rescan_timer(every: Duration) -> Interval {
-    let mut timer = tokio::time::interval(every);
+    let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
     timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
     timer
 }

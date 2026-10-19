@@ -6,6 +6,8 @@ use tauri::Manager;
 mod bench;
 mod commands;
 mod hive;
+#[cfg(test)]
+mod phase4_review;
 mod ready;
 
 fn main() {
