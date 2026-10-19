@@ -144,11 +144,20 @@ impl LayoutStore {
             }
         };
         match migrate(&text) {
-            Ok(layout) => Loaded {
-                store: store(layout, None),
-                notice: None,
-            },
-            Err(Unreadable::Newer(version, layout)) => {
+            Ok(mut layout) => {
+                let notice = repair_regions(&mut layout).map(|what| {
+                    format!(
+                        "{} held regions Hive repaired ({what}); the repair is saved with the next change",
+                        path.display()
+                    )
+                });
+                Loaded {
+                    store: store(layout, None),
+                    notice,
+                }
+            }
+            Err(Unreadable::Newer(version, mut layout)) => {
+                repair_regions(&mut layout);
                 let why = format!(
                     "{} was written by a newer Hive (layout version {version}); changes will not be saved",
                     path.display()
@@ -325,6 +334,45 @@ impl LayoutStore {
         fs::write(&temp, text)?;
         fs::rename(&temp, self.dir.join(FILE))
     }
+}
+
+/// Makes a file's regions what Hive writes, since the file may have been edited by hand: cells in
+/// reading order without repeats, a cell claimed by an earlier region taken from a later one, no
+/// empty region, no repeated id. Returns what was repaired, if anything.
+fn repair_regions(layout: &mut Layout) -> Option<String> {
+    let mut repairs = Vec::new();
+    let mut claimed = std::collections::HashSet::new();
+    let mut ids = std::collections::HashSet::new();
+    let mut next = layout
+        .regions
+        .iter()
+        .filter_map(|r| r.id.strip_prefix('r')?.parse::<u64>().ok())
+        .max()
+        .map_or(1, |n| n + 1);
+    let mut kept = Vec::new();
+    for mut region in std::mem::take(&mut layout.regions) {
+        let written = region.cells.clone();
+        region.cells.sort_by_key(|c| (c.r, c.q));
+        region.cells.dedup();
+        region.cells.retain(|c| claimed.insert(*c));
+        if region.cells != written {
+            repairs.push(format!("cells of {}", region.id));
+        }
+        if region.cells.is_empty() {
+            repairs.push(format!("{} dropped, no cells left", region.id));
+            continue;
+        }
+        if !ids.insert(region.id.clone()) {
+            let id = format!("r{next}");
+            next += 1;
+            repairs.push(format!("a second {} renamed {id}", region.id));
+            ids.insert(id.clone());
+            region.id = id;
+        }
+        kept.push(region);
+    }
+    layout.regions = kept;
+    (!repairs.is_empty()).then(|| repairs.join(", "))
 }
 
 fn region_name(name: &str) -> Result<String, RegionError> {

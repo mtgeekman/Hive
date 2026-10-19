@@ -104,6 +104,7 @@ export function sampleOverview(now: number, count: number): Overview {
   const regions: Region[] =
     count >= 7 ? [{ id: "r1", name: "Active dev", tint: 0, cells: sortCells(cells.slice(0, 7)) }] : [];
   return {
+    revision: 1,
     tiles,
     regions,
     hidden: [],

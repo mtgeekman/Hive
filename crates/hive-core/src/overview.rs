@@ -18,6 +18,9 @@ use crate::live::Live;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Overview {
+    /// Grows with every overview the window's state builds, so the UI can drop one that arrives
+    /// after a newer one (command answers and tick events travel separately); 0 from [`build`].
+    pub revision: u64,
     /// Shown projects, most recently active first.
     pub tiles: Vec<Tile>,
     pub regions: Vec<Region>,
@@ -266,6 +269,7 @@ pub fn build(
         });
     }
     Overview {
+        revision: 0,
         tiles,
         regions: layout.regions().to_vec(),
         hidden,

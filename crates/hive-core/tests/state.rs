@@ -8,7 +8,7 @@ use hive_core::claude_paths::ClaudeRoot;
 use hive_core::grid::ORIGIN;
 use hive_core::layout::Cell;
 use hive_core::live::{Agent, Live};
-use hive_core::overview::SessionLive;
+use hive_core::overview::{Overview, SessionLive};
 use hive_core::render::{ItemBody, PayloadRef};
 use hive_core::state::{PAGE_ITEMS, State, read_history};
 use hive_core::transcript::open::Payload;
@@ -80,6 +80,14 @@ fn three(r: &Root) {
     set_mtime(&mid, 200);
 }
 
+/// What the overview shows, without the revision every overview gets.
+fn shown(overview: Overview) -> Overview {
+    Overview {
+        revision: 0,
+        ..overview
+    }
+}
+
 fn names(state: &State) -> Vec<String> {
     let tiles = state.overview().tiles;
     tiles.into_iter().map(|t| t.name).collect()
@@ -119,7 +127,7 @@ fn the_layout_survives_a_restart() {
     let before = state.overview();
     drop(state);
     let again = r.open().overview();
-    assert_eq!(again, before);
+    assert_eq!(shown(again.clone()), shown(before));
     assert_eq!(
         again.tiles.iter().find(|t| t.name == "old").unwrap().cell,
         target
@@ -153,7 +161,7 @@ fn region_errors_change_nothing() {
     assert!(state.create_region("", &[ORIGIN]).is_err());
     assert!(state.update_region("r7", Some("x"), None).is_err());
     assert!(state.delete_region("r7").is_err());
-    assert_eq!(state.overview(), before);
+    assert_eq!(shown(state.overview()), shown(before));
 }
 
 #[test]

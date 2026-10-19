@@ -8,6 +8,7 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -54,6 +55,8 @@ pub struct State {
     save_error: Option<String>,
     live: Option<Live>,
     cache: MemoryCache,
+    /// The last [`Overview::revision`] handed out.
+    revision: AtomicU64,
 }
 
 impl State {
@@ -70,14 +73,26 @@ impl State {
             save_error: None,
             live: None,
             cache: MemoryCache::new(),
+            revision: AtomicU64::new(0),
         };
         state.settle();
         state
     }
 
+    /// The overview, stamped with the next revision.
     pub fn overview(&self) -> Overview {
+        self.stamp(self.model())
+    }
+
+    /// The overview without a revision, for telling whether anything shown changed.
+    fn model(&self) -> Overview {
         let notice = self.save_error.as_deref().or(self.load_notice.as_deref());
         overview::build(&self.index, &self.layout, self.live.as_ref(), notice)
+    }
+
+    fn stamp(&self, mut overview: Overview) -> Overview {
+        overview.revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
+        overview
     }
 
     pub fn counters(&self) -> Counters {
@@ -147,19 +162,19 @@ impl State {
     /// Scans again, re-reading only sessions whose size or time changed. Returns the overview
     /// when what it shows changed.
     pub fn rescan(&mut self) -> Option<Overview> {
-        let before = self.overview();
+        let before = self.model();
         self.index = Index::rescan(&self.root, &self.index).index;
         self.settle();
-        let after = self.overview();
-        (after != before).then_some(after)
+        let after = self.model();
+        (after != before).then(|| self.stamp(after))
     }
 
     /// Takes a new live listing. Returns the overview when what it shows changed.
     pub fn set_live(&mut self, live: Live) -> Option<Overview> {
-        let before = self.overview();
+        let before = self.model();
         self.live = Some(live);
-        let after = self.overview();
-        (after != before).then_some(after)
+        let after = self.model();
+        (after != before).then(|| self.stamp(after))
     }
 
     /// The last page of session `id`, opening (parsing) its transcript only the first time;
@@ -177,6 +192,15 @@ impl State {
             page(id, &open, model.tail(PAGE_ITEMS))
         };
         Ok((page, shared))
+    }
+
+    /// The last `count` items of an open session: the window the UI shows, fetched again once
+    /// the history is read, since reading it can change or remove items the first page showed.
+    pub fn latest(&self, id: &str, count: usize) -> Result<SessionPage, String> {
+        let shared = self.opened(id)?;
+        let open = lock(&shared);
+        let items = open.model().tail(count);
+        Ok(page(id, &open, items))
     }
 
     /// The page before file offset `before` in an open session.

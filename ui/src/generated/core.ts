@@ -195,6 +195,11 @@ cells: Array<Cell>, };
 
 export type Overview = { 
 /**
+ * Grows with every overview the window's state builds, so the UI can drop one that arrives
+ * after a newer one (command answers and tick events travel separately); 0 from [`build`].
+ */
+revision: number, 
+/**
  * Shown projects, most recently active first.
  */
 tiles: Array<Tile>, regions: Array<Region>, 
