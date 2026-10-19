@@ -17,6 +17,8 @@ use serde::de::{self, DeserializeOwned, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use crate::transcript::tool_result::{Lenient, ToolUseResult, Usage};
+
 /// Metadata line types Hive knows and does not read.
 const IGNORED: &[&str] = &[
     "artifact-autoreact-ledger",
@@ -82,6 +84,8 @@ pub struct Message {
     pub cwd: Option<String>,
     /// The CLI version that wrote the line.
     pub version: Option<String>,
+    /// The git branch of the working directory when the line was written.
+    pub git_branch: Option<String>,
     pub body: Body,
 }
 
@@ -100,6 +104,8 @@ pub struct User {
     pub compact_summary: bool,
     /// On a tool result: the assistant line that issued the tool call.
     pub source_tool_assistant: Option<String>,
+    /// On a tool result: what the CLI's structured copy of it says (`toolUseResult`).
+    pub tool_use_result: Option<ToolUseResult>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +116,8 @@ pub struct Assistant {
     pub content: Vec<ContentBlock>,
     /// Set on a reply the CLI wrote itself to report an API error: the error code.
     pub api_error: Option<String>,
+    /// `message.usage`: the input side of the tokens this message cost.
+    pub usage: Option<Usage>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -290,6 +298,8 @@ struct RawMessage {
     cwd: Option<String>,
     #[serde(default)]
     version: Option<String>,
+    #[serde(default, deserialize_with = "string_or_none")]
+    git_branch: Option<String>,
     // user and assistant
     #[serde(default)]
     message: Option<RawInner>,
@@ -298,6 +308,8 @@ struct RawMessage {
     is_compact_summary: bool,
     #[serde(default, rename = "sourceToolAssistantUUID")]
     source_tool_assistant_uuid: Option<String>,
+    #[serde(default)]
+    tool_use_result: Lenient<ToolUseResult>,
     // assistant (a string) and system (an object)
     #[serde(default)]
     error: Option<Value>,
@@ -334,6 +346,8 @@ struct RawInner {
     model: Option<String>,
     #[serde(default, deserialize_with = "user_content_or_none")]
     content: Option<UserContent>,
+    #[serde(default)]
+    usage: Lenient<Usage>,
 }
 
 impl RawMessage {
@@ -347,6 +361,7 @@ impl RawMessage {
                     .ok_or("a user line needs `message.content`")?,
                 compact_summary: self.is_compact_summary,
                 source_tool_assistant: self.source_tool_assistant_uuid,
+                tool_use_result: self.tool_use_result.0,
             }),
             "assistant" => {
                 let message = self.message.ok_or("an assistant line needs `message`")?;
@@ -366,6 +381,7 @@ impl RawMessage {
                     model: message.model,
                     content,
                     api_error: self.is_api_error_message.then_some(error),
+                    usage: message.usage.0,
                 })
             }
             "attachment" => {
@@ -405,6 +421,7 @@ impl RawMessage {
             timestamp: self.timestamp,
             cwd: self.cwd,
             version: self.version,
+            git_branch: self.git_branch,
             body,
         })
     }
@@ -528,7 +545,8 @@ mod tests {
             Body::User(User {
                 content: UserContent::Text("hi".into()),
                 compact_summary: false,
-                source_tool_assistant: None
+                source_tool_assistant: None,
+                tool_use_result: None,
             })
         );
     }

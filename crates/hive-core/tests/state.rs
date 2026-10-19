@@ -325,3 +325,51 @@ fn a_layout_that_cannot_be_saved_says_so() {
     );
     assert_eq!(names(&state), ["new", "mid", "old"], "Hive still works");
 }
+
+#[test]
+fn facts_and_a_patch_are_read_from_an_open_session() {
+    let r = Root::new();
+    let lines = [
+        line(
+            json!({"type": "user", "uuid": "p", "parentUuid": null, "isSidechain": false,
+                    "gitBranch": "main", "message": {"role": "user", "content": "edit it"}}),
+        ),
+        line(
+            json!({"type": "assistant", "uuid": "a", "parentUuid": "p", "isSidechain": false,
+                    "message": {"id": "m", "role": "assistant", "model": "claude-opus-5-5", "content": [
+                        {"type": "tool_use", "id": "t", "name": "Edit", "input": {"file_path": "a.rs"}}]}}),
+        ),
+        line(
+            json!({"type": "user", "uuid": "r", "parentUuid": "a", "isSidechain": false,
+                    "message": {"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": "t", "content": "updated"}]},
+                    "toolUseResult": {"structuredPatch": [
+                        {"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-a", "+b"]}]}}),
+        ),
+    ];
+    r.session("E--p", "s", &lines.concat());
+    let state = r.open();
+    assert!(state.facts("s").is_err(), "a session not opened yet");
+    let (page, _) = state.open_session("s").unwrap();
+    let facts = state.facts("s").unwrap();
+    assert_eq!(facts.branch.as_deref(), Some("main"));
+    assert_eq!(facts.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(facts.files.len(), 1);
+    let source = page
+        .items
+        .iter()
+        .find_map(|item| match &item.body {
+            ItemBody::Reply(reply) => reply.blocks.iter().find_map(|b| match b {
+                hive_core::render::ReplyBlock::Tool(call) => {
+                    call.result.as_ref().map(|o| o.text.source)
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("the edit's result");
+    assert_eq!(
+        state.patch("s", source).unwrap(),
+        ["@@ -1,1 +1,1 @@", "-a", "+b"]
+    );
+}

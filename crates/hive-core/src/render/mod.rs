@@ -14,13 +14,19 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use build::{Diagnostics, SessionMeta, Transcript};
-pub(crate) use build::{command_output, text_of, tool_result_text};
+pub(crate) use build::{command_output, patch_lines, text_of, tool_result_text};
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 1;
+pub const RENDER_MODEL_VERSION: u32 = 2;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
+
+/// How many lines of a patch a tool row carries; the whole patch is fetched on demand.
+pub const PATCH_HEAD_LINES: usize = 10;
+
+/// The longest [`ToolCall::subject`], in bytes.
+pub const SUBJECT_BYTES: usize = 300;
 
 /// One row of the chat.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -108,6 +114,15 @@ pub enum ReplyBlock {
 pub struct ToolCall {
     pub id: String,
     pub name: String,
+    /// What the call acts on, for a one-line row: a file path, a command's first line, a
+    /// search pattern, a side job's description. `None` for a tool Hive does not summarize.
+    pub subject: Option<String>,
+    /// On an Agent or Task call: the subagent type asked for.
+    pub agent: Option<String>,
+    /// The call asked to run in the background (`run_in_background`).
+    pub background: bool,
+    /// When the call's line was written.
+    pub time: Option<String>,
     /// The input as JSON text.
     pub input: Preview,
     /// `None` until the tool's result has been read (or if it never came).
@@ -121,6 +136,31 @@ pub struct ToolOutcome {
     pub is_error: bool,
     /// Images in the result; their data stays on disk.
     pub images: u32,
+    /// When the result's line was written; with the call's time, how long the tool ran.
+    pub time: Option<String>,
+    /// What the CLI's structured copy of the result adds, for the results Hive summarizes.
+    pub detail: Option<ToolDetail>,
+}
+
+/// A tool result's summary, read from its shape rather than the tool's name, so it does not
+/// depend on the call having been read first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ToolDetail {
+    /// A file read: lines read, and the file's length.
+    Lines { lines: u32, total: Option<u32> },
+    /// A search: files that matched, and matching lines when the search showed content.
+    Matches { files: u32, lines: Option<u32> },
+    /// An edit or a write. `head` is the patch's first [`PATCH_HEAD_LINES`] lines, each
+    /// starting with `+`, `-`, a space, or `@@` for a hunk's header; `more` counts the rest.
+    Patch {
+        added: u32,
+        removed: u32,
+        /// The file was created, not changed.
+        created: bool,
+        head: Vec<String>,
+        more: u32,
+    },
 }
 
 /// The first [`PREVIEW_BYTES`] of a payload.
@@ -178,6 +218,46 @@ pub struct Notice {
 pub struct Unreadable {
     pub reason: String,
     pub len: u64,
+}
+
+/// What a session's history says beside its rows: the right panel's facts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFacts {
+    /// The newest reply's model.
+    pub model: Option<String>,
+    /// Tokens in the context the newest reply was given.
+    pub context: Option<u64>,
+    /// The git branch on the newest line that names one.
+    pub branch: Option<String>,
+    /// Files the session edited or wrote, the most recently changed first.
+    pub files: Vec<ChangedFile>,
+    /// Subagents and background shells the session started, the newest first.
+    pub jobs: Vec<SideJob>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+    pub created: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SideJob {
+    /// The tool call that started it.
+    pub id: String,
+    /// `agent` or `shell`.
+    pub kind: String,
+    /// The subagent type, or the shell's command.
+    pub name: String,
+    /// The subagent's description.
+    pub detail: Option<String>,
+    /// `started` (no result read), `done` or `failed`.
+    pub state: String,
 }
 
 /// What the UI applies to its copy of the items.

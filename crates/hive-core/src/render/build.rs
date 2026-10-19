@@ -25,14 +25,17 @@ use std::sync::Arc;
 
 use hive_protocol::message::{ContentBlock, ToolResultContent, UserContent};
 use serde::Serialize;
+use serde_json::Value;
 use ts_rs::TS;
 
 use super::{
-    AttachmentRef, Change, Command, Compaction, Item, ItemBody, Notice, PREVIEW_BYTES, PayloadRef,
-    Preview, Prompt, Reply, ReplyBlock, ToolCall, ToolOutcome, Unreadable,
+    AttachmentRef, Change, ChangedFile, Command, Compaction, Item, ItemBody, Notice,
+    PATCH_HEAD_LINES, PREVIEW_BYTES, PayloadRef, Preview, Prompt, Reply, ReplyBlock, SUBJECT_BYTES,
+    SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
+use crate::transcript::tool_result::ToolUseResult;
 
 /// Counts of what was read and what could not be, for diagnostics; never shown as rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
@@ -60,6 +63,7 @@ pub struct SessionMeta {
     ai_title: Option<(u64, String)>,
     agent_name: Option<(u64, String)>,
     last_prompt: Option<(u64, String)>,
+    branch: Option<(u64, String)>,
 }
 
 impl SessionMeta {
@@ -77,6 +81,18 @@ impl SessionMeta {
 
     pub fn last_prompt(&self) -> Option<&str> {
         self.last_prompt.as_ref().map(|(_, s)| s.as_str())
+    }
+
+    /// The git branch on the newest conversation line that names one.
+    pub fn branch(&self) -> Option<&str> {
+        self.branch.as_ref().map(|(_, s)| s.as_str())
+    }
+
+    /// Takes in the branch a conversation line at file offset `pos` names.
+    fn note_branch(&mut self, pos: u64, branch: &str) {
+        if !branch.is_empty() && self.branch.as_ref().is_none_or(|(at, _)| *at < pos) {
+            self.branch = Some((pos, branch.to_owned()));
+        }
     }
 
     /// Takes in one metadata line at file offset `pos`.
@@ -193,6 +209,8 @@ struct ReplyRec {
     model: Option<String>,
     blocks: Vec<ReplyBlock>,
     api_error: Option<String>,
+    /// Tokens in the context the model was given (`message.usage`).
+    context: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -380,6 +398,9 @@ impl Transcript {
     }
 
     fn insert(&mut self, m: line::Message, pos: u64, len: u64, touched: &mut Touched) {
+        if let Some(branch) = &m.git_branch {
+            self.meta.note_branch(pos, branch);
+        }
         let uuid = self.names.id(&m.uuid);
         if let Some(&existing) = self.by_uuid.get(&uuid) {
             self.diagnostics.duplicates += 1;
@@ -739,9 +760,11 @@ impl Transcript {
                     if let RecBody::Reply(line) = &rec.body {
                         reply.model = reply.model.or_else(|| line.model.clone());
                         reply.api_error = reply.api_error.or_else(|| line.api_error.clone());
-                        reply
-                            .blocks
-                            .extend(line.blocks.iter().map(|b| self.with_result(b)));
+                        reply.blocks.extend(
+                            line.blocks
+                                .iter()
+                                .map(|b| self.with_result(b, rec.time.as_deref())),
+                        );
                     }
                 }
                 ItemBody::Reply(reply)
@@ -809,21 +832,104 @@ impl Transcript {
         }
     }
 
-    /// A reply block with its tool result filled in, if it is a tool call whose result is read.
-    fn with_result(&self, block: &ReplyBlock) -> ReplyBlock {
+    /// A reply block as the UI gets it: a tool call carries its line's time and, once read,
+    /// its result with the result line's time.
+    fn with_result(&self, block: &ReplyBlock, time: Option<&str>) -> ReplyBlock {
         let ReplyBlock::Tool(call) = block else {
             return block.clone();
         };
         let mut call = call.clone();
-        call.result = self
-            .names
-            .get(&call.id)
-            .and_then(|tool| self.results.get(&tool))
-            .and_then(|&(r, j)| match &self.recs[r].body {
-                RecBody::ToolResults(results) => results.get(j).map(|(_, o)| o.clone()),
-                _ => None,
-            });
+        call.time = time.map(str::to_owned);
+        call.result = self.result_of(&call.id).map(|(outcome, time)| ToolOutcome {
+            time: time.map(str::to_owned),
+            ..outcome.clone()
+        });
         ReplyBlock::Tool(call)
+    }
+
+    /// The result read for tool call `id`, and when its line was written.
+    fn result_of(&self, id: &str) -> Option<(&ToolOutcome, Option<&str>)> {
+        let &(r, j) = self.results.get(&self.names.get(id)?)?;
+        let rec = &self.recs[r];
+        match &rec.body {
+            RecBody::ToolResults(results) => results.get(j).map(|(_, o)| (o, rec.time.as_deref())),
+            _ => None,
+        }
+    }
+
+    /// What the history says beside its rows, from the items on the active branch.
+    pub fn facts(&self) -> SessionFacts {
+        let mut facts = SessionFacts {
+            branch: self.meta.branch().map(str::to_owned),
+            ..SessionFacts::default()
+        };
+        let mut files: HashMap<&str, usize> = HashMap::new();
+        for key in self.order.values().rev() {
+            let Key::Reply(_) = key else {
+                continue;
+            };
+            let Some(members) = self.items.get(key) else {
+                continue;
+            };
+            if members
+                .first()
+                .is_none_or(|&r| self.recs[r].state == State::Abandoned)
+            {
+                continue;
+            }
+            for &r in members.iter().rev() {
+                let RecBody::Reply(reply) = &self.recs[r].body else {
+                    continue;
+                };
+                if facts.model.is_none()
+                    && reply.api_error.is_none()
+                    && let Some(model) = reply.model.as_deref().filter(|m| *m != "<synthetic>")
+                {
+                    facts.model = Some(model.to_owned());
+                    facts.context = reply.context;
+                }
+                for block in reply.blocks.iter().rev() {
+                    let ReplyBlock::Tool(call) = block else {
+                        continue;
+                    };
+                    let result = self.result_of(&call.id).map(|(o, _)| o);
+                    if let (
+                        Some(path),
+                        Some(ToolDetail::Patch {
+                            added,
+                            removed,
+                            created,
+                            ..
+                        }),
+                    ) = (
+                        call.subject.as_deref(),
+                        result.and_then(|o| o.detail.as_ref()),
+                    ) {
+                        match files.get(path) {
+                            Some(&at) => {
+                                let file = &mut facts.files[at];
+                                file.added += added;
+                                file.removed += removed;
+                                file.created |= created;
+                            }
+                            None => {
+                                files.insert(path, facts.files.len());
+                                facts.files.push(ChangedFile {
+                                    path: path.to_owned(),
+                                    added: *added,
+                                    removed: *removed,
+                                    created: *created,
+                                });
+                            }
+                        }
+                    }
+                    if let Some(job) = side_job(call, result) {
+                        facts.jobs.push(job);
+                    }
+                }
+            }
+        }
+        facts
     }
 
     /// Turns a parsed conversation line into what is kept of it.
@@ -847,7 +953,7 @@ impl Transcript {
                 } else if user.compact_summary {
                     RecBody::Summary(text_of(&user.content).into_boxed_str())
                 } else {
-                    self.user_body(user.content, &source)
+                    self.user_body(user.content, user.tool_use_result, &source)
                 };
                 (Role::User, body)
             }
@@ -861,7 +967,16 @@ impl Transcript {
                         ContentBlock::ToolUse(t) => {
                             self.names.id(&t.id);
                             let input = serde_json::to_string(&t.input).unwrap_or_default();
+                            let agent = matches!(t.name.as_str(), "Agent" | "Task")
+                                .then(|| t.input.get("subagent_type").and_then(Value::as_str))
+                                .flatten()
+                                .map(str::to_owned);
                             ReplyBlock::Tool(Box::new(ToolCall {
+                                subject: subject(&t.name, &t.input),
+                                agent,
+                                background: t.input.get("run_in_background")
+                                    == Some(&Value::Bool(true)),
+                                time: None,
                                 id: t.id,
                                 name: t.name,
                                 input: preview(&input, source(i)),
@@ -886,6 +1001,7 @@ impl Transcript {
                     model: a.model,
                     blocks,
                     api_error: a.api_error,
+                    context: a.usage.map(|u| u.context()),
                 }));
                 (Role::Assistant, body)
             }
@@ -962,12 +1078,24 @@ impl Transcript {
     }
 
     /// A user line that is not injected and not a compaction summary.
-    fn user_body(&mut self, content: UserContent, source: &dyn Fn(usize) -> PayloadRef) -> RecBody {
+    fn user_body(
+        &mut self,
+        content: UserContent,
+        tool_use_result: Option<ToolUseResult>,
+        source: &dyn Fn(usize) -> PayloadRef,
+    ) -> RecBody {
         if let UserContent::Blocks(blocks) = &content
             && blocks
                 .iter()
                 .any(|b| matches!(b, ContentBlock::ToolResult(_)))
         {
+            // The line's structured result belongs to its tool result only when it has one.
+            let single = blocks
+                .iter()
+                .filter(|b| matches!(b, ContentBlock::ToolResult(_)))
+                .count()
+                == 1;
+            let detail = tool_use_result.filter(|_| single).as_ref().and_then(detail);
             let mut results = Vec::new();
             for (j, block) in blocks.iter().enumerate() {
                 match block {
@@ -980,6 +1108,8 @@ impl Transcript {
                                 text: preview(&text, source(j)),
                                 is_error: r.is_error,
                                 images,
+                                time: None,
+                                detail: detail.clone(),
                             },
                         ));
                     }
@@ -1080,6 +1210,136 @@ fn notice(kind: String, level: Option<String>, text: String, retracted: Vec<u32>
         text,
         retracted,
     }))
+}
+
+/// The field a tool row shows for each tool Hive summarizes, as `subject`: its first line,
+/// cut to [`SUBJECT_BYTES`], with an ellipsis when anything was left out.
+fn subject(name: &str, input: &Value) -> Option<String> {
+    let field = match name {
+        "Read" | "Edit" | "Write" | "MultiEdit" => "file_path",
+        "NotebookEdit" => "notebook_path",
+        "Bash" | "PowerShell" => "command",
+        "Grep" | "Glob" => "pattern",
+        "Agent" | "Task" => "description",
+        "Skill" => "skill",
+        "WebFetch" => "url",
+        "WebSearch" | "ToolSearch" => "query",
+        _ => return None,
+    };
+    let text = input.get(field)?.as_str()?;
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default().trim_end();
+    let mut end = first.len().min(SUBJECT_BYTES);
+    while !first.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = end < first.len() || lines.next().is_some();
+    Some(if cut {
+        format!("{}\u{2026}", &first[..end])
+    } else {
+        first.to_owned()
+    })
+}
+
+/// A tool result's summary, from the shape of its structured copy.
+fn detail(r: &ToolUseResult) -> Option<ToolDetail> {
+    if let (Some("create"), Some(content)) = (r.kind.as_deref(), r.content.as_deref()) {
+        let head: Vec<String> = content
+            .lines()
+            .take(PATCH_HEAD_LINES)
+            .map(|l| format!("+{l}"))
+            .collect();
+        let added = content.lines().count() as u32;
+        return Some(ToolDetail::Patch {
+            added,
+            removed: 0,
+            created: true,
+            more: added - head.len() as u32,
+            head,
+        });
+    }
+    if !r.patch.is_empty() {
+        let (mut added, mut removed, mut total) = (0, 0, 0);
+        let mut head = Vec::new();
+        for line in patch_iter(r) {
+            match line.as_bytes().first() {
+                Some(b'+') => added += 1,
+                Some(b'-') => removed += 1,
+                _ => {}
+            }
+            total += 1;
+            if head.len() < PATCH_HEAD_LINES {
+                head.push(line.into_owned());
+            }
+        }
+        return Some(ToolDetail::Patch {
+            added,
+            removed,
+            created: false,
+            more: total - head.len() as u32,
+            head,
+        });
+    }
+    if let Some(lines) = r.read_lines {
+        return Some(ToolDetail::Lines {
+            lines,
+            total: r.total_lines,
+        });
+    }
+    r.files.map(|files| ToolDetail::Matches {
+        files,
+        lines: r.lines.filter(|_| r.mode.as_deref() == Some("content")),
+    })
+}
+
+/// A patch's lines in unified-diff order, each hunk led by its `@@` header.
+fn patch_iter(r: &ToolUseResult) -> impl Iterator<Item = Cow<'_, str>> {
+    r.patch.iter().flat_map(|h| {
+        let header = format!(
+            "@@ -{},{} +{},{} @@",
+            h.old_start, h.old_lines, h.new_start, h.new_lines
+        );
+        std::iter::once(Cow::Owned(header)).chain(h.lines.iter().map(|l| Cow::Borrowed(l.as_str())))
+    })
+}
+
+/// The whole patch a tool row's detail heads: what `payload` hands back for it.
+pub(crate) fn patch_lines(r: &ToolUseResult) -> Option<Vec<String>> {
+    if let (Some("create"), Some(content)) = (r.kind.as_deref(), r.content.as_deref()) {
+        return Some(content.lines().map(|l| format!("+{l}")).collect());
+    }
+    if r.patch.is_empty() {
+        return None;
+    }
+    Some(patch_iter(r).map(Cow::into_owned).collect())
+}
+
+/// The side job a tool call started, if it started one: a subagent, or a shell in the
+/// background.
+fn side_job(call: &ToolCall, result: Option<&ToolOutcome>) -> Option<SideJob> {
+    let (kind, name, detail) = match call.name.as_str() {
+        "Agent" | "Task" => (
+            "agent",
+            call.agent.clone().unwrap_or_else(|| call.name.clone()),
+            call.subject.clone(),
+        ),
+        "Bash" | "PowerShell" if call.background => {
+            ("shell", call.subject.clone().unwrap_or_default(), None)
+        }
+        _ => return None,
+    };
+    let state = match result {
+        None => "started",
+        Some(o) if o.is_error => "failed",
+        Some(_) => "done",
+    };
+    Some(SideJob {
+        id: call.id.clone(),
+        kind: kind.into(),
+        name,
+        detail,
+        state: state.into(),
+    })
 }
 
 fn preview(full: &str, source: PayloadRef) -> Preview {

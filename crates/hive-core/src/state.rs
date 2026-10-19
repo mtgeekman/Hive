@@ -19,7 +19,7 @@ use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::Live;
 use crate::overview::{self, Overview};
-use crate::render::{Item, PayloadRef};
+use crate::render::{Item, PayloadRef, SessionFacts};
 use crate::transcript::open::{OpenTranscript, Payload};
 
 /// Items in one page of a session: the first screen, and each "earlier" step after it.
@@ -217,6 +217,21 @@ impl State {
         let open = lock(&shared);
         open.payload(source)
             .map_err(|e| format!("cannot read that payload: {e}"))
+    }
+
+    /// The whole patch an edit's tool row heads, `source` being its result's preview source.
+    pub fn patch(&self, id: &str, source: PayloadRef) -> Result<Vec<String>, String> {
+        let shared = self.opened(id)?;
+        let open = lock(&shared);
+        open.patch(source)
+            .map_err(|e| format!("cannot read that patch: {e}"))
+    }
+
+    /// What an open session's history says beside its rows, as far as it has been read.
+    pub fn facts(&self, id: &str) -> Result<SessionFacts, String> {
+        let shared = self.opened(id)?;
+        let open = lock(&shared);
+        Ok(open.model().facts())
     }
 
     fn opened(&self, id: &str) -> Result<Shared, String> {

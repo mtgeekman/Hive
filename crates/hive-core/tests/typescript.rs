@@ -53,6 +53,10 @@ fn no_body_field_collides_with_the_tag() {
                 ReplyBlock::Tool(Box::new(ToolCall {
                     id: "t".into(),
                     name: "Bash".into(),
+                    subject: None,
+                    agent: None,
+                    background: false,
+                    time: None,
                     input: preview(),
                     result: None,
                 })),

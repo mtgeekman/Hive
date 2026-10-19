@@ -14,7 +14,9 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::claude_paths;
-use crate::render::{Change, PayloadRef, Transcript, command_output, text_of, tool_result_text};
+use crate::render::{
+    Change, PayloadRef, Transcript, command_output, patch_lines, text_of, tool_result_text,
+};
 use crate::transcript::line::{self, Body, Line};
 use crate::transcript::read::{Backward, CHUNK, Forward, Growth, MAX_LINE};
 
@@ -147,18 +149,7 @@ impl OpenTranscript {
 
     /// The whole payload a preview or an attachment points at.
     pub fn payload(&self, source: PayloadRef) -> io::Result<Payload> {
-        let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
-        let mut file = claude_paths::open(&self.path)?;
-        // The line's range leaves out its newline, and a `\r` before it.
-        let mut bytes = read_at_most(&mut file, source.offset, source.len + 2)?;
-        let len = source.len as usize;
-        match &bytes.get(len..) {
-            Some([b'\n', ..]) | Some([b'\r', b'\n']) => bytes.truncate(len),
-            _ => return Err(bad("the payload's line no longer ends where it did")),
-        }
-        let Line::Message(message) = line::parse(&bytes).line else {
-            return Err(bad("the payload's line is not a conversation line"));
-        };
+        let message = self.line_at(source)?;
         let block = source.block as usize;
         let blocks = match message.body {
             Body::Assistant(a) => a.content,
@@ -207,6 +198,38 @@ impl OpenTranscript {
             ContentBlock::Unknown(_) => return Err(bad("a block Hive does not model")),
         })
     }
+
+    /// The whole patch a tool result's `Patch` detail heads, `source` being the result's
+    /// preview source: one string per line, as the detail's head has them.
+    pub fn patch(&self, source: PayloadRef) -> io::Result<Vec<String>> {
+        let Body::User(user) = self.line_at(source)?.body else {
+            return Err(bad("the patch's line is not a tool result"));
+        };
+        user.tool_use_result
+            .as_ref()
+            .and_then(patch_lines)
+            .ok_or_else(|| bad("the tool result carries no patch"))
+    }
+
+    /// The conversation line `source` points at, read again from disk.
+    fn line_at(&self, source: PayloadRef) -> io::Result<line::Message> {
+        let mut file = claude_paths::open(&self.path)?;
+        // The line's range leaves out its newline, and a `\r` before it.
+        let mut bytes = read_at_most(&mut file, source.offset, source.len + 2)?;
+        let len = source.len as usize;
+        match &bytes.get(len..) {
+            Some([b'\n', ..]) | Some([b'\r', b'\n']) => bytes.truncate(len),
+            _ => return Err(bad("the payload's line no longer ends where it did")),
+        }
+        match line::parse(&bytes).line {
+            Line::Message(message) => Ok(*message),
+            _ => Err(bad("the payload's line is not a conversation line")),
+        }
+    }
+}
+
+fn bad(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why.to_owned())
 }
 
 /// A line's whole text as its preview showed it: a slash command's output without the tags
