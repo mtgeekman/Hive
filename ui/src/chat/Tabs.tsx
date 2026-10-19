@@ -1,0 +1,83 @@
+// The project's sessions as tabs, newest first, as the design canvas draws them: up to
+// `TAB_COUNT` tabs, the one showing always among them, and the rest behind "+N older".
+
+import { useState } from "react";
+import { useNow } from "../clock";
+import type { SessionSummary } from "../generated/core";
+import { ago } from "../hive/fade";
+import { useHive } from "../store";
+
+export const TAB_COUNT = 6;
+
+/** The tabs shown and the sessions left behind "+N older", for the session showing. */
+export function tabsFor(sessions: SessionSummary[], current: string): { shown: SessionSummary[]; older: SessionSummary[] } {
+  const shown = sessions.slice(0, TAB_COUNT);
+  if (!shown.some((s) => s.id === current)) {
+    const showing = sessions.find((s) => s.id === current);
+    if (showing) shown.splice(TAB_COUNT - 1, 1, showing);
+  }
+  const ids = new Set(shown.map((s) => s.id));
+  return { shown, older: sessions.filter((s) => !ids.has(s.id)) };
+}
+
+export function sessionName(s: SessionSummary): string {
+  return s.title ?? s.lastPrompt ?? s.id;
+}
+
+function state(s: SessionSummary): "running" | "live" | "idle" {
+  return s.live === "busy" ? "running" : s.live === "idle" ? "live" : "idle";
+}
+
+export function Tabs({ project, sessions, current }: { project: string; sessions: SessionSummary[]; current: string }) {
+  const openSession = useHive((s) => s.openSession);
+  const now = useNow();
+  const [menu, setMenu] = useState(false);
+  const { shown, older } = tabsFor(sessions, current);
+  return (
+    <div className="tabs-bar">
+      <div className="tabs" role="tablist" aria-label="Sessions in this project">
+        {shown.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            aria-selected={s.id === current}
+            className={`tab${s.id === current ? " current" : ""}`}
+            title={sessionName(s)}
+            onClick={() => openSession(project, s.id)}
+          >
+            <span className={`tab-dot ${state(s)}${s.live === "busy" ? " pulse" : ""}`} aria-hidden="true" />
+            <span className="tab-name">{sessionName(s)}</span>
+            <span className="tab-ago mono">{s.live === "notLive" ? ago(s.modifiedMs, now) : state(s)}</span>
+          </button>
+        ))}
+      </div>
+      {older.length > 0 && (
+        <div className="older">
+          <button type="button" className="older-button" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+            +{older.length} older
+          </button>
+          {menu && (
+            <div className="older-menu" role="menu" aria-label="Older sessions">
+              {older.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="menuitem"
+                  className="older-item"
+                  onClick={() => {
+                    setMenu(false);
+                    openSession(project, s.id);
+                  }}
+                >
+                  <span className="tab-name">{sessionName(s)}</span>
+                  <span className="tab-ago mono">{ago(s.modifiedMs, now)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -6,6 +6,7 @@ import { App } from "./App";
 import { createFake, type Fake, type FakeOptions } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { loaded } from "./test-items";
 
 const initial = useHive.getState();
 const realResizeObserver = globalThis.ResizeObserver;
@@ -44,9 +45,10 @@ async function pageToStart() {
   for (let i = 0; i < 10; i++) {
     const button = screen.queryByRole("button", { name: "Show earlier messages" });
     if (!button) return;
-    const before = document.querySelectorAll(".row").length;
+    const before = loaded("atlas-s0").length;
     fireEvent.click(button);
-    await waitFor(() => expect(document.querySelectorAll(".row").length).toBeGreaterThan(before));
+    await waitFor(() => expect(loaded("atlas-s0").length).toBeGreaterThan(before));
+    await waitFor(() => expect(useHive.getState().sessions["atlas-s0"]?.loading).toBe(false));
   }
 }
 
@@ -58,8 +60,8 @@ describe("Phase 4 review", () => {
     act(() => fake.finishHistory("atlas-s0", "reply:atlas-s0-r119"));
     await waitFor(() => expect(useHive.getState().sessions["atlas-s0"]?.complete).toBe(true));
     await pageToStart();
-    expect(screen.getAllByText("Reply 119")).toHaveLength(1);
-    expect(screen.getByText("Prompt 0 in atlas-s0")).toBeDefined();
+    expect(loaded("atlas-s0").filter((line) => line === "Reply 119")).toHaveLength(1);
+    expect(loaded("atlas-s0")).toContain("Prompt 0 in atlas-s0");
     // Where the finished history put it: first, not where the first page showed it.
     expect(useHive.getState().sessions["atlas-s0"]!.items[0]!.id).toBe("reply:atlas-s0-r119");
   });

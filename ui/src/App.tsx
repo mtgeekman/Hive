@@ -3,7 +3,7 @@ import { Banners } from "./chrome/Banners";
 import { Header } from "./chrome/Header";
 import { HiveView } from "./hive/HiveView";
 import { Palette } from "./palette/Palette";
-import { SessionView } from "./session/SessionView";
+import { ChatView } from "./chat/ChatView";
 import { useHive } from "./store";
 import "./shell.css";
 
@@ -42,7 +42,7 @@ export function App() {
       </div>
       {view.kind === "session" && (
         <div className="view">
-          <SessionView />
+          <ChatView />
         </div>
       )}
       {paletteOpen && <Palette />}

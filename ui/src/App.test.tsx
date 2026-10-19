@@ -4,6 +4,7 @@ import { App } from "./App";
 import { createFake, type Fake, type FakeOptions } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { loaded } from "./test-items";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -214,10 +215,10 @@ describe("the session view", () => {
     start({ projects: 20 });
     fireEvent.click(await tile("ember"));
     await screen.findByText("Reply 119");
-    const sessions = screen.getByRole("complementary", { name: "Sessions in this project" });
-    fireEvent.click(within(sessions).getByRole("button", { name: /ember session 2/ }));
+    const sessions = screen.getByRole("tablist", { name: "Sessions in this project" });
+    fireEvent.click(within(sessions).getByRole("tab", { name: /ember session 2/ }));
     await waitFor(() => expect(calls("openSession")).toHaveLength(2));
-    fireEvent.click(within(sessions).getByRole("button", { name: /ember session 1/ }));
+    fireEvent.click(within(sessions).getByRole("tab", { name: /ember session 1/ }));
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.click(await tile("ember"));
     await screen.findByText("Reply 119");
@@ -248,13 +249,15 @@ describe("the session view", () => {
     start();
     fireEvent.click(await tile("atlas"));
     await screen.findByText("Reply 119");
-    expect(screen.queryByText("Prompt 20 in atlas-s0")).toBeNull();
+    expect(loaded("atlas-s0")).not.toContain("Prompt 20 in atlas-s0");
     fireEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
-    expect(await screen.findByText("Prompt 20 in atlas-s0")).toBeDefined();
+    await waitFor(() => expect(loaded("atlas-s0")[0]).toBe("Prompt 20 in atlas-s0"));
     expect(calls("earlier")).toEqual(["earlier atlas-s0 70000"]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show earlier messages" })).toHaveProperty("disabled", false));
     fireEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
-    expect(await screen.findByText("Prompt 0 in atlas-s0")).toBeDefined();
+    await waitFor(() => expect(loaded("atlas-s0")[0]).toBe("Prompt 0 in atlas-s0"));
     expect(screen.queryByRole("button", { name: "Show earlier messages" })).toBeNull();
+    expect(screen.getByText("The start of this session")).toBeDefined();
   });
 
   test("an earlier page asked for before the history is read waits for it", async () => {
@@ -264,7 +267,7 @@ describe("the session view", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
     expect(await screen.findByRole("button", { name: "Reading earlier messages…" })).toBeDefined();
     act(() => fake.finishHistory("atlas-s0"));
-    expect(await screen.findByText("Prompt 20 in atlas-s0")).toBeDefined();
+    await waitFor(() => expect(loaded("atlas-s0")[0]).toBe("Prompt 20 in atlas-s0"));
     expect(calls("earlier")).toEqual(["earlier atlas-s0 70000", "earlier atlas-s0 70000"]);
   });
 });

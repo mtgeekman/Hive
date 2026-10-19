@@ -1,0 +1,186 @@
+// One tool call in a reply, as the design canvas draws it: a one-line row (name, subject, what
+// the result says, how long it took) that opens onto its output; an edit shows its diff; a call
+// that started a subagent or a background shell shows as a side-job notice.
+
+import { memo } from "react";
+import type { ToolCall } from "../generated/core";
+import { rowKey, sourceKey, useHive } from "../store";
+import { duration, headLines, relativePath, toolMeta } from "./format";
+import { inputLine } from "./rows";
+
+/** Output lines a closed-up result shows when opened, before "Show all". */
+const OUTPUT_LINES = 8;
+/** The most of a whole payload shown in one row, in characters. */
+const SHOWN_MAX = 100_000;
+
+type Props = { session: string; call: ToolCall; root: string | null };
+
+function isSideJob(call: ToolCall): boolean {
+  return (
+    call.name === "Agent" ||
+    call.name === "Task" ||
+    (call.background && (call.name === "Bash" || call.name === "PowerShell"))
+  );
+}
+
+function stateLabel(call: ToolCall): string {
+  const result = call.result;
+  if (result === null) return "no result";
+  const took = duration(call.time, result.time);
+  const state = result.isError ? "failed" : "done";
+  return took ? `${state} · ${took}` : state;
+}
+
+function SideJobRow({ call }: { call: ToolCall }) {
+  const agent = call.name === "Agent" || call.name === "Task";
+  const failed = call.result?.isError ?? false;
+  return (
+    <div className={`job-row${failed ? " failed" : ""}`}>
+      <span className="job-hex hex" aria-hidden="true" />
+      <span>
+        Started <strong>{agent ? (call.agent ?? call.name) : "a background shell"}</strong> as a side job
+      </span>
+      {call.subject && <span className="job-detail">{call.subject}</span>}
+      <span className="job-state mono">{stateLabel(call)}</span>
+    </div>
+  );
+}
+
+function useOpen(session: string, id: string, initial: boolean): [boolean, () => void] {
+  const key = rowKey(session, id);
+  const stored = useHive((s) => s.expanded[key]);
+  const setExpanded = useHive((s) => s.setExpanded);
+  const open = stored ?? initial;
+  return [open, () => setExpanded(key, !open)];
+}
+
+function PatchLines({ lines }: { lines: string[] }) {
+  return (
+    <div className="diff">
+      {lines.map((line, i) => {
+        const kind =
+          line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
+        return (
+          <div key={i} className={`diff-line ${kind}`}>
+            {line || " "}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function EditRow({ session, call, root }: Props) {
+  const result = call.result!;
+  const detail = result.detail;
+  const [open, toggle] = useOpen(session, call.id, true);
+  const key = sourceKey(session, result.text.source);
+  const whole = useHive((s) => s.patches[key]);
+  const loadPatch = useHive((s) => s.loadPatch);
+  if (detail?.kind !== "patch") return null;
+  const lines = whole?.state === "done" ? whole.value : detail.head;
+  const took = duration(call.time, result.time);
+  return (
+    <div className="tool">
+      <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+        <span className="tool-name">{call.name}</span>{" "}
+        <span className="tool-subject">{call.subject ? relativePath(call.subject, root) : ""}</span>{" "}
+        {detail.created && <span className="tool-meta">new file </span>}
+        <span className="diff-added mono">+{detail.added}</span>{" "}
+        <span className="diff-removed mono">−{detail.removed}</span>{" "}
+        {took && <span className="tool-meta">{took}</span>}
+      </button>
+      {open && (
+        <div className="tool-body">
+          <PatchLines lines={lines} />
+          {whole?.state !== "done" && detail.more > 0 && (
+            <button
+              type="button"
+              className="tool-more"
+              disabled={whole?.state === "loading"}
+              onClick={() => loadPatch(session, result.text.source)}
+            >
+              {whole?.state === "loading" ? "Reading the patch…" : `… ${detail.more} more lines`}
+            </button>
+          )}
+          {whole?.state === "failed" && <div className="tool-error">{whole.error}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Output({ session, call }: { session: string; call: ToolCall }) {
+  const result = call.result!;
+  const key = sourceKey(session, result.text.source);
+  const whole = useHive((s) => s.payloads[key]);
+  const loadPayload = useHive((s) => s.loadPayload);
+  if (whole?.state === "done" && whole.value.kind === "text") {
+    const text = whole.value.text;
+    return (
+      <pre className="tool-output">
+        {text.length > SHOWN_MAX ? text.slice(0, SHOWN_MAX) : text}
+        {text.length > SHOWN_MAX && `\n… ${text.length - SHOWN_MAX} more characters not shown`}
+      </pre>
+    );
+  }
+  const { lines, more } = headLines(result.text.text, OUTPUT_LINES);
+  const cut = more > 0 || result.text.fullLen > result.text.text.length;
+  return (
+    <>
+      {result.text.text.length > 0 ? (
+        <pre className="tool-output">{lines.join("\n")}</pre>
+      ) : (
+        <div className="tool-meta">No output.</div>
+      )}
+      {result.images > 0 && (
+        <div className="tool-meta">
+          {result.images} {result.images === 1 ? "image" : "images"} in the result
+        </div>
+      )}
+      {cut && (
+        <button
+          type="button"
+          className="tool-more"
+          disabled={whole?.state === "loading"}
+          onClick={() => loadPayload(session, result.text.source)}
+        >
+          {whole?.state === "loading" ? "Reading the output…" : "Show all output"}
+        </button>
+      )}
+      {whole?.state === "failed" && <div className="tool-error">{whole.error}</div>}
+    </>
+  );
+}
+
+function PlainRow({ session, call, root }: Props) {
+  const result = call.result;
+  const [open, toggle] = useOpen(session, call.id, result?.isError ?? false);
+  const subject = call.subject ? relativePath(call.subject, root) : inputLine(call.input.text);
+  const meta = toolMeta(call);
+  const took = result ? duration(call.time, result.time) : null;
+  return (
+    <div className={`tool${result?.isError ? " failed" : ""}`}>
+      <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+        <span className="tool-name">{call.name}</span>{" "}
+        <span className="tool-subject">{subject}</span>{" "}
+        {meta && <span className="tool-meta">{meta} </span>}
+        {result === null && <span className="tool-meta">no result</span>}
+        {result?.isError && <span className="tool-failed mono">failed </span>}
+        {took && <span className="tool-meta">{took}</span>}
+      </button>
+      {open && (
+        <div className="tool-body">
+          {call.subject === null && <pre className="tool-input">{call.input.text}</pre>}
+          {result ? <Output session={session} call={call} /> : <div className="tool-meta">No result was written.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export const ToolRow = memo(function ToolRow({ session, call, root }: Props) {
+  if (isSideJob(call)) return <SideJobRow call={call} />;
+  if (call.result?.detail?.kind === "patch") return <EditRow session={session} call={call} root={root} />;
+  return <PlainRow session={session} call={call} root={root} />;
+});

@@ -1,0 +1,57 @@
+/* Highlighted code in Hive's palette (highlight.js classes); the theme is Hive's own, so nothing
+   is loaded from highlight.js's style sheets. */
+
+.hljs {
+  color: #d5dbe4;
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: #6b7686;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-built_in {
+  color: #6ab7ff;
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-symbol {
+  color: #a8ddb5;
+}
+
+.hljs-number,
+.hljs-variable,
+.hljs-template-variable {
+  color: #f6cb6e;
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: #c3e0fc;
+}
+
+.hljs-type,
+.hljs-title.class_,
+.hljs-attr,
+.hljs-attribute {
+  color: #e9b48a;
+}
+
+.hljs-deletion {
+  color: #f0b4a6;
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}

@@ -1,6 +1,6 @@
-// How the read-only session view groups items: a run of abandoned items (a rewind, an edited
-// prompt, a retried reply) folds into one "earlier attempt" row, as the user decided for the
-// render model in Phase 3.
+// How the chat groups items: a run of abandoned items (a rewind, an edited prompt, a retried
+// reply) folds into one "earlier attempt" row, as the user decided for the render model in
+// Phase 3.
 
 import type { Item } from "../generated/core";
 

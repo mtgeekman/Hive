@@ -6,6 +6,7 @@ import { App } from "./App";
 import { createFake, type Fake, type FakeOptions } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { loaded } from "./test-items";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -76,7 +77,7 @@ describe("Phase 4 re-review", () => {
       answered.open();
       await answered.wait;
     });
-    expect(await screen.findByText("Prompt 20 in atlas-s0")).toBeDefined();
+    await waitFor(() => expect(loaded("atlas-s0")).toContain("Prompt 20 in atlas-s0"));
     expect(calls("earlier")).toHaveLength(2);
   });
 
@@ -125,8 +126,8 @@ describe("Phase 4 re-review", () => {
       await refetched.wait;
     });
     await waitFor(() => expect(calls("earlier")).toHaveLength(1));
-    expect(await screen.findByText("Prompt 20 in atlas-s0")).toBeDefined();
-    expect(screen.getAllByText("Reply 119")).toHaveLength(1);
+    await waitFor(() => expect(loaded("atlas-s0")).toContain("Prompt 20 in atlas-s0"));
+    expect(loaded("atlas-s0").filter((line) => line === "Reply 119")).toHaveLength(1);
   });
 
   test("R2-2c: a first page that answers after the history read does not replace the window", async () => {

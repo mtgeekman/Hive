@@ -1,0 +1,70 @@
+// Small text rules the chat's rows and panels share. Pure, so each is tested on its own.
+
+import type { ToolCall } from "../generated/core";
+
+/** How long a tool ran, from its call's and its result's timestamps; null when either is unknown. */
+export function duration(from: string | null, to: string | null): string | null {
+  if (from === null || to === null) return null;
+  const ms = Date.parse(to) - Date.parse(from);
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${Math.round(seconds - minutes * 60)}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** A token count as the composer and the right panel show it: `41k tokens`. */
+export function tokens(count: number): string {
+  if (count < 1000) return `${count} tokens`;
+  if (count < 1_000_000) {
+    const k = count / 1000;
+    return `${k < 10 ? k.toFixed(1).replace(/\.0$/, "") : Math.round(k)}k tokens`;
+  }
+  return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}M tokens`;
+}
+
+/** `path` relative to the project's folder when it is inside it, with either slash. */
+export function relativePath(path: string, root: string | null): string {
+  if (!root) return path;
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const base = norm(root);
+  const full = path.replace(/\\/g, "/");
+  if (full.toLowerCase().startsWith(`${base}/`)) return full.slice(base.length + 1);
+  return path;
+}
+
+/** Two letters for a project's hex on the rail: the initials of its first two words, else its first two letters. */
+export function shortName(name: string): string {
+  const words = name
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .split(/[\s\-_.]+/)
+    .filter((w) => w.length > 0);
+  if (words.length >= 2) return words[0]![0]! + words[1]![0]!;
+  return (words[0] ?? name).slice(0, 2);
+}
+
+/** What a tool row says after its subject, from the result's detail. */
+export function toolMeta(call: ToolCall): string | null {
+  const result = call.result;
+  if (result === null) return null;
+  const detail = result.detail;
+  switch (detail?.kind) {
+    case "lines":
+      return detail.total !== null && detail.total > detail.lines
+        ? `${detail.lines} of ${detail.total} lines`
+        : `${detail.lines} ${detail.lines === 1 ? "line" : "lines"}`;
+    case "matches": {
+      const files = `${detail.files} ${detail.files === 1 ? "file" : "files"}`;
+      return detail.lines === null ? files : `${detail.lines} ${detail.lines === 1 ? "match" : "matches"} · ${files}`;
+    }
+    default:
+      return null;
+  }
+}
+
+/** A tool's output cut to its first `max` lines, and how many lines were left out. */
+export function headLines(text: string, max: number): { lines: string[]; more: number } {
+  const lines = text.replace(/\n$/, "").split("\n");
+  return { lines: lines.slice(0, max), more: Math.max(0, lines.length - max) };
+}
