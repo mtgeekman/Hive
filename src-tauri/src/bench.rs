@@ -24,14 +24,20 @@ pub fn bench_mode() -> bool {
     enabled()
 }
 
-/// What `cargo xtask launch-bench` tells the bench script: the largest session on disk, whose
-/// cold open is the spec's worst case (`HIVE_BENCH_LARGEST`, a session id).
+/// What `cargo xtask launch-bench` tells the bench script: the largest sessions on disk, largest
+/// first (`HIVE_BENCH_LARGEST`, session ids joined by commas); the first one shown is opened
+/// cold, the spec's worst case.
 #[tauri::command]
 pub fn bench_config() -> Result<serde_json::Value, String> {
     if !enabled() {
         return Err("Hive is not in bench mode".into());
     }
-    let largest = std::env::var("HIVE_BENCH_LARGEST").ok();
+    let largest: Vec<String> = std::env::var("HIVE_BENCH_LARGEST")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
     Ok(serde_json::json!({ "largest": largest }))
 }
 

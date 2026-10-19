@@ -163,30 +163,40 @@ fn run_no_write(source: Option<PathBuf>, copy: Option<PathBuf>, keep: bool) -> E
     }
 }
 
+/// Sessions launch-bench hands the app as worst-case candidates, largest first.
+const LARGEST_CANDIDATES: usize = 5;
+
 fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
     use launch_bench::{
         COLD_OPEN_BUDGET_MS, LAUNCH_BUDGET_MS, MEMORY_BUDGET_MB, SWITCH_BUDGET_MS, summarize,
     };
-    // The worst case for a cold open: the largest top-level session on disk.
-    let largest = hive_core::claude_paths::ClaudeRoot::for_current_user().and_then(|root| {
-        let index = hive_core::index::Index::scan(&root);
-        index
-            .projects
-            .iter()
-            .flat_map(|p| &p.sessions)
-            .max_by_key(|s| s.size)
-            .map(|s| (s.id.clone(), s.size))
-    });
-    if let Some((id, size)) = &largest {
+    // The worst case for a cold open: the largest top-level sessions on disk, largest first; the
+    // bench opens the first one shown, so a hidden project does not lose the measurement.
+    let largest: Vec<(String, u64)> = hive_core::claude_paths::ClaudeRoot::for_current_user()
+        .map(|root| {
+            let index = hive_core::index::Index::scan(&root);
+            let mut sessions: Vec<(String, u64)> = index
+                .projects
+                .iter()
+                .flat_map(|p| &p.sessions)
+                .map(|s| (s.id.clone(), s.size))
+                .collect();
+            sessions.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+            sessions.truncate(LARGEST_CANDIDATES);
+            sessions
+        })
+        .unwrap_or_default();
+    if let Some((id, size)) = largest.first() {
         println!(
-            "largest session: {id} ({:.1} MB)",
-            *size as f64 / (1024.0 * 1024.0)
+            "largest session: {id} ({:.1} MB), and {} more in case it is hidden",
+            *size as f64 / (1024.0 * 1024.0),
+            largest.len() - 1
         );
     }
     let args = launch_bench::Args {
         exe,
         runs: runs.max(1),
-        largest: largest.map(|(id, _)| id),
+        largest: largest.into_iter().map(|(id, _)| id).collect(),
     };
     let runs = match launch_bench::run(&args) {
         Ok(runs) => runs,
@@ -298,10 +308,12 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
     println!(
         "pillar 2 during the switches (live tick paused): {opened} transcripts parsed, {started} processes started"
     );
-    if args.largest.is_some() && runs.iter().all(|r| !r.largest_shown) {
-        println!("the largest session is in a hidden project, so its cold open was not measured");
+    if !args.largest.is_empty() && runs.iter().all(|r| !r.largest_shown) {
+        println!(
+            "the largest sessions are all in hidden projects, so the worst-case cold open was not measured"
+        );
     }
-    for problem in launch_bench::problems(&runs, args.largest.as_deref()) {
+    for problem in launch_bench::problems(&runs) {
         eprintln!("launch-bench: {problem}");
         over = true;
     }

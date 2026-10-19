@@ -4,9 +4,10 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import hljs from "highlight.js/lib/core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { chooseLargest } from "./bench";
 import { HIGHLIGHT_KEPT_CHARS, highlight } from "./chat/code";
 import { createFake, type Fake } from "./fake";
-import type { Item, ReplyBlock, SessionPage, ToolCall } from "./generated/core";
+import type { Item, ReplyBlock, SessionPage, Tile, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 
@@ -112,4 +113,22 @@ describe("Phase 5a re-review", () => {
     expect(spy.mock.calls.length).toBe(before + 1);
   });
 
+  test("RR5: the worst-case open takes the largest session shown, past one in a hidden project", () => {
+    const tile = (key: string, ids: string[]): Tile => ({
+      key,
+      name: key,
+      path: key,
+      cell: { q: 0, r: 0 },
+      hue: 0,
+      lastActiveMs: 0,
+      sessions: ids.map((id) => ({ id, title: null, lastPrompt: null, modifiedMs: 0, live: "notLive" })),
+      live: 0,
+      busy: 0,
+    });
+    // "huge" sits in a hidden project: no tile holds it.
+    const tiles = [tile("a", ["a1", "second"]), tile("b", ["b1"])];
+    expect(chooseLargest(tiles, ["huge", "second", "b1"])).toEqual({ project: "a", session: "second" });
+    expect(chooseLargest(tiles, ["huge"])).toBeNull();
+    expect(chooseLargest(tiles, [])).toBeNull();
+  });
 });

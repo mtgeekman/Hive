@@ -32,8 +32,9 @@ const RUN_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Args {
     pub exe: PathBuf,
     pub runs: usize,
-    /// The largest session on disk, whose cold open is the worst case.
-    pub largest: Option<String>,
+    /// The largest sessions on disk, largest first; the first one shown is opened cold, the
+    /// worst case.
+    pub largest: Vec<String>,
 }
 
 /// What one run reported.
@@ -64,8 +65,10 @@ pub struct Run {
     pub memory_ten_host_mb: f64,
     pub memory_largest_mb: Option<f64>,
     pub largest_open_ms: Option<f64>,
-    /// Whether the largest session was among the projects shown (a hidden one is not opened).
+    /// Whether one of the largest sessions was among the projects shown (a hidden one is not
+    /// opened), and which.
     pub largest_shown: bool,
+    pub largest_id: Option<String>,
 }
 
 pub struct Summary {
@@ -142,6 +145,7 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             run.memory_largest_mb = mb(&value["memoryLargest"]);
             run.largest_open_ms = value["largestOpenMs"].as_f64();
             run.largest_shown = value["largestShown"] == true;
+            run.largest_id = value["largest"].as_str().map(str::to_owned);
             Ok(true)
         }
         _ => Ok(false),
@@ -151,7 +155,7 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
 /// What the runs got wrong apart from the budgets: a switch that parsed a transcript or started a
 /// process (pillar 2), a cold open whose newest row never showed, a row that moved when earlier
 /// rows came, and a largest session that was shown and not opened.
-pub fn problems(runs: &[Run], largest: Option<&str>) -> Vec<String> {
+pub fn problems(runs: &[Run]) -> Vec<String> {
     let opened: u64 = runs.iter().map(|r| r.opened_during_switches).sum();
     let started: u64 = runs.iter().map(|r| r.started_during_switches).sum();
     let mut found = Vec::new();
@@ -177,13 +181,13 @@ pub fn problems(runs: &[Run], largest: Option<&str>) -> Vec<String> {
     }
     // A largest session in a hidden project is not shown, so not opened: that is the user's
     // layout, not a failure (main says so beside the report).
-    if let Some(id) = largest
-        && runs
-            .iter()
-            .any(|r| r.largest_shown && r.largest_open_ms.is_none())
+    if let Some(r) = runs
+        .iter()
+        .find(|r| r.largest_shown && r.largest_open_ms.is_none())
     {
         found.push(format!(
-            "the largest session ({id}) was shown but its newest row never showed in every run"
+            "the largest session ({}) was shown but its newest row never showed in every run",
+            r.largest_id.as_deref().unwrap_or("unnamed")
         ));
     }
     if opened > 0 {
@@ -221,8 +225,8 @@ fn one(args: &Args) -> Result<Run, String> {
     let started = Instant::now();
     let mut command = Command::new(&args.exe);
     command.env("HIVE_BENCH", "1");
-    if let Some(id) = &args.largest {
-        command.env("HIVE_BENCH_LARGEST", id);
+    if !args.largest.is_empty() {
+        command.env("HIVE_BENCH_LARGEST", args.largest.join(","));
     }
     let mut child = command
         .stdin(Stdio::null())
@@ -294,7 +298,7 @@ mod tests {
             (200.0, Some(300.0))
         );
         assert_eq!(run.largest_open_ms, Some(90.0));
-        assert!(problems(&[run], Some("big")).is_empty());
+        assert!(problems(&[run]).is_empty());
 
         let unstyled = INTERACTIVE.replace(r#""styled":true"#, r#""styled":false"#);
         let error = take(&mut Run::default(), &unstyled, 1.0).unwrap_err();
@@ -315,7 +319,7 @@ mod tests {
         let mut run = Run::default();
         take(&mut run, INTERACTIVE, 1.0).unwrap();
         take(&mut run, &spawned, 0.0).unwrap();
-        let found = problems(&[run], None);
+        let found = problems(&[run]);
         assert!(found.iter().any(|p| p.contains("started")), "{found:?}");
     }
 
@@ -334,18 +338,22 @@ mod tests {
             r#""anchorKept":true,"anchorShiftPx":0.0"#,
             r#""anchorKept":false,"anchorShiftPx":-412.5,"anchorWhy":"the row moved""#,
         ));
-        let hidden = read(&DONE.replace(r#""largestShown":true"#, r#""largestShown":false"#));
-        assert!(problems(&[missed], None)[0].contains("2 cold opens"));
-        assert!(problems(&[moved], None)[0].contains("-412.5 px"));
+        // A real hidden run opens nothing: no tile holds the session, so its open time is null.
+        let hidden = read(&DONE.replace(
+            r#""largest":"big","largestShown":true,"largestOpenMs":90.0"#,
+            r#""largest":null,"largestShown":false,"largestOpenMs":null"#,
+        ));
+        assert!(problems(&[missed])[0].contains("2 cold opens"));
+        assert!(problems(&[moved])[0].contains("-412.5 px"));
         assert!(
-            problems(&[hidden], Some("big")).is_empty(),
+            problems(&[hidden]).is_empty(),
             "R12: a largest session in a hidden project is skipped, not a failure"
         );
         let unopened = read(&DONE.replace(r#""largestOpenMs":90.0"#, r#""largestOpenMs":null"#));
-        assert!(problems(&[unopened], Some("big"))[0].contains("big"));
+        assert!(problems(&[unopened])[0].contains("big"));
         let none = read(&DONE.replace(r#""anchorKept":true"#, r#""anchorKept":null"#));
         assert!(
-            problems(&[none], None).is_empty(),
+            problems(&[none]).is_empty(),
             "no session to check is not a failure"
         );
         let no_memory = DONE.replace(
@@ -365,7 +373,7 @@ mod tests {
         let args = Args {
             exe: PathBuf::from("no-such-hive.exe"),
             runs: 1,
-            largest: None,
+            largest: Vec::new(),
         };
         let error = run(&args).err().unwrap();
         assert!(error.contains("tauri -- build"), "{error}");

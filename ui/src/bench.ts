@@ -18,6 +18,18 @@ import { useHive } from "./store";
 type Memory = { bytes: number; processes: number; gone: number; rootBytes: number };
 
 /**
+ * The largest session shown, of `candidates` (largest first): the bench opens it cold on its
+ * own, as the spec's worst case. One in a hidden project is not shown, so the next is taken.
+ */
+export function chooseLargest(tiles: Tile[], candidates: string[]): { project: string; session: string } | null {
+  for (const session of candidates) {
+    const tile = tiles.find((t) => t.sessions.some((s) => s.id === session));
+    if (tile) return { project: tile.key, session };
+  }
+  return null;
+}
+
+/**
  * The sessions the bench opens cold: the latest of each of the first `count` projects that have
  * one, leaving out the largest session, which is opened cold on its own; a project whose latest
  * session is the largest is skipped.
@@ -233,8 +245,9 @@ export async function runBench(): Promise<void> {
   const styled = first !== null && getComputedStyle(first).position === "absolute";
   await line({ event: "interactive", tiles: tiles.length, styled });
 
-  const config = await invoke<{ largest: string | null }>("bench_config");
-  const chosen = chooseSessions(tiles, config.largest, PROJECTS);
+  const config = await invoke<{ largest: string[] }>("bench_config");
+  const largest = chooseLargest(tiles, config.largest);
+  const chosen = chooseSessions(tiles, largest?.session ?? null, PROJECTS);
   const coldOpenMs: number[] = [];
   let tailMissed = 0;
   for (const { project, session } of chosen) {
@@ -263,12 +276,11 @@ export async function runBench(): Promise<void> {
   const memoryTen = await invoke<Memory>("bench_memory");
 
   // The worst case: the largest session on disk, opened cold, then read to its start.
-  const home = config.largest ? tiles.find((t) => t.sessions.some((s) => s.id === config.largest)) : undefined;
   let largestOpenMs: number | null = null;
   let memoryLargest: Memory | null = null;
-  if (home && config.largest) {
-    largestOpenMs = await coldOpen(home.key, config.largest);
-    await untilState(() => store.getState().sessions[config.largest!]?.complete === true, 30_000);
+  if (largest) {
+    largestOpenMs = await coldOpen(largest.project, largest.session);
+    await untilState(() => store.getState().sessions[largest.session]?.complete === true, 30_000);
     store.getState().back();
     await nextPaint();
     await sleep(SETTLE_MS);
@@ -305,8 +317,8 @@ export async function runBench(): Promise<void> {
       anchorShiftPx: anchor?.shiftPx ?? null,
       anchorWhy: anchor?.why ?? null,
       memoryTen,
-      largest: config.largest,
-      largestShown: home !== undefined,
+      largest: largest?.session ?? null,
+      largestShown: largest !== null,
       largestOpenMs,
       memoryLargest,
       switchMs,
