@@ -92,24 +92,72 @@ export const useHive = create<HiveStore>()((set, get) => {
   }
 
   /**
-   * A session's whole file has been read (or reading it failed). Reading it can drop or move
-   * items the first page showed, so the window shown is fetched again from the finished model.
+   * Per session, the last fetch queued. The fetches that change a session's items (its first
+   * page, the window fetched again after the history, each earlier page) run one after another,
+   * so none answers onto items another has just replaced, and each reads the session as it is
+   * when it runs. Every task handles its own failure.
    */
-  async function historyRead(session: string, error: string | null) {
-    const state = get().sessions[session];
-    if (!state) return;
-    if (error !== null) {
-      patchSession(session, { error });
+  const queues = new Map<string, Promise<void>>();
+
+  function queued(session: string, task: () => Promise<void>): Promise<void> {
+    const run = (queues.get(session) ?? Promise.resolve()).then(task);
+    queues.set(session, run);
+    return run;
+  }
+
+  /** The page before the first item shown, added above it. */
+  async function fetchEarlier(session: string) {
+    const first = get().sessions[session]?.items[0];
+    if (!first) {
+      patchSession(session, { loading: false });
       return;
     }
+    patchSession(session, { loading: true, waiting: false });
     try {
-      const page = await ipc().latest(session, Math.max(state.items.length, PAGE_ITEMS));
-      patchSession(session, { items: page.items, more: page.more, complete: page.complete });
+      const page = await ipc().earlier(session, first.pos);
+      const now = get().sessions[session]!;
+      // An item read while the history was still coming in can turn up again; show it once.
+      const shown = new Set(now.items.map((item) => item.id));
+      const fresh = page.items.filter((item) => !shown.has(item.id));
+      patchSession(session, {
+        items: [...fresh, ...now.items],
+        more: page.more,
+        complete: page.complete || now.complete,
+        loading: false,
+        waiting: page.items.length === 0 && !page.complete,
+      });
     } catch (e) {
-      patchSession(session, { error: errorText(e) });
-      return;
+      patchSession(session, { loading: false, error: errorText(e) });
     }
-    if (state.waiting) await get().earlier(session);
+  }
+
+  /**
+   * A session's whole file has been read (or reading it failed). Reading it can drop or move
+   * items the first page showed, so the window shown is fetched again from the finished model;
+   * an earlier page that came back empty while it was being read is asked for again.
+   */
+  function historyRead(session: string, error: string | null) {
+    return queued(session, async () => {
+      const state = get().sessions[session];
+      if (!state) return;
+      if (error !== null) {
+        patchSession(session, { error });
+        return;
+      }
+      try {
+        const page = await ipc().latest(session, Math.max(state.items.length, PAGE_ITEMS));
+        patchSession(session, {
+          items: page.items,
+          more: page.more,
+          complete: page.complete,
+          error: null,
+        });
+      } catch (e) {
+        patchSession(session, { error: errorText(e) });
+        return;
+      }
+      if (get().sessions[session]?.waiting) await fetchEarlier(session);
+    });
   }
 
   return {
@@ -195,40 +243,27 @@ export const useHive = create<HiveStore>()((set, get) => {
           [session]: { items: [], more: false, complete: false, loading: true, waiting: false, error: null },
         },
       });
-      ipc()
-        .openSession(session)
-        .then((page) =>
+      void queued(session, async () => {
+        try {
+          const page = await ipc().openSession(session);
           patchSession(session, {
             items: page.items,
             more: page.more,
             complete: page.complete,
             loading: false,
-          }),
-        )
-        .catch((e) => patchSession(session, { loading: false, error: errorText(e) }));
+          });
+        } catch (e) {
+          patchSession(session, { loading: false, error: errorText(e) });
+        }
+      });
     },
 
     async earlier(session) {
       const state = get().sessions[session];
-      const first = state?.items[0];
-      if (!state || !first || state.loading) return;
+      if (!state || state.items.length === 0 || state.loading) return;
+      // Marked at once, so the button cannot queue a second page behind this one.
       patchSession(session, { loading: true, waiting: false });
-      try {
-        const page = await ipc().earlier(session, first.pos);
-        const now = get().sessions[session]!;
-        // An item read while the history was still coming in can turn up again; show it once.
-        const shown = new Set(now.items.map((item) => item.id));
-        const fresh = page.items.filter((item) => !shown.has(item.id));
-        patchSession(session, {
-          items: [...fresh, ...now.items],
-          more: page.more,
-          complete: page.complete || now.complete,
-          loading: false,
-          waiting: page.items.length === 0 && !page.complete,
-        });
-      } catch (e) {
-        patchSession(session, { loading: false, error: errorText(e) });
-      }
+      await queued(session, () => fetchEarlier(session));
     },
 
     back() {

@@ -117,10 +117,9 @@ describe("Phase 4 review", () => {
     expect(screen.queryByRole("button", { name: /^atlas,/ })).toBeNull();
   });
 
-  // The review named a hover change as the trigger; React writes className only when the prop
-  // changes, so the trigger is a tile's class prop changing mid-drag: its Ctrl K flash ending.
   // Found by the real-app bench after the F3 fix: Tauri refused `listen` (no capability), the
-  // subscriptions never resolved, and the hive never loaded.
+  // subscriptions were rejected, and the store, waiting on all of them, never took its first
+  // snapshot.
   test("F3: a listener that cannot register still lets the hive load, and says so", async () => {
     start();
     fake.onOverview = () => Promise.reject(new Error("event.listen not allowed"));
@@ -131,6 +130,8 @@ describe("Phase 4 review", () => {
     expect(await screen.findByText(/Live updates are off: event.listen not allowed/)).toBeDefined();
   });
 
+  // The review named a hover change as the trigger; React writes className only when the prop
+  // changes, so the trigger is a tile's class prop changing mid-drag: its Ctrl K flash ending.
   test("F4: a dragged tile keeps its dragging class when its flash ends mid-drag", async () => {
     start();
     await tile("atlas");

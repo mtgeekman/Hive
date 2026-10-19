@@ -68,10 +68,10 @@ fn the_main_window_may_listen_for_hives_events() {
 #[test]
 fn f14_focus_changes_are_reported_once() {
     let mut focus = Focus::new();
-    assert!(focus.is_focused(), "the window starts focused");
+    assert!(focus.is_active(), "the window starts focused");
     assert_eq!(focus.change(true), None);
     assert_eq!(focus.change(false), Some(false));
-    assert!(!focus.is_focused());
+    assert!(!focus.is_active());
     assert_eq!(focus.change(false), None);
     assert_eq!(focus.change(true), Some(true));
 }

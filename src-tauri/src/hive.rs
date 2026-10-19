@@ -13,7 +13,7 @@ use hive_core::live::{LiveWatch, POLL_EVERY};
 use hive_core::overview::{CliStatus, LoginState, check_cli, check_login};
 use hive_core::state::State;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::ready::{Focus, Ready, rescan_timer};
 
@@ -26,8 +26,8 @@ pub struct Hive {
     /// Made by the startup scan, or why it failed.
     state: Ready<Result<Mutex<State>, String>>,
     cli: Mutex<CliStatus>,
-    /// Window focus, for the tick.
-    focus: mpsc::UnboundedSender<bool>,
+    /// Window focus and the bench's pause, for the tick.
+    signals: mpsc::UnboundedSender<Signal>,
     /// Sessions whose history is being read.
     reading: Mutex<HashSet<String>>,
 }
@@ -97,6 +97,13 @@ impl Hive {
     }
 }
 
+/// What the tick hears besides its timers.
+enum Signal {
+    Focus(bool),
+    /// The bench's pause, answered once the tick has acted on it.
+    Pause(bool, oneshot::Sender<()>),
+}
+
 /// The `session-history` event: a session's whole file has been read, or reading it failed.
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,11 +129,11 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| format!("cannot find Hive's settings folder: {e}"))?;
     let root = ClaudeRoot::for_current_user()
         .ok_or("cannot find the user's home folder, so not the Claude data either")?;
-    let (focus, focus_changes) = mpsc::unbounded_channel();
+    let (signals, received) = mpsc::unbounded_channel();
     let hive = Arc::new(Hive {
         state: Ready::new(),
         cli: Mutex::new(CliStatus::default()),
-        focus,
+        signals,
         reading: Mutex::new(HashSet::new()),
     });
     app.manage(hive.clone());
@@ -145,18 +152,30 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         let _ = emitter.emit(CLI_STATUS_EVENT, status);
     });
 
-    tauri::async_runtime::spawn(tick(app.clone(), hive, focus_changes));
+    tauri::async_runtime::spawn(tick(app.clone(), hive, received));
     Ok(())
 }
 
 /// Tells the tick the window gained or lost focus.
 pub fn focused(app: &AppHandle, focused: bool) {
     if let Some(hive) = app.try_state::<Arc<Hive>>() {
-        let _ = hive.focus.send(focused);
+        let _ = hive.signals.send(Signal::Focus(focused));
     }
 }
 
-async fn tick(app: AppHandle, hive: Arc<Hive>, mut focus: mpsc::UnboundedReceiver<bool>) {
+/// Pauses or resumes the live tick for the bench; returns once the tick has acted on it.
+pub async fn pause_for_bench(app: &AppHandle, paused: bool) -> Result<(), String> {
+    let hive = app.try_state::<Arc<Hive>>().ok_or("Hive has not started")?;
+    let (done, acted) = oneshot::channel();
+    hive.signals
+        .send(Signal::Pause(paused, done))
+        .map_err(|_| "the live tick has stopped".to_owned())?;
+    acted
+        .await
+        .map_err(|_| "the live tick has stopped".to_owned())
+}
+
+async fn tick(app: AppHandle, hive: Arc<Hive>, mut signals: mpsc::UnboundedReceiver<Signal>) {
     let mut live = LiveWatch::start(program(), Vec::new(), POLL_EVERY);
     let mut focus_now = Focus::new();
     let mut timer = rescan_timer(POLL_EVERY);
@@ -166,17 +185,23 @@ async fn tick(app: AppHandle, hive: Arc<Hive>, mut focus: mpsc::UnboundedReceive
                 let changed = hive.with_state(move |state| state.set_live(listing)).await;
                 emit_overview(&app, changed);
             }
-            _ = timer.tick(), if focus_now.is_focused() => rescan(&app, &hive).await,
-            Some(event) = focus.recv() => {
-                let Some(now) = focus_now.change(event) else {
-                    continue;
+            _ = timer.tick(), if focus_now.is_active() => rescan(&app, &hive).await,
+            Some(signal) = signals.recv() => {
+                let (changed, done) = match signal {
+                    Signal::Focus(focused) => (focus_now.change(focused), None),
+                    Signal::Pause(paused, done) => (focus_now.pause(paused), Some(done)),
                 };
-                if now {
-                    live.resume();
-                    rescan(&app, &hive).await;
-                    recheck_login(&app, &hive);
-                } else {
-                    live.pause();
+                match changed {
+                    Some(true) => {
+                        live.resume();
+                        rescan(&app, &hive).await;
+                        recheck_login(&app, &hive);
+                    }
+                    Some(false) => live.pause(),
+                    None => {}
+                }
+                if let Some(done) = done {
+                    let _ = done.send(());
                 }
             }
             else => return,

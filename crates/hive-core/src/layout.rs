@@ -145,12 +145,8 @@ impl LayoutStore {
         };
         match migrate(&text) {
             Ok(mut layout) => {
-                let notice = repair_regions(&mut layout).map(|what| {
-                    format!(
-                        "{} held regions Hive repaired ({what}); the repair is saved with the next change",
-                        path.display()
-                    )
-                });
+                let notice = repair_regions(&mut layout)
+                    .map(|what| format!("{} held regions Hive repaired ({what})", path.display()));
                 Loaded {
                     store: store(layout, None),
                     notice,

@@ -57,27 +57,41 @@ impl<T> Ready<Result<T, String>> {
     }
 }
 
-/// The window's focus as the tick last heard it, starting focused.
+/// Whether the live tick runs: while the window is focused and the bench has not paused it. The
+/// two are kept apart so a focus event cannot undo the bench's pause, nor the pause ending
+/// undo a focus loss. Starts focused and unpaused.
 pub struct Focus {
     focused: bool,
+    paused: bool,
 }
 
 impl Focus {
     pub fn new() -> Self {
-        Self { focused: true }
-    }
-
-    pub fn is_focused(&self) -> bool {
-        self.focused
-    }
-
-    /// Takes a focus event; returns the new focus only when it changed.
-    pub fn change(&mut self, focused: bool) -> Option<bool> {
-        if focused == self.focused {
-            return None;
+        Self {
+            focused: true,
+            paused: false,
         }
-        self.focused = focused;
-        Some(focused)
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.focused && !self.paused
+    }
+
+    /// Takes a focus event; returns whether the tick runs, only when that changed.
+    pub fn change(&mut self, focused: bool) -> Option<bool> {
+        self.set(|f| f.focused = focused)
+    }
+
+    /// Takes the bench's pause; returns whether the tick runs, only when that changed.
+    pub fn pause(&mut self, paused: bool) -> Option<bool> {
+        self.set(|f| f.paused = paused)
+    }
+
+    fn set(&mut self, apply: impl FnOnce(&mut Self)) -> Option<bool> {
+        let before = self.is_active();
+        apply(self);
+        let after = self.is_active();
+        (after != before).then_some(after)
     }
 }
 

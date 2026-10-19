@@ -89,6 +89,8 @@ export function HiveView({ active }: { active: boolean }) {
   const now = useNow();
   const [hover, setHover] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
+  // A dropped tile until its place is saved: it stays on top of the tile it lands on.
+  const [settling, setSettling] = useState<string | null>(null);
   const [target, setTarget] = useState<Cell | null>(null);
   const [panning, setPanning] = useState(false);
   const [paint, setPaint] = useState<Paint | null>(null);
@@ -238,8 +240,10 @@ export function HiveView({ active }: { active: boolean }) {
         drag.target = null;
         setDragging(null);
         setTarget(null);
+        setSettling(d.key);
         const settle = () => {
           d.el.style.transform = "";
+          setSettling((key) => (key === d.key ? null : key));
         };
         if (to && !sameCell(to, d.from)) void latest.current.place(d.key, to).finally(settle);
         else settle();
@@ -549,7 +553,7 @@ export function HiveView({ active }: { active: boolean }) {
               lifted={hover === tile.key && !dragging}
               waiting={waitingProjects.has(tile.key)}
               flash={flash === tile.key}
-              dragging={dragging === tile.key}
+              dragging={dragging === tile.key || settling === tile.key}
               handlers={handlers}
             />
           ))}
