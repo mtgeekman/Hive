@@ -11,7 +11,7 @@ use hive_core::cache::Shared;
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::live::{LiveWatch, POLL_EVERY};
 use hive_core::overview::{CliStatus, LoginState, check_cli, check_login};
-use hive_core::state::State;
+use hive_core::state::{State, Window};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, oneshot};
 
@@ -24,7 +24,7 @@ pub const HISTORY_EVENT: &str = "session-history";
 
 pub struct Hive {
     /// Made by the startup scan, or why it failed.
-    state: Ready<Result<Mutex<State>, String>>,
+    state: Ready<Result<Window, String>>,
     cli: Mutex<CliStatus>,
     /// Window focus and the bench's pause, for the tick.
     signals: mpsc::UnboundedSender<Signal>,
@@ -47,7 +47,7 @@ fn program() -> OsString {
 
 impl Hive {
     /// Core's state, once the startup scan has finished, or why it failed.
-    pub async fn state(&self) -> Result<&Mutex<State>, String> {
+    pub async fn state(&self) -> Result<&Window, String> {
         self.state.get().await.as_ref().map_err(Clone::clone)
     }
 
@@ -60,12 +60,20 @@ impl Hive {
         self: &Arc<Self>,
         f: impl FnOnce(&mut State) -> T + Send + 'static,
     ) -> Result<T, String> {
+        self.with_window(move |window| window.with(f)).await
+    }
+
+    /// Runs `f` on the window off the async threads, once the state is ready; a session read
+    /// goes through the window, which decides what it holds while reading.
+    pub async fn with_window<T: Send + 'static>(
+        self: &Arc<Self>,
+        f: impl FnOnce(&Window) -> T + Send + 'static,
+    ) -> Result<T, String> {
         self.state().await?;
         let hive = self.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let state = hive.state.now().and_then(|s| s.as_ref().ok());
-            let state = state.expect("awaited above, and ready");
-            f(&mut lock(state))
+            let window = hive.state.now().and_then(|s| s.as_ref().ok());
+            f(window.expect("awaited above, and ready"))
         })
         .await
         .map_err(|e| format!("Hive's state task failed: {e}"))
@@ -142,7 +150,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         scanned
             .state
-            .fill(|| Ok(Mutex::new(State::open(root, &layout_dir))));
+            .fill(|| Ok(Window::new(State::open(root, &layout_dir))));
     });
 
     let (checked, emitter) = (hive.clone(), app.clone());

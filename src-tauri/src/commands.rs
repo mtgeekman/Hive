@@ -83,7 +83,7 @@ pub async fn open_session(
 ) -> Result<SessionPage, String> {
     let id = session.clone();
     let (page, shared) = hive
-        .with_state(move |state| state.open_session(&id))
+        .with_window(move |window| window.open_session(&id))
         .await??;
     if !page.complete {
         hive.read_history(&app, session, shared);
@@ -93,7 +93,7 @@ pub async fn open_session(
 
 #[tauri::command]
 pub async fn earlier(hive: Hold<'_>, session: String, before: u64) -> Result<SessionPage, String> {
-    hive.with_state(move |state| state.earlier(&session, before))
+    hive.with_window(move |window| window.earlier(&session, before))
         .await?
 }
 
@@ -101,7 +101,7 @@ pub async fn earlier(hive: Hold<'_>, session: String, before: u64) -> Result<Ses
 /// history is read.
 #[tauri::command]
 pub async fn latest(hive: Hold<'_>, session: String, count: usize) -> Result<SessionPage, String> {
-    hive.with_state(move |state| state.latest(&session, count))
+    hive.with_window(move |window| window.latest(&session, count))
         .await?
 }
 
@@ -111,7 +111,7 @@ pub async fn payload(
     session: String,
     source: PayloadRef,
 ) -> Result<Payload, String> {
-    hive.with_state(move |state| state.payload(&session, source))
+    hive.with_window(move |window| window.payload(&session, source))
         .await?
 }
 
@@ -122,14 +122,15 @@ pub async fn patch(
     session: String,
     source: PayloadRef,
 ) -> Result<Vec<String>, String> {
-    hive.with_state(move |state| state.patch(&session, source))
+    hive.with_window(move |window| window.patch(&session, source))
         .await?
 }
 
 /// What an open session's history says beside its rows: the right panel's facts.
 #[tauri::command]
 pub async fn facts(hive: Hold<'_>, session: String) -> Result<SessionFacts, String> {
-    hive.with_state(move |state| state.facts(&session)).await?
+    hive.with_window(move |window| window.facts(&session))
+        .await?
 }
 
 /// Opens a link from a transcript in the user's browser; only http, https and mailto links.

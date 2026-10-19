@@ -9,6 +9,7 @@
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -263,6 +264,61 @@ impl State {
             .save()
             .err()
             .map(|e| format!("The layout could not be saved: {e}"));
+    }
+}
+
+/// Core's state behind the one lock the shell holds, with the reads of a session the UI asks for.
+pub struct Window {
+    state: Mutex<State>,
+}
+
+impl Window {
+    pub fn new(state: State) -> Self {
+        Self {
+            state: Mutex::new(state),
+        }
+    }
+
+    /// Runs `f` on the state, holding the lock.
+    pub fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        f(&mut self.lock())
+    }
+
+    /// [`State::open_session`].
+    pub fn open_session(&self, id: &str) -> Result<(SessionPage, Shared), String> {
+        self.with(|s| s.open_session(id))
+    }
+
+    /// [`State::latest`].
+    pub fn latest(&self, id: &str, count: usize) -> Result<SessionPage, String> {
+        self.with(|s| s.latest(id, count))
+    }
+
+    /// [`State::earlier`].
+    pub fn earlier(&self, id: &str, before: u64) -> Result<SessionPage, String> {
+        self.with(|s| s.earlier(id, before))
+    }
+
+    /// [`State::payload`].
+    pub fn payload(&self, id: &str, source: PayloadRef) -> Result<Payload, String> {
+        self.with(|s| s.payload(id, source))
+    }
+
+    /// [`State::patch`].
+    pub fn patch(&self, id: &str, source: PayloadRef) -> Result<Vec<String>, String> {
+        self.with(|s| s.patch(id, source))
+    }
+
+    /// [`State::facts`].
+    pub fn facts(&self, id: &str) -> Result<SessionFacts, String> {
+        self.with(|s| s.facts(id))
+    }
+
+    /// A panic while the lock was held leaves the state as it was; keep using it.
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
