@@ -15,25 +15,41 @@ const SHOWN_MAX = 100_000;
 
 type Props = { session: string; call: ToolCall; root: string | null };
 
+const encoder = new TextEncoder();
+
+function utf8Bytes(text: string): number {
+  return encoder.encode(text).length;
+}
+
 function stateLabel(call: ToolCall): string {
   const result = call.result;
   if (result === null) return "no result";
+  if (result.isError) return "failed";
+  // A job run in the background answers as soon as it starts: its result says it began.
+  if (call.background) return "started";
   const took = duration(call.time, result.time);
-  const state = result.isError ? "failed" : "done";
-  return took ? `${state} · ${took}` : state;
+  return took ? `done · ${took}` : "done";
 }
 
-function SideJobRow({ call }: { call: ToolCall }) {
+function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
   const agent = call.job === "agent";
   const failed = call.result?.isError ?? false;
+  const [open, toggle] = useOpen(session, call.id, false);
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>
-      <span className="job-hex hex" aria-hidden="true" />
-      <span>
-        Started <strong>{agent ? (call.agent ?? call.name) : "a background shell"}</strong> as a side job
-      </span>
-      {call.subject && <span className="job-detail">{call.subject}</span>}
-      <span className="job-state mono">{stateLabel(call)}</span>
+      <button type="button" className="job-head" aria-expanded={open} onClick={toggle}>
+        <span className="job-hex hex" aria-hidden="true" />
+        <span>
+          Started <strong>{agent ? (call.agent ?? call.name) : "a background shell"}</strong> as a side job
+        </span>{" "}
+        {call.subject && <span className="job-detail">{call.subject} </span>}
+        <span className="job-state mono">{stateLabel(call)}</span>
+      </button>
+      {open && (
+        <div className="tool-body job-body">
+          {call.result ? <Output session={session} call={call} /> : <div className="tool-meta">No result was written.</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -117,7 +133,8 @@ function Output({ session, call }: { session: string; call: ToolCall }) {
     );
   }
   const { lines, more } = headLines(result.text.text, OUTPUT_LINES);
-  const cut = more > 0 || result.text.fullLen > result.text.text.length;
+  // `fullLen` counts the whole payload's UTF-8 bytes, not UTF-16 units.
+  const cut = more > 0 || result.text.fullLen > utf8Bytes(result.text.text);
   return (
     <>
       {result.text.text.length > 0 ? (
@@ -172,7 +189,7 @@ function PlainRow({ session, call, root }: Props) {
 }
 
 export const ToolRow = memo(function ToolRow({ session, call, root }: Props) {
-  if (call.job !== null) return <SideJobRow call={call} />;
+  if (call.job !== null) return <SideJobRow session={session} call={call} />;
   if (call.result?.detail?.kind === "patch") return <EditRow session={session} call={call} root={root} />;
   return <PlainRow session={session} call={call} root={root} />;
 });

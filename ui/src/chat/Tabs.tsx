@@ -1,7 +1,7 @@
 // The project's sessions as tabs, newest first, as the design canvas draws them: up to
 // `TAB_COUNT` tabs, the one showing always among them, and the rest behind "+N older".
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNow } from "../clock";
 import type { SessionSummary } from "../generated/core";
 import { ago } from "../hive/fade";
@@ -32,7 +32,18 @@ export function Tabs({ project, sessions, current }: { project: string; sessions
   const openSession = useHive((s) => s.openSession);
   const now = useNow();
   const [menu, setMenu] = useState(false);
+  const olderRef = useRef<HTMLDivElement>(null);
   const { shown, older } = tabsFor(sessions, current);
+
+  // A press anywhere outside the menu closes it.
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => {
+      if (!olderRef.current?.contains(e.target as Node)) setMenu(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [menu]);
   return (
     <div className="tabs-bar">
       <div className="tabs" role="tablist" aria-label="Sessions in this project">
@@ -53,7 +64,17 @@ export function Tabs({ project, sessions, current }: { project: string; sessions
         ))}
       </div>
       {older.length > 0 && (
-        <div className="older">
+        <div
+          className="older"
+          ref={olderRef}
+          onKeyDown={(e) => {
+            // Escape closes the menu here, before the window's Escape leaves the chat.
+            if (e.key === "Escape" && menu) {
+              e.stopPropagation();
+              setMenu(false);
+            }
+          }}
+        >
           <button type="button" className="older-button" aria-expanded={menu} onClick={() => setMenu(!menu)}>
             +{older.length} older
           </button>

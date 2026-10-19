@@ -59,13 +59,26 @@ hljs.registerAliases(["ps1", "pwsh"], { languageName: "powershell" });
 export const HIGHLIGHT_MAX = 50_000;
 
 /**
+ * Highlighted blocks kept, the oldest dropped past this many: a session's rows mount again on
+ * every switch into it, and its code blocks with them.
+ */
+export const HIGHLIGHT_KEPT = 300;
+const kept = new Map<string, string>();
+
+/**
  * A code block as HTML, or null when it is shown as plain text. highlight.js escapes the source
  * and wraps it in `<span class="hljs-...">` elements with no attributes from the source, so its
  * output is safe to set as the block's HTML.
  */
 export function highlight(code: string, language: string | null): string | null {
   if (language === null || code.length > HIGHLIGHT_MAX || !hljs.getLanguage(language)) return null;
-  return hljs.highlight(code, { language, ignoreIllegals: true }).value;
+  const key = `${language}\u0000${code}`;
+  const known = kept.get(key);
+  if (known !== undefined) return known;
+  const html = hljs.highlight(code, { language, ignoreIllegals: true }).value;
+  kept.set(key, html);
+  if (kept.size > HIGHLIGHT_KEPT) kept.delete(kept.keys().next().value!);
+  return html;
 }
 
 /** The language a fenced block names in its `language-x` class, lowercased. */

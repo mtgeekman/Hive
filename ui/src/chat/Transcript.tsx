@@ -6,7 +6,7 @@
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { rowKey, useHive } from "../store";
+import { type Place, rowKey, useHive } from "../store";
 import { ItemRow } from "./ItemRow";
 import { type Row, rows } from "./rows";
 
@@ -25,10 +25,6 @@ const HEAD = 56;
 function keyOf(line: Row): string {
   return line.kind === "item" ? line.item.id : line.id;
 }
-
-/** Where the reader was in each session: at the bottom, or the row at the top of the view. */
-type Place = { pinned: boolean; anchor: string | null };
-const places = new Map<string, Place>();
 
 function Abandoned({ session, line, root }: { session: string; line: Extract<Row, { kind: "abandoned" }>; root: string | null }) {
   const key = rowKey(session, line.id);
@@ -101,7 +97,7 @@ export function Transcript({ session, root }: { session: string; root: string | 
   useLayoutEffect(() => {
     if (placed.current || lines.length === 0) return;
     placed.current = true;
-    const saved = places.get(session);
+    const saved = useHive.getState().places[session];
     const index = saved?.anchor ? lines.findIndex((line) => keyOf(line) === saved.anchor) : -1;
     if (saved && !saved.pinned && index >= 0) virtualizer.scrollToIndex(index, { align: "start" });
     else virtualizer.scrollToEnd();
@@ -109,7 +105,7 @@ export function Transcript({ session, root }: { session: string; root: string | 
 
   // The place is noted as the reader scrolls and kept when another tab shows.
   const place = useRef<Place>({ pinned: true, anchor: null });
-  useEffect(() => () => void places.set(session, place.current), [session]);
+  useEffect(() => () => useHive.getState().setPlace(session, place.current), [session]);
 
   const onScroll = () => {
     const el = scroller.current;

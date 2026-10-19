@@ -756,16 +756,28 @@
 }
 
 .job-row {
+  border: 1px dashed #2e4258;
+  border-radius: 10px;
+  background: #111922;
+  overflow: hidden;
+}
+
+.job-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
+  width: 100%;
   padding: 9px 12px;
-  border: 1px dashed #2e4258;
-  border-radius: 10px;
-  background: #111922;
+  background: transparent;
+  border: 0;
+  text-align: left;
   font-size: 13px;
   color: var(--blue-text);
+}
+
+.job-head:hover {
+  background: #152130;
 }
 
 .job-row.failed {

@@ -45,6 +45,9 @@ export function rowKey(session: string, id: string): string {
   return `${session}|${id}`;
 }
 
+/** Where the reader was in a session's conversation: at the bottom, or the row at the top. */
+export type Place = { pinned: boolean; anchor: string | null };
+
 /** A request for the Hive view to bring a tile into view and mark it (from Ctrl K). */
 export type Reveal = { key: string; serial: number };
 
@@ -76,6 +79,8 @@ export type HiveStore = {
   patches: Record<string, Fetched<string[]>>;
   /** Rows the user opened or closed, by `rowKey`; a row not listed shows its default. */
   expanded: Record<string, boolean>;
+  /** Where the reader left each session's conversation, kept while another shows. */
+  places: Record<string, Place>;
 
   start(): Unsubscribe;
   place(key: string, cell: Cell): Promise<void>;
@@ -95,6 +100,7 @@ export type HiveStore = {
   loadPayload(session: string, source: PayloadRef): void;
   loadPatch(session: string, source: PayloadRef): void;
   setExpanded(key: string, open: boolean): void;
+  setPlace(session: string, place: Place): void;
   openLink(url: string): void;
 };
 
@@ -242,6 +248,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     payloads: {},
     patches: {},
     expanded: {},
+    places: {},
 
     start() {
       let stopped = false;
@@ -368,6 +375,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     setExpanded(key, open) {
       set({ expanded: { ...get().expanded, [key]: open } });
+    },
+    setPlace(session, place) {
+      set({ places: { ...get().places, [session]: place } });
     },
     openLink(url) {
       ipc()

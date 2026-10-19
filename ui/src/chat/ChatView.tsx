@@ -2,6 +2,8 @@
 // rail, then the project's header, its session tabs and the conversation, then the right panel.
 // Phase 5b adds the composer and makes the conversation live.
 
+import { useNow } from "../clock";
+import { freshness, tint } from "../hive/fade";
 import { useHive } from "../store";
 import { RightPanel } from "./RightPanel";
 import { Rail } from "./Rail";
@@ -16,11 +18,13 @@ export function ChatView() {
   const sessions = useHive((s) => s.sessions);
   const facts = useHive((s) => (view.kind === "session" ? s.facts[view.session] : undefined));
   const back = useHive((s) => s.back);
+  const now = useNow();
   if (view.kind !== "session") return null;
   const tile = overview?.tiles.find((t) => t.key === view.project);
   const summary = tile?.sessions.find((s) => s.id === view.session);
   const state = sessions[view.session];
   const root = tile?.path ?? null;
+  const colors = tile ? tint(tile.hue, freshness(tile.lastActiveMs, now)) : null;
   const where = [tile?.path ?? view.project, facts?.branch, tile ? `${tile.sessions.length} ${tile.sessions.length === 1 ? "session" : "sessions"}` : null]
     .filter((part): part is string => !!part)
     .join(" · ");
@@ -30,8 +34,8 @@ export function ChatView() {
       <Rail current={view.project} />
       <section className="chat-main" aria-label="Chat">
         <div className="project-head">
-          <span className="project-hex hex" style={tile ? { background: `hsl(${tile.hue} 78% 56%)` } : undefined} aria-hidden="true">
-            <span className="hex" style={tile ? { background: `hsl(${tile.hue} 43% 18%)` } : undefined} />
+          <span className="project-hex hex" style={colors ? { background: colors.rim } : undefined} aria-hidden="true">
+            <span className="hex" style={colors ? { background: colors.fill } : undefined} />
           </span>
           <div className="project-titles">
             <h1>{tile?.name ?? view.project}</h1>
