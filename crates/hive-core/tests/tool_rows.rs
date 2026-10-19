@@ -496,3 +496,51 @@ fn a_fallback_block_names_the_models() {
     );
     assert_eq!(open.model().diagnostics().unknown_blocks, 0);
 }
+
+/// The line the CLI writes when the user stops a turn reads as a notice, not as a prompt the
+/// user typed; a prompt that merely mentions it stays a prompt.
+#[test]
+fn an_interrupt_is_a_notice() {
+    let mut s = Lines {
+        lines: Vec::new(),
+        second: 0,
+        branch: "main",
+    };
+    s.prompt("p1", None, "run the tests");
+    s.call(1, "p1", "Bash", json!({"command": "cargo test"}), None);
+    s.prompt(
+        "i1",
+        Some("a1"),
+        "[Request interrupted by user for tool use]",
+    );
+    s.prompt("i2", Some("i1"), "[Request interrupted by user]");
+    s.prompt(
+        "p2",
+        Some("i2"),
+        "why did [Request interrupted by user] show up?",
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let path = write(tmp.path(), &s.text());
+    let open = OpenTranscript::open(&path).unwrap();
+    let bodies: Vec<String> = open
+        .model()
+        .items()
+        .into_iter()
+        .map(|item| match item.body {
+            ItemBody::Notice(n) => format!("notice {} {}", n.subtype, n.text),
+            ItemBody::Prompt(p) => format!("prompt {}", p.text),
+            ItemBody::Reply(_) => "reply".into(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            "prompt run the tests",
+            "reply",
+            "notice interrupt Request interrupted by user for tool use",
+            "notice interrupt Request interrupted by user",
+            "prompt why did [Request interrupted by user] show up?",
+        ]
+    );
+}

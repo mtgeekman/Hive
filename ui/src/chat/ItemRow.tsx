@@ -117,6 +117,9 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
     case "compaction":
       return <Compaction session={session} item={item} />;
     case "notice":
+      if (body.subtype === "interrupt") {
+        return <div className="note-row">You stopped this turn{body.text.endsWith("tool use") ? " during a tool call" : ""}.</div>;
+      }
       return (
         <div className={`note-row${body.level === "error" ? " failed" : ""}`}>
           {body.subtype === "task" ? "Background task: " : ""}

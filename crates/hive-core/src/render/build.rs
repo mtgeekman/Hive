@@ -1147,6 +1147,14 @@ impl Transcript {
         {
             return self.hide("user: injected");
         }
+        // Written by the CLI when the user stops a turn; shown as a notice, not as a prompt.
+        if let Some(what) = trimmed
+            .strip_prefix("[Request interrupted by user")
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            let text = format!("Request interrupted by user{what}");
+            return notice("interrupt".into(), None, text, Vec::new());
+        }
         if trimmed.starts_with("<task-notification>") {
             let summary = tag(&text, "summary").unwrap_or(&text).to_owned();
             return notice("task".into(), None, summary, Vec::new());

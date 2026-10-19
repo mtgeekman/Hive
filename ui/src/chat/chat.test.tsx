@@ -189,6 +189,22 @@ describe("reply text", () => {
   });
 });
 
+describe("notices", () => {
+  test("a stopped turn reads as a notice, not as a prompt", async () => {
+    await openWith([
+      {
+        id: "line:i1",
+        pos: 0,
+        time: null,
+        abandoned: false,
+        body: { kind: "notice", subtype: "interrupt", level: null, text: "Request interrupted by user for tool use", count: 1 },
+      },
+    ]);
+    expect(await screen.findByText("You stopped this turn during a tool call.")).toBeDefined();
+    expect(screen.queryByText(/Request interrupted/)).toBeNull();
+  });
+});
+
 describe("around the conversation", () => {
   test("the right panel shows the session's facts", async () => {
     render(<App />);
