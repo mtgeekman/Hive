@@ -41,10 +41,37 @@ mod imp {
     use std::io;
     use std::os::windows::ffi::OsStrExt;
 
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     pub fn open(url: &str) -> io::Result<()> {
+        // ShellExecute can hand the link to a handler activated through COM, so its documentation
+        // asks for COM to be initialized on the calling thread first. A thread already in COM
+        // under another model answers RPC_E_CHANGED_MODE; it is used as it is, and only an
+        // initialization made here is undone.
+        // SAFETY: the reserved pointer must be null; the flags are a valid apartment model.
+        #[allow(unsafe_code)]
+        let com = unsafe {
+            CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            )
+        };
+        let opened = shell_open(url);
+        if com >= 0 {
+            // SAFETY: pairs with the successful CoInitializeEx above, on the same thread.
+            #[allow(unsafe_code)]
+            unsafe {
+                CoUninitialize()
+            };
+        }
+        opened
+    }
+
+    fn shell_open(url: &str) -> io::Result<()> {
         let wide = |s: &str| -> Vec<u16> {
             std::ffi::OsStr::new(s)
                 .encode_wide()
