@@ -14,6 +14,9 @@
 //! - Write creating a file: `type: "create"`, `content`, an empty `structuredPatch`.
 //! - Read: `type: "text"`, `file: {numLines, startLine, totalLines, ...}`.
 //! - Grep: `mode`, `numFiles`, and in content mode `numLines`. Glob: `numFiles`.
+//! - A job that only began, in the background: an Agent launched asynchronously
+//!   (`isAsync: true`, `status: "async_launched"`; 2.1.296 does so without `run_in_background`)
+//!   or a shell run in the background (`backgroundTaskId`).
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -38,6 +41,9 @@ pub struct ToolUseResult {
     pub lines: Option<u32>,
     /// Grep: `content`, `files_with_matches` or `count`.
     pub mode: Option<String>,
+    /// The result only says a job began in the background; its end comes later, in a task
+    /// notification.
+    pub launched: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -84,6 +90,10 @@ pub trait Shape: Sized {
         None
     }
 
+    fn flag(_: bool) -> Option<Self> {
+        None
+    }
+
     fn list<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<Option<Self>, A::Error> {
         while seq.next_element::<IgnoredAny>()?.is_some() {}
         Ok(None)
@@ -118,8 +128,8 @@ impl<'de, T: Shape> Deserialize<'de> for Lenient<T> {
                 Ok(Lenient(None))
             }
 
-            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(Lenient(None))
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(Lenient(T::flag(v)))
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
@@ -166,6 +176,12 @@ impl Shape for u64 {
 impl Shape for String {
     fn text(v: &str) -> Option<Self> {
         Some(v.to_owned())
+    }
+}
+
+impl Shape for bool {
+    fn flag(v: bool) -> Option<Self> {
+        Some(v)
     }
 }
 
@@ -270,6 +286,16 @@ impl Shape for ToolUseResult {
                 "numFiles" => r.files = map.next_value::<Lenient<u32>>()?.0,
                 "numLines" => r.lines = map.next_value::<Lenient<u32>>()?.0,
                 "mode" => r.mode = map.next_value::<Lenient<String>>()?.0,
+                "isAsync" => {
+                    r.launched |= map.next_value::<Lenient<bool>>()?.0 == Some(true);
+                }
+                "status" => {
+                    let status = map.next_value::<Lenient<String>>()?.0;
+                    r.launched |= status.as_deref() == Some("async_launched");
+                }
+                "backgroundTaskId" => {
+                    r.launched |= map.next_value::<Lenient<String>>()?.0.is_some();
+                }
                 _ => {
                     map.next_value::<IgnoredAny>()?;
                 }
@@ -387,6 +413,19 @@ mod tests {
                 lines: vec!["+kept".into(), "-kept too".into()],
             }]
         );
+    }
+
+    /// RR1: each of the three ways a result says a job only began in the background is enough
+    /// on its own; anything else is not a launch.
+    #[test]
+    fn a_launch_in_the_background_is_read_three_ways() {
+        let launched = |v: serde_json::Value| read(v).unwrap().launched;
+        assert!(launched(json!({"isAsync": true})));
+        assert!(launched(json!({"status": "async_launched"})));
+        assert!(launched(json!({"stdout": "", "backgroundTaskId": "b1"})));
+        assert!(!launched(json!({"isAsync": false, "status": "completed"})));
+        assert!(!launched(json!({"isAsync": "true", "backgroundTaskId": 7})));
+        assert!(!launched(json!({"stdout": "done"})));
     }
 
     #[test]

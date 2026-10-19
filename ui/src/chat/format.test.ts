@@ -48,6 +48,7 @@ describe("format", () => {
       agent: null,
       background: false,
       job: null,
+      jobState: null,
       time: null,
       input: { text: "", fullLen: 0, source: { offset: 0, len: 0, block: 0 } },
       result: {
@@ -56,6 +57,7 @@ describe("format", () => {
         images: 0,
         time: null,
         detail,
+        launched: false,
       },
     });
     expect(toolMeta(call({ kind: "lines", lines: 186, total: 186 }))).toBe("186 lines");

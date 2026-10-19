@@ -129,6 +129,9 @@ pub struct ToolCall {
     /// The side job the call starts, if it starts one: `agent` (a subagent) or `shell` (a shell
     /// run in the background). The one rule for the chat's side-job rows and the right panel.
     pub job: Option<String>,
+    /// Where that side job stands: `started` (no end read), `done`, `failed` or `stopped`, from
+    /// its result or, for a job run in the background, the task notification that ended it.
+    pub job_state: Option<String>,
     /// When the call's line was written.
     pub time: Option<String>,
     /// The input as JSON text.
@@ -148,6 +151,9 @@ pub struct ToolOutcome {
     pub time: Option<String>,
     /// What the CLI's structured copy of the result adds, for the results Hive summarizes.
     pub detail: Option<ToolDetail>,
+    /// The result only says a job began in the background (an asynchronous subagent, a shell
+    /// run in the background); how it ended comes later, in a task notification.
+    pub launched: bool,
 }
 
 /// A tool result's summary, read from its shape rather than the tool's name, so it does not

@@ -21,14 +21,13 @@ function utf8Bytes(text: string): number {
   return encoder.encode(text).length;
 }
 
+/** A side job's state as core gives it, with how long it took when its own result ended it. */
 function stateLabel(call: ToolCall): string {
+  const state = call.jobState ?? "started";
   const result = call.result;
-  if (result === null) return "no result";
-  if (result.isError) return "failed";
-  // A job run in the background answers as soon as it starts: its result says it began.
-  if (call.background) return "started";
-  const took = duration(call.time, result.time);
-  return took ? `done · ${took}` : "done";
+  const ranHere = result !== null && !call.background && !result.launched;
+  const took = state === "done" && ranHere ? duration(call.time, result.time) : null;
+  return took ? `${state} · ${took}` : state;
 }
 
 function SideJobRow({ session, call }: { session: string; call: ToolCall }) {

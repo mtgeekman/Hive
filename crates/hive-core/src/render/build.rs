@@ -219,6 +219,8 @@ struct NoticeRec {
     level: Option<String>,
     text: String,
     retracted: Vec<u32>,
+    /// On a task notification: the tool call whose background job it ended, and its status.
+    task: Option<(u32, Box<str>)>,
 }
 
 /// One conversation line, as kept.
@@ -255,6 +257,8 @@ pub struct Transcript {
     results: HashMap<u32, (usize, usize)>,
     /// Tool-use id to the reply that made the call.
     tool_owner: HashMap<u32, Key>,
+    /// Tool-use id to the newest task notification that names it.
+    endings: HashMap<u32, usize>,
     unreadable: HashMap<u64, Unreadable>,
     complete: bool,
     meta: SessionMeta,
@@ -433,6 +437,15 @@ impl Transcript {
                 }
             }
         }
+        if let RecBody::Notice(notice) = &self.recs[index].body
+            && let Some((tool, _)) = notice.task
+            && self.endings.get(&tool) == Some(&index)
+        {
+            self.endings.remove(&tool);
+            if let Some(&owner) = self.tool_owner.get(&tool) {
+                touched.keys.insert(owner);
+            }
+        }
         // A retired copy is never read again; keep its slot, not its content.
         self.recs[index].body = RecBody::Hidden;
         self.recs[index].time = None;
@@ -474,6 +487,24 @@ impl Transcript {
                 }
             }
         }
+        // A task notification ends the job its tool call started; the newest one wins, since a
+        // resumed subagent notifies again.
+        if let RecBody::Notice(notice) = &rec.body
+            && let Some((tool, _)) = notice.task
+        {
+            let pos = rec.pos;
+            let newer = self
+                .endings
+                .get(&tool)
+                .is_some_and(|&n| self.recs[n].pos > pos);
+            if !newer {
+                self.endings.insert(tool, index);
+                if let Some(&owner) = self.tool_owner.get(&tool) {
+                    touched.keys.insert(owner);
+                }
+            }
+        }
+        let rec = &self.recs[index];
         if let (Some(key @ Key::Reply(_)), RecBody::Reply(reply)) = (key, &rec.body) {
             let tools: Vec<u32> = reply
                 .blocks
@@ -844,7 +875,32 @@ impl Transcript {
             time: time.map(str::to_owned),
             ..outcome.clone()
         });
+        call.job_state = self
+            .job_state(&call, call.result.as_ref())
+            .map(str::to_owned);
         ReplyBlock::Tool(call)
+    }
+
+    /// Where the side job `call` started stands, if it started one: the notification that
+    /// ended it, else its result, else `started`. One rule for the rows and the facts.
+    fn job_state(&self, call: &ToolCall, result: Option<&ToolOutcome>) -> Option<&'static str> {
+        call.job.as_ref()?;
+        let ending = self
+            .names
+            .get(&call.id)
+            .and_then(|tool| self.endings.get(&tool))
+            .and_then(|&n| match &self.recs[n].body {
+                RecBody::Notice(notice) => notice.task.as_ref().map(|(_, status)| status),
+                _ => None,
+            });
+        Some(match (ending.map(|s| &**s), result) {
+            (Some("completed"), _) => "done",
+            (Some("failed"), _) => "failed",
+            (Some(_), _) => "stopped",
+            (None, Some(o)) if o.is_error => "failed",
+            (None, Some(o)) if !call.background && !o.launched => "done",
+            _ => "started",
+        })
     }
 
     /// The result read for tool call `id`, and when its line was written.
@@ -923,8 +979,8 @@ impl Transcript {
                             }
                         }
                     }
-                    if let Some(job) = side_job(call, result) {
-                        facts.jobs.push(job);
+                    if let Some(state) = self.job_state(call, result) {
+                        facts.jobs.push(side_job(call, state));
                     }
                 }
             }
@@ -978,6 +1034,7 @@ impl Transcript {
                                 agent,
                                 background,
                                 job: job(&t.name, background).map(str::to_owned),
+                                job_state: None,
                                 time: None,
                                 id: t.id,
                                 name: t.name,
@@ -1101,7 +1158,9 @@ impl Transcript {
                 .filter(|b| matches!(b, ContentBlock::ToolResult(_)))
                 .count()
                 == 1;
-            let detail = tool_use_result.filter(|_| single).as_ref().and_then(detail);
+            let structured = tool_use_result.filter(|_| single);
+            let launched = structured.as_ref().is_some_and(|r| r.launched);
+            let detail = structured.as_ref().and_then(detail);
             let mut results = Vec::new();
             for (j, block) in blocks.iter().enumerate() {
                 match block {
@@ -1116,6 +1175,7 @@ impl Transcript {
                                 images,
                                 time: None,
                                 detail: detail.clone(),
+                                launched,
                             },
                         ));
                     }
@@ -1159,7 +1219,16 @@ impl Transcript {
         }
         if trimmed.starts_with("<task-notification>") {
             let summary = tag(&text, "summary").unwrap_or(&text).to_owned();
-            return notice("task".into(), None, summary, Vec::new());
+            let task = tag(&text, "tool-use-id")
+                .zip(tag(&text, "status"))
+                .map(|(tool, status)| (self.names.id(tool), status.into()));
+            return RecBody::Notice(Box::new(NoticeRec {
+                kind: "task".into(),
+                level: None,
+                text: summary,
+                retracted: Vec::new(),
+                task,
+            }));
         }
         let mut attachments = Vec::new();
         if let UserContent::Blocks(blocks) = &content {
@@ -1223,6 +1292,7 @@ fn notice(kind: String, level: Option<String>, text: String, retracted: Vec<u32>
         level,
         text,
         retracted,
+        task: None,
     }))
 }
 
@@ -1338,28 +1408,24 @@ fn job(name: &str, background: bool) -> Option<&'static str> {
     }
 }
 
-/// The side job a tool call started, if it started one. A job started in the background is
-/// `started` once its launch is acknowledged: its result says it began, not that it ended.
-fn side_job(call: &ToolCall, result: Option<&ToolOutcome>) -> Option<SideJob> {
-    let (name, detail) = match call.job.as_deref()? {
-        "agent" => (
+/// The right panel's entry for the side job `call` started, standing at `state`.
+fn side_job(call: &ToolCall, state: &str) -> SideJob {
+    let kind = call.job.clone().unwrap_or_default();
+    let (name, detail) = if kind == "agent" {
+        (
             call.agent.clone().unwrap_or_else(|| call.name.clone()),
             call.subject.clone(),
-        ),
-        _ => (call.subject.clone().unwrap_or_default(), None),
+        )
+    } else {
+        (call.subject.clone().unwrap_or_default(), None)
     };
-    let state = match result {
-        Some(o) if o.is_error => "failed",
-        Some(_) if !call.background => "done",
-        _ => "started",
-    };
-    Some(SideJob {
+    SideJob {
         id: call.id.clone(),
-        kind: call.job.clone()?,
+        kind,
         name,
         detail,
         state: state.into(),
-    })
+    }
 }
 
 fn preview(full: &str, source: PayloadRef) -> Preview {

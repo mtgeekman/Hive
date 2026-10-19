@@ -36,6 +36,7 @@ function tool(id: string, name: string, extra: Partial<ToolCall>): ReplyBlock {
     agent: null,
     background: false,
     job: null,
+    jobState: null,
     time: "2026-10-19T10:00:00.000Z",
     input: preview("{}", 1, 2),
     result: null,
@@ -49,6 +50,7 @@ const result = (text: string, fullLen: number): NonNullable<ToolCall["result"]> 
   images: 0,
   time: "2026-10-19T10:00:00.200Z",
   detail: null,
+  launched: false,
 });
 
 async function openWith(blocks: ReplyBlock[]) {
@@ -70,7 +72,7 @@ const bytes = (text: string) => new TextEncoder().encode(text).length;
 describe("Phase 5a review", () => {
   test("R1: a side job launched in the background is started, not done, when its launch is acknowledged", async () => {
     const conversation = await openWith([
-      tool("t1", "Bash", { subject: "cargo test --watch", background: true, job: "shell", result: result("Command running in background", 29) }),
+      tool("t1", "Bash", { subject: "cargo test --watch", background: true, job: "shell", jobState: "started", result: result("Command running in background", 29) }),
     ]);
     const row = within(conversation).getByText("a background shell").closest(".job-row") as HTMLElement;
     expect(row.textContent).toContain("started");
@@ -80,7 +82,7 @@ describe("Phase 5a review", () => {
   test("R2: a subagent's row opens onto its result", async () => {
     const report = "Found 23 callers of layout_lanes.";
     const conversation = await openWith([
-      tool("t1", "Agent", { subject: "map callers", agent: "Explore", job: "agent", result: result(report, report.length) }),
+      tool("t1", "Agent", { subject: "map callers", agent: "Explore", job: "agent", jobState: "done", result: result(report, report.length) }),
     ]);
     expect(within(conversation).queryByText(report)).toBeNull();
     fireEvent.click(within(conversation).getByRole("button", { name: /Explore/ }));

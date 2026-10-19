@@ -57,6 +57,7 @@ fn no_body_field_collides_with_the_tag() {
                     agent: None,
                     background: false,
                     job: None,
+                    job_state: None,
                     time: None,
                     input: preview(),
                     result: None,

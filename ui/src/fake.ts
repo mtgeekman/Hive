@@ -156,6 +156,7 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
     agent: null,
     background: false,
     job: null,
+    jobState: null,
     time: time(0),
     input: { text: '{"command":"ls"}', fullLen: 16, source: { offset: pos, len: 10, block: 1 } },
   };
@@ -165,6 +166,7 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
     images: 0,
     time: time(seconds),
     detail,
+    launched: false,
   });
   switch (i % 10) {
     case 1:
@@ -206,6 +208,7 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
         subject: "map every caller of layout_lanes",
         agent: "Explore",
         job: "agent",
+        jobState: "done",
         result: result("Found 23 callers.", null, 41),
       };
     default:
@@ -263,8 +266,15 @@ function sampleFacts(items: Item[]): SessionFacts {
           files.set(block.subject, { path: block.subject, added: detail.added, removed: detail.removed, created: detail.created });
         }
       }
-      if (block.name === "Agent") {
-        jobs.push({ id: block.id, kind: "agent", name: block.agent ?? "Agent", detail: block.subject, state: block.result ? "done" : "started" });
+      if (block.job !== null) {
+        const agent = block.job === "agent";
+        jobs.push({
+          id: block.id,
+          kind: block.job,
+          name: agent ? (block.agent ?? block.name) : (block.subject ?? ""),
+          detail: agent ? block.subject : null,
+          state: block.jobState ?? "started",
+        });
       }
     }
   }

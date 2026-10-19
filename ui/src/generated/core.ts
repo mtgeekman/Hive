@@ -61,6 +61,11 @@ background: boolean,
  */
 job: string | null, 
 /**
+ * Where that side job stands: `started` (no end read), `done`, `failed` or `stopped`, from
+ * its result or, for a job run in the background, the task notification that ended it.
+ */
+jobState: string | null, 
+/**
  * When the call's line was written.
  */
 time: string | null, 
@@ -85,7 +90,12 @@ time: string | null,
 /**
  * What the CLI's structured copy of the result adds, for the results Hive summarizes.
  */
-detail: ToolDetail | null, };
+detail: ToolDetail | null, 
+/**
+ * The result only says a job began in the background (an asynchronous subagent, a shell
+ * run in the background); how it ended comes later, in a task notification.
+ */
+launched: boolean, };
 
 export type ToolDetail = { "kind": "lines", lines: number, total: number | null, } | { "kind": "matches", files: number, lines: number | null, } | { "kind": "patch", added: number, removed: number, 
 /**
