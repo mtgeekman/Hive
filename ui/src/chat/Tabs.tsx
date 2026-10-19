@@ -74,6 +74,10 @@ export function Tabs({ project, sessions, current }: { project: string; sessions
               setMenu(false);
             }
           }}
+          onBlur={(e) => {
+            // Focus leaving the menu (Tab past its last item) closes it, as a press outside does.
+            if (!olderRef.current?.contains(e.relatedTarget as Node | null)) setMenu(false);
+          }}
         >
           <button type="button" className="older-button" aria-expanded={menu} onClick={() => setMenu(!menu)}>
             +{older.length} older

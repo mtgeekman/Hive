@@ -59,11 +59,14 @@ hljs.registerAliases(["ps1", "pwsh"], { languageName: "powershell" });
 export const HIGHLIGHT_MAX = 50_000;
 
 /**
- * Highlighted blocks kept, the oldest dropped past this many: a session's rows mount again on
- * every switch into it, and its code blocks with them.
+ * Characters of highlighted blocks kept (each block's source and HTML), the least recently
+ * shown dropped first past it: a session's rows mount again on every switch into it, and its
+ * code blocks with them. A count would not bound it, since one block may hold 50,000
+ * characters.
  */
-export const HIGHLIGHT_KEPT = 300;
+export const HIGHLIGHT_KEPT_CHARS = 4_000_000;
 const kept = new Map<string, string>();
+let keptChars = 0;
 
 /**
  * A code block as HTML, or null when it is shown as plain text. highlight.js escapes the source
@@ -74,10 +77,20 @@ export function highlight(code: string, language: string | null): string | null 
   if (language === null || code.length > HIGHLIGHT_MAX || !hljs.getLanguage(language)) return null;
   const key = `${language}\u0000${code}`;
   const known = kept.get(key);
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    // Shown again: now the most recent.
+    kept.delete(key);
+    kept.set(key, known);
+    return known;
+  }
   const html = hljs.highlight(code, { language, ignoreIllegals: true }).value;
   kept.set(key, html);
-  if (kept.size > HIGHLIGHT_KEPT) kept.delete(kept.keys().next().value!);
+  keptChars += key.length + html.length;
+  while (keptChars > HIGHLIGHT_KEPT_CHARS && kept.size > 1) {
+    const [oldest, oldHtml] = kept.entries().next().value!;
+    kept.delete(oldest);
+    keptChars -= oldest.length + oldHtml.length;
+  }
   return html;
 }
 
