@@ -55,6 +55,8 @@ export type FakeOptions = {
   items?: number;
   /** Sessions open with their history still being read, until `finishHistory`. */
   pendingHistory?: boolean;
+  /** Event listeners register only once this settles, as Tauri's take a round trip. */
+  listenGate?: Promise<void>;
 };
 
 export type Fake = Ipc & {
@@ -63,8 +65,12 @@ export type Fake = Ipc & {
   emitOverview(overview: Overview): void;
   emitCliStatus(status: CliStatus): void;
   emitHistory(event: HistoryEvent): void;
-  /** Ends a pending history read, as the shell's `session-history` event does. */
-  finishHistory(session: string): void;
+  /**
+   * Ends a pending history read, as the shell's `session-history` event does. `moveToStart`
+   * names an item the read moved to the start of the session, as core's first-copy rule does to
+   * a late copy of an early line.
+   */
+  finishHistory(session: string, moveToStart?: string): void;
 };
 
 function hue(name: string): number {
@@ -174,6 +180,22 @@ export function createFake(options: FakeOptions = {}): Fake {
   const historyHandlers = new Set<(e: HistoryEvent) => void>();
   const open = new Map<string, Item[]>();
   const pending = new Set<string>();
+  let revision = 1;
+
+  /** The overview as the shell would answer: stamped with the next revision. */
+  function served(): Overview {
+    fake.state.revision = ++revision;
+    return structuredClone(fake.state);
+  }
+
+  /** Registers a listener once the gate (if any) opens, as Tauri's take a round trip. */
+  async function listener<T>(handlers: Set<(value: T) => void>, handler: (value: T) => void) {
+    await options.listenGate;
+    handlers.add(handler);
+    return () => {
+      handlers.delete(handler);
+    };
+  }
 
   const fake: Fake = {
     calls: [],
@@ -181,7 +203,7 @@ export function createFake(options: FakeOptions = {}): Fake {
 
     async overview() {
       fake.calls.push("overview");
-      return structuredClone(fake.state);
+      return served();
     },
     async cliStatus() {
       fake.calls.push("cliStatus");
@@ -199,7 +221,7 @@ export function createFake(options: FakeOptions = {}): Fake {
         if (other) other.cell = tile.cell;
         tile.cell = cell;
       }
-      return structuredClone(fake.state);
+      return served();
     },
     async setHidden(key, hidden) {
       fake.calls.push(`setHidden ${key} ${hidden}`);
@@ -219,7 +241,7 @@ export function createFake(options: FakeOptions = {}): Fake {
           fake.state.tiles.sort((a, b) => b.lastActiveMs - a.lastActiveMs);
         }
       }
-      return structuredClone(fake.state);
+      return served();
     },
     async createRegion(name, cells) {
       fake.calls.push(`createRegion ${name}`);
@@ -229,7 +251,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       const next = Math.max(0, ...fake.state.regions.map((r) => Number(r.id.slice(1)) || 0)) + 1;
       const tint = Math.max(-1, ...fake.state.regions.map((r) => r.tint)) + 1;
       fake.state.regions.push({ id: `r${next}`, name: name.trim(), tint, cells: sortCells(cells) });
-      return structuredClone(fake.state);
+      return served();
     },
     async updateRegion(id, name, cells) {
       fake.calls.push(`updateRegion ${id}`);
@@ -244,13 +266,13 @@ export function createFake(options: FakeOptions = {}): Fake {
         claim(id, cells);
         region.cells = sortCells(cells);
       }
-      return structuredClone(fake.state);
+      return served();
     },
     async deleteRegion(id) {
       fake.calls.push(`deleteRegion ${id}`);
       if (!fake.state.regions.some((r) => r.id === id)) throw `there is no region ${id}`;
       fake.state.regions = fake.state.regions.filter((r) => r.id !== id);
-      return structuredClone(fake.state);
+      return served();
     },
     async tidy() {
       fake.calls.push("tidy");
@@ -263,7 +285,7 @@ export function createFake(options: FakeOptions = {}): Fake {
           t.cell = region.cells[i]!;
         });
       }
-      return structuredClone(fake.state);
+      return served();
     },
     async openSession(session) {
       fake.calls.push(`openSession ${session}`);
@@ -287,19 +309,11 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`payload ${session} ${source.offset}`);
       return { kind: "text", text: `payload at ${source.offset}` };
     },
-    onOverview(handler) {
-      overviewHandlers.add(handler);
-      return () => overviewHandlers.delete(handler);
-    },
-    onCliStatus(handler) {
-      cliHandlers.add(handler);
-      return () => cliHandlers.delete(handler);
-    },
-    onHistory(handler) {
-      historyHandlers.add(handler);
-      return () => historyHandlers.delete(handler);
-    },
+    onOverview: (handler) => listener(overviewHandlers, handler),
+    onCliStatus: (handler) => listener(cliHandlers, handler),
+    onHistory: (handler) => listener(historyHandlers, handler),
     emitOverview(overview) {
+      revision = Math.max(revision, overview.revision);
       fake.state = structuredClone(overview);
       overviewHandlers.forEach((h) => h(structuredClone(overview)));
     },
@@ -310,9 +324,23 @@ export function createFake(options: FakeOptions = {}): Fake {
     emitHistory(event) {
       historyHandlers.forEach((h) => h(event));
     },
-    finishHistory(session) {
+    finishHistory(session, moveToStart) {
       pending.delete(session);
+      const items = open.get(session);
+      const at = items?.findIndex((i) => i.id === moveToStart) ?? -1;
+      if (items && at >= 0) {
+        const [moved] = items.splice(at, 1);
+        items.unshift({ ...moved!, pos: items[0]!.pos - 1000 });
+      }
       fake.emitHistory({ session, error: null });
+    },
+    async latest(session, count) {
+      fake.calls.push(`latest ${session} ${count}`);
+      const items = open.get(session);
+      if (!items) throw `session ${session} is not open`;
+      const start = Math.max(0, items.length - count);
+      const complete = !pending.has(session);
+      return { session, items: items.slice(start), more: start > 0 || !complete, complete };
     },
   };
   const hiddenTiles = new Map<string, Tile>();

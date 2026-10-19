@@ -97,6 +97,14 @@ pub async fn earlier(hive: Hold<'_>, session: String, before: u64) -> Result<Ses
         .await?
 }
 
+/// The last `count` items of an open session: the window the UI fetches again once the
+/// history is read.
+#[tauri::command]
+pub async fn latest(hive: Hold<'_>, session: String, count: usize) -> Result<SessionPage, String> {
+    hive.with_state(move |state| state.latest(&session, count))
+        .await?
+}
+
 #[tauri::command]
 pub async fn payload(
     hive: Hold<'_>,

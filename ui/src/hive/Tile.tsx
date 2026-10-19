@@ -7,6 +7,7 @@ export type TileHandlers = {
   onPointerDown(tile: TileData, e: PointerEvent<HTMLButtonElement>): void;
   onPointerMove(e: PointerEvent<HTMLButtonElement>): void;
   onPointerUp(e: PointerEvent<HTMLButtonElement>): void;
+  onPointerCancel(e: PointerEvent<HTMLButtonElement>): void;
   onClick(tile: TileData, e: MouseEvent<HTMLButtonElement>): void;
   onKeyDown(tile: TileData, e: KeyboardEvent<HTMLButtonElement>): void;
   onContextMenu(tile: TileData, e: MouseEvent<HTMLButtonElement>): void;
@@ -19,6 +20,7 @@ type Props = {
   lifted: boolean;
   waiting: boolean;
   flash: boolean;
+  dragging: boolean;
   handlers: TileHandlers;
 };
 
@@ -27,7 +29,7 @@ function plural(n: number, one: string, many: string): string {
 }
 
 /** One project's hex, drawn as a rim hex with an inset fill hex, as on the canvas. */
-export const Tile = memo(function Tile({ tile, now, lifted, waiting, flash, handlers }: Props) {
+export const Tile = memo(function Tile({ tile, now, lifted, waiting, flash, dragging, handlers }: Props) {
   const f = freshness(tile.lastActiveMs, now);
   const colors = tint(tile.hue, f, lifted);
   const meta = f > 0.3 ? "#b4becb" : "var(--text-faint)";
@@ -41,7 +43,7 @@ export const Tile = memo(function Tile({ tile, now, lifted, waiting, flash, hand
   return (
     <button
       type="button"
-      className={`tile${flash ? " flash" : ""}`}
+      className={`tile${flash ? " flash" : ""}${dragging ? " dragging" : ""}`}
       data-key={tile.key}
       aria-label={label}
       draggable={false}
@@ -49,7 +51,7 @@ export const Tile = memo(function Tile({ tile, now, lifted, waiting, flash, hand
       onPointerDown={(e) => handlers.onPointerDown(tile, e)}
       onPointerMove={handlers.onPointerMove}
       onPointerUp={handlers.onPointerUp}
-      onPointerCancel={handlers.onPointerUp}
+      onPointerCancel={handlers.onPointerCancel}
       onClick={(e) => handlers.onClick(tile, e)}
       onKeyDown={(e) => handlers.onKeyDown(tile, e)}
       onContextMenu={(e) => handlers.onContextMenu(tile, e)}

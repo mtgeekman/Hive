@@ -31,8 +31,10 @@ fn main() {
             commands::tidy,
             commands::open_session,
             commands::earlier,
+            commands::latest,
             commands::payload,
             bench::bench_mode,
+            bench::bench_pause,
             bench::bench_line,
         ])
         .run(tauri::generate_context!())

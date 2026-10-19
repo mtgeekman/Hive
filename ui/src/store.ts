@@ -3,7 +3,7 @@
 // run. Opened sessions stay in memory, so switching back to one sends no command (pillar 2).
 
 import { create } from "zustand";
-import type { Cell, CliStatus, Item, Overview } from "./generated/core";
+import { type Cell, type CliStatus, type Item, type Overview, PAGE_ITEMS } from "./generated/core";
 import { errorText, ipc, type Unsubscribe } from "./ipc";
 
 export type View = { kind: "hive" } | { kind: "session"; project: string; session: string };
@@ -65,10 +65,19 @@ export type HiveStore = {
 const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "checking" } };
 
 export const useHive = create<HiveStore>()((set, get) => {
+  /**
+   * Takes an overview unless a newer one is already shown: command answers and the shell's
+   * events travel separately and can arrive out of order.
+   */
+  function takeOverview(overview: Overview) {
+    const shown = get().overview;
+    if (!shown || overview.revision >= shown.revision) set({ overview });
+  }
+
   /** Runs a command that answers with the overview; a failure is shown, never thrown. */
   async function overviewCommand(command: () => Promise<Overview>): Promise<boolean> {
     try {
-      set({ overview: await command() });
+      takeOverview(await command());
       return true;
     } catch (e) {
       set({ error: errorText(e) });
@@ -80,6 +89,27 @@ export const useHive = create<HiveStore>()((set, get) => {
     const current = get().sessions[session];
     if (!current) return;
     set({ sessions: { ...get().sessions, [session]: { ...current, ...patch } } });
+  }
+
+  /**
+   * A session's whole file has been read (or reading it failed). Reading it can drop or move
+   * items the first page showed, so the window shown is fetched again from the finished model.
+   */
+  async function historyRead(session: string, error: string | null) {
+    const state = get().sessions[session];
+    if (!state) return;
+    if (error !== null) {
+      patchSession(session, { error });
+      return;
+    }
+    try {
+      const page = await ipc().latest(session, Math.max(state.items.length, PAGE_ITEMS));
+      patchSession(session, { items: page.items, more: page.more, complete: page.complete });
+    } catch (e) {
+      patchSession(session, { error: errorText(e) });
+      return;
+    }
+    if (state.waiting) await get().earlier(session);
   }
 
   return {
@@ -96,26 +126,40 @@ export const useHive = create<HiveStore>()((set, get) => {
     waiting: [],
 
     start() {
-      const offOverview = ipc().onOverview((overview) => set({ overview }));
-      const offCli = ipc().onCliStatus((cli) => set({ cli }));
-      const offHistory = ipc().onHistory(({ session, error }) => {
-        const state = get().sessions[session];
-        if (!state) return;
-        patchSession(session, { complete: error === null ? true : state.complete, error });
-        if (error === null && state.waiting) void get().earlier(session);
+      let stopped = false;
+      const offs: Unsubscribe[] = [];
+      // Listen first, then take the snapshots: an event sent before a listener is registered is
+      // lost, and the shell sends each change once.
+      void Promise.allSettled([
+        ipc().onOverview(takeOverview),
+        ipc().onCliStatus((cli) => set({ cli })),
+        ipc().onHistory(({ session, error }) => void historyRead(session, error)),
+      ]).then((settled) => {
+        for (const result of settled) {
+          if (result.status === "fulfilled") offs.push(result.value);
+        }
+        // Without its listeners the hive still loads, but nothing it shows will update.
+        const refused = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+        if (refused) set({ error: `Live updates are off: ${errorText(refused.reason)}` });
+        if (stopped) {
+          offs.forEach((off) => off());
+          return;
+        }
+        ipc()
+          .overview()
+          .then((overview) => {
+            takeOverview(overview);
+            set({ loadError: null });
+          })
+          .catch((e) => set({ loadError: errorText(e) }));
+        ipc()
+          .cliStatus()
+          .then((cli) => set({ cli }))
+          .catch((e) => set({ error: errorText(e) }));
       });
-      ipc()
-        .overview()
-        .then((overview) => set({ overview, loadError: null }))
-        .catch((e) => set({ loadError: errorText(e) }));
-      ipc()
-        .cliStatus()
-        .then((cli) => set({ cli }))
-        .catch((e) => set({ error: errorText(e) }));
       return () => {
-        offOverview();
-        offCli();
-        offHistory();
+        stopped = true;
+        offs.forEach((off) => off());
       };
     },
 
@@ -172,8 +216,11 @@ export const useHive = create<HiveStore>()((set, get) => {
       try {
         const page = await ipc().earlier(session, first.pos);
         const now = get().sessions[session]!;
+        // An item read while the history was still coming in can turn up again; show it once.
+        const shown = new Set(now.items.map((item) => item.id));
+        const fresh = page.items.filter((item) => !shown.has(item.id));
         patchSession(session, {
-          items: [...page.items, ...now.items],
+          items: [...fresh, ...now.items],
           more: page.more,
           complete: page.complete || now.complete,
           loading: false,

@@ -36,7 +36,9 @@ pub struct Run {
     pub cold_open_ms: Vec<f64>,
     pub switch_ms: Vec<f64>,
     pub drag_frame_ms: Vec<f64>,
-    /// Transcripts parsed and processes started during the switches.
+    /// Frame times while a drag held the view panning at its edge, at the smallest zoom.
+    pub edge_frame_ms: Vec<f64>,
+    /// Transcripts parsed and processes started during the switches (the live tick is paused).
     pub opened_during_switches: u64,
     pub started_during_switches: u64,
 }
@@ -60,6 +62,70 @@ pub fn summarize(samples: &[f64]) -> Summary {
         p90: rank(90.0),
         max: sorted[sorted.len() - 1],
     }
+}
+
+/// Reads one line the app printed into `run`, `launch_ms` after it was started; returns whether
+/// the run is finished. Lines that are not the bench's events are skipped. A run whose hive was
+/// not styled, or whose drags did not engage, is an error: its numbers would describe a page
+/// that did nothing.
+pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return Ok(false);
+    };
+    match value["event"].as_str() {
+        Some("interactive") => {
+            if value["styled"] != true {
+                return Err("the hive was drawn without its stylesheet".into());
+            }
+            run.launch_ms = launch_ms;
+            run.since_main_ms = value["sinceMainMs"].as_f64().unwrap_or(0.0);
+            run.tiles = value["tiles"].as_u64().unwrap_or(0);
+            Ok(false)
+        }
+        Some("done") => {
+            if value["dragEngaged"] != true {
+                return Err("the drag across the hive did not engage".into());
+            }
+            if value["edgeEngaged"] != true {
+                return Err("the drag at the edge did not pan the view".into());
+            }
+            let numbers = |key: &str| -> Vec<f64> {
+                let list = value[key].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                list.iter().filter_map(Value::as_f64).collect()
+            };
+            run.cold_open_ms = numbers("coldOpenMs");
+            run.switch_ms = numbers("switchMs");
+            run.drag_frame_ms = numbers("dragFrameMs");
+            run.edge_frame_ms = numbers("edgeFrameMs");
+            let delta = |key: &str| {
+                let after = value["after"][key].as_u64().unwrap_or(0);
+                let before = value["before"][key].as_u64().unwrap_or(0);
+                after.saturating_sub(before)
+            };
+            run.opened_during_switches = delta("opened");
+            run.started_during_switches = delta("started");
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Pillar 2 across the runs: a switch must parse no transcript and start no process.
+pub fn problems(runs: &[Run]) -> Vec<String> {
+    let opened: u64 = runs.iter().map(|r| r.opened_during_switches).sum();
+    let started: u64 = runs.iter().map(|r| r.started_during_switches).sum();
+    let mut found = Vec::new();
+    if opened > 0 {
+        found.push(format!(
+            "the switches parsed {opened} transcripts again (pillar 2)"
+        ));
+    }
+    if started > 0 {
+        found.push(format!(
+            "the switches started {started} processes (pillar 2)"
+        ));
+    }
+    found
 }
 
 /// Runs the app `runs + 1` times; the first run warms up and is dropped.
@@ -105,33 +171,9 @@ fn one(args: &Args) -> Result<Run, String> {
             let (at, line) = lines
                 .recv_timeout(left)
                 .map_err(|_| "the app reported nothing more before the timeout".to_owned())?;
-            let Ok(value) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            match value["event"].as_str() {
-                Some("interactive") => {
-                    run.launch_ms = at.duration_since(started).as_secs_f64() * 1000.0;
-                    run.since_main_ms = value["sinceMainMs"].as_f64().unwrap_or(0.0);
-                    run.tiles = value["tiles"].as_u64().unwrap_or(0);
-                }
-                Some("done") => {
-                    let numbers = |key: &str| -> Vec<f64> {
-                        let list = value[key].as_array().map(Vec::as_slice).unwrap_or(&[]);
-                        list.iter().filter_map(Value::as_f64).collect()
-                    };
-                    run.cold_open_ms = numbers("coldOpenMs");
-                    run.switch_ms = numbers("switchMs");
-                    run.drag_frame_ms = numbers("dragFrameMs");
-                    let delta = |key: &str| {
-                        let after = value["after"][key].as_u64().unwrap_or(0);
-                        let before = value["before"][key].as_u64().unwrap_or(0);
-                        after.saturating_sub(before)
-                    };
-                    run.opened_during_switches = delta("opened");
-                    run.started_during_switches = delta("started");
-                    return Ok(());
-                }
-                _ => {}
+            let launch_ms = at.duration_since(started).as_secs_f64() * 1000.0;
+            if take(&mut run, &line, launch_ms)? {
+                return Ok(());
             }
         }
     })();
@@ -157,6 +199,44 @@ mod tests {
         assert_eq!((s.p50, s.p90, s.max), (5.0, 9.0, 10.0));
         let one = summarize(&[7.0]);
         assert_eq!((one.p50, one.p90, one.max), (7.0, 7.0, 7.0));
+    }
+
+    const INTERACTIVE: &str =
+        r#"{"event":"interactive","tiles":60,"styled":true,"sinceMainMs":500.0}"#;
+    const DONE: &str = r#"{"event":"done","coldOpenMs":[30.0],"switchMs":[33.0],"dragFrameMs":[16.7],"dragEngaged":true,"edgeFrameMs":[16.7],"edgeEngaged":true,"before":{"opened":10,"started":4},"after":{"opened":10,"started":4}}"#;
+
+    /// F10 and F15: a run counts only when its hive was styled, both drags engaged, and its
+    /// switches parsed and started nothing.
+    #[test]
+    fn f10_f15_a_run_counts_only_when_it_rendered_dragged_and_started_nothing() {
+        let mut run = Run::default();
+        assert!(!take(&mut run, INTERACTIVE, 550.0).unwrap());
+        assert!(take(&mut run, DONE, 0.0).unwrap());
+        assert_eq!((run.launch_ms, run.tiles), (550.0, 60));
+        assert_eq!(run.edge_frame_ms, [16.7]);
+        assert!(problems(&[run]).is_empty());
+
+        let unstyled = INTERACTIVE.replace(r#""styled":true"#, r#""styled":false"#);
+        let error = take(&mut Run::default(), &unstyled, 1.0).unwrap_err();
+        assert!(error.contains("stylesheet"), "{error}");
+        for (field, word) in [("dragEngaged", "drag"), ("edgeEngaged", "edge")] {
+            let idle = DONE.replace(
+                &format!(r#""{field}":true"#),
+                &format!(r#""{field}":false"#),
+            );
+            let error = take(&mut Run::default(), &idle, 0.0).unwrap_err();
+            assert!(error.contains(word), "{field}: {error}");
+        }
+
+        let spawned = DONE.replace(
+            r#""after":{"opened":10,"started":4}"#,
+            r#""after":{"opened":10,"started":5}"#,
+        );
+        let mut run = Run::default();
+        take(&mut run, INTERACTIVE, 1.0).unwrap();
+        take(&mut run, &spawned, 0.0).unwrap();
+        let found = problems(&[run]);
+        assert!(found.iter().any(|p| p.contains("started")), "{found:?}");
     }
 
     #[test]

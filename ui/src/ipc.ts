@@ -31,18 +31,20 @@ export interface Ipc {
   tidy(): Promise<Overview>;
   openSession(session: string): Promise<SessionPage>;
   earlier(session: string, before: number): Promise<SessionPage>;
+  /** The last `count` items: the window shown, fetched again once the history is read. */
+  latest(session: string, count: number): Promise<SessionPage>;
   payload(session: string, source: PayloadRef): Promise<Payload>;
-  onOverview(handler: (overview: Overview) => void): Unsubscribe;
-  onCliStatus(handler: (status: CliStatus) => void): Unsubscribe;
-  onHistory(handler: (event: HistoryEvent) => void): Unsubscribe;
+  /**
+   * Each subscription resolves once the listener is registered: an event sent before then is
+   * lost, so a snapshot fetched after it is the first state the UI can trust.
+   */
+  onOverview(handler: (overview: Overview) => void): Promise<Unsubscribe>;
+  onCliStatus(handler: (status: CliStatus) => void): Promise<Unsubscribe>;
+  onHistory(handler: (event: HistoryEvent) => void): Promise<Unsubscribe>;
 }
 
-/** A subscription that can be dropped before Tauri has finished registering it. */
-function subscribe<T>(event: string, handler: (payload: T) => void): Unsubscribe {
-  const registered = listen<T>(event, (e) => handler(e.payload));
-  return () => {
-    void registered.then((unlisten) => unlisten());
-  };
+function subscribe<T>(event: string, handler: (payload: T) => void): Promise<Unsubscribe> {
+  return listen<T>(event, (e) => handler(e.payload));
 }
 
 export const tauriIpc: Ipc = {
@@ -57,6 +59,7 @@ export const tauriIpc: Ipc = {
   tidy: () => invoke("tidy"),
   openSession: (session) => invoke("open_session", { session }),
   earlier: (session, before) => invoke("earlier", { session, before }),
+  latest: (session, count) => invoke("latest", { session, count }),
   payload: (session, source) => invoke("payload", { session, source }),
   onOverview: (handler) => subscribe("overview", handler),
   onCliStatus: (handler) => subscribe("cli-status", handler),

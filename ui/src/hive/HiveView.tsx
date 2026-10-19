@@ -182,6 +182,11 @@ export function HiveView({ active }: { active: boolean }) {
       }
       drag.frame = requestAnimationFrame(autopan);
     };
+    // The view is fitted to the hive until the user first changes it; a tile moved by hand
+    // would otherwise refit the view under them, so any edit keeps the view where it is.
+    const freeze = () => {
+      if (!latest.current.chosen) setCamera(current());
+    };
     const focusCell = (cell: Cell | null) => {
       if (!cell) return;
       const tile = latest.current.tiles.find((t) => sameCell(t.cell, cell));
@@ -192,8 +197,7 @@ export function HiveView({ active }: { active: boolean }) {
         // A drag's own click comes right after its release; a later press starts afresh.
         drag.suppressClick = false;
         if (e.button !== 0 || latest.current.paint) return;
-        // A moved tile would otherwise refit the view under the user's hand.
-        if (!latest.current.chosen) setCamera(current());
+        freeze();
         capture(e.currentTarget, e.pointerId);
         const p = local(e);
         const w = toWorld(current(), p);
@@ -216,7 +220,6 @@ export function HiveView({ active }: { active: boolean }) {
         if (!d.moved) {
           if (Math.hypot(d.pointer.x - d.start.x, d.pointer.y - d.start.y) < DRAG_THRESHOLD) return;
           d.moved = true;
-          d.el.classList.add("dragging");
           setDragging(d.key);
           setHover(null);
           drag.frame = requestAnimationFrame(autopan);
@@ -237,10 +240,21 @@ export function HiveView({ active }: { active: boolean }) {
         setTarget(null);
         const settle = () => {
           d.el.style.transform = "";
-          d.el.classList.remove("dragging");
         };
         if (to && !sameCell(to, d.from)) void latest.current.place(d.key, to).finally(settle);
         else settle();
+      },
+      onPointerCancel(e) {
+        // The browser or the system took the pointer: the drag is abandoned, nothing moves.
+        const d = drag.now;
+        if (!d || d.pointerId !== e.pointerId) return;
+        drag.now = null;
+        if (drag.frame !== null) cancelAnimationFrame(drag.frame);
+        drag.frame = null;
+        drag.target = null;
+        d.el.style.transform = "";
+        setDragging(null);
+        setTarget(null);
       },
       onClick(tile, e) {
         if (drag.suppressClick) {
@@ -254,7 +268,10 @@ export function HiveView({ active }: { active: boolean }) {
         const direction = ARROWS[e.key];
         if (direction) {
           e.preventDefault();
-          if (e.shiftKey) void latest.current.place(tile.key, step(tile.cell, direction));
+          if (e.shiftKey) {
+            freeze();
+            void latest.current.place(tile.key, step(tile.cell, direction));
+          }
           else focusCell(nearestInDirection(tile.cell, latest.current.tiles.map((t) => t.cell), direction));
           return;
         }
@@ -364,6 +381,11 @@ export function HiveView({ active }: { active: boolean }) {
     return { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
   }
 
+  /** Keeps the view where it is before an edit changes the hive's bounds (see `freeze`). */
+  function freezeView() {
+    if (camera === null) setCamera(cam);
+  }
+
   function paintAt(p: Point) {
     const s = brush.current;
     if (!s) return;
@@ -378,7 +400,7 @@ export function HiveView({ active }: { active: boolean }) {
   function onFieldPointerDown(e: PointerEvent<HTMLDivElement>) {
     if (!(e.target as Element).closest(".menu")) setMenu(null);
     if ((e.target as Element).closest(".tile, .region-tag, .paint-bar, .menu")) return;
-    if (camera === null) setCamera(cam);
+    freezeView();
     const p = local(e);
     if (e.button === 1) e.preventDefault();
     if (paint && e.button === 0 && !space) {
@@ -416,6 +438,7 @@ export function HiveView({ active }: { active: boolean }) {
 
   async function savePaint() {
     if (!paint) return;
+    freezeView();
     const cells = [...paint.cells.values()];
     const saved =
       paint.id === null
@@ -426,6 +449,7 @@ export function HiveView({ active }: { active: boolean }) {
 
   async function deletePainted() {
     if (!paint?.id) return;
+    freezeView();
     await deleteRegion(paint.id);
     setPaint(null);
   }
@@ -525,6 +549,7 @@ export function HiveView({ active }: { active: boolean }) {
               lifted={hover === tile.key && !dragging}
               waiting={waitingProjects.has(tile.key)}
               flash={flash === tile.key}
+              dragging={dragging === tile.key}
               handlers={handlers}
             />
           ))}
@@ -578,6 +603,7 @@ export function HiveView({ active }: { active: boolean }) {
               role="menuitem"
               onClick={() => {
                 setMenu(null);
+                freezeView();
                 void setHidden(menuTile.key, true);
               }}
             >
@@ -609,7 +635,10 @@ export function HiveView({ active }: { active: boolean }) {
         outside={outside}
         hidden={overview?.hidden ?? []}
         painting={paint !== null}
-        onShow={(key) => void setHidden(key, false)}
+        onShow={(key) => {
+          freezeView();
+          void setHidden(key, false);
+        }}
         onNewRegion={() => setPaint(newPaint())}
         onTidy={() => void tidy()}
         onFit={() => setCamera(fitCamera())}

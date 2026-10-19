@@ -24,6 +24,17 @@ pub fn bench_mode() -> bool {
     enabled()
 }
 
+/// Pauses or resumes the live tick, as losing or regaining focus does, so the bench can check
+/// that its switches start no process.
+#[tauri::command]
+pub fn bench_pause(app: AppHandle, paused: bool) -> Result<(), String> {
+    if !enabled() {
+        return Err("Hive is not in bench mode".into());
+    }
+    crate::hive::focused(&app, !paused);
+    Ok(())
+}
+
 /// Prints `line` with the milliseconds since `main` began; `last` ends the app.
 #[tauri::command]
 pub fn bench_line(app: AppHandle, mut line: serde_json::Value, last: bool) -> Result<(), String> {

@@ -211,6 +211,12 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
             None,
             "frame times while a tile is dragged across the hive",
         ),
+        (
+            "edge-frame",
+            flat(|r| &r.edge_frame_ms),
+            None,
+            "frame times while a drag pans the view at its edge, at the smallest zoom",
+        ),
     ];
     println!(
         "{} runs counted (one warm-up dropped), {} tiles",
@@ -246,10 +252,10 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
     let opened: u64 = runs.iter().map(|r| r.opened_during_switches).sum();
     let started: u64 = runs.iter().map(|r| r.started_during_switches).sum();
     println!(
-        "pillar 2 during the switches: {opened} transcripts parsed, {started} processes started (the 5 s live poll runs on its own timer)"
+        "pillar 2 during the switches (live tick paused): {opened} transcripts parsed, {started} processes started"
     );
-    if opened > 0 {
-        eprintln!("launch-bench: a switch parsed a transcript again (pillar 2)");
+    for problem in launch_bench::problems(&runs) {
+        eprintln!("launch-bench: {problem}");
         over = true;
     }
     if check && over {

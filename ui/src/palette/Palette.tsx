@@ -19,6 +19,11 @@ type Entry =
 
 const LIMIT = 12;
 
+/** An option's element id; entry ids hold paths and spaces, which an id must not. */
+function optionId(index: number): string {
+  return `palette-option-${index}`;
+}
+
 /** Ctrl K: jump to a project (its tile in the hive) or to a session (its read-only view). */
 export function Palette() {
   const overview = useHive((s) => s.overview);
@@ -80,7 +85,7 @@ export function Palette() {
           placeholder="Jump to a project or session"
           aria-label="Search projects and sessions"
           aria-controls="palette-results"
-          aria-activedescendant={results[active]?.id}
+          aria-activedescendant={results.length > 0 ? optionId(active) : undefined}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -106,7 +111,7 @@ export function Palette() {
           {results.map((entry, i) => (
             <li
               key={entry.id}
-              id={entry.id}
+              id={optionId(i)}
               role="option"
               aria-selected={i === active}
               className={i === active ? "active" : ""}
