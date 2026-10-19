@@ -39,6 +39,8 @@ fn main() {
             commands::facts,
             commands::open_link,
             bench::bench_mode,
+            bench::bench_config,
+            bench::bench_memory,
             bench::bench_pause,
             bench::bench_line,
         ])

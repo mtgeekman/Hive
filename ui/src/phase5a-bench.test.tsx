@@ -4,8 +4,9 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
+import { chooseSessions } from "./bench";
 import { createFake, type Fake } from "./fake";
-import type { SessionFacts } from "./generated/core";
+import type { SessionFacts, Tile } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 
@@ -43,5 +44,31 @@ describe("Phase 5a bench", () => {
     expect(within(panel).getByText("f39.rs")).toBeDefined();
     fireEvent.click(within(panel).getByRole("button", { name: "Show all 30 side jobs" }));
     expect(within(panel).getByText("agent 29")).toBeDefined();
+  });
+
+  // The largest session was also the second project's latest, so it was open before the bench
+  // timed its "cold" open, which then measured a switch.
+  test("B2: the sessions the bench opens cold leave out the largest, which it opens on its own", () => {
+    const tile = (key: string, ids: string[]): Tile => ({
+      key,
+      name: key,
+      path: key,
+      cell: { q: 0, r: 0 },
+      hue: 0,
+      lastActiveMs: 0,
+      sessions: ids.map((id) => ({ id, title: null, lastPrompt: null, modifiedMs: 0, live: "notLive" })),
+      live: 0,
+      busy: 0,
+    });
+    const tiles = [tile("a", ["a1"]), tile("big", ["huge", "b2"]), tile("c", ["c1"]), tile("empty", []), tile("d", ["d1"])];
+    expect(chooseSessions(tiles, "huge", 3)).toEqual([
+      { project: "a", session: "a1" },
+      { project: "c", session: "c1" },
+      { project: "d", session: "d1" },
+    ]);
+    expect(chooseSessions(tiles, null, 2)).toEqual([
+      { project: "a", session: "a1" },
+      { project: "big", session: "huge" },
+    ]);
   });
 });

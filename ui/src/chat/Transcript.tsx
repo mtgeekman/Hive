@@ -124,11 +124,12 @@ export function Transcript({ session, root }: { session: string; root: string | 
   return (
     <div ref={scroller} className="chat-scroll" onScroll={onScroll} aria-label="Conversation" role="region">
       <Head session={session} />
-      <div className="chat-list" style={{ height: virtualizer.getTotalSize() }}>
+      <div className="chat-list" data-count={lines.length} style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((v) => (
           <div
             key={v.key}
             data-index={v.index}
+            data-key={v.key}
             ref={virtualizer.measureElement}
             className="chat-line"
             style={{ transform: `translateY(${v.start - HEAD}px)` }}

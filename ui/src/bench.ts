@@ -1,17 +1,33 @@
 // The bench mode's script (`HIVE_BENCH=1`; the shell says whether it is on). It times what the
 // spec's targets name, in the real window: launch to the first painted frame of the populated
-// hive, switches between the Hive view and sessions already in memory to the next painted frame,
-// and, for the drag-performance risk, frame times while a tile is dragged across the hive and
-// while a drag holds the view panning at its edge at the smallest zoom. Cold opens are timed too,
-// for reference (their budget is Phase 5's). Each result goes to the shell, which prints it for
-// `cargo xtask launch-bench`; the script also reports whether the page was styled and whether
-// each drag engaged, so a number from a page that did nothing is not counted.
+// hive; cold opens, to the painted frame that shows the session's newest row; switches between
+// the Hive view and sessions already in memory to the next painted frame; the largest session's
+// cold open (the worst case); Hive's memory with those sessions open; and, for the
+// drag-performance risk, frame times while a tile is dragged across the hive and while a drag
+// holds the view panning at its edge at the smallest zoom. It also checks that a row in view
+// stays in place when earlier rows arrive above it. Each result goes to the shell, which prints
+// it for `cargo xtask launch-bench`; the script also reports whether the page was styled and
+// whether each drag engaged, so a number from a page that did nothing is not counted.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Counters } from "./generated/core";
+import type { Counters, Tile } from "./generated/core";
 import { MIN_ZOOM, ZOOM_STEP } from "./hive/camera";
 import { ipc } from "./ipc";
 import { useHive } from "./store";
+
+type Memory = { bytes: number; processes: number; gone: number; rootBytes: number };
+
+/**
+ * The sessions the bench opens cold: the latest of each of the first `count` projects that have
+ * one, leaving out the largest session, which is opened cold on its own; a project whose latest
+ * session is the largest is skipped.
+ */
+export function chooseSessions(tiles: Tile[], largest: string | null, count: number): { project: string; session: string }[] {
+  return tiles
+    .filter((t) => t.sessions.length > 0 && t.sessions[0]!.id !== largest)
+    .slice(0, count)
+    .map((t) => ({ project: t.key, session: t.sessions[0]!.id }));
+}
 
 /** Projects whose sessions the switches go between. */
 const PROJECTS = 10;
@@ -41,6 +57,109 @@ function until(ready: () => boolean): Promise<void> {
       }
     });
   });
+}
+
+/** Resolves on the first frame `ready` holds, or false after `ms`. */
+function untilFrame(ready: () => boolean, ms = 5000): Promise<boolean> {
+  const end = performance.now() + ms;
+  return new Promise((resolve) => {
+    const check = () => {
+      if (ready()) resolve(true);
+      else if (performance.now() > end) resolve(false);
+      else requestAnimationFrame(check);
+    };
+    check();
+  });
+}
+
+/** Resolves once the store holds `ready`, or false after `ms`. */
+function untilState(ready: () => boolean, ms: number): Promise<boolean> {
+  return Promise.race([
+    until(ready).then(() => true),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms)),
+  ]);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Whether the conversation's newest row is drawn and inside the scroller's view. */
+function tailShown(): boolean {
+  const scroller = document.querySelector<HTMLElement>(".chat-scroll");
+  const list = document.querySelector<HTMLElement>(".chat-list");
+  if (!scroller || !list) return false;
+  const count = Number(list.dataset.count ?? 0);
+  if (count === 0) return false;
+  const last = list.querySelector<HTMLElement>(`.chat-line[data-index="${count - 1}"]`);
+  if (!last) return false;
+  const view = scroller.getBoundingClientRect();
+  const row = last.getBoundingClientRect();
+  return row.bottom <= view.bottom + 1 && row.bottom > view.top;
+}
+
+/** The first row whose bottom is inside the scroller's view, below the head. */
+function firstShown(): { key: string; top: number } | null {
+  const scroller = document.querySelector<HTMLElement>(".chat-scroll");
+  if (!scroller) return null;
+  const top = scroller.getBoundingClientRect().top;
+  const rows = [...document.querySelectorAll<HTMLElement>(".chat-line")]
+    .map((row) => ({ key: row.dataset.key ?? "", top: row.getBoundingClientRect().top, bottom: row.getBoundingClientRect().bottom }))
+    .filter((row) => row.bottom > top + 1)
+    .sort((a, b) => a.top - b.top);
+  return rows[0] ? { key: rows[0].key, top: rows[0].top } : null;
+}
+
+/** Opens `project`'s session `session` and times it to the painted frame showing its newest row. */
+async function coldOpen(project: string, session: string): Promise<number | null> {
+  const store = useHive;
+  const t0 = performance.now();
+  store.getState().openSession(project, session);
+  if (!(await untilState(() => store.getState().sessions[session]?.loading === false, 10_000))) return null;
+  if (!(await untilFrame(tailShown))) return null;
+  return (await nextPaint()) - t0;
+}
+
+/**
+ * Scrolls near the top of an open session whose earlier page is not loaded yet, holds that page
+ * back until the row at the top of the view has been noted, then checks the row is still there,
+ * at the same place, once the page is in.
+ */
+async function anchorCheck(session: string): Promise<{ kept: boolean; shiftPx: number | null; why: string | null }> {
+  const store = useHive;
+  const io = ipc();
+  const real = io.earlier;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  io.earlier = async (s, before) => {
+    await gate;
+    return real(s, before);
+  };
+  try {
+    const scroller = document.querySelector<HTMLElement>(".chat-scroll")!;
+    const before = store.getState().sessions[session]?.items.length ?? 0;
+    scroller.scrollTop = 200;
+    await nextPaint();
+    await nextPaint();
+    const noted = firstShown();
+    release();
+    const grew = await untilState(
+      () => (store.getState().sessions[session]?.items.length ?? 0) > before && !store.getState().sessions[session]?.loading,
+      5000,
+    );
+    await nextPaint();
+    await nextPaint();
+    if (!noted) return { kept: false, shiftPx: null, why: "no row was in view before the page came" };
+    if (!grew) return { kept: false, shiftPx: null, why: "no earlier page came within 5 s" };
+    const row = document.querySelector<HTMLElement>(`.chat-line[data-key="${CSS.escape(noted.key)}"]`);
+    if (!row) return { kept: false, shiftPx: null, why: "the row was no longer drawn" };
+    const shiftPx = row.getBoundingClientRect().top - noted.top;
+    const kept = Math.abs(shiftPx) <= 2;
+    return { kept, shiftPx, why: kept ? null : "the row moved" };
+  } finally {
+    io.earlier = real;
+    release();
+  }
 }
 
 function line(fields: Record<string, unknown>, last = false): Promise<void> {
@@ -114,17 +233,46 @@ export async function runBench(): Promise<void> {
   const styled = first !== null && getComputedStyle(first).position === "absolute";
   await line({ event: "interactive", tiles: tiles.length, styled });
 
-  const chosen = tiles.filter((t) => t.sessions.length > 0).slice(0, PROJECTS);
+  const config = await invoke<{ largest: string | null }>("bench_config");
+  const chosen = chooseSessions(tiles, config.largest, PROJECTS);
   const coldOpenMs: number[] = [];
-  for (const tile of chosen) {
-    const session = tile.sessions[0]!.id;
-    const t0 = performance.now();
-    store.getState().openProject(tile.key);
-    await until(() => store.getState().sessions[session]?.loading === false);
-    await nextPaint();
-    coldOpenMs.push(performance.now() - t0);
+  let tailMissed = 0;
+  for (const { project, session } of chosen) {
+    const took = await coldOpen(project, session);
+    if (took === null) tailMissed++;
+    else coldOpenMs.push(took);
     store.getState().back();
     await nextPaint();
+  }
+
+  // A session whose earlier page is still to load: does the row in view stay put when it comes?
+  const deep = chosen.find((c) => store.getState().sessions[c.session]?.more);
+  let anchor: { kept: boolean; shiftPx: number | null; why: string | null } | null = null;
+  if (deep) {
+    store.getState().openSession(deep.project, deep.session);
+    await untilFrame(tailShown);
+    // An earlier page asked for while the history is still being read waits for the whole read.
+    await untilState(() => store.getState().sessions[deep.session]?.complete === true, 30_000);
+    await nextPaint();
+    anchor = await anchorCheck(deep.session);
+    store.getState().back();
+    await nextPaint();
+  }
+
+  await sleep(SETTLE_MS);
+  const memoryTen = await invoke<Memory>("bench_memory");
+
+  // The worst case: the largest session on disk, opened cold, then read to its start.
+  const home = config.largest ? tiles.find((t) => t.sessions.some((s) => s.id === config.largest)) : undefined;
+  let largestOpenMs: number | null = null;
+  let memoryLargest: Memory | null = null;
+  if (home && config.largest) {
+    largestOpenMs = await coldOpen(home.key, config.largest);
+    await untilState(() => store.getState().sessions[config.largest!]?.complete === true, 30_000);
+    store.getState().back();
+    await nextPaint();
+    await sleep(SETTLE_MS);
+    memoryLargest = await invoke<Memory>("bench_memory");
   }
 
   // The live tick starts a process every few seconds on its own; pausing it lets the counter
@@ -134,9 +282,9 @@ export async function runBench(): Promise<void> {
   const before: Counters = await ipc().counters();
   const switchMs: number[] = [];
   for (let i = 0; i < SWITCHES; i++) {
-    const tile = chosen[i % chosen.length]!;
+    const { project, session } = chosen[i % chosen.length]!;
     let t0 = performance.now();
-    store.getState().openProject(tile.key);
+    store.getState().openSession(project, session);
     switchMs.push((await nextPaint()) - t0);
     t0 = performance.now();
     store.getState().back();
@@ -152,6 +300,15 @@ export async function runBench(): Promise<void> {
     {
       event: "done",
       coldOpenMs,
+      tailMissed,
+      anchorKept: anchor?.kept ?? null,
+      anchorShiftPx: anchor?.shiftPx ?? null,
+      anchorWhy: anchor?.why ?? null,
+      memoryTen,
+      largest: config.largest,
+      largestShown: home !== undefined,
+      largestOpenMs,
+      memoryLargest,
       switchMs,
       dragFrameMs: across.frames,
       dragEngaged: across.engaged,

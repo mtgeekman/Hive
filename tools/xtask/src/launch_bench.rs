@@ -2,8 +2,11 @@
 //! user's real data, several times, and reports what the spec's targets name: launch to an
 //! interactive Hive view (from starting the process to the first painted frame of the populated
 //! hive, as the UI reports it), switches between views already in memory (to the next painted
-//! frame), plus cold opens and frame times during a drag for reference. `--check` fails when the
-//! launch or switch p90 breaks its budget. Local only: CI runners have no desktop session.
+//! frame), cold opens to the painted frame showing the session's newest row, the largest
+//! session's cold open, and Hive's memory (private working set of the app and its WebView2
+//! processes) with those sessions open; plus frame times during a drag for reference, and a
+//! check that a row in view stays in place when earlier rows arrive. `--check` fails when a
+//! budgeted p90 or the memory breaks its budget. Local only: CI runners have no desktop session.
 //!
 //! The first run is not counted: it warms the WebView2 profile and the file cache, as the Phase 0
 //! measurement of the empty shell did.
@@ -19,12 +22,18 @@ use serde_json::Value;
 /// Spec Performance targets.
 pub const LAUNCH_BUDGET_MS: f64 = 800.0;
 pub const SWITCH_BUDGET_MS: f64 = 50.0;
+/// The cold open's budget, for the p90 session and the worst case alike (P3).
+pub const COLD_OPEN_BUDGET_MS: f64 = 300.0;
+/// Hive's own memory with 10 sessions open.
+pub const MEMORY_BUDGET_MB: f64 = 400.0;
 /// How long one run may take before it is killed.
 const RUN_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub struct Args {
     pub exe: PathBuf,
     pub runs: usize,
+    /// The largest session on disk, whose cold open is the worst case.
+    pub largest: Option<String>,
 }
 
 /// What one run reported.
@@ -41,6 +50,22 @@ pub struct Run {
     /// Transcripts parsed and processes started during the switches (the live tick is paused).
     pub opened_during_switches: u64,
     pub started_during_switches: u64,
+    /// Cold opens whose newest row never showed.
+    pub tail_missed: u64,
+    /// Whether the row in view stayed in place when earlier rows came; `None` when no session
+    /// had an earlier page to load.
+    pub anchor_kept: Option<bool>,
+    pub anchor_shift_px: Option<f64>,
+    /// Why the check failed, as the bench script says.
+    pub anchor_why: Option<String>,
+    /// Memory with the cold-opened sessions open, and again with the largest read whole.
+    pub memory_ten_mb: f64,
+    /// The app process's own share (the rest is WebView2's).
+    pub memory_ten_host_mb: f64,
+    pub memory_largest_mb: Option<f64>,
+    pub largest_open_ms: Option<f64>,
+    /// Whether the largest session was among the projects shown (a hidden one is not opened).
+    pub largest_shown: bool,
 }
 
 pub struct Summary {
@@ -104,17 +129,61 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             };
             run.opened_during_switches = delta("opened");
             run.started_during_switches = delta("started");
+            run.tail_missed = value["tailMissed"].as_u64().unwrap_or(0);
+            run.anchor_kept = value["anchorKept"].as_bool();
+            run.anchor_shift_px = value["anchorShiftPx"].as_f64();
+            run.anchor_why = value["anchorWhy"].as_str().map(str::to_owned);
+            let mb = |memory: &Value| memory["bytes"].as_f64().map(|b| b / (1024.0 * 1024.0));
+            run.memory_ten_mb = mb(&value["memoryTen"])
+                .ok_or("the run reported no memory reading with its sessions open")?;
+            run.memory_ten_host_mb = value["memoryTen"]["rootBytes"]
+                .as_f64()
+                .map_or(0.0, |b| b / (1024.0 * 1024.0));
+            run.memory_largest_mb = mb(&value["memoryLargest"]);
+            run.largest_open_ms = value["largestOpenMs"].as_f64();
+            run.largest_shown = value["largestShown"] == true;
             Ok(true)
         }
         _ => Ok(false),
     }
 }
 
-/// Pillar 2 across the runs: a switch must parse no transcript and start no process.
-pub fn problems(runs: &[Run]) -> Vec<String> {
+/// What the runs got wrong apart from the budgets: a switch that parsed a transcript or started a
+/// process (pillar 2), a cold open whose newest row never showed, a row that moved when earlier
+/// rows came, and a largest session that was expected and not opened.
+pub fn problems(runs: &[Run], largest: Option<&str>) -> Vec<String> {
     let opened: u64 = runs.iter().map(|r| r.opened_during_switches).sum();
     let started: u64 = runs.iter().map(|r| r.started_during_switches).sum();
     let mut found = Vec::new();
+    let missed: u64 = runs.iter().map(|r| r.tail_missed).sum();
+    if missed > 0 {
+        found.push(format!("{missed} cold opens never showed their newest row"));
+    }
+    let moved: Vec<String> = runs
+        .iter()
+        .filter(|r| r.anchor_kept == Some(false))
+        .map(|r| match (r.anchor_shift_px, &r.anchor_why) {
+            (Some(px), _) => format!("{px:.1} px"),
+            (None, Some(why)) => why.clone(),
+            (None, None) => "lost".to_owned(),
+        })
+        .collect();
+    if !moved.is_empty() {
+        found.push(format!(
+            "the row in view moved when earlier rows came, in {} runs ({})",
+            moved.len(),
+            moved.join(", ")
+        ));
+    }
+    if let Some(id) = largest
+        && runs
+            .iter()
+            .any(|r| !r.largest_shown || r.largest_open_ms.is_none())
+    {
+        found.push(format!(
+            "the largest session ({id}) was not opened in every run: it is hidden, or its newest row never showed"
+        ));
+    }
     if opened > 0 {
         found.push(format!(
             "the switches parsed {opened} transcripts again (pillar 2)"
@@ -148,8 +217,12 @@ pub fn run(args: &Args) -> Result<Vec<Run>, String> {
 
 fn one(args: &Args) -> Result<Run, String> {
     let started = Instant::now();
-    let mut child = Command::new(&args.exe)
-        .env("HIVE_BENCH", "1")
+    let mut command = Command::new(&args.exe);
+    command.env("HIVE_BENCH", "1");
+    if let Some(id) = &args.largest {
+        command.env("HIVE_BENCH_LARGEST", id);
+    }
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -203,7 +276,7 @@ mod tests {
 
     const INTERACTIVE: &str =
         r#"{"event":"interactive","tiles":60,"styled":true,"sinceMainMs":500.0}"#;
-    const DONE: &str = r#"{"event":"done","coldOpenMs":[30.0],"switchMs":[33.0],"dragFrameMs":[16.7],"dragEngaged":true,"edgeFrameMs":[16.7],"edgeEngaged":true,"before":{"opened":10,"started":4},"after":{"opened":10,"started":4}}"#;
+    const DONE: &str = r#"{"event":"done","coldOpenMs":[30.0],"tailMissed":0,"anchorKept":true,"anchorShiftPx":0.0,"memoryTen":{"bytes":209715200,"processes":6,"gone":0},"largest":"big","largestShown":true,"largestOpenMs":90.0,"memoryLargest":{"bytes":314572800,"processes":6,"gone":0},"switchMs":[33.0],"dragFrameMs":[16.7],"dragEngaged":true,"edgeFrameMs":[16.7],"edgeEngaged":true,"before":{"opened":10,"started":4},"after":{"opened":10,"started":4}}"#;
 
     /// F10 and F15: a run counts only when its hive was styled, both drags engaged, and its
     /// switches parsed and started nothing.
@@ -214,7 +287,12 @@ mod tests {
         assert!(take(&mut run, DONE, 0.0).unwrap());
         assert_eq!((run.launch_ms, run.tiles), (550.0, 60));
         assert_eq!(run.edge_frame_ms, [16.7]);
-        assert!(problems(&[run]).is_empty());
+        assert_eq!(
+            (run.memory_ten_mb, run.memory_largest_mb),
+            (200.0, Some(300.0))
+        );
+        assert_eq!(run.largest_open_ms, Some(90.0));
+        assert!(problems(&[run], Some("big")).is_empty());
 
         let unstyled = INTERACTIVE.replace(r#""styled":true"#, r#""styled":false"#);
         let error = take(&mut Run::default(), &unstyled, 1.0).unwrap_err();
@@ -235,8 +313,44 @@ mod tests {
         let mut run = Run::default();
         take(&mut run, INTERACTIVE, 1.0).unwrap();
         take(&mut run, &spawned, 0.0).unwrap();
-        let found = problems(&[run]);
+        let found = problems(&[run], None);
         assert!(found.iter().any(|p| p.contains("started")), "{found:?}");
+    }
+
+    /// Phase 5a: a run counts its cold opens only when the newest row showed, and is a problem
+    /// when the row in view moved as earlier rows came or the largest session was not opened.
+    #[test]
+    fn a_missed_tail_a_moved_row_and_an_unopened_largest_session_are_problems() {
+        let read = |done: &str| {
+            let mut run = Run::default();
+            take(&mut run, INTERACTIVE, 1.0).unwrap();
+            take(&mut run, done, 0.0).unwrap();
+            run
+        };
+        let missed = read(&DONE.replace(r#""tailMissed":0"#, r#""tailMissed":2"#));
+        let moved = read(&DONE.replace(
+            r#""anchorKept":true,"anchorShiftPx":0.0"#,
+            r#""anchorKept":false,"anchorShiftPx":-412.5,"anchorWhy":"the row moved""#,
+        ));
+        let hidden = read(&DONE.replace(r#""largestShown":true"#, r#""largestShown":false"#));
+        assert!(problems(&[missed], None)[0].contains("2 cold opens"));
+        assert!(problems(&[moved], None)[0].contains("-412.5 px"));
+        assert!(problems(&[hidden], Some("big"))[0].contains("big"));
+        let none = read(&DONE.replace(r#""anchorKept":true"#, r#""anchorKept":null"#));
+        assert!(
+            problems(&[none], None).is_empty(),
+            "no session to check is not a failure"
+        );
+        let no_memory = DONE.replace(
+            r#""memoryTen":{"bytes":209715200,"processes":6,"gone":0},"#,
+            "",
+        );
+        let mut run = Run::default();
+        assert!(
+            take(&mut run, &no_memory, 0.0)
+                .unwrap_err()
+                .contains("memory")
+        );
     }
 
     #[test]
@@ -244,6 +358,7 @@ mod tests {
         let args = Args {
             exe: PathBuf::from("no-such-hive.exe"),
             runs: 1,
+            largest: None,
         };
         let error = run(&args).err().unwrap();
         assert!(error.contains("tauri -- build"), "{error}");

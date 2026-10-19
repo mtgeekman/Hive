@@ -163,10 +163,29 @@ fn run_no_write(source: Option<PathBuf>, copy: Option<PathBuf>, keep: bool) -> E
 }
 
 fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
-    use launch_bench::{LAUNCH_BUDGET_MS, SWITCH_BUDGET_MS, summarize};
+    use launch_bench::{
+        COLD_OPEN_BUDGET_MS, LAUNCH_BUDGET_MS, MEMORY_BUDGET_MB, SWITCH_BUDGET_MS, summarize,
+    };
+    // The worst case for a cold open: the largest top-level session on disk.
+    let largest = hive_core::claude_paths::ClaudeRoot::for_current_user().and_then(|root| {
+        let index = hive_core::index::Index::scan(&root);
+        index
+            .projects
+            .iter()
+            .flat_map(|p| &p.sessions)
+            .max_by_key(|s| s.size)
+            .map(|s| (s.id.clone(), s.size))
+    });
+    if let Some((id, size)) = &largest {
+        println!(
+            "largest session: {id} ({:.1} MB)",
+            *size as f64 / (1024.0 * 1024.0)
+        );
+    }
     let args = launch_bench::Args {
         exe,
         runs: runs.max(1),
+        largest: largest.map(|(id, _)| id),
     };
     let runs = match launch_bench::run(&args) {
         Ok(runs) => runs,
@@ -202,8 +221,32 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
         (
             "cold-open",
             flat(|r| &r.cold_open_ms),
+            Some(COLD_OPEN_BUDGET_MS),
+            "a session's first open, to the painted frame showing its newest row",
+        ),
+        (
+            "cold-open-largest",
+            runs.iter().filter_map(|r| r.largest_open_ms).collect(),
+            Some(COLD_OPEN_BUDGET_MS),
+            "the same for the largest session on disk (the worst case)",
+        ),
+        (
+            "memory-ten",
+            runs.iter().map(|r| r.memory_ten_mb).collect(),
+            Some(MEMORY_BUDGET_MB),
+            "MB, private working set of Hive and its WebView2 processes, 10 sessions open",
+        ),
+        (
+            "memory-ten-host",
+            runs.iter().map(|r| r.memory_ten_host_mb).collect(),
             None,
-            "a session's first open, end to end (Phase 5's budget)",
+            "MB, the app process's own share of memory-ten (the rest is WebView2's)",
+        ),
+        (
+            "memory-largest",
+            runs.iter().filter_map(|r| r.memory_largest_mb).collect(),
+            Some(MEMORY_BUDGET_MB),
+            "MB, the same with the largest session also open and read whole",
         ),
         (
             "drag-frame",
@@ -254,7 +297,7 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
     println!(
         "pillar 2 during the switches (live tick paused): {opened} transcripts parsed, {started} processes started"
     );
-    for problem in launch_bench::problems(&runs) {
+    for problem in launch_bench::problems(&runs, args.largest.as_deref()) {
         eprintln!("launch-bench: {problem}");
         over = true;
     }

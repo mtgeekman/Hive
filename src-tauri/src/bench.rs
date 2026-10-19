@@ -24,6 +24,38 @@ pub fn bench_mode() -> bool {
     enabled()
 }
 
+/// What `cargo xtask launch-bench` tells the bench script: the largest session on disk, whose
+/// cold open is the spec's worst case (`HIVE_BENCH_LARGEST`, a session id).
+#[tauri::command]
+pub fn bench_config() -> Result<serde_json::Value, String> {
+    if !enabled() {
+        return Err("Hive is not in bench mode".into());
+    }
+    let largest = std::env::var("HIVE_BENCH_LARGEST").ok();
+    Ok(serde_json::json!({ "largest": largest }))
+}
+
+/// Hive's memory as the spec's target measures it: the private working set of this process and
+/// every process below it (its WebView2 processes).
+#[tauri::command]
+pub async fn bench_memory() -> Result<serde_json::Value, String> {
+    if !enabled() {
+        return Err("Hive is not in bench mode".into());
+    }
+    let pid = std::process::id();
+    let memory =
+        tauri::async_runtime::spawn_blocking(move || hive_platform::private_working_set(pid))
+            .await
+            .map_err(|e| format!("reading memory stopped: {e}"))?
+            .map_err(|e| format!("cannot read Hive's memory: {e}"))?;
+    Ok(serde_json::json!({
+        "bytes": memory.bytes,
+        "rootBytes": memory.root_bytes,
+        "processes": memory.processes,
+        "gone": memory.gone,
+    }))
+}
+
 /// Pauses or resumes the live tick, apart from the window's focus, so the bench can check that
 /// its switches start no process; returns once the tick has acted on it.
 #[tauri::command]
