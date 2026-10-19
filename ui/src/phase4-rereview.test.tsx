@@ -80,6 +80,33 @@ describe("Phase 4 re-review", () => {
     expect(calls("earlier")).toHaveLength(2);
   });
 
+  test("R3-2: two tiles dropped before either save answers both stay on top", async () => {
+    start();
+    const atlas = await tile("atlas");
+    const beacon = await tile("beacon");
+    const saved = gate();
+    const place = fake.place.bind(fake);
+    fake.place = async (key, cell) => {
+      await saved.wait;
+      return place(key, cell);
+    };
+    const drop = (el: HTMLElement, x: number, y: number) => {
+      fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: x, clientY: y });
+      fireEvent.pointerMove(el, { pointerId: 1, clientX: x + 165, clientY: y + 4 });
+      fireEvent.pointerUp(el, { pointerId: 1, clientX: x + 165, clientY: y + 4 });
+    };
+    drop(atlas, 0, 0); // cell (0, 0) at the field's origin
+    drop(beacon, -80, -138.564); // cell (0, -1)
+    expect(atlas.classList.contains("dragging")).toBe(true);
+    expect(beacon.classList.contains("dragging")).toBe(true);
+    await act(async () => {
+      saved.open();
+      await saved.wait;
+    });
+    await waitFor(() => expect(atlas.classList.contains("dragging")).toBe(false));
+    expect(beacon.classList.contains("dragging")).toBe(false);
+  });
+
   test("R2-2b: an earlier page asked for while the window is refetched is not lost", async () => {
     start({ pendingHistory: true });
     fireEvent.click(await tile("atlas"));
