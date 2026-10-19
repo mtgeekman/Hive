@@ -54,7 +54,7 @@ export function ChatView() {
         {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}
         <Transcript key={view.session} session={view.session} root={root} />
       </section>
-      <RightPanel session={view.session} summary={summary} root={root} />
+      <RightPanel key={view.session} session={view.session} summary={summary} root={root} />
     </div>
   );
 }
