@@ -69,12 +69,15 @@ describe("Phase 4 re-review", () => {
       return page;
     };
     fireEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
+    // R3-1: the queued fetch starts a microtask later; let it ask while the history is pending.
+    await waitFor(() => expect(calls("earlier")).toHaveLength(1));
     act(() => fake.finishHistory("atlas-s0"));
     await act(async () => {
       answered.open();
       await answered.wait;
     });
     expect(await screen.findByText("Prompt 20 in atlas-s0")).toBeDefined();
+    expect(calls("earlier")).toHaveLength(2);
   });
 
   test("R2-2b: an earlier page asked for while the window is refetched is not lost", async () => {
