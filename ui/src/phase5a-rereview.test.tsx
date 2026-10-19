@@ -131,4 +131,27 @@ describe("Phase 5a re-review", () => {
     expect(chooseLargest(tiles, ["huge"])).toBeNull();
     expect(chooseLargest(tiles, [])).toBeNull();
   });
+
+  test("T3: a side job that a notification says failed is drawn failed, as in the right panel", async () => {
+    const launched = { text: preview("Async agent launched"), isError: false, images: 0, time: null, detail: null, launched: true };
+    const conversation = await openWith([job("t1", { jobState: "failed", result: launched })]);
+    expect(rowOf(conversation, "job t1").classList.contains("failed")).toBe(true);
+  });
+
+  test("RR8 (gap): focus moving between the menu's items keeps it open", async () => {
+    const tile = fake.state.tiles[0]!;
+    tile.sessions = Array.from({ length: 8 }, (_, s) => ({
+      id: `atlas-s${s}`,
+      title: `atlas session ${s + 1}`,
+      lastPrompt: null,
+      modifiedMs: Date.now() - s * 60_000,
+      live: "notLive" as const,
+    }));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "+2 older" }));
+    const items = within(screen.getByRole("menu", { name: "Older sessions" })).getAllByRole("menuitem");
+    fireEvent.blur(items[0]!, { relatedTarget: items[1]! });
+    expect(screen.getByRole("menu", { name: "Older sessions" })).toBeDefined();
+  });
 });

@@ -32,7 +32,7 @@ function stateLabel(call: ToolCall): string {
 
 function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
   const agent = call.job === "agent";
-  const failed = call.result?.isError ?? false;
+  const failed = call.jobState === "failed";
   const [open, toggle] = useOpen(session, call.id, false);
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>

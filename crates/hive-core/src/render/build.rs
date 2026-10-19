@@ -441,7 +441,12 @@ impl Transcript {
             && let Some((tool, _)) = notice.task
             && self.endings.get(&tool) == Some(&index)
         {
-            self.endings.remove(&tool);
+            // The newest notification still read ends the job now; this copy is already out of
+            // `by_pos`.
+            match self.newest_ending(tool) {
+                Some(n) => self.endings.insert(tool, n),
+                None => self.endings.remove(&tool),
+            };
             if let Some(&owner) = self.tool_owner.get(&tool) {
                 touched.keys.insert(owner);
             }
@@ -875,16 +880,23 @@ impl Transcript {
             time: time.map(str::to_owned),
             ..outcome.clone()
         });
-        call.job_state = self
-            .job_state(&call, call.result.as_ref())
-            .map(str::to_owned);
+        let job = self.job(&call, call.result.as_ref());
+        call.job = job.map(|(kind, _)| kind.to_owned());
+        call.job_state = job.map(|(_, state)| state.to_owned());
         ReplyBlock::Tool(call)
     }
 
-    /// Where the side job `call` started stands, if it started one: the notification that
-    /// ended it, else its result, else `started`. One rule for the rows and the facts.
-    fn job_state(&self, call: &ToolCall, result: Option<&ToolOutcome>) -> Option<&'static str> {
-        call.job.as_ref()?;
+    /// The side job `call` started, if it started one, and where it stands: the notification
+    /// that ended it, else its result, else `started`. A shell is a side job when it asked to
+    /// run in the background or its result says the CLI moved it there (past its timeout). One
+    /// rule for the rows and the facts.
+    fn job(
+        &self,
+        call: &ToolCall,
+        result: Option<&ToolOutcome>,
+    ) -> Option<(&'static str, &'static str)> {
+        let launched = result.is_some_and(|o| o.launched);
+        let kind = job(&call.name, call.background || launched)?;
         let ending = self
             .names
             .get(&call.id)
@@ -893,13 +905,22 @@ impl Transcript {
                 RecBody::Notice(notice) => notice.task.as_ref().map(|(_, status)| status),
                 _ => None,
             });
-        Some(match (ending.map(|s| &**s), result) {
+        let state = match (ending.map(|s| &**s), result) {
             (Some("completed"), _) => "done",
             (Some("failed"), _) => "failed",
             (Some(_), _) => "stopped",
             (None, Some(o)) if o.is_error => "failed",
             (None, Some(o)) if !call.background && !o.launched => "done",
             _ => "started",
+        };
+        Some((kind, state))
+    }
+
+    /// The newest task notification still read that names `tool`.
+    fn newest_ending(&self, tool: u32) -> Option<usize> {
+        self.by_pos.values().rev().copied().find(|&n| {
+            matches!(&self.recs[n].body, RecBody::Notice(notice)
+                if notice.task.as_ref().is_some_and(|(t, _)| *t == tool))
         })
     }
 
@@ -979,8 +1000,8 @@ impl Transcript {
                             }
                         }
                     }
-                    if let Some(state) = self.job_state(call, result) {
-                        facts.jobs.push(side_job(call, state));
+                    if let Some((kind, state)) = self.job(call, result) {
+                        facts.jobs.push(side_job(call, kind, state));
                     }
                 }
             }
@@ -1408,9 +1429,8 @@ fn job(name: &str, background: bool) -> Option<&'static str> {
     }
 }
 
-/// The right panel's entry for the side job `call` started, standing at `state`.
-fn side_job(call: &ToolCall, state: &str) -> SideJob {
-    let kind = call.job.clone().unwrap_or_default();
+/// The right panel's entry for the side job of `kind` that `call` started, standing at `state`.
+fn side_job(call: &ToolCall, kind: &str, state: &str) -> SideJob {
     let (name, detail) = if kind == "agent" {
         (
             call.agent.clone().unwrap_or_else(|| call.name.clone()),
@@ -1421,7 +1441,7 @@ fn side_job(call: &ToolCall, state: &str) -> SideJob {
     };
     SideJob {
         id: call.id.clone(),
-        kind,
+        kind: kind.into(),
         name,
         detail,
         state: state.into(),

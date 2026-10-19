@@ -234,3 +234,75 @@ fn rr2_a_notification_read_later_updates_the_row() {
         .unwrap();
     assert_eq!(row, "failed");
 }
+
+/// T1 (third round): a shell the CLI moves to the background when it runs past its timeout
+/// (`backgroundTaskId`, `timedOutAfterMs`; the call has no `run_in_background`; 127 in the user's
+/// data) is a side job: started until its notification ends it.
+#[test]
+fn t1_a_shell_backgrounded_on_its_timeout_is_a_side_job() {
+    let tmp = tempfile::tempdir().unwrap();
+    let timed_out =
+        || Some(json!({"stdout": "", "backgroundTaskId": "b9", "timedOutAfterMs": 120000}));
+    let text = prompt("p", None, "go")
+        + &call(
+            1,
+            "p",
+            "Bash",
+            json!({"command": "cargo build"}),
+            timed_out(),
+        )
+        + &call(
+            2,
+            "r1",
+            "PowerShell",
+            json!({"command": "npm test"}),
+            timed_out(),
+        )
+        + &notification("n1", "r2", "t1", "completed");
+    let open = open_text(tmp.path(), &text);
+    let jobs: Vec<(String, Option<String>)> =
+        calls(&open).into_iter().map(|c| (c.id, c.job)).collect();
+    assert_eq!(
+        jobs,
+        [
+            ("t1".into(), Some("shell".into())),
+            ("t2".into(), Some("shell".into()))
+        ]
+    );
+    assert_eq!(
+        states(&open),
+        [
+            ("t1".into(), "done".into()),
+            ("t2".into(), "started".into())
+        ]
+    );
+}
+
+/// T2 (third round): when the notification that ends a job is a later copy of an earlier line,
+/// letting it go hands the job to the newest notification still there, not to the earlier copy;
+/// a read newest first agrees with a read forward.
+#[test]
+fn t2_letting_a_copy_go_keeps_the_newest_notification() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shell = || Some(json!({"stdout": "", "backgroundTaskId": "b1"}));
+    let text = prompt("p", None, "go")
+        + &call(
+            4,
+            "p",
+            "Bash",
+            json!({"command": "watch", "run_in_background": true}),
+            shell(),
+        )
+        + &notification("n3", "r4", "t4", "completed")
+        + &notification("n4", "n3", "t4", "killed")
+        + &notification("n3", "n4", "t4", "completed");
+    let whole = open_text(tmp.path(), &text);
+    assert_eq!(states(&whole), [("t4".into(), "stopped".into())]);
+    let path = tmp.path().join("s.jsonl");
+    let mut pieces = OpenTranscript::open_with(&path, 256, 1, 1).unwrap();
+    while !pieces.history_done() {
+        pieces.read_history().unwrap();
+    }
+    assert_eq!(states(&pieces), [("t4".into(), "stopped".into())]);
+    assert_eq!(pieces.model().items(), whole.model().items());
+}
