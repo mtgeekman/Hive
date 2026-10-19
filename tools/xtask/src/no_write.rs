@@ -28,7 +28,7 @@ use hive_core::claude_paths::ClaudeRoot;
 use hive_core::index::Index;
 use hive_core::layout::{Cell, LayoutStore};
 use hive_core::live::Live;
-use hive_core::render::{ItemBody, PayloadRef, ReplyBlock};
+use hive_core::render::{ItemBody, PayloadRef, ReplyBlock, ToolDetail};
 use hive_core::state::{State, read_history};
 use hive_core::transcript::open::OpenTranscript;
 
@@ -50,6 +50,8 @@ pub struct Report {
     pub sessions: usize,
     pub items: usize,
     pub payloads: usize,
+    /// Whole patches read back for the edits' rows.
+    pub patches: usize,
     /// Sessions opened through core's window state.
     pub state_sessions: usize,
     /// Files that changed, appeared or disappeared under the copy.
@@ -138,6 +140,7 @@ fn exercise(root: &Path) -> Report {
                 Ok(Ok(read)) => {
                     report.items += read.items;
                     report.payloads += read.payloads;
+                    report.patches += read.patches;
                     if let Some(problems) = read.problems {
                         report
                             .corpus
@@ -198,6 +201,7 @@ fn drive_state(claude: &ClaudeRoot, index: &Index) -> Result<usize, String> {
             if let Some(source) = source {
                 state.payload(&session.id, source)?;
             }
+            state.facts(&session.id)?;
         }
         Ok(sessions.len().min(STATE_SESSIONS))
     })();
@@ -218,6 +222,7 @@ fn first_preview(items: &[hive_core::render::Item]) -> Option<PayloadRef> {
 struct SessionRead {
     items: usize,
     payloads: usize,
+    patches: usize,
     problems: Option<String>,
 }
 
@@ -228,7 +233,9 @@ fn read_session(file: &Path) -> io::Result<SessionRead> {
     }
     open.read_growth()?;
     let items = open.model().items();
+    open.model().facts();
     let mut sources = Vec::new();
+    let mut patches = Vec::new();
     for item in &items {
         match &item.body {
             ItemBody::Reply(reply) => {
@@ -237,6 +244,9 @@ fn read_session(file: &Path) -> io::Result<SessionRead> {
                         sources.push(call.input.source);
                         if let Some(result) = &call.result {
                             sources.push(result.text.source);
+                            if let Some(ToolDetail::Patch { .. }) = result.detail {
+                                patches.push(result.text.source);
+                            }
                         }
                     }
                 }
@@ -248,6 +258,11 @@ fn read_session(file: &Path) -> io::Result<SessionRead> {
     }
     for source in &sources {
         fetch(&open, *source)?;
+    }
+    for source in &patches {
+        open.patch(*source).map_err(|e| {
+            io::Error::new(e.kind(), format!("patch at offset {}: {e}", source.offset))
+        })?;
     }
     let d = open.model().diagnostics();
     let mut problems = Vec::new();
@@ -268,6 +283,7 @@ fn read_session(file: &Path) -> io::Result<SessionRead> {
     Ok(SessionRead {
         items: items.len(),
         payloads: sources.len(),
+        patches: patches.len(),
         problems: (!problems.is_empty()).then(|| problems.join(", ")),
     })
 }
