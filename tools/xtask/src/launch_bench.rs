@@ -203,6 +203,13 @@ pub fn problems(runs: &[Run]) -> Vec<String> {
     found
 }
 
+/// The session the runs timed as the worst case: the largest one shown, which a run names.
+pub fn measured_largest(runs: &[Run]) -> Option<&str> {
+    runs.iter()
+        .find(|r| r.largest_open_ms.is_some())
+        .and_then(|r| r.largest_id.as_deref())
+}
+
 /// Runs the app `runs + 1` times; the first run warms up and is dropped.
 pub fn run(args: &Args) -> Result<Vec<Run>, String> {
     if !args.exe.is_file() {
@@ -346,7 +353,7 @@ mod tests {
         assert!(problems(&[missed])[0].contains("2 cold opens"));
         assert!(problems(&[moved])[0].contains("-412.5 px"));
         assert!(
-            problems(&[hidden]).is_empty(),
+            problems(std::slice::from_ref(&hidden)).is_empty(),
             "R12: a largest session in a hidden project is skipped, not a failure"
         );
         let unopened = read(&DONE.replace(r#""largestOpenMs":90.0"#, r#""largestOpenMs":null"#));
@@ -355,6 +362,15 @@ mod tests {
         assert!(
             problems(&[none]).is_empty(),
             "no session to check is not a failure"
+        );
+        // T4 (third round): the report names the session the runs timed, not the first
+        // candidate.
+        let second = read(&DONE.replace(r#""largest":"big""#, r#""largest":"second""#));
+        let named_not_timed =
+            read(&DONE.replace(r#""largestOpenMs":90.0"#, r#""largestOpenMs":null"#));
+        assert_eq!(
+            measured_largest(&[hidden, named_not_timed, second]),
+            Some("second")
         );
         let no_memory = DONE.replace(
             r#""memoryTen":{"bytes":209715200,"processes":6,"gone":0},"#,

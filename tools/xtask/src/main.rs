@@ -186,13 +186,18 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
             sessions
         })
         .unwrap_or_default();
-    if let Some((id, size)) = largest.first() {
+    let mb = |size: u64| size as f64 / (1024.0 * 1024.0);
+    if !largest.is_empty() {
+        let named: Vec<String> = largest
+            .iter()
+            .map(|(id, size)| format!("{id} ({:.1} MB)", mb(*size)))
+            .collect();
         println!(
-            "largest session: {id} ({:.1} MB), and {} more in case it is hidden",
-            *size as f64 / (1024.0 * 1024.0),
-            largest.len() - 1
+            "worst-case candidates, largest first (the first one shown is timed): {}",
+            named.join(", ")
         );
     }
+    let sizes: std::collections::HashMap<String, u64> = largest.iter().cloned().collect();
     let args = launch_bench::Args {
         exe,
         runs: runs.max(1),
@@ -308,6 +313,10 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
     println!(
         "pillar 2 during the switches (live tick paused): {opened} transcripts parsed, {started} processes started"
     );
+    if let Some(id) = launch_bench::measured_largest(&runs) {
+        let size = sizes.get(id).map_or(0.0, |s| mb(*s));
+        println!("cold-open-largest and memory-largest timed session {id} ({size:.1} MB)");
+    }
     if !args.largest.is_empty() && runs.iter().all(|r| !r.largest_shown) {
         println!(
             "the largest sessions are all in hidden projects, so the worst-case cold open was not measured"
