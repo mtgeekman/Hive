@@ -298,6 +298,9 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
     println!(
         "pillar 2 during the switches (live tick paused): {opened} transcripts parsed, {started} processes started"
     );
+    if args.largest.is_some() && runs.iter().all(|r| !r.largest_shown) {
+        println!("the largest session is in a hidden project, so its cold open was not measured");
+    }
     for problem in launch_bench::problems(&runs, args.largest.as_deref()) {
         eprintln!("launch-bench: {problem}");
         over = true;

@@ -150,7 +150,7 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
 
 /// What the runs got wrong apart from the budgets: a switch that parsed a transcript or started a
 /// process (pillar 2), a cold open whose newest row never showed, a row that moved when earlier
-/// rows came, and a largest session that was expected and not opened.
+/// rows came, and a largest session that was shown and not opened.
 pub fn problems(runs: &[Run], largest: Option<&str>) -> Vec<String> {
     let opened: u64 = runs.iter().map(|r| r.opened_during_switches).sum();
     let started: u64 = runs.iter().map(|r| r.started_during_switches).sum();
@@ -175,13 +175,15 @@ pub fn problems(runs: &[Run], largest: Option<&str>) -> Vec<String> {
             moved.join(", ")
         ));
     }
+    // A largest session in a hidden project is not shown, so not opened: that is the user's
+    // layout, not a failure (main says so beside the report).
     if let Some(id) = largest
         && runs
             .iter()
-            .any(|r| !r.largest_shown || r.largest_open_ms.is_none())
+            .any(|r| r.largest_shown && r.largest_open_ms.is_none())
     {
         found.push(format!(
-            "the largest session ({id}) was not opened in every run: it is hidden, or its newest row never showed"
+            "the largest session ({id}) was shown but its newest row never showed in every run"
         ));
     }
     if opened > 0 {
@@ -335,7 +337,12 @@ mod tests {
         let hidden = read(&DONE.replace(r#""largestShown":true"#, r#""largestShown":false"#));
         assert!(problems(&[missed], None)[0].contains("2 cold opens"));
         assert!(problems(&[moved], None)[0].contains("-412.5 px"));
-        assert!(problems(&[hidden], Some("big"))[0].contains("big"));
+        assert!(
+            problems(&[hidden], Some("big")).is_empty(),
+            "R12: a largest session in a hidden project is skipped, not a failure"
+        );
+        let unopened = read(&DONE.replace(r#""largestOpenMs":90.0"#, r#""largestOpenMs":null"#));
+        assert!(problems(&[unopened], Some("big"))[0].contains("big"));
         let none = read(&DONE.replace(r#""anchorKept":true"#, r#""anchorKept":null"#));
         assert!(
             problems(&[none], None).is_empty(),
