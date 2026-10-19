@@ -7,8 +7,8 @@
 //! - `smoke`: the real-CLI smoke script, through Hive's own driver (see [`smoke`]).
 //! - `ts`: regenerate the UI's TypeScript types from hive-core (`ui/src/generated/core.ts`).
 //! - `no-write`: the pillar 1 check and corpus check on a copy of real data (see [`no_write`]).
-//! - `launch-bench`: the release app's launch, switch and drag timings on real data (see
-//!   [`launch_bench`]).
+//! - `launch-bench`: the release app's launch, switch, cold-open, memory and drag timings on
+//!   real data (see [`launch_bench`]).
 
 mod gates;
 mod launch_bench;

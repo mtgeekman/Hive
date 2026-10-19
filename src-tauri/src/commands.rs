@@ -1,6 +1,6 @@
 //! The IPC commands (the spec's forward contract: small, and additions earn their way in).
-//! Each waits for the startup scan, then runs on core's state off the async threads; the
-//! types are core's, and their TypeScript is generated into `ui/src/generated/core.ts`.
+//! Each that reads core's state waits for the startup scan, then runs off the async threads;
+//! the types are core's, and their TypeScript is generated into `ui/src/generated/core.ts`.
 
 use std::sync::Arc;
 

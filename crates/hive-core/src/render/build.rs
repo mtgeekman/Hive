@@ -1408,7 +1408,7 @@ fn patch_iter(r: &ToolUseResult) -> impl Iterator<Item = Cow<'_, str>> {
     })
 }
 
-/// The whole patch a tool row's detail heads: what `payload` hands back for it.
+/// The whole patch a tool row's detail heads: what `OpenTranscript::patch` hands back for it.
 pub(crate) fn patch_lines(r: &ToolUseResult) -> Option<Vec<String>> {
     if let (Some("create"), Some(content)) = (r.kind.as_deref(), r.content.as_deref()) {
         return Some(content.lines().map(|l| format!("+{l}")).collect());

@@ -33,14 +33,15 @@ pub const SUBJECT_BYTES: usize = 300;
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     /// Stable across changes: `reply:<message id>`, `line:<uuid>`, `command:<uuid>`,
-    /// `compaction:<uuid>` or `offset:<byte offset>`.
+    /// `compaction:<uuid>`, `retries:<uuid of the parent the retries share>` or
+    /// `offset:<byte offset>`.
     pub id: String,
     /// File offset of the item's first line; items are ordered by it.
     pub pos: u64,
     /// The first line's timestamp, as the CLI wrote it.
     pub time: Option<String>,
     /// Part of a branch the conversation left: a rewind, an edited prompt, a retried or
-    /// withdrawn reply. The UI is to fold a run of these into one "earlier attempt" row.
+    /// withdrawn reply. The UI folds a run of these into one "earlier attempt" row.
     pub abandoned: bool,
     pub body: ItemBody,
 }
@@ -56,7 +57,8 @@ pub enum ItemBody {
     Command(Command),
     /// Where the conversation was compacted, with the summary that continues it.
     Compaction(Compaction),
-    /// A note from the CLI: an API error, a model fallback, a background task's report.
+    /// A note from the CLI: an API error, a model fallback, a background task's report, a turn
+    /// the user stopped.
     Notice(Notice),
     /// A line Hive could not read; never dropped silently.
     Unreadable(Unreadable),
@@ -217,8 +219,9 @@ pub struct Compaction {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Notice {
-    /// The `system` subtype (`api_error`, `model_refusal_fallback`, ...) or `task` for a
-    /// background task's report. Not `kind`: that is the item body's tag.
+    /// The `system` subtype (`api_error`, `model_refusal_fallback`, ...), `task` for a
+    /// background task's report or `interrupt` for a turn the user stopped. Not `kind`: that
+    /// is the item body's tag.
     pub subtype: String,
     /// `error`, `warning`, `info`, ... as the CLI wrote it.
     pub level: Option<String>,
@@ -270,7 +273,8 @@ pub struct SideJob {
     pub name: String,
     /// The subagent's description.
     pub detail: Option<String>,
-    /// `started` (no result read), `done` or `failed`.
+    /// Where the job stands, as on the call: `started` (no end read), `done`, `failed` or
+    /// `stopped`.
     pub state: String,
 }
 

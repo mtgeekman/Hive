@@ -1,7 +1,8 @@
 //! Core's state for one Hive window: the index, the layout, live status and the open
-//! transcripts. The shell keeps one behind a lock and turns its methods into commands and
-//! events. Everything here is synchronous file work, so the shell calls it off the UI thread;
-//! reading a session's history runs through [`read_history`] without holding the state.
+//! transcripts. The shell keeps one inside a [`Window`], which holds the lock, and turns its
+//! methods into commands and events. Everything here is synchronous file work, so the shell
+//! calls it off the UI thread; reading a session's history runs through [`read_history`]
+//! without holding the state.
 //!
 //! Every change to the layout is saved at once. A save that fails keeps the change for the run
 //! and says so in [`Overview::layout_notice`].

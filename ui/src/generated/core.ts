@@ -6,7 +6,8 @@ export const PAGE_ITEMS = 50;
 export type Item = { 
 /**
  * Stable across changes: `reply:<message id>`, `line:<uuid>`, `command:<uuid>`,
- * `compaction:<uuid>` or `offset:<byte offset>`.
+ * `compaction:<uuid>`, `retries:<uuid of the parent the retries share>` or
+ * `offset:<byte offset>`.
  */
 id: string, 
 /**
@@ -19,7 +20,7 @@ pos: number,
 time: string | null, 
 /**
  * Part of a branch the conversation left: a rewind, an edited prompt, a retried or
- * withdrawn reply. The UI is to fold a run of these into one "earlier attempt" row.
+ * withdrawn reply. The UI folds a run of these into one "earlier attempt" row.
  */
 abandoned: boolean, body: ItemBody, };
 
@@ -129,8 +130,9 @@ trigger: string | null, summary: string | null, };
 
 export type Notice = { 
 /**
- * The `system` subtype (`api_error`, `model_refusal_fallback`, ...) or `task` for a
- * background task's report. Not `kind`: that is the item body's tag.
+ * The `system` subtype (`api_error`, `model_refusal_fallback`, ...), `task` for a
+ * background task's report or `interrupt` for a turn the user stopped. Not `kind`: that
+ * is the item body's tag.
  */
 subtype: string, 
 /**
@@ -188,7 +190,8 @@ name: string,
  */
 detail: string | null, 
 /**
- * `started` (no result read), `done` or `failed`.
+ * Where the job stands, as on the call: `started` (no end read), `done`, `failed` or
+ * `stopped`.
  */
 state: string, };
 

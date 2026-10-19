@@ -67,7 +67,7 @@ export type HiveStore = {
   reveal: Reveal | null;
   /**
    * Side jobs running in Hive's sessions, and sessions waiting on the user. Hive runs no
-   * sessions before Phase 5, which feeds both (decided at the Phase 4 open); until then they
+   * sessions before Phase 5b, which feeds both (decided at the Phase 4 open); until then they
    * stay empty and their chips stay hidden.
    */
   sideJobs: number;
