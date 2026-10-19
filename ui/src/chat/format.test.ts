@@ -47,6 +47,7 @@ describe("format", () => {
       subject: null,
       agent: null,
       background: false,
+      job: null,
       time: null,
       input: { text: "", fullLen: 0, source: { offset: 0, len: 0, block: 0 } },
       result: {

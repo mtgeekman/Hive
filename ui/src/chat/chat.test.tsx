@@ -31,6 +31,7 @@ function tool(id: string, name: string, extra: Partial<ToolCall>): ReplyBlock {
     subject: null,
     agent: null,
     background: false,
+    job: null,
     time: "2026-10-19T10:00:00.000Z",
     input: preview("{}", 1),
     result: null,
@@ -127,8 +128,8 @@ describe("tool rows", () => {
   test("a subagent and a background shell show as side jobs", async () => {
     await openWith([
       reply("reply:j", 0, [
-        tool("t1", "Agent", { subject: "map callers", agent: "Explore", result: result("found") }),
-        tool("t2", "Bash", { subject: "cargo test --watch", background: true }),
+        tool("t1", "Agent", { subject: "map callers", agent: "Explore", job: "agent", result: result("found") }),
+        tool("t2", "Bash", { subject: "cargo test --watch", background: true, job: "shell" }),
       ]),
     ]);
     const conversation = await screen.findByRole("region", { name: "Conversation" });

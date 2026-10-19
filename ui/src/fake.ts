@@ -155,6 +155,7 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
     id: `t${i}`,
     agent: null,
     background: false,
+    job: null,
     time: time(0),
     input: { text: '{"command":"ls"}', fullLen: 16, source: { offset: pos, len: 10, block: 1 } },
   };
@@ -204,6 +205,7 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
         name: "Agent",
         subject: "map every caller of layout_lanes",
         agent: "Explore",
+        job: "agent",
         result: result("Found 23 callers.", null, 41),
       };
     default:

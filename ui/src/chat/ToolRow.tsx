@@ -15,14 +15,6 @@ const SHOWN_MAX = 100_000;
 
 type Props = { session: string; call: ToolCall; root: string | null };
 
-function isSideJob(call: ToolCall): boolean {
-  return (
-    call.name === "Agent" ||
-    call.name === "Task" ||
-    (call.background && (call.name === "Bash" || call.name === "PowerShell"))
-  );
-}
-
 function stateLabel(call: ToolCall): string {
   const result = call.result;
   if (result === null) return "no result";
@@ -32,7 +24,7 @@ function stateLabel(call: ToolCall): string {
 }
 
 function SideJobRow({ call }: { call: ToolCall }) {
-  const agent = call.name === "Agent" || call.name === "Task";
+  const agent = call.job === "agent";
   const failed = call.result?.isError ?? false;
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>
@@ -180,7 +172,7 @@ function PlainRow({ session, call, root }: Props) {
 }
 
 export const ToolRow = memo(function ToolRow({ session, call, root }: Props) {
-  if (isSideJob(call)) return <SideJobRow call={call} />;
+  if (call.job !== null) return <SideJobRow call={call} />;
   if (call.result?.detail?.kind === "patch") return <EditRow session={session} call={call} root={root} />;
   return <PlainRow session={session} call={call} root={root} />;
 });

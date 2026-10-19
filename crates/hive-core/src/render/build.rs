@@ -971,11 +971,13 @@ impl Transcript {
                                 .then(|| t.input.get("subagent_type").and_then(Value::as_str))
                                 .flatten()
                                 .map(str::to_owned);
+                            let background =
+                                t.input.get("run_in_background") == Some(&Value::Bool(true));
                             ReplyBlock::Tool(Box::new(ToolCall {
                                 subject: subject(&t.name, &t.input),
                                 agent,
-                                background: t.input.get("run_in_background")
-                                    == Some(&Value::Bool(true)),
+                                background,
+                                job: job(&t.name, background).map(str::to_owned),
                                 time: None,
                                 id: t.id,
                                 name: t.name,
@@ -1147,12 +1149,12 @@ impl Transcript {
         {
             return self.hide("user: injected");
         }
-        // Written by the CLI when the user stops a turn; shown as a notice, not as a prompt.
-        if let Some(what) = trimmed
-            .strip_prefix("[Request interrupted by user")
-            .and_then(|rest| rest.strip_suffix(']'))
+        // Written by the CLI when the user stops a turn; shown as a notice, not as a prompt. Only
+        // the CLI's own two lines: a prompt the user typed in that form stays a prompt.
+        if let interrupt @ ("[Request interrupted by user]"
+        | "[Request interrupted by user for tool use]") = trimmed.trim_end()
         {
-            let text = format!("Request interrupted by user{what}");
+            let text = interrupt.trim_matches(['[', ']']).to_owned();
             return notice("interrupt".into(), None, text, Vec::new());
         }
         if trimmed.starts_with("<task-notification>") {
@@ -1326,28 +1328,34 @@ pub(crate) fn patch_lines(r: &ToolUseResult) -> Option<Vec<String>> {
     Some(patch_iter(r).map(Cow::into_owned).collect())
 }
 
-/// The side job a tool call started, if it started one: a subagent, or a shell in the
-/// background.
+/// The side job a call to tool `name` starts, if it starts one: a subagent, or a shell run in
+/// the background.
+fn job(name: &str, background: bool) -> Option<&'static str> {
+    match name {
+        "Agent" | "Task" => Some("agent"),
+        "Bash" | "PowerShell" if background => Some("shell"),
+        _ => None,
+    }
+}
+
+/// The side job a tool call started, if it started one. A job started in the background is
+/// `started` once its launch is acknowledged: its result says it began, not that it ended.
 fn side_job(call: &ToolCall, result: Option<&ToolOutcome>) -> Option<SideJob> {
-    let (kind, name, detail) = match call.name.as_str() {
-        "Agent" | "Task" => (
-            "agent",
+    let (name, detail) = match call.job.as_deref()? {
+        "agent" => (
             call.agent.clone().unwrap_or_else(|| call.name.clone()),
             call.subject.clone(),
         ),
-        "Bash" | "PowerShell" if call.background => {
-            ("shell", call.subject.clone().unwrap_or_default(), None)
-        }
-        _ => return None,
+        _ => (call.subject.clone().unwrap_or_default(), None),
     };
     let state = match result {
-        None => "started",
         Some(o) if o.is_error => "failed",
-        Some(_) => "done",
+        Some(_) if !call.background => "done",
+        _ => "started",
     };
     Some(SideJob {
         id: call.id.clone(),
-        kind: kind.into(),
+        kind: call.job.clone()?,
         name,
         detail,
         state: state.into(),

@@ -126,6 +126,9 @@ pub struct ToolCall {
     pub agent: Option<String>,
     /// The call asked to run in the background (`run_in_background`).
     pub background: bool,
+    /// The side job the call starts, if it starts one: `agent` (a subagent) or `shell` (a shell
+    /// run in the background). The one rule for the chat's side-job rows and the right panel.
+    pub job: Option<String>,
     /// When the call's line was written.
     pub time: Option<String>,
     /// The input as JSON text.

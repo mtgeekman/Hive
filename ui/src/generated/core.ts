@@ -56,6 +56,11 @@ agent: string | null,
  */
 background: boolean, 
 /**
+ * The side job the call starts, if it starts one: `agent` (a subagent) or `shell` (a shell
+ * run in the background). The one rule for the chat's side-job rows and the right panel.
+ */
+job: string | null, 
+/**
  * When the call's line was written.
  */
 time: string | null, 
