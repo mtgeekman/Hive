@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use hive_core::cache::Shared;
 use hive_core::claude_paths::ClaudeRoot;
@@ -13,7 +13,9 @@ use hive_core::live::{LiveWatch, POLL_EVERY};
 use hive_core::overview::{CliStatus, LoginState, check_cli, check_login};
 use hive_core::state::State;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::mpsc;
+
+use crate::ready::{Focus, Ready, rescan_timer};
 
 /// Events the UI listens for.
 pub const OVERVIEW_EVENT: &str = "overview";
@@ -21,9 +23,8 @@ pub const CLI_STATUS_EVENT: &str = "cli-status";
 pub const HISTORY_EVENT: &str = "session-history";
 
 pub struct Hive {
-    /// Set once the startup scan finishes.
-    state: OnceLock<Mutex<State>>,
-    ready: Notify,
+    /// Made by the startup scan.
+    state: Ready<Mutex<State>>,
     cli: Mutex<CliStatus>,
     /// Window focus, for the tick.
     focus: mpsc::UnboundedSender<bool>,
@@ -47,13 +48,7 @@ fn program() -> OsString {
 impl Hive {
     /// Core's state, once the startup scan has finished.
     pub async fn state(&self) -> &Mutex<State> {
-        loop {
-            let notified = self.ready.notified();
-            if let Some(state) = self.state.get() {
-                return state;
-            }
-            notified.await;
-        }
+        self.state.get().await
     }
 
     pub fn cli_status(&self) -> CliStatus {
@@ -68,7 +63,7 @@ impl Hive {
         self.state().await;
         let hive = self.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let state = hive.state.get().expect("awaited above");
+            let state = hive.state.now().expect("awaited above");
             f(&mut lock(state))
         })
         .await
@@ -128,8 +123,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         .ok_or("cannot find the user's home folder, so not the Claude data either")?;
     let (focus, focus_changes) = mpsc::unbounded_channel();
     let hive = Arc::new(Hive {
-        state: OnceLock::new(),
-        ready: Notify::new(),
+        state: Ready::new(),
         cli: Mutex::new(CliStatus::default()),
         focus,
         reading: Mutex::new(HashSet::new()),
@@ -138,11 +132,9 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
 
     let scanned = hive.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let state = State::open(root, &layout_dir);
-        if scanned.state.set(Mutex::new(state)).is_err() {
-            unreachable!("only the startup scan sets the state");
-        }
-        scanned.ready.notify_waiters();
+        scanned
+            .state
+            .fill(|| Mutex::new(State::open(root, &layout_dir)));
     });
 
     let (checked, emitter) = (hive.clone(), app.clone());
@@ -165,21 +157,19 @@ pub fn focused(app: &AppHandle, focused: bool) {
 
 async fn tick(app: AppHandle, hive: Arc<Hive>, mut focus: mpsc::UnboundedReceiver<bool>) {
     let mut live = LiveWatch::start(program(), Vec::new(), POLL_EVERY);
-    let mut focused = true;
-    let mut timer = tokio::time::interval(POLL_EVERY);
-    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut focus_now = Focus::new();
+    let mut timer = rescan_timer(POLL_EVERY);
     loop {
         tokio::select! {
             Some(listing) = live.changed() => {
                 let changed = hive.with_state(move |state| state.set_live(listing)).await;
                 emit_overview(&app, changed);
             }
-            _ = timer.tick(), if focused => rescan(&app, &hive).await,
-            Some(now) = focus.recv() => {
-                if now == focused {
+            _ = timer.tick(), if focus_now.is_focused() => rescan(&app, &hive).await,
+            Some(event) = focus.recv() => {
+                let Some(now) = focus_now.change(event) else {
                     continue;
-                }
-                focused = now;
+                };
                 if now {
                     live.resume();
                     rescan(&app, &hive).await;

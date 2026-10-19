@@ -6,6 +6,7 @@ use tauri::Manager;
 mod bench;
 mod commands;
 mod hive;
+mod ready;
 
 fn main() {
     bench::mark_start();
