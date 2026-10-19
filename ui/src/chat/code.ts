@@ -59,6 +59,25 @@ hljs.registerAliases(["ps1", "pwsh"], { languageName: "powershell" });
 export const HIGHLIGHT_MAX = 50_000;
 
 /**
+ * Blocks with a line longer than this, in characters, are shown unhighlighted: highlight.js is
+ * quadratic on one long token (a base64 blob, a minified line: 20,000 characters took 232 ms,
+ * 50,000 about 1.5 s), while ordinary code of 50,000 characters takes 23 to 47 ms.
+ */
+export const HIGHLIGHT_LINE_MAX = 1_000;
+
+function longestLine(code: string): number {
+  let longest = 0;
+  let start = 0;
+  for (;;) {
+    const end = code.indexOf("\n", start);
+    const stop = end < 0 ? code.length : end;
+    longest = Math.max(longest, stop - start);
+    if (end < 0) return longest;
+    start = end + 1;
+  }
+}
+
+/**
  * Characters of highlighted blocks kept (each block's source and HTML), the least recently
  * shown dropped first past it: a session's rows mount again on every switch into it, and its
  * code blocks with them. A count would not bound it, since one block may hold 50,000
@@ -75,6 +94,7 @@ let keptChars = 0;
  */
 export function highlight(code: string, language: string | null): string | null {
   if (language === null || code.length > HIGHLIGHT_MAX || !hljs.getLanguage(language)) return null;
+  if (longestLine(code) > HIGHLIGHT_LINE_MAX) return null;
   const key = `${language}\u0000${code}`;
   const known = kept.get(key);
   if (known !== undefined) {
