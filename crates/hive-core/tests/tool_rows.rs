@@ -461,3 +461,38 @@ fn a_line_with_two_results_gives_neither_a_detail() {
         assert_eq!(result.detail, None, "{}", call.id);
     }
 }
+
+/// A model fallback block (deferred from Phase 3, where it showed as an unknown block) reads as
+/// a fallback row naming both models, and is no longer counted as unknown.
+#[test]
+fn a_fallback_block_names_the_models() {
+    let mut s = Lines {
+        lines: Vec::new(),
+        second: 0,
+        branch: "main",
+    };
+    s.prompt("p1", None, "go on");
+    s.reply(
+        "a1",
+        "p1",
+        "claude-opus-4-8",
+        json!([{"type": "fallback", "from": {"model": "claude-fable-5"}, "to": {"model": "claude-opus-4-8"}},
+               {"type": "text", "text": "continuing"}]),
+        json!({}),
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let path = write(tmp.path(), &s.text());
+    let open = OpenTranscript::open(&path).unwrap();
+    let items = open.model().items();
+    let ItemBody::Reply(reply) = &items[1].body else {
+        panic!("{:?}", items[1])
+    };
+    assert_eq!(
+        reply.blocks[0],
+        ReplyBlock::Fallback {
+            from: Some("claude-fable-5".into()),
+            to: Some("claude-opus-4-8".into())
+        }
+    );
+    assert_eq!(open.model().diagnostics().unknown_blocks, 0);
+}

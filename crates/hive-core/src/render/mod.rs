@@ -102,6 +102,11 @@ pub enum ReplyBlock {
         text: String,
     },
     Tool(Box<ToolCall>),
+    /// The reply went on with another model from here.
+    Fallback {
+        from: Option<String>,
+        to: Option<String>,
+    },
     /// A block type Hive does not model.
     #[serde(rename_all = "camelCase")]
     Unknown {

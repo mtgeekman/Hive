@@ -1332,6 +1332,7 @@ name = "hive-app"
 version = "0.1.0"
 dependencies = [
  "hive-core",
+ "hive-platform",
  "serde",
  "serde_json",
  "tauri",

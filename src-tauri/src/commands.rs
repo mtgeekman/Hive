@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use hive_core::layout::Cell;
 use hive_core::overview::{CliStatus, Overview};
-use hive_core::render::PayloadRef;
+use hive_core::render::{PayloadRef, SessionFacts};
 use hive_core::state::{Counters, SessionPage};
 use hive_core::transcript::open::Payload;
 use tauri::{AppHandle, State};
@@ -113,4 +113,30 @@ pub async fn payload(
 ) -> Result<Payload, String> {
     hive.with_state(move |state| state.payload(&session, source))
         .await?
+}
+
+/// The whole patch an edit's tool row heads; `source` is its result's preview source.
+#[tauri::command]
+pub async fn patch(
+    hive: Hold<'_>,
+    session: String,
+    source: PayloadRef,
+) -> Result<Vec<String>, String> {
+    hive.with_state(move |state| state.patch(&session, source))
+        .await?
+}
+
+/// What an open session's history says beside its rows: the right panel's facts.
+#[tauri::command]
+pub async fn facts(hive: Hold<'_>, session: String) -> Result<SessionFacts, String> {
+    hive.with_state(move |state| state.facts(&session)).await?
+}
+
+/// Opens a link from a transcript in the user's browser; only http, https and mailto links.
+#[tauri::command]
+pub async fn open_link(url: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || hive_platform::open_link(&url))
+        .await
+        .map_err(|e| format!("opening the link stopped: {e}"))?
+        .map_err(|e| format!("cannot open that link: {e}"))
 }

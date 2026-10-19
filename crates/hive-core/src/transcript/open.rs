@@ -195,6 +195,7 @@ impl OpenTranscript {
                 _ => data(doc.source),
             },
             ContentBlock::ToolReference(r) => Payload::Text { text: r.tool_name },
+            ContentBlock::Fallback(_) => return Err(bad("a fallback block has no payload")),
             ContentBlock::Unknown(_) => return Err(bad("a block Hive does not model")),
         })
     }

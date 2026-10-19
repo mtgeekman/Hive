@@ -11,6 +11,7 @@ import type {
   Overview,
   Payload,
   PayloadRef,
+  SessionFacts,
   SessionPage,
 } from "./generated/core";
 
@@ -34,6 +35,12 @@ export interface Ipc {
   /** The last `count` items: the window shown, fetched again once the history is read. */
   latest(session: string, count: number): Promise<SessionPage>;
   payload(session: string, source: PayloadRef): Promise<Payload>;
+  /** The whole patch an edit's row heads; `source` is its result's preview source. */
+  patch(session: string, source: PayloadRef): Promise<string[]>;
+  /** What an open session's history says beside its rows: the right panel's facts. */
+  facts(session: string): Promise<SessionFacts>;
+  /** Opens a link in the user's browser; the shell refuses anything but http, https and mailto. */
+  openLink(url: string): Promise<void>;
   /**
    * Each subscription resolves once the listener is registered: an event sent before then is
    * lost, so a snapshot fetched after it is the first state the UI can trust.
@@ -61,6 +68,9 @@ export const tauriIpc: Ipc = {
   earlier: (session, before) => invoke("earlier", { session, before }),
   latest: (session, count) => invoke("latest", { session, count }),
   payload: (session, source) => invoke("payload", { session, source }),
+  patch: (session, source) => invoke("patch", { session, source }),
+  facts: (session) => invoke("facts", { session }),
+  openLink: (url) => invoke("open_link", { url }),
   onOverview: (handler) => subscribe("overview", handler),
   onCliStatus: (handler) => subscribe("cli-status", handler),
   onHistory: (handler) => subscribe("session-history", handler),

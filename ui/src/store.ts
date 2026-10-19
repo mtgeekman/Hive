@@ -3,7 +3,16 @@
 // run. Opened sessions stay in memory, so switching back to one sends no command (pillar 2).
 
 import { create } from "zustand";
-import { type Cell, type CliStatus, type Item, type Overview, PAGE_ITEMS } from "./generated/core";
+import {
+  type Cell,
+  type CliStatus,
+  type Item,
+  type Overview,
+  PAGE_ITEMS,
+  type Payload,
+  type PayloadRef,
+  type SessionFacts,
+} from "./generated/core";
 import { errorText, ipc, type Unsubscribe } from "./ipc";
 
 export type View = { kind: "hive" } | { kind: "session"; project: string; session: string };
@@ -19,6 +28,22 @@ export type SessionState = {
   waiting: boolean;
   error: string | null;
 };
+
+/** Something fetched on demand: a whole payload behind a preview, or a whole patch. */
+export type Fetched<T> =
+  | { state: "loading" }
+  | { state: "done"; value: T }
+  | { state: "failed"; error: string };
+
+/** The key a payload or patch is kept under: its session and where it is on disk. */
+export function sourceKey(session: string, source: PayloadRef): string {
+  return `${session}|${source.offset}|${source.block}`;
+}
+
+/** The key a row's expanded state is kept under, so it survives the row scrolling away. */
+export function rowKey(session: string, id: string): string {
+  return `${session}|${id}`;
+}
 
 /** A request for the Hive view to bring a tile into view and mark it (from Ctrl K). */
 export type Reveal = { key: string; serial: number };
@@ -44,6 +69,13 @@ export type HiveStore = {
    */
   sideJobs: number;
   waiting: Waiting[];
+  /** Each open session's facts (model, context, branch, changed files, side jobs). */
+  facts: Record<string, SessionFacts>;
+  /** Whole payloads and patches fetched for rows, by `sourceKey`. */
+  payloads: Record<string, Fetched<Payload>>;
+  patches: Record<string, Fetched<string[]>>;
+  /** Rows the user opened or closed, by `rowKey`; a row not listed shows its default. */
+  expanded: Record<string, boolean>;
 
   start(): Unsubscribe;
   place(key: string, cell: Cell): Promise<void>;
@@ -60,6 +92,10 @@ export type HiveStore = {
   setPaletteOpen(open: boolean): void;
   dismissVersion(): void;
   dismissError(): void;
+  loadPayload(session: string, source: PayloadRef): void;
+  loadPatch(session: string, source: PayloadRef): void;
+  setExpanded(key: string, open: boolean): void;
+  openLink(url: string): void;
 };
 
 const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "checking" } };
@@ -103,6 +139,35 @@ export const useHive = create<HiveStore>()((set, get) => {
     const run = (queues.get(session) ?? Promise.resolve()).then(task);
     queues.set(session, run);
     return run;
+  }
+
+  /** An open session's facts, fetched again whenever its items are. */
+  async function fetchFacts(session: string) {
+    try {
+      const facts = await ipc().facts(session);
+      set({ facts: { ...get().facts, [session]: facts } });
+    } catch (e) {
+      patchSession(session, { error: errorText(e) });
+    }
+  }
+
+  /**
+   * Fetches something a row asked for once, keeping it for the run; one that failed is asked
+   * for again the next time.
+   */
+  function fetchOnce<T>(
+    read: () => Record<string, Fetched<T>>,
+    write: (all: Record<string, Fetched<T>>) => void,
+    key: string,
+    fetch: () => Promise<T>,
+  ) {
+    const known = read()[key];
+    if (known && known.state !== "failed") return;
+    write({ ...read(), [key]: { state: "loading" } });
+    fetch().then(
+      (value) => write({ ...read(), [key]: { state: "done", value } }),
+      (e: unknown) => write({ ...read(), [key]: { state: "failed", error: errorText(e) } }),
+    );
   }
 
   /** The page before the first item shown, added above it. */
@@ -156,6 +221,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         patchSession(session, { error: errorText(e) });
         return;
       }
+      await fetchFacts(session);
       if (get().sessions[session]?.waiting) await fetchEarlier(session);
     });
   }
@@ -172,6 +238,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     reveal: null,
     sideJobs: 0,
     waiting: [],
+    facts: {},
+    payloads: {},
+    patches: {},
+    expanded: {},
 
     start() {
       let stopped = false;
@@ -254,7 +324,9 @@ export const useHive = create<HiveStore>()((set, get) => {
           });
         } catch (e) {
           patchSession(session, { loading: false, error: errorText(e) });
+          return;
         }
+        await fetchFacts(session);
       });
     },
 
@@ -277,5 +349,30 @@ export const useHive = create<HiveStore>()((set, get) => {
     setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
     dismissVersion: () => set({ versionDismissed: true }),
     dismissError: () => set({ error: null }),
+
+    loadPayload(session, source) {
+      fetchOnce(
+        () => get().payloads,
+        (payloads) => set({ payloads }),
+        sourceKey(session, source),
+        () => ipc().payload(session, source),
+      );
+    },
+    loadPatch(session, source) {
+      fetchOnce(
+        () => get().patches,
+        (patches) => set({ patches }),
+        sourceKey(session, source),
+        () => ipc().patch(session, source),
+      );
+    },
+    setExpanded(key, open) {
+      set({ expanded: { ...get().expanded, [key]: open } });
+    },
+    openLink(url) {
+      ipc()
+        .openLink(url)
+        .catch((e: unknown) => set({ error: errorText(e) }));
+    },
   };
 });

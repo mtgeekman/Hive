@@ -983,6 +983,10 @@ impl Transcript {
                                 result: None,
                             }))
                         }
+                        ContentBlock::Fallback(f) => ReplyBlock::Fallback {
+                            from: f.from,
+                            to: f.to,
+                        },
                         ContentBlock::Unknown(v) => {
                             self.diagnostics.unknown_blocks += 1;
                             ReplyBlock::Unknown {
@@ -1436,6 +1440,7 @@ fn block_name(block: &ContentBlock) -> &'static str {
         ContentBlock::Image(_) => "image",
         ContentBlock::Document(_) => "document",
         ContentBlock::ToolReference(_) => "tool_reference",
+        ContentBlock::Fallback(_) => "fallback",
         ContentBlock::Unknown(_) => "unknown",
     }
 }

@@ -5,13 +5,18 @@
 
 import type {
   Cell,
+  ChangedFile,
   CliStatus,
   Item,
   Overview,
   Payload,
   Region,
+  SessionFacts,
   SessionPage,
+  SideJob,
   Tile,
+  ToolCall,
+  ToolDetail,
 } from "./generated/core";
 import type { HistoryEvent, Ipc } from "./ipc";
 
@@ -124,53 +129,144 @@ function sortCells(cells: Cell[]): Cell[] {
   return [...unique.values()].sort((a, b) => a.r - b.r || a.q - b.q);
 }
 
-function sessionItems(session: string, count: number): Item[] {
+/** The lines of the sample patch every sample edit heads. */
+const PATCH: string[] = [
+  "@@ -1,4 +1,12 @@",
+  " use crate::repo::PyRepo;",
+  "+",
+  "+#[pyfunction]",
+  "+pub fn stash_list(repo: &PyRepo) -> PyResult<Vec<StashEntry>> {",
+  "+    let mut out = Vec::new();",
+  "+    repo.inner.lock().stash_foreach(|i, msg, oid| {",
+  "+        out.push(StashEntry::new(i, msg, *oid));",
+  "+        true",
+  "+    })?;",
+  "+    Ok(out)",
+  "+}",
+  ...Array.from({ length: 30 }, (_, n) => `+// line ${n + 13}`),
+];
+
+type ToolCallBlock = { kind: "tool" } & ToolCall;
+
+/** One sample tool call, varied by `i` so the preview shows each kind of row. */
+function sampleTool(session: string, i: number, pos: number, time: (s: number) => string): ToolCallBlock {
+  const base = {
+    kind: "tool" as const,
+    id: `t${i}`,
+    agent: null,
+    background: false,
+    time: time(0),
+    input: { text: '{"command":"ls"}', fullLen: 16, source: { offset: pos, len: 10, block: 1 } },
+  };
+  const result = (text: string, detail: ToolDetail | null, seconds = 1) => ({
+    text: { text, fullLen: text.length, source: { offset: pos + 500, len: 10, block: 0 } },
+    isError: false,
+    images: 0,
+    time: time(seconds),
+    detail,
+  });
+  switch (i % 10) {
+    case 1:
+      return {
+        ...base,
+        name: "Edit",
+        subject: `E:\\dev\\${session.split("-s")[0]}\\core\\src\\bindings\\stash.rs`,
+        result: result("The file was updated.", {
+          kind: "patch",
+          added: PATCH.filter((l) => l.startsWith("+")).length,
+          removed: 0,
+          created: false,
+          head: PATCH.slice(0, 10),
+          more: PATCH.length - 10,
+        }),
+      };
+    case 3:
+      return {
+        ...base,
+        name: "Read",
+        subject: `E:\\dev\\${session.split("-s")[0]}\\core\\src\\bindings\\branch.rs`,
+        result: result("1\tuse crate::repo;", { kind: "lines", lines: 186, total: 186 }),
+      };
+    case 5:
+      return {
+        ...base,
+        name: "Bash",
+        subject: "cargo test -p core stash",
+        result: result(
+          "running 6 tests\ntest stash::list_empty_repo ... ok\ntest stash::list_two_entries ... ok\ntest stash::apply_restores_index ... ok\ntest stash::drop_by_index ... ok\ntest result: ok. 6 passed; 0 failed",
+          null,
+          4,
+        ),
+      };
+    case 7:
+      return {
+        ...base,
+        name: "Agent",
+        subject: "map every caller of layout_lanes",
+        agent: "Explore",
+        result: result("Found 23 callers.", null, 41),
+      };
+    default:
+      return { ...base, name: "Bash", subject: "ls", result: result("file.txt", null) };
+  }
+}
+
+function sessionItems(session: string, count: number, now: number): Item[] {
   const items: Item[] = [];
   for (let i = 0; i < count; i++) {
     const pos = i * 1000;
+    const at = (seconds: number) => new Date(now - (count - i) * 60_000 + seconds * 1000).toISOString();
     if (i % 2 === 0) {
       items.push({
         id: `line:${session}-p${i}`,
         pos,
-        time: null,
+        time: at(0),
         abandoned: false,
         body: { kind: "prompt", text: `Prompt ${i} in ${session}`, attachments: [], queued: false },
       });
     } else {
+      const text = i % 10 === 9 ? `Reply ${i}\n\nThe stash commands now go through \`GitError::into_py\`:\n\n\`\`\`rust\nfn stash_drop(repo: &PyRepo, index: usize) -> PyResult<()> {\n    repo.inner.lock().stash_drop(index).map_err(GitError::into_py)\n}\n\`\`\`` : `Reply ${i}`;
       items.push({
         id: `reply:${session}-r${i}`,
         pos,
-        time: null,
+        time: at(0),
         abandoned: false,
         body: {
           kind: "reply",
           model: "claude-test",
           apiError: null,
-          blocks: [
-            { kind: "text", text: `Reply ${i}` },
-            {
-              kind: "tool",
-              id: `t${i}`,
-              name: "Bash",
-              subject: "ls",
-              agent: null,
-              background: false,
-              time: null,
-              input: { text: '{"command":"ls"}', fullLen: 16, source: { offset: pos, len: 10, block: 1 } },
-              result: {
-                text: { text: "file.txt", fullLen: 8, source: { offset: pos + 500, len: 10, block: 0 } },
-                isError: false,
-                images: 0,
-                time: null,
-                detail: null,
-              },
-            },
-          ],
+          blocks: [{ kind: "text", text }, sampleTool(session, i, pos, at)],
         },
       });
     }
   }
   return items;
+}
+
+/** What core's `facts` would say of the sample rows. */
+function sampleFacts(items: Item[]): SessionFacts {
+  const files = new Map<string, ChangedFile>();
+  const jobs: SideJob[] = [];
+  for (const item of [...items].reverse()) {
+    if (item.body.kind !== "reply") continue;
+    for (const block of item.body.blocks) {
+      if (block.kind !== "tool") continue;
+      const detail = block.result?.detail;
+      if (detail?.kind === "patch" && block.subject) {
+        const file = files.get(block.subject);
+        if (file) {
+          file.added += detail.added;
+          file.removed += detail.removed;
+        } else {
+          files.set(block.subject, { path: block.subject, added: detail.added, removed: detail.removed, created: detail.created });
+        }
+      }
+      if (block.name === "Agent") {
+        jobs.push({ id: block.id, kind: "agent", name: block.agent ?? "Agent", detail: block.subject, state: block.result ? "done" : "started" });
+      }
+    }
+  }
+  return { model: "claude-opus-5-5", context: 41_000, branch: "main", files: [...files.values()], jobs };
 }
 
 export function createFake(options: FakeOptions = {}): Fake {
@@ -298,7 +394,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (!fake.state.tiles.some((t) => t.sessions.some((s) => s.id === session))) {
         throw `there is no session ${session}`;
       }
-      const items = open.get(session) ?? sessionItems(session, itemCount);
+      const items = open.get(session) ?? sessionItems(session, itemCount, now);
       if (!open.has(session) && options.pendingHistory) pending.add(session);
       open.set(session, items);
       return page(session, items, items.length);
@@ -314,6 +410,19 @@ export function createFake(options: FakeOptions = {}): Fake {
     async payload(session, source): Promise<Payload> {
       fake.calls.push(`payload ${session} ${source.offset}`);
       return { kind: "text", text: `payload at ${source.offset}` };
+    },
+    async patch(session, source) {
+      fake.calls.push(`patch ${session} ${source.offset}`);
+      return PATCH;
+    },
+    async facts(session) {
+      fake.calls.push(`facts ${session}`);
+      const items = open.get(session);
+      if (!items) throw `session ${session} is not open`;
+      return sampleFacts(items);
+    },
+    async openLink(url) {
+      fake.calls.push(`openLink ${url}`);
     },
     onOverview: (handler) => listener(overviewHandlers, handler),
     onCliStatus: (handler) => listener(cliHandlers, handler),

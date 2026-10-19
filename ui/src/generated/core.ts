@@ -39,7 +39,7 @@ export type Reply = { model: string | null, blocks: Array<ReplyBlock>,
  */
 apiError: string | null, };
 
-export type ReplyBlock = { "kind": "text", text: string, } | { "kind": "thinking", text: string, } | { "kind": "tool" } & ToolCall | { "kind": "unknown", blockType: string | null, };
+export type ReplyBlock = { "kind": "text", text: string, } | { "kind": "thinking", text: string, } | { "kind": "tool" } & ToolCall | { "kind": "fallback", from: string | null, to: string | null, } | { "kind": "unknown", blockType: string | null, };
 
 export type ToolCall = { id: string, name: string, 
 /**

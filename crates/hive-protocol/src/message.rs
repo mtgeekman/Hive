@@ -18,6 +18,8 @@ pub enum ContentBlock {
     Document(DocumentBlock),
     /// Inside a ToolSearch result: a deferred tool the model just loaded.
     ToolReference(ToolReferenceBlock),
+    /// The reply went on with another model.
+    Fallback(FallbackBlock),
     /// A block type Hive does not model, or a known type whose fields did not fit.
     Unknown(Value),
 }
@@ -69,6 +71,15 @@ pub struct ToolReferenceBlock {
     pub tool_name: String,
 }
 
+/// `{"type": "fallback", "from": {"model": ...}, "to": {"model": ...}}`, seen in assistant
+/// lines when a model fallback continued a reply (2 sessions in the user's data, 2026-10-19).
+/// Either model may be missing; the block still reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FallbackBlock {
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ImageBlock {
     pub source: Source,
@@ -117,6 +128,19 @@ impl ContentBlock {
             Some("document") => DocumentBlock::deserialize(&value).map(Self::Document),
             Some("tool_reference") => {
                 ToolReferenceBlock::deserialize(&value).map(Self::ToolReference)
+            }
+            Some("fallback") => {
+                let model = |side: &str| {
+                    value
+                        .get(side)
+                        .and_then(|s| s.get("model"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                };
+                return Self::Fallback(FallbackBlock {
+                    from: model("from"),
+                    to: model("to"),
+                });
             }
             _ => return Self::Unknown(value),
         };
@@ -198,6 +222,28 @@ mod tests {
             panic!()
         };
         assert!(!nested.is_error, "is_error defaults to false");
+    }
+
+    #[test]
+    fn a_fallback_names_both_models_and_reads_without_them() {
+        assert_eq!(
+            block(
+                json!({"type": "fallback", "from": {"model": "claude-fable-5"}, "to": {"model": "claude-opus-4-8"}})
+            ),
+            ContentBlock::Fallback(FallbackBlock {
+                from: Some("claude-fable-5".into()),
+                to: Some("claude-opus-4-8".into())
+            })
+        );
+        let bare = block(json!({"type": "fallback", "to": "not an object"}));
+        assert_eq!(
+            bare,
+            ContentBlock::Fallback(FallbackBlock {
+                from: None,
+                to: None
+            })
+        );
+        assert!(bare.is_known());
     }
 
     #[test]

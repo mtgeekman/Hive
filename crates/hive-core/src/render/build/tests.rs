@@ -240,6 +240,9 @@ fn summary(t: &Transcript) -> Vec<String> {
                                 call.name,
                                 call.result.as_ref().map(|o| o.text.text.as_str())
                             ),
+                            ReplyBlock::Fallback { from, to } => {
+                                format!("fallback {from:?} {to:?}")
+                            }
                             ReplyBlock::Unknown { block_type } => format!("unknown {block_type:?}"),
                         })
                         .collect();
