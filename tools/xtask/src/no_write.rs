@@ -5,8 +5,9 @@
 //! file's size, modification time and a hash of its bytes, then runs hive-core over the copy
 //! the way the app will: the session index, every session opened tail first and read to the
 //! start of its history, every preview's payload fetched, growth read once, and a layout saved
-//! (to a separate folder); then core's window state as the shell drives it (every layout edit, a
-//! rescan, and the newest sessions opened, read and paged back to their start through it). It
+//! (to a separate folder); then core's window state as the shell drives it (a tile placed, hidden
+//! and shown, a region created, tidy, a rescan, and the newest sessions opened, read and paged
+//! back to their start through it). It
 //! fails if any file changed, appeared or disappeared, if any read failed, or if anything
 //! panicked. The corpus report lists every session with lines Hive could not fully read.
 //!

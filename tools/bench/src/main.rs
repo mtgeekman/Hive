@@ -11,8 +11,10 @@
 //! is reported only. Exit 2 means the bench could not run.
 //!
 //! The scenarios time `hive-core` itself (see [`scenarios`]): the session index and layout,
-//! the cold open of the p90 and the largest transcript, and the largest transcript's whole
-//! history. The frontend's own marks join them in later phases.
+//! the cold open of the p90 and the largest transcript, the largest transcript's whole
+//! history, and the live tick's rescan (with nothing changed, and with the newest sessions
+//! grown). The frontend's own marks (launch, switches, drags in the real window) are
+//! `cargo xtask launch-bench`.
 //!
 //! The bench only reads. Files are opened with Rust's default sharing, so a `claude` process
 //! writing a transcript is never blocked.

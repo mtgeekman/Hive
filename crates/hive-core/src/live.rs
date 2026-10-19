@@ -22,8 +22,9 @@ use tokio::sync::{mpsc, watch};
 use ts_rs::TS;
 
 /// The interval to pass to [`LiveWatch::start`]: the spec polls every few seconds while Hive's
-/// window is focused, so the shell is to [`LiveWatch::pause`] the watch when focus is lost (no
-/// shell does yet). Each poll is one short-lived `claude` process.
+/// window is focused, so the shell pauses the watch ([`LiveWatch::pause`]) when focus is lost and
+/// resumes it when focus returns (`hive-app`'s live tick does). Each poll is one short-lived
+/// `claude` process.
 pub const POLL_EVERY: Duration = Duration::from_secs(5);
 /// How long one `claude agents --json` may take.
 const TIMEOUT: Duration = Duration::from_secs(5);

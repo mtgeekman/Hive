@@ -2,7 +2,8 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-// The dev server exists only for `tauri dev`; built files are served by Tauri itself.
+// The dev server serves `tauri dev` and the plain-browser preview (`npm run dev`, against the
+// fake backend); built files are served by Tauri itself.
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,

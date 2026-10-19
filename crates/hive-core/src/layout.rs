@@ -20,7 +20,7 @@ use ts_rs::TS;
 
 use crate::claude_paths::ClaudeRoot;
 
-/// The schema written today. Each older version gets a step in [`migrate`].
+/// The schema written today. Each older version gets a step in `migrate`.
 pub const LAYOUT_VERSION: u32 = 2;
 /// The longest region name, in characters; the region's tag is one line on the floor.
 pub const REGION_NAME_MAX: usize = 40;

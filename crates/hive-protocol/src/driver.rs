@@ -276,7 +276,7 @@ fn command(program: &OsStr, env: &[(OsString, OsString)]) -> Command {
 static STARTED: AtomicU64 = AtomicU64::new(0);
 
 /// How many `claude` processes this run has started, sessions and short commands alike: the
-/// pillar 2 spawn counter (spec Verifiers). Every spawn goes through [`start`].
+/// pillar 2 spawn counter (spec Verifiers). Every spawn goes through `start`.
 pub fn started() -> u64 {
     STARTED.load(Ordering::Relaxed)
 }
@@ -300,9 +300,9 @@ fn start(mut cmd: Command) -> io::Result<(tokio::process::Child, ProcessTree, u3
 }
 
 /// Runs a short-lived `claude` command (`--version`, `auth status`, and `agents --json` for
-/// hive-core's live poll) to its end, with a session child's environment and process tree. A command still running after
-/// `timeout` is killed, tree and all (the command alone where there are no trees), and the
-/// result is a `TimedOut` error.
+/// hive-core's live poll) to its end, with a session child's environment and process tree. A
+/// command still running after `timeout` is killed, tree and all (the command alone where there
+/// are no trees), and the result is a `TimedOut` error.
 pub async fn run_cli(
     program: &OsStr,
     args: &[&str],
