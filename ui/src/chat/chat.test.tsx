@@ -165,13 +165,13 @@ describe("reply text", () => {
 
   test("a link opens through the shell, and an image is a link, never fetched", async () => {
     await openWith([
-      reply("reply:l", 0, [{ kind: "text", text: "See [the docs](https://docs.rs/serde) and ![a chart](https://example.com/c.png)." }]),
+      reply("reply:l", 0, [{ kind: "text", text: "See [the docs](http://localhost/docs/serde) and ![a chart](http://localhost/chart.png)." }]),
     ]);
     fireEvent.click(await screen.findByRole("link", { name: "the docs" }));
     fireEvent.click(screen.getByRole("link", { name: "a chart" }));
     expect(fake.calls.filter((c) => c.startsWith("openLink"))).toEqual([
-      "openLink https://docs.rs/serde",
-      "openLink https://example.com/c.png",
+      "openLink http://localhost/docs/serde",
+      "openLink http://localhost/chart.png",
     ]);
     expect(document.querySelector("img")).toBeNull();
   });
