@@ -13,7 +13,20 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use crate::transcript::open::OpenTranscript;
 
 /// An open transcript, shared between the owner reading its history and whoever reads items.
-pub type Shared = Arc<Mutex<OpenTranscript>>;
+/// Its lock is `parking_lot`'s, whose fair unlock lets the history reader hand the transcript to
+/// a waiting reader between chunks (see `state::read_history`); it has no poisoning, so a panic
+/// while it was held leaves the transcript as it was, as the standard lock's recovery did.
+pub type Shared = Arc<parking_lot::Mutex<OpenTranscript>>;
+
+/// `open`, ready to share.
+pub fn share(open: OpenTranscript) -> Shared {
+    Arc::new(parking_lot::Mutex::new(open))
+}
+
+/// Holds a shared transcript for reading or reading on.
+pub fn hold(shared: &Shared) -> parking_lot::MutexGuard<'_, OpenTranscript> {
+    shared.lock()
+}
 
 pub trait TranscriptCache: Send + Sync {
     /// The kept transcript for `session`, or the one `open` returns, kept from now on. The flag
@@ -101,7 +114,7 @@ impl TranscriptCache for MemoryCache {
             if !self.current(session, &slot) {
                 continue;
             }
-            let shared = Arc::new(Mutex::new(open()?));
+            let shared = share(open()?);
             self.opened.fetch_add(1, Ordering::Relaxed);
             let _ = slot.kept.set(shared.clone());
             return Ok((shared, true));

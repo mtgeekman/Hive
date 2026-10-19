@@ -7,14 +7,14 @@
 //! and says so in [`Overview::layout_notice`].
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::cache::{MemoryCache, Shared, TranscriptCache, lock};
+use crate::cache::{MemoryCache, Shared, TranscriptCache, hold};
 use crate::claude_paths::ClaudeRoot;
 use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
@@ -55,7 +55,8 @@ pub struct State {
     /// Why the last save failed, until one succeeds.
     save_error: Option<String>,
     live: Option<Live>,
-    cache: MemoryCache,
+    /// Shared with each [`Opening`], so a first open parses without the state held.
+    cache: Arc<MemoryCache>,
     /// The last [`Overview::revision`] handed out.
     revision: AtomicU64,
 }
@@ -73,7 +74,7 @@ impl State {
             load_notice: notice,
             save_error: None,
             live: None,
-            cache: MemoryCache::new(),
+            cache: Arc::new(MemoryCache::new()),
             revision: AtomicU64::new(0),
         };
         state.settle();
@@ -179,63 +180,51 @@ impl State {
     }
 
     /// The last page of session `id`, opening (parsing) its transcript only the first time;
-    /// also the transcript, for [`read_history`].
+    /// also the transcript, for [`read_history`]. Holds the state for the whole open; the shell
+    /// opens through [`Window::open_session`], which does not.
     pub fn open_session(&self, id: &str) -> Result<(SessionPage, Shared), String> {
+        self.opening(id)?.open()
+    }
+
+    /// What opening session `id` needs, to open it without the state.
+    pub fn opening(&self, id: &str) -> Result<Opening, String> {
         let file = overview::session_file(&self.index, id)
             .ok_or_else(|| format!("there is no session {id}"))?;
-        let (shared, _) = self
-            .cache
-            .get_or_open(id, &mut || OpenTranscript::open(file))
-            .map_err(|e| format!("cannot open {}: {e}", file.display()))?;
-        let page = {
-            let open = lock(&shared);
-            let model = open.model();
-            page(id, &open, model.tail(PAGE_ITEMS))
-        };
-        Ok((page, shared))
+        Ok(Opening {
+            id: id.to_owned(),
+            file: file.to_owned(),
+            cache: self.cache.clone(),
+        })
     }
 
     /// The last `count` items of an open session: the window the UI shows, fetched again once
     /// the history is read, since reading it can change or remove items the first page showed.
     pub fn latest(&self, id: &str, count: usize) -> Result<SessionPage, String> {
-        let shared = self.opened(id)?;
-        let open = lock(&shared);
-        let items = open.model().tail(count);
-        Ok(page(id, &open, items))
+        Ok(latest(id, &self.session(id)?, count))
     }
 
     /// The page before file offset `before` in an open session.
     pub fn earlier(&self, id: &str, before: u64) -> Result<SessionPage, String> {
-        let shared = self.opened(id)?;
-        let open = lock(&shared);
-        let items = open.model().before(before, PAGE_ITEMS);
-        Ok(page(id, &open, items))
+        Ok(earlier(id, &self.session(id)?, before))
     }
 
     /// The whole payload a preview in an open session points at.
     pub fn payload(&self, id: &str, source: PayloadRef) -> Result<Payload, String> {
-        let shared = self.opened(id)?;
-        let open = lock(&shared);
-        open.payload(source)
-            .map_err(|e| format!("cannot read that payload: {e}"))
+        payload(&self.session(id)?, source)
     }
 
     /// The whole patch an edit's tool row heads, `source` being its result's preview source.
     pub fn patch(&self, id: &str, source: PayloadRef) -> Result<Vec<String>, String> {
-        let shared = self.opened(id)?;
-        let open = lock(&shared);
-        open.patch(source)
-            .map_err(|e| format!("cannot read that patch: {e}"))
+        patch(&self.session(id)?, source)
     }
 
     /// What an open session's history says beside its rows, as far as it has been read.
     pub fn facts(&self, id: &str) -> Result<SessionFacts, String> {
-        let shared = self.opened(id)?;
-        let open = lock(&shared);
-        Ok(open.model().facts())
+        Ok(facts(&self.session(id)?))
     }
 
-    fn opened(&self, id: &str) -> Result<Shared, String> {
+    /// An open session's transcript, to read without the state held.
+    pub fn session(&self, id: &str) -> Result<Shared, String> {
         self.cache
             .get(id)
             .ok_or_else(|| format!("session {id} is not open"))
@@ -267,7 +256,60 @@ impl State {
     }
 }
 
-/// Core's state behind the one lock the shell holds, with the reads of a session the UI asks for.
+/// What opening one session needs, taken from the state: the open, a parse on a first open,
+/// runs without the state held.
+pub struct Opening {
+    id: String,
+    file: PathBuf,
+    cache: Arc<MemoryCache>,
+}
+
+impl Opening {
+    /// The session's last page, and its transcript; parsed only the first time this run.
+    pub fn open(&self) -> Result<(SessionPage, Shared), String> {
+        let (shared, _) = self
+            .cache
+            .get_or_open(&self.id, &mut || OpenTranscript::open(&self.file))
+            .map_err(|e| format!("cannot open {}: {e}", self.file.display()))?;
+        let page = {
+            let open = hold(&shared);
+            page(&self.id, &open, open.model().tail(PAGE_ITEMS))
+        };
+        Ok((page, shared))
+    }
+}
+
+fn latest(id: &str, shared: &Shared, count: usize) -> SessionPage {
+    let open = hold(shared);
+    page(id, &open, open.model().tail(count))
+}
+
+fn earlier(id: &str, shared: &Shared, before: u64) -> SessionPage {
+    let open = hold(shared);
+    page(id, &open, open.model().before(before, PAGE_ITEMS))
+}
+
+fn payload(shared: &Shared, source: PayloadRef) -> Result<Payload, String> {
+    hold(shared)
+        .payload(source)
+        .map_err(|e| format!("cannot read that payload: {e}"))
+}
+
+fn patch(shared: &Shared, source: PayloadRef) -> Result<Vec<String>, String> {
+    hold(shared)
+        .patch(source)
+        .map_err(|e| format!("cannot read that patch: {e}"))
+}
+
+fn facts(shared: &Shared) -> SessionFacts {
+    hold(shared).model().facts()
+}
+
+/// Core's state behind the one lock the shell holds, with the reads of a session the UI asks
+/// for. A read of one session takes its transcript (or what opening it needs) under the lock and
+/// reads after letting go, so a session that is slow to read, a first open's parse or a session
+/// whose history is being read, holds up nothing else (Phase 4 review finding F6: the facts read
+/// of a 276 MB session held the lock for 1.5 s, and every command queued behind it).
 pub struct Window {
     state: Mutex<State>,
 }
@@ -284,34 +326,34 @@ impl Window {
         f(&mut self.lock())
     }
 
-    /// [`State::open_session`].
+    /// [`State::open_session`], parsing without the state held.
     pub fn open_session(&self, id: &str) -> Result<(SessionPage, Shared), String> {
-        self.with(|s| s.open_session(id))
+        self.with(|s| s.opening(id))?.open()
     }
 
-    /// [`State::latest`].
+    /// [`State::latest`], reading without the state held.
     pub fn latest(&self, id: &str, count: usize) -> Result<SessionPage, String> {
-        self.with(|s| s.latest(id, count))
+        Ok(latest(id, &self.with(|s| s.session(id))?, count))
     }
 
-    /// [`State::earlier`].
+    /// [`State::earlier`], reading without the state held.
     pub fn earlier(&self, id: &str, before: u64) -> Result<SessionPage, String> {
-        self.with(|s| s.earlier(id, before))
+        Ok(earlier(id, &self.with(|s| s.session(id))?, before))
     }
 
-    /// [`State::payload`].
+    /// [`State::payload`], reading without the state held.
     pub fn payload(&self, id: &str, source: PayloadRef) -> Result<Payload, String> {
-        self.with(|s| s.payload(id, source))
+        payload(&self.with(|s| s.session(id))?, source)
     }
 
-    /// [`State::patch`].
+    /// [`State::patch`], reading without the state held.
     pub fn patch(&self, id: &str, source: PayloadRef) -> Result<Vec<String>, String> {
-        self.with(|s| s.patch(id, source))
+        patch(&self.with(|s| s.session(id))?, source)
     }
 
-    /// [`State::facts`].
+    /// [`State::facts`], reading without the state held.
     pub fn facts(&self, id: &str) -> Result<SessionFacts, String> {
-        self.with(|s| s.facts(id))
+        Ok(facts(&self.with(|s| s.session(id))?))
     }
 
     /// A panic while the lock was held leaves the state as it was; keep using it.
@@ -326,11 +368,15 @@ impl Window {
 /// between chunks. Returns at once when it is already read.
 pub fn read_history(shared: &Shared) -> io::Result<()> {
     loop {
-        let mut open = lock(shared);
+        let mut open = hold(shared);
         if open.history_done() {
             return Ok(());
         }
         open.read_history()?;
+        // Hand the transcript to a reader waiting for it, if any, before the next chunk: a plain
+        // release let this loop take it straight back, and a reader waited for the whole history
+        // (F6: 1,482 ms on the 276 MB session).
+        parking_lot::MutexGuard::unlock_fair(open);
     }
 }
 

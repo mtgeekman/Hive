@@ -1346,6 +1346,7 @@ version = "0.1.0"
 dependencies = [
  "hive-protocol",
  "memchr",
+ "parking_lot",
  "serde",
  "serde_json",
  "tempfile",
