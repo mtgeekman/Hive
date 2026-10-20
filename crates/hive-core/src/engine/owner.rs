@@ -77,6 +77,9 @@ pub(super) async fn run(
             call = calls.recv() => {
                 let Some(call) = call else { break };
                 let result = owner.command(call.command);
+                // Published before the answer, so a caller that reads the state once its call
+                // returns sees what the call did.
+                owner.publish();
                 let _ = call.reply.send(result);
             }
             Some(event) = events.recv() => owner.child_event(event),

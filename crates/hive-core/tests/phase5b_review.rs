@@ -90,14 +90,18 @@ async fn until(
 async fn r9_a_mode_chosen_while_the_process_starts_goes_with_it() {
     let tmp = tempfile::tempdir().unwrap();
     let (engine, mut updates, modes) = start_engine(tmp.path(), Some("[]"));
-    engine.warm(target("s1", tmp.path())).await.unwrap();
-    // The check before a resume is still running: the process has not started.
-    assert_eq!(
-        engine.state("s1").map(|s| s.process),
-        Some(Process::Starting)
+    // Sent together, so the engine takes all three before the check before a resume (a process
+    // of its own) can answer: the choices arrive while the process is starting.
+    let (warmed, moded, modeled) = tokio::join!(
+        engine.warm(target("s1", tmp.path())),
+        engine.set_mode("s1", "plan"),
+        engine.set_model("s1", "haiku"),
     );
-    engine.set_mode("s1", "plan").await.unwrap();
-    engine.set_model("s1", "haiku").await.unwrap();
+    warmed.unwrap();
+    moded.unwrap();
+    modeled.unwrap();
+    // The engine publishes a call's state before it answers.
+    assert!(engine.state("s1").is_some());
     until(&mut updates, |s| matches!(s.process, Process::Live { .. })).await;
     assert_eq!(
         *modes.lock().unwrap(),
