@@ -1,0 +1,52 @@
+// Phase 5b, the review of the two items built after the third round (the follow of a session live
+// elsewhere, and the composer's slash commands): its findings, A1 to A6. A3's draft scenario was
+// refuted (a draft never has whereabouts, so it is never followed).
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { App } from "./App";
+import { createFake, type Fake } from "./fake";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+
+const initial = useHive.getState();
+let fake: Fake;
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+  fake = createFake({ now: Date.now() });
+  setIpc(fake);
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const message = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+const type = (text: string) => fireEvent.change(message(), { target: { value: text } });
+
+async function open(project: string) {
+  render(<App />);
+  fireEvent.click(await tile(project));
+  await screen.findByText("Reply 119");
+}
+
+/** Opens cinder's newest session and focuses the composer, which starts its process. */
+async function ready() {
+  await open("cinder");
+  fireEvent.focus(message());
+  await waitFor(() => expect(useHive.getState().live["cinder-s0"]?.info?.commands).toHaveLength(4));
+}
+
+describe("A1", () => {
+  test("A1: a list Esc closed opens again for the same text later", async () => {
+    await ready();
+    type("/");
+    fireEvent.keyDown(message(), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    type("hello");
+    type("/");
+    expect(screen.getByRole("listbox", { name: "Slash commands" })).toBeDefined();
+  });
+});

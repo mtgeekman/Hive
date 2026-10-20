@@ -75,8 +75,8 @@ export function Composer({ session }: { session: string }) {
   const picker = useRef<HTMLInputElement>(null);
   const last = useRef<string | null>(null);
   const [focused, setFocused] = useState(false);
-  // The text Esc closed the command list on; it stays closed until the text changes.
-  const [dismissed, setDismissed] = useState<string | null>(null);
+  // Esc closed the command list; it opens again once the text changes (review A1).
+  const [closed, setClosed] = useState(false);
   const [selected, setSelected] = useState(0);
   const listId = useId();
 
@@ -91,7 +91,7 @@ export function Composer({ session }: { session: string }) {
   const commands = live?.info?.commands ?? [];
   const query = slashQuery(text);
   const matches =
-    focused && query !== null && text !== dismissed ? rank(query, commands, (c) => [c.name], commands.length) : [];
+    focused && query !== null && !closed ? rank(query, commands, (c) => [c.name], commands.length) : [];
   const active = Math.min(selected, Math.max(0, matches.length - 1));
   const optionId = (i: number) => `${listId}-option-${i}`;
 
@@ -163,7 +163,7 @@ export function Composer({ session }: { session: string }) {
       if (e.key === "Escape") {
         // Handled: the window's Esc (interrupt, or back to the hive) leaves it alone.
         e.preventDefault();
-        setDismissed(text);
+        setClosed(true);
         return;
       }
     }
@@ -270,6 +270,7 @@ export function Composer({ session }: { session: string }) {
           onChange={(e) => {
             setText(e.target.value);
             setSelected(0);
+            setClosed(false);
           }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
