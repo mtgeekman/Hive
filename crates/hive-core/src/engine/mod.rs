@@ -237,8 +237,9 @@ pub struct LiveState {
     /// Messages sent whose transcript line may not have landed yet. The UI hides one once an
     /// item with its uuid is read.
     pub sent: Vec<SentPrompt>,
-    /// What this run's processes cost: each one's last `total_cost_usd`, which the CLI keeps as
-    /// a running total per process (review R1), summed.
+    /// The session's cost as the CLI reports it: the last `total_cost_usd`, a running total the
+    /// CLI keeps for the session and carries into a process that resumes it after a clean exit
+    /// (probe p21). Zero until a turn ends.
     pub spend_usd: f64,
     /// Turns this run has seen end.
     pub turns: u32,

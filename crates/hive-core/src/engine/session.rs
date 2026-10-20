@@ -51,10 +51,6 @@ pub(super) struct LiveSession {
     pub changed: bool,
     /// The model asked for by `set_model`, applied when it is answered.
     asked_model: Option<String>,
-    /// The spend of the processes that ran before this one, this run.
-    spend_before: f64,
-    /// This process's own running total, as its last `result` said.
-    spend_now: f64,
 }
 
 fn now_ms() -> u64 {
@@ -76,8 +72,6 @@ impl LiveSession {
             follow_until: None,
             changed: true,
             asked_model: None,
-            spend_before: 0.0,
-            spend_now: 0.0,
         }
     }
 
@@ -237,10 +231,10 @@ impl LiveSession {
             }
             Event::User(_) => self.follow(now),
             Event::Result(result) => {
-                // The CLI's total is the process's running total, not the turn's (review R1).
+                // The CLI's total is the session's running total, carried into a process that
+                // resumes it (review R1, third round T1): shown as it is, never summed.
                 if let Some(total) = result.total_cost_usd {
-                    self.spend_now = total;
-                    self.state.spend_usd = self.spend_before + total;
+                    self.state.spend_usd = total;
                 }
             }
             _ => {}
@@ -531,9 +525,6 @@ impl LiveSession {
         self.waiting.clear();
         self.requests.drain();
         self.asked.clear();
-        // The next process's totals start from zero.
-        self.spend_before += self.spend_now;
-        self.spend_now = 0.0;
         // Its side jobs ran in its process tree, which is gone now (review R3).
         for job in &mut self.state.jobs {
             if job.state == "started" {
