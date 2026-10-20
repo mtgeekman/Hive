@@ -1,0 +1,68 @@
+// Phase 5b code review: the live chat UI's findings.
+
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { App } from "./App";
+import { createFake, type Fake } from "./fake";
+import type { LiveState } from "./generated/core";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+
+const initial = useHive.getState();
+let fake: Fake;
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+});
+
+afterEach(() => cleanup());
+
+const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const message = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+
+async function openCinder() {
+  fake = createFake({ now: Date.now() });
+  setIpc(fake);
+  render(<App />);
+  fireEvent.click(await tile("cinder"));
+  await screen.findByText("Reply 119");
+  return "cinder-s0";
+}
+
+function refusedState(session: string, patch: Partial<LiveState>): LiveState {
+  return {
+    session,
+    revision: 900,
+    process: { kind: "asleep" },
+    turn: { kind: "idle" },
+    model: null,
+    mode: null,
+    cards: [],
+    decisions: [],
+    sent: [],
+    spendUsd: 0,
+    turns: 0,
+    jobs: [],
+    overlay: null,
+    notice: null,
+    info: null,
+    ...patch,
+  };
+}
+
+describe("phase 5b review", () => {
+  test("R2: a resume the engine refused gives the message back", async () => {
+    const session = await openCinder();
+    fireEvent.change(message(), { target: { value: "carry on with the stash work" } });
+    fireEvent.keyDown(message(), { key: "Enter" });
+    await waitFor(() => expect(message().value).toBe(""));
+    act(() =>
+      fake.live.emitState(
+        refusedState(session, {
+          notice: "This session is live in another window, so Hive did not resume it. Fork it to go on in Hive.",
+        }),
+      ),
+    );
+    await waitFor(() => expect(message().value).toBe("carry on with the stash work"));
+  });
+});

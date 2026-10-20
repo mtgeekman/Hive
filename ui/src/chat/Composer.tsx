@@ -81,8 +81,10 @@ export function Composer({ session }: { session: string }) {
   // A resume the engine refused gives the message back, so it is not lost.
   useEffect(() => {
     if (live?.process.kind === "asleep" && live.notice?.includes("did not resume") && last.current !== null) {
-      setText((now) => now || last.current!);
+      // Taken now: the updater runs later, after the ref is cleared (review R2).
+      const back = last.current;
       last.current = null;
+      setText((now) => now || back);
     }
   }, [live?.process.kind, live?.notice]);
 
