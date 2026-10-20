@@ -14,9 +14,8 @@
 //! - A prompt from the caller while no turn runs releases the lines up to and including the
 //!   recorded prompt it stands for. Sent while a turn runs, the prompt joins that turn (probe
 //!   p23), so a later stream line releases it.
-//! - `result` releases the lines up to the next prompt or `enqueue`, which belong to what comes
-//!   next.
-//! - The end of the replay releases the rest.
+//! - `result`, and the end of the replay, release the lines up to the next prompt or `enqueue`,
+//!   which belong to what comes next (in a session resumed later, another process's turn).
 //!
 //! The recorded prompts (anchors) are the `user` lines written for the caller's messages (not a
 //! tool result, not `isMeta`, no `origin` such as a task notification's, not a line the stream
@@ -172,10 +171,7 @@ impl Transcript {
             (Some("system"), Some("init")) => self.busy = true,
             (Some("result"), _) => {
                 self.busy = false;
-                let end = (self.cursor..self.lines.len())
-                    .find(|&i| self.kinds[i] != Kind::Plain)
-                    .unwrap_or(self.lines.len());
-                self.release(end);
+                self.release(self.boundary());
                 return;
             }
             _ => {}
@@ -209,9 +205,16 @@ impl Transcript {
         }
     }
 
-    /// Releases the rest and waits until it is written.
+    /// Where what comes next starts: the next prompt or `enqueue`, else the end.
+    fn boundary(&self) -> usize {
+        (self.cursor..self.lines.len())
+            .find(|&i| self.kinds[i] != Kind::Plain)
+            .unwrap_or(self.lines.len())
+    }
+
+    /// Releases the lines this process wrote last and waits until they are written.
     pub fn finish(mut self) -> io::Result<()> {
-        self.release(self.lines.len());
+        self.release(self.boundary());
         match self.sink {
             Sink::Writer { lines, thread } => {
                 drop(lines);
@@ -460,10 +463,41 @@ mod tests {
             from,
             lag: Duration::ZERO,
         };
-        let t = Transcript::open(&config, &HashSet::new()).unwrap();
+        let steps = steps("p10", "main");
+        let mut t = Transcript::open(&config, &stream_uuids(&steps)).unwrap();
         assert_eq!((t.cursor, t.first), (2, 2));
+        drive(&mut t, &steps);
         t.finish().unwrap();
         assert_eq!(fs::read_to_string(&dest).unwrap(), recorded);
+    }
+
+    #[test]
+    fn the_end_of_a_replay_leaves_the_next_process_its_turn() {
+        // p21: main ran the session's first turn; b resumed it later in the same file.
+        let steps = steps("p21-resume-fork", "main");
+        let text = fs::read_to_string(
+            fixtures()
+                .join("transcripts/p21-resume-fork/e3237d8e-a848-4f97-b264-69515f6a5e6d.jsonl"),
+        )
+        .unwrap();
+        let mut t = Transcript::from_text(
+            &text,
+            &stream_uuids(&steps),
+            Sink::Memory(Vec::new()),
+            Duration::ZERO,
+        );
+        drive(&mut t, &steps);
+        t.release(t.boundary());
+        let Sink::Memory(written) = &t.sink else {
+            unreachable!()
+        };
+        assert!(written.len() < t.lines.len(), "b's lines are left for b");
+        assert!(written.iter().any(|l| l.contains("quince")));
+        assert!(
+            !written
+                .iter()
+                .any(|l| l.contains("What word did I ask you"))
+        );
     }
 
     #[test]

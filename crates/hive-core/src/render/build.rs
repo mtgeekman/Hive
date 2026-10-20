@@ -1030,7 +1030,11 @@ impl Transcript {
                 } else if user.compact_summary {
                     RecBody::Summary(text_of(&user.content).into_boxed_str())
                 } else {
-                    self.user_body(user.content, user.tool_use_result, &source)
+                    let mut body = self.user_body(user.content, user.tool_use_result, &source);
+                    if let RecBody::Prompt(prompt) = &mut body {
+                        prompt.source = Some(m.uuid.clone());
+                    }
+                    body
                 };
                 (Role::User, body)
             }
@@ -1095,6 +1099,7 @@ impl Transcript {
                         text: prompt,
                         attachments: Vec::new(),
                         queued: true,
+                        source: att.source_uuid,
                     })),
                     (kind, _) => self.hide(&format!("attachment: {kind}")),
                 };
@@ -1276,6 +1281,7 @@ impl Transcript {
             text,
             attachments,
             queued: false,
+            source: None,
         }))
     }
 

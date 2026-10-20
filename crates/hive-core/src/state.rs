@@ -21,11 +21,22 @@ use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::Live;
 use crate::overview::{self, Overview};
-use crate::render::{Item, PayloadRef, SessionFacts};
+use crate::render::{Change, Item, PayloadRef, SessionFacts};
 use crate::transcript::open::{OpenTranscript, Payload};
 
 /// Items in one page of a session: the first screen, and each "earlier" step after it.
 pub const PAGE_ITEMS: usize = 50;
+
+/// What reading a session's new lines found ([`Window::follow`]).
+#[derive(Debug, Default)]
+pub struct Grown {
+    /// Rows to insert, replace or remove in a session the UI has open.
+    pub changes: Vec<Change>,
+    /// The session's last page, when this read opened it: its transcript had just appeared.
+    pub opened: Option<SessionPage>,
+    /// The Hive view, when the rescan that looked for a new transcript changed it.
+    pub overview: Option<Overview>,
+}
 
 /// A run of a session's items, in file order.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -355,6 +366,39 @@ impl Window {
     /// [`State::facts`], reading without the state held.
     pub fn facts(&self, id: &str) -> Result<SessionFacts, String> {
         Ok(facts(&self.with(|s| s.session(id))?))
+    }
+
+    /// Reads what the CLI appended to session `id`'s transcript since the last read: the chat's
+    /// rows come from the file (decided at the Phase 5 open), and the session engine says when
+    /// it has probably grown. A session not open yet is opened, after a rescan when the index has
+    /// not seen its transcript (a new session's file appears with its first message); until the
+    /// file exists this finds nothing. Reads without the state held.
+    pub fn follow(&self, id: &str) -> Result<Grown, String> {
+        if let Ok(shared) = self.with(|s| s.session(id)) {
+            let changes = hold(&shared)
+                .read_growth()
+                .map_err(|e| format!("cannot read session {id}: {e}"))?;
+            return Ok(Grown {
+                changes,
+                ..Grown::default()
+            });
+        }
+        let (opening, overview) = self.with(|s| match s.opening(id) {
+            Ok(opening) => (Some(opening), None),
+            Err(_) => {
+                let overview = s.rescan();
+                (s.opening(id).ok(), overview)
+            }
+        });
+        let opened = match opening {
+            Some(opening) => Some(opening.open()?.0),
+            None => None,
+        };
+        Ok(Grown {
+            changes: Vec::new(),
+            opened,
+            overview,
+        })
     }
 
     /// A panic while the lock was held leaves the state as it was; keep using it.

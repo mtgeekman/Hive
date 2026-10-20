@@ -1,0 +1,657 @@
+//! The session engine: Hive's own `claude` processes and everything live about them.
+//!
+//! One owner task holds the process driver and every live session's state (process, turn,
+//! permission cards, prompts on their way, spend, context, side jobs, the text streaming in),
+//! so nothing waits on a child while holding the window's state. The shell talks to it through
+//! an [`Engine`] handle and gets [`Update`]s back.
+//!
+//! The transcript stays the truth (decided at the Phase 5 open): chat rows come from the
+//! transcript's growth, read by the window's state. The engine adds what the file cannot (text
+//! while it streams, permission requests, status, cost) and says when to read the file
+//! ([`Update::Grew`]): whenever a stream line ends a block, and for a while after, since the CLI
+//! writes a line 28 to 165 ms after its stream line and can write the last one after the turn's
+//! `result` (measured 2026-10-20).
+//!
+//! Processes start on composer focus (pre-warm) or on a send, under the id the UI chose: the
+//! session's own for a resume, a new one for a new session or a fork. A session is resumed only
+//! after a fresh `claude agents --json` shows it is not live elsewhere (spec D9), since two
+//! processes on one session each miss the other's turns (probe p22). The warm pool's policy
+//! ([`pool`]) stops idle processes.
+
+mod owner;
+pub mod pool;
+mod session;
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hive_protocol::SpawnOptions;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{mpsc, oneshot};
+use ts_rs::TS;
+
+/// How long Hive waits for the CLI to answer one of its own control requests (deferred/phase-02).
+/// The CLI's permission requests wait for the user for as long as it takes.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The largest image an attachment may be, decoded (the API's limit per image).
+pub const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
+/// The largest PDF an attachment may be, decoded (the API's limit per request).
+pub const PDF_MAX_BYTES: usize = 32 * 1024 * 1024;
+/// The largest text file an attachment may be.
+pub const TEXT_MAX_BYTES: usize = 1024 * 1024;
+/// The image types the API reads.
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// What the engine needs from its surroundings.
+#[derive(Clone)]
+pub struct EngineConfig {
+    /// `claude` on PATH, or another (fake-claude in tests and development).
+    pub program: OsString,
+    /// Set in every child after the host's variables are removed.
+    pub env: Vec<(OsString, OsString)>,
+    pub pool: pool::Limits,
+    pub request_timeout: Duration,
+    /// Runs `claude agents --json` before resuming a session, and refuses to resume one that is
+    /// live elsewhere.
+    pub check_before_resume: bool,
+    /// Last say over a child's options, for tests (which fixture fake-claude replays).
+    pub customize: Option<Customize>,
+}
+
+/// Changes a child's options just before it starts.
+pub type Customize = Arc<dyn Fn(&Target, &mut SpawnOptions) + Send + Sync>;
+
+impl EngineConfig {
+    pub fn new(program: OsString) -> Self {
+        Self {
+            program,
+            env: Vec::new(),
+            pool: pool::Limits::default(),
+            request_timeout: REQUEST_TIMEOUT,
+            check_before_resume: true,
+            customize: None,
+        }
+    }
+}
+
+/// The session a command is for, and how to start its process if none runs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    /// The session's id: its own for a resume, the one the UI chose for a new session or a fork.
+    pub session: String,
+    /// The project's folder, where the process runs.
+    pub cwd: String,
+    pub start: Start,
+    /// The model to start with (`--model`); `None` for the CLI's choice.
+    pub model: Option<String>,
+    /// The permission mode to start with (`--permission-mode`).
+    pub mode: Option<String>,
+    /// The user agreed to resume although live status is unknown (spec Defaults, Collisions).
+    #[serde(default)]
+    pub resume_unknown: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Start {
+    /// Continue the session (`--resume`).
+    Resume,
+    /// A session with no transcript yet (`--session-id`).
+    New,
+    /// A copy of session `from` (`--resume <from> --fork-session --session-id`).
+    Fork { from: String },
+}
+
+/// A message from the composer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Outgoing {
+    /// The id the UI gave it; the transcript's line for it carries the same.
+    pub uuid: String,
+    pub text: String,
+    pub attachments: Vec<OutgoingAttachment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum OutgoingAttachment {
+    /// Base64 data of one of [`IMAGE_TYPES`].
+    #[serde(rename_all = "camelCase")]
+    Image { media_type: String, data: String },
+    /// Base64 data of a PDF.
+    Pdf { title: Option<String>, data: String },
+    /// A text file's contents.
+    Text { title: Option<String>, text: String },
+}
+
+impl Outgoing {
+    /// Why the message cannot be sent as it is: an attachment of a type or size the API does
+    /// not take.
+    pub fn check(&self) -> Result<(), String> {
+        for attachment in &self.attachments {
+            let name = |title: &Option<String>| title.clone().unwrap_or_else(|| "a file".into());
+            match attachment {
+                OutgoingAttachment::Image { media_type, data } => {
+                    if !IMAGE_TYPES.contains(&media_type.as_str()) {
+                        return Err(format!(
+                            "{media_type} images cannot be sent; PNG, JPEG, GIF and WebP can"
+                        ));
+                    }
+                    if decoded_len(data) > IMAGE_MAX_BYTES {
+                        return Err("An image can be at most 5 MB.".into());
+                    }
+                }
+                OutgoingAttachment::Pdf { title, data } => {
+                    if decoded_len(data) > PDF_MAX_BYTES {
+                        return Err(format!(
+                            "{} is over 32 MB, the most a PDF can be.",
+                            name(title)
+                        ));
+                    }
+                }
+                OutgoingAttachment::Text { title, text } => {
+                    if text.len() > TEXT_MAX_BYTES {
+                        return Err(format!(
+                            "{} is over 1 MB, the most a text file can be.",
+                            name(title)
+                        ));
+                    }
+                }
+            }
+        }
+        if self.text.trim().is_empty() && self.attachments.is_empty() {
+            return Err("There is nothing to send.".into());
+        }
+        Ok(())
+    }
+
+    fn input(&self) -> hive_protocol::UserInput {
+        use hive_protocol::Attachment;
+        hive_protocol::UserInput {
+            text: self.text.clone(),
+            attachments: self
+                .attachments
+                .iter()
+                .map(|a| match a {
+                    OutgoingAttachment::Image { media_type, data } => Attachment::Image {
+                        media_type: media_type.clone(),
+                        data_base64: data.clone(),
+                    },
+                    OutgoingAttachment::Pdf { title, data } => Attachment::PdfDocument {
+                        title: title.clone(),
+                        data_base64: data.clone(),
+                    },
+                    OutgoingAttachment::Text { title, text } => Attachment::TextDocument {
+                        title: title.clone(),
+                        text: text.clone(),
+                    },
+                })
+                .collect(),
+            uuid: Some(self.uuid.clone()),
+        }
+    }
+}
+
+/// The size of base64 `data` once decoded.
+fn decoded_len(data: &str) -> usize {
+    let padding = data.bytes().rev().take_while(|&b| b == b'=').count();
+    (data.len() / 4 * 3).saturating_sub(padding)
+}
+
+/// The user's answer on a permission card.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Choice {
+    /// Allow once.
+    Allow,
+    /// Allow, and have the CLI save the rule it suggested.
+    Always,
+    Deny {
+        message: Option<String>,
+    },
+}
+
+/// Everything live about one session, as the UI shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveState {
+    pub session: String,
+    /// Grows with every change, so the UI can drop a state older than one it has.
+    pub revision: u64,
+    pub process: Process,
+    pub turn: Turn,
+    pub model: Option<String>,
+    pub mode: Option<String>,
+    /// Permission requests waiting for the user, oldest first.
+    pub cards: Vec<PermissionCard>,
+    /// What the user answered this run, newest last (the 50 newest).
+    pub decisions: Vec<Decision>,
+    /// Messages sent whose transcript line may not have landed yet. The UI hides one once an
+    /// item with its uuid is read.
+    pub sent: Vec<SentPrompt>,
+    /// The sum of the CLI's `total_cost_usd` for this run's turns.
+    pub spend_usd: f64,
+    /// Turns this run has seen end.
+    pub turns: u32,
+    /// Side jobs started this run (subagents and background shells), from the task lines.
+    pub jobs: Vec<LiveJob>,
+    /// The reply being written.
+    pub overlay: Option<Overlay>,
+    /// What went wrong last: a request that got no answer, a process that ended, a resume
+    /// refused.
+    pub notice: Option<String>,
+    /// From `initialize`: what the selects and the slash-command list offer.
+    pub info: Option<SessionInfo>,
+}
+
+impl LiveState {
+    pub(crate) fn new(session: &str) -> Self {
+        Self {
+            session: session.to_owned(),
+            revision: 0,
+            process: Process::Asleep,
+            turn: Turn::Idle,
+            model: None,
+            mode: None,
+            cards: Vec::new(),
+            decisions: Vec::new(),
+            sent: Vec::new(),
+            spend_usd: 0.0,
+            turns: 0,
+            jobs: Vec::new(),
+            overlay: None,
+            notice: None,
+            info: None,
+        }
+    }
+
+    /// Waiting on the user: a permission card is open.
+    pub fn needs_you(&self) -> bool {
+        !self.cards.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Process {
+    /// No process: the next message resumes the session.
+    Asleep,
+    /// Being checked or started; messages sent now go once it is up.
+    Starting,
+    Live {
+        pid: u32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Turn {
+    Idle,
+    #[serde(rename_all = "camelCase")]
+    Working {
+        since_ms: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionCard {
+    pub request_id: String,
+    /// The `tool_use` the request is for.
+    pub tool_use_id: Option<String>,
+    pub tool: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    /// The tool's input as JSON text, at most [`crate::render::PREVIEW_BYTES`].
+    pub input: String,
+    /// The rule "Always allow" would save, as the CLI suggested it (`Bash(git commit *)`);
+    /// `None` when the CLI suggested none, and then "Always allow" is not offered.
+    pub rule: Option<String>,
+    pub blocked_path: Option<String>,
+    pub since_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Decision {
+    pub tool_use_id: Option<String>,
+    pub tool: String,
+    /// `allowed`, `always` or `denied`.
+    pub choice: String,
+    /// The rule saved by `always`.
+    pub rule: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SentPrompt {
+    pub uuid: String,
+    pub text: String,
+    pub attachments: u32,
+    pub sent_ms: u64,
+    /// Sent while a turn ran: it joins that turn (probe p23).
+    pub joined_turn: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveJob {
+    pub task_id: String,
+    pub tool_use_id: Option<String>,
+    /// `agent` or `shell`, as the render model names side jobs.
+    pub kind: String,
+    pub description: Option<String>,
+    /// `started`, `done`, `failed` or `stopped`.
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Overlay {
+    pub message_id: Option<String>,
+    pub blocks: Vec<OverlayBlock>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayBlock {
+    /// The block's place in the reply: a reply's transcript lines are its blocks in this order,
+    /// so the UI hides the blocks whose line has landed.
+    pub index: u32,
+    /// `text`, `thinking` or `tool`.
+    pub kind: String,
+    pub text: String,
+    /// A tool block's tool.
+    pub tool: Option<String>,
+}
+
+/// Text streamed into the reply being written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDelta {
+    pub session: String,
+    pub message_id: Option<String>,
+    pub index: u32,
+    pub kind: String,
+    pub tool: Option<String>,
+    /// Appended to the block's text; empty when the block starts.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub version: Option<String>,
+    pub models: Vec<ModelChoice>,
+    pub commands: Vec<CommandChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelChoice {
+    /// What `--model` and `set_model` take.
+    pub value: String,
+    pub label: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandChoice {
+    pub name: String,
+    pub description: Option<String>,
+    pub hint: Option<String>,
+}
+
+/// What the engine tells the shell.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Update {
+    /// A session's live state changed.
+    State(Box<LiveState>),
+    /// Text streamed in.
+    Text(TextDelta),
+    /// The session's transcript has probably grown: read it.
+    Grew { session: String },
+}
+
+/// A command and where its answer goes.
+struct Call {
+    command: Command,
+    reply: oneshot::Sender<Result<(), String>>,
+}
+
+enum Command {
+    Warm(Target),
+    Send(Target, Outgoing),
+    Answer {
+        session: String,
+        request_id: String,
+        choice: Choice,
+    },
+    Interrupt(String),
+    SetModel(String, String),
+    SetMode(String, String),
+    Stop(String),
+}
+
+/// The handle the shell holds. Cloning it is cheap; the engine runs until every handle is gone.
+#[derive(Clone)]
+pub struct Engine {
+    calls: mpsc::UnboundedSender<Call>,
+    shared: Arc<Shared>,
+}
+
+/// What the handle reads without a round trip to the owner.
+#[derive(Default)]
+struct Shared {
+    states: Mutex<HashMap<String, LiveState>>,
+    pids: Mutex<HashSet<u32>>,
+}
+
+impl Engine {
+    /// Starts the owner task on the current tokio runtime.
+    pub fn start(config: EngineConfig) -> (Self, mpsc::UnboundedReceiver<Update>) {
+        let (calls, received) = mpsc::unbounded_channel();
+        let (updates, updates_rx) = mpsc::unbounded_channel();
+        let shared = Arc::new(Shared::default());
+        tokio::spawn(owner::run(config, received, updates, shared.clone()));
+        (Self { calls, shared }, updates_rx)
+    }
+
+    async fn call(&self, command: Command) -> Result<(), String> {
+        let (reply, answer) = oneshot::channel();
+        self.calls
+            .send(Call { command, reply })
+            .map_err(|_| "Hive's session engine has stopped".to_owned())?;
+        answer
+            .await
+            .map_err(|_| "Hive's session engine has stopped".to_owned())?
+    }
+
+    /// Starts the session's process if none runs (the composer got focus).
+    pub async fn warm(&self, target: Target) -> Result<(), String> {
+        self.call(Command::Warm(target)).await
+    }
+
+    /// Sends a message, starting the process first if none runs.
+    pub async fn send(&self, target: Target, message: Outgoing) -> Result<(), String> {
+        message.check()?;
+        self.call(Command::Send(target, message)).await
+    }
+
+    pub async fn answer(
+        &self,
+        session: &str,
+        request_id: &str,
+        choice: Choice,
+    ) -> Result<(), String> {
+        self.call(Command::Answer {
+            session: session.to_owned(),
+            request_id: request_id.to_owned(),
+            choice,
+        })
+        .await
+    }
+
+    /// Stops the running turn.
+    pub async fn interrupt(&self, session: &str) -> Result<(), String> {
+        self.call(Command::Interrupt(session.to_owned())).await
+    }
+
+    pub async fn set_model(&self, session: &str, model: &str) -> Result<(), String> {
+        self.call(Command::SetModel(session.to_owned(), model.to_owned()))
+            .await
+    }
+
+    pub async fn set_mode(&self, session: &str, mode: &str) -> Result<(), String> {
+        self.call(Command::SetMode(session.to_owned(), mode.to_owned()))
+            .await
+    }
+
+    /// Ends the session's process: stdin closes, and the process is killed if it has not ended
+    /// 5 s later.
+    pub async fn stop(&self, session: &str) -> Result<(), String> {
+        self.call(Command::Stop(session.to_owned())).await
+    }
+
+    /// The session's live state; `None` for a session the engine has never run.
+    pub fn state(&self, session: &str) -> Option<LiveState> {
+        self.shared.states.lock().get(session).cloned()
+    }
+
+    /// Every session's live state.
+    pub fn states(&self) -> Vec<LiveState> {
+        self.shared.states.lock().values().cloned().collect()
+    }
+
+    /// The pids of the processes Hive runs, which are never collisions.
+    pub fn pids(&self) -> HashSet<u32> {
+        self.shared.pids.lock().clone()
+    }
+
+    /// Whether a turn is running or a card waits in any session: closing Hive would stop it.
+    pub fn busy(&self) -> bool {
+        self.shared
+            .states
+            .lock()
+            .values()
+            .any(|s| matches!(s.turn, Turn::Working { .. }) || s.needs_you())
+    }
+}
+
+/// Where a session's process runs, from its target.
+fn session_start(target: &Target) -> hive_protocol::SessionStart {
+    use hive_protocol::SessionStart;
+    match &target.start {
+        Start::Resume => SessionStart::Resume(target.session.clone()),
+        Start::New => SessionStart::New(target.session.clone()),
+        Start::Fork { from } => SessionStart::ForkAs {
+            from: from.clone(),
+            id: target.session.clone(),
+        },
+    }
+}
+
+/// A child's options for `target`.
+fn spawn_options(config: &EngineConfig, target: &Target) -> SpawnOptions {
+    let mut options = SpawnOptions::new(PathBuf::from(&target.cwd), Some(session_start(target)));
+    options.program = config.program.clone();
+    options.model = target.model.clone();
+    options.permission_mode = target.mode.clone();
+    options.env = config.env.clone();
+    if let Some(customize) = &config.customize {
+        customize(target, &mut options);
+    }
+    options
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(attachments: Vec<OutgoingAttachment>) -> Outgoing {
+        Outgoing {
+            uuid: "u".into(),
+            text: "look".into(),
+            attachments,
+        }
+    }
+
+    #[test]
+    fn attachments_are_checked_against_the_api_limits() {
+        let image = |media_type: &str, bytes: usize| OutgoingAttachment::Image {
+            media_type: media_type.into(),
+            data: "A".repeat(bytes / 3 * 4),
+        };
+        assert!(message(vec![image("image/png", 3000)]).check().is_ok());
+        let err = message(vec![image("image/bmp", 3000)]).check().unwrap_err();
+        assert!(err.contains("image/bmp"), "{err}");
+        let err = message(vec![image("image/png", IMAGE_MAX_BYTES + 3)])
+            .check()
+            .unwrap_err();
+        assert!(err.contains("5 MB"), "{err}");
+        let text = OutgoingAttachment::Text {
+            title: Some("big.log".into()),
+            text: "x".repeat(TEXT_MAX_BYTES + 1),
+        };
+        let err = message(vec![text]).check().unwrap_err();
+        assert!(err.contains("big.log"), "{err}");
+        let empty = Outgoing {
+            uuid: "u".into(),
+            text: "  ".into(),
+            attachments: Vec::new(),
+        };
+        assert!(empty.check().is_err());
+    }
+
+    #[test]
+    fn base64_sizes_count_padding() {
+        assert_eq!(decoded_len("QUJD"), 3);
+        assert_eq!(decoded_len("QUI="), 2);
+        assert_eq!(decoded_len("QQ=="), 1);
+        assert_eq!(decoded_len(""), 0);
+    }
+
+    #[test]
+    fn each_start_spawns_with_its_session_flags() {
+        let target = |start| Target {
+            session: "s-new".into(),
+            cwd: ".".into(),
+            start,
+            model: Some("haiku".into()),
+            mode: Some("plan".into()),
+            resume_unknown: false,
+        };
+        let config = EngineConfig::new("claude".into());
+        let tail = |t: &Target| {
+            let args = spawn_options(&config, t).args();
+            args[args.len() - 5..].join(" ")
+        };
+        assert_eq!(
+            tail(&target(Start::Resume)),
+            "haiku --permission-mode plan --resume s-new"
+        );
+        assert_eq!(
+            tail(&target(Start::New)),
+            "haiku --permission-mode plan --session-id s-new"
+        );
+        let fork = target(Start::Fork { from: "old".into() });
+        let args = spawn_options(&config, &fork).args();
+        assert!(
+            args.ends_with(&[
+                "--resume".into(),
+                "old".into(),
+                "--fork-session".into(),
+                "--session-id".into(),
+                "s-new".into()
+            ]),
+            "{args:?}"
+        );
+    }
+}

@@ -1,0 +1,387 @@
+//! The owner task: the process driver, every child, the check before a resume, and the timers
+//! (Hive's request timeouts, transcript follow-ups, the warm pool).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use hive_protocol::{Child, ChildEvent, ChildEventKind, ChildId, Driver, Outbound};
+use tokio::sync::mpsc;
+use tokio::time::MissedTickBehavior;
+
+use super::pool::{self, Slot};
+use super::session::{Effect, LiveSession};
+use super::{Call, Command, EngineConfig, Process, Shared, Start, Target, Update, spawn_options};
+use crate::live::{self, Live, Whereabouts};
+
+const TICK: Duration = Duration::from_millis(100);
+/// How often the warm pool's policy runs (and after every start).
+const POOL_EVERY: Duration = Duration::from_secs(5);
+/// How long a process Hive ends has to exit before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(5);
+
+struct Entry {
+    live: LiveSession,
+    child: Option<Child>,
+    target: Target,
+    /// Lines for the process that were ready before it was.
+    held: Vec<Outbound>,
+}
+
+enum Internal {
+    /// The listing taken before resuming `session`.
+    Checked { session: String, live: Live },
+}
+
+struct Owner {
+    config: EngineConfig,
+    driver: Driver,
+    entries: HashMap<String, Entry>,
+    /// Which session each running child belongs to.
+    children: HashMap<ChildId, String>,
+    /// Children Hive is ending, kept until they exit.
+    retiring: HashMap<ChildId, Child>,
+    updates: mpsc::UnboundedSender<Update>,
+    shared: Arc<Shared>,
+    internal: mpsc::UnboundedSender<Internal>,
+    revision: u64,
+    last_pool: Instant,
+}
+
+pub(super) async fn run(
+    config: EngineConfig,
+    mut calls: mpsc::UnboundedReceiver<Call>,
+    updates: mpsc::UnboundedSender<Update>,
+    shared: Arc<Shared>,
+) {
+    let (driver, mut events) = Driver::new();
+    let (internal, mut checks) = mpsc::unbounded_channel();
+    let mut owner = Owner {
+        config,
+        driver,
+        entries: HashMap::new(),
+        children: HashMap::new(),
+        retiring: HashMap::new(),
+        updates,
+        shared,
+        internal,
+        revision: 0,
+        last_pool: Instant::now(),
+    };
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            call = calls.recv() => {
+                let Some(call) = call else { break };
+                let result = owner.command(call.command);
+                let _ = call.reply.send(result);
+            }
+            Some(event) = events.recv() => owner.child_event(event),
+            Some(check) = checks.recv() => owner.internal(check),
+            _ = tick.tick() => owner.tick(),
+        }
+        owner.publish();
+    }
+    // Every handle is gone: end the processes.
+    for entry in owner.entries.values_mut() {
+        if let Some(mut child) = entry.child.take() {
+            child.shutdown(STOP_GRACE);
+        }
+    }
+}
+
+impl Owner {
+    fn command(&mut self, command: Command) -> Result<(), String> {
+        let now = Instant::now();
+        match command {
+            Command::Warm(target) => self.ensure(target, now),
+            Command::Send(target, message) => {
+                let session = target.session.clone();
+                self.ensure(target, now)?;
+                let entry = self.entry(&session)?;
+                let effects = entry.live.prompt(message.input(), now);
+                self.apply(&session, effects);
+                Ok(())
+            }
+            Command::Answer {
+                session,
+                request_id,
+                choice,
+            } => {
+                let effects = self.running(&session)?.answer(&request_id, choice, now)?;
+                self.apply(&session, effects);
+                Ok(())
+            }
+            Command::Interrupt(session) => {
+                let effects = self.running(&session)?.interrupt(now)?;
+                self.apply(&session, effects);
+                Ok(())
+            }
+            Command::SetModel(session, model) => {
+                // Asleep, the composer's choice goes with the next start (`Target::model`).
+                if let Ok(live) = self.running(&session) {
+                    let effects = live.set_model(&model, now);
+                    self.apply(&session, effects);
+                }
+                Ok(())
+            }
+            Command::SetMode(session, mode) => {
+                if let Ok(live) = self.running(&session) {
+                    let effects = live.set_mode(&mode, now);
+                    self.apply(&session, effects);
+                }
+                Ok(())
+            }
+            Command::Stop(session) => {
+                self.stop(&session, now);
+                Ok(())
+            }
+        }
+    }
+
+    fn entry(&mut self, session: &str) -> Result<&mut Entry, String> {
+        self.entries
+            .get_mut(session)
+            .ok_or_else(|| format!("No process has run for session {session}."))
+    }
+
+    /// The live state of a session whose process runs.
+    fn running(&mut self, session: &str) -> Result<&mut LiveSession, String> {
+        let entry = self.entry(session)?;
+        if entry.child.is_none() {
+            return Err("The session has no process running.".into());
+        }
+        Ok(&mut entry.live)
+    }
+
+    /// Starts the session's process unless one runs or is starting.
+    fn ensure(&mut self, target: Target, now: Instant) -> Result<(), String> {
+        let session = target.session.clone();
+        let entry = self
+            .entries
+            .entry(session.clone())
+            .or_insert_with(|| Entry {
+                live: LiveSession::new(&session, now),
+                child: None,
+                target: target.clone(),
+                held: Vec::new(),
+            });
+        entry.live.last_used = now;
+        if entry.child.is_some() || entry.live.state.process == Process::Starting {
+            return Ok(());
+        }
+        entry.target = target;
+        entry.live.starting();
+        if entry.target.start == Start::Resume && self.config.check_before_resume {
+            let program = self.config.program.clone();
+            let env = self.config.env.clone();
+            let internal = self.internal.clone();
+            tokio::spawn(async move {
+                let live = live::poll(&program, &env).await;
+                let _ = internal.send(Internal::Checked { session, live });
+            });
+            return Ok(());
+        }
+        self.spawn(&session, now)
+    }
+
+    fn internal(&mut self, message: Internal) {
+        let Internal::Checked { session, live } = message;
+        let pids = self.shared.pids.lock().clone();
+        let Some(entry) = self.entries.get_mut(&session) else {
+            return;
+        };
+        if entry.child.is_some() || entry.live.state.process != Process::Starting {
+            return;
+        }
+        let why = match live.whereabouts(&session, &pids) {
+            Whereabouts::Elsewhere { .. } => Some(
+                "This session is live in another window, so Hive did not resume it. Fork it to \
+                 go on in Hive."
+                    .to_owned(),
+            ),
+            Whereabouts::Unknown if !entry.target.resume_unknown => Some(
+                "Live status is unknown, so Hive did not resume this session. Resume it anyway \
+                 to go on."
+                    .to_owned(),
+            ),
+            _ => None,
+        };
+        match why {
+            Some(why) => {
+                entry.held.clear();
+                entry.live.state.sent.clear();
+                entry.live.refused(why);
+            }
+            None => {
+                // A failure is in the session's notice.
+                let _ = self.spawn(&session, Instant::now());
+            }
+        }
+    }
+
+    fn spawn(&mut self, session: &str, now: Instant) -> Result<(), String> {
+        let entry = self.entries.get_mut(session).expect("ensured");
+        let options = spawn_options(&self.config, &entry.target);
+        let child = match self.driver.spawn(&options) {
+            Ok(child) => child,
+            Err(e) => {
+                let why = format!("Hive could not start claude: {e}");
+                entry.held.clear();
+                entry.live.state.sent.clear();
+                entry.live.refused(why.clone());
+                return Err(why);
+            }
+        };
+        let pid = child.pid();
+        self.children.insert(child.id(), session.to_owned());
+        self.shared.pids.lock().insert(pid);
+        let mut effects = entry.live.spawned(pid, now);
+        effects.extend(
+            std::mem::take(&mut entry.held)
+                .into_iter()
+                .map(Effect::Send),
+        );
+        entry.child = Some(child);
+        self.apply(session, effects);
+        self.pool(now);
+        Ok(())
+    }
+
+    fn apply(&mut self, session: &str, effects: Vec<Effect>) {
+        let Some(entry) = self.entries.get_mut(session) else {
+            return;
+        };
+        for effect in effects {
+            match effect {
+                Effect::Send(line) => match &entry.child {
+                    Some(child) => {
+                        if child.send(&line).is_err() {
+                            entry.live.state.notice =
+                                Some("The claude process stopped taking input.".into());
+                            entry.live.changed = true;
+                        }
+                    }
+                    None => entry.held.push(line),
+                },
+                Effect::Text(delta) => {
+                    let _ = self.updates.send(Update::Text(delta));
+                }
+            }
+        }
+    }
+
+    fn child_event(&mut self, event: ChildEvent) {
+        let now = Instant::now();
+        if let ChildEventKind::Exited(_) = &event.kind
+            && let Some(child) = self.retiring.remove(&event.child)
+        {
+            self.children.remove(&event.child);
+            self.shared.pids.lock().remove(&child.pid());
+            return;
+        }
+        let Some(session) = self.children.get(&event.child).cloned() else {
+            return;
+        };
+        let Some(entry) = self.entries.get_mut(&session) else {
+            return;
+        };
+        match event.kind {
+            ChildEventKind::Event(line) => {
+                let effects = entry.live.on_event(line, now);
+                self.apply(&session, effects);
+            }
+            ChildEventKind::Exited(exit) => {
+                self.children.remove(&event.child);
+                if let Some(child) = entry.child.take() {
+                    self.shared.pids.lock().remove(&child.pid());
+                }
+                entry.live.exited(Some(&exit), now);
+            }
+            ChildEventKind::Oversize(bytes) => {
+                entry.live.state.notice = Some(format!(
+                    "The CLI wrote a line of {bytes} bytes, too long to read; Hive skipped it."
+                ));
+                entry.live.changed = true;
+            }
+            ChildEventKind::ReadError(e) => {
+                entry.live.state.notice = Some(format!("Reading the CLI's output failed: {e}"));
+                entry.live.changed = true;
+            }
+            ChildEventKind::Repaired(_) => {}
+        }
+    }
+
+    /// Ends the session's process, or calls off a start still being checked.
+    fn stop(&mut self, session: &str, now: Instant) {
+        let Some(entry) = self.entries.get_mut(session) else {
+            return;
+        };
+        entry.held.clear();
+        match entry.child.take() {
+            Some(mut child) => {
+                child.shutdown(STOP_GRACE);
+                self.retiring.insert(child.id(), child);
+                entry.live.exited(None, now);
+            }
+            None if entry.live.state.process == Process::Starting => entry.live.exited(None, now),
+            None => {}
+        }
+    }
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+        for (session, entry) in &mut self.entries {
+            entry.live.tick(now, self.config.request_timeout);
+            match entry.live.follow_until {
+                Some(until) if now < until => {
+                    let _ = self.updates.send(Update::Grew {
+                        session: session.clone(),
+                    });
+                }
+                Some(_) => entry.live.follow_until = None,
+                None => {}
+            }
+        }
+        if now.saturating_duration_since(self.last_pool) >= POOL_EVERY {
+            self.pool(now);
+        }
+    }
+
+    fn pool(&mut self, now: Instant) {
+        self.last_pool = now;
+        let slots: Vec<Slot> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.child.is_some())
+            .map(|(session, e)| Slot {
+                session: session.clone(),
+                last_used: e.live.last_used,
+                working: e.live.working(),
+                blocked: e.live.state.needs_you(),
+            })
+            .collect();
+        for session in pool::to_stop(&slots, &self.config.pool, now) {
+            self.stop(&session, now);
+        }
+    }
+
+    /// Sends every changed state to the shell and the handle.
+    fn publish(&mut self) {
+        for entry in self.entries.values_mut() {
+            if !entry.live.changed {
+                continue;
+            }
+            entry.live.changed = false;
+            self.revision += 1;
+            entry.live.state.revision = self.revision;
+            let state = entry.live.state.clone();
+            self.shared
+                .states
+                .lock()
+                .insert(state.session.clone(), state.clone());
+            let _ = self.updates.send(Update::State(Box::new(state)));
+        }
+    }
+}

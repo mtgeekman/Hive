@@ -1,0 +1,645 @@
+//! One session's live state, moved by the CLI's events and the user's commands. No I/O: each
+//! method returns what to send and what changed, and the owner does the rest.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use hive_protocol::event::{StreamEvent, System, TaskNotification, TaskStarted, TaskUpdated};
+use hive_protocol::message::ContentBlock;
+use hive_protocol::{
+    Answer, CliRequest, CliRequestKind, Event, Exit, Outbound, PermissionAnswer, Reply, Request,
+    Requests,
+};
+use serde_json::Value;
+
+use super::{
+    Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process,
+    SentPrompt, SessionInfo, TextDelta, Turn,
+};
+use crate::render::PREVIEW_BYTES;
+
+/// How long a sent prompt is kept after the turn that took it ended; its line lands well before
+/// (165 ms at most when measured).
+const SENT_KEPT: Duration = Duration::from_secs(10);
+/// How long the transcript is checked for growth after a line that writes to it.
+const FOLLOW: Duration = Duration::from_secs(2);
+/// The decisions kept.
+const DECISIONS_KEPT: usize = 50;
+/// What a deny says to the model when the user gave no reason.
+pub(super) const DENIED: &str = "The user denied this in Hive.";
+
+/// What the owner should do after a change.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Effect {
+    Send(Outbound),
+    Text(TextDelta),
+}
+
+pub(super) struct LiveSession {
+    pub state: LiveState,
+    requests: Requests,
+    /// When each of Hive's requests in flight was sent.
+    asked: HashMap<String, Instant>,
+    /// The CLI's permission requests waiting, by request id.
+    waiting: HashMap<String, CliRequest>,
+    /// When each sent prompt may go: set once the turn that took it ends.
+    sent_until: HashMap<String, Instant>,
+    pub last_used: Instant,
+    /// Check the transcript for growth until then.
+    pub follow_until: Option<Instant>,
+    /// Something in `state` changed since the owner last published it.
+    pub changed: bool,
+    /// The model asked for by `set_model`, applied when it is answered.
+    asked_model: Option<String>,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+impl LiveSession {
+    pub fn new(session: &str, now: Instant) -> Self {
+        Self {
+            state: LiveState::new(session),
+            requests: Requests::default(),
+            asked: HashMap::new(),
+            waiting: HashMap::new(),
+            sent_until: HashMap::new(),
+            last_used: now,
+            follow_until: None,
+            changed: true,
+            asked_model: None,
+        }
+    }
+
+    pub fn working(&self) -> bool {
+        matches!(self.state.turn, Turn::Working { .. })
+    }
+
+    fn follow(&mut self, now: Instant) {
+        self.follow_until = Some(now + FOLLOW);
+    }
+
+    fn ask(&mut self, request: Request, now: Instant) -> Effect {
+        let (id, message) = self.requests.send(request);
+        self.asked.insert(id, now);
+        Effect::Send(message)
+    }
+
+    /// Being checked or spawned.
+    pub fn starting(&mut self) {
+        self.state.process = Process::Starting;
+        self.state.notice = None;
+        self.changed = true;
+    }
+
+    /// The process is up: initialize it.
+    pub fn spawned(&mut self, pid: u32, now: Instant) -> Vec<Effect> {
+        self.state.process = Process::Live { pid };
+        self.changed = true;
+        vec![self.ask(Request::Initialize, now)]
+    }
+
+    /// The process could not be started, or a resume was refused.
+    pub fn refused(&mut self, why: String) {
+        self.state.process = Process::Asleep;
+        self.state.notice = Some(why);
+        self.changed = true;
+    }
+
+    pub fn prompt(&mut self, input: hive_protocol::UserInput, now: Instant) -> Vec<Effect> {
+        let uuid = input.uuid.clone().unwrap_or_default();
+        self.state.sent.push(SentPrompt {
+            uuid,
+            text: input.text.clone(),
+            attachments: input.attachments.len() as u32,
+            sent_ms: now_ms(),
+            joined_turn: self.working(),
+        });
+        self.last_used = now;
+        self.follow(now);
+        self.changed = true;
+        vec![Effect::Send(Outbound::User(input))]
+    }
+
+    pub fn answer(
+        &mut self,
+        request_id: &str,
+        choice: Choice,
+        now: Instant,
+    ) -> Result<Vec<Effect>, String> {
+        let request = self
+            .waiting
+            .get(request_id)
+            .ok_or("That request was already answered or withdrawn.")?;
+        let CliRequestKind::CanUseTool(permission) = &request.kind else {
+            return Err("That request is not a permission request.".into());
+        };
+        if choice == Choice::Always && !permission.can_allow_always() {
+            return Err("The CLI suggested no rule to save for this request.".into());
+        }
+        let request = self.waiting.remove(request_id).expect("found above");
+        let CliRequestKind::CanUseTool(permission) = &request.kind else {
+            unreachable!("checked above");
+        };
+        let (answer, choice_name, saved) = match choice {
+            Choice::Allow => (PermissionAnswer::allow(permission), "allowed", None),
+            Choice::Always => (
+                PermissionAnswer::allow_always(permission),
+                "always",
+                rule_of(&permission.suggestions),
+            ),
+            Choice::Deny { message } => (
+                PermissionAnswer::deny(message.unwrap_or_else(|| DENIED.to_owned())),
+                "denied",
+                None,
+            ),
+        };
+        self.state.cards.retain(|c| c.request_id != request_id);
+        self.state.decisions.push(Decision {
+            tool_use_id: permission.tool_use_id.clone(),
+            tool: permission.tool_name.clone(),
+            choice: choice_name.to_owned(),
+            rule: saved,
+        });
+        if self.state.decisions.len() > DECISIONS_KEPT {
+            self.state.decisions.remove(0);
+        }
+        self.last_used = now;
+        self.changed = true;
+        Ok(vec![Effect::Send(Outbound::Answer(Answer::permission(
+            &request, answer,
+        )))])
+    }
+
+    pub fn interrupt(&mut self, now: Instant) -> Result<Vec<Effect>, String> {
+        if !self.working() {
+            return Err("Nothing is running.".into());
+        }
+        self.last_used = now;
+        Ok(vec![self.ask(Request::Interrupt, now)])
+    }
+
+    pub fn set_model(&mut self, model: &str, now: Instant) -> Vec<Effect> {
+        self.asked_model = Some(model.to_owned());
+        self.last_used = now;
+        vec![self.ask(
+            Request::SetModel {
+                model: model.to_owned(),
+            },
+            now,
+        )]
+    }
+
+    pub fn set_mode(&mut self, mode: &str, now: Instant) -> Vec<Effect> {
+        self.last_used = now;
+        vec![self.ask(
+            Request::SetPermissionMode {
+                mode: mode.to_owned(),
+            },
+            now,
+        )]
+    }
+
+    /// One line from the CLI.
+    pub fn on_event(&mut self, event: Event, now: Instant) -> Vec<Effect> {
+        let ends_turn = event.ends_turn();
+        let mut effects = Vec::new();
+        match event {
+            Event::ControlResponse(response) => {
+                self.asked.remove(&response.request_id);
+                if let Some(resolved) = self.requests.resolve(response) {
+                    self.resolved(resolved.request, resolved.reply);
+                }
+            }
+            Event::ControlRequest(request) => self.asked_by_cli(request),
+            Event::System(system) => self.system(system, now),
+            Event::Stream(line) if line.parent_tool_use_id.is_none() => {
+                effects.extend(self.stream(line.event).map(Effect::Text));
+            }
+            Event::Assistant(line) => {
+                if let Some(error) = line.error {
+                    self.state.notice = Some(format!("The model's reply failed: {error}"));
+                    self.changed = true;
+                }
+                self.follow(now);
+            }
+            Event::User(_) => self.follow(now),
+            Event::Result(result) => {
+                if let Some(cost) = result.total_cost_usd {
+                    self.state.spend_usd += cost;
+                }
+            }
+            _ => {}
+        }
+        if ends_turn {
+            self.turn_ended(now);
+        }
+        effects
+    }
+
+    fn turn_ended(&mut self, now: Instant) {
+        self.state.turn = Turn::Idle;
+        self.state.turns += 1;
+        // A request the CLI made in this turn is no longer waited on.
+        self.waiting.clear();
+        self.state.cards.clear();
+        for sent in &self.state.sent {
+            self.sent_until
+                .entry(sent.uuid.clone())
+                .or_insert(now + SENT_KEPT);
+        }
+        self.last_used = now;
+        self.follow(now);
+        self.changed = true;
+    }
+
+    fn resolved(
+        &mut self,
+        request: Request,
+        reply: Result<Reply, hive_protocol::control::ControlError>,
+    ) {
+        self.changed = true;
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(e) => {
+                self.state.notice = Some(format!("{} failed: {}", request.subtype(), e.message));
+                return;
+            }
+        };
+        match reply {
+            Reply::Initialize(info) => {
+                self.state.mode = info
+                    .current_permission_mode
+                    .clone()
+                    .or(self.state.mode.take());
+                self.state.info = Some(SessionInfo {
+                    version: info.claude_code_version.clone(),
+                    models: info
+                        .models
+                        .iter()
+                        .map(|m| super::ModelChoice {
+                            value: m.value.clone(),
+                            label: m.display_name.clone().unwrap_or_else(|| m.value.clone()),
+                            description: m.description.clone(),
+                        })
+                        .collect(),
+                    commands: info
+                        .commands
+                        .iter()
+                        .map(|c| super::CommandChoice {
+                            name: c.name.clone(),
+                            description: c.description.clone(),
+                            hint: c.argument_hint.clone().filter(|h| !h.is_empty()),
+                        })
+                        .collect(),
+                });
+            }
+            Reply::Model => self.state.model = self.asked_model.take(),
+            Reply::PermissionMode { mode } => {
+                let asked = match request {
+                    Request::SetPermissionMode { mode } => Some(mode),
+                    _ => None,
+                };
+                self.state.mode = mode.or(asked);
+            }
+            Reply::BadShape { error, .. } => {
+                self.state.notice = Some(format!(
+                    "Hive could not read the CLI's answer to {}: {error}",
+                    request.subtype()
+                ));
+            }
+            Reply::Interrupt { .. }
+            | Reply::Settings(_)
+            | Reply::McpStatus(_)
+            | Reply::ContextUsage(_) => {}
+        }
+    }
+
+    fn asked_by_cli(&mut self, request: CliRequest) {
+        match &request.kind {
+            CliRequestKind::CanUseTool(permission) => {
+                let mut input = serde_json::to_string(&permission.input).unwrap_or_default();
+                if input.len() > PREVIEW_BYTES {
+                    let mut cut = PREVIEW_BYTES;
+                    while !input.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    input.truncate(cut);
+                }
+                self.state.cards.push(PermissionCard {
+                    request_id: request.request_id.clone(),
+                    tool_use_id: permission.tool_use_id.clone(),
+                    tool: permission.tool_name.clone(),
+                    title: permission.display_name.clone(),
+                    description: permission.description.clone(),
+                    input,
+                    rule: permission
+                        .can_allow_always()
+                        .then(|| rule_of(&permission.suggestions))
+                        .flatten(),
+                    blocked_path: permission.blocked_path.clone(),
+                    since_ms: now_ms(),
+                });
+                self.waiting.insert(request.request_id.clone(), request);
+            }
+            // The driver already answered these with an error; say so, never silently.
+            CliRequestKind::Unsupported { subtype, .. }
+            | CliRequestKind::Malformed { subtype, .. } => {
+                self.state.notice = Some(format!(
+                    "The CLI asked Hive something it does not handle ({subtype}); Hive said no."
+                ));
+            }
+        }
+        self.changed = true;
+    }
+
+    fn system(&mut self, system: System, now: Instant) {
+        match system {
+            System::Init(init) => {
+                self.state.turn = Turn::Working { since_ms: now_ms() };
+                if init.model.is_some() {
+                    self.state.model = init.model;
+                }
+                if init.permission_mode.is_some() {
+                    self.state.mode = init.permission_mode;
+                }
+                self.state.overlay = None;
+                self.last_used = now;
+            }
+            System::Status(status) => {
+                let Some(mode) = status.permission_mode else {
+                    return;
+                };
+                self.state.mode = Some(mode);
+            }
+            System::TaskStarted(task) => self.task_started(task),
+            System::TaskUpdated(TaskUpdated { task_id, patch }) => {
+                let Some(state) = patch.status.as_deref().map(job_state) else {
+                    return;
+                };
+                self.set_job(&task_id, state);
+            }
+            System::TaskNotification(TaskNotification {
+                task_id, status, ..
+            }) => {
+                self.set_job(&task_id, job_state(status.as_deref().unwrap_or("")));
+                self.follow(now);
+            }
+            System::BackgroundTasksChanged(_) | System::ThinkingTokens(_) => return,
+        }
+        self.changed = true;
+    }
+
+    fn task_started(&mut self, task: TaskStarted) {
+        // A foreground shell past a few seconds also reports a task; only background shells and
+        // subagents are side jobs (the render model's rule).
+        let kind = match task.task_type.as_deref() {
+            Some("local_agent") => "agent",
+            Some("local_bash") if task.is_backgrounded == Some(true) => "shell",
+            _ => return,
+        };
+        if self.state.jobs.iter().any(|j| j.task_id == task.task_id) {
+            return;
+        }
+        self.state.jobs.push(LiveJob {
+            task_id: task.task_id,
+            tool_use_id: task.tool_use_id,
+            kind: kind.to_owned(),
+            description: task.description,
+            state: "started".to_owned(),
+        });
+    }
+
+    fn set_job(&mut self, task_id: &str, state: &str) {
+        if let Some(job) = self.state.jobs.iter_mut().find(|j| j.task_id == task_id) {
+            job.state = state.to_owned();
+        }
+    }
+
+    /// The reply being written; returns the text to stream to the UI.
+    fn stream(&mut self, event: StreamEvent) -> Option<TextDelta> {
+        let session = self.state.session.clone();
+        match event {
+            StreamEvent::MessageStart { id } => {
+                self.state.overlay = Some(Overlay {
+                    message_id: id,
+                    blocks: Vec::new(),
+                });
+                None
+            }
+            StreamEvent::ContentBlockStart { index, block } => {
+                let (kind, tool, text) = match block {
+                    ContentBlock::Text(t) => ("text", None, t.text),
+                    ContentBlock::Thinking(t) => ("thinking", None, t.thinking),
+                    ContentBlock::ToolUse(t) => ("tool", Some(t.name), String::new()),
+                    _ => return None,
+                };
+                let overlay = self.state.overlay.get_or_insert(Overlay {
+                    message_id: None,
+                    blocks: Vec::new(),
+                });
+                overlay.blocks.retain(|b| b.index != index);
+                overlay.blocks.push(OverlayBlock {
+                    index,
+                    kind: kind.to_owned(),
+                    text: text.clone(),
+                    tool: tool.clone(),
+                });
+                Some(TextDelta {
+                    session,
+                    message_id: overlay.message_id.clone(),
+                    index,
+                    kind: kind.to_owned(),
+                    tool,
+                    text,
+                })
+            }
+            StreamEvent::ContentBlockDelta { index, delta } => {
+                let text = match delta {
+                    hive_protocol::event::Delta::Text(t)
+                    | hive_protocol::event::Delta::Thinking(t) => t,
+                    _ => return None,
+                };
+                let overlay = self.state.overlay.as_mut()?;
+                let block = overlay.blocks.iter_mut().find(|b| b.index == index)?;
+                block.text.push_str(&text);
+                Some(TextDelta {
+                    session,
+                    message_id: overlay.message_id.clone(),
+                    index,
+                    kind: block.kind.clone(),
+                    tool: block.tool.clone(),
+                    text,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Fails Hive's requests that got no answer in `timeout`, and lets go of sent prompts whose
+    /// turn ended a while ago.
+    pub fn tick(&mut self, now: Instant, timeout: Duration) {
+        let late: Vec<String> = self
+            .asked
+            .iter()
+            .filter(|(_, at)| now.saturating_duration_since(**at) >= timeout)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in late {
+            self.asked.remove(&id);
+            if let Some(request) = self.requests.forget(&id) {
+                self.state.notice = Some(format!(
+                    "The CLI did not answer Hive's {} request within {} s.",
+                    request.subtype(),
+                    timeout.as_secs()
+                ));
+                self.changed = true;
+            }
+        }
+        let before = self.state.sent.len();
+        let until = &self.sent_until;
+        self.state
+            .sent
+            .retain(|s| until.get(&s.uuid).is_none_or(|&t| t > now));
+        if self.state.sent.len() != before {
+            self.sent_until
+                .retain(|uuid, _| self.state.sent.iter().any(|s| &s.uuid == uuid));
+            self.changed = true;
+        }
+    }
+
+    /// The process ended: `exit` says how, or is `None` when Hive ended it (the pool, or Stop).
+    pub fn exited(&mut self, exit: Option<&Exit>, now: Instant) {
+        self.state.process = Process::Asleep;
+        self.state.turn = Turn::Idle;
+        self.state.cards.clear();
+        self.state.overlay = None;
+        self.waiting.clear();
+        self.requests.drain();
+        self.asked.clear();
+        if let Some(exit) = exit {
+            let last = exit
+                .stderr_tail
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| format!(": {}", l.trim()))
+                .unwrap_or_default();
+            let code = exit
+                .code
+                .map(|c| format!(" (exit code {c})"))
+                .unwrap_or_default();
+            self.state.notice = Some(format!("The claude process ended{code}{last}"));
+        }
+        for sent in &self.state.sent {
+            self.sent_until
+                .entry(sent.uuid.clone())
+                .or_insert(now + SENT_KEPT);
+        }
+        self.follow(now);
+        self.changed = true;
+    }
+}
+
+/// The side-job state a task status names.
+fn job_state(status: &str) -> &'static str {
+    match status {
+        "completed" => "done",
+        "failed" => "failed",
+        "running" | "pending" | "" => "started",
+        _ => "stopped",
+    }
+}
+
+/// The rule an `addRules` suggestion saves, as the CLI writes rules: `Tool(content)`, or `Tool`.
+fn rule_of(suggestions: &[Value]) -> Option<String> {
+    let rule = suggestions
+        .iter()
+        .find(|s| s["type"] == "addRules")?
+        .get("rules")?
+        .as_array()?
+        .first()?;
+    let tool = rule["toolName"].as_str()?;
+    Some(match rule["ruleContent"].as_str() {
+        Some(content) if !content.is_empty() => format!("{tool}({content})"),
+        _ => tool.to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_saved_rule_reads_as_the_cli_writes_it() {
+        let suggestions = [
+            json!({"type": "addDirectories", "directories": ["E:/x"]}),
+            json!({"type": "addRules", "behavior": "allow", "destination": "localSettings",
+                   "rules": [{"toolName": "Bash", "ruleContent": "git commit:*"}]}),
+        ];
+        assert_eq!(rule_of(&suggestions).as_deref(), Some("Bash(git commit:*)"));
+        let bare = [json!({"type": "addRules", "rules": [{"toolName": "WebFetch"}]})];
+        assert_eq!(rule_of(&bare).as_deref(), Some("WebFetch"));
+        assert_eq!(rule_of(&[json!({"type": "setMode"})]), None);
+    }
+
+    #[test]
+    fn task_statuses_map_to_side_job_states() {
+        assert_eq!(job_state("completed"), "done");
+        assert_eq!(job_state("failed"), "failed");
+        assert_eq!(job_state("killed"), "stopped");
+        assert_eq!(job_state("stopped"), "stopped");
+        assert_eq!(job_state("running"), "started");
+    }
+
+    #[test]
+    fn a_late_request_fails_with_a_notice_and_its_reply_is_then_ignored() {
+        let start = Instant::now();
+        let mut s = LiveSession::new("s", start);
+        let effects = s.spawned(7, start);
+        let Effect::Send(Outbound::Request { request_id, .. }) = &effects[0] else {
+            panic!("{effects:?}")
+        };
+        let request_id = request_id.clone();
+        s.tick(start + Duration::from_secs(29), Duration::from_secs(30));
+        assert_eq!(s.state.notice, None);
+        s.tick(start + Duration::from_secs(30), Duration::from_secs(30));
+        let notice = s.state.notice.clone().unwrap();
+        assert!(
+            notice.contains("initialize") && notice.contains("30 s"),
+            "{notice}"
+        );
+        // The answer that comes after is not matched to anything.
+        let late = hive_protocol::parse(
+            &json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": request_id, "response": {"models": []}}})
+            .to_string(),
+        );
+        s.on_event(late, start + Duration::from_secs(31));
+        assert_eq!(s.state.info, None);
+    }
+
+    #[test]
+    fn sent_prompts_go_a_while_after_their_turn_ends() {
+        let start = Instant::now();
+        let mut s = LiveSession::new("s", start);
+        let mut input = hive_protocol::UserInput::text("hi");
+        input.uuid = Some("u1".into());
+        s.prompt(input, start);
+        assert_eq!(s.state.sent.len(), 1);
+        s.tick(start + Duration::from_secs(60), Duration::from_secs(30));
+        assert_eq!(s.state.sent.len(), 1, "kept while its turn has not ended");
+        let result = hive_protocol::parse(r#"{"type":"result","subtype":"success"}"#);
+        let ended = start + Duration::from_secs(61);
+        s.on_event(result, ended);
+        s.tick(ended + Duration::from_secs(9), Duration::from_secs(30));
+        assert_eq!(s.state.sent.len(), 1);
+        s.tick(ended + SENT_KEPT, Duration::from_secs(30));
+        assert!(s.state.sent.is_empty());
+    }
+}

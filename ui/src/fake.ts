@@ -227,7 +227,7 @@ function sessionItems(session: string, count: number, now: number): Item[] {
         pos,
         time: at(0),
         abandoned: false,
-        body: { kind: "prompt", text: `Prompt ${i} in ${session}`, attachments: [], queued: false },
+        body: { kind: "prompt", text: `Prompt ${i} in ${session}`, attachments: [], queued: false, source: `${session}-p${i}` },
       });
     } else {
       const text = i % 10 === 9 ? `Reply ${i}\n\nThe stash commands now go through \`GitError::into_py\`:\n\n\`\`\`rust\nfn stash_drop(repo: &PyRepo, index: usize) -> PyResult<()> {\n    repo.inner.lock().stash_drop(index).map_err(GitError::into_py)\n}\n\`\`\`` : `Reply ${i}`;

@@ -8,7 +8,7 @@ function prompt(id: string, abandoned: boolean): Item {
     pos: 0,
     time: null,
     abandoned,
-    body: { kind: "prompt", text: id, attachments: [], queued: false },
+    body: { kind: "prompt", text: id, attachments: [], queued: false, source: null },
   };
 }
 

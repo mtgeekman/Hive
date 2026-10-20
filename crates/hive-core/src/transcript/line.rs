@@ -126,6 +126,8 @@ pub struct Attachment {
     pub kind: String,
     /// On a `queued_command`: the message the user queued while the session was busy.
     pub prompt: Option<String>,
+    /// On a `queued_command`: the id the message was sent with.
+    pub source_uuid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -391,6 +393,7 @@ impl RawMessage {
                 Body::Attachment(Attachment {
                     kind: attachment.kind,
                     prompt: attachment.prompt,
+                    source_uuid: attachment.source_uuid,
                 })
             }
             _ => Body::System(System {
@@ -433,6 +436,8 @@ struct AttachmentBody {
     kind: String,
     #[serde(default, deserialize_with = "string_or_none")]
     prompt: Option<String>,
+    #[serde(default, deserialize_with = "string_or_none")]
+    source_uuid: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -641,7 +646,7 @@ mod tests {
     fn attachments_keep_their_kind_and_a_queued_prompt() {
         let Line::Message(m) = line(with(
             "attachment",
-            json!({"attachment": {"type": "queued_command", "prompt": "also this", "commandMode": "prompt"}}),
+            json!({"attachment": {"type": "queued_command", "prompt": "also this", "commandMode": "prompt", "source_uuid": "u-sent"}}),
         )) else {
             panic!()
         };
@@ -649,7 +654,8 @@ mod tests {
             m.body,
             Body::Attachment(Attachment {
                 kind: "queued_command".into(),
-                prompt: Some("also this".into())
+                prompt: Some("also this".into()),
+                source_uuid: Some("u-sent".into()),
             })
         );
         let Line::Message(m) = line(with(
@@ -659,7 +665,7 @@ mod tests {
             panic!()
         };
         assert!(
-            matches!(m.body, Body::Attachment(Attachment { ref kind, prompt: None }) if kind == "hook_additional_context")
+            matches!(m.body, Body::Attachment(Attachment { ref kind, prompt: None, source_uuid: None }) if kind == "hook_additional_context")
         );
     }
 

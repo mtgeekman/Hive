@@ -17,7 +17,7 @@ pub use build::{Diagnostics, SessionMeta, Transcript};
 pub(crate) use build::{command_output, patch_lines, text_of, tool_result_text};
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 2;
+pub const RENDER_MODEL_VERSION: u32 = 3;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -70,6 +70,10 @@ pub struct Prompt {
     pub text: String,
     pub attachments: Vec<AttachmentRef>,
     pub queued: bool,
+    /// The id the message was sent with: the prompt line's `uuid`, or a queued message's
+    /// `source_uuid`. Hive gives each message it sends an id, which the CLI keeps, so the row
+    /// Hive shows while a message is on its way finds the one read from the transcript.
+    pub source: Option<String>,
 }
 
 /// An image or document sent with a prompt; its data stays on disk until asked for.

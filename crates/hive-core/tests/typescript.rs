@@ -46,6 +46,7 @@ fn no_body_field_collides_with_the_tag() {
             text: "p".into(),
             attachments: Vec::new(),
             queued: false,
+            source: Some("u".into()),
         }),
         ItemBody::Reply(Reply {
             model: None,

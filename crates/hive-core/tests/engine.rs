@@ -1,0 +1,889 @@
+//! The session engine end to end on fake-claude (the chat verifier, decided at the Phase 5 open):
+//! send, stream, permission allow / deny / always, Stop mid-turn, resume, fork, attachments, a
+//! message that joins a running turn, and a resume refused. Every row checked here is read from
+//! the transcript fake-claude writes as it replays, the way Hive reads the CLI's (file is truth);
+//! the stream adds the streaming text, the cards and the live state.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine as _;
+use hive_core::claude_paths::ClaudeRoot;
+use hive_core::engine::{
+    Choice, Engine, EngineConfig, LiveState, Outgoing, OutgoingAttachment, Process, Start, Target,
+    TextDelta, Turn, Update,
+};
+use hive_core::render::{Change, Item, ItemBody, Prompt, ReplyBlock, ToolCall};
+use hive_core::state::{State, Window};
+use parking_lot::Mutex;
+use tokio::sync::mpsc;
+
+const WAIT: Duration = Duration::from_secs(20);
+/// The real CLI wrote lines 28 to 165 ms after their stream line; the tests write each 30 ms
+/// late, so a row lands after its stream line here too.
+const LAG_MS: &str = "30";
+const FOLDER: &str = "E--rig";
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn fixtures() -> PathBuf {
+    repo().join("fixtures/cli-2.1.296")
+}
+
+/// fake-claude from the same build. `cargo test --workspace` builds it before any test runs.
+fn fake_claude() -> PathBuf {
+    let deps = std::env::current_exe().unwrap();
+    let dir = deps.parent().unwrap().parent().unwrap();
+    let exe = dir.join(format!("fake-claude{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        exe.is_file(),
+        "{} is missing; run `cargo test --workspace` so it is built",
+        exe.display()
+    );
+    exe
+}
+
+/// One process the engine will start: which recording fake-claude replays, and which recorded
+/// transcript it copies into the session's file.
+struct Replay {
+    probe: &'static str,
+    proc_name: &'static str,
+    transcript: &'static str,
+}
+
+fn replay(probe: &'static str, proc_name: &'static str, transcript: &'static str) -> Replay {
+    Replay {
+        probe,
+        proc_name,
+        transcript,
+    }
+}
+
+struct Rig {
+    _tmp: tempfile::TempDir,
+    project: PathBuf,
+    cwd: PathBuf,
+    agents: PathBuf,
+    window: Arc<Window>,
+    engine: Engine,
+    updates: mpsc::UnboundedReceiver<Update>,
+    /// Each session's rows, by id, as read from its transcript.
+    rows: HashMap<String, BTreeMap<String, Item>>,
+    states: HashMap<String, LiveState>,
+    texts: Vec<TextDelta>,
+}
+
+impl Rig {
+    /// An engine whose processes replay `plan` in the order they start. `agents` is what
+    /// `claude agents --json` lists; `None` makes the command fail (live status unknown).
+    fn new(plan: Vec<Replay>, agents: Option<&str>) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = ClaudeRoot::at(tmp.path().join("claude"));
+        let project = root.projects().join(FOLDER);
+        fs::create_dir_all(&project).unwrap();
+        let cwd = tmp.path().join("work");
+        fs::create_dir_all(&cwd).unwrap();
+        let agents_file = tmp.path().join("agents.json");
+        if let Some(text) = agents {
+            fs::write(&agents_file, text).unwrap();
+        }
+        let window = Arc::new(Window::new(State::open(root, &tmp.path().join("Hive"))));
+
+        let plan = Arc::new(Mutex::new(VecDeque::from(plan)));
+        let dest = project.clone();
+        let mut config = EngineConfig::new(fake_claude().into());
+        config.env = vec![(
+            OsString::from("FAKE_CLAUDE_AGENTS"),
+            agents_file.clone().into_os_string(),
+        )];
+        config.customize = Some(Arc::new(move |target: &Target, options| {
+            let next = plan.lock().pop_front().expect("a replay for every start");
+            let stream = fixtures().join(format!("stream/{}.jsonl", next.probe));
+            let from = fixtures().join(format!(
+                "transcripts/{}/{}.jsonl",
+                next.probe, next.transcript
+            ));
+            let file = dest.join(format!("{}.jsonl", target.session));
+            options.env.extend([
+                ("FAKE_CLAUDE_FIXTURE".into(), stream.into_os_string()),
+                ("FAKE_CLAUDE_PROC".into(), next.proc_name.into()),
+                ("FAKE_CLAUDE_TRANSCRIPT".into(), file.into_os_string()),
+                ("FAKE_CLAUDE_TRANSCRIPT_FROM".into(), from.into_os_string()),
+                ("FAKE_CLAUDE_TRANSCRIPT_LAG_MS".into(), LAG_MS.into()),
+            ]);
+        }));
+        let (engine, updates) = Engine::start(config);
+        Self {
+            _tmp: tmp,
+            project,
+            cwd,
+            agents: agents_file,
+            window,
+            engine,
+            updates,
+            rows: HashMap::new(),
+            states: HashMap::new(),
+            texts: Vec::new(),
+        }
+    }
+
+    fn target(&self, session: &str, start: Start) -> Target {
+        Target {
+            session: session.into(),
+            cwd: self.cwd.to_string_lossy().into_owned(),
+            start,
+            model: None,
+            mode: None,
+            resume_unknown: false,
+        }
+    }
+
+    /// Takes updates, reading each session's transcript when the engine says it grew, until
+    /// `done` holds.
+    async fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while !done(self) {
+            let update = tokio::time::timeout_at(deadline, self.updates.recv())
+                .await
+                .unwrap_or_else(|_| {
+                    panic!("timed out waiting for {what}; states: {:#?}", self.states)
+                })
+                .expect("the engine is running");
+            match update {
+                Update::State(state) => {
+                    self.states.insert(state.session.clone(), *state);
+                }
+                Update::Text(delta) => self.texts.push(delta),
+                Update::Grew { session } => {
+                    let window = self.window.clone();
+                    let id = session.clone();
+                    let grown = tokio::task::spawn_blocking(move || window.follow(&id))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    let rows = self.rows.entry(session).or_default();
+                    for item in grown.opened.into_iter().flat_map(|page| page.items) {
+                        rows.insert(item.id.clone(), item);
+                    }
+                    for change in grown.changes {
+                        match change {
+                            Change::Upsert { item } => {
+                                rows.insert(item.id.clone(), item);
+                            }
+                            Change::Remove { id } => {
+                                rows.remove(&id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn state(&self, session: &str) -> LiveState {
+        self.states
+            .get(session)
+            .cloned()
+            .unwrap_or_else(|| panic!("no state for {session}"))
+    }
+
+    fn items(&self, session: &str) -> Vec<&Item> {
+        let mut items: Vec<&Item> = self
+            .rows
+            .get(session)
+            .map(|r| r.values().collect())
+            .unwrap_or_default();
+        items.sort_by_key(|i| i.pos);
+        items
+    }
+
+    fn replies(&self, session: &str) -> Vec<String> {
+        self.items(session)
+            .into_iter()
+            .filter_map(|i| match &i.body {
+                ItemBody::Reply(r) => Some(
+                    r.blocks
+                        .iter()
+                        .filter_map(|b| match b {
+                            ReplyBlock::Text { text } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<String>(),
+                ),
+                _ => None,
+            })
+            .filter(|t| !t.is_empty())
+            .collect()
+    }
+
+    fn prompts(&self, session: &str) -> Vec<Prompt> {
+        self.items(session)
+            .into_iter()
+            .filter_map(|i| match &i.body {
+                ItemBody::Prompt(p) => Some(p.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn tool_calls(&self, session: &str) -> Vec<ToolCall> {
+        self.items(session)
+            .into_iter()
+            .filter_map(|i| match &i.body {
+                ItemBody::Reply(r) => Some(r.blocks.clone()),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|b| match b {
+                ReplyBlock::Tool(call) => Some(*call),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn turns(&self, session: &str) -> u32 {
+        self.states.get(session).map_or(0, |s| s.turns)
+    }
+
+    fn says(&self, session: &str, text: &str) -> bool {
+        self.replies(session).iter().any(|r| r.contains(text))
+    }
+
+    /// Waits until every process Hive started has exited: a process Hive is ending still runs,
+    /// and still counts as Hive's, until then.
+    async fn exited(&self) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while !self.engine.pids().is_empty() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "a process never exited"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Stops the session's process and waits until it is asleep.
+    async fn stop(&mut self, session: &str) {
+        self.engine.stop(session).await.unwrap();
+        let id = session.to_owned();
+        self.until("the process to stop", |r| {
+            r.states
+                .get(&id)
+                .is_some_and(|s| s.process == Process::Asleep)
+        })
+        .await;
+    }
+}
+
+fn message(text: &str) -> Outgoing {
+    Outgoing {
+        uuid: uuid(),
+        text: text.into(),
+        attachments: Vec::new(),
+    }
+}
+
+fn uuid() -> String {
+    // A v4-shaped id unique within the run, without a uuid dependency in the tests.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!(
+        "00000000-0000-4000-8000-{:012x}",
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+const P10: &str = "ffdfa87c-87e0-4642-9686-e4988082a7a7";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_streams_and_its_rows_come_from_the_transcript() {
+    let mut rig = Rig::new(vec![replay("p10", "main", P10)], Some("[]"));
+    let target = rig.target(P10, Start::New);
+
+    // Composer focus starts the process before anything is sent (pre-warm).
+    rig.engine.warm(target.clone()).await.unwrap();
+    rig.until("initialize", |r| {
+        r.states.get(P10).is_some_and(|s| s.info.is_some())
+    })
+    .await;
+    assert!(matches!(rig.state(P10).process, Process::Live { .. }));
+    assert_eq!(rig.engine.pids().len(), 1);
+    assert!(rig.items(P10).is_empty(), "nothing sent, nothing written");
+
+    let first = message("Reply with exactly: ok");
+    rig.engine
+        .send(target.clone(), first.clone())
+        .await
+        .unwrap();
+    // The prompt is shown at once, before its line lands.
+    rig.until("the sent prompt", |r| {
+        r.states
+            .get(P10)
+            .is_some_and(|s| s.sent.iter().any(|p| p.uuid == first.uuid))
+    })
+    .await;
+    rig.until("the reply from the transcript", |r| {
+        r.turns(P10) == 1 && r.says(P10, "ok")
+    })
+    .await;
+    assert!(
+        rig.texts
+            .iter()
+            .any(|d| d.session == P10 && d.kind == "text" && d.text.contains("ok")),
+        "the reply streamed"
+    );
+    // The transcript's prompt line carries the id Hive gave the message.
+    assert!(
+        rig.prompts(P10)
+            .iter()
+            .any(|p| p.source.as_deref() == Some(first.uuid.as_str()))
+    );
+    assert_eq!(rig.state(P10).turn, Turn::Idle);
+
+    rig.engine
+        .send(target.clone(), message("Reply with exactly: two"))
+        .await
+        .unwrap();
+    rig.until("the second reply", |r| {
+        r.turns(P10) == 2 && r.says(P10, "two")
+    })
+    .await;
+    let state = rig.state(P10);
+    assert!(state.spend_usd > 0.0, "{}", state.spend_usd);
+    assert_eq!(
+        state.notice, None,
+        "fake-claude saw exactly the recorded input"
+    );
+
+    rig.stop(P10).await;
+    rig.exited().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn allow_once_runs_the_tool() {
+    let session = "b131e4ec-a78a-46c7-a275-e87d44e5780f";
+    let mut rig = Rig::new(
+        vec![replay("p11-permission-allow", "main", session)],
+        Some("[]"),
+    );
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(
+            target,
+            message("Use the Bash tool to run: touch hive-probe-allow.txt"),
+        )
+        .await
+        .unwrap();
+    rig.until("the permission card", |r| {
+        r.states.get(session).is_some_and(|s| !s.cards.is_empty())
+    })
+    .await;
+    let state = rig.state(session);
+    assert!(state.needs_you());
+    let card = &state.cards[0];
+    assert_eq!(card.tool, "Bash");
+    assert!(
+        card.input.contains("hive-probe-allow.txt"),
+        "{}",
+        card.input
+    );
+    assert_eq!(
+        card.rule.as_deref(),
+        Some("Bash(touch hive-probe-allow.txt)")
+    );
+    assert!(card.tool_use_id.is_some());
+    rig.engine
+        .answer(session, &card.request_id, Choice::Allow)
+        .await
+        .unwrap();
+    rig.until("the turn's end", |r| {
+        r.turns(session) == 1 && r.says(session, "done")
+    })
+    .await;
+    let state = rig.state(session);
+    assert!(state.cards.is_empty());
+    assert_eq!(state.decisions[0].choice, "allowed");
+    let calls = rig.tool_calls(session);
+    let bash = calls.iter().find(|c| c.name == "Bash").unwrap();
+    assert!(!bash.result.as_ref().unwrap().is_error);
+    assert_eq!(state.notice, None);
+    // A request already answered cannot be answered again.
+    let again = rig
+        .engine
+        .answer(session, &card.request_id, Choice::Allow)
+        .await;
+    assert!(again.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deny_tells_the_model() {
+    let session = "7f14d6e2-d9ac-45bd-b05c-70398dce9d8c";
+    let mut rig = Rig::new(
+        vec![replay("p12-permission-deny", "main", session)],
+        Some("[]"),
+    );
+    rig.engine
+        .send(
+            rig.target(session, Start::New),
+            message("Use the Bash tool to run: touch hive-probe-deny.txt"),
+        )
+        .await
+        .unwrap();
+    rig.until("the permission card", |r| {
+        r.states.get(session).is_some_and(|s| !s.cards.is_empty())
+    })
+    .await;
+    let request = rig.state(session).cards[0].request_id.clone();
+    rig.engine
+        .answer(session, &request, Choice::Deny { message: None })
+        .await
+        .unwrap();
+    rig.until("the reply to the denial", |r| {
+        r.turns(session) == 1 && r.says(session, "refused")
+    })
+    .await;
+    assert_eq!(rig.state(session).decisions[0].choice, "denied");
+    let calls = rig.tool_calls(session);
+    assert!(
+        calls
+            .iter()
+            .find(|c| c.name == "Bash")
+            .unwrap()
+            .result
+            .as_ref()
+            .unwrap()
+            .is_error
+    );
+    assert_eq!(rig.state(session).notice, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn always_allow_saves_the_rule_and_the_next_call_runs_unasked() {
+    let session = "2cade521-ba72-45b8-951d-3953a2ead448";
+    let mut rig = Rig::new(
+        vec![replay("p13-permission-always", "main", session)],
+        Some("[]"),
+    );
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(target.clone(), message("touch hive-probe-always.txt"))
+        .await
+        .unwrap();
+    rig.until("the permission card", |r| {
+        r.states.get(session).is_some_and(|s| !s.cards.is_empty())
+    })
+    .await;
+    let card = rig.state(session).cards[0].clone();
+    rig.engine
+        .answer(session, &card.request_id, Choice::Always)
+        .await
+        .unwrap();
+    rig.until("the first turn", |r| r.turns(session) == 1).await;
+    let decision = &rig.state(session).decisions[0];
+    assert_eq!(decision.choice, "always");
+    assert_eq!(
+        decision.rule.as_deref(),
+        Some("Bash(touch hive-probe-always.txt)")
+    );
+    rig.engine
+        .send(target, message("touch hive-probe-always.txt again"))
+        .await
+        .unwrap();
+    rig.until("the second turn, with no card", |r| {
+        r.turns(session) == 2 && r.says(session, "again")
+    })
+    .await;
+    assert!(rig.state(session).cards.is_empty());
+    assert_eq!(rig.state(session).notice, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_during_a_tool_ends_the_turn_and_the_process_takes_the_next() {
+    let session = "5ce3edbf-3c5b-4466-8711-7ab9c53177f4";
+    let mut rig = Rig::new(vec![replay("p14b", "main", session)], Some("[]"));
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(target.clone(), message("sleep 20 && echo finished"))
+        .await
+        .unwrap();
+    rig.until("the tool to start", |r| {
+        r.tool_calls(session).iter().any(|c| c.name == "Bash")
+    })
+    .await;
+    assert!(matches!(rig.state(session).turn, Turn::Working { .. }));
+    rig.engine.interrupt(session).await.unwrap();
+    rig.until("the stopped turn", |r| r.turns(session) == 1)
+        .await;
+    // The CLI writes the stop as a line of its own; it reads as a notice.
+    rig.until("the stop notice", |r| {
+        r.items(session)
+            .iter()
+            .any(|i| matches!(&i.body, ItemBody::Notice(n) if n.subtype == "interrupt"))
+    })
+    .await;
+    assert!(
+        rig.engine.interrupt(session).await.is_err(),
+        "nothing runs now"
+    );
+    rig.engine
+        .send(target, message("Reply with exactly: after"))
+        .await
+        .unwrap();
+    rig.until("the next turn", |r| {
+        r.turns(session) == 2 && r.says(session, "after")
+    })
+    .await;
+    assert_eq!(rig.state(session).notice, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_while_text_streams() {
+    let session = "b2f13092-cd0b-4a3f-a2c8-a8bb314cc178";
+    let mut rig = Rig::new(vec![replay("p15b", "main", session)], Some("[]"));
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(target.clone(), message("Write a long story."))
+        .await
+        .unwrap();
+    rig.until("streaming text", |r| {
+        r.texts
+            .iter()
+            .any(|d| d.session == session && !d.text.is_empty())
+    })
+    .await;
+    rig.engine.interrupt(session).await.unwrap();
+    rig.until("the stopped turn", |r| r.turns(session) == 1)
+        .await;
+    rig.engine
+        .send(target, message("Reply with exactly: after"))
+        .await
+        .unwrap();
+    rig.until("the next turn", |r| {
+        r.turns(session) == 2 && r.says(session, "after")
+    })
+    .await;
+    assert_eq!(rig.state(session).notice, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn images_text_files_and_pdfs_go_as_attachments() {
+    let session = "2e7218f8-38d9-4661-900e-293067fac44a";
+    let mut rig = Rig::new(vec![replay("p20-attachments", "main", session)], Some("[]"));
+    let target = rig.target(session, Start::New);
+    let png = fs::read(repo().join("tools/probes/assets/red-16.png")).unwrap();
+    let mut image = message("What single color fills this image? One word.");
+    image.attachments = vec![OutgoingAttachment::Image {
+        media_type: "image/png".into(),
+        data: base64::engine::general_purpose::STANDARD.encode(png),
+    }];
+    rig.engine.send(target.clone(), image).await.unwrap();
+    rig.until("the image's answer", |r| {
+        r.turns(session) == 1 && r.says(session, "Red")
+    })
+    .await;
+    let mut note = message("What is the secret word in the attached document? One word.");
+    note.attachments = vec![OutgoingAttachment::Text {
+        title: Some("note.txt".into()),
+        text: "The secret word is heliotrope.".into(),
+    }];
+    rig.engine.send(target, note).await.unwrap();
+    rig.until("the document's answer", |r| {
+        r.turns(session) == 2 && r.says(session, "Heliotrope")
+    })
+    .await;
+    let prompts = rig.prompts(session);
+    let kinds: Vec<Vec<&str>> = prompts
+        .iter()
+        .map(|p| p.attachments.iter().map(|a| a.kind.as_str()).collect())
+        .collect();
+    assert_eq!(kinds, [vec!["image"], vec!["document"]]);
+    assert_eq!(rig.state(session).notice, None);
+
+    let session = "5f5d6b0a-0000-4000-8000-0000000000f1";
+    let recorded = fs::read_dir(fixtures().join("transcripts/p25-pdf"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .unwrap();
+    let recorded: &'static str = Box::leak(
+        recorded
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+            .into_boxed_str(),
+    );
+    let mut rig = Rig::new(vec![replay("p25-pdf", "main", recorded)], Some("[]"));
+    let pdf = fs::read(repo().join("tools/probes/assets/marigold.pdf")).unwrap();
+    let mut message = message("What is the secret word in the attached PDF? One word.");
+    message.attachments = vec![OutgoingAttachment::Pdf {
+        title: Some("note.pdf".into()),
+        data: base64::engine::general_purpose::STANDARD.encode(pdf),
+    }];
+    rig.engine
+        .send(rig.target(session, Start::New), message)
+        .await
+        .unwrap();
+    rig.until("the PDF's answer", |r| {
+        r.turns(session) == 1 && r.says(session, "marigold")
+    })
+    .await;
+    assert_eq!(rig.state(session).notice, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_resumes_and_forks_under_the_id_hive_chose() {
+    let original = "e3237d8e-a848-4f97-b264-69515f6a5e6d";
+    let fork = "0f0f0f0f-0000-4000-8000-00000000f0f0";
+    let mut rig = Rig::new(
+        vec![
+            replay("p21-resume-fork", "main", original),
+            replay("p21-resume-fork", "b", original),
+            replay(
+                "p21-resume-fork",
+                "c",
+                "0053cbac-07ca-4d0a-9317-7744c9150bb1",
+            ),
+        ],
+        Some("[]"),
+    );
+    rig.engine
+        .send(
+            rig.target(original, Start::New),
+            message("Remember the word quince. Reply with exactly: ok"),
+        )
+        .await
+        .unwrap();
+    rig.until("the first turn", |r| {
+        r.turns(original) == 1 && r.says(original, "ok")
+    })
+    .await;
+    rig.stop(original).await;
+
+    // The next message resumes the session in a new process, after checking it is not live
+    // elsewhere.
+    rig.engine
+        .send(
+            rig.target(original, Start::Resume),
+            message("What word did I ask you to remember? One word."),
+        )
+        .await
+        .unwrap();
+    rig.until("the resumed turn", |r| {
+        r.states
+            .get(original)
+            .is_some_and(|s| s.turns >= 1 && s.process != Process::Asleep)
+            && r.says(original, "quince")
+    })
+    .await;
+    rig.stop(original).await;
+
+    // A fork copies the conversation into a session under a new id.
+    let fork_file = rig.project.join(format!("{fork}.jsonl"));
+    let recorded = fs::read_to_string(
+        fixtures().join("transcripts/p21-resume-fork/0053cbac-07ca-4d0a-9317-7744c9150bb1.jsonl"),
+    )
+    .unwrap();
+    let copied: String = recorded
+        .lines()
+        .take(21)
+        .map(|l| format!("{l}\n"))
+        .collect();
+    fs::write(&fork_file, copied).unwrap();
+    rig.engine
+        .send(
+            rig.target(
+                fork,
+                Start::Fork {
+                    from: original.into(),
+                },
+            ),
+            message("Same question: what word? One word."),
+        )
+        .await
+        .unwrap();
+    // The copied conversation's two replies, then the fork's own.
+    rig.until("the fork's own reply", |r| {
+        r.turns(fork) == 1 && r.replies(fork) == ["ok", "quince", "quince"]
+    })
+    .await;
+    for session in [original, fork] {
+        assert_eq!(rig.state(session).notice, None, "{session}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_live_elsewhere_is_not_resumed() {
+    let session = P10;
+    let elsewhere = format!(
+        r#"[{{"pid": 999999, "sessionId": "{session}", "status": "busy", "kind": "interactive"}}]"#
+    );
+    let mut rig = Rig::new(Vec::new(), Some(&elsewhere));
+    rig.engine
+        .send(rig.target(session, Start::Resume), message("hi"))
+        .await
+        .unwrap();
+    rig.until("the refusal", |r| {
+        r.states
+            .get(session)
+            .is_some_and(|s| s.process == Process::Asleep && s.notice.is_some())
+    })
+    .await;
+    let state = rig.state(session);
+    assert!(
+        state
+            .notice
+            .as_deref()
+            .unwrap()
+            .contains("live in another window"),
+        "{state:?}"
+    );
+    assert!(state.sent.is_empty(), "the message was not sent");
+    assert!(rig.engine.pids().is_empty());
+
+    // With live status unknown, a resume needs the user's go-ahead.
+    fs::remove_file(&rig.agents).unwrap();
+    rig.engine
+        .warm(rig.target(session, Start::Resume))
+        .await
+        .unwrap();
+    rig.until("the second refusal", |r| {
+        r.states.get(session).is_some_and(|s| {
+            s.process == Process::Asleep
+                && s.notice.as_deref().is_some_and(|n| n.contains("unknown"))
+        })
+    })
+    .await;
+    assert!(rig.engine.pids().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resume_goes_ahead_when_the_user_says_so_with_live_status_unknown() {
+    let mut rig = Rig::new(vec![replay("p10", "main", P10)], None);
+    let mut target = rig.target(P10, Start::Resume);
+    target.resume_unknown = true;
+    rig.engine
+        .send(target, message("Reply with exactly: ok"))
+        .await
+        .unwrap();
+    rig.until("the reply", |r| r.turns(P10) == 1 && r.says(P10, "ok"))
+        .await;
+    assert_eq!(rig.state(P10).notice, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_mid_turn_joins_it() {
+    let session = "449deccc-1988-4227-b259-ed947ede6cf6";
+    let mut rig = Rig::new(vec![replay("p23-queued", "main", session)], Some("[]"));
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(target.clone(), message("sleep 8 && echo first"))
+        .await
+        .unwrap();
+    rig.until("the tool to start", |r| {
+        r.tool_calls(session).iter().any(|c| c.name == "Bash")
+    })
+    .await;
+    let second = message("Reply with exactly: second");
+    rig.engine
+        .send(target.clone(), second.clone())
+        .await
+        .unwrap();
+    let sent = rig
+        .state(session)
+        .sent
+        .into_iter()
+        .find(|p| p.uuid == second.uuid);
+    // The state may not have been published yet; wait for it.
+    if sent.is_none() {
+        rig.until("the second message's row", |r| {
+            r.states
+                .get(session)
+                .is_some_and(|s| s.sent.iter().any(|p| p.uuid == second.uuid))
+        })
+        .await;
+    }
+    let row = rig
+        .state(session)
+        .sent
+        .into_iter()
+        .find(|p| p.uuid == second.uuid)
+        .unwrap();
+    assert!(row.joined_turn);
+    rig.until("the turn it joined", |r| {
+        r.turns(session) == 1 && r.says(session, "second")
+    })
+    .await;
+    // The transcript records it as a queued message carrying the id Hive gave it.
+    rig.until("the queued message's row", |r| {
+        r.prompts(session)
+            .iter()
+            .any(|p| p.queued && p.source.as_deref() == Some(second.uuid.as_str()))
+    })
+    .await;
+    rig.engine
+        .send(target, message("Reply with exactly: third"))
+        .await
+        .unwrap();
+    rig.until("the next turn", |r| {
+        r.turns(session) == 2 && r.says(session, "third")
+    })
+    .await;
+    assert_eq!(rig.state(session).notice, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_leaves_a_waiting_message_to_run_as_its_own_turn() {
+    let session = "d0d0d0d0-0000-4000-8000-0000000000d0";
+    let recorded: &'static str = {
+        let path = fs::read_dir(fixtures().join("transcripts/p24-queued-stop"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
+            .unwrap();
+        Box::leak(
+            path.file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+                .into_boxed_str(),
+        )
+    };
+    let mut rig = Rig::new(
+        vec![replay("p24-queued-stop", "main", recorded)],
+        Some("[]"),
+    );
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(target.clone(), message("sleep 20 && echo finished"))
+        .await
+        .unwrap();
+    rig.until("the tool to start", |r| {
+        r.tool_calls(session).iter().any(|c| c.name == "Bash")
+    })
+    .await;
+    rig.engine
+        .send(target.clone(), message("Reply with exactly: queued"))
+        .await
+        .unwrap();
+    rig.engine.interrupt(session).await.unwrap();
+    rig.until("the stopped turn and the waiting message's turn", |r| {
+        r.turns(session) == 2 && r.says(session, "queued")
+    })
+    .await;
+    rig.engine
+        .send(target, message("Reply with exactly: after"))
+        .await
+        .unwrap();
+    rig.until("the last turn", |r| {
+        r.turns(session) == 3 && r.says(session, "after")
+    })
+    .await;
+    assert_eq!(rig.state(session).notice, None);
+}
