@@ -41,6 +41,7 @@
 }
 
 .composer {
+  position: relative;
   border: 1px solid var(--edge-strong);
   border-radius: 12px;
   background: var(--ground);
@@ -216,4 +217,53 @@
 .pill.waiting {
   background: var(--honey-ground);
   color: var(--honey-text);
+}
+
+/* The slash-command list, above the composer. */
+.slash-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  max-height: 240px;
+  overflow: auto;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.slash-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.slash-list li.active {
+  background: var(--hover-ground);
+}
+
+.slash-name {
+  flex: none;
+  color: var(--text);
+}
+
+.slash-hint {
+  color: var(--text-faint);
+}
+
+.slash-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-muted);
 }

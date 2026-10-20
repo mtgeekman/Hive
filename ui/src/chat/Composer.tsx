@@ -1,22 +1,25 @@
 // The composer, as the canvas draws it: the message, its attachments, the model and permission
 // mode selects, the context and spend readout, and Send that becomes Stop while a turn runs.
 // Enter sends and Shift+Enter starts a new line; a message sent while a turn runs joins it at the
-// CLI's next step (probe p23). Focusing it starts the session's process (pre-warm, D8).
+// CLI's next step (probe p23). Focusing it starts the session's process (pre-warm, D8). A slash
+// as the first word lists the commands the process said it takes (initialize's `commands`).
 
-import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { useNow } from "../clock";
 // What an attachment may be: the engine's own limits (the API's), generated from core, which
 // checks them again (review R11).
 import {
   IMAGE_MAX_BYTES as IMAGE_MAX,
   IMAGE_TYPES,
+  type CommandChoice,
   type OutgoingAttachment,
   PDF_MAX_BYTES as PDF_MAX,
   TEXT_MAX_BYTES as TEXT_MAX,
 } from "../generated/core";
+import { rank } from "../palette/match";
 import { useHive } from "../store";
 import { tokens } from "./format";
-import { canSend, dollars, MODES, placeholder, runningFor, working } from "./live";
+import { canSend, dollars, MODES, placeholder, runningFor, slashQuery, working } from "./live";
 
 /** An attachment ready to send, with what the composer shows for it. */
 export type Attached = { name: string; attachment: OutgoingAttachment };
@@ -71,6 +74,11 @@ export function Composer({ session }: { session: string }) {
   const [sending, setSending] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const last = useRef<string | null>(null);
+  const [focused, setFocused] = useState(false);
+  // The text Esc closed the command list on; it stays closed until the text changes.
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [selected, setSelected] = useState(0);
+  const listId = useId();
 
   const busy = working(live);
   const allowed = canSend(where);
@@ -79,6 +87,22 @@ export function Composer({ session }: { session: string }) {
   useEffect(() => {
     typed.set(session, text);
   }, [session, text]);
+
+  const commands = live?.info?.commands ?? [];
+  const query = slashQuery(text);
+  const matches =
+    focused && query !== null && text !== dismissed ? rank(query, commands, (c) => [c.name], commands.length) : [];
+  const active = Math.min(selected, Math.max(0, matches.length - 1));
+  const optionId = (i: number) => `${listId}-option-${i}`;
+
+  // The chosen command stays in view as the arrows move past the list's edge.
+  useEffect(() => {
+    if (matches.length > 0) document.getElementById(optionId(active))?.scrollIntoView?.({ block: "nearest" });
+  });
+
+  function complete(command: CommandChoice) {
+    setText(`/${command.name} `);
+  }
 
   // Once a process runs, the message reached it: a later refusal must not bring it back
   // (third round T3). Checked on every state, since the process can be live before the send
@@ -121,6 +145,28 @@ export function Composer({ session }: { session: string }) {
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    const chosen = matches[active];
+    if (chosen && !e.nativeEvent.isComposing) {
+      const enter = e.key === "Enter" && !e.shiftKey;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        setSelected((active + step + matches.length) % matches.length);
+        return;
+      }
+      // Enter on a command already typed in full sends it; otherwise Enter, like Tab, completes.
+      if ((e.key === "Tab" && !e.shiftKey) || (enter && text !== `/${chosen.name}`)) {
+        e.preventDefault();
+        complete(chosen);
+        return;
+      }
+      if (e.key === "Escape") {
+        // Handled: the window's Esc (interrupt, or back to the hive) leaves it alone.
+        e.preventDefault();
+        setDismissed(text);
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void submit();
@@ -171,6 +217,29 @@ export function Composer({ session }: { session: string }) {
       )}
       {refused && <div className="composer-notice" role="alert">{refused}</div>}
       <div className={`composer${allowed ? "" : " disabled"}`}>
+        {matches.length > 0 && (
+          <ul id={listId} className="slash-list" role="listbox" aria-label="Slash commands">
+            {matches.map((command, i) => (
+              <li
+                key={command.name}
+                id={optionId(i)}
+                role="option"
+                aria-selected={i === active}
+                className={i === active ? "active" : ""}
+                onPointerEnter={() => setSelected(i)}
+                // Keeps the focus in the message, so the list does not close before the click.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => complete(command)}
+              >
+                <span className="slash-name mono">
+                  /{command.name}
+                  {command.hint && <span className="slash-hint"> {command.hint}</span>}
+                </span>
+                {command.description && <span className="slash-detail">{command.description}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
         {attached.length > 0 && (
           <ul className="composer-attachments" aria-label="Attachments">
             {attached.map((a, i) => (
@@ -195,10 +264,20 @@ export function Composer({ session }: { session: string }) {
           value={text}
           disabled={!allowed}
           placeholder={allowed ? placeholder(live, draft) : "This session is live in another window"}
-          onChange={(e) => setText(e.target.value)}
+          aria-autocomplete="list"
+          aria-controls={matches.length > 0 ? listId : undefined}
+          aria-activedescendant={matches.length > 0 ? optionId(active) : undefined}
+          onChange={(e) => {
+            setText(e.target.value);
+            setSelected(0);
+          }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
-          onFocus={() => warm(session)}
+          onFocus={() => {
+            setFocused(true);
+            warm(session);
+          }}
+          onBlur={() => setFocused(false)}
         />
         <div className="composer-bar">
           <button type="button" className="button bare" disabled={!allowed} onClick={() => picker.current?.click()}>

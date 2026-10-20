@@ -136,7 +136,12 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         { value: "opus", label: "Opus", description: null },
         { value: "haiku", label: "Haiku", description: null },
       ],
-      commands: [{ name: "compact", description: "Compact the conversation", hint: null }],
+      commands: [
+        { name: "compact", description: "Compact the conversation", hint: null },
+        { name: "context", description: "Show what fills the context window", hint: null },
+        { name: "cost", description: "Show the session's spend", hint: null },
+        { name: "review", description: "Review a pull request", hint: "[pr]" },
+      ],
     };
   }
 
