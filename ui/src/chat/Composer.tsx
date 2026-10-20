@@ -5,16 +5,18 @@
 
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useNow } from "../clock";
-import type { OutgoingAttachment } from "../generated/core";
+// What an attachment may be: the engine's own limits (the API's), generated from core, which
+// checks them again (review R11).
+import {
+  IMAGE_MAX_BYTES as IMAGE_MAX,
+  IMAGE_TYPES,
+  type OutgoingAttachment,
+  PDF_MAX_BYTES as PDF_MAX,
+  TEXT_MAX_BYTES as TEXT_MAX,
+} from "../generated/core";
 import { useHive } from "../store";
 import { tokens } from "./format";
 import { canSend, dollars, MODES, placeholder, runningFor, working } from "./live";
-
-/** What an attachment may be, as the engine checks it again (the API's limits). */
-export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-export const IMAGE_MAX = 5 * 1024 * 1024;
-export const PDF_MAX = 32 * 1024 * 1024;
-export const TEXT_MAX = 1024 * 1024;
 
 /** An attachment ready to send, with what the composer shows for it. */
 export type Attached = { name: string; attachment: OutgoingAttachment };

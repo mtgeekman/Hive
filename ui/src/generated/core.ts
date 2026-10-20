@@ -2,6 +2,10 @@
 
 export const RENDER_MODEL_VERSION = 3;
 export const PAGE_ITEMS = 50;
+export const IMAGE_MAX_BYTES = 5242880;
+export const PDF_MAX_BYTES = 33554432;
+export const TEXT_MAX_BYTES = 1048576;
+export const IMAGE_TYPES: string[] = ["image/png","image/jpeg","image/gif","image/webp"];
 
 export type Item = { 
 /**

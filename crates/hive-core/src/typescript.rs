@@ -5,9 +5,9 @@
 use ts_rs::{Config, TS};
 
 use crate::engine::{
-    Choice, CommandChoice, Decision, LiveJob, LiveState, ModelChoice, Outgoing, OutgoingAttachment,
-    Overlay, OverlayBlock, PermissionCard, Process, Refusal, SentPrompt, SessionInfo, Start,
-    Target, TextDelta, Turn,
+    Choice, CommandChoice, Decision, IMAGE_MAX_BYTES, IMAGE_TYPES, LiveJob, LiveState, ModelChoice,
+    Outgoing, OutgoingAttachment, Overlay, OverlayBlock, PDF_MAX_BYTES, PermissionCard, Process,
+    Refusal, SentPrompt, SessionInfo, Start, TEXT_MAX_BYTES, Target, TextDelta, Turn,
 };
 use crate::index::{Index, Project, Session, TitleFrom};
 use crate::layout::{Cell, Region};
@@ -97,6 +97,14 @@ pub fn typescript() -> String {
     );
     out += &format!("export const RENDER_MODEL_VERSION = {RENDER_MODEL_VERSION};\n");
     out += &format!("export const PAGE_ITEMS = {PAGE_ITEMS};\n");
+    // The attachment limits the engine checks, so the composer checks the same (review R11).
+    out += &format!("export const IMAGE_MAX_BYTES = {IMAGE_MAX_BYTES};\n");
+    out += &format!("export const PDF_MAX_BYTES = {PDF_MAX_BYTES};\n");
+    out += &format!("export const TEXT_MAX_BYTES = {TEXT_MAX_BYTES};\n");
+    out += &format!(
+        "export const IMAGE_TYPES: string[] = {};\n",
+        serde_json::to_string(&IMAGE_TYPES).expect("strings serialize")
+    );
     for decl in decls {
         out += "\nexport ";
         out += &decl;
