@@ -232,7 +232,11 @@ fn a_session_is_live_elsewhere_only_under_a_pid_hive_did_not_start() {
     three(&r);
     let mut state = r.open();
     let none = std::collections::HashSet::new();
-    assert_eq!(state.whereabouts("m1", &none), Whereabouts::Unknown, "no listing yet");
+    assert_eq!(
+        state.whereabouts("m1", &none),
+        Whereabouts::Unknown,
+        "no listing yet"
+    );
     let agent = Agent {
         pid: 9,
         session_id: "m1".into(),

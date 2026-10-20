@@ -253,10 +253,7 @@ mod tests {
         assert_eq!(pixel(&pixels, 8, 8), [0x3D, 0xB3, 0xF2, 0xFF]);
         assert_eq!(pixel(&pixels, 0, 0), [0, 0, 0, 0], "a corner is clear");
         // The rim is softened: some pixels are part covered, and every colour is premultiplied.
-        let all: Vec<[u8; 4]> = pixels
-            .chunks(4)
-            .map(|p| p.try_into().unwrap())
-            .collect();
+        let all: Vec<[u8; 4]> = pixels.chunks(4).map(|p| p.try_into().unwrap()).collect();
         assert!(all.iter().any(|&[_, _, _, a]| a > 0 && a < 0xFF));
         assert!(all.iter().all(|&[b, g, r, a]| r <= a && g <= a && b <= a));
     }
