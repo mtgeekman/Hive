@@ -202,16 +202,35 @@ fn require_new_probes(dest: &Path, version: &str, probes: &[String]) -> Result<(
 fn add_to_fixtures(staged: &Path, dest: &Path, probes: &[String]) -> Result<usize, String> {
     let mut placed = Vec::new();
     let added = add_files(staged, dest, probes, &mut placed);
-    if added.is_err() {
-        for path in placed.iter().rev() {
-            let _ = if path.is_dir() {
-                fs::remove_dir_all(path)
-            } else {
-                fs::remove_file(path)
-            };
+    let Err(why) = added else {
+        return added;
+    };
+    let left = take_back(&placed);
+    if left.is_empty() {
+        Err(why)
+    } else {
+        Err(format!(
+            "{why}; and it could not take back what it copied, so remove these by hand: {}",
+            left.join("; ")
+        ))
+    }
+}
+
+/// Removes `placed`, newest first, and names each path that could not be removed, so a later
+/// --add refusing the probe as already present can be understood (third round T6).
+fn take_back(placed: &[PathBuf]) -> Vec<String> {
+    let mut left = Vec::new();
+    for path in placed.iter().rev().filter(|p| p.exists()) {
+        let removed = if path.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        };
+        if let Err(e) = removed {
+            left.push(format!("{}: {e}", path.display()));
         }
     }
-    added
+    left
 }
 
 /// [`add_to_fixtures`]' work, noting in `placed` each path it created.
@@ -809,6 +828,40 @@ mod tests {
             fs::read_to_string(dest.join("index.json")).unwrap(),
             index_before
         );
+    }
+
+    /// Third round T6: a path the rollback cannot remove is named, not dropped. Windows only: a
+    /// file held open without delete sharing cannot be removed there.
+    #[cfg(windows)]
+    #[test]
+    fn t6_a_path_that_cannot_be_taken_back_is_named() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let held = tmp.path().join("held.jsonl");
+        let free = tmp.path().join("free.jsonl");
+        fs::write(
+            &held, "a
+",
+        )
+        .unwrap();
+        fs::write(
+            &free, "b
+",
+        )
+        .unwrap();
+        let open = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&held)
+            .unwrap();
+        let left = take_back(&[held.clone(), free.clone()]);
+        drop(open);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].contains("held.jsonl"), "{left:?}");
+        assert!(!free.exists(), "the rest is still taken back");
+        // Old valid input: nothing in the way, nothing named.
+        assert!(take_back(std::slice::from_ref(&held)).is_empty());
+        assert!(!held.exists());
     }
 
     #[test]
