@@ -42,8 +42,9 @@ fn handle(window: &impl HasWindowHandle) -> io::Result<isize> {
 }
 
 /// The badge's pixels: a honey disc on a clear ground, `size` by `size`, top row first, each
-/// pixel blue, green, red, alpha with the colour premultiplied (what a 32-bit icon bitmap holds).
-/// The rim is softened by how much of each pixel the disc covers.
+/// pixel blue, green, red, alpha with straight (not premultiplied) alpha, as an icon's 32-bit
+/// colour bitmap holds it, like an `.ico` (review R14). The rim is softened by how much of each
+/// pixel the disc covers.
 pub fn badge_pixels(size: u32) -> Vec<u8> {
     let mut pixels = Vec::with_capacity((size * size * 4) as usize);
     let centre = size as f32 / 2.0;
@@ -62,13 +63,11 @@ pub fn badge_pixels(size: u32) -> Vec<u8> {
                 }
             }
             let alpha = (inside * 255 / 16) as u8;
-            let premultiply = |c: u8| (c as u32 * alpha as u32 / 255) as u8;
-            pixels.extend([
-                premultiply(HONEY[2]),
-                premultiply(HONEY[1]),
-                premultiply(HONEY[0]),
-                alpha,
-            ]);
+            if alpha == 0 {
+                pixels.extend([0, 0, 0, 0]);
+            } else {
+                pixels.extend([HONEY[2], HONEY[1], HONEY[0], alpha]);
+            }
         }
     }
     pixels
@@ -252,10 +251,26 @@ mod tests {
         // Blue, green, red, alpha: honey, opaque, at the centre.
         assert_eq!(pixel(&pixels, 8, 8), [0x3D, 0xB3, 0xF2, 0xFF]);
         assert_eq!(pixel(&pixels, 0, 0), [0, 0, 0, 0], "a corner is clear");
-        // The rim is softened: some pixels are part covered, and every colour is premultiplied.
+    }
+
+    /// Review R14: an icon's 32-bit colour bitmap holds straight alpha (as an `.ico` does), so the
+    /// rim keeps the honey colour and only its alpha softens it; premultiplied colours there are
+    /// darkened a second time when the icon is drawn.
+    #[test]
+    fn r14_the_badge_holds_straight_alpha() {
+        let pixels = badge_pixels(BADGE_SIZE);
         let all: Vec<[u8; 4]> = pixels.chunks(4).map(|p| p.try_into().unwrap()).collect();
-        assert!(all.iter().any(|&[_, _, _, a]| a > 0 && a < 0xFF));
-        assert!(all.iter().all(|&[b, g, r, a]| r <= a && g <= a && b <= a));
+        assert!(
+            all.iter().any(|&[_, _, _, a]| a > 0 && a < 0xFF),
+            "a softened rim"
+        );
+        for &[b, g, r, a] in &all {
+            if a > 0 {
+                assert_eq!([r, g, b], HONEY, "alpha {a}");
+            } else {
+                assert_eq!([r, g, b], [0, 0, 0]);
+            }
+        }
     }
 
     #[test]
