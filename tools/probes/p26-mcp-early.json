@@ -1,0 +1,121 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--mcp-config",
+    "{\"mcpServers\":{\"hive-slow\":{\"command\":\"node\",\"args\":[\"hive-slow-mcp.mjs\"]}}}",
+    "--allowedTools",
+    "mcp__hive-slow__ping",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "sent at once; the hive-slow server answers initialize after 10 s"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Call the hive-slow server's ping tool and reply with exactly what it returns."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "mcp1",
+        "request": {
+          "subtype": "mcp_status"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "mcp1"
+      },
+      "timeout_ms": 30000,
+      "as": "status1"
+    },
+    {
+      "sleep_ms": 12000
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "mcp2",
+        "request": {
+          "subtype": "mcp_status"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "mcp2"
+      },
+      "timeout_ms": 30000,
+      "as": "status2"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Call the hive-slow server's ping tool now and reply with exactly what it returns."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r2"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

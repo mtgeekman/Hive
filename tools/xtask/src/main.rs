@@ -63,6 +63,10 @@ enum Command {
         /// Record only these probes (comma-separated); needs --dest.
         #[arg(long, value_delimiter = ',')]
         only: Option<Vec<String>>,
+        /// Record these new probes (comma-separated) and add them to the version's fixtures,
+        /// leaving the probes already recorded there untouched.
+        #[arg(long, value_delimiter = ',', conflicts_with = "only")]
+        add: Option<Vec<String>>,
         /// Sandbox project the probes run in; defaults to Hive-sandbox beside the repository.
         #[arg(long)]
         sandbox: Option<PathBuf>,
@@ -380,6 +384,7 @@ fn main() -> ExitCode {
         } => run_synth(out, &profile, seed, force),
         Command::RecordFixtures {
             only,
+            add,
             sandbox,
             dest,
             program,
@@ -390,6 +395,7 @@ fn main() -> ExitCode {
                 probes_dir: repo.join("tools/probes"),
                 repo,
                 only,
+                add,
                 sandbox,
                 dest,
                 program,

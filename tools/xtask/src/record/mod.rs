@@ -17,6 +17,11 @@
 //!    untouched.
 //! 4. Sanitize into the fixture folder (see [`sanitize`]).
 //!
+//! `--add` records only new probes and puts them beside a version's recorded ones: it refuses a
+//! probe the version folder already holds, sanitizes into a scratch folder, then copies the new
+//! probes' files in and adds them to `index.json`, each with the date it was recorded. The
+//! probes already there, and so the tests on them, stay byte-identical.
+//!
 //! The sandbox is a throwaway project the recorder owns; Hive itself never writes there.
 
 pub mod harness;
@@ -34,10 +39,15 @@ use crate::layout::folder_name;
 const SKILL: &str = "---\nname: hive-probe\ndescription: Probe skill for the Hive Phase 0 spike. \
 Use when asked to run hive-probe.\n---\n\nReply with exactly: PROBE-SKILL-OK\n";
 
+/// The slow stand-in MCP server p26 starts from the sandbox (`node hive-slow-mcp.mjs`).
+const SLOW_MCP: &str = include_str!("../../../probes/assets/hive-slow-mcp.mjs");
+
 pub struct Args {
     pub repo: PathBuf,
     pub probes_dir: PathBuf,
     pub only: Option<Vec<String>>,
+    /// New probes to add to an existing version folder (`--add`).
+    pub add: Option<Vec<String>>,
     pub sandbox: PathBuf,
     pub dest: Option<PathBuf>,
     pub program: String,
@@ -51,11 +61,15 @@ pub fn run(args: &Args) -> Result<(), String> {
         .map(PathBuf::from)
         .ok_or("claude auth status gave no projectsDirectory")?;
 
-    let probes = select_probes(&args.probes_dir, args.only.as_deref())?;
+    let chosen = args.only.as_deref().or(args.add.as_deref());
+    let probes = select_probes(&args.probes_dir, chosen)?;
     let default_dest = args.repo.join("fixtures").join(format!("cli-{version}"));
     let dest = args.dest.clone().unwrap_or_else(|| default_dest.clone());
     if args.only.is_some() {
         require_scratch_dest(&dest, &default_dest)?;
+    }
+    if args.add.is_some() {
+        require_new_probes(&dest, &version, &probes)?;
     }
 
     prepare_sandbox(&args.sandbox)?;
@@ -118,7 +132,13 @@ pub fn run(args: &Args) -> Result<(), String> {
         cli_version: &version,
         recorded_on: &crate::time::today(),
     };
-    let files = sanitize::run(&inputs, &dest, &id)?;
+    let files = if args.add.is_some() {
+        let staged = recordings.with_file_name(format!("{version}.added"));
+        sanitize::run(&inputs, &staged, &id)?;
+        add_to_fixtures(&staged, &dest, &probes)?
+    } else {
+        sanitize::run(&inputs, &dest, &id)?
+    };
     println!(
         "record-fixtures: wrote {files} files under {}; leak scan clean",
         dest.display()
@@ -141,6 +161,99 @@ fn require_scratch_dest(dest: &Path, default_dest: &Path) -> Result<(), String> 
         ));
     }
     Ok(())
+}
+
+/// `--add` puts new probes beside a version's recorded ones, so the version folder must exist,
+/// be that version's, and hold none of them yet: changing a recorded probe means re-recording the
+/// version whole.
+fn require_new_probes(dest: &Path, version: &str, probes: &[String]) -> Result<(), String> {
+    let index = read_json(&dest.join("index.json"))
+        .map_err(|e| format!("--add needs a recorded version folder: {e}"))?;
+    if index["cli_version"] != version {
+        return Err(format!(
+            "--add: {} holds CLI {}, not {version}",
+            dest.display(),
+            index["cli_version"]
+        ));
+    }
+    let present: Vec<&String> = probes
+        .iter()
+        .filter(|p| {
+            index["probes"].get(p.as_str()).is_some()
+                || dest.join("stream").join(format!("{p}.jsonl")).exists()
+                || dest.join("transcripts").join(p).exists()
+        })
+        .collect();
+    if !present.is_empty() {
+        return Err(format!(
+            "--add records only new probes; {present:?} already in {}; re-record the version whole \
+             to change them",
+            dest.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Copies the sanitized new probes from `staged` into the version folder `dest` and adds them to
+/// its `index.json`, each with the date it was recorded, and returns how many files it wrote.
+/// Nothing of the probes already there is touched. The index is written last, through a
+/// temporary file, so a copy that fails leaves the index without the new probes.
+fn add_to_fixtures(staged: &Path, dest: &Path, probes: &[String]) -> Result<usize, String> {
+    let index_path = dest.join("index.json");
+    let before =
+        fs::read_to_string(&index_path).map_err(|e| format!("{}: {e}", index_path.display()))?;
+    let mut index: Value = serde_json::from_str(&before)
+        .map_err(|e| format!("{} is not JSON: {e}", index_path.display()))?;
+    let added = read_json(&staged.join("index.json"))?;
+    let mut files = 0;
+    for probe in probes {
+        let stream = Path::new("stream").join(format!("{probe}.jsonl"));
+        files += copy_new(&staged.join(&stream), &dest.join(&stream))?;
+        let transcripts = Path::new("transcripts").join(probe);
+        if staged.join(&transcripts).exists() {
+            files += copy_new(&staged.join(&transcripts), &dest.join(&transcripts))?;
+        }
+        let mut entry = added["probes"][probe.as_str()].clone();
+        entry["recorded"] = added["recorded"].clone();
+        index["probes"][probe.as_str()] = entry;
+    }
+    // The file keeps its own ending, so what was there before keeps every byte.
+    let mut text = serde_json::to_string_pretty(&index).expect("index serializes");
+    if before.ends_with('\n') {
+        text.push('\n');
+    }
+    let temporary = dest.join("index.json.new");
+    fs::write(&temporary, text).map_err(|e| format!("{}: {e}", temporary.display()))?;
+    fs::rename(&temporary, &index_path)
+        .map_err(|e| format!("cannot replace {}: {e}", index_path.display()))?;
+    Ok(files + 1)
+}
+
+/// Copies a file, or a folder and everything in it, to a path that must not exist yet; returns
+/// how many files it copied.
+fn copy_new(from: &Path, to: &Path) -> Result<usize, String> {
+    if to.exists() {
+        return Err(format!("{} already exists", to.display()));
+    }
+    if from.is_dir() {
+        fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+        let mut copied = 0;
+        for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            copied += copy_new(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        return Ok(copied);
+    }
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    fs::copy(from, to).map_err(|e| format!("cannot copy {}: {e}", from.display()))?;
+    Ok(1)
+}
+
+fn read_json(path: &Path) -> Result<Value, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{} is not JSON: {e}", path.display()))
 }
 
 /// One spelling per place, for comparing paths that may not exist yet: absolute, `.` and `..`
@@ -277,7 +390,9 @@ pub(crate) fn prepare_sandbox(sandbox: &Path) -> Result<(), String> {
     fs::create_dir_all(&skill_dir)
         .map_err(|e| format!("cannot create {}: {e}", skill_dir.display()))?;
     let path = skill_dir.join("SKILL.md");
-    fs::write(&path, SKILL).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    fs::write(&path, SKILL).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let path = sandbox.join("hive-slow-mcp.mjs");
+    fs::write(&path, SLOW_MCP).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 pub(crate) fn reset_sandbox(sandbox: &Path) -> Result<(), String> {
@@ -525,6 +640,103 @@ mod tests {
         assert!(require_scratch_dest(&tmp.path().join("scratch"), &default).is_ok());
     }
 
+    /// A version folder with one recorded probe, `p10`, written the way sanitizing writes it.
+    fn recorded_version(root: &Path) -> PathBuf {
+        let dest = root.join("cli-2.1.296");
+        fs::create_dir_all(dest.join("stream")).unwrap();
+        fs::write(dest.join("stream/p10.jsonl"), "{\"t_ms\":1}\n").unwrap();
+        let index = json!({"cli_version": "2.1.296", "recorded": "2026-10-17",
+            "probes": {"p10": {"sessions": ["s"], "args": {"main": ["-p"]}, "rows": 1}}});
+        let text = serde_json::to_string_pretty(&index).unwrap() + "\n";
+        fs::write(dest.join("index.json"), text).unwrap();
+        dest
+    }
+
+    #[test]
+    fn add_refuses_a_probe_the_version_already_holds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = recorded_version(tmp.path());
+        let err = require_new_probes(&dest, "2.1.296", &["p10".into()]).unwrap_err();
+        assert!(err.contains("already in"), "{err}");
+        fs::create_dir_all(dest.join("transcripts/p23")).unwrap();
+        let err = require_new_probes(&dest, "2.1.296", &["p23".into()]).unwrap_err();
+        assert!(
+            err.contains("already in"),
+            "a transcripts folder alone: {err}"
+        );
+        assert!(require_new_probes(&dest, "2.1.297", &["p24".into()]).is_err());
+        assert!(require_new_probes(&tmp.path().join("cli-none"), "2.1.296", &[]).is_err());
+        // Old valid input: a probe the folder does not hold.
+        assert!(require_new_probes(&dest, "2.1.296", &["p24".into()]).is_ok());
+    }
+
+    #[test]
+    fn add_copies_the_new_probes_and_leaves_the_recorded_ones_byte_identical() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = recorded_version(tmp.path());
+        let index_before = fs::read_to_string(dest.join("index.json")).unwrap();
+        let staged = tmp.path().join("staged");
+        fs::create_dir_all(staged.join("stream")).unwrap();
+        fs::create_dir_all(staged.join("transcripts/p23/s2/subagents")).unwrap();
+        fs::write(staged.join("stream/p23.jsonl"), "new\n").unwrap();
+        fs::write(staged.join("transcripts/p23/s2.jsonl"), "t\n").unwrap();
+        fs::write(staged.join("transcripts/p23/s2/subagents/a.jsonl"), "a\n").unwrap();
+        let added = json!({"cli_version": "2.1.296", "recorded": "2026-10-20",
+            "probes": {"p23": {"sessions": ["s2"], "args": {}, "rows": 1}}});
+        fs::write(staged.join("index.json"), added.to_string()).unwrap();
+
+        assert_eq!(add_to_fixtures(&staged, &dest, &["p23".into()]).unwrap(), 4);
+        assert_eq!(
+            fs::read_to_string(dest.join("stream/p10.jsonl")).unwrap(),
+            "{\"t_ms\":1}\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dest.join("stream/p23.jsonl")).unwrap(),
+            "new\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dest.join("transcripts/p23/s2/subagents/a.jsonl")).unwrap(),
+            "a\n"
+        );
+        let index = read_json(&dest.join("index.json")).unwrap();
+        assert_eq!(index["recorded"], "2026-10-17");
+        assert_eq!(index["probes"]["p23"]["recorded"], "2026-10-20");
+        assert_eq!(index["probes"]["p23"]["sessions"], json!(["s2"]));
+        // The recorded probe's entry, and the index's text up to the new entry, are unchanged.
+        let index_after = fs::read_to_string(dest.join("index.json")).unwrap();
+        let kept = index_before.find("\"rows\": 1").unwrap() + "\"rows\": 1\n    }".len();
+        assert!(
+            index_after.starts_with(&index_before[..kept]),
+            "{index_after}"
+        );
+        assert!(
+            index_after.ends_with("}\n"),
+            "the file's own ending is kept"
+        );
+        assert!(!dest.join("index.json.new").exists());
+        // A second add of the same probe is refused before anything is copied.
+        assert!(
+            copy_new(
+                &staged.join("stream/p23.jsonl"),
+                &dest.join("stream/p23.jsonl")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_committed_index_is_rewritten_byte_for_byte() {
+        // add_to_fixtures re-serializes index.json; every entry already there must come out as it
+        // went in (serde_json keeps key order here, `preserve_order`).
+        let path = repo().join("fixtures/cli-2.1.296/index.json");
+        let text = fs::read_to_string(&path).unwrap();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            serde_json::to_string_pretty(&value).unwrap(),
+            text.trim_end()
+        );
+    }
+
     #[test]
     fn f1_only_guard_sees_through_path_spellings() {
         let tmp = tempfile::tempdir().unwrap();
@@ -584,7 +796,7 @@ mod tests {
     fn probe_selection_and_the_whole_folder_rule() {
         let dir = repo().join("tools/probes");
         let all = select_probes(&dir, None).unwrap();
-        assert_eq!(all.len(), 17);
+        assert_eq!(all.len(), 21);
         let fixtures: Vec<String> = fs::read_dir(repo().join("fixtures/cli-2.1.296/stream"))
             .unwrap()
             .map(|e| {
