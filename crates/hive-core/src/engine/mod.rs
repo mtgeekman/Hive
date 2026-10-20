@@ -20,6 +20,8 @@
 
 mod owner;
 pub mod pool;
+#[cfg(test)]
+mod review_tests;
 mod session;
 
 use std::collections::{HashMap, HashSet};
@@ -235,7 +237,8 @@ pub struct LiveState {
     /// Messages sent whose transcript line may not have landed yet. The UI hides one once an
     /// item with its uuid is read.
     pub sent: Vec<SentPrompt>,
-    /// The sum of the CLI's `total_cost_usd` for this run's turns.
+    /// What this run's processes cost: each one's last `total_cost_usd`, which the CLI keeps as
+    /// a running total per process (review R1), summed.
     pub spend_usd: f64,
     /// Turns this run has seen end.
     pub turns: u32,
