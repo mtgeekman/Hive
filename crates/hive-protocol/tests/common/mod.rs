@@ -119,6 +119,12 @@ pub fn user_input_from(msg: &Value) -> UserInput {
                 media_type: text(&source["media_type"]),
                 data_base64: text(&source["data"]),
             }),
+            "document" if source["type"] == "base64" => {
+                input.attachments.push(Attachment::PdfDocument {
+                    title: block["title"].as_str().map(str::to_owned),
+                    data_base64: text(&source["data"]),
+                })
+            }
             "document" => input.attachments.push(Attachment::TextDocument {
                 title: block["title"].as_str().map(str::to_owned),
                 text: text(&source["data"]),

@@ -23,6 +23,10 @@ pub enum Outbound {
 pub struct UserInput {
     pub text: String,
     pub attachments: Vec<Attachment>,
+    /// The id Hive gives the message. The CLI writes it as the prompt line's `uuid` (and as a
+    /// `queued_command`'s `source_uuid`; checked on 2.1.296, 2026-10-20), so the row Hive shows
+    /// while the message is on its way finds its line in the transcript.
+    pub uuid: Option<String>,
 }
 
 /// An attachment, sent as a content block ahead of the text.
@@ -34,6 +38,11 @@ pub enum Attachment {
     },
     /// A text file, sent as a `document` block.
     TextDocument { title: Option<String>, text: String },
+    /// A PDF, sent as a `document` block of base64 data (probe p25, 2026-10-20).
+    PdfDocument {
+        title: Option<String>,
+        data_base64: String,
+    },
 }
 
 impl UserInput {
@@ -41,6 +50,7 @@ impl UserInput {
         Self {
             text: text.into(),
             attachments: Vec::new(),
+            uuid: None,
         }
     }
 
@@ -66,28 +76,40 @@ impl Attachment {
                 "type": "image",
                 "source": {"type": "base64", "media_type": media_type, "data": data_base64},
             }),
-            Self::TextDocument { title, text } => {
-                let mut block = json!({
-                    "type": "document",
-                    "source": {"type": "text", "media_type": "text/plain", "data": text},
-                });
-                if let Some(title) = title {
-                    block["title"] = json!(title);
-                }
-                block
-            }
+            Self::TextDocument { title, text } => document(
+                json!({"type": "text", "media_type": "text/plain", "data": text}),
+                title.as_deref(),
+            ),
+            Self::PdfDocument { title, data_base64 } => document(
+                json!({"type": "base64", "media_type": "application/pdf", "data": data_base64}),
+                title.as_deref(),
+            ),
         }
     }
+}
+
+fn document(source: Value, title: Option<&str>) -> Value {
+    let mut block = json!({"type": "document", "source": source});
+    if let Some(title) = title {
+        block["title"] = json!(title);
+    }
+    block
 }
 
 impl Outbound {
     pub fn to_value(&self) -> Value {
         match self {
-            Self::User(input) => json!({
-                "type": "user",
-                "message": {"role": "user", "content": input.content()},
-                "parent_tool_use_id": null,
-            }),
+            Self::User(input) => {
+                let mut line = json!({
+                    "type": "user",
+                    "message": {"role": "user", "content": input.content()},
+                    "parent_tool_use_id": null,
+                });
+                if let Some(uuid) = &input.uuid {
+                    line["uuid"] = json!(uuid);
+                }
+                line
+            }
             Self::Request {
                 request_id,
                 request,
@@ -133,7 +155,12 @@ mod tests {
                     title: Some("note.txt".into()),
                     text: "The secret word is heliotrope.".into(),
                 },
+                Attachment::PdfDocument {
+                    title: Some("note.pdf".into()),
+                    data_base64: "JVBE".into(),
+                },
             ],
+            uuid: None,
         };
         assert_eq!(
             Outbound::User(input).to_value()["message"]["content"],
@@ -144,8 +171,27 @@ mod tests {
                  "source": {"type": "text", "media_type": "text/plain",
                             "data": "The secret word is heliotrope."},
                  "title": "note.txt"},
+                {"type": "document",
+                 "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBE"},
+                 "title": "note.pdf"},
                 {"type": "text", "text": "What is the secret word?"}
             ])
+        );
+    }
+
+    #[test]
+    fn a_message_carries_the_uuid_hive_gave_it() {
+        let mut input = UserInput::text("hi");
+        assert!(
+            Outbound::User(input.clone())
+                .to_value()
+                .get("uuid")
+                .is_none()
+        );
+        input.uuid = Some("6f0c2a4e-1111-4222-8333-944455556666".into());
+        assert_eq!(
+            Outbound::User(input).to_value()["uuid"],
+            "6f0c2a4e-1111-4222-8333-944455556666"
         );
     }
 
