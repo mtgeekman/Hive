@@ -553,6 +553,17 @@ impl Engine {
         self.shared.pids.lock().clone()
     }
 
+    /// How many sessions wait on the user (a permission card), counted without copying their
+    /// states (review R12).
+    pub fn needing_you(&self) -> u32 {
+        self.shared
+            .states
+            .lock()
+            .values()
+            .filter(|s| s.needs_you())
+            .count() as u32
+    }
+
     /// Whether a turn is running or a card waits in any session: closing Hive would stop it.
     pub fn busy(&self) -> bool {
         self.shared

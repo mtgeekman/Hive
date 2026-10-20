@@ -386,6 +386,7 @@ async fn allow_once_runs_the_tool() {
     .await;
     let state = rig.state(session);
     assert!(state.needs_you());
+    assert_eq!(rig.engine.needing_you(), 1);
     let card = &state.cards[0];
     assert_eq!(card.tool, "Bash");
     assert!(
@@ -408,6 +409,7 @@ async fn allow_once_runs_the_tool() {
     .await;
     let state = rig.state(session);
     assert!(state.cards.is_empty());
+    assert_eq!(rig.engine.needing_you(), 0);
     assert_eq!(state.decisions[0].choice, "allowed");
     let calls = rig.tool_calls(session);
     let bash = calls.iter().find(|c| c.name == "Bash").unwrap();

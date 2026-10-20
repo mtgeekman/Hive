@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use hive_core::engine::{Engine, EngineConfig, LiveState, Update};
+use hive_core::engine::{Engine, EngineConfig, Update};
 use hive_core::render::Change;
 use hive_core::state::SessionPage;
 use tauri::{AppHandle, Emitter, Manager, UserAttentionType};
@@ -52,7 +52,7 @@ pub async fn forward(
         match update {
             Update::State(state) => {
                 let _ = app.emit(LIVE_EVENT, &*state);
-                let now = needing_you(&hive.engine().states());
+                let now = hive.engine().needing_you();
                 if now != waiting {
                     attention(&app, waiting, now);
                     waiting = now;
@@ -64,11 +64,6 @@ pub async fn forward(
             Update::Grew { session } => follow(&app, &hive, session).await,
         }
     }
-}
-
-/// How many sessions wait on the user.
-fn needing_you(states: &[LiveState]) -> u32 {
-    states.iter().filter(|s| s.needs_you()).count() as u32
 }
 
 /// Reads what the session's transcript gained and sends it to the UI.
@@ -129,27 +124,4 @@ fn attention(app: &AppHandle, before: u32, now: u32) {
             eprintln!("hive: the taskbar badge was not set: {e}");
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_sessions_with_a_card_need_you() {
-        let mut waiting = LiveState::new("a");
-        waiting.cards.push(hive_core::engine::PermissionCard {
-            request_id: "r".into(),
-            tool_use_id: None,
-            tool: "Bash".into(),
-            title: None,
-            description: None,
-            input: "{}".into(),
-            rule: None,
-            blocked_path: None,
-            since_ms: 0,
-        });
-        let idle = LiveState::new("b");
-        assert_eq!(needing_you(&[waiting, idle]), 1);
-    }
 }
