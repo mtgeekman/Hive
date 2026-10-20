@@ -532,6 +532,12 @@ impl LiveSession {
         // The next process's totals start from zero.
         self.spend_before += self.spend_now;
         self.spend_now = 0.0;
+        // Its side jobs ran in its process tree, which is gone now (review R3).
+        for job in &mut self.state.jobs {
+            if job.state == "started" {
+                job.state = "stopped".to_owned();
+            }
+        }
         if let Some(exit) = exit {
             let last = exit
                 .stderr_tail

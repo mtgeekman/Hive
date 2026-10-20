@@ -64,3 +64,44 @@ fn r1_spend_is_each_processs_running_total() {
         s.state.spend_usd
     );
 }
+
+/// Review R3: a side job still running when its process ends dies with it (the process tree is
+/// killed), so it is stopped, not started for good; one that had ended keeps its state.
+#[test]
+fn r3_side_jobs_stop_when_their_process_ends() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let started = |task: &str| {
+        parse(
+            &json!({"type": "system", "subtype": "task_started", "task_id": task,
+                    "tool_use_id": format!("toolu_{task}"), "task_type": "local_bash",
+                    "is_backgrounded": true, "description": task})
+            .to_string(),
+        )
+    };
+    let ended = |task: &str, status: &str| {
+        parse(
+            &json!({"type": "system", "subtype": "task_notification", "task_id": task,
+                    "status": status})
+            .to_string(),
+        )
+    };
+    s.on_event(started("a"), now);
+    s.on_event(started("b"), now);
+    s.on_event(started("f"), now);
+    s.on_event(ended("b", "completed"), now);
+    s.on_event(ended("f", "failed"), now);
+    s.exited(Some(&exit()), now);
+    let states: Vec<(&str, &str)> = s
+        .state
+        .jobs
+        .iter()
+        .map(|j| (j.task_id.as_str(), j.state.as_str()))
+        .collect();
+    assert_eq!(states, [("a", "stopped"), ("b", "done"), ("f", "failed")]);
+    // Hive ending the process stops them too.
+    let mut t = LiveSession::new("t", now);
+    t.on_event(started("c"), now);
+    t.exited(None, now);
+    assert_eq!(t.state.jobs[0].state, "stopped");
+}
