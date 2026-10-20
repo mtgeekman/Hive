@@ -290,6 +290,16 @@ export const useHive = create<HiveStore>()((set, get) => {
     );
   }
 
+  /**
+   * Whether the engine takes a model or mode for the session now: its process runs, or is
+   * starting, when the choice goes with the start (third round T2). Asleep, the choice waits in
+   * `choices` for the next start's target.
+   */
+  function reachable(session: string): boolean {
+    const process = get().live[session]?.process.kind;
+    return process === "live" || process === "starting";
+  }
+
   /** A command to the engine; a failure is shown, never thrown. */
   function engineCommand(command: () => Promise<void>) {
     command().catch((e: unknown) => set({ error: errorText(e) }));
@@ -596,12 +606,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     setModel(session, model) {
       const choices = { ...get().choices, [session]: { model, mode: get().choices[session]?.mode ?? null } };
       set({ choices });
-      if (get().live[session]?.process.kind === "live") engineCommand(() => ipc().setModel(session, model));
+      if (reachable(session)) engineCommand(() => ipc().setModel(session, model));
     },
     setMode(session, mode) {
       const choices = { ...get().choices, [session]: { model: get().choices[session]?.model ?? null, mode } };
       set({ choices });
-      if (get().live[session]?.process.kind === "live") engineCommand(() => ipc().setMode(session, mode));
+      if (reachable(session)) engineCommand(() => ipc().setMode(session, mode));
     },
 
     newSession(project, cwd) {

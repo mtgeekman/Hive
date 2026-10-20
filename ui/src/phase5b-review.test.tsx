@@ -87,6 +87,13 @@ describe("phase 5b review", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Resume anyway" })).toBeNull());
   });
 
+  test("T2: a mode chosen while the process starts reaches the engine", async () => {
+    const session = await openCinder();
+    act(() => fake.live.emitState(refusedState(session, { revision: 910, process: { kind: "starting" } })));
+    fireEvent.change(screen.getByRole("combobox", { name: "Permission mode" }), { target: { value: "plan" } });
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("setMode"))).toEqual([`setMode ${session} plan`]));
+  });
+
   test("T3: a message that reached a process does not come back on a later refusal", async () => {
     const session = await openCinder();
     fireEvent.change(message(), { target: { value: "already sent" } });
