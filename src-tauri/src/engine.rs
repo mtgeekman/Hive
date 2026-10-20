@@ -23,7 +23,8 @@ pub const CLOSE_EVENT: &str = "close-asked";
 
 /// The engine for Hive's own processes, and the task that forwards what it says.
 pub fn start() -> (Engine, mpsc::UnboundedReceiver<Update>) {
-    let config = EngineConfig::new(program());
+    let mut config = EngineConfig::new(program());
+    config.customize = crate::bench::replays();
     // The engine's owner task runs on Tauri's runtime.
     tauri::async_runtime::block_on(async move { Engine::start(config) })
 }

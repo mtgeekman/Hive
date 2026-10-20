@@ -245,7 +245,12 @@ export async function runBench(): Promise<void> {
   const styled = first !== null && getComputedStyle(first).position === "absolute";
   await line({ event: "interactive", tiles: tiles.length, styled });
 
-  const config = await invoke<{ largest: string[] }>("bench_config");
+  const config = await invoke<{ largest: string[]; scenario: string }>("bench_config");
+  if (config.scenario === "live") {
+    const { runLive } = await import("./bench-live");
+    await runLive();
+    return;
+  }
   const largest = chooseLargest(tiles, config.largest);
   const chosen = chooseSessions(tiles, largest?.session ?? null, PROJECTS);
   const coldOpenMs: number[] = [];

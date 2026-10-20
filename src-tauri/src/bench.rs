@@ -1,11 +1,22 @@
 //! The bench mode (`HIVE_BENCH=1`; off otherwise): the UI times the launch, view switches and a
 //! drag in the real window and hands each result here, which prints it as one JSON line on
 //! stdout for `cargo xtask launch-bench`. The last result ends the app.
+//!
+//! The live scenario (`HIVE_BENCH_SCENARIO=live`, from `cargo xtask live-bench`) is the scripted
+//! run of the real app the chat verifier names: the app reads a scratch Claude root
+//! (`HIVE_BENCH_ROOT`, with its layout in `HIVE_BENCH_LAYOUT`), runs fake-claude (`HIVE_CLAUDE`),
+//! and gives each process it starts the next recording in `HIVE_BENCH_REPLAYS` (`stream>transcript`
+//! pairs joined by `;`), writing its transcript into `HIVE_BENCH_TRANSCRIPTS`. Nothing of the
+//! user's Claude data is read or touched.
 
+use std::collections::VecDeque;
 use std::io::Write;
-use std::sync::OnceLock;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use hive_core::claude_paths::ClaudeRoot;
+use hive_core::engine::Customize;
 use tauri::AppHandle;
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
@@ -24,9 +35,47 @@ pub fn bench_mode() -> bool {
     enabled()
 }
 
+/// The scratch Claude root and layout folder of the live scenario, in bench mode only.
+pub fn scratch_root() -> Option<(ClaudeRoot, PathBuf)> {
+    if !enabled() {
+        return None;
+    }
+    let root = std::env::var_os("HIVE_BENCH_ROOT")?;
+    let layout = std::env::var_os("HIVE_BENCH_LAYOUT")?;
+    Some((ClaudeRoot::at(PathBuf::from(root)), PathBuf::from(layout)))
+}
+
+/// In the live scenario, gives each process the engine starts the next recording to replay and
+/// the file to write its transcript to.
+pub fn replays() -> Option<Customize> {
+    if !enabled() {
+        return None;
+    }
+    let transcripts = PathBuf::from(std::env::var_os("HIVE_BENCH_TRANSCRIPTS")?);
+    let queue: VecDeque<(String, String)> = std::env::var("HIVE_BENCH_REPLAYS")
+        .ok()?
+        .split(';')
+        .filter_map(|pair| pair.split_once('>'))
+        .map(|(stream, from)| (stream.to_owned(), from.to_owned()))
+        .collect();
+    let queue = Arc::new(Mutex::new(queue));
+    Some(Arc::new(move |target, options| {
+        let next = queue.lock().ok().and_then(|mut q| q.pop_front());
+        let Some((stream, from)) = next else {
+            return;
+        };
+        let file = transcripts.join(format!("{}.jsonl", target.session));
+        options.env.extend([
+            ("FAKE_CLAUDE_FIXTURE".into(), stream.into()),
+            ("FAKE_CLAUDE_TRANSCRIPT_FROM".into(), from.into()),
+            ("FAKE_CLAUDE_TRANSCRIPT".into(), file.into_os_string()),
+        ]);
+    }))
+}
+
 /// What `cargo xtask launch-bench` tells the bench script: the largest sessions on disk, largest
 /// first (`HIVE_BENCH_LARGEST`, session ids joined by commas); the first one shown is opened
-/// cold, the spec's worst case.
+/// cold, the spec's worst case. `scenario` is `live` for `cargo xtask live-bench`.
 #[tauri::command]
 pub fn bench_config() -> Result<serde_json::Value, String> {
     if !enabled() {
@@ -38,7 +87,8 @@ pub fn bench_config() -> Result<serde_json::Value, String> {
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .collect();
-    Ok(serde_json::json!({ "largest": largest }))
+    let scenario = std::env::var("HIVE_BENCH_SCENARIO").unwrap_or_default();
+    Ok(serde_json::json!({ "largest": largest, "scenario": scenario }))
 }
 
 /// Hive's memory as the spec's target measures it: the private working set of this process and

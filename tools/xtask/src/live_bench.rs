@@ -1,0 +1,340 @@
+//! `cargo xtask live-bench`: the scripted run of the real app that the chat verifier names
+//! (decided at the Phase 5 open): the release app in its bench mode's live scenario, against
+//! fake-claude and a scratch Claude root, so no tokens are spent and none of the user's Claude
+//! data is read or touched. The app's bench script drives two new sessions through the real
+//! window (a long reply streaming, stopped with Esc, then another message; a permission card
+//! answered with a click) and reports each step, the frame times while the reply streamed and
+//! any notice shown. This covers the shell's glue between the UI and the session engine, which
+//! no CI test reaches. Local only: CI runners have no desktop session.
+//!
+//! The scratch root is `%LOCALAPPDATA%\Hive\bench-live`, Hive's own cache folder (pillar 1),
+//! made afresh on every run.
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::launch_bench::{Summary, summarize};
+use crate::layout::folder_name;
+
+/// A frame while the reply streams, at p90: three 60 Hz frames.
+pub const STREAM_FRAME_BUDGET_MS: f64 = 50.0;
+const RUN_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// The steps the scenario reports, each true once it happened.
+pub const STEPS: &[(&str, &str)] = &[
+    ("sentA", "the first message was sent"),
+    ("streamed", "the reply streamed into the window"),
+    ("stopped", "Esc stopped the turn and its rows landed"),
+    ("stayedInChat", "Esc stayed in the chat while a turn ran"),
+    ("sentAfter", "the next message was sent"),
+    ("after", "the next reply landed"),
+    ("sentB", "the second session's message was sent"),
+    ("cardShown", "the permission card showed"),
+    ("answered", "Allow once answered it and the turn ended"),
+];
+
+pub struct Args {
+    pub exe: PathBuf,
+    pub fake: PathBuf,
+    pub repo: PathBuf,
+}
+
+/// What the scenario reported.
+pub struct Report {
+    pub steps: Vec<(&'static str, bool)>,
+    pub frames: Summary,
+    pub frame_count: usize,
+    pub decision: Option<String>,
+    pub notices: Vec<String>,
+}
+
+/// Why the run fails: a step that did not happen, a notice, a wrong decision, or streaming
+/// frames over budget.
+pub fn problems(report: &Report) -> Vec<String> {
+    let mut out: Vec<String> = report
+        .steps
+        .iter()
+        .filter(|(_, done)| !done)
+        .map(|(name, _)| {
+            let what = STEPS
+                .iter()
+                .find(|(n, _)| n == name)
+                .map_or(*name, |(_, w)| w);
+            format!("not done: {what}")
+        })
+        .collect();
+    out.extend(report.notices.iter().map(|n| format!("notice: {n}")));
+    if report.decision.as_deref() != Some("allowed") {
+        out.push(format!(
+            "the card's decision was {:?}, not allowed",
+            report.decision
+        ));
+    }
+    if report.frame_count == 0 {
+        out.push("no frames were timed while the reply streamed".into());
+    } else if report.frames.p90 > STREAM_FRAME_BUDGET_MS {
+        out.push(format!(
+            "streaming frames p90 {:.1} ms, over {STREAM_FRAME_BUDGET_MS} ms",
+            report.frames.p90
+        ));
+    }
+    out
+}
+
+/// Reads the scenario's `live` line.
+pub fn read(line: &Value) -> Result<Report, String> {
+    if line["event"] != "live" {
+        return Err(format!("not the live line: {line}"));
+    }
+    let steps = STEPS
+        .iter()
+        .map(|(name, _)| (*name, line[*name] == true))
+        .collect();
+    let frames: Vec<f64> = line["frameMs"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default();
+    Ok(Report {
+        steps,
+        frames: if frames.is_empty() {
+            Summary {
+                p50: 0.0,
+                p90: 0.0,
+                max: 0.0,
+            }
+        } else {
+            summarize(&frames)
+        },
+        frame_count: frames.len(),
+        decision: line["decision"].as_str().map(str::to_owned),
+        notices: line["notices"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    })
+}
+
+/// Runs the scenario once.
+pub fn run(args: &Args) -> Result<Report, String> {
+    for (what, path) in [("the app", &args.exe), ("fake-claude", &args.fake)] {
+        if !path.is_file() {
+            return Err(format!(
+                "{what} is missing at {}; build the app with `npm run tauri -- build --no-bundle` in ui/ \
+                 and fake-claude with `cargo build -p fake-claude`",
+                path.display()
+            ));
+        }
+    }
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Hive")
+        .join("bench-live");
+    let scratch = Scratch::make(&base)?;
+    let fixtures = args.repo.join("fixtures").join("cli-2.1.296");
+    let replay = |probe: &str| -> Result<String, String> {
+        let stream = fixtures.join("stream").join(format!("{probe}.jsonl"));
+        let transcript = only_transcript(&fixtures.join("transcripts").join(probe))?;
+        Ok(format!("{}>{}", stream.display(), transcript.display()))
+    };
+    let replays = [replay("p15b")?, replay("p11-permission-allow")?].join(";");
+
+    let started = Instant::now();
+    let mut child = Command::new(&args.exe)
+        .env("HIVE_BENCH", "1")
+        .env("HIVE_BENCH_SCENARIO", "live")
+        .env("HIVE_BENCH_ROOT", &scratch.claude)
+        .env("HIVE_BENCH_LAYOUT", &scratch.layout)
+        .env("HIVE_BENCH_TRANSCRIPTS", &scratch.project)
+        .env("HIVE_BENCH_REPLAYS", replays)
+        .env("HIVE_CLAUDE", &args.fake)
+        // For `--version`, `agents --json` and `auth status`, which every fake-claude answers.
+        .env(
+            "FAKE_CLAUDE_FIXTURE",
+            fixtures.join("stream").join("p15b.jsonl"),
+        )
+        .env("FAKE_CLAUDE_AGENTS", &scratch.agents)
+        .env("FAKE_CLAUDE_AUTH", &scratch.auth)
+        // Real-time pacing, so the reply streams as the CLI streamed it; rows land 100 ms late.
+        .env("FAKE_CLAUDE_SPEED", "1")
+        .env("FAKE_CLAUDE_TRANSCRIPT_LAG_MS", "100")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot start {}: {e}", args.exe.display()))?;
+    let stdout = child.stdout.take().expect("piped above");
+    let (tx, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let result = (|| -> Result<Report, String> {
+        loop {
+            let left = RUN_TIMEOUT.saturating_sub(started.elapsed());
+            let line = lines
+                .recv_timeout(left)
+                .map_err(|_| "the app reported no live result before the timeout".to_owned())?;
+            let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if value["event"] == "live" {
+                return read(&value);
+            }
+        }
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    result
+}
+
+/// The scratch Claude root: one project, holding one short session, whose folder is where the
+/// sessions run.
+struct Scratch {
+    claude: PathBuf,
+    layout: PathBuf,
+    project: PathBuf,
+    agents: PathBuf,
+    auth: PathBuf,
+}
+
+impl Scratch {
+    fn make(base: &Path) -> Result<Self, String> {
+        let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+        if base.exists() {
+            std::fs::remove_dir_all(base).map_err(|e| io(base, e))?;
+        }
+        let work = base.join("work");
+        let claude = base.join("claude");
+        let layout = base.join("layout");
+        let cwd = work.to_string_lossy().into_owned();
+        let project = claude.join("projects").join(folder_name(&cwd));
+        for dir in [&work, &layout, &project] {
+            std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+        }
+        let seed = "00000000-0000-4000-8000-00000000be0c";
+        let lines = [
+            json!({"type": "user", "uuid": "seed-u", "parentUuid": null, "isSidechain": false,
+                   "cwd": cwd, "sessionId": seed, "timestamp": "2026-10-20T10:00:00.000Z",
+                   "message": {"role": "user", "content": "The live bench's project."}}),
+            json!({"type": "assistant", "uuid": "seed-a", "parentUuid": "seed-u", "isSidechain": false,
+                   "cwd": cwd, "sessionId": seed, "timestamp": "2026-10-20T10:00:01.000Z",
+                   "message": {"id": "msg_seed", "role": "assistant", "model": "claude-haiku-5-5",
+                               "content": [{"type": "text", "text": "Ready."}]}}),
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let file = project.join(format!("{seed}.jsonl"));
+        std::fs::write(&file, text).map_err(|e| io(&file, e))?;
+        let agents = base.join("agents.json");
+        std::fs::write(&agents, "[]").map_err(|e| io(&agents, e))?;
+        let auth = base.join("auth.json");
+        std::fs::write(&auth, r#"{"loggedIn": true, "authMethod": "claude.ai"}"#)
+            .map_err(|e| io(&auth, e))?;
+        Ok(Self {
+            claude,
+            layout,
+            project,
+            agents,
+            auth,
+        })
+    }
+}
+
+/// The one session transcript a probe recorded.
+fn only_transcript(dir: &Path) -> Result<PathBuf, String> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .collect();
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        n => Err(format!("{} holds {n} transcripts, not one", dir.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(patch: Value) -> Value {
+        let mut all = json!({"event": "live", "frameMs": [16.7, 16.6, 17.0], "decision": "allowed",
+                             "notices": []});
+        for (name, _) in STEPS {
+            all[*name] = json!(true);
+        }
+        for (k, v) in patch.as_object().unwrap() {
+            all[k] = v.clone();
+        }
+        all
+    }
+
+    #[test]
+    fn a_run_where_every_step_happened_has_no_problems() {
+        let report = read(&line(json!({}))).unwrap();
+        assert_eq!(problems(&report), Vec::<String>::new());
+        assert_eq!(report.frame_count, 3);
+    }
+
+    #[test]
+    fn each_failure_is_named() {
+        let report = read(&line(json!({
+            "cardShown": false, "decision": "denied", "notices": ["The claude process ended"],
+            "frameMs": [80.0, 90.0, 100.0]
+        })))
+        .unwrap();
+        let found = problems(&report);
+        assert!(
+            found
+                .iter()
+                .any(|p| p == "not done: the permission card showed"),
+            "{found:?}"
+        );
+        assert!(found.iter().any(|p| p.contains("not allowed")), "{found:?}");
+        assert!(
+            found
+                .iter()
+                .any(|p| p == "notice: The claude process ended"),
+            "{found:?}"
+        );
+        assert!(found.iter().any(|p| p.contains("over 50")), "{found:?}");
+        let silent = read(&line(json!({"frameMs": []}))).unwrap();
+        assert!(problems(&silent).iter().any(|p| p.contains("no frames")));
+        assert!(read(&json!({"event": "interactive"})).is_err());
+    }
+
+    #[test]
+    fn the_scratch_root_holds_one_project_with_one_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scratch = Scratch::make(&tmp.path().join("bench-live")).unwrap();
+        let root = hive_core::claude_paths::ClaudeRoot::at(scratch.claude.clone());
+        let index = hive_core::index::Index::scan(&root);
+        assert_eq!(index.projects.len(), 1);
+        let project = &index.projects[0];
+        assert_eq!(project.sessions.len(), 1);
+        let work = tmp.path().join("bench-live").join("work");
+        assert_eq!(
+            project.path.as_deref(),
+            Some(work.to_string_lossy().as_ref())
+        );
+        // A second make starts afresh.
+        std::fs::write(scratch.project.join("extra.jsonl"), "{}\n").unwrap();
+        let again = Scratch::make(&tmp.path().join("bench-live")).unwrap();
+        assert_eq!(std::fs::read_dir(&again.project).unwrap().count(), 1);
+    }
+}

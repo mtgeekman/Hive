@@ -142,8 +142,14 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         .path()
         .app_data_dir()
         .map_err(|e| format!("cannot find Hive's settings folder: {e}"))?;
-    let root = ClaudeRoot::for_current_user()
-        .ok_or("cannot find the user's home folder, so not the Claude data either")?;
+    let (root, layout_dir) = match crate::bench::scratch_root() {
+        Some(scratch) => scratch,
+        None => (
+            ClaudeRoot::for_current_user()
+                .ok_or("cannot find the user's home folder, so not the Claude data either")?,
+            layout_dir,
+        ),
+    };
     let (signals, received) = mpsc::unbounded_channel();
     let (engine, updates) = crate::engine::start();
     let hive = Arc::new(Hive {

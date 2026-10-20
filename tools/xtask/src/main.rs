@@ -9,10 +9,13 @@
 //! - `no-write`: the pillar 1 check and corpus check on a copy of real data (see [`no_write`]).
 //! - `launch-bench`: the release app's launch, switch, cold-open, memory and drag timings on
 //!   real data (see [`launch_bench`]).
+//! - `live-bench`: the scripted run of the real app's live chat on fake-claude (see
+//!   [`live_bench`]).
 
 mod gates;
 mod launch_bench;
 mod layout;
+mod live_bench;
 mod no_write;
 mod record;
 mod rng;
@@ -96,6 +99,18 @@ enum Command {
     /// Regenerate ui/src/generated/core.ts from hive-core's types.
     Ts,
     /// Time the release app's launch, view switches and a drag on the real data (local only).
+    /// Run the release app's live chat on fake-claude and a scratch root (local only).
+    LiveBench {
+        /// The app to run; defaults to the workspace's release build.
+        #[arg(long)]
+        exe: Option<PathBuf>,
+        /// The fake-claude to run; defaults to the workspace's debug build.
+        #[arg(long)]
+        fake: Option<PathBuf>,
+        /// Fail on any step not done, any notice, or streaming frames over budget.
+        #[arg(long)]
+        check: bool,
+    },
     LaunchBench {
         /// The app to run; defaults to the workspace's release build.
         #[arg(long)]
@@ -169,6 +184,39 @@ fn run_no_write(source: Option<PathBuf>, copy: Option<PathBuf>, keep: bool) -> E
 
 /// Sessions launch-bench hands the app as worst-case candidates, largest first.
 const LARGEST_CANDIDATES: usize = 5;
+
+fn run_live_bench(args: &live_bench::Args, check: bool) -> ExitCode {
+    let report = match live_bench::run(args) {
+        Ok(report) => report,
+        Err(e) => {
+            eprintln!("live-bench: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for (name, done) in &report.steps {
+        println!("{:<14} {}", name, if *done { "done" } else { "NOT DONE" });
+    }
+    println!(
+        "streaming frames: {} timed, p50 {:.1} ms, p90 {:.1} ms, max {:.1} ms (budget p90 {} ms)",
+        report.frame_count,
+        report.frames.p50,
+        report.frames.p90,
+        report.frames.max,
+        live_bench::STREAM_FRAME_BUDGET_MS
+    );
+    println!(
+        "card decision: {}",
+        report.decision.as_deref().unwrap_or("none")
+    );
+    let problems = live_bench::problems(&report);
+    for problem in &problems {
+        println!("problem: {problem}");
+    }
+    if check && !problems.is_empty() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
 
 fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
     use launch_bench::{
@@ -365,6 +413,18 @@ fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Gates { root } => run_gates(root.unwrap_or_else(workspace_root)),
         Command::Ts => run_ts(),
+        Command::LiveBench { exe, fake, check } => {
+            let root = workspace_root();
+            let exe_suffix = std::env::consts::EXE_SUFFIX;
+            let args = live_bench::Args {
+                exe: exe
+                    .unwrap_or_else(|| root.join(format!("target/release/hive-app{exe_suffix}"))),
+                fake: fake
+                    .unwrap_or_else(|| root.join(format!("target/debug/fake-claude{exe_suffix}"))),
+                repo: root,
+            };
+            run_live_bench(&args, check)
+        }
         Command::LaunchBench { exe, runs, check } => run_launch_bench(
             exe.unwrap_or_else(|| {
                 workspace_root().join(format!(
