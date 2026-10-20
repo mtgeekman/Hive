@@ -104,7 +104,7 @@ impl LiveSession {
         vec![self.ask(Request::Initialize, now)]
     }
 
-    /// The process could not be started, or a resume was refused (`refusal`).
+    /// A resume was refused, or the process could not be started: `refusal` says which.
     pub fn refused(&mut self, why: String, refusal: Option<Refusal>) {
         self.state.process = Process::Asleep;
         self.state.notice = Some(why);

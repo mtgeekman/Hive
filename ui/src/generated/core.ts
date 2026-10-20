@@ -430,8 +430,9 @@ decisions: Array<Decision>,
  */
 sent: Array<SentPrompt>, 
 /**
- * What this run's processes cost: each one's last `total_cost_usd`, which the CLI keeps as
- * a running total per process (review R1), summed.
+ * The session's cost as the CLI reports it: the last `total_cost_usd`, a running total the
+ * CLI keeps for the session and carries into a process that resumes it after a clean exit
+ * (probe p21). Zero until a turn ends.
  */
 spendUsd: number, 
 /**
@@ -452,8 +453,9 @@ overlay: Overlay | null,
  */
 notice: string | null, 
 /**
- * Why the last resume was refused, while the session stays asleep for it; the UI acts on
- * this (Resume anyway, giving the message back), never on the notice's words (review R7).
+ * Why the last start was refused or failed, while the session stays asleep for it; the UI
+ * acts on this (Resume anyway, giving the message back), never on the notice's words
+ * (review R7).
  */
 refused: Refusal | null, 
 /**
@@ -463,7 +465,7 @@ info: SessionInfo | null, };
 
 export type Process = { "kind": "asleep" } | { "kind": "starting" } | { "kind": "live", pid: number, };
 
-export type Refusal = { "kind": "elsewhere" } | { "kind": "unknown" };
+export type Refusal = { "kind": "elsewhere" } | { "kind": "unknown" } | { "kind": "failed" };
 
 export type Turn = { "kind": "idle" } | { "kind": "working", sinceMs: number, };
 

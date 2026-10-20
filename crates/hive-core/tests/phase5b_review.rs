@@ -134,3 +134,28 @@ async fn r7_a_refused_resume_carries_its_kind() {
     assert_eq!(state.refused, None);
     engine.stop("s2").await.unwrap();
 }
+
+/// Third round, T3: a start that fails after the check before a resume (the folder moved,
+/// `claude` missing) said so only in its notice; the composer, which gives a refused message
+/// back by the refusal's kind, lost the message.
+#[tokio::test(flavor = "multi_thread")]
+async fn t3_a_start_that_fails_says_so_as_a_refusal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut config = EngineConfig::new(tmp.path().join("no-such-claude.exe").into_os_string());
+    config.check_before_resume = true;
+    let (engine, mut updates) = Engine::start(config);
+    // The check itself cannot run this program either: live status unknown, resumed anyway.
+    let mut ahead = target("s3", tmp.path());
+    ahead.resume_unknown = true;
+    engine.warm(ahead).await.unwrap();
+    let state = until(&mut updates, |s| s.process == Process::Asleep).await;
+    assert!(
+        state
+            .notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("could not start"),
+        "{state:?}"
+    );
+    assert_eq!(state.refused, Some(Refusal::Failed), "{state:?}");
+}

@@ -86,4 +86,18 @@ describe("phase 5b review", () => {
     );
     await waitFor(() => expect(screen.queryByRole("button", { name: "Resume anyway" })).toBeNull());
   });
+
+  test("T3: a message that reached a process does not come back on a later refusal", async () => {
+    const session = await openCinder();
+    fireEvent.change(message(), { target: { value: "already sent" } });
+    fireEvent.keyDown(message(), { key: "Enter" });
+    await waitFor(() => expect(message().value).toBe(""));
+    act(() => fake.live.emitState(refusedState(session, { revision: 920, process: { kind: "live", pid: 7 } })));
+    // Later the process ends, and a focus's pre-warm is refused.
+    act(() =>
+      fake.live.emitState(refusedState(session, { revision: 921, notice: "Live status is unknown.", refused: { kind: "unknown" } })),
+    );
+    await screen.findByRole("button", { name: "Resume anyway" });
+    expect(message().value).toBe("");
+  });
 });

@@ -250,8 +250,9 @@ pub struct LiveState {
     /// What went wrong last: a request that got no answer, a process that ended, a resume
     /// refused.
     pub notice: Option<String>,
-    /// Why the last resume was refused, while the session stays asleep for it; the UI acts on
-    /// this (Resume anyway, giving the message back), never on the notice's words (review R7).
+    /// Why the last start was refused or failed, while the session stays asleep for it; the UI
+    /// acts on this (Resume anyway, giving the message back), never on the notice's words
+    /// (review R7).
     pub refused: Option<Refusal>,
     /// From `initialize`: what the selects and the slash-command list offer.
     pub info: Option<SessionInfo>,
@@ -294,6 +295,9 @@ pub enum Refusal {
     Elsewhere,
     /// Live status is unknown; the user may resume anyway.
     Unknown,
+    /// The process could not be started (the folder moved, `claude` missing); the message was
+    /// not sent (third round T3).
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

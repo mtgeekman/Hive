@@ -247,7 +247,7 @@ impl Owner {
                 let why = format!("Hive could not start claude: {e}");
                 entry.held.clear();
                 entry.live.state.sent.clear();
-                entry.live.refused(why.clone(), None);
+                entry.live.refused(why.clone(), Some(Refusal::Failed));
                 return Err(why);
             }
         };

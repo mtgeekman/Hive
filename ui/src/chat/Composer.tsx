@@ -80,7 +80,15 @@ export function Composer({ session }: { session: string }) {
     typed.set(session, text);
   }, [session, text]);
 
-  // A resume the engine refused gives the message back, so it is not lost.
+  // Once a process runs, the message reached it: a later refusal must not bring it back
+  // (third round T3). Checked on every state, since the process can be live before the send
+  // that started it has answered.
+  useEffect(() => {
+    if (live?.process.kind === "live") last.current = null;
+  }, [live]);
+
+  // A resume the engine refused, or a start that failed, gives the message back, so it is not
+  // lost.
   useEffect(() => {
     if (live?.process.kind === "asleep" && live.refused && last.current !== null) {
       // Taken now: the updater runs later, after the ref is cleared (review R2).
