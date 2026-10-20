@@ -16,7 +16,9 @@
 //! fails with exit code 2, which is how tests make the command fail. `fake-claude auth status`
 //! does the same with the file `FAKE_CLAUDE_AUTH` names.
 //!
-//! It writes nothing but stdout and stderr; in particular it writes no transcript.
+//! It writes nothing but stdout and stderr, unless `FAKE_CLAUDE_TRANSCRIPT` and
+//! `FAKE_CLAUDE_TRANSCRIPT_FROM` ask it to write the session's transcript in step with the
+//! replay (`FAKE_CLAUDE_TRANSCRIPT_LAG_MS` delays each write); see [`transcript`].
 //!
 //! Exit codes: 0 the recording finished and stdin closed; 2 bad configuration; 3 the caller
 //! strayed from the recording (wrong input, extra input, or wrong arguments); 4 stdin closed
@@ -24,14 +26,19 @@
 
 mod replay;
 mod script;
+mod transcript;
 
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use replay::ReplayError;
+use script::Dir;
+use transcript::Transcript;
 
 const EXIT_CONFIG: u8 = 2;
 const EXIT_MISMATCH: u8 = 3;
@@ -74,16 +81,33 @@ fn run() -> Result<(), (u8, String)> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         check_args(&config.fixture, &config.proc_name, &args)?;
     }
+    let mut transcript = match transcript::Config::from_env().map_err(|m| (EXIT_CONFIG, m))? {
+        None => None,
+        Some(config) => {
+            let stream: HashSet<String> = steps
+                .iter()
+                .filter(|s| s.dir == Dir::Out)
+                .filter_map(|s| s.msg["uuid"].as_str().map(str::to_owned))
+                .collect();
+            Some(Transcript::open(&config, &stream).map_err(|m| (EXIT_CONFIG, m))?)
+        }
+    };
     let stdin = BufReader::new(io::stdin().lock());
     let stdout = io::stdout().lock();
-    replay::replay(&steps, stdin, stdout, config.speed).map_err(|e| {
+    replay::replay(&steps, stdin, stdout, config.speed, transcript.as_mut()).map_err(|e| {
         let code = match e {
             ReplayError::Mismatch { .. } | ReplayError::Unexpected { .. } => EXIT_MISMATCH,
             ReplayError::EarlyEof { .. } => EXIT_EARLY_EOF,
             ReplayError::Io(_) => EXIT_IO,
         };
         (code, e.to_string())
-    })
+    })?;
+    match transcript {
+        Some(t) => t
+            .finish()
+            .map_err(|e| (EXIT_IO, format!("writing the transcript failed: {e}"))),
+        None => Ok(()),
+    }
 }
 
 /// `agents --json` and `auth status`: prints the file the variable `name` names, as it is.

@@ -368,3 +368,37 @@ fn auth_status_prints_the_named_file_or_fails_without_one() {
         r.stderr
     );
 }
+
+#[test]
+fn the_transcript_grows_into_the_recording_and_only_when_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = std::fs::read_dir(fixtures_root().join("cli-2.1.296/transcripts/p10"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .unwrap();
+    let dest = tmp.path().join("session.jsonl");
+    let path = fixture("p10");
+    let input = recorded_input(&rows(&path, "main"));
+    let (dest_s, from_s) = (dest.to_str().unwrap(), from.to_str().unwrap());
+    let r = run(
+        &path,
+        &[
+            ("FAKE_CLAUDE_TRANSCRIPT", dest_s),
+            ("FAKE_CLAUDE_TRANSCRIPT_FROM", from_s),
+            ("FAKE_CLAUDE_TRANSCRIPT_LAG_MS", "20"),
+        ],
+        &[],
+        &input,
+    );
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(
+        std::fs::read_to_string(&dest).unwrap(),
+        std::fs::read_to_string(&from).unwrap()
+    );
+    // Half a configuration is refused before anything is replayed.
+    let r = run(&path, &[("FAKE_CLAUDE_TRANSCRIPT", dest_s)], &[], &input);
+    assert_eq!(r.code, 2);
+    assert!(r.stderr.contains("together"), "{}", r.stderr);
+    assert!(r.stdout.is_empty());
+}

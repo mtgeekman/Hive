@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::script::{Dir, Step};
+use crate::transcript::Transcript;
 
 #[derive(Debug)]
 pub enum ReplayError {
@@ -73,12 +74,14 @@ impl From<io::Error> for ReplayError {
 /// Replays `steps`, reading the caller's lines from `input` and writing to `output`.
 ///
 /// `speed` paces the `out` lines: 0 writes them as fast as possible; otherwise each waits for
-/// the recorded gap since the previous step divided by `speed` (1.0 is real time).
+/// the recorded gap since the previous step divided by `speed` (1.0 is real time). With a
+/// `transcript`, the session's transcript grows in step (see [`crate::transcript`]).
 pub fn replay<R: BufRead, W: Write>(
     steps: &[Step],
     input: R,
     mut output: W,
     speed: f64,
+    mut transcript: Option<&mut Transcript>,
 ) -> Result<(), ReplayError> {
     let mut ids: HashMap<String, String> = HashMap::new();
     let mut lines = input
@@ -97,6 +100,9 @@ pub fn replay<R: BufRead, W: Write>(
                 let mut msg = step.msg.clone();
                 rewrite_response_id(&mut msg, &ids);
                 write_line(&mut output, &msg)?;
+                if let Some(t) = transcript.as_deref_mut() {
+                    t.on_out(&msg);
+                }
             }
             Dir::In => {
                 let Some((line_no, text)) = lines.next() else {
@@ -112,6 +118,11 @@ pub fn replay<R: BufRead, W: Write>(
                     detail,
                 })?;
                 learn_request_id(&step.msg, &text, &mut ids);
+                if let Some(t) = transcript.as_deref_mut()
+                    && let Ok(sent) = serde_json::from_str::<Value>(&text)
+                {
+                    t.on_in(&sent);
+                }
                 clock.mark(step.t_ms);
             }
         }
@@ -281,7 +292,7 @@ mod tests {
 
     fn run(steps: &[Step], input: &str) -> (Result<(), ReplayError>, Vec<Value>) {
         let mut out = Vec::new();
-        let result = replay(steps, input.as_bytes(), &mut out, 0.0);
+        let result = replay(steps, input.as_bytes(), &mut out, 0.0, None);
         let lines = String::from_utf8(out)
             .unwrap()
             .lines()
