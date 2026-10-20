@@ -21,9 +21,18 @@ function utf8Bytes(text: string): number {
   return encoder.encode(text).length;
 }
 
-/** A side job's state as core gives it, with how long it took when its own result ended it. */
-function stateLabel(call: ToolCall): string {
-  const state = call.jobState ?? "started";
+/**
+ * A side job's state as core gives it; when the transcript has no end for it, the task lines'
+ * state (`live`) is used, as the right panel does, so a job whose process ended reads stopped
+ * (third round T5).
+ */
+function jobState(call: ToolCall, live: string | undefined): string {
+  const told = call.jobState ?? "started";
+  return told === "started" && live ? live : told;
+}
+
+/** A side job's state, with how long it took when its own result ended it. */
+function stateLabel(call: ToolCall, state: string): string {
   const result = call.result;
   const ranHere = result !== null && !call.background && !result.launched;
   const took = state === "done" && ranHere ? duration(call.time, result.time) : null;
@@ -32,7 +41,9 @@ function stateLabel(call: ToolCall): string {
 
 function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
   const agent = call.job === "agent";
-  const failed = call.jobState === "failed";
+  const live = useHive((s) => s.live[session]?.jobs.find((j) => j.toolUseId === call.id)?.state);
+  const state = jobState(call, live);
+  const failed = state === "failed";
   const [open, toggle] = useOpen(session, call.id, false);
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>
@@ -42,7 +53,7 @@ function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
           Started <strong>{agent ? (call.agent ?? call.name) : "a background shell"}</strong> as a side job
         </span>{" "}
         {call.subject && <span className="job-detail">{call.subject} </span>}
-        <span className="job-state mono">{stateLabel(call)}</span>
+        <span className="job-state mono">{stateLabel(call, state)}</span>
       </button>
       {open && (
         <div className="tool-body job-body">

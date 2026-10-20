@@ -107,4 +107,29 @@ describe("phase 5b review", () => {
     await screen.findByRole("button", { name: "Resume anyway" });
     expect(message().value).toBe("");
   });
+
+  test("T5: a side job's row says what the task lines know once its process is gone", async () => {
+    const session = await openCinder();
+    const items = useHive.getState().sessions[session]!.items;
+    const job = items.find((i) => i.body.kind === "reply" && i.body.blocks.some((b) => b.kind === "tool" && b.job !== null))!;
+    if (job.body.kind !== "reply") throw new Error("not a reply");
+    const call = job.body.blocks.find((b) => b.kind === "tool" && b.job !== null)!;
+    if (call.kind !== "tool") throw new Error("not a tool");
+    // The transcript has no end for it: its process ended before the notification was written.
+    const started = { ...job, body: { ...job.body, blocks: job.body.blocks.map((b) => (b === call ? { ...call, jobState: "started" } : b)) } };
+    act(() => {
+      useHive.setState({
+        sessions: { ...useHive.getState().sessions, [session]: { ...useHive.getState().sessions[session]!, items: items.map((i) => (i === job ? started : i)) } },
+      });
+      fake.live.emitState(
+        refusedState(session, {
+          revision: 930,
+          jobs: [{ taskId: "t1", toolUseId: call.id, kind: "agent", description: null, state: "stopped" }],
+        }),
+      );
+    });
+    const rows = await screen.findAllByText(/as a side job/);
+    const row = rows.map((r) => r.closest(".job-row")!).find((r) => r.textContent?.includes("stopped"));
+    expect(row).toBeDefined();
+  });
 });
