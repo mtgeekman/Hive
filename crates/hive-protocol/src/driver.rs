@@ -71,6 +71,9 @@ pub enum SessionStart {
     Resume(String),
     /// Copy a session into a new one with a new id (`--resume <id> --fork-session`).
     Fork(String),
+    /// Copy session `from` into a new one with the id Hive chose (`--resume <from>
+    /// --fork-session --session-id <id>`; the CLI used that id on 2.1.296, checked 2026-10-20).
+    ForkAs { from: String, id: String },
 }
 
 impl SessionStart {
@@ -127,6 +130,13 @@ impl SpawnOptions {
                 "--resume".to_owned(),
                 id.clone(),
                 "--fork-session".to_owned(),
+            ]),
+            Some(SessionStart::ForkAs { from, id }) => args.extend([
+                "--resume".to_owned(),
+                from.clone(),
+                "--fork-session".to_owned(),
+                "--session-id".to_owned(),
+                id.clone(),
             ]),
         }
         args
@@ -795,6 +805,21 @@ mod tests {
 
     fn args_tail(options: &SpawnOptions) -> Vec<String> {
         options.args()[BASE_ARGS.len()..].to_vec()
+    }
+
+    #[test]
+    fn a_fork_can_name_its_new_session() {
+        let options = SpawnOptions::new(
+            ".",
+            Some(SessionStart::ForkAs {
+                from: "old".into(),
+                id: "new".into(),
+            }),
+        );
+        assert_eq!(
+            args_tail(&options),
+            ["--resume", "old", "--fork-session", "--session-id", "new"]
+        );
     }
 
     #[test]

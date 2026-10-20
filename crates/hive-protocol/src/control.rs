@@ -82,7 +82,7 @@ impl Request {
             }
             Self::SetModel { .. } => Ok(Reply::Model),
             Self::GetSettings => return Reply::Settings(payload),
-            Self::GetContextUsage => return Reply::ContextUsage(payload),
+            Self::GetContextUsage => typed(&payload, Reply::ContextUsage),
             Self::McpStatus => typed(&payload, |m: Mcp| Reply::McpStatus(m.servers)),
         };
         decoded.unwrap_or_else(|error| Reply::BadShape {
@@ -106,8 +106,7 @@ pub enum Reply {
     Model,
     /// Kept as JSON until a phase reads it.
     Settings(Value),
-    /// Kept as JSON until a phase reads it.
-    ContextUsage(Value),
+    ContextUsage(ContextUsage),
     McpStatus(Vec<McpServer>),
     /// The reply did not have the shape this request's replies had on the tested version.
     BadShape {
@@ -139,6 +138,22 @@ pub struct InitializeInfo {
     pub available_output_styles: Vec<String>,
     #[serde(default)]
     pub capabilities: Vec<String>,
+}
+
+/// What `get_context_usage` returns, typed for what Hive shows (the composer's context readout);
+/// the rest of the reply (categories, the message breakdown, the grid) is not read. Shape from
+/// probe p03 on 2.1.296.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ContextUsage {
+    #[serde(rename = "totalTokens")]
+    pub total_tokens: u64,
+    #[serde(rename = "maxTokens")]
+    pub max_tokens: u64,
+    /// Whole percent, as the CLI rounds it.
+    #[serde(default)]
+    pub percentage: Option<f64>,
+    #[serde(default, rename = "autoCompactThreshold")]
+    pub auto_compact_threshold: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -478,6 +493,12 @@ impl Requests {
         self.pending.len()
     }
 
+    /// Stops waiting for the reply to `request_id` (it timed out); a reply that comes later is
+    /// then not matched.
+    pub fn forget(&mut self, request_id: &str) -> Option<Request> {
+        self.pending.remove(request_id)
+    }
+
     /// Takes every pending request, for failing them when the child exits.
     pub fn drain(&mut self) -> Vec<(String, Request)> {
         let mut pending: Vec<_> = self.pending.drain().collect();
@@ -628,6 +649,50 @@ mod tests {
             vec![("hive-1".into(), Request::Initialize)]
         );
         assert_eq!(requests.pending(), 0);
+    }
+
+    #[test]
+    fn context_usage_is_read_for_the_readout_and_a_changed_shape_is_flagged() {
+        let mut requests = Requests::default();
+        let (id, _) = requests.send(Request::GetContextUsage);
+        let reply = |payload: Value| ControlResponse {
+            request_id: id.clone(),
+            result: Ok(payload),
+        };
+        let recorded = json!({"categories": [], "totalTokens": 31250, "maxTokens": 1000000,
+            "percentage": 3, "autoCompactThreshold": 967000, "model": "claude-sonnet-5-5"});
+        let resolved = requests.resolve(reply(recorded)).unwrap();
+        assert_eq!(
+            resolved.reply,
+            Ok(Reply::ContextUsage(ContextUsage {
+                total_tokens: 31250,
+                max_tokens: 1000000,
+                percentage: Some(3.0),
+                auto_compact_threshold: Some(967000),
+            }))
+        );
+        let (id2, _) = requests.send(Request::GetContextUsage);
+        let changed = ControlResponse {
+            request_id: id2,
+            result: Ok(json!({"totals": 5})),
+        };
+        assert!(matches!(
+            requests.resolve(changed).unwrap().reply,
+            Ok(Reply::BadShape { .. })
+        ));
+    }
+
+    #[test]
+    fn a_forgotten_request_is_not_matched_by_a_late_reply() {
+        let mut requests = Requests::default();
+        let (id, _) = requests.send(Request::GetContextUsage);
+        assert_eq!(requests.forget(&id), Some(Request::GetContextUsage));
+        assert_eq!(requests.forget(&id), None);
+        let late = ControlResponse {
+            request_id: id,
+            result: Ok(Value::Null),
+        };
+        assert_eq!(requests.resolve(late), None);
     }
 
     #[test]
