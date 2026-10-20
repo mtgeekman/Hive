@@ -1,0 +1,326 @@
+// The fake shell's session engine: live states, streamed text and transcript growth, enough for
+// the UI tests and the browser preview. Tests play a turn by hand (`reply`, `ask`); the preview
+// plays one by itself after every send (`autoReply`).
+
+import type {
+  Choice,
+  Item,
+  LiveState,
+  Outgoing,
+  PermissionCard,
+  SessionPage,
+  Target,
+  TextDelta,
+  Whereabouts,
+} from "./generated/core";
+import type { GrewEvent, Unsubscribe } from "./ipc";
+
+export type FakeLive = {
+  liveStates(): Promise<LiveState[]>;
+  warm(target: Target): Promise<void>;
+  send(target: Target, message: Outgoing): Promise<void>;
+  answer(session: string, requestId: string, choice: Choice): Promise<void>;
+  interrupt(session: string): Promise<void>;
+  setModel(session: string, model: string): Promise<void>;
+  setMode(session: string, mode: string): Promise<void>;
+  stopSession(session: string): Promise<void>;
+  whereabouts(session: string): Promise<Whereabouts>;
+  pickFolder(): Promise<string | null>;
+  quit(): Promise<void>;
+  onLive(handler: (state: LiveState) => void): Promise<Unsubscribe>;
+  onText(handler: (delta: TextDelta) => void): Promise<Unsubscribe>;
+  onGrew(handler: (event: GrewEvent) => void): Promise<Unsubscribe>;
+  onCloseAsked(handler: () => void): Promise<Unsubscribe>;
+  /** The live state as the engine holds it. */
+  liveState(session: string): LiveState | undefined;
+  /** Streams `text` as the session's reply, lands the prompt and the reply, and ends the turn. */
+  reply(session: string, text: string): void;
+  /** Streams text into the reply being written, without ending the turn. */
+  stream(session: string, messageId: string, text: string): void;
+  /** Opens a permission card for a Bash command. */
+  ask(session: string, command: string, rule?: string): PermissionCard;
+  /** Sessions live in another window, by id. */
+  elsewhere: Set<string>;
+  /** Whether live status is unknown. */
+  unknown: boolean;
+  /** What the folder picker answers. */
+  folder: string | null;
+  /** The shell asks to confirm a close. */
+  askClose(): void;
+  /** Delivers a live state as the shell's event would, as it is. */
+  emitState(state: LiveState): void;
+};
+
+export type LiveOptions = {
+  now: number;
+  /** Whether the overview shows a session live (busy or idle), as the live listing would. */
+  listed?: (session: string) => boolean;
+  calls: string[];
+  /** The session's items as the fake's transcript holds them; new rows are added here. */
+  open: Map<string, Item[]>;
+  /** Plays each turn by itself after a send (the browser preview). */
+  autoReply?: boolean;
+  /** Event listeners register only once this settles. */
+  listenGate?: Promise<void>;
+};
+
+export function createFakeLive(options: LiveOptions): FakeLive {
+  const { calls, open } = options;
+  const states = new Map<string, LiveState>();
+  const liveHandlers = new Set<(state: LiveState) => void>();
+  const textHandlers = new Set<(delta: TextDelta) => void>();
+  const grewHandlers = new Set<(event: GrewEvent) => void>();
+  const closeHandlers = new Set<() => void>();
+  let revision = 0;
+  let serial = 0;
+
+  async function listener<T>(handlers: Set<(value: T) => void>, handler: (value: T) => void) {
+    await options.listenGate;
+    // One entry per subscription, as Tauri's `listen` registers each call apart.
+    const entry = (value: T) => handler(value);
+    handlers.add(entry);
+    return () => {
+      handlers.delete(entry);
+    };
+  }
+
+  function blank(session: string): LiveState {
+    return {
+      session,
+      revision: 0,
+      process: { kind: "asleep" },
+      turn: { kind: "idle" },
+      model: null,
+      mode: null,
+      cards: [],
+      decisions: [],
+      sent: [],
+      spendUsd: 0,
+      turns: 0,
+      jobs: [],
+      overlay: null,
+      notice: null,
+      info: null,
+    };
+  }
+
+  function state(session: string): LiveState {
+    let found = states.get(session);
+    if (!found) {
+      found = blank(session);
+      states.set(session, found);
+    }
+    return found;
+  }
+
+  function emit(session: string) {
+    const current = state(session);
+    current.revision = ++revision;
+    const copy = structuredClone(current);
+    liveHandlers.forEach((h) => h(structuredClone(copy)));
+  }
+
+  function up(target: Target) {
+    const current = state(target.session);
+    if (current.process.kind === "live") return;
+    current.process = { kind: "live", pid: 4242 };
+    current.notice = null;
+    current.model = target.model ?? "claude-opus-5-5";
+    current.mode = target.mode ?? "default";
+    current.info = {
+      version: "2.1.296",
+      models: [
+        { value: "default", label: "Default (recommended)", description: null },
+        { value: "opus", label: "Opus", description: null },
+        { value: "haiku", label: "Haiku", description: null },
+      ],
+      commands: [{ name: "compact", description: "Compact the conversation", hint: null }],
+    };
+  }
+
+  function grow(session: string, items: Item[]) {
+    const shown = open.get(session);
+    const event: GrewEvent = { session, changes: [], opened: null, error: null };
+    if (shown) {
+      shown.push(...items);
+      event.changes = items.map((item) => ({ op: "upsert", item }));
+    } else {
+      open.set(session, [...items]);
+      const page: SessionPage = { session, items: [...items], more: false, complete: true };
+      event.opened = page;
+    }
+    grewHandlers.forEach((h) => h(structuredClone(event)));
+  }
+
+  function nextPos(session: string): number {
+    const items = open.get(session);
+    return items && items.length > 0 ? items[items.length - 1]!.pos + 1000 : 0;
+  }
+
+  const live: FakeLive = {
+    elsewhere: new Set(),
+    unknown: false,
+    folder: "E:\\dev\\new-project",
+
+    async liveStates() {
+      calls.push("liveStates");
+      return [...states.values()].map((s) => structuredClone(s));
+    },
+    async warm(target) {
+      calls.push(`warm ${target.session} ${target.start.kind}`);
+      up(target);
+      emit(target.session);
+    },
+    async send(target, message) {
+      calls.push(`send ${target.session} ${target.start.kind} ${message.text}`);
+      if (live.elsewhere.has(target.session) && target.start.kind === "resume") {
+        throw "This session is live in another window, so Hive did not resume it.";
+      }
+      up(target);
+      const current = state(target.session);
+      const working = current.turn.kind === "working";
+      current.sent.push({
+        uuid: message.uuid,
+        text: message.text,
+        attachments: message.attachments.length,
+        sentMs: options.now,
+        joinedTurn: working,
+      });
+      current.turn = { kind: "working", sinceMs: options.now };
+      emit(target.session);
+      if (options.autoReply && !working) {
+        setTimeout(() => live.reply(target.session, `You said: ${message.text}`), 400);
+      }
+    },
+    async answer(session, requestId, choice) {
+      calls.push(`answer ${session} ${requestId} ${choice.kind}`);
+      const current = state(session);
+      const card = current.cards.find((c) => c.requestId === requestId);
+      if (!card) throw "That request was already answered or withdrawn.";
+      current.cards = current.cards.filter((c) => c.requestId !== requestId);
+      current.decisions.push({
+        toolUseId: card.toolUseId,
+        tool: card.tool,
+        choice: choice.kind === "allow" ? "allowed" : choice.kind === "always" ? "always" : "denied",
+        rule: choice.kind === "always" ? card.rule : null,
+      });
+      emit(session);
+    },
+    async interrupt(session) {
+      calls.push(`interrupt ${session}`);
+      const current = state(session);
+      if (current.turn.kind !== "working") throw "Nothing is running.";
+      current.turn = { kind: "idle" };
+      current.cards = [];
+      current.turns += 1;
+      emit(session);
+    },
+    async setModel(session, model) {
+      calls.push(`setModel ${session} ${model}`);
+      state(session).model = model;
+      emit(session);
+    },
+    async setMode(session, mode) {
+      calls.push(`setMode ${session} ${mode}`);
+      state(session).mode = mode;
+      emit(session);
+    },
+    async stopSession(session) {
+      calls.push(`stopSession ${session}`);
+      const current = state(session);
+      current.process = { kind: "asleep" };
+      current.turn = { kind: "idle" };
+      emit(session);
+    },
+    async whereabouts(session) {
+      calls.push(`whereabouts ${session}`);
+      if (live.unknown) return { kind: "unknown" };
+      if (states.get(session)?.process.kind === "live") return { kind: "inHive" };
+      // A session the listing shows live under a process Hive did not start is live elsewhere.
+      if (live.elsewhere.has(session) || options.listed?.(session)) return { kind: "elsewhere", busy: false };
+      return { kind: "notLive" };
+    },
+    async pickFolder() {
+      calls.push("pickFolder");
+      return live.folder;
+    },
+    async quit() {
+      calls.push("quit");
+    },
+    onLive: (handler) => listener(liveHandlers, handler),
+    onText: (handler) => listener(textHandlers, handler),
+    onGrew: (handler) => listener(grewHandlers, handler),
+    onCloseAsked: (handler) => listener(closeHandlers, handler),
+
+    liveState: (session) => states.get(session),
+
+    stream(session, messageId, text) {
+      for (const handler of textHandlers) {
+        handler({ session, messageId, index: 0, kind: "text", tool: null, text });
+      }
+    },
+
+    reply(session, text) {
+      const current = state(session);
+      const messageId = `msg-fake-${++serial}`;
+      const half = Math.ceil(text.length / 2);
+      live.stream(session, messageId, "");
+      live.stream(session, messageId, text.slice(0, half));
+      live.stream(session, messageId, text.slice(half));
+      const at = new Date(options.now).toISOString();
+      let pos = nextPos(session);
+      const rows: Item[] = [];
+      for (const sent of current.sent) {
+        rows.push({
+          id: `line:${sent.uuid}`,
+          pos,
+          time: at,
+          abandoned: false,
+          body: { kind: "prompt", text: sent.text, attachments: [], queued: sent.joinedTurn, source: sent.uuid },
+        });
+        pos += 1000;
+      }
+      rows.push({
+        id: `reply:${messageId}`,
+        pos,
+        time: at,
+        abandoned: false,
+        body: { kind: "reply", model: current.model, apiError: null, blocks: [{ kind: "text", text }] },
+      });
+      grow(session, rows);
+      current.sent = [];
+      current.turn = { kind: "idle" };
+      current.turns += 1;
+      current.spendUsd += 0.42;
+      emit(session);
+    },
+
+    ask(session, command, rule) {
+      const current = state(session);
+      const card: PermissionCard = {
+        requestId: `req-${++serial}`,
+        toolUseId: `toolu-${serial}`,
+        tool: "Bash",
+        title: null,
+        description: null,
+        input: JSON.stringify({ command }),
+        rule: rule ?? null,
+        blockedPath: null,
+        sinceMs: options.now - 60_000,
+      };
+      current.cards.push(card);
+      if (current.turn.kind !== "working") current.turn = { kind: "working", sinceMs: options.now };
+      emit(session);
+      return card;
+    },
+
+    askClose() {
+      closeHandlers.forEach((h) => h());
+    },
+
+    emitState(state) {
+      liveHandlers.forEach((h) => h(structuredClone(state)));
+    },
+  };
+  return live;
+}

@@ -1,13 +1,15 @@
-// The right panel: this session's status and what its history says (model, context, branch),
-// its side jobs and the files it changed. Until Phase 5b runs sessions in Hive, the process is
-// one Hive did not start, or none.
+// The right panel: this session's status and process, its model, mode, spend and context, its
+// side jobs and the files it changed. The process, mode and spend are the live session's (Phase
+// 5b); the rest is what its history says, with side jobs started this run joined from the task
+// lines before their rows are written.
 
 import { useState } from "react";
 import { useNow } from "../clock";
-import type { SessionSummary } from "../generated/core";
+import type { LiveState, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
 import { relativePath, tokens } from "./format";
+import { dollars, MODES } from "./live";
 import { sessionName } from "./Tabs";
 
 /**
@@ -18,19 +20,56 @@ import { sessionName } from "./Tabs";
 export const JOBS_SHOWN = 10;
 export const FILES_SHOWN = 15;
 
-function status(s: SessionSummary, now: number): { label: string; tone: string } {
+function status(s: SessionSummary, live: LiveState | undefined, now: number): { label: string; tone: string } {
+  if (live && live.cards.length > 0) return { label: "Needs you", tone: "waiting" };
+  if (live?.turn.kind === "working") return { label: "Working", tone: "running" };
+  if (live?.process.kind === "live") return { label: "Live", tone: "live" };
   if (s.live === "busy") return { label: "Busy elsewhere", tone: "running" };
   if (s.live === "idle") return { label: "Open elsewhere", tone: "live" };
   return { label: `Idle · ${ago(s.modifiedMs, now)}`, tone: "idle" };
 }
 
+function processText(s: SessionSummary | undefined, live: LiveState | undefined): string {
+  if (live?.process.kind === "live") return `Live · pid ${live.process.pid}`;
+  if (live?.process.kind === "starting") return "Starting";
+  if (s && s.live !== "notLive") return "Running outside Hive";
+  return "Asleep · resumes on send";
+}
+
+/**
+ * The side jobs to list: the history's, with a job's state from the task lines when they know
+ * more, and jobs started this run whose rows are not written yet first.
+ */
+export function sideJobs(history: SideJob[], live: LiveState | undefined): SideJob[] {
+  if (!live || live.jobs.length === 0) return history;
+  const byCall = new Map(live.jobs.filter((j) => j.toolUseId).map((j) => [j.toolUseId!, j]));
+  const merged = history.map((job) => {
+    const now = byCall.get(job.id);
+    return now && job.state === "started" ? { ...job, state: now.state } : job;
+  });
+  const known = new Set(history.map((job) => job.id));
+  const fresh: SideJob[] = live.jobs
+    .filter((job) => !job.toolUseId || !known.has(job.toolUseId))
+    .map((job) => ({
+      id: job.toolUseId ?? job.taskId,
+      kind: job.kind,
+      name: job.description ?? (job.kind === "agent" ? "subagent" : "shell"),
+      detail: null,
+      state: job.state,
+    }));
+  return [...fresh, ...merged];
+}
+
 export function RightPanel({ session, summary, root }: { session: string; summary: SessionSummary | undefined; root: string | null }) {
   const facts = useHive((s) => s.facts[session]);
+  const live = useHive((s) => s.live[session]);
   const now = useNow();
   const [allJobs, setAllJobs] = useState(false);
   const [allFiles, setAllFiles] = useState(false);
-  const shown = summary ? status(summary, now) : null;
-  const jobs = facts ? (allJobs ? facts.jobs : facts.jobs.slice(0, JOBS_SHOWN)) : [];
+  const shown = summary ? status(summary, live, now) : null;
+  const everyJob = sideJobs(facts?.jobs ?? [], live);
+  const jobs = allJobs ? everyJob : everyJob.slice(0, JOBS_SHOWN);
+  const mode = live?.mode ? (MODES.find((m) => m.value === live.mode)?.label ?? live.mode) : null;
   const files = facts ? (allFiles ? facts.files : facts.files.slice(0, FILES_SHOWN)) : [];
   return (
     <aside className="right-panel" aria-label="This session">
@@ -45,9 +84,21 @@ export function RightPanel({ session, summary, root }: { session: string; summar
         )}
         <dl className="facts">
           <dt>Process</dt>
-          <dd>{summary && summary.live !== "notLive" ? "Running outside Hive" : "No live process"}</dd>
+          <dd>{processText(summary, live)}</dd>
           <dt>Model</dt>
-          <dd>{facts?.model ?? "Unknown"}</dd>
+          <dd>{live?.model ?? facts?.model ?? "Unknown"}</dd>
+          {mode && (
+            <>
+              <dt>Mode</dt>
+              <dd>{mode}</dd>
+            </>
+          )}
+          {live && (
+            <>
+              <dt>Spend</dt>
+              <dd className="mono">{dollars(live.spendUsd)}</dd>
+            </>
+          )}
           <dt>Context</dt>
           <dd>{facts?.context != null ? tokens(facts.context) : "Unknown"}</dd>
           {facts?.branch && (
@@ -60,7 +111,7 @@ export function RightPanel({ session, summary, root }: { session: string; summar
       </section>
       <section>
         <h2>Side jobs</h2>
-        {facts && facts.jobs.length > 0 ? (
+        {everyJob.length > 0 ? (
           <ul className="jobs">
             {jobs.map((job) => (
               <li key={job.id} className={`job ${job.state}`}>
@@ -81,9 +132,9 @@ export function RightPanel({ session, summary, root }: { session: string; summar
         ) : (
           <p className="panel-empty">No side jobs in this session.</p>
         )}
-        {facts && jobs.length < facts.jobs.length && (
+        {jobs.length < everyJob.length && (
           <button type="button" className="panel-more" onClick={() => setAllJobs(true)}>
-            Show all {facts.jobs.length} side jobs
+            Show all {everyJob.length} side jobs
           </button>
         )}
       </section>

@@ -21,7 +21,9 @@ describe("session rows", () => {
       prompt("d", false),
       prompt("e", true),
     ]);
-    expect(folded.map((r) => (r.kind === "item" ? r.item.id : `[${r.items.map((i) => i.id).join("")}]`))).toEqual([
+    const label = (r: (typeof folded)[number]) =>
+      r.kind === "item" ? r.item.id : r.kind === "abandoned" ? `[${r.items.map((i) => i.id).join("")}]` : r.id;
+    expect(folded.map(label)).toEqual([
       "a",
       "[bc]",
       "d",

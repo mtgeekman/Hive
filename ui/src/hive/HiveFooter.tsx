@@ -10,10 +10,12 @@ type Props = {
   onNewRegion(): void;
   onTidy(): void;
   onFit(): void;
+  /** A new session in a folder Hive has no sessions for; its tile appears once it is written. */
+  onAddProject(): void;
 };
 
 /** The fade legend, the region count, the hidden list and the view's actions. */
-export function HiveFooter({ outside, hidden, painting, onShow, onNewRegion, onTidy, onFit }: Props) {
+export function HiveFooter({ outside, hidden, painting, onShow, onNewRegion, onTidy, onFit, onAddProject }: Props) {
   const [listOpen, setListOpen] = useState(false);
   return (
     <footer className="footer">
@@ -63,6 +65,9 @@ export function HiveFooter({ outside, hidden, painting, onShow, onNewRegion, onT
         )}
         <button type="button" className="button" onClick={onFit} title="Ctrl 0">
           Fit
+        </button>
+        <button type="button" className="button" onClick={onAddProject} disabled={painting}>
+          Add project
         </button>
         <button type="button" className="button" onClick={onNewRegion} disabled={painting}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

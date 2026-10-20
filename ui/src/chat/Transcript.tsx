@@ -2,13 +2,15 @@
 // rows near the viewport are in the DOM, each measured as it renders. It opens at the newest row
 // and stays there while the reader is at the bottom; when earlier rows are added above, the row
 // the reader was looking at stays where it was. Each session's place is kept while another tab
-// shows.
+// shows. A live session's rows follow the transcript's: a message on its way, the reply being
+// written, a permission card (Phase 5b).
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { type Place, rowKey, useHive } from "../store";
 import { ItemRow } from "./ItemRow";
-import { type Row, rows } from "./rows";
+import { CardRow, SentRow, StreamingRow } from "./LiveRows";
+import { liveRows, type Row, rows } from "./rows";
 
 /** Pixels from the top at which scrolling up asks for the earlier page. */
 const EARLIER_AT = 400;
@@ -52,6 +54,12 @@ const LineView = memo(function LineView({ session, line, root }: { session: stri
       return <ItemRow session={session} item={line.item} root={root} />;
     case "abandoned":
       return <Abandoned session={session} line={line} root={root} />;
+    case "sent":
+      return <SentRow prompt={line.prompt} />;
+    case "streaming":
+      return <StreamingRow blocks={line.blocks} />;
+    case "card":
+      return <CardRow session={session} card={line.card} />;
   }
 });
 
@@ -73,10 +81,14 @@ function Head({ session }: { session: string }) {
 
 export function Transcript({ session, root }: { session: string; root: string | null }) {
   const state = useHive((s) => s.sessions[session]);
+  const live = useHive((s) => s.live[session]);
+  const overlay = useHive((s) => s.overlays[session]);
   const earlier = useHive((s) => s.earlier);
   const scroller = useRef<HTMLDivElement>(null);
   const items = state?.items;
-  const lines = useMemo(() => rows(items ?? []), [items]);
+  const shown = useMemo(() => rows(items ?? []), [items]);
+  const extra = useMemo(() => liveRows(live, overlay, items ?? []), [live, overlay, items]);
+  const lines = useMemo(() => (extra.length > 0 ? [...shown, ...extra] : shown), [shown, extra]);
 
   const virtualizer = useVirtualizer({
     count: lines.length,
@@ -106,6 +118,17 @@ export function Transcript({ session, root }: { session: string; root: string | 
   // The place is noted as the reader scrolls and kept when another tab shows.
   const place = useRef<Place>({ pinned: true, anchor: null });
   useEffect(() => () => useHive.getState().setPlace(session, place.current), [session]);
+
+  // A reader at the bottom stays there as the rows at the end change: following on append
+  // misses a row on its way replaced by the one read from the transcript, and a reply growing
+  // as it streams. Earlier rows added above are left to the anchoring.
+  const first = lines.length > 0 ? keyOf(lines[0]!) : null;
+  const firstSeen = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const prepended = firstSeen.current !== null && first !== firstSeen.current;
+    firstSeen.current = first;
+    if (placed.current && !prepended && place.current.pinned) virtualizer.scrollToEnd();
+  }, [lines, first, virtualizer]);
 
   const onScroll = () => {
     const el = scroller.current;

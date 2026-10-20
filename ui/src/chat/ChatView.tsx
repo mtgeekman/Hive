@@ -1,31 +1,107 @@
-// The chat view (Phase 5a: read-only), laid out as the design canvas's Chat artboard: the project
-// rail, then the project's header, its session tabs and the conversation, then the right panel.
-// Phase 5b adds the composer and makes the conversation live.
+// The chat view, laid out as the design canvas's Chat artboard: the project rail, then the
+// project's header, its session tabs, the conversation and the composer, then the right panel.
+// A session with no live process reads from its transcript and resumes on send; one live in
+// another window is read-only, with Fork into Hive (spec D9).
 
+import { useEffect } from "react";
 import { useNow } from "../clock";
+import type { SessionSummary } from "../generated/core";
 import { freshness, tint } from "../hive/fade";
 import { useHive } from "../store";
+import { Composer } from "./Composer";
+import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
 import { Rail } from "./Rail";
 import { Tabs } from "./Tabs";
 import { Transcript } from "./Transcript";
 import "./chat.css";
 import "./code.css";
+import "./live.css";
+
+/** The last part of a folder path, for a project Hive has no tile for yet. */
+function folderName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
+/** A tab for a session started in Hive and not yet written. */
+export function draftSummary(id: string, draft: Draft, now: number): SessionSummary {
+  return {
+    id,
+    title: draft.start.kind === "fork" ? "Fork" : "New session",
+    lastPrompt: null,
+    modifiedMs: now,
+    live: "notLive",
+  };
+}
+
+function Banner({ session }: { session: string }) {
+  const where = useHive((s) => s.whereabouts[session]);
+  const live = useHive((s) => s.live[session]);
+  const draft = useHive((s) => s.drafts[session]);
+  const fork = useHive((s) => s.fork);
+  if (where?.kind === "elsewhere") {
+    return (
+      <div className="read-only-banner elsewhere">
+        <span className="badge">Read only</span>
+        This session is live in another window. Sending from Hive too would split it, so fork it to
+        go on here.
+        <button type="button" className="button accent" onClick={() => fork(session)}>
+          Fork into Hive
+        </button>
+      </div>
+    );
+  }
+  if (draft) {
+    return (
+      <div className="read-only-banner">
+        {draft.start.kind === "fork"
+          ? "A fork: the conversation so far is copied into a new session when you send."
+          : `A new session in ${draft.cwd}. It is written once you send the first message.`}
+      </div>
+    );
+  }
+  if (live && live.process.kind !== "asleep") return null;
+  return (
+    <div className="read-only-banner">
+      <span className="badge">No live process</span>
+      This view is read from the transcript on disk; sending a message resumes the session.
+    </div>
+  );
+}
 
 export function ChatView() {
   const view = useHive((s) => s.view);
   const overview = useHive((s) => s.overview);
   const sessions = useHive((s) => s.sessions);
+  const drafts = useHive((s) => s.drafts);
   const facts = useHive((s) => (view.kind === "session" ? s.facts[view.session] : undefined));
   const back = useHive((s) => s.back);
+  const newSession = useHive((s) => s.newSession);
+  const checkWhereabouts = useHive((s) => s.checkWhereabouts);
   const now = useNow();
+  const session = view.kind === "session" ? view.session : null;
+  const revision = overview?.revision;
+
+  // Where the session is live, again whenever a new listing may have changed it.
+  useEffect(() => {
+    if (session) checkWhereabouts(session);
+  }, [session, revision, checkWhereabouts]);
+
   if (view.kind !== "session") return null;
   const tile = overview?.tiles.find((t) => t.key === view.project);
-  const summary = tile?.sessions.find((s) => s.id === view.session);
+  const draft = drafts[view.session];
+  const summary = tile?.sessions.find((s) => s.id === view.session) ?? (draft ? draftSummary(view.session, draft, now) : undefined);
   const state = sessions[view.session];
-  const root = tile?.path ?? null;
+  const root = tile?.path ?? draft?.cwd ?? null;
   const colors = tile ? tint(tile.hue, freshness(tile.lastActiveMs, now)) : null;
-  const where = [tile?.path ?? view.project, facts?.branch, tile ? `${tile.sessions.length} ${tile.sessions.length === 1 ? "session" : "sessions"}` : null]
+  const tabs = [
+    ...Object.entries(drafts)
+      .filter(([, d]) => d.project === view.project)
+      .map(([id, d]) => draftSummary(id, d, now)),
+    ...(tile?.sessions ?? []),
+  ];
+  const count = tile?.sessions.length ?? 0;
+  const where = [root ?? view.project, facts?.branch, `${count} ${count === 1 ? "session" : "sessions"}`]
     .filter((part): part is string => !!part)
     .join(" · ");
 
@@ -38,25 +114,26 @@ export function ChatView() {
             <span className="hex" style={colors ? { background: colors.fill } : undefined} />
           </span>
           <div className="project-titles">
-            <h1>{tile?.name ?? view.project}</h1>
+            <h1>{tile?.name ?? folderName(view.project)}</h1>
             <span className="mono project-where">{where}</span>
           </div>
           <div className="project-actions">
+            {root && (
+              <button type="button" className="button" onClick={() => newSession(view.project, root)}>
+                New session
+              </button>
+            )}
             <button type="button" className="button" onClick={back}>
               Back to the hive <kbd>Esc</kbd>
             </button>
           </div>
         </div>
-        {tile && <Tabs project={view.project} sessions={tile.sessions} current={view.session} />}
-        <div className="read-only-banner">
-          <span className="badge">Read only</span>
-          {summary && summary.live !== "notLive"
-            ? "This session is open outside Hive. This view is read from the transcript on disk."
-            : "No live process. This view is read from the transcript on disk."}
-        </div>
+        {tabs.length > 0 && <Tabs project={view.project} sessions={tabs} current={view.session} />}
+        <Banner session={view.session} />
         {state?.error && <div className="chat-error">{state.error}</div>}
         {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}
         <Transcript key={view.session} session={view.session} root={root} />
+        <Composer key={`composer:${view.session}`} session={view.session} />
       </section>
       <RightPanel key={view.session} session={view.session} summary={summary} root={root} />
     </div>

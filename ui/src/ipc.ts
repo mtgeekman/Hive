@@ -6,17 +6,35 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   Cell,
+  Change,
+  Choice,
   CliStatus,
   Counters,
+  LiveState,
+  Outgoing,
   Overview,
   Payload,
   PayloadRef,
   SessionFacts,
   SessionPage,
+  Target,
+  TextDelta,
+  Whereabouts,
 } from "./generated/core";
 
 /** The `session-history` event: a session's whole file has been read, or reading it failed. */
 export type HistoryEvent = { session: string; error: string | null };
+
+/**
+ * The `session-grew` event: rows read from a session's transcript as the CLI wrote it, or the
+ * session's last page when the read opened it (its transcript had just appeared).
+ */
+export type GrewEvent = {
+  session: string;
+  changes: Change[];
+  opened: SessionPage | null;
+  error: string | null;
+};
 
 export type Unsubscribe = () => void;
 
@@ -41,6 +59,24 @@ export interface Ipc {
   facts(session: string): Promise<SessionFacts>;
   /** Opens a link in the user's browser; the shell refuses anything but http, https and mailto. */
   openLink(url: string): Promise<void>;
+  /** Every live session's state, for a UI that has just loaded. */
+  liveStates(): Promise<LiveState[]>;
+  /** Starts the session's process unless one runs (the composer got focus). */
+  warm(target: Target): Promise<void>;
+  /** Sends a message, starting or resuming the session's process first if none runs. */
+  send(target: Target, message: Outgoing): Promise<void>;
+  answer(session: string, requestId: string, choice: Choice): Promise<void>;
+  /** Stops the running turn. */
+  interrupt(session: string): Promise<void>;
+  setModel(session: string, model: string): Promise<void>;
+  setMode(session: string, mode: string): Promise<void>;
+  stopSession(session: string): Promise<void>;
+  /** Where the session is live: one live elsewhere opens read-only, with Fork. */
+  whereabouts(session: string): Promise<Whereabouts>;
+  /** Asks the user for a project folder; `null` when cancelled. */
+  pickFolder(): Promise<string | null>;
+  /** Closes Hive, after the user agreed to stop what runs. */
+  quit(): Promise<void>;
   /**
    * Each subscription resolves once the listener is registered: an event sent before then is
    * lost, so a snapshot fetched after it is the first state the UI can trust.
@@ -48,6 +84,11 @@ export interface Ipc {
   onOverview(handler: (overview: Overview) => void): Promise<Unsubscribe>;
   onCliStatus(handler: (status: CliStatus) => void): Promise<Unsubscribe>;
   onHistory(handler: (event: HistoryEvent) => void): Promise<Unsubscribe>;
+  onLive(handler: (state: LiveState) => void): Promise<Unsubscribe>;
+  onText(handler: (delta: TextDelta) => void): Promise<Unsubscribe>;
+  onGrew(handler: (event: GrewEvent) => void): Promise<Unsubscribe>;
+  /** The user asked to close Hive while a turn ran or a card waited. */
+  onCloseAsked(handler: () => void): Promise<Unsubscribe>;
 }
 
 function subscribe<T>(event: string, handler: (payload: T) => void): Promise<Unsubscribe> {
@@ -71,9 +112,24 @@ export const tauriIpc: Ipc = {
   patch: (session, source) => invoke("patch", { session, source }),
   facts: (session) => invoke("facts", { session }),
   openLink: (url) => invoke("open_link", { url }),
+  liveStates: () => invoke("live_states"),
+  warm: (target) => invoke("warm", { target }),
+  send: (target, message) => invoke("send", { target, message }),
+  answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
+  interrupt: (session) => invoke("interrupt", { session }),
+  setModel: (session, model) => invoke("set_model", { session, model }),
+  setMode: (session, mode) => invoke("set_mode", { session, mode }),
+  stopSession: (session) => invoke("stop_session", { session }),
+  whereabouts: (session) => invoke("whereabouts", { session }),
+  pickFolder: () => invoke("pick_folder"),
+  quit: () => invoke("quit"),
   onOverview: (handler) => subscribe("overview", handler),
   onCliStatus: (handler) => subscribe("cli-status", handler),
   onHistory: (handler) => subscribe("session-history", handler),
+  onLive: (handler) => subscribe("live-state", handler),
+  onText: (handler) => subscribe("live-text", handler),
+  onGrew: (handler) => subscribe("session-grew", handler),
+  onCloseAsked: (handler) => subscribe("close-asked", () => handler()),
 };
 
 let current: Ipc = tauriIpc;

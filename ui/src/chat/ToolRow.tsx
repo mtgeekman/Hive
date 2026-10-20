@@ -161,8 +161,23 @@ function Output({ session, call }: { session: string; call: ToolCall }) {
   );
 }
 
+/** What the user answered on this call's permission card, this run. */
+function DecisionNote({ session, id }: { session: string; id: string }) {
+  const decision = useHive((s) => s.live[session]?.decisions.find((d) => d.toolUseId === id));
+  if (!decision) return null;
+  const text =
+    decision.choice === "always"
+      ? `Rule saved: ${decision.rule ?? decision.tool}`
+      : decision.choice === "allowed"
+        ? "Allowed once"
+        : `You denied ${decision.tool}`;
+  return <div className={`note-row decision ${decision.choice}`}>{text}</div>;
+}
+
 function PlainRow({ session, call, root }: Props) {
   const result = call.result;
+  // A call with no result yet in a session whose turn runs is still running.
+  const running = useHive((s) => result === null && s.live[session]?.turn.kind === "working");
   const [open, toggle] = useOpen(session, call.id, result?.isError ?? false);
   const subject = call.subject ? relativePath(call.subject, root) : inputLine(call.input.text);
   const meta = toolMeta(call);
@@ -173,7 +188,7 @@ function PlainRow({ session, call, root }: Props) {
         <span className="tool-name">{call.name}</span>{" "}
         <span className="tool-subject">{subject}</span>{" "}
         {meta && <span className="tool-meta">{meta} </span>}
-        {result === null && <span className="tool-meta">no result</span>}
+        {result === null && <span className="tool-meta">{running ? "running…" : "no result"}</span>}
         {result?.isError && <span className="tool-failed mono">failed </span>}
         {took && <span className="tool-meta">{took}</span>}
       </button>
@@ -188,7 +203,18 @@ function PlainRow({ session, call, root }: Props) {
 }
 
 export const ToolRow = memo(function ToolRow({ session, call, root }: Props) {
-  if (call.job !== null) return <SideJobRow session={session} call={call} />;
-  if (call.result?.detail?.kind === "patch") return <EditRow session={session} call={call} root={root} />;
-  return <PlainRow session={session} call={call} root={root} />;
+  const row =
+    call.job !== null ? (
+      <SideJobRow session={session} call={call} />
+    ) : call.result?.detail?.kind === "patch" ? (
+      <EditRow session={session} call={call} root={root} />
+    ) : (
+      <PlainRow session={session} call={call} root={root} />
+    );
+  return (
+    <>
+      {row}
+      <DecisionNote session={session} id={call.id} />
+    </>
+  );
 });

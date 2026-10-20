@@ -18,6 +18,7 @@ import type {
   ToolCall,
   ToolDetail,
 } from "./generated/core";
+import { createFakeLive, type FakeLive } from "./fake-live";
 import type { HistoryEvent, Ipc } from "./ipc";
 
 const DIRECTIONS: Cell[] = [
@@ -62,6 +63,8 @@ export type FakeOptions = {
   pendingHistory?: boolean;
   /** Event listeners register only once this settles, as Tauri's take a round trip. */
   listenGate?: Promise<void>;
+  /** The engine plays each turn by itself after a send (the browser preview). */
+  autoReply?: boolean;
 };
 
 export type Fake = Ipc & {
@@ -76,6 +79,8 @@ export type Fake = Ipc & {
    * a late copy of an early line.
    */
   finishHistory(session: string, moveToStart?: string): void;
+  /** The session engine's half: live states, streamed text, growth, and controls for tests. */
+  live: FakeLive;
 };
 
 function hue(name: string): number {
@@ -295,6 +300,16 @@ export function createFake(options: FakeOptions = {}): Fake {
   const open = new Map<string, Item[]>();
   const pending = new Set<string>();
   let revision = 1;
+  const calls: string[] = [];
+  const live = createFakeLive({
+    now,
+    calls,
+    open,
+    listed: (session) =>
+      fake.state.tiles.some((t) => t.sessions.some((s) => s.id === session && s.live !== "notLive")),
+    autoReply: options.autoReply,
+    listenGate: options.listenGate,
+  });
 
   /** The overview as the shell would answer: stamped with the next revision. */
   function served(): Overview {
@@ -305,15 +320,35 @@ export function createFake(options: FakeOptions = {}): Fake {
   /** Registers a listener once the gate (if any) opens, as Tauri's take a round trip. */
   async function listener<T>(handlers: Set<(value: T) => void>, handler: (value: T) => void) {
     await options.listenGate;
-    handlers.add(handler);
+    // One entry per subscription, as Tauri's `listen` registers each call apart: the same
+    // function subscribed twice (React's strict mode starts the store twice) stays subscribed
+    // once the first subscription ends.
+    const entry = (value: T) => handler(value);
+    handlers.add(entry);
     return () => {
-      handlers.delete(handler);
+      handlers.delete(entry);
     };
   }
 
   const fake: Fake = {
-    calls: [],
+    calls,
+    live,
     state: sampleOverview(now, options.projects ?? 20),
+    liveStates: live.liveStates,
+    warm: live.warm,
+    send: live.send,
+    answer: live.answer,
+    interrupt: live.interrupt,
+    setModel: live.setModel,
+    setMode: live.setMode,
+    stopSession: live.stopSession,
+    whereabouts: live.whereabouts,
+    pickFolder: live.pickFolder,
+    quit: live.quit,
+    onLive: live.onLive,
+    onText: live.onText,
+    onGrew: live.onGrew,
+    onCloseAsked: live.onCloseAsked,
 
     async overview() {
       fake.calls.push("overview");

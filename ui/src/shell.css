@@ -194,3 +194,40 @@
   color: var(--text-muted);
   line-height: 1.5;
 }
+
+/* The dialog that asks before closing Hive while a session works or waits (Phase 5b). */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 55%);
+}
+
+.dialog {
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.dialog h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-label);
+  font-size: 16px;
+}
+
+.dialog p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}

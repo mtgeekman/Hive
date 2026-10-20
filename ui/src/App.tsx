@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { working } from "./chat/live";
 import { Banners } from "./chrome/Banners";
 import { Header } from "./chrome/Header";
 import { HiveView } from "./hive/HiveView";
@@ -17,6 +18,8 @@ export function App() {
   const paletteOpen = useHive((s) => s.paletteOpen);
   const setPaletteOpen = useHive((s) => s.setPaletteOpen);
   const back = useHive((s) => s.back);
+  const closeAsked = useHive((s) => s.closeAsked);
+  const answerClose = useHive((s) => s.answerClose);
 
   useEffect(() => start(), [start]);
 
@@ -25,13 +28,19 @@ export function App() {
       if (e.ctrlKey && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
         setPaletteOpen(true);
-      } else if (e.key === "Escape" && view.kind === "session" && !paletteOpen) {
-        back();
+      } else if (e.key === "Escape" && useHive.getState().closeAsked) {
+        useHive.getState().answerClose(false);
+      } else if (e.key === "Escape" && view.kind === "session" && !paletteOpen && !e.defaultPrevented) {
+        // While the session in view works, Esc stops its turn (the canvas's "Esc to
+        // interrupt"); otherwise it goes back to the hive (decided at the 5b open).
+        const hive = useHive.getState();
+        if (working(hive.live[view.session])) hive.interrupt(view.session);
+        else back();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view.kind, paletteOpen, setPaletteOpen, back]);
+  }, [view, paletteOpen, setPaletteOpen, back]);
 
   return (
     <div className="app">
@@ -46,6 +55,22 @@ export function App() {
         </div>
       )}
       {paletteOpen && <Palette />}
+      {closeAsked && (
+        <div className="dialog-backdrop">
+          <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-title">
+            <h2 id="close-title">Close Hive?</h2>
+            <p>A session is working or waiting on you. Closing Hive stops every session it runs.</p>
+            <div className="dialog-actions">
+              <button type="button" className="button" autoFocus onClick={() => answerClose(false)}>
+                Keep Hive open
+              </button>
+              <button type="button" className="button danger" onClick={() => answerClose(true)}>
+                Close Hive
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

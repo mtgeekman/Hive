@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useNow } from "../clock";
-import type { SessionSummary } from "../generated/core";
+import type { LiveState, SessionSummary } from "../generated/core";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
 
@@ -24,12 +24,18 @@ export function sessionName(s: SessionSummary): string {
   return s.title ?? s.lastPrompt ?? s.id;
 }
 
-function state(s: SessionSummary): "running" | "live" | "idle" {
+/** A tab's dot: waiting on the user, working, live, or idle, from Hive's own process if it runs
+ * one, else from the live listing. */
+export function tabState(s: SessionSummary, live: LiveState | undefined): "waiting" | "running" | "live" | "idle" {
+  if (live && live.cards.length > 0) return "waiting";
+  if (live?.turn.kind === "working") return "running";
+  if (live?.process.kind === "live") return "live";
   return s.live === "busy" ? "running" : s.live === "idle" ? "live" : "idle";
 }
 
 export function Tabs({ project, sessions, current }: { project: string; sessions: SessionSummary[]; current: string }) {
   const openSession = useHive((s) => s.openSession);
+  const live = useHive((s) => s.live);
   const now = useNow();
   const [menu, setMenu] = useState(false);
   const olderRef = useRef<HTMLDivElement>(null);
@@ -47,7 +53,9 @@ export function Tabs({ project, sessions, current }: { project: string; sessions
   return (
     <div className="tabs-bar">
       <div className="tabs" role="tablist" aria-label="Sessions in this project">
-        {shown.map((s) => (
+        {shown.map((s) => {
+          const dot = tabState(s, live[s.id]);
+          return (
           <button
             key={s.id}
             type="button"
@@ -57,11 +65,12 @@ export function Tabs({ project, sessions, current }: { project: string; sessions
             title={sessionName(s)}
             onClick={() => openSession(project, s.id)}
           >
-            <span className={`tab-dot ${state(s)}${s.live === "busy" ? " pulse" : ""}`} aria-hidden="true" />
+            <span className={`tab-dot ${dot}${dot === "running" ? " pulse" : ""}`} aria-hidden="true" />
             <span className="tab-name">{sessionName(s)}</span>
-            <span className="tab-ago mono">{s.live === "notLive" ? ago(s.modifiedMs, now) : state(s)}</span>
+            <span className="tab-ago mono">{dot === "idle" ? ago(s.modifiedMs, now) : dot === "waiting" ? "needs you" : dot}</span>
           </button>
-        ))}
+          );
+        })}
       </div>
       {older.length > 0 && (
         <div

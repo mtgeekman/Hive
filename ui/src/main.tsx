@@ -16,7 +16,7 @@ async function boot() {
   // `npm run dev` in a plain browser has no shell to talk to: preview against the fake.
   if (import.meta.env.DEV && !inTauri()) {
     const { createFake } = await import("./fake");
-    setIpc(createFake());
+    setIpc(createFake({ autoReply: true }));
   }
   const root = document.getElementById("root");
   if (!root) throw new Error("index.html has no #root element");

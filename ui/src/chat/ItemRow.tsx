@@ -85,7 +85,7 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
       return (
         <div className="prompt">
           <div className="prompt-bubble">
-            {body.queued && <div className="prompt-note">Queued while Claude was working</div>}
+            {body.queued && <div className="prompt-note">Sent while Claude was working</div>}
             <div className="prompt-text">{body.text}</div>
             {body.attachments.length > 0 && <Attachments session={session} item={item} />}
           </div>

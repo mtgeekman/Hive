@@ -1,0 +1,253 @@
+// The composer, as the canvas draws it: the message, its attachments, the model and permission
+// mode selects, the context and spend readout, and Send that becomes Stop while a turn runs.
+// Enter sends and Shift+Enter starts a new line; a message sent while a turn runs joins it at the
+// CLI's next step (probe p23). Focusing it starts the session's process (pre-warm, D8).
+
+import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { useNow } from "../clock";
+import type { OutgoingAttachment } from "../generated/core";
+import { useHive } from "../store";
+import { tokens } from "./format";
+import { canSend, dollars, MODES, placeholder, runningFor, working } from "./live";
+
+/** What an attachment may be, as the engine checks it again (the API's limits). */
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+export const IMAGE_MAX = 5 * 1024 * 1024;
+export const PDF_MAX = 32 * 1024 * 1024;
+export const TEXT_MAX = 1024 * 1024;
+
+/** An attachment ready to send, with what the composer shows for it. */
+export type Attached = { name: string; attachment: OutgoingAttachment };
+
+/** Text the user typed per session, kept while another tab shows. */
+const typed = new Map<string, string>();
+
+function base64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
+    reader.onerror = () => reject(reader.error ?? new Error("the file could not be read"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** A file as an attachment, or why it cannot be one. */
+export async function attach(file: File): Promise<Attached | string> {
+  const name = file.name || "pasted file";
+  if (IMAGE_TYPES.includes(file.type)) {
+    if (file.size > IMAGE_MAX) return `${name} is over 5 MB, the most an image can be.`;
+    return { name, attachment: { kind: "image", mediaType: file.type, data: await base64(file) } };
+  }
+  if (file.type === "application/pdf" || name.toLowerCase().endsWith(".pdf")) {
+    if (file.size > PDF_MAX) return `${name} is over 32 MB, the most a PDF can be.`;
+    return { name, attachment: { kind: "pdf", title: name, data: await base64(file) } };
+  }
+  if (file.size > TEXT_MAX) return `${name} is over 1 MB, the most a text file can be.`;
+  const text = await file.text();
+  // A file that does not read as text (a NUL or a broken character) is not sent as text.
+  if (text.includes("\u0000") || text.includes("�")) {
+    return `${name} is not a text file, an image or a PDF, so it cannot be attached.`;
+  }
+  return { name, attachment: { kind: "text", title: name, text } };
+}
+
+export function Composer({ session }: { session: string }) {
+  const live = useHive((s) => s.live[session]);
+  const draft = useHive((s) => s.drafts[session]);
+  const where = useHive((s) => s.whereabouts[session]);
+  const facts = useHive((s) => s.facts[session]);
+  const choices = useHive((s) => s.choices[session]);
+  const warm = useHive((s) => s.warm);
+  const send = useHive((s) => s.send);
+  const interrupt = useHive((s) => s.interrupt);
+  const setModel = useHive((s) => s.setModel);
+  const setMode = useHive((s) => s.setMode);
+  const now = useNow();
+  const [text, setText] = useState(() => typed.get(session) ?? "");
+  const [attached, setAttached] = useState<Attached[]>([]);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const last = useRef<string | null>(null);
+
+  const busy = working(live);
+  const allowed = canSend(where);
+  const unknownRefusal = live?.process.kind === "asleep" && !!live.notice?.includes("Live status is unknown");
+
+  useEffect(() => {
+    typed.set(session, text);
+  }, [session, text]);
+
+  // A resume the engine refused gives the message back, so it is not lost.
+  useEffect(() => {
+    if (live?.process.kind === "asleep" && live.notice?.includes("did not resume") && last.current !== null) {
+      setText((now) => now || last.current!);
+      last.current = null;
+    }
+  }, [live?.process.kind, live?.notice]);
+
+  async function add(files: FileList | File[]) {
+    const results = await Promise.all([...files].map(attach));
+    const ok = results.filter((r): r is Attached => typeof r !== "string");
+    const bad = results.filter((r): r is string => typeof r === "string");
+    setAttached((now) => [...now, ...ok]);
+    setRefused(bad.length > 0 ? bad.join(" ") : null);
+  }
+
+  async function submit(resumeUnknown = false) {
+    const message = text.trim();
+    if ((message === "" && attached.length === 0) || sending || !allowed) return;
+    setSending(true);
+    const sent = await send(session, message, attached.map((a) => a.attachment), resumeUnknown);
+    setSending(false);
+    if (sent) {
+      last.current = message;
+      setText("");
+      setAttached([]);
+      setRefused(null);
+    }
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void submit();
+    }
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = [...e.clipboardData.files];
+    if (files.length > 0) {
+      e.preventDefault();
+      void add(files);
+    }
+  }
+
+  function onDrop(e: DragEvent<HTMLDivElement>) {
+    if (e.dataTransfer.files.length === 0) return;
+    e.preventDefault();
+    void add(e.dataTransfer.files);
+  }
+
+  const models = live?.info?.models ?? [];
+  const model = choices?.model ?? "";
+  const mode = choices?.mode ?? live?.mode ?? "default";
+  const readout = [
+    facts?.context != null ? tokens(facts.context) : null,
+    live ? dollars(live.spendUsd) : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
+
+  return (
+    <div className="composer-area" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+      {busy && live?.turn.kind === "working" && (
+        <div className="working-line mono" role="status">
+          <span className="pill-dot running pulse" aria-hidden="true" />
+          Working · {runningFor(live.turn.sinceMs, now)} · Esc to interrupt
+        </div>
+      )}
+      {live?.notice && (
+        <div className="composer-notice" role="alert">
+          {live.notice}
+          {unknownRefusal && (
+            <button type="button" className="button" onClick={() => void submit(true)}>
+              Resume anyway
+            </button>
+          )}
+        </div>
+      )}
+      {refused && <div className="composer-notice" role="alert">{refused}</div>}
+      <div className={`composer${allowed ? "" : " disabled"}`}>
+        {attached.length > 0 && (
+          <ul className="composer-attachments" aria-label="Attachments">
+            {attached.map((a, i) => (
+              <li key={`${a.name}-${i}`} className="attachment">
+                {a.name}
+                <button
+                  type="button"
+                  className="attachment-remove"
+                  aria-label={`Remove ${a.name}`}
+                  onClick={() => setAttached((now) => now.filter((_, j) => j !== i))}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <textarea
+          className="composer-input"
+          aria-label="Message"
+          rows={2}
+          value={text}
+          disabled={!allowed}
+          placeholder={allowed ? placeholder(live, draft) : "This session is live in another window"}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+          onFocus={() => warm(session)}
+        />
+        <div className="composer-bar">
+          <button type="button" className="button bare" disabled={!allowed} onClick={() => picker.current?.click()}>
+            Attach
+          </button>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            aria-label="Attach files"
+            onChange={(e) => {
+              if (e.target.files) void add(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <select
+            aria-label="Model"
+            className="composer-select"
+            value={model}
+            disabled={!allowed}
+            onChange={(e) => setModel(session, e.target.value)}
+          >
+            <option value="">{live?.model ?? facts?.model ?? "Model"}</option>
+            {models.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Permission mode"
+            className="composer-select"
+            value={mode}
+            disabled={!allowed}
+            onChange={(e) => setMode(session, e.target.value)}
+          >
+            {MODES.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <span className="composer-readout mono">{readout}</span>
+          {busy && (
+            <button type="button" className="button" onClick={() => interrupt(session)}>
+              Stop
+            </button>
+          )}
+          {(!busy || text.trim() !== "" || attached.length > 0) && (
+            <button
+              type="button"
+              className="button accent"
+              disabled={!allowed || sending || (text.trim() === "" && attached.length === 0)}
+              onClick={() => void submit()}
+            >
+              Send
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

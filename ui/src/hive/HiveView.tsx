@@ -650,6 +650,7 @@ export function HiveView({ active }: { active: boolean }) {
         onNewRegion={() => setPaint(newPaint())}
         onTidy={() => void tidy()}
         onFit={() => setCamera(fitCamera())}
+        onAddProject={() => void useHive.getState().addProject()}
       />
     </>
   );

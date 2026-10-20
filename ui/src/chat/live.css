@@ -1,0 +1,219 @@
+/* The live chat (Phase 5b): the composer, the working line, messages on their way, the reply
+   streaming in, permission cards and decision notes. */
+
+.composer-area {
+  flex: none;
+  padding: 10px 24px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--panel-raised);
+}
+
+.working-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--blue-text);
+}
+
+.working-line .pill-dot {
+  background: var(--blue);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .working-line .pulse {
+    animation: hive-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+.composer-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--coral-edge);
+  border-radius: 8px;
+  background: var(--coral-ground);
+  color: var(--coral);
+  font-size: 13px;
+}
+
+.composer {
+  border: 1px solid var(--edge-strong);
+  border-radius: 12px;
+  background: var(--ground);
+}
+
+.composer:focus-within {
+  border-color: var(--honey-edge);
+}
+
+.composer.disabled {
+  opacity: 0.6;
+}
+
+.composer-input {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  max-height: 240px;
+  padding: 12px 14px 6px;
+  resize: vertical;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.composer-input::placeholder {
+  color: var(--text-faint);
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 8px;
+}
+
+.composer-select {
+  height: 32px;
+  padding: 0 8px;
+  max-width: 200px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 12px;
+}
+
+.composer-readout {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px 0;
+  list-style: none;
+}
+
+.attachment-remove {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.button.bare {
+  border-color: transparent;
+}
+
+.button.danger {
+  border-color: var(--coral-edge);
+  color: var(--coral);
+}
+
+.prompt.sent .prompt-bubble {
+  opacity: 0.7;
+}
+
+.prompt-note.sending {
+  color: var(--text-faint);
+}
+
+.reply.streaming .reply-body {
+  border-left: 2px solid var(--blue);
+  padding-left: 10px;
+}
+
+.thinking-live {
+  color: var(--text-faint);
+}
+
+.permission-card {
+  margin: 10px 0 14px 40px;
+  padding: 14px 16px;
+  border: 1px solid var(--honey-edge);
+  border-radius: 12px;
+  background: var(--honey-ground);
+}
+
+.card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.card-title {
+  font-family: var(--font-label);
+  font-weight: 600;
+  color: var(--honey-text);
+}
+
+.card-waited {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.card-subject {
+  margin: 10px 0 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ground);
+  color: var(--text);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.card-description {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.card-why {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.note-row.decision.denied {
+  color: var(--coral);
+}
+
+.read-only-banner.elsewhere {
+  color: var(--honey-text);
+  background: var(--honey-ground);
+}
+
+.tab-dot.waiting,
+.pill.waiting .pill-dot {
+  background: var(--honey);
+}
+
+.pill.waiting {
+  background: var(--honey-ground);
+  color: var(--honey-text);
+}

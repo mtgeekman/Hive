@@ -1,19 +1,31 @@
 // The UI's state (Zustand, ratified for P2 at the Phase 4 open): core's overview and CLI status
 // as the shell last sent them, which view is showing, and the pages of each session opened this
 // run. Opened sessions stay in memory, so switching back to one sends no command (pillar 2).
+// From Phase 5b it also holds each live session's state from the session engine, the text
+// streaming in, and the sessions started in Hive that have no transcript yet.
 
 import { create } from "zustand";
+import { applyChanges, applyDeltas, type Choices, type Draft, targetFor } from "./chat/live";
 import {
   type Cell,
+  type Choice,
   type CliStatus,
   type Item,
+  type LiveState,
+  type OutgoingAttachment,
+  type Overlay,
   type Overview,
   PAGE_ITEMS,
   type Payload,
   type PayloadRef,
   type SessionFacts,
+  type TextDelta,
+  type Whereabouts,
 } from "./generated/core";
-import { errorText, ipc, type Unsubscribe } from "./ipc";
+import { errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
+
+/** How often at most an open session's facts are fetched again while it grows. */
+export const FACTS_EVERY_MS = 500;
 
 export type View = { kind: "hive" } | { kind: "session"; project: string; session: string };
 
@@ -66,12 +78,23 @@ export type HiveStore = {
   paletteOpen: boolean;
   reveal: Reveal | null;
   /**
-   * Side jobs running in Hive's sessions, and sessions waiting on the user. Hive runs no
-   * sessions before Phase 5b, which feeds both (decided at the Phase 4 open); until then they
-   * stay empty and their chips stay hidden.
+   * Side jobs running in Hive's sessions, and sessions waiting on the user (a permission card),
+   * from the live states (Phase 5b feeds the chips Phase 4 built).
    */
   sideJobs: number;
   waiting: Waiting[];
+  /** Each session's live state, as the engine last sent it. */
+  live: Record<string, LiveState>;
+  /** The reply each session is writing, with the text streamed so far. */
+  overlays: Record<string, Overlay | null>;
+  /** Where each session viewed is live: one live elsewhere is read-only, with Fork. */
+  whereabouts: Record<string, Whereabouts>;
+  /** Sessions started in Hive whose transcript does not exist yet: new sessions and forks. */
+  drafts: Record<string, Draft>;
+  /** The composer's model and mode per session, for its next start. */
+  choices: Record<string, Choices>;
+  /** The user asked to close Hive while a turn ran or a card waited. */
+  closeAsked: boolean;
   /** Each open session's facts (model, context, branch, changed files, side jobs). */
   facts: Record<string, SessionFacts>;
   /** Whole payloads and patches fetched for rows, by `sourceKey`. */
@@ -102,6 +125,23 @@ export type HiveStore = {
   setExpanded(key: string, open: boolean): void;
   setPlace(session: string, place: Place): void;
   openLink(url: string): void;
+  /** Starts the session's process unless one runs or the session is live elsewhere. */
+  warm(session: string): void;
+  /** Sends a message; false when it could not be sent (the reason is shown). */
+  send(session: string, text: string, attachments: OutgoingAttachment[], resumeUnknown?: boolean): Promise<boolean>;
+  answer(session: string, requestId: string, choice: Choice): void;
+  interrupt(session: string): void;
+  setModel(session: string, model: string): void;
+  setMode(session: string, mode: string): void;
+  /** A tab for a new session in `project`, run in `cwd`. */
+  newSession(project: string, cwd: string): void;
+  /** A tab for a copy of `session` under a new id, run in Hive. */
+  fork(session: string): void;
+  /** Asks for a folder and opens a new session there; its tile appears once it is written. */
+  addProject(): Promise<void>;
+  checkWhereabouts(session: string): void;
+  /** The answer to the close dialog. */
+  answerClose(close: boolean): void;
 };
 
 const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "checking" } };
@@ -145,6 +185,126 @@ export const useHive = create<HiveStore>()((set, get) => {
     const run = (queues.get(session) ?? Promise.resolve()).then(task);
     queues.set(session, run);
     return run;
+  }
+
+  /** The project a session belongs to: its tile's key, or the project it was started in. */
+  function projectOf(session: string): string | null {
+    const tile = get().overview?.tiles.find((t) => t.sessions.some((s) => s.id === session));
+    return tile?.key ?? get().drafts[session]?.project ?? null;
+  }
+
+  /** The folder a session runs in: its project's path. */
+  function cwdOf(session: string): string | null {
+    const draft = get().drafts[session];
+    if (draft) return draft.cwd;
+    const tile = get().overview?.tiles.find((t) => t.sessions.some((s) => s.id === session));
+    return tile?.path ?? null;
+  }
+
+  /** The chips' counts, from every live state. */
+  function counts(live: Record<string, LiveState>) {
+    const waiting: Waiting[] = [];
+    let sideJobs = 0;
+    for (const state of Object.values(live)) {
+      if (state.cards.length > 0) waiting.push({ project: projectOf(state.session) ?? "", session: state.session });
+      sideJobs += state.jobs.filter((job) => job.state === "started").length;
+    }
+    return { waiting, sideJobs };
+  }
+
+  /** Takes a live state unless a newer one is shown; its overlay is the reply as of then. */
+  function takeLive(state: LiveState) {
+    const shown = get().live[state.session];
+    if (shown && shown.revision > state.revision) return;
+    // Text streamed before this state is in its overlay already.
+    pending = pending.filter((delta) => delta.session !== state.session);
+    const live = { ...get().live, [state.session]: state };
+    set({ live, overlays: { ...get().overlays, [state.session]: state.overlay }, ...counts(live) });
+  }
+
+  /**
+   * Streamed text, batched once per animation frame (D5's render discipline): every delta that
+   * arrived since the last frame is applied in one store change.
+   */
+  let pending: TextDelta[] = [];
+  let frame: number | null = null;
+  function takeText(delta: TextDelta) {
+    pending.push(delta);
+    if (frame !== null) return;
+    const flush = () => {
+      frame = null;
+      const deltas = pending;
+      pending = [];
+      if (deltas.length === 0) return;
+      const overlays = { ...get().overlays };
+      const bySession = new Map<string, TextDelta[]>();
+      for (const delta of deltas) bySession.set(delta.session, [...(bySession.get(delta.session) ?? []), delta]);
+      for (const [session, list] of bySession) overlays[session] = applyDeltas(overlays[session], list);
+      set({ overlays });
+    };
+    frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(flush) : (setTimeout(flush, 16) as unknown as number);
+  }
+
+  /** Rows read from a session's transcript as it grew. */
+  function grew(event: GrewEvent) {
+    const { session } = event;
+    return queued(session, async () => {
+      const state = get().sessions[session];
+      if (!state) return;
+      if (event.error !== null) {
+        patchSession(session, { error: event.error });
+        return;
+      }
+      if (event.opened) {
+        // Its transcript has just appeared: it is no longer a draft, and resumes from now on.
+        const drafts = { ...get().drafts };
+        delete drafts[session];
+        set({ drafts });
+        if (state.items.length === 0) {
+          patchSession(session, {
+            items: event.opened.items,
+            more: event.opened.more,
+            complete: event.opened.complete,
+            loading: false,
+          });
+        }
+      }
+      if (event.changes.length > 0) {
+        const now = get().sessions[session]!;
+        patchSession(session, { items: applyChanges(now.items, event.changes) });
+      }
+      factsSoon(session);
+    });
+  }
+
+  /** Fetches a growing session's facts at most every `FACTS_EVERY_MS`. */
+  const factsTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  function factsSoon(session: string) {
+    if (factsTimers.has(session)) return;
+    factsTimers.set(
+      session,
+      setTimeout(() => {
+        factsTimers.delete(session);
+        void fetchFacts(session);
+      }, FACTS_EVERY_MS),
+    );
+  }
+
+  /** A command to the engine; a failure is shown, never thrown. */
+  function engineCommand(command: () => Promise<void>) {
+    command().catch((e: unknown) => set({ error: errorText(e) }));
+  }
+
+  /** A tab for a session Hive starts, with nothing read yet. */
+  function draftTab(project: string, session: string, draft: Draft) {
+    set({
+      drafts: { ...get().drafts, [session]: draft },
+      sessions: {
+        ...get().sessions,
+        [session]: { items: [], more: false, complete: true, loading: false, waiting: false, error: null },
+      },
+      view: { kind: "session", project, session },
+    });
   }
 
   /** An open session's facts, fetched again whenever its items are. */
@@ -244,6 +404,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     reveal: null,
     sideJobs: 0,
     waiting: [],
+    live: {},
+    overlays: {},
+    whereabouts: {},
+    drafts: {},
+    choices: {},
+    closeAsked: false,
     facts: {},
     payloads: {},
     patches: {},
@@ -259,6 +425,10 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onOverview(takeOverview),
         ipc().onCliStatus((cli) => set({ cli })),
         ipc().onHistory(({ session, error }) => void historyRead(session, error)),
+        ipc().onLive(takeLive),
+        ipc().onText(takeText),
+        ipc().onGrew((event) => void grew(event)),
+        ipc().onCloseAsked(() => set({ closeAsked: true })),
       ]).then((settled) => {
         for (const result of settled) {
           if (result.status === "fulfilled") offs.push(result.value);
@@ -280,6 +450,10 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc()
           .cliStatus()
           .then((cli) => set({ cli }))
+          .catch((e) => set({ error: errorText(e) }));
+        ipc()
+          .liveStates()
+          .then((states) => states.forEach(takeLive))
           .catch((e) => set({ error: errorText(e) }));
       });
       return () => {
@@ -383,6 +557,83 @@ export const useHive = create<HiveStore>()((set, get) => {
       ipc()
         .openLink(url)
         .catch((e: unknown) => set({ error: errorText(e) }));
+    },
+
+    warm(session) {
+      const where = get().whereabouts[session];
+      // Never for a session live elsewhere, or with live status unknown (the engine would refuse).
+      if (where?.kind === "elsewhere" || where?.kind === "unknown") return;
+      const process = get().live[session]?.process.kind;
+      if (process === "live" || process === "starting") return;
+      const cwd = cwdOf(session);
+      if (cwd === null) return;
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session]);
+      engineCommand(() => ipc().warm(target));
+    },
+
+    async send(session, text, attachments, resumeUnknown = false) {
+      const cwd = cwdOf(session);
+      if (cwd === null) {
+        set({ error: "Hive does not know this project's folder, so it cannot start a session there." });
+        return false;
+      }
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown);
+      try {
+        await ipc().send(target, { uuid: crypto.randomUUID(), text, attachments });
+        return true;
+      } catch (e) {
+        set({ error: errorText(e) });
+        return false;
+      }
+    },
+
+    answer(session, requestId, choice) {
+      engineCommand(() => ipc().answer(session, requestId, choice));
+    },
+    interrupt(session) {
+      engineCommand(() => ipc().interrupt(session));
+    },
+    setModel(session, model) {
+      const choices = { ...get().choices, [session]: { model, mode: get().choices[session]?.mode ?? null } };
+      set({ choices });
+      if (get().live[session]?.process.kind === "live") engineCommand(() => ipc().setModel(session, model));
+    },
+    setMode(session, mode) {
+      const choices = { ...get().choices, [session]: { model: get().choices[session]?.model ?? null, mode } };
+      set({ choices });
+      if (get().live[session]?.process.kind === "live") engineCommand(() => ipc().setMode(session, mode));
+    },
+
+    newSession(project, cwd) {
+      draftTab(project, crypto.randomUUID(), { project, cwd, start: { kind: "new" } });
+    },
+    fork(session) {
+      const project = projectOf(session);
+      const cwd = cwdOf(session);
+      if (project === null || cwd === null) {
+        set({ error: "Hive does not know this session's folder, so it cannot fork it." });
+        return;
+      }
+      draftTab(project, crypto.randomUUID(), { project, cwd, start: { kind: "fork", from: session } });
+    },
+    async addProject() {
+      try {
+        const folder = await ipc().pickFolder();
+        if (folder !== null) get().newSession(folder, folder);
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    checkWhereabouts(session) {
+      if (get().drafts[session]) return;
+      ipc()
+        .whereabouts(session)
+        .then((where) => set({ whereabouts: { ...get().whereabouts, [session]: where } }))
+        .catch((e: unknown) => set({ error: errorText(e) }));
+    },
+    answerClose(close) {
+      if (close) engineCommand(() => ipc().quit());
+      else set({ closeAsked: false });
     },
   };
 });

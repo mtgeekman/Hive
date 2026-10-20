@@ -1,0 +1,177 @@
+// What the chat shows of a live session beside the rows read from its transcript: messages on
+// their way, the reply being written, permission cards; and the composer's rules. The transcript
+// stays the truth (decided at the Phase 5 open): each of these goes once its line is read.
+
+import type {
+  Change,
+  Item,
+  LiveState,
+  Overlay,
+  OverlayBlock,
+  SentPrompt,
+  Start,
+  Target,
+  TextDelta,
+  Whereabouts,
+} from "../generated/core";
+
+/**
+ * Items with `changes` applied, in file order. An upsert replaces the item with its id; a new one
+ * goes in only at or after the first item shown, since one before it belongs to a page not
+ * fetched yet (that page is read from core's model, which has the change). A remove takes the
+ * item out.
+ */
+export function applyChanges(items: Item[], changes: Change[]): Item[] {
+  if (changes.length === 0) return items;
+  const first = items[0]?.pos ?? -Infinity;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  for (const change of changes) {
+    if (change.op === "remove") byId.delete(change.id);
+    else if (byId.has(change.item.id) || change.item.pos >= first) byId.set(change.item.id, change.item);
+  }
+  return [...byId.values()].sort((a, b) => a.pos - b.pos);
+}
+
+/** The reply being written with `deltas` streamed in; a delta for another reply starts afresh. */
+export function applyDeltas(overlay: Overlay | null | undefined, deltas: TextDelta[]): Overlay | null {
+  let current = overlay ?? null;
+  for (const delta of deltas) {
+    const blocks = current && current.messageId === delta.messageId ? [...current.blocks] : [];
+    const at = blocks.findIndex((b) => b.index === delta.index);
+    if (at >= 0) blocks[at] = { ...blocks[at]!, text: blocks[at]!.text + delta.text };
+    else blocks.push({ index: delta.index, kind: delta.kind, text: delta.text, tool: delta.tool });
+    blocks.sort((a, b) => a.index - b.index);
+    current = { messageId: delta.messageId, blocks };
+  }
+  return current;
+}
+
+/**
+ * The blocks of the reply being written whose transcript lines have not been read yet. A reply's
+ * lines are its blocks in order, one each, so the reply item's block count says how many have
+ * landed.
+ */
+export function unlanded(overlay: Overlay | null | undefined, items: Item[]): OverlayBlock[] {
+  if (!overlay) return [];
+  if (!overlay.messageId) return overlay.blocks;
+  const reply = items.find((item) => item.id === `reply:${overlay.messageId}`);
+  const landed = reply?.body.kind === "reply" ? reply.body.blocks.length : 0;
+  return overlay.blocks.filter((block) => block.index >= landed);
+}
+
+/** Messages sent whose transcript line has not been read yet. */
+export function onTheirWay(live: LiveState | undefined, items: Item[]): SentPrompt[] {
+  if (!live || live.sent.length === 0) return [];
+  const landed = new Set<string>();
+  for (const item of items) {
+    if (item.body.kind === "prompt" && item.body.source) landed.add(item.body.source);
+  }
+  return live.sent.filter((prompt) => !landed.has(prompt.uuid));
+}
+
+/** A session started in Hive and not yet written: a new session or a fork. */
+export type Draft = { project: string; cwd: string; start: Start };
+
+/** The composer's model and mode for a session, applied at its next start when it is asleep. */
+export type Choices = { model: string | null; mode: string | null };
+
+/** What the engine needs to start or reach the session's process. */
+export function targetFor(
+  session: string,
+  cwd: string,
+  draft: Draft | undefined,
+  choices: Choices | undefined,
+  resumeUnknown = false,
+): Target {
+  return {
+    session,
+    cwd: draft?.cwd ?? cwd,
+    start: draft?.start ?? { kind: "resume" },
+    model: choices?.model ?? null,
+    mode: choices?.mode ?? null,
+    resumeUnknown,
+  };
+}
+
+/** The permission modes the composer offers (the canvas's four; decided at the 5b open). */
+export const MODES: { value: string; label: string }[] = [
+  { value: "default", label: "Ask before acting" },
+  { value: "acceptEdits", label: "Accept edits" },
+  { value: "plan", label: "Plan only" },
+  { value: "auto", label: "Auto" },
+];
+
+export function working(live: LiveState | undefined): boolean {
+  return live?.turn.kind === "working";
+}
+
+/** Whether the composer may send: not while the session is live in another window. */
+export function canSend(whereabouts: Whereabouts | undefined): boolean {
+  return whereabouts?.kind !== "elsewhere";
+}
+
+/** The composer's placeholder, from what the session is doing (the canvas's wording). */
+export function placeholder(live: LiveState | undefined, draft: Draft | undefined): string {
+  if (live && live.cards.length > 0) return "Reply, or answer the request above";
+  // A message sent mid-turn joins the turn at the CLI's next step (probe p23).
+  if (working(live)) return "Send a message into this turn";
+  if (live?.process.kind === "live" || live?.process.kind === "starting") return "Reply to Claude";
+  if (draft?.start.kind === "fork") return "Message to start the fork";
+  if (draft) return "Message to start this session";
+  return "Message to resume this session";
+}
+
+/** `$0.84`: dollars as the CLI reports them (decided at the 5b open). */
+export function dollars(usd: number): string {
+  return `$${usd.toFixed(2)}`;
+}
+
+/** The waiting time a card shows: `waiting 12s`, `waiting 3m`. */
+export function waited(sinceMs: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - sinceMs) / 1000));
+  if (seconds < 60) return `waiting ${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `waiting ${minutes}m`;
+  return `waiting ${Math.floor(minutes / 60)}h`;
+}
+
+/** How long a turn has run: `41m`, `12s`. */
+export function runningFor(sinceMs: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - sinceMs) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** The text a card shows for what the tool will do: a command, a path, else its input. */
+export function cardSubject(input: string): string {
+  try {
+    const value = JSON.parse(input) as Record<string, unknown>;
+    for (const key of ["command", "file_path", "path", "url", "pattern", "description"]) {
+      const field = value[key];
+      if (typeof field === "string" && field) return field;
+    }
+  } catch {
+    // A cut preview is not whole JSON; it is shown as it is.
+  }
+  return input;
+}
+
+/** The card's heading. */
+export function cardTitle(tool: string): string {
+  switch (tool) {
+    case "Bash":
+    case "PowerShell":
+      return "Claude wants to run a command";
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+    case "NotebookEdit":
+      return "Claude wants to edit a file";
+    case "WebFetch":
+    case "WebSearch":
+      return "Claude wants to use the web";
+    default:
+      return `Claude wants to use ${tool}`;
+  }
+}
