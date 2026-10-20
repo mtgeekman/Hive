@@ -73,6 +73,11 @@ export interface Ipc {
   stopSession(session: string): Promise<void>;
   /** Where the session is live: one live elsewhere opens read-only, with Fork. */
   whereabouts(session: string): Promise<Whereabouts>;
+  /**
+   * Reads what a session's transcript gained; the rows come as `session-grew`. For a session
+   * live in another window, whose view follows its file.
+   */
+  followSession(session: string): Promise<void>;
   /** Asks the user for a project folder; `null` when cancelled. */
   pickFolder(): Promise<string | null>;
   /** Closes Hive, after the user agreed to stop what runs. */
@@ -121,6 +126,7 @@ export const tauriIpc: Ipc = {
   setMode: (session, mode) => invoke("set_mode", { session, mode }),
   stopSession: (session) => invoke("stop_session", { session }),
   whereabouts: (session) => invoke("whereabouts", { session }),
+  followSession: (session) => invoke("follow_session", { session }),
   pickFolder: () => invoke("pick_folder"),
   quit: () => invoke("quit"),
   onOverview: (handler) => subscribe("overview", handler),

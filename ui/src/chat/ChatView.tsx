@@ -5,7 +5,7 @@
 
 import { useEffect } from "react";
 import { useNow } from "../clock";
-import type { SessionSummary } from "../generated/core";
+import type { SessionSummary, Whereabouts } from "../generated/core";
 import { freshness, tint } from "../hive/fade";
 import { useHive } from "../store";
 import { Composer } from "./Composer";
@@ -17,6 +17,26 @@ import { Transcript } from "./Transcript";
 import "./chat.css";
 import "./code.css";
 import "./live.css";
+
+/** How often a session live in another window is read for growth while it is in view. */
+export const FOLLOW_EVERY_MS = 1000;
+
+/**
+ * While a session live in another window (or whose live status is unknown) is in view and Hive
+ * has focus, its transcript is read every second, so the read-only view follows it (spec D9; the
+ * plan's 5b default). Hive's own sessions are followed on the engine's hints instead.
+ */
+function useFollowElsewhere(session: string | null, where: Whereabouts | undefined) {
+  const followSession = useHive((s) => s.followSession);
+  const outside = where?.kind === "elsewhere" || where?.kind === "unknown";
+  useEffect(() => {
+    if (!session || !outside) return;
+    const timer = setInterval(() => {
+      if (document.hasFocus()) followSession(session);
+    }, FOLLOW_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [session, outside, followSession]);
+}
 
 /** The last part of a folder path, for a project Hive has no tile for yet. */
 function folderName(path: string): string {
@@ -81,6 +101,8 @@ export function ChatView() {
   const now = useNow();
   const session = view.kind === "session" ? view.session : null;
   const revision = overview?.revision;
+  const whereabouts = useHive((s) => (session ? s.whereabouts[session] : undefined));
+  useFollowElsewhere(session, whereabouts);
 
   // Where the session is live, again whenever a new listing may have changed it.
   useEffect(() => {

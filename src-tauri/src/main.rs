@@ -55,6 +55,7 @@ fn main() {
             commands::whereabouts,
             commands::pick_folder,
             commands::quit,
+            commands::follow_session,
             bench::bench_mode,
             bench::bench_config,
             bench::bench_memory,

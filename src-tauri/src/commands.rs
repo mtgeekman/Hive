@@ -216,6 +216,15 @@ pub async fn pick_folder(window: WebviewWindow) -> Result<Option<String>, String
     .map_err(|e| format!("the folder picker failed: {e}"))
 }
 
+/// Reads what a session's transcript gained since the last read and sends it as `session-grew`:
+/// the chat asks every second while a session live in another window is in view and Hive has
+/// focus, so its read-only view follows the file (spec D9). A size check when nothing grew.
+#[tauri::command]
+pub async fn follow_session(app: AppHandle, hive: Hold<'_>, session: String) -> Result<(), String> {
+    crate::engine::follow(&app, &hive, session).await;
+    Ok(())
+}
+
 /// Closes Hive once the user has agreed to stop what runs (`close-asked`).
 #[tauri::command]
 pub fn quit(app: AppHandle) {

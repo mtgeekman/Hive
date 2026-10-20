@@ -66,8 +66,10 @@ pub async fn forward(
     }
 }
 
-/// Reads what the session's transcript gained and sends it to the UI.
-async fn follow(app: &AppHandle, hive: &Arc<Hive>, session: String) {
+/// Reads what the session's transcript gained and sends it to the UI: on the engine's hint for
+/// Hive's own sessions, and on the UI's asking for a session live in another window, whose view
+/// follows its file (`follow_session`).
+pub async fn follow(app: &AppHandle, hive: &Arc<Hive>, session: String) {
     let id = session.clone();
     let grown = match hive.with_window(move |window| window.follow(&id)).await {
         Ok(Ok(grown)) => grown,

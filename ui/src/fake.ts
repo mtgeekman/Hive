@@ -343,6 +343,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     setMode: live.setMode,
     stopSession: live.stopSession,
     whereabouts: live.whereabouts,
+    followSession: live.followSession,
     pickFolder: live.pickFolder,
     quit: live.quit,
     onLive: live.onLive,

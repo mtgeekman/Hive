@@ -25,6 +25,7 @@ export type FakeLive = {
   setMode(session: string, mode: string): Promise<void>;
   stopSession(session: string): Promise<void>;
   whereabouts(session: string): Promise<Whereabouts>;
+  followSession(session: string): Promise<void>;
   pickFolder(): Promise<string | null>;
   quit(): Promise<void>;
   onLive(handler: (state: LiveState) => void): Promise<Unsubscribe>;
@@ -240,6 +241,9 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       // A session the listing shows live under a process Hive did not start is live elsewhere.
       if (live.elsewhere.has(session) || options.listed?.(session)) return { kind: "elsewhere", busy: false };
       return { kind: "notLive" };
+    },
+    async followSession(session) {
+      calls.push(`followSession ${session}`);
     },
     async pickFolder() {
       calls.push("pickFolder");
