@@ -11,7 +11,9 @@ use tokio::time::MissedTickBehavior;
 
 use super::pool::{self, Slot};
 use super::session::{Effect, LiveSession};
-use super::{Call, Command, EngineConfig, Process, Shared, Start, Target, Update, spawn_options};
+use super::{
+    Call, Command, EngineConfig, Process, Refusal, Shared, Start, Target, Update, spawn_options,
+};
 use crate::live::{self, Live, Whereabouts};
 
 const TICK: Duration = Duration::from_millis(100);
@@ -208,23 +210,23 @@ impl Owner {
             return;
         }
         let why = match live.whereabouts(&session, &pids) {
-            Whereabouts::Elsewhere { .. } => Some(
+            Whereabouts::Elsewhere { .. } => Some((
                 "This session is live in another window, so Hive did not resume it. Fork it to \
-                 go on in Hive."
-                    .to_owned(),
-            ),
-            Whereabouts::Unknown if !entry.target.resume_unknown => Some(
+                 go on in Hive.",
+                Refusal::Elsewhere,
+            )),
+            Whereabouts::Unknown if !entry.target.resume_unknown => Some((
                 "Live status is unknown, so Hive did not resume this session. Resume it anyway \
-                 to go on."
-                    .to_owned(),
-            ),
+                 to go on.",
+                Refusal::Unknown,
+            )),
             _ => None,
         };
         match why {
-            Some(why) => {
+            Some((why, refusal)) => {
                 entry.held.clear();
                 entry.live.state.sent.clear();
-                entry.live.refused(why);
+                entry.live.refused(why.to_owned(), Some(refusal));
             }
             None => {
                 // A failure is in the session's notice.
@@ -242,7 +244,7 @@ impl Owner {
                 let why = format!("Hive could not start claude: {e}");
                 entry.held.clear();
                 entry.live.state.sent.clear();
-                entry.live.refused(why.clone());
+                entry.live.refused(why.clone(), None);
                 return Err(why);
             }
         };

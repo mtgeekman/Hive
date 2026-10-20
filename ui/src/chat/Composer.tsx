@@ -72,7 +72,7 @@ export function Composer({ session }: { session: string }) {
 
   const busy = working(live);
   const allowed = canSend(where);
-  const unknownRefusal = live?.process.kind === "asleep" && !!live.notice?.includes("Live status is unknown");
+  const unknownRefusal = live?.process.kind === "asleep" && live.refused?.kind === "unknown";
 
   useEffect(() => {
     typed.set(session, text);
@@ -80,13 +80,13 @@ export function Composer({ session }: { session: string }) {
 
   // A resume the engine refused gives the message back, so it is not lost.
   useEffect(() => {
-    if (live?.process.kind === "asleep" && live.notice?.includes("did not resume") && last.current !== null) {
+    if (live?.process.kind === "asleep" && live.refused && last.current !== null) {
       // Taken now: the updater runs later, after the ref is cleared (review R2).
       const back = last.current;
       last.current = null;
       setText((now) => now || back);
     }
-  }, [live?.process.kind, live?.notice]);
+  }, [live?.process.kind, live?.refused]);
 
   async function add(files: FileList | File[]) {
     const results = await Promise.all([...files].map(attach));

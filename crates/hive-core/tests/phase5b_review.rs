@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hive_core::engine::{Engine, EngineConfig, LiveState, Process, Start, Target, Update};
+use hive_core::engine::{Engine, EngineConfig, LiveState, Process, Refusal, Start, Target, Update};
 use tokio::sync::mpsc;
 
 fn fake_claude() -> PathBuf {
@@ -36,16 +36,15 @@ fn target(session: &str, cwd: &Path) -> Target {
     }
 }
 
+/// Each process's permission mode and model, in the order they started.
+type Started = Arc<Mutex<Vec<(Option<String>, Option<String>)>>>;
+
 /// An engine whose processes replay p10, with `agents` as the live listing (`None`: the listing
 /// fails); it records each process's permission mode.
-fn engine(
+fn start_engine(
     dir: &Path,
     agents: Option<&str>,
-) -> (
-    Engine,
-    mpsc::UnboundedReceiver<Update>,
-    Arc<Mutex<Vec<(Option<String>, Option<String>)>>>,
-) {
+) -> (Engine, mpsc::UnboundedReceiver<Update>, Started) {
     let file = dir.join("agents.json");
     if let Some(text) = agents {
         std::fs::write(&file, text).unwrap();
@@ -90,7 +89,7 @@ async fn until(
 #[tokio::test(flavor = "multi_thread")]
 async fn r9_a_mode_chosen_while_the_process_starts_goes_with_it() {
     let tmp = tempfile::tempdir().unwrap();
-    let (engine, mut updates, modes) = engine(tmp.path(), Some("[]"));
+    let (engine, mut updates, modes) = start_engine(tmp.path(), Some("[]"));
     engine.warm(target("s1", tmp.path())).await.unwrap();
     // The check before a resume is still running: the process has not started.
     assert_eq!(
@@ -105,4 +104,29 @@ async fn r9_a_mode_chosen_while_the_process_starts_goes_with_it() {
         [(Some("plan".to_owned()), Some("haiku".to_owned()))]
     );
     engine.stop("s1").await.unwrap();
+}
+
+/// Review R7: a refused resume says why as a kind the UI can rely on, not only as text.
+#[tokio::test(flavor = "multi_thread")]
+async fn r7_a_refused_resume_carries_its_kind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let listing =
+        r#"[{"pid": 999999, "sessionId": "s1", "status": "idle", "kind": "interactive"}]"#;
+    let (engine, mut updates, _) = start_engine(tmp.path(), Some(listing));
+    engine.warm(target("s1", tmp.path())).await.unwrap();
+    let state = until(&mut updates, |s| s.process == Process::Asleep).await;
+    assert_eq!(state.refused, Some(Refusal::Elsewhere));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (engine, mut updates, _) = start_engine(tmp.path(), None);
+    engine.warm(target("s2", tmp.path())).await.unwrap();
+    let state = until(&mut updates, |s| s.process == Process::Asleep).await;
+    assert_eq!(state.refused, Some(Refusal::Unknown));
+    // Going ahead clears it.
+    let mut ahead = target("s2", tmp.path());
+    ahead.resume_unknown = true;
+    engine.warm(ahead).await.unwrap();
+    let state = until(&mut updates, |s| matches!(s.process, Process::Live { .. })).await;
+    assert_eq!(state.refused, None);
+    engine.stop("s2").await.unwrap();
 }

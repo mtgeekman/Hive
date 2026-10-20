@@ -249,6 +249,9 @@ pub struct LiveState {
     /// What went wrong last: a request that got no answer, a process that ended, a resume
     /// refused.
     pub notice: Option<String>,
+    /// Why the last resume was refused, while the session stays asleep for it; the UI acts on
+    /// this (Resume anyway, giving the message back), never on the notice's words (review R7).
+    pub refused: Option<Refusal>,
     /// From `initialize`: what the selects and the slash-command list offer.
     pub info: Option<SessionInfo>,
 }
@@ -271,6 +274,7 @@ impl LiveState {
             jobs: Vec::new(),
             overlay: None,
             notice: None,
+            refused: None,
             info: None,
         }
     }
@@ -279,6 +283,16 @@ impl LiveState {
     pub fn needs_you(&self) -> bool {
         !self.cards.is_empty()
     }
+}
+
+/// Why Hive did not resume a session (spec D9 and Defaults, Collisions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Refusal {
+    /// It is live in another window; forking goes on in Hive.
+    Elsewhere,
+    /// Live status is unknown; the user may resume anyway.
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

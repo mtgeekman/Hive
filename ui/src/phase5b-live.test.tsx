@@ -69,6 +69,7 @@ function liveState(patch: Partial<LiveState>): LiveState {
     jobs: [],
     overlay: null,
     notice: null,
+    refused: null,
     info: null,
     ...patch,
   };

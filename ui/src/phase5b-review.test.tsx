@@ -46,6 +46,7 @@ function refusedState(session: string, patch: Partial<LiveState>): LiveState {
     overlay: null,
     notice: null,
     info: null,
+    refused: null,
     ...patch,
   };
 }
@@ -60,9 +61,29 @@ describe("phase 5b review", () => {
       fake.live.emitState(
         refusedState(session, {
           notice: "This session is live in another window, so Hive did not resume it. Fork it to go on in Hive.",
+          refused: { kind: "elsewhere" },
         }),
       ),
     );
     await waitFor(() => expect(message().value).toBe("carry on with the stash work"));
+  });
+
+  test("R7: Resume anyway follows the refusal's kind, whatever its notice says", async () => {
+    const session = await openCinder();
+    fireEvent.change(message(), { target: { value: "go on" } });
+    fireEvent.keyDown(message(), { key: "Enter" });
+    await waitFor(() => expect(message().value).toBe(""));
+    act(() =>
+      fake.live.emitState(refusedState(session, { notice: "Hive could not tell where this session runs.", refused: { kind: "unknown" } })),
+    );
+    expect(await screen.findByRole("button", { name: "Resume anyway" })).toBeDefined();
+    await waitFor(() => expect(message().value).toBe("go on"));
+    // A refusal of another kind offers no Resume anyway.
+    act(() =>
+      fake.live.emitState(
+        refusedState(session, { revision: 901, notice: "Live status is unknown, but this is not that.", refused: { kind: "elsewhere" } }),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Resume anyway" })).toBeNull());
   });
 });

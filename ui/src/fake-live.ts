@@ -100,6 +100,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       jobs: [],
       overlay: null,
       notice: null,
+      refused: null,
       info: null,
     };
   }

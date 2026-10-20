@@ -6,8 +6,8 @@ use ts_rs::{Config, TS};
 
 use crate::engine::{
     Choice, CommandChoice, Decision, LiveJob, LiveState, ModelChoice, Outgoing, OutgoingAttachment,
-    Overlay, OverlayBlock, PermissionCard, Process, SentPrompt, SessionInfo, Start, Target,
-    TextDelta, Turn,
+    Overlay, OverlayBlock, PermissionCard, Process, Refusal, SentPrompt, SessionInfo, Start,
+    Target, TextDelta, Turn,
 };
 use crate::index::{Index, Project, Session, TitleFrom};
 use crate::layout::{Cell, Region};
@@ -79,6 +79,7 @@ pub fn typescript() -> String {
         Choice::decl(&cfg),
         LiveState::decl(&cfg),
         Process::decl(&cfg),
+        Refusal::decl(&cfg),
         Turn::decl(&cfg),
         PermissionCard::decl(&cfg),
         Decision::decl(&cfg),

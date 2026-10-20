@@ -13,7 +13,7 @@ use hive_protocol::{
 use serde_json::Value;
 
 use super::{
-    Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process,
+    Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process, Refusal,
     SentPrompt, SessionInfo, TextDelta, Turn,
 };
 use crate::render::PREVIEW_BYTES;
@@ -99,6 +99,7 @@ impl LiveSession {
     pub fn starting(&mut self) {
         self.state.process = Process::Starting;
         self.state.notice = None;
+        self.state.refused = None;
         self.changed = true;
     }
 
@@ -109,10 +110,11 @@ impl LiveSession {
         vec![self.ask(Request::Initialize, now)]
     }
 
-    /// The process could not be started, or a resume was refused.
-    pub fn refused(&mut self, why: String) {
+    /// The process could not be started, or a resume was refused (`refusal`).
+    pub fn refused(&mut self, why: String, refusal: Option<Refusal>) {
         self.state.process = Process::Asleep;
         self.state.notice = Some(why);
+        self.state.refused = refusal;
         self.changed = true;
     }
 
