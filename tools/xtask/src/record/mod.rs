@@ -197,8 +197,30 @@ fn require_new_probes(dest: &Path, version: &str, probes: &[String]) -> Result<(
 /// Copies the sanitized new probes from `staged` into the version folder `dest` and adds them to
 /// its `index.json`, each with the date it was recorded, and returns how many files it wrote.
 /// Nothing of the probes already there is touched. The index is written last, through a
-/// temporary file, so a copy that fails leaves the index without the new probes.
+/// temporary file; a copy or write that fails takes back everything this call copied (review
+/// R15), so the folder holds no fixture its index does not list.
 fn add_to_fixtures(staged: &Path, dest: &Path, probes: &[String]) -> Result<usize, String> {
+    let mut placed = Vec::new();
+    let added = add_files(staged, dest, probes, &mut placed);
+    if added.is_err() {
+        for path in placed.iter().rev() {
+            let _ = if path.is_dir() {
+                fs::remove_dir_all(path)
+            } else {
+                fs::remove_file(path)
+            };
+        }
+    }
+    added
+}
+
+/// [`add_to_fixtures`]' work, noting in `placed` each path it created.
+fn add_files(
+    staged: &Path,
+    dest: &Path,
+    probes: &[String],
+    placed: &mut Vec<PathBuf>,
+) -> Result<usize, String> {
     let index_path = dest.join("index.json");
     let before =
         fs::read_to_string(&index_path).map_err(|e| format!("{}: {e}", index_path.display()))?;
@@ -206,12 +228,20 @@ fn add_to_fixtures(staged: &Path, dest: &Path, probes: &[String]) -> Result<usiz
         .map_err(|e| format!("{} is not JSON: {e}", index_path.display()))?;
     let added = read_json(&staged.join("index.json"))?;
     let mut files = 0;
+    let mut place = |from: PathBuf, to: PathBuf| -> Result<usize, String> {
+        if to.exists() {
+            return Err(format!("{} already exists", to.display()));
+        }
+        // Noted before copying, so a copy that stops part-way is taken back too.
+        placed.push(to.clone());
+        copy_new(&from, &to)
+    };
     for probe in probes {
         let stream = Path::new("stream").join(format!("{probe}.jsonl"));
-        files += copy_new(&staged.join(&stream), &dest.join(&stream))?;
+        files += place(staged.join(&stream), dest.join(&stream))?;
         let transcripts = Path::new("transcripts").join(probe);
         if staged.join(&transcripts).exists() {
-            files += copy_new(&staged.join(&transcripts), &dest.join(&transcripts))?;
+            files += place(staged.join(&transcripts), dest.join(&transcripts))?;
         }
         let mut entry = added["probes"][probe.as_str()].clone();
         entry["recorded"] = added["recorded"].clone();
@@ -223,6 +253,7 @@ fn add_to_fixtures(staged: &Path, dest: &Path, probes: &[String]) -> Result<usiz
         text.push('\n');
     }
     let temporary = dest.join("index.json.new");
+    placed.push(temporary.clone());
     fs::write(&temporary, text).map_err(|e| format!("{}: {e}", temporary.display()))?;
     fs::rename(&temporary, &index_path)
         .map_err(|e| format!("cannot replace {}: {e}", index_path.display()))?;
@@ -721,6 +752,62 @@ mod tests {
                 &dest.join("stream/p23.jsonl")
             )
             .is_err()
+        );
+    }
+
+    /// Review R15: a copy that fails part-way takes back what it copied, so the version folder
+    /// holds no fixture its index does not list, and the probe can be added again.
+    #[test]
+    fn r15_a_failed_add_leaves_the_version_folder_as_it_was() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = recorded_version(tmp.path());
+        let index_before = fs::read_to_string(dest.join("index.json")).unwrap();
+        let staged = tmp.path().join("staged");
+        fs::create_dir_all(staged.join("stream")).unwrap();
+        fs::create_dir_all(staged.join("transcripts/p24")).unwrap();
+        fs::write(
+            staged.join("stream/p23.jsonl"),
+            "a
+",
+        )
+        .unwrap();
+        fs::write(
+            staged.join("stream/p24.jsonl"),
+            "b
+",
+        )
+        .unwrap();
+        fs::write(
+            staged.join("transcripts/p24/s.jsonl"),
+            "t
+",
+        )
+        .unwrap();
+        let added = json!({"cli_version": "2.1.296", "recorded": "2026-10-20",
+            "probes": {"p23": {"sessions": [], "args": {}, "rows": 1},
+                       "p24": {"sessions": ["s"], "args": {}, "rows": 1}}});
+        fs::write(staged.join("index.json"), added.to_string()).unwrap();
+        // Something already sits where p24's transcripts go: its copy fails.
+        fs::create_dir_all(dest.join("transcripts")).unwrap();
+        fs::write(dest.join("transcripts/p24"), "in the way").unwrap();
+
+        let err = add_to_fixtures(&staged, &dest, &["p23".into(), "p24".into()]).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert!(
+            !dest.join("stream/p23.jsonl").exists(),
+            "p23's copy is taken back"
+        );
+        assert!(
+            !dest.join("stream/p24.jsonl").exists(),
+            "p24's copy is taken back"
+        );
+        assert_eq!(
+            fs::read_to_string(dest.join("transcripts/p24")).unwrap(),
+            "in the way"
+        );
+        assert_eq!(
+            fs::read_to_string(dest.join("index.json")).unwrap(),
+            index_before
         );
     }
 
