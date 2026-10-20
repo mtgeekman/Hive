@@ -94,11 +94,13 @@ export function Composer({ session }: { session: string }) {
     focused && query !== null && !closed ? rank(query, commands, (c) => [c.name], commands.length) : [];
   const active = Math.min(selected, Math.max(0, matches.length - 1));
   const optionId = (i: number) => `${listId}-option-${i}`;
+  const activeId = matches.length > 0 ? optionId(active) : undefined;
 
-  // The chosen command stays in view as the arrows move past the list's edge.
+  // The chosen command stays in view as the arrows move past the list's edge; only when the
+  // choice moves, so a list scrolled by hand stays where it is as the session updates (review A2).
   useEffect(() => {
-    if (matches.length > 0) document.getElementById(optionId(active))?.scrollIntoView?.({ block: "nearest" });
-  });
+    if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: "nearest" });
+  }, [activeId]);
 
   function complete(command: CommandChoice) {
     setText(`/${command.name} `);
@@ -266,7 +268,7 @@ export function Composer({ session }: { session: string }) {
           placeholder={allowed ? placeholder(live, draft) : "This session is live in another window"}
           aria-autocomplete="list"
           aria-controls={matches.length > 0 ? listId : undefined}
-          aria-activedescendant={matches.length > 0 ? optionId(active) : undefined}
+          aria-activedescendant={activeId}
           onChange={(e) => {
             setText(e.target.value);
             setSelected(0);

@@ -2,7 +2,7 @@
 // elsewhere, and the composer's slash commands): its findings, A1 to A6. A3's draft scenario was
 // refuted (a draft never has whereabouts, so it is never followed).
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { createFake, type Fake } from "./fake";
@@ -24,6 +24,7 @@ afterEach(() => {
 
 const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
 const message = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+const list = () => within(screen.getByRole("listbox", { name: "Slash commands" }));
 const type = (text: string) => fireEvent.change(message(), { target: { value: text } });
 
 async function open(project: string) {
@@ -48,5 +49,27 @@ describe("A1", () => {
     type("hello");
     type("/");
     expect(screen.getByRole("listbox", { name: "Slash commands" })).toBeDefined();
+  });
+});
+
+describe("A2", () => {
+  test("A2: the list scrolls to the choice when it moves, not on every render", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      await ready();
+      type("/");
+      const before = scrolled.length;
+      const current = useHive.getState().live["cinder-s0"]!;
+      act(() => fake.live.emitState({ ...current, revision: current.revision + 1, spendUsd: 0.5 }));
+      await waitFor(() => expect(useHive.getState().live["cinder-s0"]?.spendUsd).toBe(0.5));
+      expect(scrolled).toHaveLength(before);
+      fireEvent.keyDown(message(), { key: "ArrowDown" });
+      expect(scrolled.at(-1)).toBe(list().getAllByRole("option")[1]);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
   });
 });
