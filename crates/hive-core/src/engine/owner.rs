@@ -119,17 +119,21 @@ impl Owner {
                 Ok(())
             }
             Command::SetModel(session, model) => {
-                // Asleep, the composer's choice goes with the next start (`Target::model`).
                 if let Ok(live) = self.running(&session) {
                     let effects = live.set_model(&model, now);
                     self.apply(&session, effects);
+                } else if let Some(target) = self.starting(&session) {
+                    target.model = Some(model);
                 }
+                // Asleep, the composer's choice goes with the next start (`Target::model`).
                 Ok(())
             }
             Command::SetMode(session, mode) => {
                 if let Ok(live) = self.running(&session) {
                     let effects = live.set_mode(&mode, now);
                     self.apply(&session, effects);
+                } else if let Some(target) = self.starting(&session) {
+                    target.mode = Some(mode);
                 }
                 Ok(())
             }
@@ -153,6 +157,14 @@ impl Owner {
             return Err("The session has no process running.".into());
         }
         Ok(&mut entry.live)
+    }
+
+    /// The target of a session whose process is being checked before it starts: a model or mode
+    /// chosen now goes with the start (review R9).
+    fn starting(&mut self, session: &str) -> Option<&mut Target> {
+        let entry = self.entries.get_mut(session)?;
+        (entry.child.is_none() && entry.live.state.process == Process::Starting)
+            .then_some(&mut entry.target)
     }
 
     /// Starts the session's process unless one runs or is starting.
