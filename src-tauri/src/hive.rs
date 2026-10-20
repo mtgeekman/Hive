@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use hive_core::cache::Shared;
 use hive_core::claude_paths::ClaudeRoot;
+use hive_core::engine::Engine;
 use hive_core::live::{LiveWatch, POLL_EVERY};
 use hive_core::overview::{CliStatus, LoginState, check_cli, check_login};
 use hive_core::state::{State, Window};
@@ -25,6 +26,8 @@ pub const HISTORY_EVENT: &str = "session-history";
 pub struct Hive {
     /// Made by the startup scan, or why it failed.
     state: Ready<Result<Window, String>>,
+    /// Hive's own `claude` processes.
+    engine: Engine,
     cli: Mutex<CliStatus>,
     /// Window focus and the bench's pause, for the tick.
     signals: mpsc::UnboundedSender<Signal>,
@@ -41,7 +44,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The `claude` Hive runs: `HIVE_CLAUDE` when set (fake-claude, in development), else `claude`
 /// on PATH.
-fn program() -> OsString {
+pub fn program() -> OsString {
     std::env::var_os("HIVE_CLAUDE").unwrap_or_else(|| "claude".into())
 }
 
@@ -53,6 +56,10 @@ impl Hive {
 
     pub fn cli_status(&self) -> CliStatus {
         lock(&self.cli).clone()
+    }
+
+    pub fn engine(&self) -> &Engine {
+        &self.engine
     }
 
     /// Runs `f` on core's state off the async threads, once the state is ready.
@@ -138,8 +145,10 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     let root = ClaudeRoot::for_current_user()
         .ok_or("cannot find the user's home folder, so not the Claude data either")?;
     let (signals, received) = mpsc::unbounded_channel();
+    let (engine, updates) = crate::engine::start();
     let hive = Arc::new(Hive {
         state: Ready::new(),
+        engine,
         cli: Mutex::new(CliStatus::default()),
         signals,
         reading: Mutex::new(HashSet::new()),
@@ -160,8 +169,15 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         let _ = emitter.emit(CLI_STATUS_EVENT, status);
     });
 
+    tauri::async_runtime::spawn(crate::engine::forward(app.clone(), hive.clone(), updates));
     tauri::async_runtime::spawn(tick(app.clone(), hive, received));
     Ok(())
+}
+
+/// Whether a turn runs or a card waits in any session Hive runs.
+pub fn busy(app: &AppHandle) -> bool {
+    app.try_state::<Arc<Hive>>()
+        .is_some_and(|hive| hive.engine.busy())
 }
 
 /// Tells the tick the window gained or lost focus.

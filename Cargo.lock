@@ -1359,6 +1359,8 @@ dependencies = [
 name = "hive-platform"
 version = "0.1.0"
 dependencies = [
+ "raw-window-handle",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

@@ -251,7 +251,8 @@ pub struct LiveState {
 }
 
 impl LiveState {
-    pub(crate) fn new(session: &str) -> Self {
+    /// A session no process has run for yet.
+    pub fn new(session: &str) -> Self {
         Self {
             session: session.to_owned(),
             revision: 0,

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::grid::ORIGIN;
 use hive_core::layout::Cell;
-use hive_core::live::{Agent, Live};
+use hive_core::live::{Agent, Live, Whereabouts};
 use hive_core::overview::{Overview, SessionLive};
 use hive_core::render::{ItemBody, PayloadRef};
 use hive_core::state::{PAGE_ITEMS, State, read_history};
@@ -224,6 +224,34 @@ fn a_live_listing_reports_only_a_change_the_view_shows() {
     assert_eq!(mid.sessions[0].live, SessionLive::Busy);
     assert_eq!(state.set_live(Live::Listed(vec![agent("busy")])), None);
     assert!(state.set_live(Live::Listed(vec![agent("idle")])).is_some());
+}
+
+#[test]
+fn a_session_is_live_elsewhere_only_under_a_pid_hive_did_not_start() {
+    let r = Root::new();
+    three(&r);
+    let mut state = r.open();
+    let none = std::collections::HashSet::new();
+    assert_eq!(state.whereabouts("m1", &none), Whereabouts::Unknown, "no listing yet");
+    let agent = Agent {
+        pid: 9,
+        session_id: "m1".into(),
+        status: "idle".into(),
+        kind: Some("interactive".into()),
+        cwd: None,
+        name: None,
+        started_at_ms: None,
+    };
+    state.set_live(Live::Listed(vec![agent]));
+    assert_eq!(
+        state.whereabouts("m1", &none),
+        Whereabouts::Elsewhere { busy: false }
+    );
+    let hive = std::collections::HashSet::from([9]);
+    assert_eq!(state.whereabouts("m1", &hive), Whereabouts::InHive);
+    assert_eq!(state.whereabouts("other", &none), Whereabouts::NotLive);
+    state.set_live(Live::Unavailable("no agents command".into()));
+    assert_eq!(state.whereabouts("m1", &hive), Whereabouts::Unknown);
 }
 
 #[test]

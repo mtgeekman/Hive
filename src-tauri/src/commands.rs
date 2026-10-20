@@ -4,12 +4,14 @@
 
 use std::sync::Arc;
 
+use hive_core::engine::{Choice, LiveState, Outgoing, Target};
 use hive_core::layout::Cell;
+use hive_core::live::Whereabouts;
 use hive_core::overview::{CliStatus, Overview};
 use hive_core::render::{PayloadRef, SessionFacts};
 use hive_core::state::{Counters, SessionPage};
 use hive_core::transcript::open::Payload;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::hive::Hive;
 
@@ -140,4 +142,82 @@ pub async fn open_link(url: String) -> Result<(), String> {
         .await
         .map_err(|e| format!("opening the link stopped: {e}"))?
         .map_err(|e| format!("cannot open that link: {e}"))
+}
+
+/// Every session's live state, for a UI that has just loaded; changes come as `live-state`.
+#[tauri::command]
+pub fn live_states(hive: Hold<'_>) -> Vec<LiveState> {
+    hive.engine().states()
+}
+
+/// Starts the session's process unless one runs: the composer got focus (pre-warm).
+#[tauri::command]
+pub async fn warm(hive: Hold<'_>, target: Target) -> Result<(), String> {
+    hive.engine().warm(target).await
+}
+
+/// Sends a message, starting or resuming the session's process first if none runs.
+#[tauri::command]
+pub async fn send(hive: Hold<'_>, target: Target, message: Outgoing) -> Result<(), String> {
+    hive.engine().send(target, message).await
+}
+
+/// The user's answer on a permission card.
+#[tauri::command]
+pub async fn answer(
+    hive: Hold<'_>,
+    session: String,
+    request_id: String,
+    choice: Choice,
+) -> Result<(), String> {
+    hive.engine().answer(&session, &request_id, choice).await
+}
+
+/// Stops the running turn (Stop, or Esc while the session in view works).
+#[tauri::command]
+pub async fn interrupt(hive: Hold<'_>, session: String) -> Result<(), String> {
+    hive.engine().interrupt(&session).await
+}
+
+#[tauri::command]
+pub async fn set_model(hive: Hold<'_>, session: String, model: String) -> Result<(), String> {
+    hive.engine().set_model(&session, &model).await
+}
+
+#[tauri::command]
+pub async fn set_mode(hive: Hold<'_>, session: String, mode: String) -> Result<(), String> {
+    hive.engine().set_mode(&session, &mode).await
+}
+
+/// Ends the session's process.
+#[tauri::command]
+pub async fn stop_session(hive: Hold<'_>, session: String) -> Result<(), String> {
+    hive.engine().stop(&session).await
+}
+
+/// Where the session is live by the last listing: the chat opens one live elsewhere read-only,
+/// with Fork.
+#[tauri::command]
+pub async fn whereabouts(hive: Hold<'_>, session: String) -> Result<Whereabouts, String> {
+    let pids = hive.engine().pids();
+    hive.with_state(move |state| state.whereabouts(&session, &pids))
+        .await
+}
+
+/// Asks for a project folder (Add project); `None` when the user cancelled.
+#[tauri::command]
+pub async fn pick_folder(window: WebviewWindow) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_platform::pick_folder(&window, "Add a project folder")
+    })
+    .await
+    .map_err(|e| format!("the folder picker stopped: {e}"))?
+    .map(|picked| picked.map(|path| path.to_string_lossy().into_owned()))
+    .map_err(|e| format!("the folder picker failed: {e}"))
+}
+
+/// Closes Hive once the user has agreed to stop what runs (`close-asked`).
+#[tauri::command]
+pub fn quit(app: AppHandle) {
+    app.exit(0);
 }

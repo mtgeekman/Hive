@@ -7,6 +7,7 @@
 //! Every change to the layout is saved at once. A save that fails keeps the change for the run
 //! and says so in [`Overview::layout_notice`].
 
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,7 +20,7 @@ use crate::cache::{MemoryCache, Shared, TranscriptCache, hold};
 use crate::claude_paths::ClaudeRoot;
 use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
-use crate::live::Live;
+use crate::live::{Live, Whereabouts};
 use crate::overview::{self, Overview};
 use crate::render::{Change, Item, PayloadRef, SessionFacts};
 use crate::transcript::open::{OpenTranscript, Payload};
@@ -189,6 +190,16 @@ impl State {
         self.live = Some(live);
         let after = self.model();
         (after != before).then(|| self.stamp(after))
+    }
+
+    /// Where session `id` is live by the last listing, given the pids of Hive's own processes:
+    /// the chat opens a session live elsewhere read-only, with Fork (spec D9). Unknown before
+    /// the first listing and while listings fail.
+    pub fn whereabouts(&self, id: &str, hive_pids: &HashSet<u32>) -> Whereabouts {
+        match &self.live {
+            Some(live) => live.whereabouts(id, hive_pids),
+            None => Whereabouts::Unknown,
+        }
     }
 
     /// The last page of session `id`, opening (parsing) its transcript only the first time;

@@ -1,10 +1,11 @@
 // Release builds on Windows open no console window beside Hive's own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 mod bench;
 mod commands;
+mod engine;
 mod hive;
 #[cfg(test)]
 mod phase4_rereview;
@@ -16,10 +17,15 @@ fn main() {
     bench::mark_start();
     tauri::Builder::default()
         .setup(|app| Ok(hive::start(app.handle())?))
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Focused(focused) = event {
-                hive::focused(window.app_handle(), *focused);
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(focused) => hive::focused(window.app_handle(), *focused),
+            // Closing ends every process Hive runs, so a running turn or a waiting card is not
+            // dropped without the user's say: the UI asks, and calls `quit` on a yes.
+            tauri::WindowEvent::CloseRequested { api, .. } if hive::busy(window.app_handle()) => {
+                api.prevent_close();
+                let _ = window.emit(engine::CLOSE_EVENT, ());
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::overview,
@@ -38,6 +44,17 @@ fn main() {
             commands::patch,
             commands::facts,
             commands::open_link,
+            commands::live_states,
+            commands::warm,
+            commands::send,
+            commands::answer,
+            commands::interrupt,
+            commands::set_model,
+            commands::set_mode,
+            commands::stop_session,
+            commands::whereabouts,
+            commands::pick_folder,
+            commands::quit,
             bench::bench_mode,
             bench::bench_config,
             bench::bench_memory,
