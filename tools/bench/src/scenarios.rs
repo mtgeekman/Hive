@@ -379,13 +379,24 @@ mod tests {
                 "cold-open-max",
                 "history-max",
                 "rescan",
+                "focus-busiest",
+                "focus-largest",
                 "rescan-grown"
             ]
         );
         let budgets: Vec<_> = scenarios.iter().map(|s| s.budget_ms).collect();
         assert_eq!(
             budgets,
-            [Some(100.0), Some(100.0), Some(100.0), None, None, None]
+            [
+                Some(100.0),
+                Some(100.0),
+                Some(100.0),
+                None,
+                None,
+                None,
+                None,
+                None
+            ]
         );
         // Three sessions: the nearest-rank p90 is the largest one.
         let p90 = (scenarios[1].run)().unwrap();
@@ -404,10 +415,22 @@ mod tests {
             "3 sessions listed, 0 read again"
         );
         assert_eq!(
-            (scenarios[5].run)().unwrap(),
+            (scenarios[7].run)().unwrap(),
             "3 sessions listed, 3 read again",
             "fewer sessions than GROWN: all of them"
         );
+    }
+
+    #[test]
+    fn the_focus_scenarios_read_a_projects_shown_sessions() {
+        let _serial = serial();
+        let t = tree();
+        let mut scenarios = all(t.path()).unwrap();
+        for at in [5, 6] {
+            let detail = (scenarios[at].run)().unwrap();
+            assert!(detail.contains(" shown, 0 older,"), "{detail}");
+            assert!(detail.contains("0 unreadable"), "{detail}");
+        }
     }
 
     #[test]
