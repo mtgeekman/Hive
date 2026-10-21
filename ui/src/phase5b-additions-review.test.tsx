@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { FOLLOW_EVERY_MS } from "./chat/ChatView";
 import { createFake, type Fake } from "./fake";
+import type { CommandChoice } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 
@@ -203,5 +204,41 @@ describe("B1", () => {
     } finally {
       delete (Element.prototype as Partial<Element>).scrollIntoView;
     }
+  });
+});
+
+describe("B2", () => {
+  test("B2: a message given back after a refusal starts the list afresh", async () => {
+    await ready();
+    const current = useHive.getState().live["cinder-s0"]!;
+    const commands: CommandChoice[] = [
+      { name: "review", description: null, hint: null },
+      { name: "security-review", description: null, hint: null },
+    ];
+    act(() =>
+      fake.live.emitState({ ...current, revision: current.revision + 1, info: { ...current.info!, commands } }),
+    );
+    await waitFor(() => expect(useHive.getState().live["cinder-s0"]?.info?.commands).toHaveLength(2));
+    type("/review");
+    fireEvent.keyDown(message(), { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(message().value).toBe(""));
+    const sent = useHive.getState().live["cinder-s0"]!;
+    act(() =>
+      fake.live.emitState({
+        ...sent,
+        revision: sent.revision + 1,
+        process: { kind: "asleep" },
+        turn: { kind: "idle" },
+        notice: "Live status is unknown, so Hive did not resume this session.",
+        refused: { kind: "unknown" },
+        // The fake's send put its own four back.
+        info: { ...sent.info!, commands },
+      }),
+    );
+    await waitFor(() => expect(message().value).toBe("/review"));
+    fireEvent.keyDown(message(), { key: "Enter" });
+    expect(message().value).not.toBe("/security-review ");
+    await waitFor(() => expect(calls("send")).toEqual(["send cinder-s0 resume /review", "send cinder-s0 resume /review"]));
   });
 });

@@ -4,7 +4,17 @@
 // CLI's next step (probe p23). Focusing it starts the session's process (pre-warm, D8). A slash
 // as the first word lists the commands the process said it takes (initialize's `commands`).
 
-import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useNow } from "../clock";
 // What an attachment may be: the engine's own limits (the API's), generated from core, which
 // checks them again (review R11).
@@ -68,7 +78,7 @@ export function Composer({ session }: { session: string }) {
   const setModel = useHive((s) => s.setModel);
   const setMode = useHive((s) => s.setMode);
   const now = useNow();
-  const [text, setText] = useState(() => typed.get(session) ?? "");
+  const [text, setTextOnly] = useState(() => typed.get(session) ?? "");
   const [attached, setAttached] = useState<Attached[]>([]);
   const [refused, setRefused] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -81,6 +91,15 @@ export function Composer({ session }: { session: string }) {
   // Whether the user moved the choice (the arrows, the pointer) since the text last changed.
   const [moved, setMoved] = useState(false);
   const listId = useId();
+  // Every change of the text goes through here, so the command list starts afresh with it: the
+  // top choice, nothing chosen by hand, open (review A1 and A5; third round B2, where a message
+  // given back after a refusal kept the choice made before it was sent).
+  const setText = useCallback((next: SetStateAction<string>) => {
+    setTextOnly(next);
+    setSelected(0);
+    setMoved(false);
+    setClosed(false);
+  }, []);
 
   const busy = working(live);
   const allowed = canSend(where);
@@ -127,7 +146,7 @@ export function Composer({ session }: { session: string }) {
       last.current = null;
       setText((now) => now || back);
     }
-  }, [live?.process.kind, live?.refused]);
+  }, [live?.process.kind, live?.refused, setText]);
 
   async function add(files: FileList | File[]) {
     const results = await Promise.all([...files].map(attach));
@@ -283,9 +302,6 @@ export function Composer({ session }: { session: string }) {
           aria-activedescendant={activeId}
           onChange={(e) => {
             setText(e.target.value);
-            setSelected(0);
-            setMoved(false);
-            setClosed(false);
           }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
