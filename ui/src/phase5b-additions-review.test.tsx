@@ -1,6 +1,7 @@
 // Phase 5b, the review of the two items built after the third round (the follow of a session live
 // elsewhere, and the composer's slash commands): its findings, A1 to A6. A3's draft scenario was
-// refuted (a draft never has whereabouts, so it is never followed).
+// refuted (a draft never has whereabouts, so it is never followed). B1 and B2 are the re-review's
+// points on those fixes (the third round).
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -182,5 +183,25 @@ describe("A6", () => {
     );
     expect(message().disabled).toBe(true);
     expect(screen.queryByRole("listbox")).toBeNull();
+  });
+});
+
+describe("B1", () => {
+  test("B1: typing scrolls the list back to its top choice", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      await ready();
+      type("/");
+      const before = scrolled.length;
+      // The list scrolled by hand meanwhile; the choice is the top one before and after.
+      type("/c");
+      expect(scrolled).toHaveLength(before + 1);
+      expect(scrolled.at(-1)).toBe(list().getAllByRole("option")[0]);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
   });
 });

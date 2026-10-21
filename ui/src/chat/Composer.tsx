@@ -100,11 +100,12 @@ export function Composer({ session }: { session: string }) {
   const optionId = (i: number) => `${listId}-option-${i}`;
   const activeId = matches.length > 0 ? optionId(active) : undefined;
 
-  // The chosen command stays in view as the arrows move past the list's edge; only when the
-  // choice moves, so a list scrolled by hand stays where it is as the session updates (review A2).
+  // The chosen command stays in view as the arrows move past the list's edge, and the top one
+  // as typing changes the list; only then, so a list scrolled by hand stays where it is as the
+  // session updates (review A2, third round B1).
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: "nearest" });
-  }, [activeId]);
+  }, [activeId, query]);
 
   function complete(command: CommandChoice) {
     setText(`/${command.name} `);
