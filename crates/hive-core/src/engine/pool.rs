@@ -2,9 +2,10 @@
 //!
 //! A process starts when the composer gets focus (pre-warm) or a message is sent. It is stopped
 //! after [`Limits::idle`] without use, and when more than [`Limits::cap`] are running the least
-//! recently used idle ones are stopped. A working process (a turn running) or a blocked one (a
-//! permission card waiting) is never stopped, so the cap can be passed while every process is
-//! busy; the extra ones go as soon as they are idle.
+//! recently used idle ones are stopped. A working process (a turn running), a blocked one (a
+//! permission card waiting) or one whose side job still runs (stopping it would kill the job;
+//! decided 2026-10-21) is never stopped, so the cap can be passed while every process is busy;
+//! the extra ones go as soon as they are idle.
 //!
 //! Pure: the caller passes the time, so tests run on a fake clock.
 
@@ -38,11 +39,13 @@ pub struct Slot {
     pub working: bool,
     /// A permission card is waiting for the user.
     pub blocked: bool,
+    /// A side job (a subagent or a shell run in the background) is still running.
+    pub jobs: bool,
 }
 
 impl Slot {
     fn stoppable(&self) -> bool {
-        !self.working && !self.blocked
+        !self.working && !self.blocked && !self.jobs
     }
 }
 
@@ -81,6 +84,7 @@ mod tests {
             last_used,
             working: false,
             blocked: false,
+            jobs: false,
         }
     }
 
@@ -123,6 +127,11 @@ mod tests {
         // Over the cap and recent: the two oldest are kept, so the next two oldest go.
         let now = start + 10 * MINUTE;
         assert_eq!(to_stop(&slots, &limits, now), ["s2", "s3"]);
+        // A side job still running keeps its process too (decided 2026-10-21).
+        slots[2].jobs = true;
+        let stopped = to_stop(&slots, &limits, late);
+        assert_eq!(stopped, ["s3", "s4", "s5", "s6", "s7"]);
+        assert_eq!(to_stop(&slots, &limits, now), ["s3", "s4"]);
     }
 
     #[test]

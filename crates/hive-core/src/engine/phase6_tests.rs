@@ -133,3 +133,19 @@ fn a_subagents_own_tasks_are_not_the_sessions_side_jobs() {
     let jobs: Vec<&str> = s.state.jobs.iter().map(|j| j.task_id.as_str()).collect();
     assert_eq!(jobs, ["bg", "tests"]);
 }
+
+/// The warm pool never stops a process whose side job still runs: stopping it kills the job
+/// (decided by the user 2026-10-21, Phase 6). The session's slot says so while a job runs, and
+/// not once every job has ended.
+#[test]
+fn a_running_side_job_keeps_the_process() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    assert!(!s.slot().jobs);
+    s.on_event(agent_started("bg", true), now);
+    s.on_event(turn_ends(), now);
+    let slot = s.slot();
+    assert!(slot.jobs && !slot.working && !slot.blocked, "{slot:?}");
+    s.on_event(task_ended("bg", "completed"), now);
+    assert!(!s.slot().jobs);
+}

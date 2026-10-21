@@ -12,6 +12,7 @@ use hive_protocol::{
 };
 use serde_json::Value;
 
+use super::pool::Slot;
 use super::{
     Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process, Refusal,
     SentPrompt, SessionInfo, TextDelta, Turn,
@@ -81,6 +82,17 @@ impl LiveSession {
 
     pub fn working(&self) -> bool {
         matches!(self.state.turn, Turn::Working { .. })
+    }
+
+    /// The process as the warm pool sees it.
+    pub fn slot(&self) -> Slot {
+        Slot {
+            session: self.state.session.clone(),
+            last_used: self.last_used,
+            working: self.working(),
+            blocked: self.state.needs_you(),
+            jobs: self.state.jobs.iter().any(|j| j.state == "started"),
+        }
     }
 
     fn follow(&mut self, now: Instant) {

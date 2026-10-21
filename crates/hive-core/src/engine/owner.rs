@@ -372,12 +372,7 @@ impl Owner {
             .entries
             .iter()
             .filter(|(_, e)| e.child.is_some())
-            .map(|(session, e)| Slot {
-                session: session.clone(),
-                last_used: e.live.last_used,
-                working: e.live.working(),
-                blocked: e.live.state.needs_you(),
-            })
+            .map(|(_, e)| e.live.slot())
             .collect();
         for session in pool::to_stop(&slots, &self.config.pool, now) {
             self.stop(&session, now);
