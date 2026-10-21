@@ -3,8 +3,9 @@
 // refuted (a draft never has whereabouts, so it is never followed).
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { FOLLOW_EVERY_MS } from "./chat/ChatView";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -20,10 +21,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
 const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
+const pause = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
 const message = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
 const list = () => within(screen.getByRole("listbox", { name: "Slash commands" }));
 const type = (text: string) => fireEvent.change(message(), { target: { value: text } });
@@ -72,6 +75,37 @@ describe("A2", () => {
     } finally {
       delete (Element.prototype as Partial<Element>).scrollIntoView;
     }
+  });
+});
+
+describe("A3", () => {
+  test("A3: a session Hive runs is followed on the engine's hints, not polled too", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    fake.live.unknown = true;
+    await open("cinder");
+    // Live status unknown: Hive runs it only once the user resumes it anyway.
+    act(() => void useHive.getState().send("cinder-s0", "go on", [], true));
+    await waitFor(() => expect(useHive.getState().live["cinder-s0"]?.process.kind).toBe("live"));
+    const before = calls("followSession").length;
+    await pause(FOLLOW_EVERY_MS * 1.5);
+    expect(calls("followSession")).toHaveLength(before);
+  });
+
+  test("A3: once Hive's process for it has ended, it is polled again", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    fake.live.unknown = true;
+    await open("cinder");
+    act(() => void useHive.getState().send("cinder-s0", "go on", [], true));
+    await waitFor(() => expect(useHive.getState().live["cinder-s0"]?.process.kind).toBe("live"));
+    const current = useHive.getState().live["cinder-s0"]!;
+    act(() =>
+      fake.live.emitState({ ...current, revision: current.revision + 1, process: { kind: "asleep" }, turn: { kind: "idle" } }),
+    );
+    await waitFor(() => expect(useHive.getState().live["cinder-s0"]?.process.kind).toBe("asleep"));
+    const before = calls("followSession").length;
+    await waitFor(() => expect(calls("followSession").length).toBeGreaterThan(before), {
+      timeout: FOLLOW_EVERY_MS * 2,
+    });
   });
 });
 
