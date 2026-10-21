@@ -306,6 +306,17 @@ export const useHive = create<HiveStore>()((set, get) => {
     });
   }
 
+  /**
+   * Per project, the last Focus request made (a read or a move). A read answered after a newer
+   * request began is dropped: its cells may be from before a move (review RV4).
+   */
+  const focusAsked = new Map<string, number>();
+  function askFocus(project: string): number {
+    const n = (focusAsked.get(project) ?? 0) + 1;
+    focusAsked.set(project, n);
+    return n;
+  }
+
   /** Whether a session shows in the open Focus view. */
   function inFocus(session: string): boolean {
     const project = get().focusProject;
@@ -704,14 +715,17 @@ export const useHive = create<HiveStore>()((set, get) => {
       void get().refreshFocus(project);
     },
     async refreshFocus(project) {
+      const asked = askFocus(project);
       try {
         const focus = await ipc().focus(project);
+        if (focusAsked.get(project) !== asked) return;
         set({ focus: { ...get().focus, [project]: focus } });
       } catch (e) {
         set({ error: errorText(e) });
       }
     },
     async placeSession(project, session, cell) {
+      askFocus(project);
       try {
         const placement = await ipc().placeSession(project, session, cell);
         const focus = get().focus[project];

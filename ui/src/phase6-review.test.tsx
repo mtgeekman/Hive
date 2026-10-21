@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { stateLabel } from "./chat/ToolRow";
 import { createFake, type Fake } from "./fake";
-import type { ToolCall } from "./generated/core";
+import type { Focus, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 
@@ -30,6 +30,8 @@ const core = (name: string) => screen.findByRole("button", { name: new RegExp(`^
 const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
 
 const pause = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+
+const CINDER = "E:\\dev\\cinder";
 
 async function focus(project: string) {
   render(<App />);
@@ -75,6 +77,24 @@ describe("phase 6 review", () => {
     expect(stateLabel(call("Monitor", "shell"), "done")).toBe("done");
     // A subagent run in place still shows how long it ran.
     expect(stateLabel(call("Agent", "agent"), "done")).toBe("done · 1.0s");
+  });
+
+  test("RV4: a read answered after a move does not put the session back", async () => {
+    await focus("cinder");
+    const real = fake.focus.bind(fake);
+    let release: () => void = () => {};
+    // The read's answer is computed now and delivered after the move.
+    fake.focus = async (project) => {
+      const read: Focus = await real(project);
+      await new Promise<void>((r) => (release = r));
+      return read;
+    };
+    const reading = useHive.getState().refreshFocus(CINDER);
+    await act(() => useHive.getState().placeSession(CINDER, "cinder-s0", { q: 3, r: 0 }));
+    release();
+    await act(() => reading);
+    const cells = useHive.getState().focus[CINDER]!.placement.cells;
+    expect(cells.find((c) => c.session === "cinder-s0")!.cell).toEqual({ q: 3, r: 0 });
   });
 
 });
