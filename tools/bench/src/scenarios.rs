@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::index::Index;
 use hive_core::layout::{Cell, LayoutStore};
+use hive_core::state::State;
 use hive_core::transcript::open::OpenTranscript;
 
 use crate::alloc;
@@ -52,6 +53,22 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
     let scanned = Index::scan(&claude);
     let layout = LayoutDir::new(&scanned)?;
     let grown = grow_newest(&scanned, GROWN);
+    let busiest = scanned
+        .projects
+        .iter()
+        .max_by_key(|p| p.sessions.len())
+        .map(|p| p.key().to_owned());
+    let largest = scanned
+        .projects
+        .iter()
+        .find(|p| {
+            p.sessions
+                .iter()
+                .any(|s| max_path.ends_with(format!("{}.jsonl", s.id)))
+        })
+        .map(|p| p.key().to_owned());
+    let busiest_layout = LayoutDir::new(&scanned)?;
+    let largest_layout = LayoutDir::new(&scanned)?;
 
     Ok(vec![
         Scenario {
@@ -93,6 +110,28 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
             run: Box::new({
                 let claude = claude.clone();
                 move || rescan(&claude, &scanned)
+            }),
+        },
+        Scenario {
+            name: "focus-busiest",
+            what: "a project's Focus view, first read: the project with the most sessions, its \
+                   shown sessions' tails read side by side (with the index the state needs)"
+                .into(),
+            budget_ms: None,
+            run: Box::new({
+                let claude = claude.clone();
+                move || focus(&claude, &busiest_layout, busiest.as_deref())
+            }),
+        },
+        Scenario {
+            name: "focus-largest",
+            what: "a project's Focus view, first read: the project holding the largest \
+                   transcript (with the index the state needs)"
+                .into(),
+            budget_ms: None,
+            run: Box::new({
+                let claude = claude.clone();
+                move || focus(&claude, &largest_layout, largest.as_deref())
             }),
         },
         Scenario {
@@ -180,6 +219,28 @@ fn index(claude: &ClaudeRoot, layout: &LayoutDir) -> io::Result<String> {
         index.projects.len(),
         loaded.store.layout().projects.len(),
         index.problems.len()
+    ))
+}
+
+/// A fresh state (so every transcript is read cold) and project `key`'s Focus view; the detail
+/// says how long the Focus read alone took.
+fn focus(claude: &ClaudeRoot, layout: &LayoutDir, key: Option<&str>) -> io::Result<String> {
+    let key = key.ok_or_else(|| io::Error::other("no project to focus"))?;
+    let mut state = State::open(claude.clone(), &layout.0);
+    let start = std::time::Instant::now();
+    let focus = state.focus(key).map_err(io::Error::other)?;
+    let ms = start.elapsed().as_secs_f64() * 1000.0;
+    let unread = focus.sessions.iter().filter(|s| s.facts.is_none()).count();
+    let jobs: usize = focus
+        .sessions
+        .iter()
+        .filter_map(|s| s.facts.as_ref())
+        .map(|f| f.jobs.len())
+        .sum();
+    Ok(format!(
+        "{} shown, {} older, {jobs} side jobs, {unread} unreadable; the Focus read {ms:.1} ms",
+        focus.sessions.len(),
+        focus.older.len()
     ))
 }
 
