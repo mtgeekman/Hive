@@ -18,10 +18,11 @@ use ts_rs::TS;
 
 use crate::cache::{MemoryCache, Shared, TranscriptCache, hold};
 use crate::claude_paths::ClaudeRoot;
+use crate::focus::{self, Focus, FocusFacts, FocusSession, Placement};
 use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
-use crate::overview::{self, Overview};
+use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::render::{Change, Item, PayloadRef, SessionFacts};
 use crate::transcript::open::{OpenTranscript, Payload};
 
@@ -253,6 +254,66 @@ impl State {
             .ok_or_else(|| format!("session {id} is not open"))
     }
 
+    /// Project `key`'s Focus view, each shown session opened (parsed only the first time this
+    /// run). Holds the state for the whole read; the shell reads through [`Window::focus`].
+    pub fn focus(&mut self, key: &str) -> Result<Focus, String> {
+        Ok(self.focus_plan(key)?.read())
+    }
+
+    /// Project `key`'s Focus view without its sessions' facts, and what opening each shown
+    /// session needs. A shown session without a cell takes one, and the layout is saved.
+    pub fn focus_plan(&mut self, key: &str) -> Result<FocusPlan, String> {
+        let tile = self.tile(key)?;
+        let (shown, older) = focus::shown(&tile.sessions);
+        let placement = self.placement(key, &tile, None)?;
+        let openings = shown.iter().map(|s| self.opening(&s.id)).collect();
+        Ok(FocusPlan {
+            project: key.to_owned(),
+            placement,
+            shown: shown.into_iter().cloned().collect(),
+            older: older.into_iter().cloned().collect(),
+            openings,
+        })
+    }
+
+    /// Moves session `id` in project `key`'s Focus view to `cell`; a session there takes its
+    /// cell. The layout is saved.
+    pub fn place_session(&mut self, key: &str, id: &str, cell: Cell) -> Result<Placement, String> {
+        let tile = self.tile(key)?;
+        self.placement(key, &tile, Some((id, cell)))
+    }
+
+    /// The shown tile of project `key`.
+    fn tile(&self, key: &str) -> Result<Tile, String> {
+        let tiles = self.model().tiles;
+        let tile = tiles.into_iter().find(|t| t.key == key);
+        tile.ok_or_else(|| format!("there is no project {key} in the hive"))
+    }
+
+    /// Where the tile's shown sessions sit, after moving one when `moving` says so; the cells
+    /// are saved when they changed.
+    fn placement(
+        &mut self,
+        key: &str,
+        tile: &Tile,
+        moving: Option<(&str, Cell)>,
+    ) -> Result<Placement, String> {
+        let (shown, _) = focus::shown(&tile.sessions);
+        let ids: Vec<&str> = shown.iter().map(|s| s.id.as_str()).collect();
+        let stored = self.layout.session_cells(key);
+        let mut placement = focus::place(&ids, &stored);
+        if let Some((id, cell)) = moving {
+            placement = focus::moved(&placement, id, cell)?;
+        }
+        let present: Vec<&str> = tile.sessions.iter().map(|s| s.id.as_str()).collect();
+        let cells = focus::stored_after(&placement, &stored, &present);
+        if cells != stored {
+            self.layout.set_session_cells(key, cells);
+            self.save();
+        }
+        Ok(placement)
+    }
+
     /// Project keys, most recently active first.
     fn present(&self) -> Vec<String> {
         let present = overview::present(&self.index);
@@ -290,15 +351,77 @@ pub struct Opening {
 impl Opening {
     /// The session's last page, and its transcript; parsed only the first time this run.
     pub fn open(&self) -> Result<(SessionPage, Shared), String> {
-        let (shared, _) = self
-            .cache
-            .get_or_open(&self.id, &mut || OpenTranscript::open(&self.file))
-            .map_err(|e| format!("cannot open {}: {e}", self.file.display()))?;
+        let shared = self.transcript()?;
         let page = {
             let open = hold(&shared);
             page(&self.id, &open, open.model().tail(PAGE_ITEMS))
         };
         Ok((page, shared))
+    }
+
+    /// The session's transcript; parsed only the first time this run.
+    pub fn transcript(&self) -> Result<Shared, String> {
+        let (shared, _) = self
+            .cache
+            .get_or_open(&self.id, &mut || OpenTranscript::open(&self.file))
+            .map_err(|e| format!("cannot open {}: {e}", self.file.display()))?;
+        Ok(shared)
+    }
+}
+
+/// A project's Focus view before its shown sessions are read ([`State::focus_plan`]), so the
+/// reads run without the state held.
+pub struct FocusPlan {
+    project: String,
+    placement: Placement,
+    shown: Vec<SessionSummary>,
+    older: Vec<SessionSummary>,
+    openings: Vec<Result<Opening, String>>,
+}
+
+impl FocusPlan {
+    /// Opens the shown sessions side by side (a first open parses the session's last page) and
+    /// reads each one's facts as far as its transcript has been read.
+    pub fn read(self) -> Focus {
+        let read: Vec<Result<FocusFacts, String>> = std::thread::scope(|scope| {
+            let reads: Vec<_> = self
+                .openings
+                .iter()
+                .map(|opening| {
+                    scope.spawn(move || {
+                        let shared = opening.as_ref().map_err(Clone::clone)?.transcript()?;
+                        Ok(FocusFacts::from(facts(&shared)))
+                    })
+                })
+                .collect();
+            reads
+                .into_iter()
+                .map(|r| r.join().unwrap_or_else(|_| Err("reading it failed".into())))
+                .collect()
+        });
+        let sessions = self
+            .shown
+            .into_iter()
+            .zip(read)
+            .map(|(summary, read)| match read {
+                Ok(facts) => FocusSession {
+                    summary,
+                    facts: Some(facts),
+                    problem: None,
+                },
+                Err(problem) => FocusSession {
+                    summary,
+                    facts: None,
+                    problem: Some(problem),
+                },
+            })
+            .collect();
+        Focus {
+            project: self.project,
+            placement: self.placement,
+            sessions,
+            older: self.older,
+        }
     }
 }
 
@@ -377,6 +500,11 @@ impl Window {
     /// [`State::facts`], reading without the state held.
     pub fn facts(&self, id: &str) -> Result<SessionFacts, String> {
         Ok(facts(&self.with(|s| s.session(id))?))
+    }
+
+    /// [`State::focus`], reading the sessions without the state held.
+    pub fn focus(&self, key: &str) -> Result<Focus, String> {
+        Ok(self.with(|s| s.focus_plan(key))?.read())
     }
 
     /// Reads what the CLI appended to session `id`'s transcript since the last read: the chat's

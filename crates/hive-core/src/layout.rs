@@ -1,5 +1,5 @@
 //! The layout file: where each project's tile sits on the honeycomb, which projects are hidden,
-//! and the named regions painted on the floor. One versioned JSON file per machine (spec D13), in
+//! the named regions painted on the floor, and where each session sits in a project's Focus view. One versioned JSON file per machine (spec D13), in
 //! the directory the shell passes (`%APPDATA%\Hive`); core never works that directory out
 //! itself. The rules for moving tiles live in [`crate::grid`].
 //!
@@ -21,7 +21,7 @@ use ts_rs::TS;
 use crate::claude_paths::ClaudeRoot;
 
 /// The schema written today. Each older version gets a step in `migrate`.
-pub const LAYOUT_VERSION: u32 = 2;
+pub const LAYOUT_VERSION: u32 = 3;
 /// The longest region name, in characters; the region's tag is one line on the floor.
 pub const REGION_NAME_MAX: usize = 40;
 const FILE: &str = "layout.json";
@@ -57,6 +57,10 @@ pub struct ProjectLayout {
     /// The tile's cell in axial coordinates; `None` until the project is placed.
     #[serde(default)]
     pub cell: Option<Cell>,
+    /// Since version 3: each session's cell in the project's Focus view, by session id
+    /// ([`crate::focus`] says which cells the field has).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sessions: BTreeMap<String, Cell>,
 }
 
 /// A honeycomb cell in axial coordinates (pointy-top hexes): `q` runs along a row, and each
@@ -218,6 +222,16 @@ impl LayoutStore {
 
     pub fn set_cell(&mut self, project: &str, cell: Option<Cell>) {
         self.edit(project, |p| p.cell = cell);
+    }
+
+    /// Where each session sits in the project's Focus view, by session id.
+    pub fn session_cells(&self, project: &str) -> BTreeMap<String, Cell> {
+        let project = self.layout.projects.get(project);
+        project.map(|p| p.sessions.clone()).unwrap_or_default()
+    }
+
+    pub fn set_session_cells(&mut self, project: &str, cells: BTreeMap<String, Cell>) {
+        self.edit(project, |p| p.sessions = cells);
     }
 
     pub fn regions(&self) -> &[Region] {
@@ -409,14 +423,23 @@ fn migrate(text: &str) -> Result<Layout, Unreadable> {
     let read =
         |value: &Value| Layout::deserialize(value).map_err(|e| Unreadable::Bad(e.to_string()));
     match version {
-        // Version 2 added `regions`; a version 1 file has none.
-        1 => {
+        // Version 2 added `regions` and version 3 the sessions' cells; an older file holds
+        // neither, whatever it has under those names.
+        1 | 2 => {
             let mut layout = read(&value)?;
+            if version == 1 {
+                layout.regions.clear();
+            }
+            for project in layout.projects.values_mut() {
+                project.sessions.clear();
+            }
+            layout
+                .projects
+                .retain(|_, p| *p != ProjectLayout::default());
             layout.version = LAYOUT_VERSION;
-            layout.regions.clear();
             Ok(layout)
         }
-        2 => read(&value),
+        3 => read(&value),
         newer if newer > u64::from(LAYOUT_VERSION) => {
             let mut layout = Layout::deserialize(&value).unwrap_or_default();
             layout.version = LAYOUT_VERSION;
@@ -484,7 +507,7 @@ mod tests {
         store.set_cell("E:\\b", cell(2, -1));
         store.save().unwrap();
         let text = fs::read_to_string(dir.join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"version\": 3"), "{text}");
         let again = LayoutStore::load(&dir);
         assert_eq!(again.notice, None);
         assert_eq!(again.store.layout(), store.layout());
@@ -572,13 +595,13 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_migrates_to_version_2_with_no_regions() {
+    fn a_version_1_file_migrates_with_no_regions() {
         let tmp = tempfile::tempdir().unwrap();
         let v1 = r#"{"version": 1, "projects": {"E:\\a": {"hidden": true}, "E:\\b": {"cell": {"q": -1, "r": 2}}}}"#;
         fs::write(tmp.path().join(FILE), v1).unwrap();
         let Loaded { store, notice } = LayoutStore::load(tmp.path());
         assert_eq!(notice, None);
-        assert_eq!(store.layout().version, 2);
+        assert_eq!(store.layout().version, LAYOUT_VERSION);
         assert!(store.regions().is_empty());
         assert!(store.is_hidden("E:\\a"));
         assert_eq!(store.layout().projects["E:\\b"].cell, cell(-1, 2));
@@ -589,7 +612,7 @@ mod tests {
         );
         store.save().unwrap();
         let text = fs::read_to_string(tmp.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"version\": 3"), "{text}");
         assert!(text.contains("\"regions\": []"), "{text}");
         assert_eq!(LayoutStore::load(tmp.path()).store.layout(), store.layout());
     }
@@ -601,6 +624,41 @@ mod tests {
         let v1 = r#"{"version": 1, "regions": [{"id": "r1", "name": "x", "tint": 0, "cells": [{"q": 0, "r": 0}]}]}"#;
         fs::write(tmp.path().join(FILE), v1).unwrap();
         assert!(LayoutStore::load(tmp.path()).store.regions().is_empty());
+    }
+
+    /// Version 3 added the sessions' cells in the Focus view; a version 2 file has none, so
+    /// anything under that name is not one, and a project left at the default goes.
+    #[test]
+    fn a_version_2_file_migrates_to_version_3_with_no_session_cells() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v2 = r#"{"version": 2, "projects": {"E:\\a": {"cell": {"q": 0, "r": 1}, "sessions": {"s1": {"q": 0, "r": 0}}}, "E:\\b": {"sessions": {"s2": {"q": 1, "r": 0}}}}, "regions": []}"#;
+        fs::write(tmp.path().join(FILE), v2).unwrap();
+        let Loaded { store, notice } = LayoutStore::load(tmp.path());
+        assert_eq!(notice, None);
+        assert_eq!(store.layout().version, 3);
+        assert_eq!(store.layout().projects["E:\\a"].cell, cell(0, 1));
+        assert!(store.session_cells("E:\\a").is_empty());
+        assert!(!store.layout().projects.contains_key("E:\\b"));
+    }
+
+    #[test]
+    fn session_cells_round_trip_and_stay_out_of_the_file_when_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = LayoutStore::load(tmp.path()).store;
+        store.set_cell("E:\\a", cell(0, 0));
+        store.save().unwrap();
+        let text = fs::read_to_string(tmp.path().join(FILE)).unwrap();
+        assert!(!text.contains("sessions"), "{text}");
+        let cells: BTreeMap<String, Cell> = [("s1".to_owned(), Cell { q: 1, r: 0 })].into();
+        store.set_session_cells("E:\\a", cells.clone());
+        store.save().unwrap();
+        let again = LayoutStore::load(tmp.path()).store;
+        assert_eq!(again.session_cells("E:\\a"), cells);
+        // Cleared, a project otherwise at the default leaves the file.
+        store.set_cell("E:\\b", None);
+        store.set_session_cells("E:\\b", [("s2".to_owned(), Cell { q: 0, r: 0 })].into());
+        store.set_session_cells("E:\\b", BTreeMap::new());
+        assert!(!store.layout().projects.contains_key("E:\\b"));
     }
 
     #[test]

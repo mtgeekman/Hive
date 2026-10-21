@@ -2,6 +2,7 @@
 
 export const RENDER_MODEL_VERSION = 4;
 export const PAGE_ITEMS = 50;
+export const FOCUS_NEWEST = 12;
 export const IMAGE_MAX_BYTES = 5242880;
 export const PDF_MAX_BYTES = 33554432;
 export const TEXT_MAX_BYTES = 1048576;
@@ -570,3 +571,38 @@ export type ModelChoice = {
 value: string, label: string, description: string | null, };
 
 export type CommandChoice = { name: string, description: string | null, hint: string | null, };
+
+export type Focus = { 
+/**
+ * The project's key ([`crate::index::Project::key`]).
+ */
+project: string, placement: Placement, 
+/**
+ * The sessions shown, newest first.
+ */
+sessions: Array<FocusSession>, 
+/**
+ * The project's other sessions, newest first.
+ */
+older: Array<SessionSummary>, };
+
+export type Placement = { 
+/**
+ * The field's depth: row `r` holds four cells when `r` is even and three when odd.
+ */
+rows: number, cells: Array<SessionCell>, };
+
+export type SessionCell = { session: string, cell: Cell, };
+
+export type FocusSession = { summary: SessionSummary, 
+/**
+ * What its transcript says, as far as it has been read (its last page when first opened
+ * here); `None` when it could not be read, and `problem` says why.
+ */
+facts: FocusFacts | null, problem: string | null, };
+
+export type FocusFacts = { model: string | null, context: number | null, 
+/**
+ * Newest first.
+ */
+jobs: Array<SideJob>, lastReply: string | null, };
