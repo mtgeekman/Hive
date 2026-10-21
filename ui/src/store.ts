@@ -2,7 +2,8 @@
 // as the shell last sent them, which view is showing, and the pages of each session opened this
 // run. Opened sessions stay in memory, so switching back to one sends no command (pillar 2).
 // From Phase 5b it also holds each live session's state from the session engine, the text
-// streaming in, and the sessions started in Hive that have no transcript yet.
+// streaming in, and the sessions started in Hive that have no transcript yet; from Phase 6, each
+// project's Focus view as last read.
 
 import { create } from "zustand";
 import { applyChanges, applyDeltas, type Choices, type Draft, targetFor } from "./chat/live";
@@ -10,6 +11,7 @@ import {
   type Cell,
   type Choice,
   type CliStatus,
+  type Focus,
   type Item,
   type LiveState,
   type OutgoingAttachment,
@@ -27,7 +29,10 @@ import { errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
 /** How often at most an open session's facts are fetched again while it grows. */
 export const FACTS_EVERY_MS = 500;
 
-export type View = { kind: "hive" } | { kind: "session"; project: string; session: string };
+export type View =
+  | { kind: "hive" }
+  | { kind: "focus"; project: string }
+  | { kind: "session"; project: string; session: string };
 
 export type SessionState = {
   items: Item[];
@@ -104,6 +109,16 @@ export type HiveStore = {
   expanded: Record<string, boolean>;
   /** Where the reader left each session's conversation, kept while another shows. */
   places: Record<string, Place>;
+  /** Each project's Focus view as last read, by project key. */
+  focus: Record<string, Focus>;
+  /** The project whose Focus view is open, or was last; it stays mounted (pillar 2). */
+  focusProject: string | null;
+  /** The session selected in each project's Focus view. */
+  focusSelected: Record<string, string>;
+  /** Where Esc and the back link go from a session: the hive, or the Focus view it came from. */
+  backTo: "hive" | "focus";
+  /** The Focus view's glossary is open; for the run only. */
+  glossaryOpen: boolean;
 
   start(): Unsubscribe;
   place(key: string, cell: Cell): Promise<void>;
@@ -144,6 +159,14 @@ export type HiveStore = {
   followSession(session: string): Promise<void>;
   /** The answer to the close dialog. */
   answerClose(close: boolean): void;
+  /** Shows a project's Focus view, reading it again. */
+  openFocus(project: string): void;
+  /** Reads a project's Focus view again: its sessions, their cells and facts. */
+  refreshFocus(project: string): Promise<void>;
+  /** Moves a session in its project's Focus view; one on `cell` takes its place. */
+  placeSession(project: string, session: string, cell: Cell): Promise<void>;
+  selectFocusSession(project: string, session: string): void;
+  setGlossaryOpen(open: boolean): void;
 };
 
 const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "checking" } };
@@ -252,7 +275,11 @@ export const useHive = create<HiveStore>()((set, get) => {
     const { session } = event;
     return queued(session, async () => {
       const state = get().sessions[session];
-      if (!state) return;
+      if (!state) {
+        // Not open in the chat: its Focus view's ring and panel still follow it.
+        if (event.error === null && inFocus(session)) factsSoon(session);
+        return;
+      }
       if (event.error !== null) {
         patchSession(session, { error: event.error });
         return;
@@ -277,6 +304,13 @@ export const useHive = create<HiveStore>()((set, get) => {
       }
       factsSoon(session);
     });
+  }
+
+  /** Whether a session shows in the open Focus view. */
+  function inFocus(session: string): boolean {
+    const project = get().focusProject;
+    const focus = project ? get().focus[project] : undefined;
+    return focus?.sessions.some((s) => s.summary.id === session) ?? false;
   }
 
   /** Fetches a growing session's facts at most every `FACTS_EVERY_MS`. */
@@ -427,6 +461,11 @@ export const useHive = create<HiveStore>()((set, get) => {
     patches: {},
     expanded: {},
     places: {},
+    focus: {},
+    focusProject: null,
+    focusSelected: {},
+    backTo: "hive",
+    glossaryOpen: true,
 
     start() {
       let stopped = false;
@@ -496,7 +535,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
 
     openSession(project, session) {
-      set({ view: { kind: "session", project, session } });
+      const from = get().view.kind;
+      const backTo = from === "focus" ? "focus" : from === "hive" ? "hive" : get().backTo;
+      set({ view: { kind: "session", project, session }, backTo });
       const known = get().sessions[session];
       // Open once per run; only an open that failed outright is tried again.
       if (known && !(known.error !== null && known.items.length === 0 && !known.loading)) return;
@@ -532,7 +573,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
 
     back() {
-      set({ view: { kind: "hive" } });
+      const { view, backTo, focusProject } = get();
+      if (view.kind === "session" && backTo === "focus" && focusProject !== null) {
+        set({ view: { kind: "focus", project: focusProject } });
+      } else {
+        set({ view: { kind: "hive" } });
+      }
     },
 
     revealProject(key) {
@@ -652,5 +698,31 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (close) engineCommand(() => ipc().quit());
       else set({ closeAsked: false });
     },
+
+    openFocus(project) {
+      set({ view: { kind: "focus", project }, focusProject: project });
+      void get().refreshFocus(project);
+    },
+    async refreshFocus(project) {
+      try {
+        const focus = await ipc().focus(project);
+        set({ focus: { ...get().focus, [project]: focus } });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    async placeSession(project, session, cell) {
+      try {
+        const placement = await ipc().placeSession(project, session, cell);
+        const focus = get().focus[project];
+        if (focus) set({ focus: { ...get().focus, [project]: { ...focus, placement } } });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    selectFocusSession(project, session) {
+      set({ focusSelected: { ...get().focusSelected, [project]: session } });
+    },
+    setGlossaryOpen: (glossaryOpen) => set({ glossaryOpen }),
   };
 });

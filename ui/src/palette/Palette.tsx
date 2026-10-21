@@ -24,12 +24,16 @@ function optionId(index: number): string {
   return `palette-option-${index}`;
 }
 
-/** Ctrl K: jump to a project (its tile in the hive) or to a session (its read-only view). */
+/**
+ * Ctrl K: jump to a project (its tile in the hive; with Shift, its Focus view) or to a session
+ * (its chat).
+ */
 export function Palette() {
   const overview = useHive((s) => s.overview);
   const close = useHive((s) => s.setPaletteOpen);
   const revealProject = useHive((s) => s.revealProject);
   const openSession = useHive((s) => s.openSession);
+  const openFocus = useHive((s) => s.openFocus);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const now = useNow();
@@ -68,11 +72,13 @@ export function Palette() {
     );
   }, [entries, query]);
 
-  function choose(entry: Entry | undefined) {
+  function choose(entry: Entry | undefined, focus = false) {
     if (!entry) return;
     close(false);
-    if (entry.kind === "project") revealProject(entry.key);
-    else openSession(entry.project, entry.id.slice("session ".length));
+    if (entry.kind === "project") {
+      if (focus) openFocus(entry.key);
+      else revealProject(entry.key);
+    } else openSession(entry.project, entry.id.slice("session ".length));
   }
 
   const active = Math.min(selected, Math.max(0, results.length - 1));
@@ -100,7 +106,7 @@ export function Palette() {
               setSelected((active - 1 + results.length) % Math.max(1, results.length));
             } else if (e.key === "Enter") {
               e.preventDefault();
-              choose(results[active]);
+              choose(results[active], e.shiftKey);
             } else if (e.key === "Escape") {
               e.preventDefault();
               close(false);
@@ -116,7 +122,7 @@ export function Palette() {
               aria-selected={i === active}
               className={i === active ? "active" : ""}
               onPointerEnter={() => setSelected(i)}
-              onClick={() => choose(entry)}
+              onClick={(e) => choose(entry, e.shiftKey)}
             >
               <span className="kind">{entry.kind === "project" ? "Project" : "Session"}</span>
               <span className="label">
@@ -125,6 +131,7 @@ export function Palette() {
               <span className="detail mono">
                 {entry.kind === "project" ? (entry.path ?? "") : entry.projectName} · {ago(entry.at, now)}
               </span>
+              {entry.kind === "project" && i === active && <kbd className="palette-focus">Shift Enter: Focus</kbd>}
             </li>
           ))}
           {results.length === 0 && <li className="none">Nothing matches.</li>}

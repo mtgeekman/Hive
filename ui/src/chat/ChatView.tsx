@@ -108,6 +108,8 @@ export function ChatView() {
   const drafts = useHive((s) => s.drafts);
   const facts = useHive((s) => (view.kind === "session" ? s.facts[view.session] : undefined));
   const back = useHive((s) => s.back);
+  const backTo = useHive((s) => s.backTo);
+  const openFocus = useHive((s) => s.openFocus);
   const newSession = useHive((s) => s.newSession);
   const checkWhereabouts = useHive((s) => s.checkWhereabouts);
   const now = useNow();
@@ -157,8 +159,13 @@ export function ChatView() {
                 New session
               </button>
             )}
+            {tile && (
+              <button type="button" className="button" onClick={() => openFocus(view.project)}>
+                Focus project
+              </button>
+            )}
             <button type="button" className="button" onClick={back}>
-              Back to the hive <kbd>Esc</kbd>
+              {backTo === "focus" ? "Back to Focus" : "Back to the hive"} <kbd>Esc</kbd>
             </button>
           </div>
         </div>

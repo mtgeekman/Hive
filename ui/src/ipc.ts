@@ -10,11 +10,13 @@ import type {
   Choice,
   CliStatus,
   Counters,
+  Focus,
   LiveState,
   Outgoing,
   Overview,
   Payload,
   PayloadRef,
+  Placement,
   SessionFacts,
   SessionPage,
   Target,
@@ -78,6 +80,13 @@ export interface Ipc {
    * live in another window, whose view follows its file.
    */
   followSession(session: string): Promise<void>;
+  /**
+   * A project's Focus view: its shown sessions, where each sits, and what each one's transcript
+   * says (a session's last page is read the first time).
+   */
+  focus(project: string): Promise<Focus>;
+  /** Moves a session in its project's Focus view; one on `cell` takes its place. */
+  placeSession(project: string, session: string, cell: Cell): Promise<Placement>;
   /** Asks the user for a project folder; `null` when cancelled. */
   pickFolder(): Promise<string | null>;
   /** Closes Hive, after the user agreed to stop what runs. */
@@ -127,6 +136,8 @@ export const tauriIpc: Ipc = {
   stopSession: (session) => invoke("stop_session", { session }),
   whereabouts: (session) => invoke("whereabouts", { session }),
   followSession: (session) => invoke("follow_session", { session }),
+  focus: (project) => invoke("focus", { project }),
+  placeSession: (project, session, cell) => invoke("place_session", { project, session, cell }),
   pickFolder: () => invoke("pick_folder"),
   quit: () => invoke("quit"),
   onOverview: (handler) => subscribe("overview", handler),

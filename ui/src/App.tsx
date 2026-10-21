@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { working } from "./chat/live";
 import { Banners } from "./chrome/Banners";
 import { Header } from "./chrome/Header";
+import { FocusView } from "./focus/FocusView";
 import { HiveView } from "./hive/HiveView";
 import { Palette } from "./palette/Palette";
 import { ChatView } from "./chat/ChatView";
@@ -10,7 +11,8 @@ import "./shell.css";
 
 /**
  * The window: header, banners, and the view. The Hive view stays mounted while a session shows,
- * so going back keeps its pan and zoom and costs nothing (pillar 2).
+ * so going back keeps its pan and zoom and costs nothing (pillar 2); so does the last project's
+ * Focus view.
  */
 export function App() {
   const start = useHive((s) => s.start);
@@ -18,6 +20,7 @@ export function App() {
   const paletteOpen = useHive((s) => s.paletteOpen);
   const setPaletteOpen = useHive((s) => s.setPaletteOpen);
   const back = useHive((s) => s.back);
+  const focusProject = useHive((s) => s.focusProject);
   const closeAsked = useHive((s) => s.closeAsked);
   const answerClose = useHive((s) => s.answerClose);
 
@@ -36,6 +39,8 @@ export function App() {
         const hive = useHive.getState();
         if (working(hive.live[view.session])) hive.interrupt(view.session);
         else back();
+      } else if (e.key === "Escape" && view.kind === "focus" && !paletteOpen && !e.defaultPrevented) {
+        back();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -49,6 +54,11 @@ export function App() {
       <div className="view" hidden={view.kind !== "hive"}>
         <HiveView active={view.kind === "hive"} />
       </div>
+      {focusProject !== null && (
+        <div className="view" hidden={view.kind !== "focus"}>
+          <FocusView key={focusProject} project={focusProject} active={view.kind === "focus"} />
+        </div>
+      )}
       {view.kind === "session" && (
         <div className="view">
           <ChatView />

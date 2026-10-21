@@ -1,0 +1,649 @@
+/* The Focus view, after the design canvas's Focus artboard. */
+
+.focus-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.focus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding: 12px 24px;
+  border-bottom: 1px solid #1b222b;
+}
+
+.focus-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.focus-crumbs h1 {
+  margin: 0;
+  font-family: var(--font-label);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.crumb {
+  min-height: 44px;
+  padding: 0 4px;
+  background: none;
+  border: 0;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.crumb:hover {
+  color: var(--text);
+}
+
+.crumb-sep {
+  color: #4f5967;
+}
+
+.focus-crumbs .project-hex {
+  position: relative;
+  width: 22px;
+  height: 25px;
+  flex: none;
+}
+
+.focus-crumbs .project-hex > .hex {
+  position: absolute;
+  inset: 2px;
+}
+
+.focus-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.focus-bar-actions {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.focus-body {
+  flex: 1 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px 20px;
+  padding: 12px 24px 20px;
+}
+
+.focus-main {
+  flex: 999 1 640px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.focus-field-wrap {
+  overflow-x: auto;
+  border: 1px solid #1b222b;
+  border-radius: 14px;
+  background: #0f1318;
+}
+
+.focus-field {
+  position: relative;
+  margin: 0 auto;
+}
+
+.focus-empty {
+  margin: 0;
+  padding: 24px;
+  color: var(--text-faint);
+}
+
+.slot-hex,
+.ghost-hex {
+  position: absolute;
+  width: 146px;
+  height: 169px;
+  background: #12171d;
+  pointer-events: none;
+}
+
+.slot-hex.lit {
+  background: #18202a;
+}
+
+.ghost-hex {
+  background: var(--honey);
+  opacity: 0.3;
+}
+
+.cluster {
+  position: absolute;
+  width: 240px;
+  height: 240px;
+  pointer-events: none;
+}
+
+.cluster.dragging {
+  z-index: 20;
+  transform: scale(1.04);
+}
+
+.halo {
+  position: absolute;
+  left: 37px;
+  top: 24px;
+  width: 166px;
+  height: 192px;
+  background: #263140;
+}
+
+.ring-hex {
+  position: absolute;
+  width: 38px;
+  height: 44px;
+  background: var(--idle);
+  pointer-events: auto;
+}
+
+.ring-fill {
+  position: absolute;
+  inset: 2px;
+  display: grid;
+  place-items: center;
+  background: #10151b;
+  color: var(--ring, var(--text-soft));
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.ring-hex.running {
+  --ring: var(--blue);
+  background: var(--blue);
+}
+
+.ring-hex.done {
+  --ring: var(--green);
+  background: var(--green);
+}
+
+.ring-hex.failed {
+  --ring: var(--coral);
+  background: var(--coral);
+}
+
+.ring-hex.stopped {
+  --ring: var(--text-muted);
+  background: var(--idle);
+}
+
+.ring-hex.more {
+  --ring: var(--text-soft);
+  background: var(--edge-strong);
+}
+
+.ring-hex.open {
+  background: #1c232c;
+}
+
+.ring-hex.open::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  clip-path: var(--hex);
+  background: #121820;
+}
+
+.ring-hex.kind {
+  background: var(--idle);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ring-hex.running,
+  .status-dot.pulse,
+  .focus-job.running .focus-job-hex {
+    animation: hive-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+.core {
+  position: absolute;
+  left: 47px;
+  top: 36px;
+  padding: 0;
+  border: 0;
+  clip-path: var(--hex);
+  color: var(--text);
+  font-family: inherit;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.cluster.dragging .core {
+  cursor: grabbing;
+}
+
+.core:hover {
+  filter: brightness(1.18);
+}
+
+.core:focus-visible {
+  outline: none;
+  filter: brightness(1.55);
+}
+
+.core-fill {
+  position: absolute;
+  inset: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  text-align: center;
+}
+
+.core-name {
+  font-family: var(--font-label);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.core-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.core-status.waiting {
+  color: var(--honey-text);
+}
+
+.core-status.running {
+  color: var(--blue-text);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--idle);
+}
+
+.core-status.waiting .status-dot {
+  background: var(--honey);
+}
+
+.core-status.running .status-dot,
+.core-status.idle .status-dot {
+  background: var(--blue);
+}
+
+.core-jobs {
+  font-size: 11px;
+  color: #9aa4b3;
+}
+
+.focus-older {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.focus-older-list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 320px;
+  background: var(--panel-raised);
+  border: 1px solid var(--card-edge);
+  border-radius: 10px;
+}
+
+.focus-older-item {
+  display: flex;
+  width: 100%;
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 10px;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.focus-older-item:hover {
+  background: var(--hover-ground);
+}
+
+.focus-older-ago {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.focus-panel {
+  flex: 1 1 320px;
+  max-width: 380px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 18px 20px;
+  background: var(--panel);
+  border: 1px solid #1f2630;
+  border-radius: 14px;
+}
+
+.focus-panel h2,
+.glossary h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.focus-panel-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.focus-panel-title {
+  font-family: var(--font-label);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.pill.waiting {
+  background: var(--honey-ground);
+  color: var(--honey-text);
+}
+
+.pill.waiting .pill-dot {
+  background: var(--honey);
+}
+
+.pill.idle .pill-dot {
+  background: var(--blue);
+}
+
+.pill.asleep {
+  background: #1a2029;
+  color: #b4becb;
+}
+
+.focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.focus-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.focus-jobs {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.focus-job {
+  display: flex;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #0f1318;
+  border: 1px solid #1f2630;
+  border-radius: 10px;
+  --ring: var(--text-muted);
+}
+
+.focus-job.running {
+  --ring: var(--blue);
+}
+
+.focus-job.done {
+  --ring: var(--green);
+}
+
+.focus-job.failed {
+  --ring: var(--coral);
+}
+
+.focus-job-hex {
+  width: 18px;
+  height: 20px;
+  flex: none;
+  margin-top: 2px;
+  display: grid;
+  place-items: center;
+  background: var(--ring);
+  color: #0f1318;
+}
+
+.focus-job-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.focus-job-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.focus-job-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.focus-job-state {
+  margin-left: auto;
+  flex: none;
+  font-size: 11px;
+  color: var(--ring);
+}
+
+.focus-job-kind {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.focus-job-detail {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #b4becb;
+}
+
+.focus-last {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #0f1318;
+  border: 1px solid #1f2630;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #c9d0da;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 8;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.focus-last.problem {
+  color: var(--coral);
+}
+
+.glossary {
+  border: 1px solid #1b222b;
+  border-radius: 14px;
+  background: #0f1318;
+}
+
+.glossary summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-soft);
+  list-style: none;
+  cursor: pointer;
+}
+
+.glossary summary::-webkit-details-marker {
+  display: none;
+}
+
+.glossary .chev {
+  color: var(--text-faint);
+  transition: transform 0.15s;
+}
+
+.glossary[open] .chev {
+  transform: rotate(90deg);
+}
+
+.glossary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px 32px;
+  padding: 16px 20px 18px;
+  border-top: 1px solid #1b222b;
+}
+
+.glossary-column {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.glossary-entry {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.glossary-hex {
+  position: relative;
+  flex: none;
+}
+
+.glossary-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.glossary-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.glossary-what {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.glossary-core {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 44px;
+}
+
+.glossary-core::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  clip-path: var(--hex);
+  background: hsl(205 43% 18%);
+}
+
+.glossary-core.needs {
+  background: var(--honey);
+}
+
+.glossary-core.fresh {
+  background: hsl(205 78% 56%);
+}
+
+.glossary-core.quiet {
+  background: hsl(205 12% 37%);
+}
+
+.glossary-core.quiet::after {
+  background: hsl(205 7% 13%);
+}
+
+.glossary-core.picked {
+  background: #263140;
+}
+
+.glossary-core.picked::after {
+  inset: 5px;
+  background: hsl(205 78% 56%);
+}
+
+.glossary-hint {
+  margin: 0;
+  padding: 12px 20px;
+  border-top: 1px solid #1b222b;
+  font-size: 12px;
+  color: var(--text-faint);
+}

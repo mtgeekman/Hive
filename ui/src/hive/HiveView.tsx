@@ -78,6 +78,7 @@ export function HiveView({ active }: { active: boolean }) {
   const place = useHive((s) => s.place);
   const setHidden = useHive((s) => s.setHidden);
   const openProject = useHive((s) => s.openProject);
+  const openFocus = useHive((s) => s.openFocus);
   const createRegion = useHive((s) => s.createRegion);
   const updateRegion = useHive((s) => s.updateRegion);
   const deleteRegion = useHive((s) => s.deleteRegion);
@@ -118,10 +119,10 @@ export function HiveView({ active }: { active: boolean }) {
   const cam = camera ?? fitted;
 
   const cameraRef = useRef<Camera | null>(null);
-  const latest = useRef({ tiles, size, paint, place, openProject, chosen: camera !== null });
+  const latest = useRef({ tiles, size, paint, place, openProject, openFocus, chosen: camera !== null });
   useLayoutEffect(() => {
     cameraRef.current = cam;
-    latest.current = { tiles, size, paint, place, openProject, chosen: camera !== null };
+    latest.current = { tiles, size, paint, place, openProject, openFocus, chosen: camera !== null };
   });
 
   const setCamera = useCallback((next: Camera) => {
@@ -281,6 +282,11 @@ export function HiveView({ active }: { active: boolean }) {
             void latest.current.place(tile.key, step(tile.cell, direction));
           }
           else focusCell(nearestInDirection(tile.cell, latest.current.tiles.map((t) => t.cell), direction));
+          return;
+        }
+        if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.altKey && !e.metaKey) {
+          e.preventDefault();
+          latest.current.openFocus(tile.key);
           return;
         }
         if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
@@ -605,6 +611,16 @@ export function HiveView({ active }: { active: boolean }) {
               }}
             >
               Open latest session
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                openFocus(menuTile.key);
+              }}
+            >
+              Focus project <kbd>F</kbd>
             </button>
             <button
               type="button"

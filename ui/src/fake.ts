@@ -7,6 +7,8 @@ import type {
   Cell,
   ChangedFile,
   CliStatus,
+  Focus,
+  FocusSession,
   Item,
   Overview,
   Payload,
@@ -19,6 +21,7 @@ import type {
   ToolDetail,
 } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
+import { moved, place } from "./focus/field";
 import type { HistoryEvent, Ipc } from "./ipc";
 
 const DIRECTIONS: Cell[] = [
@@ -253,6 +256,48 @@ function sessionItems(session: string, count: number, now: number): Item[] {
   return items;
 }
 
+/**
+ * The side jobs a sample session shows, by its place in its project (`-s0` the newest), so the
+ * Focus view's preview and tests meet every kind and state: a skill and a shell still running, a
+ * subagent done; a subagent running; none; a skill done; and eight, which overflow the ring.
+ */
+export function sampleJobs(session: string, now: number): SideJob[] | null {
+  const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+  const job = (id: string, kind: string, name: string, state: string, started: number, ended: number | null, detail: string | null = null): SideJob => ({
+    id: `${session}-${id}`,
+    kind,
+    name,
+    detail,
+    state,
+    started: at(started),
+    ended: ended === null ? null : at(ended),
+  });
+  switch (session.slice(session.lastIndexOf("-s"))) {
+    case "-s0":
+      return [
+        job("j1", "skill", "doc-reconcile", "started", 3, null),
+        job("j2", "agent", "Explore", "done", 6, 5, "Found 23 #[pyfunction] exports in 6 files"),
+        job("j3", "shell", "cargo test --watch", "started", 9, null),
+      ];
+    case "-s1":
+      return [
+        job("j1", "agent", "Explore", "started", 1, null, "Mapping every caller of layout_lanes"),
+        job("j2", "shell", "cargo bench", "done", 30, 28),
+      ];
+    case "-s2":
+      return [];
+    case "-s3":
+      return [job("j1", "skill", "code-review", "done", 300, null)];
+    case "-s4":
+      return [
+        job("j1", "skill", "test-prune", "failed", 2880, null),
+        ...Array.from({ length: 7 }, (_, i) => job(`k${i}`, "agent", "general-purpose", "done", 2900 + i * 10, 2895 + i * 10, `pass ${i + 1}`)),
+      ];
+    default:
+      return null;
+  }
+}
+
 /** What core's `facts` would say of the sample rows. */
 function sampleFacts(items: Item[]): SessionFacts {
   const files = new Map<string, ChangedFile>();
@@ -312,6 +357,24 @@ export function createFake(options: FakeOptions = {}): Fake {
   const cliHandlers = new Set<(s: CliStatus) => void>();
   const historyHandlers = new Set<(e: HistoryEvent) => void>();
   const open = new Map<string, Item[]>();
+  /** Each project's session cells, as layout v3 keeps them. */
+  const focusCells = new Map<string, Record<string, Cell>>();
+
+  /** A sample session's facts, with its sample side jobs when it has some. */
+  function factsOf(session: string, items: Item[]): SessionFacts {
+    const facts = sampleFacts(items);
+    return { ...facts, jobs: sampleJobs(session, now) ?? facts.jobs };
+  }
+
+  /** Core's rules: the newest twelve and every live session show, placed and stored. */
+  function focusPlacement(project: string) {
+    const tile = served().tiles.find((t) => t.key === project);
+    if (!tile) throw `there is no project ${project} in the hive`;
+    const shown = tile.sessions.filter((s, n) => n < 12 || s.live === "idle" || s.live === "busy").map((s) => s.id);
+    const placement = place(shown, focusCells.get(project) ?? {});
+    focusCells.set(project, { ...focusCells.get(project), ...Object.fromEntries(placement.cells.map((c) => [c.session, c.cell])) });
+    return { tile, placement };
+  }
   const pending = new Set<string>();
   let revision = 1;
   const calls: string[] = [];
@@ -481,7 +544,30 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`facts ${session}`);
       const items = open.get(session);
       if (!items) throw `session ${session} is not open`;
-      return sampleFacts(items);
+      return factsOf(session, items);
+    },
+    async focus(project) {
+      fake.calls.push(`focus ${project}`);
+      const { tile, placement } = focusPlacement(project);
+      const shownIds = new Set(placement.cells.map((c) => c.session));
+      const sessions: FocusSession[] = tile.sessions
+        .filter((s) => shownIds.has(s.id))
+        .map((summary) => {
+          const items = open.get(summary.id) ?? sessionItems(summary.id, itemCount, now);
+          open.set(summary.id, items);
+          const facts = factsOf(summary.id, items);
+          return { summary, facts: { model: facts.model, context: facts.context, jobs: facts.jobs, lastReply: facts.lastReply }, problem: null };
+        });
+      const focus: Focus = { project, placement, sessions, older: tile.sessions.filter((s) => !shownIds.has(s.id)) };
+      return structuredClone(focus);
+    },
+    async placeSession(project, session, cell) {
+      fake.calls.push(`placeSession ${project} ${session} ${cell.q},${cell.r}`);
+      const { placement } = focusPlacement(project);
+      const next = moved(placement, session, cell);
+      if (!next) throw `(${cell.q}, ${cell.r}) is not on the field`;
+      focusCells.set(project, { ...focusCells.get(project), ...Object.fromEntries(next.cells.map((c) => [c.session, c.cell])) });
+      return structuredClone(next);
     },
     async openLink(url) {
       fake.calls.push(`openLink ${url}`);

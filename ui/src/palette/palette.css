@@ -78,3 +78,13 @@
   color: var(--text-muted);
   cursor: default;
 }
+
+.palette-results .palette-focus {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-faint);
+  border: 1px solid var(--edge-strong);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
