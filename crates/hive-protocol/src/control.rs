@@ -140,9 +140,10 @@ pub struct InitializeInfo {
     pub capabilities: Vec<String>,
 }
 
-/// What `get_context_usage` returns, typed for what Hive shows (the composer's context readout);
-/// the rest of the reply (categories, the message breakdown, the grid) is not read. Shape from
-/// probe p03 on 2.1.296.
+/// What `get_context_usage` returns, typed for a context readout; the rest of the reply
+/// (categories, the message breakdown, the grid) is not read. Nothing sends the request yet: the
+/// composer's readout is `SessionFacts::context`, read from the transcript. Shape from probe p03
+/// on 2.1.296.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ContextUsage {
     #[serde(rename = "totalTokens")]

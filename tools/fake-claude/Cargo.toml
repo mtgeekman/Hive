@@ -1,6 +1,6 @@
 [package]
 name = "fake-claude"
-description = "Replays a recorded Claude Code stream-json session so tests never need the real CLI."
+description = "Replays a recorded Claude Code stream-json session, and writes its transcript beside it on request, so tests never need the real CLI."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

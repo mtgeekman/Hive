@@ -1,6 +1,6 @@
 [package]
 name = "hive-core"
-description = "Session index, transcript reader and parser, render model, transcript cache, layout store, the honeycomb's placement rules, live-elsewhere detection, the Hive view's model and the window state."
+description = "Session index, transcript reader and parser, render model, transcript cache, layout store, the honeycomb's placement rules, live-elsewhere detection, the Hive view's model, the window state and the session engine that runs Hive's own `claude` processes."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

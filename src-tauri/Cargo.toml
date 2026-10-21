@@ -1,6 +1,6 @@
 [package]
 name = "hive-app"
-description = "Hive's Tauri shell: holds hive-core's state and serves it to the UI as commands and events, with the live tick and the bench mode."
+description = "Hive's Tauri shell: holds hive-core's state and serves it to the UI as commands and events, runs the session engine and forwards what it says, with the live tick and the bench mode."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

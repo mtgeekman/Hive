@@ -98,7 +98,6 @@ enum Command {
     },
     /// Regenerate ui/src/generated/core.ts from hive-core's types.
     Ts,
-    /// Time the release app's launch, view switches and a drag on the real data (local only).
     /// Run the release app's live chat on fake-claude and a scratch root (local only).
     LiveBench {
         /// The app to run; defaults to the workspace's release build.
@@ -111,6 +110,7 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// Time the release app's launch, view switches and a drag on the real data (local only).
     LaunchBench {
         /// The app to run; defaults to the workspace's release build.
         #[arg(long)]
