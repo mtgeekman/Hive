@@ -178,7 +178,7 @@ describe("the chips and banners", () => {
     expect(screen.getByText(/is not logged in/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/2\.1\.300/)).toBeNull();
-    act(() => fake.emitCliStatus({ version: { kind: "tested", version: "2.1.296" }, login: { kind: "loggedIn" } }));
+    act(() => fake.emitCliStatus({ version: { kind: "tested", version: "2.1.296" }, login: { kind: "loggedIn", method: "claude.ai", keySource: null, plan: "max" } }));
     expect(screen.queryByText(/is not logged in/)).toBeNull();
   });
 

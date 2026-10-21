@@ -363,7 +363,7 @@ export type CliStatus = { version: VersionState, login: LoginState, };
 
 export type VersionState = { "kind": "checking" } | { "kind": "tested", version: string, } | { "kind": "untested", version: string, tested: Array<string>, } | { "kind": "unavailable", reason: string, };
 
-export type LoginState = { "kind": "checking" } | { "kind": "loggedIn" } | { "kind": "loggedOut" } | { "kind": "unavailable", reason: string, };
+export type LoginState = { "kind": "checking" } | { "kind": "loggedIn", method: string | null, keySource: string | null, plan: string | null, } | { "kind": "loggedOut" } | { "kind": "unavailable", reason: string, };
 
 export type SessionPage = { session: string, items: Array<Item>, 
 /**

@@ -1,4 +1,5 @@
 import { useHive } from "../store";
+import { authChip } from "./auth";
 
 function Logo() {
   return (
@@ -13,7 +14,8 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** The header: home, the search box that opens Ctrl K, and the status chips. */
+/** The header: home, the search box that opens Ctrl K, and the status chips, the last naming
+ * what Hive's sessions bill. */
 export function Header() {
   const live = useHive((s) => s.overview?.live);
   const sideJobs = useHive((s) => s.sideJobs);
@@ -21,6 +23,7 @@ export function Header() {
   const back = useHive((s) => s.back);
   const openPalette = useHive((s) => s.setPaletteOpen);
   const openSession = useHive((s) => s.openSession);
+  const auth = authChip(useHive((s) => s.cli.login));
 
   return (
     <header className="header">
@@ -63,6 +66,11 @@ export function Header() {
             <span className="dot" />
             {waiting.length} needs you
           </button>
+        )}
+        {auth && (
+          <span className={`chip auth${auth.key ? " key" : ""}`} title={auth.title}>
+            {auth.label}
+          </span>
         )}
       </div>
     </header>

@@ -104,6 +104,13 @@
   background: var(--honey);
 }
 
+/* An API key in the sessions' environment: they bill it, not the claude.ai login. */
+.chip.auth.key {
+  background: var(--coral-ground);
+  border-color: var(--coral-edge);
+  color: var(--coral);
+}
+
 .banners {
   display: flex;
   flex-direction: column;

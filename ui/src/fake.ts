@@ -292,7 +292,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   const pageSize = 50;
   let cli: CliStatus = options.cli ?? {
     version: { kind: "tested", version: "2.1.296" },
-    login: { kind: "loggedIn" },
+    login: { kind: "loggedIn", method: "claude.ai", keySource: null, plan: "max" },
   };
   const overviewHandlers = new Set<(o: Overview) => void>();
   const cliHandlers = new Set<(s: CliStatus) => void>();

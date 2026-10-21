@@ -48,7 +48,39 @@ async fn a_tested_logged_in_cli_needs_no_banner() {
             version: VersionState::Tested {
                 version: "2.1.296".into()
             },
-            login: LoginState::LoggedIn,
+            login: LoginState::LoggedIn {
+                method: None,
+                key_source: None,
+                plan: None
+            },
+        }
+    );
+}
+
+/// The header names what sessions bill: the claude.ai plan, or a key in their environment
+/// (2.1.296's `auth status` shapes).
+#[tokio::test]
+async fn the_login_says_what_sessions_bill() {
+    let tmp = tempfile::tempdir().unwrap();
+    let key = r#"{"loggedIn": true, "authMethod": "api_key", "apiProvider": "firstParty",
+        "apiKeySource": "ANTHROPIC_API_KEY"}"#;
+    let env = cli(tmp.path(), "2.1.296", key);
+    assert_eq!(
+        check_login(fake_claude().as_os_str(), &env).await,
+        LoginState::LoggedIn {
+            method: Some("api_key".into()),
+            key_source: Some("ANTHROPIC_API_KEY".into()),
+            plan: None
+        }
+    );
+    let plan = r#"{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max"}"#;
+    let env = cli(tmp.path(), "2.1.296", plan);
+    assert_eq!(
+        check_login(fake_claude().as_os_str(), &env).await,
+        LoginState::LoggedIn {
+            method: Some("claude.ai".into()),
+            key_source: None,
+            plan: Some("max".into())
         }
     );
 }
@@ -67,10 +99,10 @@ async fn an_untested_version_and_a_logged_out_cli_each_show() {
     );
     assert_eq!(status.login, LoginState::LoggedOut);
     let env = cli(tmp.path(), "2.1.300", r#"{"loggedIn": true}"#);
-    assert_eq!(
-        check_login(fake_claude().as_os_str(), &env).await,
-        LoginState::LoggedIn,
-        "a later check clears the login banner"
+    let later = check_login(fake_claude().as_os_str(), &env).await;
+    assert!(
+        matches!(later, LoginState::LoggedIn { .. }),
+        "a later check clears the login banner: {later:?}"
     );
 }
 

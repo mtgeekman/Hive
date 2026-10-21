@@ -117,9 +117,18 @@ pub enum VersionState {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum LoginState {
     Checking,
-    LoggedIn,
+    /// How sessions authenticate, in the CLI's words (`hive_protocol::auth::Account`): the
+    /// header's auth chip.
+    #[serde(rename_all = "camelCase")]
+    LoggedIn {
+        method: Option<String>,
+        key_source: Option<String>,
+        plan: Option<String>,
+    },
     LoggedOut,
-    Unavailable { reason: String },
+    Unavailable {
+        reason: String,
+    },
 }
 
 impl Default for CliStatus {
@@ -151,7 +160,11 @@ impl From<&Support> for VersionState {
 impl From<&Login> for LoginState {
     fn from(login: &Login) -> Self {
         match login {
-            Login::LoggedIn => Self::LoggedIn,
+            Login::LoggedIn(account) => Self::LoggedIn {
+                method: account.method.clone(),
+                key_source: account.key_source.clone(),
+                plan: account.plan.clone(),
+            },
             Login::LoggedOut => Self::LoggedOut,
             Login::Unavailable(reason) => Self::Unavailable {
                 reason: reason.clone(),

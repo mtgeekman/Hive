@@ -252,7 +252,7 @@ fn emit_overview(app: &AppHandle, changed: Result<Option<hive_core::overview::Ov
 
 /// Asks again whether the CLI is logged in, while the banner says it is not.
 fn recheck_login(app: &AppHandle, hive: &Arc<Hive>) {
-    if lock(&hive.cli).login == LoginState::LoggedIn {
+    if matches!(lock(&hive.cli).login, LoginState::LoggedIn { .. }) {
         return;
     }
     let (hive, app) = (hive.clone(), app.clone());

@@ -553,7 +553,14 @@ async fn auth_status_reads_logged_in_and_out() {
     let fake = fake_claude();
     let observed = r#"{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}"#;
     let env = auth_env(tmp.path(), observed);
-    assert_eq!(auth::status(fake.as_os_str(), &env).await, Login::LoggedIn);
+    let account = auth::Account {
+        method: Some("claude.ai".into()),
+        ..auth::Account::default()
+    };
+    assert_eq!(
+        auth::status(fake.as_os_str(), &env).await,
+        Login::LoggedIn(account)
+    );
     let env = auth_env(tmp.path(), r#"{"loggedIn": false}"#);
     assert_eq!(auth::status(fake.as_os_str(), &env).await, Login::LoggedOut);
 }
