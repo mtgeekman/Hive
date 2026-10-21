@@ -121,4 +121,13 @@ describe("phase 6 review", () => {
     expect(calls("placeSession ")).toEqual([]);
   });
 
+  test("RV9: a shown session whose facts cannot be read says so", async () => {
+    await focus("cinder");
+    fake.facts = async (session) => {
+      throw `cannot read ${session}`;
+    };
+    act(() => fake.live.reply("cinder-s1", "more"));
+    await waitFor(() => expect(useHive.getState().error).toBe("cannot read cinder-s1"), { timeout: 2000 });
+  });
+
 });

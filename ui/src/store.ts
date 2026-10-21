@@ -370,7 +370,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       const facts = await ipc().facts(session);
       set({ facts: { ...get().facts, [session]: facts } });
     } catch (e) {
-      patchSession(session, { error: errorText(e) });
+      // A session shown only in the Focus view has no chat to say it in (review RV9).
+      if (get().sessions[session]) patchSession(session, { error: errorText(e) });
+      else set({ error: errorText(e) });
     }
   }
 
