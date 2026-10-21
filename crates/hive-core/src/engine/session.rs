@@ -463,7 +463,12 @@ impl LiveSession {
         let ended = (state != "started").then(now_ms);
         if let Some(job) = self.state.jobs.iter_mut().find(|j| j.task_id == task_id) {
             job.state = state.to_owned();
-            job.ended_ms = job.ended_ms.or(ended);
+            // Running again (a resumed agent) means no end yet (review RV7).
+            job.ended_ms = if state == "started" {
+                None
+            } else {
+                job.ended_ms.or(ended)
+            };
         }
         if state == "started" {
             return;

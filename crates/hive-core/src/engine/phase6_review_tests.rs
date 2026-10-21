@@ -16,6 +16,14 @@ fn task(id: &str, kind: &str, background: bool) -> hive_protocol::Event {
     )
 }
 
+fn updated(id: &str, status: &str) -> hive_protocol::Event {
+    parse(
+        &json!({"type": "system", "subtype": "task_updated", "task_id": id,
+                "patch": {"status": status}})
+        .to_string(),
+    )
+}
+
 fn turn_starts() -> hive_protocol::Event {
     parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#)
 }
@@ -41,4 +49,17 @@ fn rv2_only_a_background_job_keeps_the_process() {
     t.on_event(task("bg", "local_agent", true), now);
     t.on_event(turn_ends(), now);
     assert!(t.slot().jobs, "an agent in the background runs on");
+}
+
+/// Review RV7: a job that runs again after it ended has no end until it ends again.
+#[test]
+fn rv7_a_job_running_again_has_no_end() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.on_event(task("bg", "local_agent", true), now);
+    s.on_event(updated("bg", "completed"), now);
+    assert!(s.state.jobs[0].ended_ms.is_some());
+    s.on_event(updated("bg", "running"), now);
+    assert_eq!(s.state.jobs[0].state, "started");
+    assert_eq!(s.state.jobs[0].ended_ms, None);
 }
