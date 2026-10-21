@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use hive_core::engine::{Choice, LiveState, Outgoing, Target};
+use hive_core::focus::{Focus, Placement};
 use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
 use hive_core::overview::{CliStatus, Overview};
@@ -132,6 +133,26 @@ pub async fn patch(
 #[tauri::command]
 pub async fn facts(hive: Hold<'_>, session: String) -> Result<SessionFacts, String> {
     hive.with_window(move |window| window.facts(&session))
+        .await?
+}
+
+/// A project's Focus view: its shown sessions, where each sits, and what each one's transcript
+/// says (its last page is read the first time; the rest is what the chat has read).
+#[tauri::command]
+pub async fn focus(hive: Hold<'_>, project: String) -> Result<Focus, String> {
+    hive.with_window(move |window| window.focus(&project))
+        .await?
+}
+
+/// Moves a session in its project's Focus view; one on `cell` takes its place.
+#[tauri::command]
+pub async fn place_session(
+    hive: Hold<'_>,
+    project: String,
+    session: String,
+    cell: Cell,
+) -> Result<Placement, String> {
+    hive.with_state(move |state| state.place_session(&project, &session, cell))
         .await?
 }
 

@@ -56,6 +56,8 @@ fn main() {
             commands::pick_folder,
             commands::quit,
             commands::follow_session,
+            commands::focus,
+            commands::place_session,
             bench::bench_mode,
             bench::bench_config,
             bench::bench_memory,
