@@ -196,6 +196,11 @@ fn a_new_system_subtype_or_attachment_kind_still_reads() {
 fn a_new_content_block_type_is_kept_in_place() {
     let mut seen = 0;
     for line in recorded_lines() {
+        // Conversation lines only: 2.1.305's `api-request-blob` metadata lines carry a copy of
+        // a message too, and Hive does not read them.
+        if !matches!(line["type"].as_str(), Some("user" | "assistant")) {
+            continue;
+        }
         let Some(blocks) = line["message"]["content"].as_array() else {
             continue;
         };
