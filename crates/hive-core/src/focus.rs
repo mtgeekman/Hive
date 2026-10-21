@@ -20,7 +20,8 @@ use crate::render::{SessionFacts, SideJob};
 pub const NEWEST: usize = 12;
 /// The shallowest field: three rows, eleven cells.
 pub const MIN_ROWS: i32 = 3;
-/// The deepest field; a stored cell below it is not on the field.
+/// The deepest row a stored cell may name; one below it is not kept (a hand-edited file). The
+/// field itself grows as deep as its sessions need (review RV13).
 pub const MAX_ROWS: i32 = 64;
 
 /// A project's Focus view.
@@ -110,7 +111,7 @@ pub fn cells(rows: i32) -> impl Iterator<Item = Cell> {
 /// them all and a free cell to drag to, at least [`MIN_ROWS`].
 pub fn rows(count: usize, deepest: i32) -> i32 {
     let mut rows = MIN_ROWS.max(deepest + 1);
-    while cells(rows).count() <= count && rows < MAX_ROWS {
+    while cells(rows).count() <= count {
         rows += 1;
     }
     rows
@@ -365,6 +366,18 @@ mod tests {
         assert_eq!(at(&free), [("a", cell(1, 0)), ("b", cell(-1, 2))]);
         assert!(moved(&placed, "a", cell(4, 0)).is_err(), "off the field");
         assert!(moved(&placed, "z", cell(2, 0)).is_err(), "not shown");
+    }
+
+    /// Review RV13: the field is as deep as its sessions need; `place` gives every one a cell,
+    /// however many show (every live session shows).
+    #[test]
+    fn rv13_every_session_gets_a_cell_however_many_show() {
+        let ids: Vec<String> = (0..300).map(|n| format!("s{n}")).collect();
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let placed = place(&refs, &BTreeMap::new());
+        let cells: HashSet<Cell> = placed.cells.iter().map(|c| c.cell).collect();
+        assert_eq!(cells.len(), 300);
+        assert!(cells.iter().all(|c| on_field(*c, placed.rows as i32)));
     }
 
     #[test]
