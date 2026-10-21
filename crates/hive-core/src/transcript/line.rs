@@ -20,7 +20,8 @@ use serde_json::Value;
 use crate::transcript::tool_result::{Lenient, ToolUseResult, Usage};
 
 /// Metadata line types Hive knows and does not read. The `api-request` three are 2.1.305's
-/// copies of what each API request sent (up to 65 KB a line in its fixtures).
+/// copies of what each API request sent (up to 65 KB a line in its fixtures); 2.1.305 also writes
+/// `isolation-latch` (one session in the user's data, 2026-10-21).
 const IGNORED: &[&str] = &[
     "api-request",
     "api-request-blob",
@@ -34,6 +35,7 @@ const IGNORED: &[&str] = &[
     "file-history-delta",
     "file-history-snapshot",
     "frame-link",
+    "isolation-latch",
     "mode",
     "permission-mode",
     "queue-operation",
@@ -697,6 +699,11 @@ mod tests {
         assert_eq!(
             line(json!({"type": "queue-operation", "operation": "enqueue"})),
             Line::Ignored("queue-operation".into())
+        );
+        // Seen in the user's data on 2.1.305 (2026-10-21's no-write corpus check).
+        assert_eq!(
+            line(json!({"type": "isolation-latch", "side": "connectors", "sessionId": "s"})),
+            Line::Ignored("isolation-latch".into())
         );
     }
 
