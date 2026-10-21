@@ -109,6 +109,26 @@ describe("A3", () => {
   });
 });
 
+describe("A4", () => {
+  test("A4: a follow still running is not asked for again", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    fake.followSession = (session: string) => {
+      fake.calls.push(`followSession ${session}`);
+      return new Promise<void>(() => {});
+    };
+    await open("atlas");
+    await pause(FOLLOW_EVERY_MS * 2.6);
+    expect(calls("followSession")).toEqual(["followSession atlas-s0"]);
+  });
+
+  test("A4: the next read is asked for once the last has answered", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    await open("atlas");
+    await pause(FOLLOW_EVERY_MS * 2.6);
+    expect(calls("followSession")).toEqual(["followSession atlas-s0", "followSession atlas-s0"]);
+  });
+});
+
 describe("A5", () => {
   test("A5: Enter sends a slash word the list only loosely matches", async () => {
     await ready();

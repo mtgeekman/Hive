@@ -140,8 +140,8 @@ export type HiveStore = {
   /** Asks for a folder and opens a new session there; its tile appears once it is written. */
   addProject(): Promise<void>;
   checkWhereabouts(session: string): void;
-  /** Reads a session's growth now (its rows come as `session-grew`). */
-  followSession(session: string): void;
+  /** Reads a session's growth now (its rows come as `session-grew`); settles once it is read. */
+  followSession(session: string): Promise<void>;
   /** The answer to the close dialog. */
   answerClose(close: boolean): void;
 };
@@ -644,7 +644,9 @@ export const useHive = create<HiveStore>()((set, get) => {
         .catch((e: unknown) => set({ error: errorText(e) }));
     },
     followSession(session) {
-      engineCommand(() => ipc().followSession(session));
+      return ipc()
+        .followSession(session)
+        .catch((e: unknown) => set({ error: errorText(e) }));
     },
     answerClose(close) {
       if (close) engineCommand(() => ipc().quit());
