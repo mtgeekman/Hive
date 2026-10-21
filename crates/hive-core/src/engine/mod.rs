@@ -20,6 +20,8 @@
 
 mod owner;
 #[cfg(test)]
+mod phase6_review_tests;
+#[cfg(test)]
 mod phase6_tests;
 pub mod pool;
 #[cfg(test)]

@@ -91,7 +91,11 @@ impl LiveSession {
             last_used: self.last_used,
             working: self.working(),
             blocked: self.state.needs_you(),
-            jobs: self.state.jobs.iter().any(|j| j.state == "started"),
+            // A job run in the background runs on after its turn; one run in the foreground ends
+            // with it, even when its end was never reported (review RV2).
+            jobs: self.state.jobs.iter().any(|j| {
+                j.state == "started" && (j.kind == "shell" || self.background.contains(&j.task_id))
+            }),
         }
     }
 
