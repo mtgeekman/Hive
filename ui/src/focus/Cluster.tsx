@@ -135,6 +135,9 @@ export const Cluster = memo(function Cluster({ summary, hue, tone, label, slots,
         onPointerMove={handlers.onPointerMove}
         onPointerUp={handlers.onPointerUp}
         onPointerCancel={handlers.onPointerCancel}
+        // The capture can go without a pointerup (the window loses focus mid-drag): the drag ends
+        // where it was (review RV8).
+        onLostPointerCapture={handlers.onPointerCancel}
         onClick={(e) => handlers.onClick(summary.id, e)}
         onDoubleClick={() => handlers.onDoubleClick(summary.id)}
         onKeyDown={(e) => handlers.onKeyDown(summary.id, e)}

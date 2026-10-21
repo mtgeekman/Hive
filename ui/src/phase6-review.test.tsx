@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { stateLabel } from "./chat/ToolRow";
 import { createFake, type Fake } from "./fake";
+import { center } from "./focus/field";
 import type { Focus, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -103,6 +104,21 @@ describe("phase 6 review", () => {
     fireEvent.doubleClick(await core("cinder session 1"));
     await waitFor(() => expect(useHive.getState().view).toMatchObject({ kind: "session" }));
     expect(document.querySelectorAll(".cluster").length).toBe(0);
+  });
+
+  test("RV8: a drag whose pointer capture is lost ends without a move", async () => {
+    await focus("cinder");
+    const first = await core("cinder session 1");
+    const from = center({ q: 0, r: 0 });
+    fireEvent.pointerDown(first, { button: 0, clientX: from.x, clientY: from.y, pointerId: 1 });
+    fireEvent.pointerMove(first, { clientX: from.x + 200, clientY: from.y, pointerId: 1 });
+    expect(document.querySelector(".ghost-hex")).not.toBeNull();
+    fireEvent.lostPointerCapture(first, { pointerId: 1 });
+    expect(document.querySelector(".ghost-hex")).toBeNull();
+    expect(first.closest(".cluster")!.className).not.toContain("dragging");
+    fireEvent.pointerUp(first, { clientX: from.x + 252, clientY: from.y, pointerId: 1 });
+    await pause(50);
+    expect(calls("placeSession ")).toEqual([]);
   });
 
 });
