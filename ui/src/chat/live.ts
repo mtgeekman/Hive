@@ -105,13 +105,13 @@ export function working(live: LiveState | undefined): boolean {
   return live?.turn.kind === "working";
 }
 
-/** Whether the composer may send: not while the session is live in another window. */
 /** The command name being typed while the message is a slash and one word, else `null`. */
 export function slashQuery(text: string): string | null {
   const typed = /^\/(\S*)$/.exec(text);
   return typed ? typed[1]! : null;
 }
 
+/** Whether the composer may send: not while the session is live in another window. */
 export function canSend(whereabouts: Whereabouts | undefined): boolean {
   return whereabouts?.kind !== "elsewhere";
 }
