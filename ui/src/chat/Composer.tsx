@@ -92,8 +92,10 @@ export function Composer({ session }: { session: string }) {
 
   const commands = live?.info?.commands ?? [];
   const query = slashQuery(text);
+  // Not over a message that cannot be sent: a textarea disabled while focused may not blur
+  // (review A6).
   const matches =
-    focused && query !== null && !closed ? rank(query, commands, (c) => [c.name], commands.length) : [];
+    allowed && focused && query !== null && !closed ? rank(query, commands, (c) => [c.name], commands.length) : [];
   const active = Math.min(selected, Math.max(0, matches.length - 1));
   const optionId = (i: number) => `${listId}-option-${i}`;
   const activeId = matches.length > 0 ? optionId(active) : undefined;

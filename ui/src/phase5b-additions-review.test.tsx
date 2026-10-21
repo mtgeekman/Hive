@@ -117,3 +117,16 @@ describe("A5", () => {
     expect(message().value).toBe("/compact ");
   });
 });
+
+describe("A6", () => {
+  test("A6: the list closes when the message can no longer be sent", async () => {
+    await ready();
+    type("/co");
+    expect(screen.getByRole("listbox", { name: "Slash commands" })).toBeDefined();
+    act(() =>
+      useHive.setState((s) => ({ whereabouts: { ...s.whereabouts, "cinder-s0": { kind: "elsewhere", busy: false } } })),
+    );
+    expect(message().disabled).toBe(true);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+});
