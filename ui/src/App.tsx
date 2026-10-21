@@ -11,8 +11,9 @@ import "./shell.css";
 
 /**
  * The window: header, banners, and the view. The Hive view stays mounted while a session shows,
- * so going back keeps its pan and zoom and costs nothing (pillar 2); so does the last project's
- * Focus view.
+ * so going back keeps its pan and zoom and costs nothing (pillar 2). The Focus view mounts only
+ * while it shows, so it does no work behind another view (review RV5): its selection is in the
+ * store, and each visit reads its project again from what core holds.
  */
 export function App() {
   const start = useHive((s) => s.start);
@@ -20,7 +21,6 @@ export function App() {
   const paletteOpen = useHive((s) => s.paletteOpen);
   const setPaletteOpen = useHive((s) => s.setPaletteOpen);
   const back = useHive((s) => s.back);
-  const focusProject = useHive((s) => s.focusProject);
   const closeAsked = useHive((s) => s.closeAsked);
   const answerClose = useHive((s) => s.answerClose);
 
@@ -54,9 +54,9 @@ export function App() {
       <div className="view" hidden={view.kind !== "hive"}>
         <HiveView active={view.kind === "hive"} />
       </div>
-      {focusProject !== null && (
-        <div className="view" hidden={view.kind !== "focus"}>
-          <FocusView key={focusProject} project={focusProject} active={view.kind === "focus"} />
+      {view.kind === "focus" && (
+        <div className="view">
+          <FocusView key={view.project} project={view.project} />
         </div>
       )}
       {view.kind === "session" && (

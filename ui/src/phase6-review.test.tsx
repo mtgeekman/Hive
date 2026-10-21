@@ -1,6 +1,6 @@
 // Phase 6 code review: the Focus view's findings and the Monitor row's, each named by its id.
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { stateLabel } from "./chat/ToolRow";
@@ -95,6 +95,14 @@ describe("phase 6 review", () => {
     await act(() => reading);
     const cells = useHive.getState().focus[CINDER]!.placement.cells;
     expect(cells.find((c) => c.session === "cinder-s0")!.cell).toEqual({ q: 3, r: 0 });
+  });
+
+  test("RV5: the Focus view draws nothing while another view shows", async () => {
+    await focus("cinder");
+    expect(document.querySelectorAll(".cluster").length).toBe(3);
+    fireEvent.doubleClick(await core("cinder session 1"));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ kind: "session" }));
+    expect(document.querySelectorAll(".cluster").length).toBe(0);
   });
 
 });

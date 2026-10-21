@@ -37,7 +37,7 @@ export function shownIds(sessions: SessionSummary[]): string[] {
 
 type Drag = { session: string; ox: number; oy: number; sx: number; sy: number; moved: boolean };
 
-export function FocusView({ project, active }: { project: string; active: boolean }) {
+export function FocusView({ project }: { project: string }) {
   const focus = useHive((s) => s.focus[project]);
   const tile = useHive((s) => s.overview?.tiles.find((t) => t.key === project));
   const live = useHive((s) => s.live);
@@ -69,10 +69,10 @@ export function FocusView({ project, active }: { project: string; active: boolea
   const have = focus ? focus.sessions.map((s) => s.summary.id).join("|") : null;
   const asked = useRef<string | null>(null);
   useEffect(() => {
-    if (!active || !focus || wanted === null || wanted === have || wanted === asked.current) return;
+    if (!focus || wanted === null || wanted === have || wanted === asked.current) return;
     asked.current = wanted;
     void refresh(project);
-  }, [active, focus, wanted, have, project, refresh]);
+  }, [focus, wanted, have, project, refresh]);
 
   // A session busy in another window: its file is read every few seconds, as the chat follows
   // one, so its ring keeps up.
@@ -81,14 +81,14 @@ export function FocusView({ project, active }: { project: string; active: boolea
     .map((s) => s.summary.id)
     .join("|");
   useEffect(() => {
-    if (!active || busyElsewhere === "") return;
+    if (busyElsewhere === "") return;
     const ids = busyElsewhere.split("|");
     const timer = setInterval(() => {
       if (!document.hasFocus()) return;
       for (const id of ids) void followSession(id);
     }, FOLLOW_EVERY_MS);
     return () => clearInterval(timer);
-  }, [active, busyElsewhere, followSession]);
+  }, [busyElsewhere, followSession]);
 
   const rows = focus?.placement.rows ?? 3;
   const cellOf = useMemo(() => new Map(focus?.placement.cells.map((c) => [c.session, c.cell])), [focus]);

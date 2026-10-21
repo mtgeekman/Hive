@@ -111,7 +111,7 @@ export type HiveStore = {
   places: Record<string, Place>;
   /** Each project's Focus view as last read, by project key. */
   focus: Record<string, Focus>;
-  /** The project whose Focus view is open, or was last; it stays mounted (pillar 2). */
+  /** The project whose Focus view is open, or was last: where Back returns from its chats. */
   focusProject: string | null;
   /** The session selected in each project's Focus view. */
   focusSelected: Record<string, string>;
