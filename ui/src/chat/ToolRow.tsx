@@ -31,10 +31,14 @@ function jobState(call: ToolCall, live: string | undefined): string {
   return told === "started" && live ? live : told;
 }
 
-/** A side job's state, with how long it took when its own result ended it. */
-function stateLabel(call: ToolCall, state: string): string {
+/**
+ * A side job's state, with how long it took when its own result ended it: a subagent run in
+ * place. A shell side job (in the background, or a Monitor) always runs past its result (review
+ * RV3).
+ */
+export function stateLabel(call: ToolCall, state: string): string {
   const result = call.result;
-  const ranHere = result !== null && !call.background && !result.launched;
+  const ranHere = result !== null && call.job === "agent" && !call.background && !result.launched;
   const took = state === "done" && ranHere ? duration(call.time, result.time) : null;
   return took ? `${state} · ${took}` : state;
 }
