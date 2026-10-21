@@ -64,10 +64,14 @@ export function FocusView({ project, active }: { project: string; active: boolea
   }, [focus, tile]);
 
   // Read again when the sessions that should show change: a new session, one gone, one gone live.
+  // Once per change: core can list what the overview the UI holds does not yet (review RV1).
   const wanted = tile ? shownIds(tile.sessions).join("|") : null;
   const have = focus ? focus.sessions.map((s) => s.summary.id).join("|") : null;
+  const asked = useRef<string | null>(null);
   useEffect(() => {
-    if (active && focus && wanted !== null && wanted !== have) void refresh(project);
+    if (!active || !focus || wanted === null || wanted === have || wanted === asked.current) return;
+    asked.current = wanted;
+    void refresh(project);
   }, [active, focus, wanted, have, project, refresh]);
 
   // A session busy in another window: its file is read every few seconds, as the chat follows
