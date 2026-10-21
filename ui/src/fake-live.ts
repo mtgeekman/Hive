@@ -317,6 +317,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         rule: rule ?? null,
         blockedPath: null,
         sinceMs: options.now - 60_000,
+        agentId: null,
       };
       current.cards.push(card);
       if (current.turn.kind !== "working") current.turn = { kind: "working", sinceMs: options.now };

@@ -1,7 +1,7 @@
 //! One session's live state, moved by the CLI's events and the user's commands. No I/O: each
 //! method returns what to send and what changed, and the owner does the rest.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use hive_protocol::event::{StreamEvent, System, TaskNotification, TaskStarted, TaskUpdated};
@@ -42,6 +42,9 @@ pub(super) struct LiveSession {
     asked: HashMap<String, Instant>,
     /// The CLI's permission requests waiting, by request id.
     waiting: HashMap<String, CliRequest>,
+    /// Subagents run in the background whose task has not ended, by task id: their permission
+    /// requests outlive the turn that started them (review R4, probe p27).
+    background: HashSet<String>,
     /// When each sent prompt may go: set once the turn that took it ends.
     sent_until: HashMap<String, Instant>,
     pub last_used: Instant,
@@ -67,6 +70,7 @@ impl LiveSession {
             requests: Requests::default(),
             asked: HashMap::new(),
             waiting: HashMap::new(),
+            background: HashSet::new(),
             sent_until: HashMap::new(),
             last_used: now,
             follow_until: None,
@@ -248,9 +252,17 @@ impl LiveSession {
     fn turn_ended(&mut self, now: Instant) {
         self.state.turn = Turn::Idle;
         self.state.turns += 1;
-        // A request the CLI made in this turn is no longer waited on.
-        self.waiting.clear();
-        self.state.cards.clear();
+        // A request the CLI made in this turn is no longer waited on; one from a subagent still
+        // running in the background is (review R4).
+        let background = &self.background;
+        self.state.cards.retain(|card| {
+            card.agent_id
+                .as_ref()
+                .is_some_and(|agent| background.contains(agent))
+        });
+        let cards = &self.state.cards;
+        self.waiting
+            .retain(|id, _| cards.iter().any(|card| &card.request_id == id));
         for sent in &self.state.sent {
             self.sent_until
                 .entry(sent.uuid.clone())
@@ -347,6 +359,7 @@ impl LiveSession {
                         .flatten(),
                     blocked_path: permission.blocked_path.clone(),
                     since_ms: now_ms(),
+                    agent_id: permission.agent_id.clone(),
                 });
                 self.waiting.insert(request.request_id.clone(), request);
             }
@@ -406,6 +419,9 @@ impl LiveSession {
             Some("local_bash") if task.is_backgrounded == Some(true) => "shell",
             _ => return,
         };
+        if kind == "agent" && task.is_backgrounded == Some(true) {
+            self.background.insert(task.task_id.clone());
+        }
         if self.state.jobs.iter().any(|j| j.task_id == task.task_id) {
             return;
         }
@@ -422,6 +438,24 @@ impl LiveSession {
         if let Some(job) = self.state.jobs.iter_mut().find(|j| j.task_id == task_id) {
             job.state = state.to_owned();
         }
+        if state == "started" {
+            return;
+        }
+        // The agent has ended, so the CLI waits on none of its requests (review R4).
+        self.background.remove(task_id);
+        let gone: Vec<String> = self
+            .state
+            .cards
+            .iter()
+            .filter(|card| card.agent_id.as_deref() == Some(task_id))
+            .map(|card| card.request_id.clone())
+            .collect();
+        for id in &gone {
+            self.waiting.remove(id);
+        }
+        self.state
+            .cards
+            .retain(|card| !gone.contains(&card.request_id));
     }
 
     /// The reply being written; returns the text to stream to the UI.
@@ -523,6 +557,7 @@ impl LiveSession {
         self.state.cards.clear();
         self.state.overlay = None;
         self.waiting.clear();
+        self.background.clear();
         self.requests.drain();
         self.asked.clear();
         // Its side jobs ran in its process tree, which is gone now (review R3).

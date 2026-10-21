@@ -333,6 +333,10 @@ pub struct PermissionRequest {
     /// Ties the card to the assistant's `tool_use` block.
     #[serde(default)]
     pub tool_use_id: Option<String>,
+    /// The subagent asking, as its task id; `None` when the session itself asks. A subagent run
+    /// in the background can ask after its parent's turn has ended (probe p27, 2.1.305).
+    #[serde(default)]
+    pub agent_id: Option<String>,
 }
 
 impl PermissionRequest {

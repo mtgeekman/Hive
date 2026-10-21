@@ -482,7 +482,11 @@ input: string,
  * The rule "Always allow" would save, as the CLI suggested it (`Bash(git commit *)`);
  * `None` when the CLI suggested none, and then "Always allow" is not offered.
  */
-rule: string | null, blockedPath: string | null, sinceMs: number, };
+rule: string | null, blockedPath: string | null, sinceMs: number, 
+/**
+ * The subagent asking, as its task id; `None` when the session itself asks.
+ */
+agentId: string | null, };
 
 export type Decision = { toolUseId: string | null, tool: string, 
 /**

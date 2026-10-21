@@ -19,6 +19,8 @@
 //! ([`pool`]) stops idle processes.
 
 mod owner;
+#[cfg(test)]
+mod phase6_tests;
 pub mod pool;
 #[cfg(test)]
 mod review_tests;
@@ -338,6 +340,8 @@ pub struct PermissionCard {
     pub rule: Option<String>,
     pub blocked_path: Option<String>,
     pub since_ms: u64,
+    /// The subagent asking, as its task id; `None` when the session itself asks.
+    pub agent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
