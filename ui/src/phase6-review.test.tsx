@@ -1,6 +1,6 @@
 // Phase 6 code review: the Focus view's findings and the Monitor row's, each named by its id.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { stateLabel } from "./chat/ToolRow";
@@ -130,4 +130,9 @@ describe("phase 6 review", () => {
     await waitFor(() => expect(useHive.getState().error).toBe("cannot read cinder-s1"), { timeout: 2000 });
   });
 
+  test("RV11: a session Hive has not run this run says so, not that Hive never ran it", async () => {
+    await focus("cinder");
+    const panel = screen.getByRole("complementary", { name: "Selected session" });
+    expect(within(panel).getByText("Not run in Hive this run · 41k tokens")).toBeDefined();
+  });
 });
