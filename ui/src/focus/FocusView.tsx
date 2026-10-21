@@ -7,13 +7,13 @@ import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useM
 import { sideJobs } from "../chat/RightPanel";
 import { sessionName } from "../chat/Tabs";
 import { useNow } from "../clock";
-import { type Cell, FOCUS_NEWEST, type FocusFacts, type SessionSummary } from "../generated/core";
+import type { Cell, FocusFacts, SessionSummary } from "../generated/core";
 import { ago, freshness, tint } from "../hive/fade";
 import { type Direction, nearestInDirection, step } from "../hive/geometry";
 import { useHive } from "../store";
 import { Cluster, type ClusterHandlers } from "./Cluster";
 import { Details } from "./Details";
-import { center, CLUSTER, CORE_H, CORE_W, FIELD_W, fieldCells, fieldHeight, onField, toCell } from "./field";
+import { center, CLUSTER, CORE_H, CORE_W, FIELD_W, fieldCells, fieldHeight, onField, shownIds, toCell } from "./field";
 import { Glossary } from "./Glossary";
 import { jobState, processUp, ring, sessionState, turnRuns } from "./ring";
 import "./focus.css";
@@ -29,11 +29,6 @@ const ARROWS: Record<string, Direction> = {
 export const FOLLOW_EVERY_MS = 5_000;
 /** A press that moves less than this is a click, not a drag. */
 const DRAG_SLOP = 5;
-
-/** Core's rule for which sessions show (`hive_core::focus::shown`), to tell when to read again. */
-export function shownIds(sessions: SessionSummary[]): string[] {
-  return sessions.filter((s, n) => n < FOCUS_NEWEST || s.live === "idle" || s.live === "busy").map((s) => s.id);
-}
 
 type Drag = { session: string; ox: number; oy: number; sx: number; sy: number; moved: boolean };
 

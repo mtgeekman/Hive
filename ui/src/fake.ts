@@ -21,7 +21,7 @@ import type {
   ToolDetail,
 } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
-import { moved, place } from "./focus/field";
+import { moved, place, shownIds } from "./focus/field";
 import type { HistoryEvent, Ipc } from "./ipc";
 
 const DIRECTIONS: Cell[] = [
@@ -370,7 +370,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   function focusPlacement(project: string) {
     const tile = served().tiles.find((t) => t.key === project);
     if (!tile) throw `there is no project ${project} in the hive`;
-    const shown = tile.sessions.filter((s, n) => n < 12 || s.live === "idle" || s.live === "busy").map((s) => s.id);
+    const shown = shownIds(tile.sessions);
     const placement = place(shown, focusCells.get(project) ?? {});
     focusCells.set(project, { ...focusCells.get(project), ...Object.fromEntries(placement.cells.map((c) => [c.session, c.cell])) });
     return { tile, placement };
@@ -549,16 +549,16 @@ export function createFake(options: FakeOptions = {}): Fake {
     async focus(project) {
       fake.calls.push(`focus ${project}`);
       const { tile, placement } = focusPlacement(project);
-      const shownIds = new Set(placement.cells.map((c) => c.session));
+      const placed = new Set(placement.cells.map((c) => c.session));
       const sessions: FocusSession[] = tile.sessions
-        .filter((s) => shownIds.has(s.id))
+        .filter((s) => placed.has(s.id))
         .map((summary) => {
           const items = open.get(summary.id) ?? sessionItems(summary.id, itemCount, now);
           open.set(summary.id, items);
           const facts = factsOf(summary.id, items);
           return { summary, facts: { model: facts.model, context: facts.context, jobs: facts.jobs, lastReply: facts.lastReply }, problem: null };
         });
-      const focus: Focus = { project, placement, sessions, older: tile.sessions.filter((s) => !shownIds.has(s.id)) };
+      const focus: Focus = { project, placement, sessions, older: tile.sessions.filter((s) => !placed.has(s.id)) };
       return structuredClone(focus);
     },
     async placeSession(project, session, cell) {

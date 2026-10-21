@@ -1497,8 +1497,6 @@ pub(crate) fn patch_lines(r: &ToolUseResult) -> Option<Vec<String>> {
     Some(patch_iter(r).map(Cow::into_owned).collect())
 }
 
-/// The side job a call to tool `name` starts, if it starts one: a subagent, or a shell run in
-/// the background.
 /// The side job a call of tool `name` starts, if it starts one, and whether it runs detached
 /// from the call: its result says only that it began, and its end comes in a task notification.
 fn job(name: &str, background: bool) -> Option<(&'static str, bool)> {

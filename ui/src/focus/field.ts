@@ -3,7 +3,7 @@
 // field has and where sessions sit are core's (`hive_core::focus`); the fake backend uses the
 // copies here, and the view uses them to draw the field and hit-test a drag.
 
-import type { Cell, Placement, SessionCell } from "../generated/core";
+import { type Cell, FOCUS_NEWEST, type Placement, type SessionCell, type SessionSummary } from "../generated/core";
 
 /** A cluster: a session's hex and the ring of side-job hexes around it. */
 export const CLUSTER = 240;
@@ -20,6 +20,8 @@ export const FIELD_W = 980;
 const FIELD_BOTTOM = 126;
 /** The fewest rows, as core's `MIN_ROWS`. */
 const MIN_ROWS = 3;
+/** The deepest row a stored cell may name, as core's `MAX_ROWS`. */
+const MAX_ROWS = 64;
 
 export type Point = { x: number; y: number };
 
@@ -76,9 +78,14 @@ export function fieldRows(count: number, deepest: number): number {
 
 const key = (c: Cell) => `${c.q},${c.r}`;
 
+/** Core's rule for which sessions show (`hive_core::focus::shown`): the newest, and every live one. */
+export function shownIds(sessions: SessionSummary[]): string[] {
+  return sessions.filter((s, n) => n < FOCUS_NEWEST || s.live === "idle" || s.live === "busy").map((s) => s.id);
+}
+
 /** Core's placement rule: a stored cell on the field and free is kept, the rest fill in. */
 export function place(shown: string[], stored: Record<string, Cell>): Placement {
-  const deepest = Math.max(0, ...shown.flatMap((id) => (stored[id] && onField(stored[id], 64) ? [stored[id].r] : [])));
+  const deepest = Math.max(0, ...shown.flatMap((id) => (stored[id] && onField(stored[id], MAX_ROWS) ? [stored[id].r] : [])));
   const rows = fieldRows(shown.length, deepest);
   const taken = new Set<string>();
   const at: (Cell | null)[] = shown.map((id) => {
