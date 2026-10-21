@@ -1,0 +1,106 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local",
+    "--forward-subagent-text"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the Agent tool with run_in_background set to true to launch a general-purpose subagent with this task: 'First use the Bash tool to run: sleep 12  Then use the Bash tool to run exactly: touch hive-probe-bg-agent.txt  Then reply with the word: done'. Do not wait for the subagent. Reply with the word: launched"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "note": "the parent's turn has ended; the background subagent asks for permission now (deferred review R4)"
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool"
+      },
+      "as": "req",
+      "timeout_ms": 180000
+    },
+    {
+      "note": "leave the request waiting a moment: does the CLI withdraw it or say anything else?"
+    },
+    {
+      "sleep_ms": 3000
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${req.request_id}",
+          "response": {
+            "behavior": "allow",
+            "updatedInput": "${req.request.input}"
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "system",
+        "subtype": "task_notification"
+      },
+      "timeout_ms": 180000,
+      "as": "ended"
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r2"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

@@ -64,6 +64,8 @@ pub enum System {
     /// The full list of background tasks after every change.
     BackgroundTasksChanged(BackgroundTasks),
     ThinkingTokens(ThinkingTokens),
+    /// A subagent's step, as it starts each tool (2.1.305; p27).
+    TaskProgress(TaskProgress),
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -112,6 +114,10 @@ pub struct TaskStarted {
     pub description: Option<String>,
     #[serde(default)]
     pub subagent_type: Option<String>,
+    /// A task a subagent started itself, not the session (2.1.305; `parent_task_id` names the
+    /// subagent's task). Absent on the session's own tasks.
+    #[serde(default)]
+    pub owned_by_subagent: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -165,6 +171,17 @@ pub struct BackgroundTask {
 pub struct ThinkingTokens {
     #[serde(default)]
     pub estimated_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TaskProgress {
+    pub task_id: String,
+    /// What the subagent is doing now: `Running Sleep for 12 seconds`.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The tool the subagent last started.
+    #[serde(default)]
+    pub last_tool_name: Option<String>,
 }
 
 /// One content block of an assistant reply. A reply spans several lines that share
@@ -363,6 +380,7 @@ fn system(value: Value) -> Event {
         Some("task_notification") => typed(&value, System::TaskNotification),
         Some("background_tasks_changed") => typed(&value, System::BackgroundTasksChanged),
         Some("thinking_tokens") => typed(&value, System::ThinkingTokens),
+        Some("task_progress") => typed(&value, System::TaskProgress),
         _ => return new_type(value),
     };
     match parsed {
@@ -495,6 +513,7 @@ impl Event {
             Self::System(System::TaskNotification(_)) => "system/task_notification",
             Self::System(System::BackgroundTasksChanged(_)) => "system/background_tasks_changed",
             Self::System(System::ThinkingTokens(_)) => "system/thinking_tokens",
+            Self::System(System::TaskProgress(_)) => "system/task_progress",
             Self::Assistant(_) => "assistant",
             Self::User(_) => "user",
             Self::Stream(_) => "stream_event",

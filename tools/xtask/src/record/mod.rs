@@ -936,20 +936,24 @@ mod tests {
     fn probe_selection_and_the_whole_folder_rule() {
         let dir = repo().join("tools/probes");
         let all = select_probes(&dir, None).unwrap();
-        assert_eq!(all.len(), 21);
-        let fixtures: Vec<String> = fs::read_dir(repo().join("fixtures/cli-2.1.296/stream"))
-            .unwrap()
-            .map(|e| {
-                e.unwrap()
-                    .path()
-                    .file_stem()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        assert_eq!(all.len(), 22);
+        // The newest tested version is recorded with every probe; an older one may lack the
+        // probes added after it (2.1.296 has no p27).
+        let newest = hive_protocol::TESTED.iter().max().unwrap();
+        let fixtures: Vec<String> =
+            fs::read_dir(repo().join(format!("fixtures/cli-{newest}/stream")))
+                .unwrap()
+                .map(|e| {
+                    e.unwrap()
+                        .path()
+                        .file_stem()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
         assert_eq!(all, fixtures, "one probe script per committed fixture");
         assert!(select_probes(&dir, Some(&["p99".into()])).is_err());
         assert_eq!(select_probes(&dir, Some(&["p10".into()])).unwrap(), ["p10"]);

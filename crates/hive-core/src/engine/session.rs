@@ -406,7 +406,9 @@ impl LiveSession {
                 self.set_job(&task_id, job_state(status.as_deref().unwrap_or("")));
                 self.follow(now);
             }
-            System::BackgroundTasksChanged(_) | System::ThinkingTokens(_) => return,
+            System::BackgroundTasksChanged(_)
+            | System::ThinkingTokens(_)
+            | System::TaskProgress(_) => return,
         }
         self.changed = true;
     }
@@ -421,6 +423,11 @@ impl LiveSession {
         };
         if kind == "agent" && task.is_backgrounded == Some(true) {
             self.background.insert(task.task_id.clone());
+        }
+        // A task a subagent started is the subagent's side job, not the session's; 2.1.305 marks
+        // them, and the session's transcript does not hold them either.
+        if task.owned_by_subagent == Some(true) {
+            return;
         }
         if self.state.jobs.iter().any(|j| j.task_id == task.task_id) {
             return;

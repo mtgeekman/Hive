@@ -108,3 +108,28 @@ fn r4_a_background_agents_card_goes_when_its_task_ends() {
     assert!(cards(&s).is_empty(), "{:?}", cards(&s));
     assert!(s.answer("r-bg", Choice::Allow, now).is_err());
 }
+
+/// 2.1.305 marks the tasks a subagent starts itself (`owned_by_subagent`, `parent_task_id`;
+/// p27). They are the subagent's side jobs, not the session's: the session's ring and the
+/// history (which holds only the session's own calls) leave them out.
+#[test]
+fn a_subagents_own_tasks_are_not_the_sessions_side_jobs() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let task = |id: &str, kind: &str, owned: bool| {
+        let mut task = json!({"type": "system", "subtype": "task_started", "task_id": id,
+                              "tool_use_id": format!("toolu_{id}"), "task_type": kind,
+                              "is_backgrounded": true, "description": id});
+        if owned {
+            task["owned_by_subagent"] = json!(true);
+            task["parent_task_id"] = json!("bg");
+        }
+        parse(&task.to_string())
+    };
+    s.on_event(task("bg", "local_agent", false), now);
+    s.on_event(task("watch", "local_bash", true), now);
+    s.on_event(task("nested", "local_agent", true), now);
+    s.on_event(task("tests", "local_bash", false), now);
+    let jobs: Vec<&str> = s.state.jobs.iter().map(|j| j.task_id.as_str()).collect();
+    assert_eq!(jobs, ["bg", "tests"]);
+}

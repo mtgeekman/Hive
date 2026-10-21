@@ -41,7 +41,8 @@ fn every_recorded_cli_line_parses_to_a_known_event() {
             *seen.entry(event.kind().to_owned()).or_default() += 1;
         }
     }
-    // Every type Phase 0 recorded on 2.1.296 is modeled and was exercised here.
+    // Every type recorded is modeled and was exercised here: Phase 0's on 2.1.296, and
+    // system/task_progress, first recorded on 2.1.305 (p27).
     let kinds: Vec<&str> = seen.keys().map(String::as_str).collect();
     assert_eq!(
         kinds,
@@ -56,6 +57,7 @@ fn every_recorded_cli_line_parses_to_a_known_event() {
             "system/init",
             "system/status",
             "system/task_notification",
+            "system/task_progress",
             "system/task_started",
             "system/task_updated",
             "system/thinking_tokens",

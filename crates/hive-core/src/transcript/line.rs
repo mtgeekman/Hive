@@ -19,8 +19,12 @@ use serde_json::Value;
 
 use crate::transcript::tool_result::{Lenient, ToolUseResult, Usage};
 
-/// Metadata line types Hive knows and does not read.
+/// Metadata line types Hive knows and does not read. The `api-request` three are 2.1.305's
+/// copies of what each API request sent (up to 65 KB a line in its fixtures).
 const IGNORED: &[&str] = &[
+    "api-request",
+    "api-request-blob",
+    "api-request-shape",
     "artifact-autoreact-ledger",
     "artifact-comment-monitor",
     "atis-latch",
