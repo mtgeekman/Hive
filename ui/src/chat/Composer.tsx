@@ -78,6 +78,8 @@ export function Composer({ session }: { session: string }) {
   // Esc closed the command list; it opens again once the text changes (review A1).
   const [closed, setClosed] = useState(false);
   const [selected, setSelected] = useState(0);
+  // Whether the user moved the choice (the arrows, the pointer) since the text last changed.
+  const [moved, setMoved] = useState(false);
   const listId = useId();
 
   const busy = working(live);
@@ -154,10 +156,14 @@ export function Composer({ session }: { session: string }) {
         e.preventDefault();
         const step = e.key === "ArrowDown" ? 1 : -1;
         setSelected((active + step + matches.length) % matches.length);
+        setMoved(true);
         return;
       }
-      // Enter on a command already typed in full sends it; otherwise Enter, like Tab, completes.
-      if ((e.key === "Tab" && !e.shiftKey) || (enter && text !== `/${chosen.name}`)) {
+      // Tab completes the choice. Enter completes one the user moved to, or a name the typed word
+      // begins; a word typed in full, or one the list only loosely matches, is sent as typed
+      // (review A5).
+      const begins = chosen.name.toLowerCase().startsWith((query ?? "").toLowerCase());
+      if ((e.key === "Tab" && !e.shiftKey) || (enter && text !== `/${chosen.name}` && (moved || begins))) {
         e.preventDefault();
         complete(chosen);
         return;
@@ -228,7 +234,10 @@ export function Composer({ session }: { session: string }) {
                 role="option"
                 aria-selected={i === active}
                 className={i === active ? "active" : ""}
-                onPointerEnter={() => setSelected(i)}
+                onPointerEnter={() => {
+                  setSelected(i);
+                  setMoved(true);
+                }}
                 // Keeps the focus in the message, so the list does not close before the click.
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => complete(command)}
@@ -272,6 +281,7 @@ export function Composer({ session }: { session: string }) {
           onChange={(e) => {
             setText(e.target.value);
             setSelected(0);
+            setMoved(false);
             setClosed(false);
           }}
           onKeyDown={onKeyDown}

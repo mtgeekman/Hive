@@ -23,6 +23,7 @@ afterEach(() => {
 });
 
 const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
 const message = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
 const list = () => within(screen.getByRole("listbox", { name: "Slash commands" }));
 const type = (text: string) => fireEvent.change(message(), { target: { value: text } });
@@ -71,5 +72,48 @@ describe("A2", () => {
     } finally {
       delete (Element.prototype as Partial<Element>).scrollIntoView;
     }
+  });
+});
+
+describe("A5", () => {
+  test("A5: Enter sends a slash word the list only loosely matches", async () => {
+    await ready();
+    type("/view");
+    expect(list().getAllByRole("option").map((o) => o.textContent)).toEqual(["/review [pr]Review a pull request"]);
+    fireEvent.keyDown(message(), { key: "Enter" });
+    await waitFor(() => expect(calls("send")).toEqual(["send cinder-s0 resume /view"]));
+  });
+
+  test("A5: Enter completes a choice the arrows made", async () => {
+    await ready();
+    type("/view");
+    fireEvent.keyDown(message(), { key: "ArrowDown" });
+    fireEvent.keyDown(message(), { key: "Enter" });
+    expect(message().value).toBe("/review ");
+    expect(calls("send")).toEqual([]);
+  });
+
+  test("A5: typing again forgets the arrows' choice", async () => {
+    await ready();
+    type("/view");
+    fireEvent.keyDown(message(), { key: "ArrowDown" });
+    type("/vie");
+    fireEvent.keyDown(message(), { key: "Enter" });
+    await waitFor(() => expect(calls("send")).toEqual(["send cinder-s0 resume /vie"]));
+  });
+
+  test("A5: a command the pointer chose is completed by Enter", async () => {
+    await ready();
+    type("/view");
+    fireEvent.pointerEnter(list().getByRole("option"));
+    fireEvent.keyDown(message(), { key: "Enter" });
+    expect(message().value).toBe("/review ");
+  });
+
+  test("A5: a name the typed word begins is completed whatever its case", async () => {
+    await ready();
+    type("/COM");
+    fireEvent.keyDown(message(), { key: "Enter" });
+    expect(message().value).toBe("/compact ");
   });
 });
