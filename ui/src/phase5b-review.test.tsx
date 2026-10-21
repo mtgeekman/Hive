@@ -124,7 +124,7 @@ describe("phase 5b review", () => {
       fake.live.emitState(
         refusedState(session, {
           revision: 930,
-          jobs: [{ taskId: "t1", toolUseId: call.id, kind: "agent", description: null, state: "stopped" }],
+          jobs: [{ taskId: "t1", toolUseId: call.id, kind: "agent", description: null, state: "stopped", startedMs: 0, endedMs: 1 }],
         }),
       );
     });

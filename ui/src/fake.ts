@@ -257,9 +257,17 @@ function sessionItems(session: string, count: number, now: number): Item[] {
 function sampleFacts(items: Item[]): SessionFacts {
   const files = new Map<string, ChangedFile>();
   const jobs: SideJob[] = [];
+  let lastReply: string | null = null;
+  // As core reads it: once a prompt or a command is passed, earlier skills' turns have ended.
+  let turnOver = false;
   for (const item of [...items].reverse()) {
+    if ((item.body.kind === "prompt" && !item.body.queued) || item.body.kind === "command") turnOver = true;
     if (item.body.kind !== "reply") continue;
-    for (const block of item.body.blocks) {
+    if (lastReply === null) {
+      const text = item.body.blocks.flatMap((b) => (b.kind === "text" && b.text.trim() ? [b.text.trim()] : [])).join("\n\n");
+      if (text) lastReply = text.slice(0, 600);
+    }
+    for (const block of [...item.body.blocks].reverse()) {
       if (block.kind !== "tool") continue;
       const detail = block.result?.detail;
       if (detail?.kind === "patch" && block.subject) {
@@ -273,17 +281,23 @@ function sampleFacts(items: Item[]): SessionFacts {
       }
       if (block.job !== null) {
         const agent = block.job === "agent";
+        const state = block.jobState ?? "started";
         jobs.push({
           id: block.id,
           kind: block.job,
           name: agent ? (block.agent ?? block.name) : (block.subject ?? ""),
           detail: agent ? block.subject : null,
-          state: block.jobState ?? "started",
+          state,
+          started: block.time,
+          ended: state === "started" ? null : (block.result?.time ?? null),
         });
+      } else if (block.name === "Skill") {
+        const state = block.result?.isError ? "failed" : turnOver ? "done" : "started";
+        jobs.push({ id: block.id, kind: "skill", name: block.subject ?? "", detail: null, state, started: block.time, ended: null });
       }
     }
   }
-  return { model: "claude-opus-5-5", context: 41_000, branch: "main", files: [...files.values()], jobs };
+  return { model: "claude-opus-5-5", context: 41_000, branch: "main", files: [...files.values()], jobs, lastReply };
 }
 
 export function createFake(options: FakeOptions = {}): Fake {

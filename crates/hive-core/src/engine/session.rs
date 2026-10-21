@@ -438,12 +438,16 @@ impl LiveSession {
             kind: kind.to_owned(),
             description: task.description,
             state: "started".to_owned(),
+            started_ms: now_ms(),
+            ended_ms: None,
         });
     }
 
     fn set_job(&mut self, task_id: &str, state: &str) {
+        let ended = (state != "started").then(now_ms);
         if let Some(job) = self.state.jobs.iter_mut().find(|j| j.task_id == task_id) {
             job.state = state.to_owned();
+            job.ended_ms = job.ended_ms.or(ended);
         }
         if state == "started" {
             return;
@@ -571,6 +575,7 @@ impl LiveSession {
         for job in &mut self.state.jobs {
             if job.state == "started" {
                 job.state = "stopped".to_owned();
+                job.ended_ms = Some(now_ms());
             }
         }
         if let Some(exit) = exit {

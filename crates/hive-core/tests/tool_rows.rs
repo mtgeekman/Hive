@@ -402,16 +402,25 @@ fn facts_come_from_the_active_branch() {
                 kind: "shell".into(),
                 name: "cargo test --watch\u{2026}".into(),
                 detail: None,
-                state: "started".into()
+                state: "started".into(),
+                started: time(16),
+                ended: None
             },
             SideJob {
                 id: "t7".into(),
                 kind: "agent".into(),
                 name: "Explore".into(),
                 detail: Some("map callers".into()),
-                state: "done".into()
+                state: "done".into(),
+                started: time(14),
+                ended: time(15)
             },
         ]
+    );
+    assert_eq!(
+        facts.last_reply.as_deref(),
+        Some("done"),
+        "the model's newest text, not the CLI's synthetic reply after it"
     );
 }
 

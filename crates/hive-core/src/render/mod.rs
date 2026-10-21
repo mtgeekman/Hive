@@ -17,7 +17,7 @@ pub use build::{Diagnostics, SessionMeta, Transcript};
 pub(crate) use build::{command_output, patch_lines, text_of, tool_result_text};
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 3;
+pub const RENDER_MODEL_VERSION: u32 = 4;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -27,6 +27,9 @@ pub const PATCH_HEAD_LINES: usize = 10;
 
 /// The longest [`ToolCall::subject`], in bytes.
 pub const SUBJECT_BYTES: usize = 300;
+
+/// The longest [`SessionFacts::last_reply`], in bytes: the Focus view's "Last message".
+pub const LAST_REPLY_BYTES: usize = 600;
 
 /// One row of the chat.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -133,7 +136,8 @@ pub struct ToolCall {
     /// The call asked to run in the background (`run_in_background`).
     pub background: bool,
     /// The side job the call starts, if it starts one: `agent` (a subagent) or `shell` (a shell
-    /// run in the background). The one rule for the chat's side-job rows and the right panel.
+    /// run in the background, or a Monitor). The one rule for the chat's side-job rows and the
+    /// facts' side jobs, which add skills (see [`SideJob::kind`]).
     pub job: Option<String>,
     /// Where that side job stands: `started` (no end read), `done`, `failed` or `stopped`, from
     /// its result or, for a job run in the background, the task notification that ended it.
@@ -253,8 +257,11 @@ pub struct SessionFacts {
     pub branch: Option<String>,
     /// Files the session edited or wrote, the most recently changed first.
     pub files: Vec<ChangedFile>,
-    /// Subagents and background shells the session started, the newest first.
+    /// Subagents, background shells and skills the session started, the newest first.
     pub jobs: Vec<SideJob>,
+    /// The newest reply's text, cut to [`LAST_REPLY_BYTES`]; `None` when no reply read has
+    /// text.
+    pub last_reply: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -271,15 +278,21 @@ pub struct ChangedFile {
 pub struct SideJob {
     /// The tool call that started it.
     pub id: String,
-    /// `agent` or `shell`.
+    /// `agent`, `shell` or `skill`. A skill runs in the session itself and has no end of its
+    /// own: it is `started` until a prompt or command after it shows its turn has ended.
     pub kind: String,
-    /// The subagent type, or the shell's command.
+    /// The subagent type, the shell's command or the skill's name.
     pub name: String,
     /// The subagent's description.
     pub detail: Option<String>,
     /// Where the job stands, as on the call: `started` (no end read), `done`, `failed` or
     /// `stopped`.
     pub state: String,
+    /// When the call that started it was written.
+    pub started: Option<String>,
+    /// When the notification or result that ended it was written; `None` while `started`, and
+    /// for a skill.
+    pub ended: Option<String>,
 }
 
 /// What the UI applies to its copy of the items.

@@ -29,9 +29,9 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use super::{
-    AttachmentRef, Change, ChangedFile, Command, Compaction, Item, ItemBody, Notice,
-    PATCH_HEAD_LINES, PREVIEW_BYTES, PayloadRef, Preview, Prompt, Reply, ReplyBlock, SUBJECT_BYTES,
-    SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    AttachmentRef, Change, ChangedFile, Command, Compaction, Item, ItemBody, LAST_REPLY_BYTES,
+    Notice, PATCH_HEAD_LINES, PREVIEW_BYTES, PayloadRef, Preview, Prompt, Reply, ReplyBlock,
+    SUBJECT_BYTES, SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
@@ -896,12 +896,10 @@ impl Transcript {
         result: Option<&ToolOutcome>,
     ) -> Option<(&'static str, &'static str)> {
         let launched = result.is_some_and(|o| o.launched);
-        let kind = job(&call.name, call.background || launched)?;
+        let (kind, detached) = job(&call.name, call.background || launched)?;
         let ending = self
-            .names
-            .get(&call.id)
-            .and_then(|tool| self.endings.get(&tool))
-            .and_then(|&n| match &self.recs[n].body {
+            .ending(&call.id)
+            .and_then(|n| match &self.recs[n].body {
                 RecBody::Notice(notice) => notice.task.as_ref().map(|(_, status)| status),
                 _ => None,
             });
@@ -910,10 +908,18 @@ impl Transcript {
             (Some("failed"), _) => "failed",
             (Some(_), _) => "stopped",
             (None, Some(o)) if o.is_error => "failed",
-            (None, Some(o)) if !call.background && !o.launched => "done",
+            (None, Some(_)) if !detached => "done",
             _ => "started",
         };
         Some((kind, state))
+    }
+
+    /// The newest task notification read that ends the job tool call `id` started.
+    fn ending(&self, id: &str) -> Option<usize> {
+        self.names
+            .get(id)
+            .and_then(|tool| self.endings.get(&tool))
+            .copied()
     }
 
     /// The newest task notification still read that names `tool`.
@@ -941,23 +947,36 @@ impl Transcript {
             ..SessionFacts::default()
         };
         let mut files: HashMap<&str, usize> = HashMap::new();
+        // Read newest first: once a prompt or a command is passed, every earlier item is in a
+        // turn that has ended, and so is every skill it loaded.
+        let mut turn_over = false;
         for key in self.order.values().rev() {
-            let Key::Reply(_) = key else {
-                continue;
-            };
             let Some(members) = self.items.get(key) else {
                 continue;
             };
-            if members
-                .first()
-                .is_none_or(|&r| self.recs[r].state == State::Abandoned)
-            {
+            let Some(&first) = members.first() else {
                 continue;
+            };
+            if self.recs[first].state == State::Abandoned {
+                continue;
+            }
+            match (key, &self.recs[first].body) {
+                // A message sent while a turn ran joins that turn (p23).
+                (Key::Line(_), RecBody::Prompt(prompt)) if !prompt.queued => turn_over = true,
+                (Key::Command(_), _) => turn_over = true,
+                _ => {}
+            }
+            let Key::Reply(_) = key else {
+                continue;
+            };
+            if facts.last_reply.is_none() {
+                facts.last_reply = self.reply_text(members);
             }
             for &r in members.iter().rev() {
                 let RecBody::Reply(reply) = &self.recs[r].body else {
                     continue;
                 };
+                let time = self.recs[r].time.as_deref();
                 if facts.model.is_none()
                     && reply.api_error.is_none()
                     && let Some(model) = reply.model.as_deref().filter(|m| *m != "<synthetic>")
@@ -969,7 +988,8 @@ impl Transcript {
                     let ReplyBlock::Tool(call) = block else {
                         continue;
                     };
-                    let result = self.result_of(&call.id).map(|(o, _)| o);
+                    let read = self.result_of(&call.id);
+                    let result = read.map(|(o, _)| o);
                     if let (
                         Some(path),
                         Some(ToolDetail::Patch {
@@ -1001,12 +1021,64 @@ impl Transcript {
                         }
                     }
                     if let Some((kind, state)) = self.job(call, result) {
-                        facts.jobs.push(side_job(call, kind, state));
+                        // Ended by its notification, else by its result; not yet when started.
+                        let ended = match state {
+                            "started" => None,
+                            _ => self
+                                .ending(&call.id)
+                                .and_then(|n| self.recs[n].time.as_deref())
+                                .or(read.and_then(|(_, at)| at)),
+                        };
+                        facts.jobs.push(side_job(call, kind, state, time, ended));
+                    } else if call.name == "Skill" {
+                        // A skill runs in the session itself: it has no task lines, and it ends
+                        // with the turn that loaded it.
+                        let state = match result {
+                            Some(o) if o.is_error => "failed",
+                            _ if turn_over => "done",
+                            _ => "started",
+                        };
+                        facts.jobs.push(side_job(call, "skill", state, time, None));
                     }
                 }
             }
         }
         facts
+    }
+
+    /// A reply's text blocks, joined and cut to [`LAST_REPLY_BYTES`]; `None` when it has none.
+    fn reply_text(&self, members: &[usize]) -> Option<String> {
+        let mut text = String::new();
+        for &r in members {
+            let RecBody::Reply(reply) = &self.recs[r].body else {
+                continue;
+            };
+            // The CLI's own replies (an API error, "No response requested.") are not the model's.
+            if reply.api_error.is_some() || reply.model.as_deref() == Some("<synthetic>") {
+                continue;
+            }
+            for block in &reply.blocks {
+                if let ReplyBlock::Text { text: part } = block
+                    && !part.trim().is_empty()
+                {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(part.trim());
+                }
+            }
+        }
+        if text.is_empty() {
+            return None;
+        }
+        if text.len() > LAST_REPLY_BYTES {
+            let mut cut = LAST_REPLY_BYTES;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            text.truncate(cut);
+        }
+        Some(text)
     }
 
     /// Turns a parsed conversation line into what is kept of it.
@@ -1058,7 +1130,7 @@ impl Transcript {
                                 subject: subject(&t.name, &t.input),
                                 agent,
                                 background,
-                                job: job(&t.name, background).map(str::to_owned),
+                                job: job(&t.name, background).map(|(kind, _)| kind.to_owned()),
                                 job_state: None,
                                 time: None,
                                 id: t.id,
@@ -1329,7 +1401,7 @@ fn subject(name: &str, input: &Value) -> Option<String> {
     let field = match name {
         "Read" | "Edit" | "Write" | "MultiEdit" => "file_path",
         "NotebookEdit" => "notebook_path",
-        "Bash" | "PowerShell" => "command",
+        "Bash" | "PowerShell" | "Monitor" => "command",
         "Grep" | "Glob" => "pattern",
         "Agent" | "Task" => "description",
         "Skill" => "skill",
@@ -1427,16 +1499,28 @@ pub(crate) fn patch_lines(r: &ToolUseResult) -> Option<Vec<String>> {
 
 /// The side job a call to tool `name` starts, if it starts one: a subagent, or a shell run in
 /// the background.
-fn job(name: &str, background: bool) -> Option<&'static str> {
+/// The side job a call of tool `name` starts, if it starts one, and whether it runs detached
+/// from the call: its result says only that it began, and its end comes in a task notification.
+fn job(name: &str, background: bool) -> Option<(&'static str, bool)> {
     match name {
-        "Agent" | "Task" => Some("agent"),
-        "Bash" | "PowerShell" if background => Some("shell"),
+        "Agent" | "Task" => Some(("agent", background)),
+        "Bash" | "PowerShell" if background => Some(("shell", true)),
+        // Always in the background; its result carries a `taskId`, not a `backgroundTaskId`
+        // (p19b).
+        "Monitor" => Some(("shell", true)),
         _ => None,
     }
 }
 
-/// The right panel's entry for the side job of `kind` that `call` started, standing at `state`.
-fn side_job(call: &ToolCall, kind: &str, state: &str) -> SideJob {
+/// The right panel's entry for the side job of `kind` that `call` started at `started`,
+/// standing at `state`, ended at `ended`.
+fn side_job(
+    call: &ToolCall,
+    kind: &str,
+    state: &str,
+    started: Option<&str>,
+    ended: Option<&str>,
+) -> SideJob {
     let (name, detail) = if kind == "agent" {
         (
             call.agent.clone().unwrap_or_else(|| call.name.clone()),
@@ -1451,6 +1535,8 @@ fn side_job(call: &ToolCall, kind: &str, state: &str) -> SideJob {
         name,
         detail,
         state: state.into(),
+        started: started.map(str::to_owned),
+        ended: ended.map(str::to_owned),
     }
 }
 

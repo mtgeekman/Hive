@@ -376,6 +376,10 @@ pub struct LiveJob {
     pub description: Option<String>,
     /// `started`, `done`, `failed` or `stopped`.
     pub state: String,
+    /// When Hive read its start, in milliseconds since the Unix epoch.
+    pub started_ms: u64,
+    /// When Hive read its end; `None` while it runs.
+    pub ended_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

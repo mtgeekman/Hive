@@ -30,7 +30,8 @@ describe("Phase 5a bench", () => {
       context: 1000,
       branch: "main",
       files: Array.from({ length: 40 }, (_, i) => ({ path: `E:\\dev\\atlas\\f${i}.rs`, added: 1, removed: 0, created: false })),
-      jobs: Array.from({ length: 30 }, (_, i) => ({ id: `j${i}`, kind: "agent", name: `agent ${i}`, detail: null, state: "done" })),
+      jobs: Array.from({ length: 30 }, (_, i) => ({ id: `j${i}`, kind: "agent", name: `agent ${i}`, detail: null, state: "done", started: null, ended: null })),
+      lastReply: null,
     };
     fake.facts = async () => facts;
     render(<App />);

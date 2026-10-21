@@ -45,7 +45,7 @@ export function sideJobs(history: SideJob[], live: LiveState | undefined): SideJ
   const byCall = new Map(live.jobs.filter((j) => j.toolUseId).map((j) => [j.toolUseId!, j]));
   const merged = history.map((job) => {
     const now = byCall.get(job.id);
-    return now && job.state === "started" ? { ...job, state: now.state } : job;
+    return now && job.state === "started" ? { ...job, state: now.state, ended: job.ended ?? at(now.endedMs) } : job;
   });
   const known = new Set(history.map((job) => job.id));
   const fresh: SideJob[] = live.jobs
@@ -56,8 +56,22 @@ export function sideJobs(history: SideJob[], live: LiveState | undefined): SideJ
       name: job.description ?? (job.kind === "agent" ? "subagent" : "shell"),
       detail: null,
       state: job.state,
+      started: at(job.startedMs),
+      ended: at(job.endedMs),
     }));
   return [...fresh, ...merged];
+}
+
+/** A time the engine read, as the transcript writes times. */
+function at(ms: number | null): string | null {
+  return ms === null ? null : new Date(ms).toISOString();
+}
+
+/** What kind of side job, in words. */
+export function jobKind(kind: string): string {
+  if (kind === "agent") return "subagent";
+  if (kind === "skill") return "skill";
+  return "background shell";
 }
 
 export function RightPanel({ session, summary, root }: { session: string; summary: SessionSummary | undefined; root: string | null }) {
@@ -122,7 +136,7 @@ export function RightPanel({ session, summary, root }: { session: string; summar
                     <span className="mono job-state">{job.state}</span>
                   </div>
                   <span className="job-detail">
-                    {job.kind === "agent" ? "subagent" : "background shell"}
+                    {jobKind(job.kind)}
                     {job.detail ? ` · ${job.detail}` : ""}
                   </span>
                 </div>
