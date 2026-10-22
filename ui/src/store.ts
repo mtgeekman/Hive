@@ -735,6 +735,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       } catch (e) {
         set({ error: errorText(e) });
       }
+      // A read the move overtook was dropped, and two moves can answer out of order: read the
+      // view again from core, which holds every move (third round RR2).
+      await get().refreshFocus(project);
     },
     selectFocusSession(project, session) {
       set({ focusSelected: { ...get().focusSelected, [project]: session } });

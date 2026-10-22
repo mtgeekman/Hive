@@ -84,11 +84,16 @@ describe("phase 6 review", () => {
   test("RV4: a read answered after a move does not put the session back", async () => {
     await focus("cinder");
     const real = fake.focus.bind(fake);
+    let hold = true;
     let release: () => void = () => {};
-    // The read's answer is computed now and delivered after the move.
+    // The read's answer is computed now and delivered after the move (and after the read the
+    // move makes once it is done, third round RR2).
     fake.focus = async (project) => {
       const read: Focus = await real(project);
-      await new Promise<void>((r) => (release = r));
+      if (hold) {
+        hold = false;
+        await new Promise<void>((r) => (release = r));
+      }
       return read;
     };
     const reading = useHive.getState().refreshFocus(CINDER);
@@ -129,6 +134,56 @@ describe("phase 6 review", () => {
     };
     act(() => fake.live.reply("cinder-s1", "more"));
     await waitFor(() => expect(useHive.getState().error).toBe("cannot read cinder-s1"), { timeout: 2000 });
+  });
+
+  test("RR2: a read dropped for a move is made again once the move is done", async () => {
+    await focus("cinder");
+    const real = fake.focus.bind(fake);
+    let hold = true;
+    let release: () => void = () => {};
+    fake.focus = async (project) => {
+      const read: Focus = await real(project);
+      if (hold) {
+        hold = false;
+        await new Promise<void>((r) => (release = r));
+      }
+      return read;
+    };
+    // A new session: the view reads again, and that read is still out when a move begins.
+    act(() => {
+      const next = structuredClone(fake.state);
+      next.revision += 1;
+      const at = Date.now();
+      next.tiles.find((t) => t.name === "cinder")!.sessions.unshift({ id: "cinder-new", title: "cinder session new", lastPrompt: null, modifiedMs: at, live: "notLive" });
+      fake.emitOverview(next);
+    });
+    await waitFor(() => expect(calls("focus ")).toHaveLength(2));
+    await act(() => useHive.getState().placeSession(CINDER, "cinder-s0", { q: 3, r: 0 }));
+    release();
+    await core("cinder session new");
+  });
+
+  test("RR2: two moves answered out of order end where the second put the session", async () => {
+    await focus("cinder");
+    const real = fake.placeSession.bind(fake);
+    let first = true;
+    let release: () => void = () => {};
+    fake.placeSession = async (project, session, cell) => {
+      const placed = await real(project, session, cell);
+      if (first) {
+        first = false;
+        await new Promise<void>((r) => (release = r));
+      }
+      return placed;
+    };
+    const one = useHive.getState().placeSession(CINDER, "cinder-s0", { q: 3, r: 0 });
+    await act(() => useHive.getState().placeSession(CINDER, "cinder-s0", { q: 0, r: 1 }));
+    release();
+    await act(() => one);
+    await waitFor(() => {
+      const cells = useHive.getState().focus[CINDER]!.placement.cells;
+      expect(cells.find((c) => c.session === "cinder-s0")!.cell).toEqual({ q: 0, r: 1 });
+    });
   });
 
   test("RR3: no spend is shown before a turn ends in Hive, in Focus or in the chat", async () => {
