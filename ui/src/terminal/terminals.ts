@@ -1,0 +1,161 @@
+// Each project's terminal screen, kept outside React for the whole run: a view switch moves the
+// screen's element out of the dock and back, so its scrollback stays and nothing is sent to the
+// shell (pillar 2). A screen is made on first need, which loads xterm.js. Input goes to the shell
+// one write at a time, the next carrying whatever was typed meanwhile, so keystrokes keep their
+// order across commands.
+
+import { ipc } from "../ipc";
+import { useHive } from "../store";
+
+/** What the dock needs of a terminal screen (xterm.js in the app, a fake in tests). */
+export interface Screen {
+  readonly element: HTMLElement;
+  readonly cols: number;
+  readonly rows: number;
+  /**
+   * Opens the terminal into its element (once, while the element is in the page) and starts its
+   * renderer; false when this window cannot render it (no WebGL).
+   */
+  show(): boolean;
+  /** Fits the terminal to its element; whether its size changed. */
+  fit(): boolean;
+  write(data: Uint8Array | string): void;
+  onData(handler: (data: string) => void): void;
+  /** Sees each key event first; false keeps it from the terminal. */
+  onKey(handler: (event: KeyboardEvent) => boolean): void;
+  selection(): string;
+  focus(): void;
+  refresh(): void;
+}
+
+export type ScreenMaker = (openLink: (url: string) => void) => Promise<Screen>;
+
+export const NO_WEBGL = "This window cannot draw the terminal: it needs WebGL, which is turned off or not available.";
+
+let maker: ScreenMaker = async (openLink) => (await import("./screen")).makeScreen(openLink);
+
+/** Swaps in another screen maker (tests: jsdom has no WebGL). */
+export function setScreenMaker(next: ScreenMaker): void {
+  maker = next;
+}
+
+type Instance = {
+  project: string;
+  screen: Screen;
+  /** Typed and not yet sent. */
+  pending: string;
+  sending: boolean;
+  /** The shell's output reaches this screen: it started the terminal or attached to it. */
+  wired: boolean;
+};
+
+const instances = new Map<string, Promise<Instance>>();
+
+/** Forgets every screen (tests: each starts with none). */
+export function forgetScreens(): void {
+  instances.clear();
+}
+
+function instance(project: string): Promise<Instance> {
+  let made = instances.get(project);
+  if (!made) {
+    // A link clicked in a terminal opens in the user's browser, as a transcript's does.
+    made = maker((url) => useHive.getState().openLink(url)).then((screen) => {
+      const inst: Instance = { project, screen, pending: "", sending: false, wired: false };
+      screen.onData((data) => type(inst, data));
+      screen.onKey((e) => keep(screen, e));
+      return inst;
+    });
+    // A screen that failed to load is tried again the next time.
+    made.catch(() => instances.delete(project));
+    instances.set(project, made);
+  }
+  return made;
+}
+
+/**
+ * Whether the terminal takes a key. Ctrl+` belongs to the window (it toggles the dock); Ctrl+C
+ * with text selected copies it; Ctrl+V is left to the browser, whose paste the terminal takes.
+ */
+function keep(screen: Screen, e: KeyboardEvent): boolean {
+  if (e.type !== "keydown" || !e.ctrlKey || e.altKey) return true;
+  if (e.code === "Backquote") return false;
+  const key = e.key.toLowerCase();
+  if (key === "c" && !e.shiftKey && screen.selection()) {
+    void navigator.clipboard?.writeText(screen.selection());
+    return false;
+  }
+  return key !== "v";
+}
+
+function type(inst: Instance, data: string) {
+  inst.pending += data;
+  if (!inst.sending) void send(inst);
+}
+
+async function send(inst: Instance) {
+  inst.sending = true;
+  while (inst.pending) {
+    const data = inst.pending;
+    inst.pending = "";
+    try {
+      await ipc().terminalWrite(inst.project, data);
+    } catch {
+      // The terminal has ended (the dock says so); what was typed into it goes nowhere.
+      inst.pending = "";
+    }
+  }
+  inst.sending = false;
+}
+
+/**
+ * Puts the project's screen in `host` and draws it; false when it cannot be drawn. Its output
+ * reaches it once it is started or attached.
+ */
+export async function show(project: string, host: HTMLElement): Promise<boolean> {
+  const { screen } = await instance(project);
+  if (screen.element.parentElement !== host) host.replaceChildren(screen.element);
+  if (!screen.show()) return false;
+  screen.fit();
+  screen.refresh();
+  return true;
+}
+
+/** Takes the project's screen out of `host`, if it is there. */
+export function hide(project: string, host: HTMLElement): void {
+  void instances.get(project)?.then(({ screen }) => {
+    if (screen.element.parentElement === host) screen.element.remove();
+  });
+}
+
+/** Starts the project's terminal in `cwd` at its screen's size; its output goes to the screen. */
+export async function start(project: string, cwd: string): Promise<void> {
+  const inst = await instance(project);
+  if (inst.wired) inst.screen.write("\r\n");
+  inst.wired = true;
+  const { cols, rows } = inst.screen;
+  await ipc().terminalStart(project, cwd, cols, rows, (bytes) => inst.screen.write(bytes));
+}
+
+/**
+ * Sends a running or ended terminal's output, from what core kept, to this page's screen:
+ * after a reload, the shell's terminal outlives the page's screen.
+ */
+export async function attach(project: string): Promise<void> {
+  const inst = await instance(project);
+  if (inst.wired) return;
+  inst.wired = true;
+  await ipc().terminalAttach(project, (bytes) => inst.screen.write(bytes));
+}
+
+/** Fits the screen to its host and tells the shell a new size. */
+export async function fit(project: string, running: boolean): Promise<void> {
+  const made = instances.get(project);
+  if (!made) return;
+  const { screen } = await made;
+  if (screen.fit() && running) await ipc().terminalResize(project, screen.cols, screen.rows);
+}
+
+export async function focus(project: string): Promise<void> {
+  (await instances.get(project))?.screen.focus();
+}

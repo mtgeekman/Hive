@@ -13,6 +13,7 @@ use hive_core::engine::Engine;
 use hive_core::live::{LiveWatch, POLL_EVERY};
 use hive_core::overview::{CliStatus, LoginState, check_cli, check_login};
 use hive_core::state::{State, Window};
+use hive_core::terminal::Terminals;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, oneshot};
 
@@ -28,6 +29,8 @@ pub struct Hive {
     state: Ready<Result<Window, String>>,
     /// Hive's own `claude` processes.
     engine: Engine,
+    /// The projects' terminals.
+    terminals: Terminals,
     cli: Mutex<CliStatus>,
     /// Window focus and the bench's pause, for the tick.
     signals: mpsc::UnboundedSender<Signal>,
@@ -60,6 +63,10 @@ impl Hive {
 
     pub fn engine(&self) -> &Engine {
         &self.engine
+    }
+
+    pub fn terminals(&self) -> &Terminals {
+        &self.terminals
     }
 
     /// Runs `f` on core's state off the async threads, once the state is ready.
@@ -155,6 +162,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     let hive = Arc::new(Hive {
         state: Ready::new(),
         engine,
+        terminals: crate::terminal::start(app),
         cli: Mutex::new(CliStatus::default()),
         signals,
         reading: Mutex::new(HashSet::new()),
@@ -180,10 +188,25 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a turn runs or a card waits in any session Hive runs.
-pub fn busy(app: &AppHandle) -> bool {
-    app.try_state::<Arc<Hive>>()
-        .is_some_and(|hive| hive.engine.busy())
+/// Why closing Hive waits for the user's say (the `close-asked` event): a turn runs or a card
+/// waits in a session Hive runs, or a command runs in a project's terminal (decided at the Phase 7
+/// open; a terminal at its prompt closes unasked).
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloseAsked {
+    pub sessions: bool,
+    /// The projects whose terminal runs a command.
+    pub terminals: Vec<String>,
+}
+
+/// What closing Hive now would stop that the user should agree to, if anything.
+pub fn close_asked(app: &AppHandle) -> Option<CloseAsked> {
+    let hive = app.try_state::<Arc<Hive>>()?;
+    let asked = CloseAsked {
+        sessions: hive.engine.busy(),
+        terminals: hive.terminals.running_commands(),
+    };
+    (asked.sessions || !asked.terminals.is_empty()).then_some(asked)
 }
 
 /// Tells the tick the window gained or lost focus.

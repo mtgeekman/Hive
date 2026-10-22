@@ -18,7 +18,8 @@ pub const LIVE_EVENT: &str = "live-state";
 pub const TEXT_EVENT: &str = "live-text";
 /// Rows read from a session's transcript as it grew.
 pub const GREW_EVENT: &str = "session-grew";
-/// The user asked to close Hive while a turn ran or a card waited.
+/// The user asked to close Hive while a turn ran, a card waited or a terminal ran a command
+/// (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
 
 /// The engine for Hive's own processes, and the task that forwards what it says.

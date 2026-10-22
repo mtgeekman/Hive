@@ -4,17 +4,36 @@ import { Banners } from "./chrome/Banners";
 import { Header } from "./chrome/Header";
 import { FocusView } from "./focus/FocusView";
 import { HiveView } from "./hive/HiveView";
+import type { CloseAsked } from "./ipc";
 import { Palette } from "./palette/Palette";
 import { ChatView } from "./chat/ChatView";
-import { useHive } from "./store";
+import { type HiveStore, projectName, useHive } from "./store";
+import { TerminalDock } from "./terminal/TerminalDock";
 import "./shell.css";
 
+/** Whether a key event comes from inside the terminal dock, whose terminal takes every key. */
+function fromTerminal(e: KeyboardEvent): boolean {
+  return e.target instanceof Element && e.target.closest(".terminal-dock") !== null;
+}
+
+/** The close dialog's reason: what closing Hive now would stop. */
+function closeText(asked: CloseAsked, state: HiveStore): string {
+  const names = asked.terminals.map((p) => projectName(state, p));
+  const terminals =
+    names.length === 1 ? `the terminal of ${names[0]}` : `the terminals of ${names.join(", ")}`;
+  if (asked.sessions && names.length > 0) {
+    return `A session is working or waiting on you, and a command is running in ${terminals}. Closing Hive stops them.`;
+  }
+  if (names.length > 0) return `A command is running in ${terminals}. Closing Hive ends it.`;
+  return "A session is working or waiting on you. Closing Hive stops every session it runs.";
+}
+
 /**
- * The window: header, banners, and the view. The Hive view stays mounted while a session shows,
- * so going back keeps its pan and zoom and costs nothing (pillar 2). The Focus view mounts only
- * while it shows, so it does no work behind another view (review RV5): its selection is in the
- * store, opening it reads its project from what core holds, and it reads again when what
- * should show changes.
+ * The window: header, banners, the view, and under the chat and the Focus view the terminal dock.
+ * The Hive view stays mounted while a session shows, so going back keeps its pan and zoom and
+ * costs nothing (pillar 2). The Focus view mounts only while it shows, so it does no work behind
+ * another view (review RV5): its selection is in the store, opening it reads its project from
+ * what core holds, and it reads again when what should show changes.
  */
 export function App() {
   const start = useHive((s) => s.start);
@@ -24,12 +43,22 @@ export function App() {
   const back = useHive((s) => s.back);
   const closeAsked = useHive((s) => s.closeAsked);
   const answerClose = useHive((s) => s.answerClose);
+  const reason = useHive((s) => (s.closeAsked ? closeText(s.closeAsked, s) : ""));
+  const toggleDock = useHive((s) => s.toggleDock);
 
   useEffect(() => start(), [start]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && (e.key === "k" || e.key === "K")) {
+      if (e.ctrlKey && e.code === "Backquote") {
+        // The dock is under the chat and the Focus view only.
+        if (view.kind !== "hive") {
+          e.preventDefault();
+          toggleDock();
+        }
+      } else if (fromTerminal(e)) {
+        // The terminal takes Ctrl+K, Esc and the rest (PSReadLine uses both).
+      } else if (e.ctrlKey && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
         setPaletteOpen(true);
       } else if (e.key === "Escape" && useHive.getState().closeAsked) {
@@ -46,7 +75,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, paletteOpen, setPaletteOpen, back]);
+  }, [view, paletteOpen, setPaletteOpen, back, toggleDock]);
 
   return (
     <div className="app">
@@ -65,12 +94,13 @@ export function App() {
           <ChatView />
         </div>
       )}
+      {view.kind !== "hive" && <TerminalDock key={view.project} project={view.project} />}
       {paletteOpen && <Palette />}
       {closeAsked && (
         <div className="dialog-backdrop">
           <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-title">
             <h2 id="close-title">Close Hive?</h2>
-            <p>A session is working or waiting on you. Closing Hive stops every session it runs.</p>
+            <p>{reason}</p>
             <div className="dialog-actions">
               <button type="button" className="button" autoFocus onClick={() => answerClose(false)}>
                 Keep Hive open

@@ -606,3 +606,15 @@ export type FocusFacts = { model: string | null, context: number | null,
  * Newest first.
  */
 jobs: Array<SideJob>, lastReply: string | null, };
+
+export type TerminalInfo = { 
+/**
+ * The project's key ([`crate::index::Project::key`]).
+ */
+project: string, 
+/**
+ * The shell's program name, without its folder (`pwsh.exe`).
+ */
+shell: string, state: TerminalState, };
+
+export type TerminalState = { "kind": "running" } | { "kind": "exited", code: number | null, };

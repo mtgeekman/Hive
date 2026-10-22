@@ -21,6 +21,7 @@ import type {
   ToolDetail,
 } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
+import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
 import type { HistoryEvent, Ipc } from "./ipc";
 
@@ -84,6 +85,8 @@ export type Fake = Ipc & {
   finishHistory(session: string, moveToStart?: string): void;
   /** The session engine's half: live states, streamed text, growth, and controls for tests. */
   live: FakeLive;
+  /** The projects' terminals: a toy shell, and controls for tests. */
+  terminal: FakeTerminals;
 };
 
 function hue(name: string): number {
@@ -387,6 +390,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     autoReply: options.autoReply,
     listenGate: options.listenGate,
   });
+  const terminal = createFakeTerminals({ calls, listenGate: options.listenGate });
 
   /** The overview as the shell would answer: stamped with the next revision. */
   function served(): Overview {
@@ -427,6 +431,14 @@ export function createFake(options: FakeOptions = {}): Fake {
     onText: live.onText,
     onGrew: live.onGrew,
     onCloseAsked: live.onCloseAsked,
+    terminal,
+    terminalStart: terminal.terminalStart,
+    terminalAttach: terminal.terminalAttach,
+    terminalWrite: terminal.terminalWrite,
+    terminalResize: terminal.terminalResize,
+    terminalEnd: terminal.terminalEnd,
+    terminals: terminal.terminals,
+    onTerminalState: terminal.onTerminalState,
 
     async overview() {
       fake.calls.push("overview");

@@ -52,7 +52,8 @@ pub struct SessionPage {
     pub complete: bool,
 }
 
-/// The pillar 2 counters (spec Verifiers): transcripts parsed and processes started this run.
+/// The pillar 2 counters (spec Verifiers): transcripts parsed and processes started this run,
+/// `claude` processes and terminal shells alike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Counters {
@@ -114,7 +115,7 @@ impl State {
     pub fn counters(&self) -> Counters {
         Counters {
             opened: self.cache.opened(),
-            started: hive_protocol::driver::started(),
+            started: hive_protocol::driver::started() + crate::terminal::started(),
         }
     }
 

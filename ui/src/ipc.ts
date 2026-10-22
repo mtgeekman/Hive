@@ -2,7 +2,7 @@
 // subscription per event, over core's generated types. Tests and the browser preview swap in a
 // fake with `setIpc`.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   Cell,
@@ -20,9 +20,19 @@ import type {
   SessionFacts,
   SessionPage,
   Target,
+  TerminalInfo,
   TextDelta,
   Whereabouts,
 } from "./generated/core";
+
+/**
+ * The `close-asked` event: what closing Hive now would stop that the user should agree to. A turn
+ * running or a card waiting in a session, and the projects whose terminal runs a command.
+ */
+export type CloseAsked = { sessions: boolean; terminals: string[] };
+
+/** Takes a terminal's output, in order, as it is read. */
+export type TerminalOutput = (bytes: Uint8Array) => void;
 
 /** The `session-history` event: a session's whole file has been read, or reading it failed. */
 export type HistoryEvent = { session: string; error: string | null };
@@ -92,6 +102,20 @@ export interface Ipc {
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
   /**
+   * Starts a project's terminal in `cwd` (the user asked: a view switch never starts one); its
+   * output goes to `output`. Refused while one runs; an ended one is replaced.
+   */
+  terminalStart(project: string, cwd: string, cols: number, rows: number, output: TerminalOutput): Promise<void>;
+  /** Sends a terminal's output, from what the shell kept, to `output` instead (after a reload). */
+  terminalAttach(project: string, output: TerminalOutput): Promise<void>;
+  /** Types into a terminal; one write at a time, so input keeps its order. */
+  terminalWrite(project: string, data: string): Promise<void>;
+  terminalResize(project: string, cols: number, rows: number): Promise<void>;
+  /** Ends a terminal and the console programs running in it. */
+  terminalEnd(project: string): Promise<void>;
+  /** Every terminal of this run, for a UI that has just loaded. */
+  terminals(): Promise<TerminalInfo[]>;
+  /**
    * Each subscription resolves once the listener is registered: an event sent before then is
    * lost, so a snapshot fetched after it is the first state the UI can trust.
    */
@@ -101,8 +125,17 @@ export interface Ipc {
   onLive(handler: (state: LiveState) => void): Promise<Unsubscribe>;
   onText(handler: (delta: TextDelta) => void): Promise<Unsubscribe>;
   onGrew(handler: (event: GrewEvent) => void): Promise<Unsubscribe>;
-  /** The user asked to close Hive while a turn ran or a card waited. */
-  onCloseAsked(handler: () => void): Promise<Unsubscribe>;
+  /** The user asked to close Hive while a turn ran, a card waited or a terminal ran a command. */
+  onCloseAsked(handler: (asked: CloseAsked) => void): Promise<Unsubscribe>;
+  /** A terminal started or ended. */
+  onTerminalState(handler: (info: TerminalInfo) => void): Promise<Unsubscribe>;
+}
+
+/** A channel that hands each raw message (an `ArrayBuffer`) to `output` as bytes. */
+function outputChannel(output: TerminalOutput): Channel<ArrayBuffer> {
+  const channel = new Channel<ArrayBuffer>();
+  channel.onmessage = (buffer) => output(new Uint8Array(buffer));
+  return channel;
 }
 
 function subscribe<T>(event: string, handler: (payload: T) => void): Promise<Unsubscribe> {
@@ -140,13 +173,21 @@ export const tauriIpc: Ipc = {
   placeSession: (project, session, cell) => invoke("place_session", { project, session, cell }),
   pickFolder: () => invoke("pick_folder"),
   quit: () => invoke("quit"),
+  terminalStart: (project, cwd, cols, rows, output) =>
+    invoke("terminal_start", { project, cwd, cols, rows, output: outputChannel(output) }),
+  terminalAttach: (project, output) => invoke("terminal_attach", { project, output: outputChannel(output) }),
+  terminalWrite: (project, data) => invoke("terminal_write", { project, data }),
+  terminalResize: (project, cols, rows) => invoke("terminal_resize", { project, cols, rows }),
+  terminalEnd: (project) => invoke("terminal_end", { project }),
+  terminals: () => invoke("terminals"),
   onOverview: (handler) => subscribe("overview", handler),
   onCliStatus: (handler) => subscribe("cli-status", handler),
   onHistory: (handler) => subscribe("session-history", handler),
   onLive: (handler) => subscribe("live-state", handler),
   onText: (handler) => subscribe("live-text", handler),
   onGrew: (handler) => subscribe("session-grew", handler),
-  onCloseAsked: (handler) => subscribe("close-asked", () => handler()),
+  onCloseAsked: (handler) => subscribe("close-asked", handler),
+  onTerminalState: (handler) => subscribe("terminal-state", handler),
 };
 
 let current: Ipc = tauriIpc;

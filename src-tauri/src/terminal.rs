@@ -1,0 +1,104 @@
+//! The shell's side of the projects' terminals: the commands, the `terminal-state` event, and
+//! each terminal's output, sent in order as raw bytes over the channel the UI hands in.
+//!
+//! The UI sends a terminal's input one write at a time (the next waits for the last), so
+//! keystrokes keep their order across commands.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use hive_core::terminal::{OnState, Sink, Size, TerminalInfo, Terminals};
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Emitter, State};
+
+use crate::hive::Hive;
+
+/// A terminal started or ended.
+pub const STATE_EVENT: &str = "terminal-state";
+
+/// The run's terminals, each start and end told to the UI.
+pub fn start(app: &AppHandle) -> Terminals {
+    let app = app.clone();
+    let on_state: OnState = Arc::new(move |info: TerminalInfo| {
+        let _ = app.emit(STATE_EVENT, info);
+    });
+    Terminals::new(hive_platform::default_shell(), on_state)
+}
+
+/// Sends what the terminal prints to the UI's channel.
+fn sink(output: Channel<InvokeResponseBody>) -> Sink {
+    Box::new(move |bytes: &[u8]| {
+        // A channel whose webview is gone takes nothing; the next attach replaces it.
+        let _ = output.send(InvokeResponseBody::Raw(bytes.to_vec()));
+    })
+}
+
+/// Runs `f` on the terminals off the async threads: a start, a write and an end can block.
+async fn blocking<T: Send + 'static>(
+    hive: &State<'_, Arc<Hive>>,
+    f: impl FnOnce(&Terminals) -> std::io::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let hive = hive.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || f(hive.terminals()))
+        .await
+        .map_err(|e| format!("the terminal task failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+/// Starts the project's terminal in `cwd` (the user asked for it: pillar 2 never starts one).
+#[tauri::command]
+pub async fn terminal_start(
+    hive: State<'_, Arc<Hive>>,
+    project: String,
+    cwd: String,
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+) -> Result<(), String> {
+    blocking(&hive, move |t| {
+        t.start(&project, Path::new(&cwd), Size { cols, rows }, sink(output))
+    })
+    .await
+}
+
+/// Sends the project's terminal output, from what it kept onward, to a new channel: a UI that
+/// has reloaded.
+#[tauri::command]
+pub async fn terminal_attach(
+    hive: State<'_, Arc<Hive>>,
+    project: String,
+    output: Channel<InvokeResponseBody>,
+) -> Result<(), String> {
+    blocking(&hive, move |t| t.attach(&project, sink(output))).await
+}
+
+#[tauri::command]
+pub async fn terminal_write(
+    hive: State<'_, Arc<Hive>>,
+    project: String,
+    data: String,
+) -> Result<(), String> {
+    blocking(&hive, move |t| t.write(&project, data.as_bytes())).await
+}
+
+#[tauri::command]
+pub async fn terminal_resize(
+    hive: State<'_, Arc<Hive>>,
+    project: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    blocking(&hive, move |t| t.resize(&project, Size { cols, rows })).await
+}
+
+/// Ends the project's terminal and the console programs running in it.
+#[tauri::command]
+pub async fn terminal_end(hive: State<'_, Arc<Hive>>, project: String) -> Result<(), String> {
+    blocking(&hive, move |t| t.end(&project)).await
+}
+
+/// Every terminal of this run, for a UI that has just loaded; changes come as `terminal-state`.
+#[tauri::command]
+pub fn terminals(hive: State<'_, Arc<Hive>>) -> Vec<TerminalInfo> {
+    hive.terminals().list()
+}

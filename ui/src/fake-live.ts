@@ -13,7 +13,7 @@ import type {
   TextDelta,
   Whereabouts,
 } from "./generated/core";
-import type { GrewEvent, Unsubscribe } from "./ipc";
+import type { CloseAsked, GrewEvent, Unsubscribe } from "./ipc";
 
 export type FakeLive = {
   liveStates(): Promise<LiveState[]>;
@@ -31,7 +31,7 @@ export type FakeLive = {
   onLive(handler: (state: LiveState) => void): Promise<Unsubscribe>;
   onText(handler: (delta: TextDelta) => void): Promise<Unsubscribe>;
   onGrew(handler: (event: GrewEvent) => void): Promise<Unsubscribe>;
-  onCloseAsked(handler: () => void): Promise<Unsubscribe>;
+  onCloseAsked(handler: (asked: CloseAsked) => void): Promise<Unsubscribe>;
   /** The live state as the engine holds it. */
   liveState(session: string): LiveState | undefined;
   /** Streams `text` as the session's reply, lands the prompt and the reply, and ends the turn. */
@@ -46,8 +46,8 @@ export type FakeLive = {
   unknown: boolean;
   /** What the folder picker answers. */
   folder: string | null;
-  /** The shell asks to confirm a close. */
-  askClose(): void;
+  /** The shell asks to confirm a close; by default for a session at work. */
+  askClose(asked?: CloseAsked): void;
   /** Delivers a live state as the shell's event would, as it is. */
   emitState(state: LiveState): void;
 };
@@ -71,7 +71,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
   const liveHandlers = new Set<(state: LiveState) => void>();
   const textHandlers = new Set<(delta: TextDelta) => void>();
   const grewHandlers = new Set<(event: GrewEvent) => void>();
-  const closeHandlers = new Set<() => void>();
+  const closeHandlers = new Set<(asked: CloseAsked) => void>();
   let revision = 0;
   let serial = 0;
 
@@ -325,8 +325,8 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       return card;
     },
 
-    askClose() {
-      closeHandlers.forEach((h) => h());
+    askClose(asked = { sessions: true, terminals: [] }) {
+      closeHandlers.forEach((h) => h(asked));
     },
 
     emitState(state) {

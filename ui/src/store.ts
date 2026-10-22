@@ -3,7 +3,7 @@
 // run. Opened sessions stay in memory, so switching back to one sends no command (pillar 2).
 // From Phase 5b it also holds each live session's state from the session engine, the text
 // streaming in, and the sessions started in Hive that have no transcript yet; from Phase 6, each
-// project's Focus view as last read.
+// project's Focus view as last read; from Phase 7, each project's terminal and the dock.
 
 import { create } from "zustand";
 import { applyChanges, applyDeltas, type Choices, type Draft, targetFor } from "./chat/live";
@@ -21,10 +21,15 @@ import {
   type Payload,
   type PayloadRef,
   type SessionFacts,
+  type TerminalInfo,
   type TextDelta,
   type Whereabouts,
 } from "./generated/core";
-import { errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
+import { type CloseAsked, errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
+
+/** The terminal dock's height when it first opens, and the least it can be dragged to. */
+export const DOCK_HEIGHT = 260;
+export const DOCK_MIN = 120;
 
 /** How often at most an open session's facts are fetched again while it grows. */
 export const FACTS_EVERY_MS = 500;
@@ -98,8 +103,8 @@ export type HiveStore = {
   drafts: Record<string, Draft>;
   /** The composer's model and mode per session, for its next start. */
   choices: Record<string, Choices>;
-  /** The user asked to close Hive while a turn ran or a card waited. */
-  closeAsked: boolean;
+  /** The user asked to close Hive while a turn ran, a card waited or a terminal ran a command. */
+  closeAsked: CloseAsked | null;
   /** Each open session's facts (model, context, branch, changed files, side jobs). */
   facts: Record<string, SessionFacts>;
   /** Whole payloads and patches fetched for rows, by `sourceKey`. */
@@ -119,6 +124,16 @@ export type HiveStore = {
   backTo: "hive" | "focus";
   /** The Focus view's glossary is open; for the run only. */
   glossaryOpen: boolean;
+  /** Each project's terminal this run, by project key, as the shell last told. */
+  terminals: Record<string, TerminalInfo>;
+  /** The terminal dock under the chat and the Focus view is open; for the run only. */
+  dockOpen: boolean;
+  dockHeight: number;
+  /**
+   * Counts the times Ctrl+` opened the dock: each asks the dock to start the project's terminal
+   * if none runs, and to give it the keyboard.
+   */
+  terminalAsked: number;
 
   start(): Unsubscribe;
   place(key: string, cell: Cell): Promise<void>;
@@ -167,7 +182,29 @@ export type HiveStore = {
   placeSession(project: string, session: string, cell: Cell): Promise<void>;
   selectFocusSession(project: string, session: string): void;
   setGlossaryOpen(open: boolean): void;
+  setDockOpen(open: boolean): void;
+  setDockHeight(height: number): void;
+  /** Ctrl+`: opens the dock and asks for its terminal, or hides the dock. */
+  toggleDock(): void;
+  /** Ends a project's terminal and the console programs running in it. */
+  endTerminal(project: string): void;
 };
+
+/**
+ * The folder a project's terminal runs in: its tile's path, or the folder a session was started
+ * in there (a project added this run, with no transcript yet).
+ */
+export function projectFolder(state: HiveStore, project: string): string | null {
+  const tile = state.overview?.tiles.find((t) => t.key === project);
+  if (tile) return tile.path;
+  return Object.values(state.drafts).find((d) => d.project === project)?.cwd ?? null;
+}
+
+/** A project's name: its tile's, else its key's last folder. */
+export function projectName(state: HiveStore, project: string): string {
+  const tile = state.overview?.tiles.find((t) => t.key === project);
+  return tile?.name ?? project.split(/[\\/]/).filter(Boolean).pop() ?? project;
+}
 
 const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "checking" } };
 
@@ -238,6 +275,10 @@ export const useHive = create<HiveStore>()((set, get) => {
   }
 
   /** Takes a live state unless a newer one is shown; its overlay is the reply as of then. */
+  function takeTerminal(info: TerminalInfo) {
+    set({ terminals: { ...get().terminals, [info.project]: info } });
+  }
+
   function takeLive(state: LiveState) {
     const shown = get().live[state.session];
     if (shown && shown.revision > state.revision) return;
@@ -468,7 +509,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     whereabouts: {},
     drafts: {},
     choices: {},
-    closeAsked: false,
+    closeAsked: null,
     facts: {},
     payloads: {},
     patches: {},
@@ -479,6 +520,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     focusSelected: {},
     backTo: "hive",
     glossaryOpen: true,
+    terminals: {},
+    dockOpen: false,
+    dockHeight: DOCK_HEIGHT,
+    terminalAsked: 0,
 
     start() {
       let stopped = false;
@@ -492,7 +537,8 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onLive(takeLive),
         ipc().onText(takeText),
         ipc().onGrew((event) => void grew(event)),
-        ipc().onCloseAsked(() => set({ closeAsked: true })),
+        ipc().onCloseAsked((closeAsked) => set({ closeAsked })),
+        ipc().onTerminalState(takeTerminal),
       ]).then((settled) => {
         for (const result of settled) {
           if (result.status === "fulfilled") offs.push(result.value);
@@ -518,6 +564,11 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc()
           .liveStates()
           .then((states) => states.forEach(takeLive))
+          .catch((e) => set({ error: errorText(e) }));
+        ipc()
+          .terminals()
+          // An event that came first is newer than the snapshot.
+          .then((list) => list.filter((info) => !get().terminals[info.project]).forEach(takeTerminal))
           .catch((e) => set({ error: errorText(e) }));
       });
       return () => {
@@ -709,7 +760,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     answerClose(close) {
       if (close) engineCommand(() => ipc().quit());
-      else set({ closeAsked: false });
+      else set({ closeAsked: null });
     },
 
     openFocus(project) {
@@ -743,5 +794,16 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ focusSelected: { ...get().focusSelected, [project]: session } });
     },
     setGlossaryOpen: (glossaryOpen) => set({ glossaryOpen }),
+    setDockOpen: (dockOpen) => set({ dockOpen }),
+    setDockHeight: (dockHeight) => set({ dockHeight: Math.max(DOCK_MIN, Math.round(dockHeight)) }),
+    toggleDock() {
+      if (get().dockOpen) set({ dockOpen: false });
+      else set({ dockOpen: true, terminalAsked: get().terminalAsked + 1 });
+    },
+    endTerminal(project) {
+      ipc()
+        .terminalEnd(project)
+        .catch((e: unknown) => set({ error: errorText(e) }));
+    },
   };
 });

@@ -12,6 +12,7 @@ mod phase4_rereview;
 #[cfg(test)]
 mod phase4_review;
 mod ready;
+mod terminal;
 
 fn main() {
     bench::mark_start();
@@ -19,11 +20,14 @@ fn main() {
         .setup(|app| Ok(hive::start(app.handle())?))
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(focused) => hive::focused(window.app_handle(), *focused),
-            // Closing ends every process Hive runs, so a running turn or a waiting card is not
-            // dropped without the user's say: the UI asks, and calls `quit` on a yes.
-            tauri::WindowEvent::CloseRequested { api, .. } if hive::busy(window.app_handle()) => {
-                api.prevent_close();
-                let _ = window.emit(engine::CLOSE_EVENT, ());
+            // Closing ends every process Hive runs, so a running turn, a waiting card or a
+            // command running in a terminal is not dropped without the user's say: the UI asks,
+            // and calls `quit` on a yes.
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                if let Some(asked) = hive::close_asked(window.app_handle()) {
+                    api.prevent_close();
+                    let _ = window.emit(engine::CLOSE_EVENT, asked);
+                }
             }
             _ => {}
         })
@@ -58,6 +62,12 @@ fn main() {
             commands::follow_session,
             commands::focus,
             commands::place_session,
+            terminal::terminal_start,
+            terminal::terminal_attach,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_end,
+            terminal::terminals,
             bench::bench_mode,
             bench::bench_config,
             bench::bench_memory,
