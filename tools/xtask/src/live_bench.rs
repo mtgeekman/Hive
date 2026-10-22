@@ -3,9 +3,12 @@
 //! fake-claude and a scratch Claude root, so no tokens are spent and none of the user's Claude
 //! data is read or touched. The app's bench script drives two new sessions through the real
 //! window (a long reply streaming, stopped with Esc, then another message; a permission card
-//! answered with a click) and reports each step, the frame times while the reply streamed and
-//! any notice shown. This covers the shell's glue between the UI and the session engine, which
-//! no CI test reaches. Local only: CI runners have no desktop session.
+//! answered with a click; from Phase 7, the project's terminal: Ctrl+` starts the real shell in
+//! the project's folder, a pasted command prints thousands of lines, End ends it) and reports
+//! each step, the frame times while the reply streamed and while the terminal printed, any notice
+//! shown, and anything the page's CSP refused. This covers the shell's glue between the UI and the
+//! session engine and the terminal, which no CI test reaches. Local only: CI runners have no
+//! desktop session.
 //!
 //! The scratch root is `%LOCALAPPDATA%\Hive\bench-live`, Hive's own cache folder (pillar 1),
 //! made afresh on every run.
@@ -23,6 +26,8 @@ use crate::layout::folder_name;
 
 /// A frame while the reply streams, at p90: three 60 Hz frames.
 pub const STREAM_FRAME_BUDGET_MS: f64 = 50.0;
+/// A frame while the terminal prints, at p90: the same three frames.
+pub const TERMINAL_FRAME_BUDGET_MS: f64 = 50.0;
 const RUN_TIMEOUT: Duration = Duration::from_secs(150);
 
 /// The steps the scenario reports, each true once it happened.
@@ -36,6 +41,13 @@ pub const STEPS: &[(&str, &str)] = &[
     ("sentB", "the second session's message was sent"),
     ("cardShown", "the permission card showed"),
     ("answered", "Allow once answered it and the turn ended"),
+    ("terminalStarted", "Ctrl+` started the project's terminal"),
+    ("terminalDrawn", "the terminal drew with WebGL"),
+    (
+        "terminalPrinted",
+        "a pasted command's output reached the screen",
+    ),
+    ("terminalEnded", "End ended the terminal"),
 ];
 
 pub struct Args {
@@ -49,12 +61,19 @@ pub struct Report {
     pub steps: Vec<(&'static str, bool)>,
     pub frames: Summary,
     pub frame_count: usize,
+    pub terminal_frames: Summary,
+    pub terminal_frame_count: usize,
     pub decision: Option<String>,
     pub notices: Vec<String>,
+    /// What the page's CSP refused, each as its directive and what was blocked.
+    pub refused: Vec<String>,
+    /// How many times the CSP refused xterm.js's scrollbar theme `<style>`: known and harmless
+    /// (terminal.css carries those colours), so reported, not a problem.
+    pub scrollbar_styles: u64,
 }
 
-/// Why the run fails: a step that did not happen, a notice, a wrong decision, or streaming
-/// frames over budget.
+/// Why the run fails: a step that did not happen, a notice, a wrong decision, streaming or
+/// terminal frames over budget, or anything the CSP refused.
 pub fn problems(report: &Report) -> Vec<String> {
     let mut out: Vec<String> = report
         .steps
@@ -69,6 +88,12 @@ pub fn problems(report: &Report) -> Vec<String> {
         })
         .collect();
     out.extend(report.notices.iter().map(|n| format!("notice: {n}")));
+    out.extend(
+        report
+            .refused
+            .iter()
+            .map(|r| format!("the CSP refused: {r}")),
+    );
     if report.decision.as_deref() != Some("allowed") {
         out.push(format!(
             "the card's decision was {:?}, not allowed",
@@ -83,7 +108,45 @@ pub fn problems(report: &Report) -> Vec<String> {
             report.frames.p90
         ));
     }
+    if report.terminal_frame_count == 0 {
+        out.push("no frames were timed while the terminal printed".into());
+    } else if report.terminal_frames.p90 > TERMINAL_FRAME_BUDGET_MS {
+        out.push(format!(
+            "terminal frames p90 {:.1} ms, over {TERMINAL_FRAME_BUDGET_MS} ms",
+            report.terminal_frames.p90
+        ));
+    }
     out
+}
+
+/// The frame times under `key`, summarized, and how many there were.
+fn frame_times(line: &Value, key: &str) -> (Summary, usize) {
+    let frames: Vec<f64> = line[key]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default();
+    let summary = if frames.is_empty() {
+        Summary {
+            p50: 0.0,
+            p90: 0.0,
+            max: 0.0,
+        }
+    } else {
+        summarize(&frames)
+    };
+    (summary, frames.len())
+}
+
+fn strings(line: &Value, key: &str) -> Vec<String> {
+    line[key]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Reads the scenario's `live` line.
@@ -95,32 +158,18 @@ pub fn read(line: &Value) -> Result<Report, String> {
         .iter()
         .map(|(name, _)| (*name, line[*name] == true))
         .collect();
-    let frames: Vec<f64> = line["frameMs"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_f64).collect())
-        .unwrap_or_default();
+    let (frames, frame_count) = frame_times(line, "frameMs");
+    let (terminal_frames, terminal_frame_count) = frame_times(line, "terminalFrameMs");
     Ok(Report {
         steps,
-        frames: if frames.is_empty() {
-            Summary {
-                p50: 0.0,
-                p90: 0.0,
-                max: 0.0,
-            }
-        } else {
-            summarize(&frames)
-        },
-        frame_count: frames.len(),
+        frames,
+        frame_count,
+        terminal_frames,
+        terminal_frame_count,
         decision: line["decision"].as_str().map(str::to_owned),
-        notices: line["notices"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default(),
+        notices: strings(line, "notices"),
+        refused: strings(line, "refused"),
+        scrollbar_styles: line["scrollbarStyles"].as_u64().unwrap_or(0),
     })
 }
 
@@ -274,7 +323,7 @@ mod tests {
 
     fn line(patch: Value) -> Value {
         let mut all = json!({"event": "live", "frameMs": [16.7, 16.6, 17.0], "decision": "allowed",
-                             "notices": []});
+                             "notices": [], "terminalFrameMs": [16.7, 16.8], "refused": []});
         for (name, _) in STEPS {
             all[*name] = json!(true);
         }
@@ -316,6 +365,38 @@ mod tests {
         let silent = read(&line(json!({"frameMs": []}))).unwrap();
         assert!(problems(&silent).iter().any(|p| p.contains("no frames")));
         assert!(read(&json!({"event": "interactive"})).is_err());
+    }
+
+    #[test]
+    fn the_terminal_steps_frames_and_the_csp_are_checked() {
+        let report = read(&line(json!({
+            "terminalDrawn": false, "terminalFrameMs": [70.0, 80.0, 90.0],
+            "refused": ["style-src-elem inline"]
+        })))
+        .unwrap();
+        let found = problems(&report);
+        assert!(
+            found
+                .iter()
+                .any(|p| p == "not done: the terminal drew with WebGL"),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().any(|p| p.starts_with("terminal frames p90")),
+            "{found:?}"
+        );
+        assert!(
+            found
+                .iter()
+                .any(|p| p == "the CSP refused: style-src-elem inline"),
+            "{found:?}"
+        );
+        let silent = read(&line(json!({"terminalFrameMs": []}))).unwrap();
+        assert!(
+            problems(&silent)
+                .iter()
+                .any(|p| p.contains("while the terminal printed"))
+        );
     }
 
     #[test]

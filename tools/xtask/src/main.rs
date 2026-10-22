@@ -9,8 +9,8 @@
 //! - `no-write`: the pillar 1 check and corpus check on a copy of real data (see [`no_write`]).
 //! - `launch-bench`: the release app's launch, switch, cold-open, memory and drag timings on
 //!   real data (see [`launch_bench`]).
-//! - `live-bench`: the scripted run of the real app's live chat on fake-claude (see
-//!   [`live_bench`]).
+//! - `live-bench`: the scripted run of the real app's live chat on fake-claude and of a project's
+//!   terminal on the real shell (see [`live_bench`]).
 
 mod gates;
 mod launch_bench;
@@ -194,7 +194,7 @@ fn run_live_bench(args: &live_bench::Args, check: bool) -> ExitCode {
         }
     };
     for (name, done) in &report.steps {
-        println!("{:<14} {}", name, if *done { "done" } else { "NOT DONE" });
+        println!("{:<16} {}", name, if *done { "done" } else { "NOT DONE" });
     }
     println!(
         "streaming frames: {} timed, p50 {:.1} ms, p90 {:.1} ms, max {:.1} ms (budget p90 {} ms)",
@@ -205,8 +205,20 @@ fn run_live_bench(args: &live_bench::Args, check: bool) -> ExitCode {
         live_bench::STREAM_FRAME_BUDGET_MS
     );
     println!(
+        "terminal frames: {} timed, p50 {:.1} ms, p90 {:.1} ms, max {:.1} ms (budget p90 {} ms)",
+        report.terminal_frame_count,
+        report.terminal_frames.p50,
+        report.terminal_frames.p90,
+        report.terminal_frames.max,
+        live_bench::TERMINAL_FRAME_BUDGET_MS
+    );
+    println!(
         "card decision: {}",
         report.decision.as_deref().unwrap_or("none")
+    );
+    println!(
+        "xterm scrollbar styles the CSP refused: {} (known; terminal.css carries their colours)",
+        report.scrollbar_styles
     );
     let problems = live_bench::problems(&report);
     for problem in &problems {
