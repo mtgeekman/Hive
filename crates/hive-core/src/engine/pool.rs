@@ -39,7 +39,8 @@ pub struct Slot {
     pub working: bool,
     /// A permission card is waiting for the user.
     pub blocked: bool,
-    /// A side job (a subagent or a shell run in the background) is still running.
+    /// A side job run in the background (a subagent or a shell) is still running; one run in the
+    /// foreground ends with its turn.
     pub jobs: bool,
 }
 

@@ -13,7 +13,8 @@ import "./shell.css";
  * The window: header, banners, and the view. The Hive view stays mounted while a session shows,
  * so going back keeps its pan and zoom and costs nothing (pillar 2). The Focus view mounts only
  * while it shows, so it does no work behind another view (review RV5): its selection is in the
- * store, and each visit reads its project again from what core holds.
+ * store, opening it reads its project from what core holds, and it reads again when what
+ * should show changes.
  */
 export function App() {
   const start = useHive((s) => s.start);
