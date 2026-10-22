@@ -121,6 +121,9 @@ enum Command {
         /// Fail when the launch or switch p90 is over its budget.
         #[arg(long)]
         check: bool,
+        /// Run the window maximized, at the screen's own size (the default is 1280 x 800).
+        #[arg(long)]
+        maximized: bool,
     },
     /// Run hive-core over a read-only copy of a Claude data root and check nothing changed.
     NoWrite {
@@ -230,7 +233,7 @@ fn run_live_bench(args: &live_bench::Args, check: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
+fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> ExitCode {
     use launch_bench::{
         COLD_OPEN_BUDGET_MS, LAUNCH_BUDGET_MS, MEMORY_BUDGET_MB, SWITCH_BUDGET_MS, summarize,
     };
@@ -266,6 +269,7 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
         exe,
         runs: runs.max(1),
         largest: largest.into_iter().map(|(id, _)| id).collect(),
+        maximized,
     };
     let runs = match launch_bench::run(&args) {
         Ok(runs) => runs,
@@ -340,11 +344,21 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
             None,
             "frame times while a drag pans the view at its edge, at the smallest zoom",
         ),
+        (
+            "focus-drag-frame",
+            flat(|r| &r.focus_drag_frame_ms),
+            None,
+            "frame times while a session is dragged in the busiest project's Focus view",
+        ),
     ];
     println!(
-        "{} runs counted (one warm-up dropped), {} tiles",
+        "{} runs counted (one warm-up dropped), {} tiles, window {}, {} sessions in the Focus view dragged in",
         runs.len(),
-        runs.first().map_or(0, |r| r.tiles)
+        runs.first().map_or(0, |r| r.tiles),
+        runs.first()
+            .and_then(|r| r.window)
+            .map_or("unknown".to_owned(), |(w, h)| format!("{w} x {h}")),
+        runs.first().map_or(0, |r| r.focus_sessions)
     );
     println!(
         "{:<18}{:>9}{:>9}{:>9}{:>9}  result",
@@ -385,6 +399,9 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool) -> ExitCode {
         println!(
             "the largest sessions are all in hidden projects, so the worst-case cold open was not measured"
         );
+    }
+    for outlier in launch_bench::outliers(&runs) {
+        println!("far from the median: {outlier}");
     }
     for problem in launch_bench::problems(&runs) {
         eprintln!("launch-bench: {problem}");
@@ -437,7 +454,12 @@ fn main() -> ExitCode {
             };
             run_live_bench(&args, check)
         }
-        Command::LaunchBench { exe, runs, check } => run_launch_bench(
+        Command::LaunchBench {
+            exe,
+            runs,
+            check,
+            maximized,
+        } => run_launch_bench(
             exe.unwrap_or_else(|| {
                 workspace_root().join(format!(
                     "target/release/hive-app{}",
@@ -446,6 +468,7 @@ fn main() -> ExitCode {
             }),
             runs,
             check,
+            maximized,
         ),
         Command::NoWrite { source, copy, keep } => run_no_write(source, copy, keep),
         Command::Synth {

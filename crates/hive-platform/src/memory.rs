@@ -3,13 +3,15 @@
 //! process below it. For Hive that is the host and its WebView2 processes, which the WebView2
 //! runtime starts as the host's descendants.
 //!
-//! The tree is read from one process snapshot by parent id. A process that exits between the
-//! snapshot and its reading is left out and counted in [`TreeMemory::gone`], not guessed at.
+//! The tree is read from one process snapshot by parent id, a child only when created after its
+//! parent (see [`crate::processes`]: since Phase 7, so an orphan whose parent's id was reused
+//! inside the tree is not counted). A process that exits between the snapshot and its reading is
+//! left out and counted in [`TreeMemory::gone`], not guessed at.
 
 use std::io;
 
 /// One reading of a process tree's memory.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeMemory {
     /// Private working set summed over the processes read, in bytes.
     pub bytes: u64,
@@ -19,6 +21,16 @@ pub struct TreeMemory {
     pub processes: usize,
     /// Processes in the snapshot that could not be read (most likely gone by then).
     pub gone: usize,
+    /// Each process read, root first: its id, program name and private working set, so a
+    /// reading far from the usual can be explained.
+    pub each: Vec<ProcessMemory>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessMemory {
+    pub pid: u32,
+    pub name: String,
+    pub bytes: u64,
 }
 
 /// The private working set of process `root` and every process below it.
@@ -28,7 +40,6 @@ pub fn private_working_set(root: u32) -> io::Result<TreeMemory> {
 
 #[cfg(windows)]
 mod imp {
-    use std::collections::VecDeque;
     use std::io;
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
@@ -38,30 +49,18 @@ mod imp {
     };
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
-    use super::TreeMemory;
-    use crate::processes::imp::children;
+    use super::{ProcessMemory, TreeMemory};
+    use crate::processes::imp::tree;
 
     pub fn private_working_set(root: u32) -> io::Result<TreeMemory> {
-        let children = children()?;
-        let mut tree = vec![root];
-        let mut queue = VecDeque::from([root]);
-        while let Some(pid) = queue.pop_front() {
-            for &child in children.get(&pid).map(Vec::as_slice).unwrap_or_default() {
-                // A pid reused for a process whose recorded parent is its own descendant would
-                // loop; each process is taken once.
-                if !tree.contains(&child) {
-                    tree.push(child);
-                    queue.push_back(child);
-                }
-            }
-        }
         let mut memory = TreeMemory {
             bytes: 0,
             root_bytes: 0,
             processes: 0,
             gone: 0,
+            each: Vec::new(),
         };
-        for pid in tree {
+        for (pid, name) in tree(root)? {
             match private_bytes(pid) {
                 Ok(bytes) => {
                     memory.bytes += bytes;
@@ -69,6 +68,7 @@ mod imp {
                     if pid == root {
                         memory.root_bytes = bytes;
                     }
+                    memory.each.push(ProcessMemory { pid, name, bytes });
                 }
                 Err(_) if pid != root => memory.gone += 1,
                 Err(e) => return Err(e),

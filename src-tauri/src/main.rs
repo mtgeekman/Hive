@@ -17,7 +17,10 @@ mod terminal;
 fn main() {
     bench::mark_start();
     tauri::Builder::default()
-        .setup(|app| Ok(hive::start(app.handle())?))
+        .setup(|app| {
+            bench::shape_window(app.handle());
+            Ok(hive::start(app.handle())?)
+        })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(focused) => hive::focused(window.app_handle(), *focused),
             // Closing ends every process Hive runs, so a running turn, a waiting card or a

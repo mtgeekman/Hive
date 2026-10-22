@@ -10,7 +10,7 @@ use std::io;
 /// The running processes that `root` started, directly or through a child of it that still
 /// runs. Empty when it has started nothing still running.
 pub fn descendants(root: u32) -> io::Result<Vec<u32>> {
-    imp::descendants(root)
+    imp::tree(root).map(|tree| tree.into_iter().skip(1).map(|(pid, _)| pid).collect())
 }
 
 #[cfg(windows)]
@@ -28,20 +28,28 @@ pub(crate) mod imp {
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
-    pub fn descendants(root: u32) -> io::Result<Vec<u32>> {
+    /// `root` and every running process below it, each with its program's name, `root` first.
+    /// A process is taken as a child only when created after its parent, so an orphan whose
+    /// parent's id was reused by a process in the tree is not in it.
+    pub(crate) fn tree(root: u32) -> io::Result<Vec<(u32, String)>> {
         let born = created(root)?;
-        let children = children()?;
-        let mut found = Vec::new();
+        let snapshot = snapshot()?;
+        let name = |pid: u32| snapshot.names.get(&pid).cloned().unwrap_or_default();
+        let mut found = vec![(root, name(root))];
         let mut queue = VecDeque::from([(root, born)]);
         while let Some((pid, parent_born)) = queue.pop_front() {
-            for &child in children.get(&pid).map(Vec::as_slice).unwrap_or_default() {
+            for &child in snapshot
+                .children
+                .get(&pid)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            {
                 let Ok(child_born) = created(child) else {
                     continue;
                 };
-                // Created before the process holding its parent's id: an orphan of an earlier
-                // process with that id. A pid reused in a loop is taken once.
-                if child_born >= parent_born && child != root && !found.contains(&child) {
-                    found.push(child);
+                // A pid reused in a loop is taken once.
+                if child_born >= parent_born && !found.iter().any(|(p, _)| *p == child) {
+                    found.push((child, name(child)));
                     queue.push_back((child, child_born));
                 }
             }
@@ -49,9 +57,15 @@ pub(crate) mod imp {
         Ok(found)
     }
 
-    /// Every process's children, by parent id, from one snapshot.
+    /// Every process's children, by parent id, and every process's program name, from one
+    /// snapshot.
+    struct Snapshot {
+        children: HashMap<u32, Vec<u32>>,
+        names: HashMap<u32, String>,
+    }
+
     #[allow(unsafe_code)]
-    pub(crate) fn children() -> io::Result<HashMap<u32, Vec<u32>>> {
+    fn snapshot() -> io::Result<Snapshot> {
         // SAFETY: a snapshot of all processes takes no pointers.
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if snapshot == INVALID_HANDLE_VALUE {
@@ -62,21 +76,33 @@ pub(crate) mod imp {
         let handle = snapshot.as_raw_handle() as HANDLE;
         let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
         entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut out = Snapshot {
+            children: HashMap::new(),
+            names: HashMap::new(),
+        };
         // SAFETY: `entry` is a writable PROCESSENTRY32W whose `dwSize` is set, as both calls
         // require.
         let mut more = unsafe { Process32FirstW(handle, &mut entry) } != 0;
         while more {
             if entry.th32ProcessID != entry.th32ParentProcessID {
-                children
+                out.children
                     .entry(entry.th32ParentProcessID)
                     .or_default()
                     .push(entry.th32ProcessID);
             }
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            out.names.insert(
+                entry.th32ProcessID,
+                String::from_utf16_lossy(&entry.szExeFile[..len]),
+            );
             // SAFETY: as above.
             more = unsafe { Process32NextW(handle, &mut entry) } != 0;
         }
-        Ok(children)
+        Ok(out)
     }
 
     /// When process `pid` was created, in 100 ns units since 1601.
@@ -113,10 +139,10 @@ pub(crate) mod imp {
 }
 
 #[cfg(not(windows))]
-mod imp {
+pub(crate) mod imp {
     use std::io;
 
-    pub fn descendants(_root: u32) -> io::Result<Vec<u32>> {
+    pub(crate) fn tree(_root: u32) -> io::Result<Vec<(u32, String)>> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "reading a process's descendants is built for Windows only",

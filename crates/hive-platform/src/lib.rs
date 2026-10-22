@@ -9,7 +9,7 @@ mod tree;
 mod window;
 
 pub use link::{MAX_LINK, check_link, open_link};
-pub use memory::{TreeMemory, private_working_set};
+pub use memory::{ProcessMemory, TreeMemory, private_working_set};
 pub use processes::descendants;
 pub use shell::{Shell, default_shell, find_on_path};
 pub use tree::{ProcessTree, prepare};

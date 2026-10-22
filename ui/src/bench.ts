@@ -4,18 +4,26 @@
 // the Hive view and sessions already in memory to the next painted frame; the largest session's
 // cold open (the worst case); Hive's memory with those sessions open; and, for the
 // drag-performance risk, frame times while a tile is dragged across the hive and while a drag
-// holds the view panning at its edge at the smallest zoom. It also checks that a row in view
-// stays in place when earlier rows arrive above it. Each result goes to the shell, which prints
+// holds the view panning at its edge at the smallest zoom, and (Phase 7) while a session is
+// dragged in the Focus view of the project with the most sessions. It also checks that a row in
+// view stays in place when earlier rows arrive above it, and reports the window's size (the
+// launch bench can run maximized) and, with each memory reading, every process read. Each result goes to the shell, which prints
 // it for `cargo xtask launch-bench`; the script also reports whether the page was styled and
 // whether each drag engaged, so a number from a page that did nothing is not counted.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Counters, Tile } from "./generated/core";
+import { type Counters, FOCUS_NEWEST, type Tile } from "./generated/core";
 import { MIN_ZOOM, ZOOM_STEP } from "./hive/camera";
 import { ipc } from "./ipc";
 import { useHive } from "./store";
 
-type Memory = { bytes: number; processes: number; gone: number; rootBytes: number };
+type Memory = {
+  bytes: number;
+  processes: number;
+  gone: number;
+  rootBytes: number;
+  each: { pid: number; name: string; bytes: number }[];
+};
 
 /**
  * The largest session shown, of `candidates` (largest first): the bench opens it cold on its
@@ -207,6 +215,49 @@ async function dragAcross(tile: HTMLElement): Promise<Drag> {
   return { frames, engaged };
 }
 
+/** The project with the most sessions: its Focus view shows the most clusters to redraw. */
+export function busiest(tiles: Tile[]): Tile | null {
+  return tiles.reduce<Tile | null>((most, t) => (most && most.sessions.length >= t.sessions.length ? most : t), null);
+}
+
+/**
+ * A session dragged in a loop across the busiest project's Focus view: every cluster may redraw
+ * on each move (deferred review RV6 asked for this measurement before any change).
+ */
+async function dragFocus(tiles: Tile[]): Promise<Drag & { sessions: number }> {
+  const project = busiest(tiles);
+  if (!project) return { frames: [], engaged: false, sessions: 0 };
+  useHive.getState().openFocus(project.key);
+  const cores = () => document.querySelectorAll<HTMLElement>(".focus-view button[data-session]");
+  const shown = Math.min(project.sessions.length, FOCUS_NEWEST);
+  if (!(await untilFrame(() => cores().length >= shown, 10_000))) {
+    useHive.getState().back();
+    return { frames: [], engaged: false, sessions: cores().length };
+  }
+  await nextPaint();
+  const core = cores()[0]!;
+  const box = core.getBoundingClientRect();
+  const x0 = box.left + box.width / 2;
+  const y0 = box.top + box.height / 2;
+  core.dispatchEvent(new PointerEvent("pointerdown", pointer(x0, y0)));
+  const frames: number[] = [];
+  let engaged = false;
+  let last = await nextPaint();
+  for (let i = 1; i <= DRAG_FRAMES; i++) {
+    const angle = (i / DRAG_FRAMES) * Math.PI * 2;
+    core.dispatchEvent(new PointerEvent("pointermove", pointer(x0 + Math.sin(angle) * 300, y0 + Math.sin(angle * 2) * 150)));
+    const now = await frame();
+    frames.push(now - last);
+    last = now;
+    engaged ||= document.querySelector(".ghost-hex") !== null && core.closest(".cluster")?.classList.contains("dragging") === true;
+  }
+  core.dispatchEvent(new PointerEvent("pointercancel", pointer(x0, y0)));
+  const sessions = cores().length;
+  useHive.getState().back();
+  await nextPaint();
+  return { frames, engaged, sessions };
+}
+
 /** A tile held at the field's right edge at the smallest zoom, so the view pans every frame. */
 async function dragAtEdge(field: HTMLElement): Promise<Drag> {
   const steps = Math.ceil(Math.log(1 / MIN_ZOOM) / Math.log(ZOOM_STEP)) + 1;
@@ -243,7 +294,7 @@ export async function runBench(): Promise<void> {
   const tiles = store.getState().overview!.tiles;
   const first = document.querySelector<HTMLElement>(".tile");
   const styled = first !== null && getComputedStyle(first).position === "absolute";
-  await line({ event: "interactive", tiles: tiles.length, styled });
+  await line({ event: "interactive", tiles: tiles.length, styled, window: { width: innerWidth, height: innerHeight } });
 
   const config = await invoke<{ largest: string[]; scenario: string }>("bench_config");
   if (config.scenario === "live") {
@@ -313,6 +364,7 @@ export async function runBench(): Promise<void> {
   const field = document.querySelector<HTMLElement>(".field")!;
   const across = await dragAcross(field.querySelector<HTMLElement>(".tile")!);
   const atEdge = await dragAtEdge(field);
+  const inFocus = await dragFocus(tiles);
   await line(
     {
       event: "done",
@@ -331,6 +383,9 @@ export async function runBench(): Promise<void> {
       dragEngaged: across.engaged,
       edgeFrameMs: atEdge.frames,
       edgeEngaged: atEdge.engaged,
+      focusDragFrameMs: inFocus.frames,
+      focusDragEngaged: inFocus.engaged,
+      focusSessions: inFocus.sessions,
       before,
       after,
     },

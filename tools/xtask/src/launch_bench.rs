@@ -4,9 +4,12 @@
 //! hive, as the UI reports it), switches between views already in memory (to the next painted
 //! frame), cold opens to the painted frame showing the session's newest row, the largest
 //! session's cold open, and Hive's memory (private working set of the app and its WebView2
-//! processes) with those sessions open; plus frame times during a drag for reference, and a
-//! check that a row in view stays in place when earlier rows arrive. `--check` fails when a
-//! budgeted p90 or the memory breaks its budget. Local only: CI runners have no desktop session.
+//! processes) with those sessions open; plus frame times during drags for reference (across the
+//! hive, at its edge, and in the busiest project's Focus view), and a check that a row in view
+//! stays in place when earlier rows arrive. A memory reading far above the runs' median is
+//! printed with every process it counted, so it can be explained. `--maximized` runs the window
+//! maximized, the user's own screen size. `--check` fails when a budgeted p90 or the memory
+//! breaks its budget. Local only: CI runners have no desktop session.
 //!
 //! The first run is not counted: it warms the WebView2 profile and the file cache, as the Phase 0
 //! measurement of the empty shell did.
@@ -28,6 +31,8 @@ pub const COLD_OPEN_BUDGET_MS: f64 = 300.0;
 pub const MEMORY_BUDGET_MB: f64 = 400.0;
 /// How long one run may take before it is killed.
 const RUN_TIMEOUT: Duration = Duration::from_secs(120);
+/// A memory reading this many times the runs' median is printed with its processes.
+pub const OUTLIER_FACTOR: f64 = 1.5;
 
 pub struct Args {
     pub exe: PathBuf,
@@ -35,6 +40,8 @@ pub struct Args {
     /// The largest sessions on disk, largest first; the first one shown is opened cold, the
     /// worst case.
     pub largest: Vec<String>,
+    /// Runs the window maximized.
+    pub maximized: bool,
 }
 
 /// What one run reported.
@@ -48,6 +55,12 @@ pub struct Run {
     pub drag_frame_ms: Vec<f64>,
     /// Frame times while a drag held the view panning at its edge, at the smallest zoom.
     pub edge_frame_ms: Vec<f64>,
+    /// Frame times while a session was dragged in the busiest project's Focus view, and how many
+    /// sessions it showed.
+    pub focus_drag_frame_ms: Vec<f64>,
+    pub focus_sessions: u64,
+    /// The window's inner size in CSS pixels.
+    pub window: Option<(u64, u64)>,
     /// Transcripts parsed and processes started during the switches (the live tick is paused).
     pub opened_during_switches: u64,
     pub started_during_switches: u64,
@@ -64,6 +77,9 @@ pub struct Run {
     /// The app process's own share (the rest is WebView2's).
     pub memory_ten_host_mb: f64,
     pub memory_largest_mb: Option<f64>,
+    /// Every process each reading counted: its program's name and MB, largest first.
+    pub memory_ten_each: Vec<(String, f64)>,
+    pub memory_largest_each: Vec<(String, f64)>,
     pub largest_open_ms: Option<f64>,
     /// Whether one of the largest sessions was among the projects shown (a hidden one is not
     /// opened), and which.
@@ -108,6 +124,9 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             run.launch_ms = launch_ms;
             run.since_main_ms = value["sinceMainMs"].as_f64().unwrap_or(0.0);
             run.tiles = value["tiles"].as_u64().unwrap_or(0);
+            run.window = value["window"]["width"]
+                .as_u64()
+                .zip(value["window"]["height"].as_u64());
             Ok(false)
         }
         Some("done") => {
@@ -117,6 +136,9 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             if value["edgeEngaged"] != true {
                 return Err("the drag at the edge did not pan the view".into());
             }
+            if value["focusDragEngaged"] != true {
+                return Err("the drag in the Focus view did not engage".into());
+            }
             let numbers = |key: &str| -> Vec<f64> {
                 let list = value[key].as_array().map(Vec::as_slice).unwrap_or(&[]);
                 list.iter().filter_map(Value::as_f64).collect()
@@ -125,6 +147,8 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             run.switch_ms = numbers("switchMs");
             run.drag_frame_ms = numbers("dragFrameMs");
             run.edge_frame_ms = numbers("edgeFrameMs");
+            run.focus_drag_frame_ms = numbers("focusDragFrameMs");
+            run.focus_sessions = value["focusSessions"].as_u64().unwrap_or(0);
             let delta = |key: &str| {
                 let after = value["after"][key].as_u64().unwrap_or(0);
                 let before = value["before"][key].as_u64().unwrap_or(0);
@@ -143,6 +167,8 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
                 .as_f64()
                 .map_or(0.0, |b| b / (1024.0 * 1024.0));
             run.memory_largest_mb = mb(&value["memoryLargest"]);
+            run.memory_ten_each = each(&value["memoryTen"]);
+            run.memory_largest_each = each(&value["memoryLargest"]);
             run.largest_open_ms = value["largestOpenMs"].as_f64();
             run.largest_shown = value["largestShown"] == true;
             run.largest_id = value["largest"].as_str().map(str::to_owned);
@@ -150,6 +176,68 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
         }
         _ => Ok(false),
     }
+}
+
+/// Every process a memory reading counted, as its program's name and MB, largest first.
+fn each(memory: &Value) -> Vec<(String, f64)> {
+    let mut each: Vec<(String, f64)> = memory["each"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|p| {
+            let bytes = p["bytes"].as_f64()?;
+            let name = p["name"].as_str().unwrap_or("?").to_owned();
+            Some((name, bytes / (1024.0 * 1024.0)))
+        })
+        .collect();
+    each.sort_by(|a, b| b.1.total_cmp(&a.1));
+    each
+}
+
+/// One memory reading of a run, with the processes it counted.
+type Reading = fn(&Run) -> Option<(f64, &[(String, f64)])>;
+
+/// The memory readings at least [`OUTLIER_FACTOR`] times their runs' median, each with every
+/// process it counted (deferred from Phase 6: one run read 7 GB and nothing said why).
+pub fn outliers(runs: &[Run]) -> Vec<String> {
+    let readings: [(&str, Reading); 2] = [
+        ("memory-ten", |r| {
+            Some((r.memory_ten_mb, r.memory_ten_each.as_slice()))
+        }),
+        ("memory-largest", |r| {
+            r.memory_largest_mb
+                .map(|mb| (mb, r.memory_largest_each.as_slice()))
+        }),
+    ];
+    let mut found = Vec::new();
+    for (name, reading) in readings {
+        let values: Vec<f64> = runs
+            .iter()
+            .filter_map(|r| reading(r).map(|(mb, _)| mb))
+            .collect();
+        if values.is_empty() {
+            continue;
+        }
+        let median = summarize(&values).p50;
+        for (i, run) in runs.iter().enumerate() {
+            let Some((mb, each)) = reading(run) else {
+                continue;
+            };
+            if mb >= median * OUTLIER_FACTOR {
+                let list: Vec<String> = each
+                    .iter()
+                    .map(|(process, mb)| format!("{process} {mb:.1}"))
+                    .collect();
+                found.push(format!(
+                    "run {} {name} {mb:.1} MB against a median of {median:.1} MB: {}",
+                    i + 1,
+                    list.join(", ")
+                ));
+            }
+        }
+    }
+    found
 }
 
 /// What the runs got wrong apart from the budgets: a switch that parsed a transcript or started a
@@ -232,6 +320,9 @@ fn one(args: &Args) -> Result<Run, String> {
     let started = Instant::now();
     let mut command = Command::new(&args.exe);
     command.env("HIVE_BENCH", "1");
+    if args.maximized {
+        command.env("HIVE_BENCH_MAXIMIZED", "1");
+    }
     if !args.largest.is_empty() {
         command.env("HIVE_BENCH_LARGEST", args.largest.join(","));
     }
@@ -289,7 +380,7 @@ mod tests {
 
     const INTERACTIVE: &str =
         r#"{"event":"interactive","tiles":60,"styled":true,"sinceMainMs":500.0}"#;
-    const DONE: &str = r#"{"event":"done","coldOpenMs":[30.0],"tailMissed":0,"anchorKept":true,"anchorShiftPx":0.0,"memoryTen":{"bytes":209715200,"processes":6,"gone":0},"largest":"big","largestShown":true,"largestOpenMs":90.0,"memoryLargest":{"bytes":314572800,"processes":6,"gone":0},"switchMs":[33.0],"dragFrameMs":[16.7],"dragEngaged":true,"edgeFrameMs":[16.7],"edgeEngaged":true,"before":{"opened":10,"started":4},"after":{"opened":10,"started":4}}"#;
+    const DONE: &str = r#"{"event":"done","coldOpenMs":[30.0],"tailMissed":0,"anchorKept":true,"anchorShiftPx":0.0,"memoryTen":{"bytes":209715200,"processes":6,"gone":0},"largest":"big","largestShown":true,"largestOpenMs":90.0,"memoryLargest":{"bytes":314572800,"processes":6,"gone":0},"switchMs":[33.0],"dragFrameMs":[16.7],"dragEngaged":true,"edgeFrameMs":[16.7],"edgeEngaged":true,"focusDragFrameMs":[16.8],"focusDragEngaged":true,"focusSessions":12,"before":{"opened":10,"started":4},"after":{"opened":10,"started":4}}"#;
 
     /// F10 and F15: a run counts only when its hive was styled, both drags engaged, and its
     /// switches parsed and started nothing.
@@ -300,6 +391,8 @@ mod tests {
         assert!(take(&mut run, DONE, 0.0).unwrap());
         assert_eq!((run.launch_ms, run.tiles), (550.0, 60));
         assert_eq!(run.edge_frame_ms, [16.7]);
+        assert_eq!(run.focus_drag_frame_ms, [16.8]);
+        assert_eq!(run.focus_sessions, 12);
         assert_eq!(
             (run.memory_ten_mb, run.memory_largest_mb),
             (200.0, Some(300.0))
@@ -310,7 +403,11 @@ mod tests {
         let unstyled = INTERACTIVE.replace(r#""styled":true"#, r#""styled":false"#);
         let error = take(&mut Run::default(), &unstyled, 1.0).unwrap_err();
         assert!(error.contains("stylesheet"), "{error}");
-        for (field, word) in [("dragEngaged", "drag"), ("edgeEngaged", "edge")] {
+        for (field, word) in [
+            ("dragEngaged", "drag"),
+            ("edgeEngaged", "edge"),
+            ("focusDragEngaged", "Focus"),
+        ] {
             let idle = DONE.replace(
                 &format!(r#""{field}":true"#),
                 &format!(r#""{field}":false"#),
@@ -385,11 +482,74 @@ mod tests {
     }
 
     #[test]
+    fn the_window_size_and_each_process_are_read() {
+        let mut run = Run::default();
+        let sized = INTERACTIVE.replace(
+            r#""sinceMainMs":500.0"#,
+            r#""sinceMainMs":500.0,"window":{"width":1920,"height":1009}"#,
+        );
+        take(&mut run, &sized, 1.0).unwrap();
+        let listed = DONE.replace(
+            r#""memoryTen":{"bytes":209715200,"processes":6,"gone":0}"#,
+            r#""memoryTen":{"bytes":209715200,"processes":2,"gone":0,"each":[{"pid":4,"name":"hive-app.exe","bytes":41943040},{"pid":8,"name":"msedgewebview2.exe","bytes":167772160}]}"#,
+        );
+        take(&mut run, &listed, 0.0).unwrap();
+        assert_eq!(run.window, Some((1920, 1009)));
+        assert_eq!(
+            run.memory_ten_each,
+            [
+                ("msedgewebview2.exe".to_owned(), 160.0),
+                ("hive-app.exe".to_owned(), 40.0)
+            ]
+        );
+    }
+
+    /// Deferred from Phase 6: a reading far above the median is printed with its processes, and
+    /// one under the bar is not.
+    #[test]
+    fn a_memory_reading_far_above_the_median_names_its_processes() {
+        let run = |ten: f64, largest: Option<f64>| Run {
+            memory_ten_mb: ten,
+            memory_ten_each: vec![
+                ("big.exe".to_owned(), ten - 40.0),
+                ("hive-app.exe".to_owned(), 40.0),
+            ],
+            memory_largest_mb: largest,
+            ..Run::default()
+        };
+        let runs = [
+            run(228.0, Some(300.0)),
+            run(230.0, Some(305.0)),
+            run(7265.0, Some(310.0)),
+            run(229.0, None),
+        ];
+
+        let found = outliers(&runs);
+
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].starts_with("run 3 memory-ten 7265.0 MB against a median of 229.0 MB"),
+            "{}",
+            found[0]
+        );
+        assert!(
+            found[0].contains("big.exe 7225.0, hive-app.exe 40.0"),
+            "{}",
+            found[0]
+        );
+        // The median of 200, 299 and 440 is 299; 440 is under 1.5 x 299 = 448.5.
+        let under = [run(200.0, None), run(299.0, None), run(440.0, None)];
+        assert_eq!(outliers(&under), Vec::<String>::new());
+        assert!(outliers(&[]).is_empty());
+    }
+
+    #[test]
     fn a_missing_app_says_how_to_build_it() {
         let args = Args {
             exe: PathBuf::from("no-such-hive.exe"),
             runs: 1,
             largest: Vec::new(),
+            maximized: false,
         };
         let error = run(&args).err().unwrap();
         assert!(error.contains("tauri -- build"), "{error}");

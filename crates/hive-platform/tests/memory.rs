@@ -73,6 +73,18 @@ fn a_childs_memory_counts_toward_its_parents_tree() {
         tree.bytes >= alone.bytes + HELD as u64 / 2,
         "{tree:?} against {alone:?}"
     );
+    // Each process read is listed, root first, with its program's name, and they sum to the
+    // total.
+    assert_eq!(tree.each[0].pid, std::process::id());
+    assert_eq!(tree.each.iter().map(|p| p.bytes).sum::<u64>(), tree.bytes);
+    let exe = std::env::current_exe().unwrap();
+    let name = exe.file_name().unwrap().to_string_lossy();
+    let held = tree.each.iter().find(|p| p.pid == child.id());
+    assert_eq!(
+        held.map(|p| p.name.as_str()),
+        Some(name.as_ref()),
+        "{tree:?}"
+    );
 }
 
 #[test]

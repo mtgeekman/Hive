@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::engine::Customize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
 
@@ -33,6 +33,18 @@ fn enabled() -> bool {
 #[tauri::command]
 pub fn bench_mode() -> bool {
     enabled()
+}
+
+/// Maximizes the window when the launch bench asks (`HIVE_BENCH_MAXIMIZED=1`, from
+/// `--maximized`): the drags measured at the screen's own size, not only at 1280 x 800.
+pub fn shape_window(app: &AppHandle) {
+    if !enabled() || std::env::var_os("HIVE_BENCH_MAXIMIZED").is_none_or(|v| v != "1") {
+        return;
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        // A window that refuses is measured at its own size; the report prints the size.
+        let _ = window.maximize();
+    }
 }
 
 /// The scratch Claude root and layout folder of the live scenario, in bench mode only.
@@ -104,11 +116,17 @@ pub async fn bench_memory() -> Result<serde_json::Value, String> {
             .await
             .map_err(|e| format!("reading memory stopped: {e}"))?
             .map_err(|e| format!("cannot read Hive's memory: {e}"))?;
+    let each: Vec<_> = memory
+        .each
+        .iter()
+        .map(|p| serde_json::json!({ "pid": p.pid, "name": p.name, "bytes": p.bytes }))
+        .collect();
     Ok(serde_json::json!({
         "bytes": memory.bytes,
         "rootBytes": memory.root_bytes,
         "processes": memory.processes,
         "gone": memory.gone,
+        "each": each,
     }))
 }
 
