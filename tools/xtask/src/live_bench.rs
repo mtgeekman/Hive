@@ -305,7 +305,8 @@ impl Scratch {
 }
 
 /// The one session transcript a probe recorded.
-fn only_transcript(dir: &Path) -> Result<PathBuf, String> {
+/// The one recorded transcript in a probe's folder.
+pub fn only_transcript(dir: &Path) -> Result<PathBuf, String> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))

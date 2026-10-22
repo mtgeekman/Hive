@@ -429,7 +429,7 @@ fn project_path(folder: &str, sessions: &[Session]) -> Option<String> {
 
 /// The CLI's folder name for a working directory: every character that is not an ASCII letter
 /// or digit becomes `-`. Not reversible.
-fn encode(cwd: &str) -> String {
+pub fn encode(cwd: &str) -> String {
     cwd.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()

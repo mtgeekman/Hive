@@ -13,15 +13,20 @@
 //! | allow / deny / always | p11 / p12 / p13 | permission answers; always-allow saves a rule and stops the second prompt |
 //! | interrupt-tool / interrupt-text | p14b / p15b | Stop during a tool and during text; the process takes the next turn |
 //! | resume | p21 | `--session-id`, `--resume`, `--fork-session` |
+//! | transcript-lag | p10 | every streamed line and the prompt land in the transcript within the engine's follow window |
 //!
 //! Against the real CLI the permission checks also look at the sandbox: the allowed file
 //! exists, the denied one does not, and the CLI saved the always-allow rule. `--dry-run` runs
-//! the checks against fake-claude instead, spending nothing.
+//! the checks against fake-claude instead, spending nothing; fake-claude writes the
+//! transcript-lag check's transcript itself, each line 100 ms late.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use hive_protocol::driver::ChildEventKind;
 use hive_protocol::event::{System, TurnResult};
@@ -34,6 +39,15 @@ use tokio::sync::mpsc;
 
 /// The longest wait for any one thing; a Haiku turn took about 2 s in Phase 0.
 const WAIT: Duration = Duration::from_secs(180);
+/// How late a line may land in the transcript after its stream line (or, for the prompt, after
+/// it was sent): the engine reads the transcript for this long after each line that writes to it
+/// (`FOLLOW` in hive-core's engine), so a line any later stays unread until the next one.
+pub const LAG_LIMIT: Duration = Duration::from_secs(2);
+/// How often the transcript-lag check looks at the file.
+const LAG_POLL: Duration = Duration::from_millis(5);
+/// How late fake-claude writes each transcript line in the dry run, as the CLI did when measured
+/// (28 to 165 ms, 2026-10-20).
+const FAKE_LAG_MS: &str = "100";
 
 /// Where each check's child runs.
 pub enum Target {
@@ -45,7 +59,24 @@ pub enum Target {
 }
 
 impl Target {
-    fn options(&self, probe: &str, proc_name: &str, session: Option<SessionStart>) -> SpawnOptions {
+    fn options(
+        &self,
+        probe: &str,
+        proc_name: &str,
+        session: Option<SessionStart>,
+        extra: &[(OsString, OsString)],
+    ) -> SpawnOptions {
+        let mut options = self.base_options(probe, proc_name, session);
+        options.env.extend(extra.iter().cloned());
+        options
+    }
+
+    fn base_options(
+        &self,
+        probe: &str,
+        proc_name: &str,
+        session: Option<SessionStart>,
+    ) -> SpawnOptions {
         match self {
             Self::Real { program, sandbox } => {
                 let mut options = SpawnOptions::new(sandbox, session);
@@ -107,6 +138,7 @@ pub async fn run_checks(
         "interrupt-tool",
         "interrupt-text",
         "resume",
+        "transcript-lag",
     ] {
         let outcome = match before_each() {
             Err(e) => Err(e),
@@ -117,7 +149,8 @@ pub async fn run_checks(
                 "always" => check_always(target).await,
                 "interrupt-tool" => check_interrupt_tool(target).await,
                 "interrupt-text" => check_interrupt_text(target).await,
-                _ => check_resume(target).await,
+                "resume" => check_resume(target).await,
+                _ => check_lag(target).await,
             },
         };
         outcomes.push((name, outcome));
@@ -319,6 +352,157 @@ async fn check_resume(target: &Target) -> Outcome {
     Ok("resumed and forked; both remembered the word".into())
 }
 
+/// Every line the stream carried with an id, and the prompt, land in the transcript within
+/// [`LAG_LIMIT`] (deferred from Phase 5b: the lag was measured once, before the engine existed).
+async fn check_lag(target: &Target) -> Outcome {
+    let (transcript, extra, session) = match target {
+        Target::Real { sandbox, .. } => {
+            let start = SessionStart::new_session();
+            let SessionStart::New(id) = &start else {
+                unreachable!("new_session makes a new session");
+            };
+            let root = hive_core::claude_paths::ClaudeRoot::for_current_user()
+                .ok_or("cannot find the Claude data folder")?;
+            let folder = hive_core::index::encode(&sandbox.to_string_lossy());
+            let path = root.projects().join(folder).join(format!("{id}.jsonl"));
+            (path, Vec::new(), Some(start))
+        }
+        Target::Fake { fixtures, .. } => {
+            let path = std::env::temp_dir().join(format!(
+                "hive-smoke-lag-{}-{}.jsonl",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            let from = crate::live_bench::only_transcript(&fixtures.join("transcripts/p10"))?;
+            let extra: Vec<(OsString, OsString)> = vec![
+                ("FAKE_CLAUDE_TRANSCRIPT".into(), path.clone().into()),
+                ("FAKE_CLAUDE_TRANSCRIPT_FROM".into(), from.into()),
+                ("FAKE_CLAUDE_TRANSCRIPT_LAG_MS".into(), FAKE_LAG_MS.into()),
+            ];
+            (path, extra, None)
+        }
+    };
+    let watch = Watch::start(transcript.clone());
+    let mut s = Session::start_with(target, "p10", "main", session, &extra).await?;
+    // Two turns, as p10 recorded them; each prompt is sent with an id the CLI writes as its line's.
+    let mut prompts = Vec::new();
+    for word in ["ok", "two"] {
+        let prompt = uuid::Uuid::new_v4().to_string();
+        prompts.push((prompt.clone(), Instant::now()));
+        let text = format!("Reply with exactly: {word}");
+        let turn = s.turn(Plan::say(&text).uuid(&prompt)).await?;
+        expect_reply(&turn, word)?;
+    }
+    let streamed = std::mem::take(&mut s.streamed);
+    s.close().await?;
+    let all: Vec<(String, Instant)> = streamed.iter().chain(&prompts).cloned().collect();
+    let landed = watch.until_all(&all, LAG_LIMIT + Duration::from_secs(1));
+    if matches!(target, Target::Fake { .. }) {
+        let _ = fs::remove_file(&transcript);
+    }
+    lags(&streamed, &prompts, &landed)
+}
+
+/// The streamed lines' and the prompts' lags, or why the check fails: a line that never landed,
+/// or one later than [`LAG_LIMIT`].
+fn lags(
+    streamed: &[(String, Instant)],
+    prompts: &[(String, Instant)],
+    landed: &HashMap<String, Instant>,
+) -> Outcome {
+    let (streamed_ms, prompt_ms) = (lag_ms(streamed, landed)?, lag_ms(prompts, landed)?);
+    let range = |ms: &[u128]| match (ms.iter().min(), ms.iter().max()) {
+        (Some(least), Some(most)) => Ok(format!("{least} to {most} ms")),
+        _ => Err("the stream carried no line with an id".to_owned()),
+    };
+    Ok(format!(
+        "{} streamed lines landed {} after their stream line, the prompts {} after they were sent",
+        streamed_ms.len(),
+        range(&streamed_ms)?,
+        range(&prompt_ms)?
+    ))
+}
+
+/// How long after each line's moment it landed, in ms.
+fn lag_ms(
+    expected: &[(String, Instant)],
+    landed: &HashMap<String, Instant>,
+) -> Result<Vec<u128>, String> {
+    let mut ms = Vec::new();
+    for (id, at) in expected {
+        let Some(line) = landed.get(id) else {
+            return Err(format!("line {id} never reached the transcript"));
+        };
+        let lag = line.saturating_duration_since(*at);
+        if lag > LAG_LIMIT {
+            return Err(format!(
+                "line {id} reached the transcript {} ms after its stream line, past the engine's {} ms",
+                lag.as_millis(),
+                LAG_LIMIT.as_millis()
+            ));
+        }
+        ms.push(lag.as_millis());
+    }
+    Ok(ms)
+}
+
+/// Watches a file that may not exist yet, noting when each line's `uuid` first appears.
+struct Watch {
+    seen: Arc<Mutex<HashMap<String, Instant>>>,
+    stop: Arc<Mutex<bool>>,
+}
+
+impl Watch {
+    fn start(path: PathBuf) -> Self {
+        let seen = Arc::new(Mutex::new(HashMap::new()));
+        let stop = Arc::new(Mutex::new(false));
+        let (into, stopped) = (seen.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut read = 0u64;
+            let mut partial = Vec::new();
+            while !*stopped.lock().unwrap() {
+                if let Ok(mut file) = fs::File::open(&path)
+                    && file.seek(SeekFrom::Start(read)).is_ok()
+                {
+                    let mut grown = Vec::new();
+                    if let Ok(n) = file.read_to_end(&mut grown) {
+                        read += n as u64;
+                        partial.extend(grown);
+                        let now = Instant::now();
+                        while let Some(end) = partial.iter().position(|&b| b == b'\n') {
+                            let line: Vec<u8> = partial.drain(..=end).collect();
+                            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&line)
+                                && let Some(id) = value["uuid"].as_str()
+                            {
+                                into.lock().unwrap().entry(id.to_owned()).or_insert(now);
+                            }
+                        }
+                    }
+                }
+                std::thread::sleep(LAG_POLL);
+            }
+        });
+        Self { seen, stop }
+    }
+
+    /// When each of `expected` landed, waiting up to `within` for the last of them.
+    fn until_all(
+        &self,
+        expected: &[(String, Instant)],
+        within: Duration,
+    ) -> HashMap<String, Instant> {
+        let deadline = Instant::now() + within;
+        loop {
+            let seen = self.seen.lock().unwrap().clone();
+            if expected.iter().all(|(id, _)| seen.contains_key(id)) || Instant::now() > deadline {
+                *self.stop.lock().unwrap() = true;
+                return seen;
+            }
+            std::thread::sleep(LAG_POLL);
+        }
+    }
+}
+
 fn expect_reply(turn: &Turn, word: &str) -> Result<(), String> {
     let text = turn.result.result.as_deref().unwrap_or_default();
     if turn.result.is_error == Some(true) || !text.to_lowercase().contains(word) {
@@ -366,6 +550,8 @@ struct Plan<'a> {
     answer: Option<&'a dyn Fn(&PermissionRequest) -> PermissionAnswer>,
     /// Send an interrupt this long after the first event the predicate picks.
     interrupt: Option<(Trigger, Duration)>,
+    /// The id the message is sent with, which the CLI writes as its prompt line's.
+    uuid: Option<&'a str>,
 }
 
 impl<'a> Plan<'a> {
@@ -374,7 +560,13 @@ impl<'a> Plan<'a> {
             text,
             answer: None,
             interrupt: None,
+            uuid: None,
         }
+    }
+
+    fn uuid(mut self, uuid: &'a str) -> Self {
+        self.uuid = Some(uuid);
+        self
     }
 
     fn answer(mut self, answer: &'a dyn Fn(&PermissionRequest) -> PermissionAnswer) -> Self {
@@ -403,6 +595,8 @@ struct Session {
     session_id: Option<String>,
     /// Lines Hive could not fully read; a check with any fails.
     unknown: Vec<String>,
+    /// The id of each `assistant` and `user` line the stream carried, with when it arrived.
+    streamed: Vec<(String, Instant)>,
 }
 
 impl Session {
@@ -412,9 +606,20 @@ impl Session {
         proc_name: &str,
         session: Option<SessionStart>,
     ) -> Result<Self, String> {
+        Self::start_with(target, probe, proc_name, session, &[]).await
+    }
+
+    /// As [`Session::start`], with more variables in the child's environment.
+    async fn start_with(
+        target: &Target,
+        probe: &str,
+        proc_name: &str,
+        session: Option<SessionStart>,
+        extra: &[(OsString, OsString)],
+    ) -> Result<Self, String> {
         let (mut driver, events) = Driver::new();
         let child = driver
-            .spawn(&target.options(probe, proc_name, session))
+            .spawn(&target.options(probe, proc_name, session, extra))
             .map_err(|e| format!("cannot start the CLI: {e}"))?;
         let mut s = Self {
             _driver: driver,
@@ -423,6 +628,7 @@ impl Session {
             requests: Requests::default(),
             session_id: None,
             unknown: Vec::new(),
+            streamed: Vec::new(),
         };
         match s.request(Request::Initialize).await? {
             Reply::Initialize(_) => Ok(s),
@@ -462,6 +668,14 @@ impl Session {
         if let Event::System(System::Init(init)) = event {
             self.session_id = init.session_id.clone();
         }
+        let id = match event {
+            Event::Assistant(line) => line.uuid.as_ref(),
+            Event::User(line) => line.uuid.as_ref(),
+            _ => None,
+        };
+        if let Some(id) = id {
+            self.streamed.push((id.clone(), Instant::now()));
+        }
         if !event.is_fully_known() {
             let mut shown = format!("{event:?}");
             shown.truncate(300);
@@ -489,7 +703,9 @@ impl Session {
     /// Sends the plan's message and plays the turn out to its `result` (and to the interrupt's
     /// reply, if one was sent).
     async fn turn(&mut self, plan: Plan<'_>) -> Result<Turn, String> {
-        self.send(&Outbound::User(UserInput::text(plan.text)))?;
+        let mut input = UserInput::text(plan.text);
+        input.uuid = plan.uuid.map(str::to_owned);
+        self.send(&Outbound::User(input))?;
         let mut permissions = Vec::new();
         let mut interrupt_id: Option<String> = None;
         let mut interrupt = None;
@@ -632,7 +848,8 @@ mod tests {
                 "always",
                 "interrupt-tool",
                 "interrupt-text",
-                "resume"
+                "resume",
+                "transcript-lag"
             ]
         );
         for (name, outcome) in &outcomes {
@@ -684,12 +901,43 @@ mod tests {
     #[test]
     fn a_failed_reset_fails_each_check_without_running_it() {
         let outcomes = block_on(run_checks(&fake(), false, &|| Err("no sandbox".into())));
-        assert_eq!(outcomes.len(), 8);
+        assert_eq!(outcomes.len(), 9);
         assert!(outcomes[0].1.is_ok());
         assert!(
             outcomes[1..]
                 .iter()
                 .all(|(_, o)| o == &Err("no sandbox".into()))
         );
+    }
+
+    #[test]
+    fn the_lag_check_fails_on_a_line_that_lands_late_or_never() {
+        let base = Instant::now();
+        let at = |ms: u64| base + Duration::from_millis(ms);
+        let streamed = [("a".to_owned(), base), ("b".to_owned(), at(10))];
+        let prompts = [("p".to_owned(), base)];
+        let landed = |b: Option<u64>| {
+            let mut map = HashMap::from([("a".to_owned(), at(30)), ("p".to_owned(), at(150))]);
+            if let Some(ms) = b {
+                map.insert("b".to_owned(), at(ms));
+            }
+            map
+        };
+
+        let fine = lags(&streamed, &prompts, &landed(Some(110))).unwrap();
+        assert!(
+            fine.contains("2 streamed lines landed 30 to 100 ms"),
+            "{fine}"
+        );
+        assert!(fine.contains("the prompts 150 to 150 ms"), "{fine}");
+        let late = lags(&streamed, &prompts, &landed(Some(2_100))).unwrap_err();
+        assert!(
+            late.contains("2090 ms after its stream line, past the engine's 2000 ms"),
+            "{late}"
+        );
+        let lost = lags(&streamed, &prompts, &landed(None)).unwrap_err();
+        assert_eq!(lost, "line b never reached the transcript");
+        let silent = lags(&[], &prompts, &landed(None)).unwrap_err();
+        assert!(silent.contains("no line with an id"), "{silent}");
     }
 }
