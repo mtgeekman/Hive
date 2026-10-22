@@ -63,3 +63,17 @@ fn rv7_a_job_running_again_has_no_end() {
     assert_eq!(s.state.jobs[0].state, "started");
     assert_eq!(s.state.jobs[0].ended_ms, None);
 }
+
+/// Re-review RR1 (RV2 with RV7): a background agent that runs again after it ended is still run
+/// in the background, so it keeps its process warm and its cards outlive the turn.
+#[test]
+fn rr1_a_resumed_background_agent_is_still_in_the_background() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.on_event(task("bg", "local_agent", true), now);
+    s.on_event(updated("bg", "completed"), now);
+    assert!(!s.slot().jobs);
+    s.on_event(updated("bg", "running"), now);
+    s.on_event(turn_ends(), now);
+    assert!(s.slot().jobs, "the resumed agent runs on");
+}

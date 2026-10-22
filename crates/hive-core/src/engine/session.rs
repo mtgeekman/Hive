@@ -43,8 +43,10 @@ pub(super) struct LiveSession {
     asked: HashMap<String, Instant>,
     /// The CLI's permission requests waiting, by request id.
     waiting: HashMap<String, CliRequest>,
-    /// Subagents run in the background whose task has not ended, by task id: their permission
-    /// requests outlive the turn that started them (review R4, probe p27).
+    /// Subagents run in the background by this process, by task id: their permission requests
+    /// outlive the turn that started them (review R4, probe p27). One that ended stays, so if it
+    /// runs again (resumed) it is still known to run in the background (re-review RR1); its
+    /// job's state says whether it runs.
     background: HashSet<String>,
     /// When each sent prompt may go: set once the turn that took it ends.
     sent_until: HashMap<String, Instant>,
@@ -474,7 +476,6 @@ impl LiveSession {
             return;
         }
         // The agent has ended, so the CLI waits on none of its requests (review R4).
-        self.background.remove(task_id);
         let gone: Vec<String> = self
             .state
             .cards
