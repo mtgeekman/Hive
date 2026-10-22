@@ -3,10 +3,14 @@
 
 mod link;
 mod memory;
+mod processes;
+mod shell;
 mod tree;
 mod window;
 
 pub use link::{MAX_LINK, check_link, open_link};
 pub use memory::{TreeMemory, private_working_set};
+pub use processes::descendants;
+pub use shell::{Shell, default_shell, find_on_path};
 pub use tree::{ProcessTree, prepare};
 pub use window::{BADGE_SIZE, HONEY, badge_pixels, pick_folder, set_badge};

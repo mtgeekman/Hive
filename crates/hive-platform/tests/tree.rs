@@ -1,4 +1,5 @@
-//! Process trees on Windows: a child that starts a grandchild, killed as one.
+//! Process trees on Windows: a child that starts a grandchild, killed as one, and read as one
+//! (`descendants`, which the terminal's quit check uses).
 //!
 //! The processes are this test binary run again with `ROLE` set (see [`role`]): a parent that
 //! starts a sleeper and prints its pid, and the sleeper.
@@ -11,7 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hive_platform::{ProcessTree, prepare};
+use hive_platform::{ProcessTree, descendants, prepare};
 
 const ROLE: &str = "HIVE_PLATFORM_TREE_ROLE";
 const SLEEP: Duration = Duration::from_secs(60);
@@ -156,6 +157,34 @@ fn a_prepared_child_runs_only_once_adopted() {
     assert!(sleeper_pid(&lines, Duration::from_secs(20)).is_some());
     drop(tree);
     assert!(child.wait().is_ok());
+}
+
+#[test]
+fn a_childs_descendants_are_the_processes_it_started() {
+    let (mut child, lines) = spawn_parent();
+    let tree = ProcessTree::adopt(child.id()).unwrap();
+    let sleeper = sleeper_pid(&lines, Duration::from_secs(20))
+        .expect("the adopted child never started its own child");
+
+    // The child also holds its own console's host, `conhost.exe`, below it; the sleeper shares
+    // the child's console and has nothing below it.
+    let below = descendants(child.id()).unwrap();
+    assert!(below.contains(&sleeper), "{below:?}");
+    assert_eq!(descendants(sleeper).unwrap(), Vec::<u32>::new());
+    let mine = descendants(std::process::id()).unwrap();
+    assert!(
+        mine.contains(&child.id()) && mine.contains(&sleeper),
+        "{mine:?}"
+    );
+
+    drop(tree);
+    assert!(child.wait().is_ok());
+}
+
+#[test]
+fn a_missing_process_has_no_descendants_to_read() {
+    // Process ids are multiples of 4, so this one cannot exist.
+    assert!(descendants(u32::MAX - 2).is_err());
 }
 
 #[test]

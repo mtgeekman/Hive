@@ -28,21 +28,18 @@ pub fn private_working_set(root: u32) -> io::Result<TreeMemory> {
 
 #[cfg(windows)]
 mod imp {
-    use std::collections::{HashMap, VecDeque};
+    use std::collections::VecDeque;
     use std::io;
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
-    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-        TH32CS_SNAPPROCESS,
-    };
+    use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::System::ProcessStatus::{
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
     };
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     use super::TreeMemory;
+    use crate::processes::imp::children;
 
     pub fn private_working_set(root: u32) -> io::Result<TreeMemory> {
         let children = children()?;
@@ -78,36 +75,6 @@ mod imp {
             }
         }
         Ok(memory)
-    }
-
-    /// Every process's children, by parent id, from one snapshot.
-    #[allow(unsafe_code)]
-    fn children() -> io::Result<HashMap<u32, Vec<u32>>> {
-        // SAFETY: a snapshot of all processes takes no pointers.
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-        if snapshot == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: the snapshot handle is open and this is its only owner.
-        let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
-        let handle = std::os::windows::io::AsRawHandle::as_raw_handle(&snapshot) as HANDLE;
-        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
-        // SAFETY: `entry` is a writable PROCESSENTRY32W whose `dwSize` is set, as both calls
-        // require.
-        let mut more = unsafe { Process32FirstW(handle, &mut entry) } != 0;
-        while more {
-            if entry.th32ProcessID != entry.th32ParentProcessID {
-                children
-                    .entry(entry.th32ParentProcessID)
-                    .or_default()
-                    .push(entry.th32ProcessID);
-            }
-            // SAFETY: as above.
-            more = unsafe { Process32NextW(handle, &mut entry) } != 0;
-        }
-        Ok(children)
     }
 
     /// One process's private working set, in bytes.
