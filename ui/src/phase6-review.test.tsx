@@ -6,7 +6,7 @@ import { App } from "./App";
 import { stateLabel } from "./chat/ToolRow";
 import { createFake, type Fake } from "./fake";
 import { center } from "./focus/field";
-import type { Focus, ToolCall } from "./generated/core";
+import type { Focus, LiveState, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 
@@ -51,7 +51,8 @@ describe("phase 6 review", () => {
     };
     await focus("cinder");
     await pause(300);
-    expect(calls("focus ").length).toBeLessThanOrEqual(2);
+    // The open's read, and one read again for the difference (third round: not zero).
+    expect(calls("focus ").length).toBe(2);
   });
 
   test("RV3: a Monitor's row does not show the time its call took to start it", () => {
@@ -128,6 +129,35 @@ describe("phase 6 review", () => {
     };
     act(() => fake.live.reply("cinder-s1", "more"));
     await waitFor(() => expect(useHive.getState().error).toBe("cannot read cinder-s1"), { timeout: 2000 });
+  });
+
+  test("RR3: no spend is shown before a turn ends in Hive, in Focus or in the chat", async () => {
+    const started = (session: string): LiveState => ({
+      session,
+      revision: 99,
+      process: { kind: "live", pid: 7 },
+      turn: { kind: "idle" },
+      model: null,
+      mode: null,
+      cards: [],
+      decisions: [],
+      sent: [],
+      spendUsd: 0,
+      turns: 0,
+      jobs: [],
+      overlay: null,
+      notice: null,
+      refused: null,
+      info: null,
+    });
+    await focus("cinder");
+    act(() => fake.live.emitState(started("cinder-s0")));
+    const panel = screen.getByRole("complementary", { name: "Selected session" });
+    await within(panel).findByText("Known once a turn ends · 41k tokens");
+    expect(within(panel).queryByText(/\$0\.00/)).toBeNull();
+    fireEvent.doubleClick(await core("cinder session 1"));
+    const right = await screen.findByRole("complementary", { name: "This session" });
+    expect(within(right).queryByText("Spend")).toBeNull();
   });
 
   test("RV11: a session Hive has not run this run says so, not that Hive never ran it", async () => {

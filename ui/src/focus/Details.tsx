@@ -53,8 +53,9 @@ export function Details({ project, summary, facts, problem, jobs, live, tone, la
   const model = live?.model ?? facts?.model ?? null;
   const mode = live?.mode ? (MODES.find((m) => m.value === live.mode)?.label ?? live.mode) : null;
   const elsewhere = live?.process.kind !== "live" && (summary.live === "busy" || summary.live === "idle");
-  // As the chat's right panel shows it: the CLI's total once Hive runs it this run (review RV11).
-  const spend = live ? dollars(live.spendUsd) : null;
+  // The CLI's running total, which a process reports at its first turn's end: until then the
+  // live state holds 0, not the session's spend (review RV11, third round RR3).
+  const spend = !live ? "Not run in Hive this run" : live.turns > 0 ? dollars(live.spendUsd) : "Known once a turn ends";
   const context = facts?.context != null ? tokens(facts.context) : null;
   const when = ago(summary.modifiedMs, now);
   return (
@@ -94,7 +95,7 @@ export function Details({ project, summary, facts, problem, jobs, live, tone, la
         <dt>Model</dt>
         <dd>{[model ?? "Unknown", mode].filter(Boolean).join(" · ")}</dd>
         <dt>Spend</dt>
-        <dd>{[spend ?? "Not run in Hive this run", context].filter(Boolean).join(" · ")}</dd>
+        <dd>{[spend, context].filter(Boolean).join(" · ")}</dd>
       </dl>
       <section>
         <h2>Side jobs · {jobs.length}</h2>

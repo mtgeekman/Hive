@@ -107,7 +107,8 @@ export function RightPanel({ session, summary, root }: { session: string; summar
               <dd>{mode}</dd>
             </>
           )}
-          {live && (
+          {/* The CLI reports it at a turn's end; until then the live state holds 0 (RR3). */}
+          {live && live.turns > 0 && (
             <>
               <dt>Spend</dt>
               <dd className="mono">{dollars(live.spendUsd)}</dd>
