@@ -7,7 +7,9 @@
 //! not JSON becomes [`Event::NotJson`]. Fields Hive does not read are ignored, and every field
 //! it reads is optional unless the event means nothing without it.
 //!
-//! Shapes are from Claude Code 2.1.296 (`reference/protocol-findings` in the wiki).
+//! Shapes are from Claude Code 2.1.296 and 2.1.305, the tested versions
+//! (`reference/protocol-findings` in the wiki; `system/task_progress`, a subagent's own tasks and
+//! a permission request's `agent_id` first appear on 2.1.305).
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};

@@ -1,6 +1,7 @@
 //! The timed scenarios. Each maps to one row of the spec's performance targets and carries
 //! the share of that row's budget that core's work gets, or no budget when the spec sets none
-//! (the history and the two rescans, which the live tick runs, have no row).
+//! (the history, the two rescans, which the live tick runs, and the two Focus view reads have no
+//! row).
 //!
 //! Core's shares, set at the Phase 3 open (2026-10-18; the spec states only the whole budgets):
 //! 100 ms of the 800 ms launch budget for the index and the layout (the empty Tauri shell took
