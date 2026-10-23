@@ -23,9 +23,9 @@ use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
 use crate::overview::{self, Overview, SessionSummary, Tile};
-use crate::render::{Change, Item, PayloadRef, SessionFacts, ToolCall};
+use crate::render::{CallRecord, Change, Item, PayloadRef, SessionFacts, ToolCall};
 use crate::side_job::{self, TaskOutput};
-use crate::transcript::open::{OpenTranscript, Payload};
+use crate::transcript::open::{OpenTranscript, Payload, Streams};
 
 /// Items in one page of a session: the first screen, and each "earlier" step after it.
 pub const PAGE_ITEMS: usize = 50;
@@ -563,6 +563,27 @@ impl Window {
     /// [`State::edits`], reading without the state held.
     pub fn edits(&self, id: &str, path: &str) -> Result<Vec<ToolCall>, String> {
         Ok(hold(&self.with(|s| s.session(id))?).model().edits(path))
+    }
+
+    /// An open session's tool calls, slim, as far as it has been read: its table and timeline.
+    pub fn calls(&self, id: &str) -> Result<Vec<CallRecord>, String> {
+        Ok(hold(&self.with(|s| s.session(id))?).model().calls())
+    }
+
+    /// One tool call of an open session, whole, for the inspector.
+    pub fn call(&self, id: &str, call: &str) -> Result<ToolCall, String> {
+        hold(&self.with(|s| s.session(id))?)
+            .model()
+            .call(call)
+            .ok_or_else(|| format!("session {id} has no tool call {call} read"))
+    }
+
+    /// A shell's stdout and stderr apart, `source` being its result's preview source; `None` for
+    /// a result that is not a shell's.
+    pub fn shell_streams(&self, id: &str, source: PayloadRef) -> Result<Option<Streams>, String> {
+        hold(&self.with(|s| s.session(id))?)
+            .shell_streams(source)
+            .map_err(|e| format!("cannot read the shell's output: {e}"))
     }
 
     /// [`State::focus`], reading the sessions without the state held.

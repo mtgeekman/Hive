@@ -170,6 +170,31 @@ pub struct ToolCall {
     pub reports: Vec<Report>,
 }
 
+/// One tool call, for the session's table and timeline of calls (Phase 7b.2): what it was, when
+/// it ran, how it ended and how big it was, with no previews, so a session of thousands of calls
+/// stays small. The inspector reads the call whole by its id ([`Transcript::call`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CallRecord {
+    pub id: String,
+    pub name: String,
+    /// As the call's row shows it.
+    pub subject: Option<String>,
+    /// The reply item that made it.
+    pub item: String,
+    /// When the call's line was written, and its result's; `ended` is `None` until the result
+    /// is read.
+    pub started: Option<String>,
+    pub ended: Option<String>,
+    /// The result says the tool failed.
+    pub failed: bool,
+    /// The side job it started (`agent`, `shell`), as on the call.
+    pub job: Option<String>,
+    /// The input's bytes, and the result's text's once read.
+    pub input_bytes: u64,
+    pub output_bytes: Option<u64>,
+}
+
 /// One report a subagent handed back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

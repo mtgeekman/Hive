@@ -869,3 +869,60 @@ fn a_queued_task_notification_is_a_notice_that_ends_its_job() {
         "the notification is not one of the user's messages"
     );
 }
+
+#[test]
+fn a_sessions_calls_are_listed_slim_in_order_with_their_times_and_sizes() {
+    let t = forward(&session());
+    let calls = t.calls();
+    // The active branch's calls only: the rewound branch made none.
+    assert_eq!(
+        calls
+            .iter()
+            .map(|c| (c.id.as_str(), c.name.as_str(), c.item.as_str()))
+            .collect::<Vec<_>>(),
+        [("t1", "Bash", "reply:m1"), ("t2", "Read", "reply:m1")]
+    );
+    let bash = &calls[0];
+    assert_eq!(bash.subject.as_deref(), Some("ls"));
+    assert_eq!(
+        (bash.started.as_deref(), bash.ended.as_deref()),
+        (
+            Some("2026-10-18T10:00:00.000Z#a2"),
+            Some("2026-10-18T10:00:00.000Z#r1")
+        )
+    );
+    assert_eq!(
+        (bash.failed, bash.input_bytes, bash.output_bytes),
+        (false, 16, Some(7))
+    );
+    assert_eq!(bash.job, None);
+}
+
+#[test]
+fn a_call_without_its_result_is_listed_without_an_end() {
+    let lines: Vec<String> = [
+        prompt("p1", None, "go"),
+        reply("a1", "p1", "m1", json!([tool("t1", "Bash")])),
+    ]
+    .iter()
+    .map(|l| serde_json::to_string(l).unwrap())
+    .collect();
+    let t = forward(&lines);
+    let calls = t.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        (calls[0].ended.as_deref(), calls[0].output_bytes),
+        (None, None)
+    );
+}
+
+#[test]
+fn one_call_reads_whole_with_its_result_and_reports() {
+    let t = forward(&handbacks());
+    let call = t.call("t1").unwrap();
+    assert_eq!(call.name, "Agent");
+    assert!(call.result.is_some());
+    assert_eq!(call.reports.len(), 2);
+    assert_eq!(call.time.as_deref(), Some("2026-10-18T10:00:00.000Z#a1"));
+    assert_eq!(t.call("t404"), None);
+}

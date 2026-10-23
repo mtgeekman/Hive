@@ -9,10 +9,10 @@ use hive_core::focus::{Focus, Placement};
 use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
 use hive_core::overview::{CliStatus, Overview};
-use hive_core::render::{PayloadRef, SessionFacts, ToolCall};
+use hive_core::render::{CallRecord, PayloadRef, SessionFacts, ToolCall};
 use hive_core::side_job::TaskOutput;
 use hive_core::state::{Counters, SessionPage};
-use hive_core::transcript::open::Payload;
+use hive_core::transcript::open::{Payload, Streams};
 use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::hive::Hive;
@@ -176,6 +176,31 @@ pub async fn file_edits(
     path: String,
 ) -> Result<Vec<ToolCall>, String> {
     hive.with_window(move |window| window.edits(&session, &path))
+        .await?
+}
+
+/// An open session's tool calls, slim: its table and timeline of calls.
+#[tauri::command]
+pub async fn tool_calls(hive: Hold<'_>, session: String) -> Result<Vec<CallRecord>, String> {
+    hive.with_window(move |window| window.calls(&session))
+        .await?
+}
+
+/// One tool call of an open session, whole: the inspector's.
+#[tauri::command]
+pub async fn tool_call(hive: Hold<'_>, session: String, call: String) -> Result<ToolCall, String> {
+    hive.with_window(move |window| window.call(&session, &call))
+        .await?
+}
+
+/// A shell's stdout and stderr apart; `source` is its result's preview source.
+#[tauri::command]
+pub async fn shell_streams(
+    hive: Hold<'_>,
+    session: String,
+    source: PayloadRef,
+) -> Result<Option<Streams>, String> {
+    hive.with_window(move |window| window.shell_streams(&session, source))
         .await?
 }
 

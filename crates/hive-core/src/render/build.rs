@@ -29,10 +29,10 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use super::{
-    Answered, AttachmentRef, Change, ChangedFile, Command, Compaction, Handback, Item, ItemBody,
-    LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES, PayloadRef, Preview, Prompt, Reply,
-    ReplyBlock, Report, SUBJECT_BYTES, SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome,
-    Unreadable,
+    Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, Handback, Item,
+    ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES, PayloadRef, Preview,
+    Prompt, Reply, ReplyBlock, Report, SUBJECT_BYTES, SessionFacts, SideJob, ToolCall, ToolDetail,
+    ToolOutcome, Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
@@ -1071,25 +1071,79 @@ impl Transcript {
         }
     }
 
+    /// The session's tool calls, in session order, as far as the history has been read: the
+    /// items on the active branch, as the facts and the edits take them.
+    pub fn calls(&self) -> Vec<CallRecord> {
+        let mut calls = Vec::new();
+        for (key, members) in self.active_replies() {
+            for &r in members {
+                let RecBody::Reply(reply) = &self.recs[r].body else {
+                    continue;
+                };
+                for block in &reply.blocks {
+                    let ReplyBlock::Tool(call) = block else {
+                        continue;
+                    };
+                    let read = self.result_of(&call.id);
+                    let job = self.job(call, read.map(|(o, _)| o));
+                    calls.push(CallRecord {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        subject: call.subject.clone(),
+                        item: self.key_id(key),
+                        started: self.recs[r].time.as_deref().map(str::to_owned),
+                        ended: read.and_then(|(_, at)| at).map(str::to_owned),
+                        failed: read.is_some_and(|(o, _)| o.is_error),
+                        job: job.map(|(kind, _)| kind.to_owned()),
+                        input_bytes: call.input.full_len,
+                        output_bytes: read.map(|(o, _)| o.text.full_len),
+                    });
+                }
+            }
+        }
+        calls
+    }
+
+    /// The tool call `id` as its row has it (its result and reports with it), for the inspector;
+    /// `None` when no reply read made it.
+    pub fn call(&self, id: &str) -> Option<ToolCall> {
+        let key = self.tool_owner.get(&self.names.get(id)?)?;
+        for &r in self.items.get(key)? {
+            let RecBody::Reply(reply) = &self.recs[r].body else {
+                continue;
+            };
+            for block in &reply.blocks {
+                if let ReplyBlock::Tool(call) = block
+                    && call.id == id
+                    && let ReplyBlock::Tool(whole) =
+                        self.with_result(block, self.recs[r].time.as_deref())
+                {
+                    return Some(*whole);
+                }
+            }
+        }
+        None
+    }
+
+    /// The replies on the active branch, in file order, with their lines.
+    fn active_replies(&self) -> impl Iterator<Item = (Key, &[usize])> {
+        self.order.values().filter_map(|&key| {
+            let Key::Reply(_) = key else {
+                return None;
+            };
+            let members = self.items.get(&key)?;
+            let first = *members.first()?;
+            (self.recs[first].state != State::Abandoned).then_some((key, members.as_slice()))
+        })
+    }
+
     /// The edits the session made to the file at `path` (a changed file's path as
     /// [`SessionFacts::files`] gives it), in session order, as far as the history has been read:
     /// each tool call whose result carries a patch, as the chat's rows show it. One rule with the
     /// facts: the items on the active branch.
     pub fn edits(&self, path: &str) -> Vec<ToolCall> {
         let mut edits = Vec::new();
-        for key in self.order.values() {
-            let Key::Reply(_) = key else {
-                continue;
-            };
-            let Some(members) = self.items.get(key) else {
-                continue;
-            };
-            if members
-                .first()
-                .is_none_or(|&first| self.recs[first].state == State::Abandoned)
-            {
-                continue;
-            }
+        for (_, members) in self.active_replies() {
             for &r in members {
                 let RecBody::Reply(reply) = &self.recs[r].body else {
                     continue;

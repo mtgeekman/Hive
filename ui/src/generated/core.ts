@@ -106,6 +106,33 @@ time: string | null,
  */
 text: string, };
 
+export type CallRecord = { id: string, name: string, 
+/**
+ * As the call's row shows it.
+ */
+subject: string | null, 
+/**
+ * The reply item that made it.
+ */
+item: string, 
+/**
+ * When the call's line was written, and its result's; `ended` is `None` until the result
+ * is read.
+ */
+started: string | null, ended: string | null, 
+/**
+ * The result says the tool failed.
+ */
+failed: boolean, 
+/**
+ * The side job it started (`agent`, `shell`), as on the call.
+ */
+job: string | null, 
+/**
+ * The input's bytes, and the result's text's once read.
+ */
+inputBytes: number, outputBytes: number | null, };
+
 export type ToolOutcome = { text: Preview, isError: boolean, 
 /**
  * Images in the result; their data stays on disk.
@@ -288,6 +315,16 @@ duplicates: number,
 hidden: { [key in string]: number }, };
 
 export type Payload = { "kind": "text", text: string, } | { "kind": "data", mediaType: string | null, base64: string, };
+
+export type Streams = { stdout: string, stderr: string, 
+/**
+ * The user or a timeout stopped the command.
+ */
+interrupted: boolean, 
+/**
+ * What the CLI made of the exit code (`returnCodeInterpretation`), when it said.
+ */
+exitNote: string | null, };
 
 export type Index = { 
 /**

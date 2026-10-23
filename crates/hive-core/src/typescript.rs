@@ -19,14 +19,14 @@ use crate::overview::{
     VersionState,
 };
 use crate::render::{
-    Answered, AttachmentRef, Change, ChangedFile, Command, Compaction, Diagnostics, Handback, Item,
-    ItemBody, Notice, PayloadRef, Preview, Prompt, RENDER_MODEL_VERSION, Reply, ReplyBlock, Report,
-    SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, Diagnostics,
+    Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, RENDER_MODEL_VERSION, Reply,
+    ReplyBlock, Report, SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage};
 use crate::terminal::{TerminalInfo, TerminalState};
-use crate::transcript::open::Payload;
+use crate::transcript::open::{Payload, Streams};
 
 /// Where the file goes, from the repository root.
 pub const OUTPUT: &str = "ui/src/generated/core.ts";
@@ -44,6 +44,7 @@ pub fn typescript() -> String {
         ReplyBlock::decl(&cfg),
         ToolCall::decl(&cfg),
         Report::decl(&cfg),
+        CallRecord::decl(&cfg),
         ToolOutcome::decl(&cfg),
         ToolDetail::decl(&cfg),
         Answered::decl(&cfg),
@@ -60,6 +61,7 @@ pub fn typescript() -> String {
         SideJob::decl(&cfg),
         Diagnostics::decl(&cfg),
         Payload::decl(&cfg),
+        Streams::decl(&cfg),
         Index::decl(&cfg),
         Project::decl(&cfg),
         Session::decl(&cfg),
