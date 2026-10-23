@@ -854,3 +854,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
   };
 });
+
+// A sheet belongs to the session it was opened over: once that session leaves the view (back to
+// the hive, another tab, the Focus view), it closes, so coming back shows the conversation
+// (review RV9).
+useHive.subscribe((state, before) => {
+  const sheet = state.sheet;
+  if (!sheet || state.view === before.view) return;
+  if (state.view.kind !== "session" || state.view.session !== sheet.session) useHive.setState({ sheet: null });
+});

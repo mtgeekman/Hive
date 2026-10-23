@@ -1,5 +1,6 @@
-// Phase 7b.1 review findings in the UI: a picker's first entry taken as a choice (RV2), and a
-// shell's output trimmed with no note (RV7) or read from its start once its file appeared (RV8).
+// Phase 7b.1 review findings in the UI: a picker's first entry taken as a choice (RV2), a shell's
+// output trimmed with no note (RV7) or read from its start once its file appeared (RV8), and a
+// sheet left open after its session left the view (RV9).
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -90,5 +91,29 @@ describe("a shell's output", () => {
     await openShell();
     await waitFor(() => expect(froms.length).toBeGreaterThan(1), { timeout: 3000 });
     expect(froms.slice(0, 2)).toEqual([null, null]);
+  });
+});
+
+describe("RV9: a sheet belongs to its session in view", () => {
+  test("leaving the session closes it, so coming back shows the conversation", async () => {
+    await openCinder();
+    fireEvent.click(await screen.findByRole("button", { name: /: see its edits$/ }));
+    await screen.findByRole("region", { name: /^Edits to / });
+    fireEvent.click(screen.getByRole("button", { name: /Back to the hive/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
+    await screen.findByText("Reply 119");
+    expect(screen.queryByRole("region", { name: /^Edits to / })).toBeNull();
+    expect(useHive.getState().sheet).toBeNull();
+  });
+
+  test("another tab closes it too, so the first tab comes back without it", async () => {
+    await openCinder();
+    fireEvent.click(await screen.findByRole("button", { name: /: see its edits$/ }));
+    await screen.findByRole("region", { name: /^Edits to / });
+    fireEvent.click(screen.getByRole("tab", { name: /cinder session 2/ }));
+    await waitFor(() => expect(useHive.getState().sheet).toBeNull());
+    fireEvent.click(screen.getByRole("tab", { name: /cinder session 1/ }));
+    await screen.findByText("Reply 119");
+    expect(screen.queryByRole("region", { name: /^Edits to / })).toBeNull();
   });
 });
