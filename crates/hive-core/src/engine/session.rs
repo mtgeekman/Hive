@@ -55,8 +55,6 @@ pub(super) struct LiveSession {
     pub follow_until: Option<Instant>,
     /// Something in `state` changed since the owner last published it.
     pub changed: bool,
-    /// The model asked for by `set_model`, applied when it is answered.
-    asked_model: Option<String>,
     /// A `get_settings` is on its way: another read waits for its answer.
     reading_effort: bool,
     /// A message of this turn typed `/effort`: the level is read once the turn ends.
@@ -82,7 +80,6 @@ impl LiveSession {
             last_used: now,
             follow_until: None,
             changed: true,
-            asked_model: None,
             reading_effort: false,
             effort_typed: false,
         }
@@ -238,7 +235,6 @@ impl LiveSession {
     }
 
     pub fn set_model(&mut self, model: &str, now: Instant) -> Vec<Effect> {
-        self.asked_model = Some(model.to_owned());
         self.last_used = now;
         vec![self.ask(
             Request::SetModel {
@@ -391,7 +387,13 @@ impl LiveSession {
                         .collect(),
                 });
             }
-            Reply::Model => self.state.model = self.asked_model.take(),
+            // The model its own request asked for: two picks before the first is answered each
+            // apply their own (re-review RR4).
+            Reply::Model => {
+                if let Request::SetModel { model } = request {
+                    self.state.model = Some(model);
+                }
+            }
             Reply::Effort => {
                 if let Request::SetEffort { level } = request {
                     self.state.effort = Some(level);

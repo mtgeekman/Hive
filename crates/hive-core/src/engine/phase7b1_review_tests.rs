@@ -1,5 +1,6 @@
-//! Phase 7b.1 review findings on the session engine: an effort read that times out (RV1), and a
-//! request that needs the user from a tool other than AskUserQuestion (RV4).
+//! Phase 7b.1 review findings on the session engine: an effort read that times out (RV1), a
+//! request that needs the user from a tool other than AskUserQuestion (RV4), and, from the
+//! re-review, two models picked before the first is answered (RR4).
 
 use std::time::{Duration, Instant};
 
@@ -77,4 +78,27 @@ fn rv4_questions_that_need_the_user_are_asked_whatever_the_tool() {
     s.on_event(asks("AskUser", json!({"questions": questions})), now);
     assert_eq!(s.state.cards[0].questions.len(), 1);
     assert_eq!(s.state.notice, None);
+}
+
+/// RR4: the model a set_model answer applies is the one that request asked for. One value kept
+/// for every request applied the second pick at the first answer and nothing at the second.
+#[test]
+fn rr4_two_models_picked_before_the_first_is_answered_end_on_the_second() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let ids = |effects: Vec<Effect>| -> String {
+        match &effects[..] {
+            [Effect::Send(Outbound::Request { request_id, .. })] => request_id.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let first = ids(s.set_model("opus", now));
+    let second = ids(s.set_model("haiku", now));
+    let answered = |id: &str| {
+        parse(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": id}}).to_string())
+    };
+    s.on_event(answered(&first), now);
+    assert_eq!(s.state.model.as_deref(), Some("opus"));
+    s.on_event(answered(&second), now);
+    assert_eq!(s.state.model.as_deref(), Some("haiku"));
 }
