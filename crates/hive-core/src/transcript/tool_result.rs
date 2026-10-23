@@ -320,7 +320,10 @@ impl Shape for ToolUseResult {
                 "backgroundTaskId" => {
                     let task = map.next_value::<Lenient<String>>()?.0;
                     r.launched |= task.is_some();
-                    r.task = r.task.take().or(task);
+                    // The shell's own task wins over a taskId read before it (re-review RR7).
+                    if task.is_some() {
+                        r.task = task;
+                    }
                 }
                 "taskId" => {
                     let task = map.next_value::<Lenient<String>>()?.0;
@@ -439,6 +442,21 @@ mod tests {
                 .unwrap()
                 .answers
                 .is_empty()
+        );
+    }
+
+    /// RR7: a shell's own task id wins over another the result names, whichever comes first.
+    #[test]
+    fn a_background_task_id_wins_over_a_task_id() {
+        let first = read(json!({"taskId": "t1", "backgroundTaskId": "b1"})).unwrap();
+        let last = read(json!({"backgroundTaskId": "b1", "taskId": "t1"})).unwrap();
+        assert_eq!(
+            (first.task.as_deref(), last.task.as_deref()),
+            (Some("b1"), Some("b1"))
+        );
+        assert_eq!(
+            read(json!({"taskId": "t1"})).unwrap().task.as_deref(),
+            Some("t1")
         );
     }
 
