@@ -308,10 +308,13 @@ export const useHive = create<HiveStore>()((set, get) => {
     pending = pending.filter((delta) => delta.session !== state.session);
     const live = { ...get().live, [state.session]: state };
     set({ live, overlays: { ...get().overlays, [state.session]: state.overlay }, ...counts(live) });
-    // A level chosen for the session follows the one its process reports, a typed /effort
+    // A level chosen for the session follows a level its process newly reports, a typed /effort
     // included, so the next start keeps it (review RV10). With none chosen, the CLI's own stays.
+    // A level reported as before is not news: it may be the old one, still reported while a
+    // level just picked is on its way (re-review RR2).
     const chosen = get().choices[state.session];
-    if (chosen?.effort && state.effort && state.effort !== chosen.effort) {
+    const news = state.effort !== shown?.effort;
+    if (news && chosen?.effort && state.effort && state.effort !== chosen.effort) {
       set({ choices: { ...get().choices, [state.session]: { ...chosen, effort: state.effort } } });
     }
   }
