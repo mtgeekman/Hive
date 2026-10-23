@@ -118,3 +118,15 @@ describe("RV1: on the timeline", () => {
     await waitFor(() => expect(parseFloat(bar().style.width)).toBeGreaterThan(3));
   });
 });
+
+describe("RV6: a side job's row reaches its call", () => {
+  test("its Open shows the call in the inspector; the row's own click still opens the job", async () => {
+    const conversation = await openWith([
+      tool("t1", "Agent", { subject: "map callers", agent: "Explore", job: "agent", jobState: "done", input: preview('{"prompt":"Find them"}', 100) }),
+    ]);
+    const row = within(conversation).getByText("map callers").closest(".job-row") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Open Agent in the inspector" }));
+    const inspector = await screen.findByRole("region", { name: "Tool call Agent" });
+    expect(within(inspector).getByText("Find them")).toBeDefined();
+  });
+});

@@ -127,14 +127,18 @@ function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
   const failed = state === "failed";
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>
-      <button type="button" className="job-head" onClick={() => openSheet({ session, kind: "job", job: jobOf(call, state) })}>
-        <span className="job-hex hex" aria-hidden="true" />
-        <span>
-          Started <strong>{agent ? (call.agent ?? call.name) : "a background shell"}</strong> as a side job
-        </span>{" "}
-        {call.subject && <span className="job-detail">{call.subject} </span>}
-        <span className="job-state mono">{stateLabel(call, state)}</span>
-      </button>
+      <div className="tool-line">
+        <button type="button" className="job-head" onClick={() => openSheet({ session, kind: "job", job: jobOf(call, state) })}>
+          <span className="job-hex hex" aria-hidden="true" />
+          <span>
+            Started <strong>{agent ? (call.agent ?? call.name) : "a background shell"}</strong> as a side job
+          </span>{" "}
+          {call.subject && <span className="job-detail">{call.subject} </span>}
+          <span className="job-state mono">{stateLabel(call, state)}</span>
+        </button>
+        {/* The job opens on the row; the call that started it, here (review RV6). */}
+        <OpenCall session={session} call={call} />
+      </div>
       {call.reports.length > 0 ? (
         <HandedBack session={session} call={call} />
       ) : call.result?.isError ? (
