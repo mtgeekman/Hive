@@ -1212,7 +1212,8 @@
   color: #93b8db;
 }
 
-.job-head + .job-report {
+/* The head and its Open sit in a .tool-line (review RV6, re-review RR4). */
+.job-row > .tool-line + .job-report {
   border-top: 1px dashed #2e4258;
 }
 

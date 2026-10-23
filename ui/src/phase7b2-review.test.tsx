@@ -135,6 +135,9 @@ describe("RV6: a side job's row reaches its call", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Open Agent in the inspector" }));
     const inspector = await screen.findByRole("region", { name: "Tool call Agent" });
     expect(within(inspector).getByText("Find them")).toBeDefined();
+    // RR5: the row's own click opens the job, as before.
+    fireEvent.click(within(row).getByRole("button", { name: /^Started Explore as a side job/ }));
+    expect(await screen.findByRole("region", { name: "subagent Explore" })).toBeDefined();
   });
 });
 
