@@ -8,8 +8,8 @@
 //! it reads is optional unless the event means nothing without it.
 //!
 //! Shapes are from Claude Code 2.1.296 and 2.1.305, the tested versions
-//! (`reference/protocol-findings` in the wiki; `system/task_progress`, a subagent's own tasks and
-//! a permission request's `agent_id` first appear on 2.1.305).
+//! (`reference/protocol-findings` in the wiki; `system/task_progress`, a subagent's own tasks, a
+//! permission request's `agent_id` and `command_lifecycle` first appear on 2.1.305).
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
@@ -27,6 +27,8 @@ pub enum Event {
     Stream(StreamLine),
     Result(TurnResult),
     RateLimit(RateLimitLine),
+    /// What became of a message sent with an id (2.1.305; probe p28).
+    CommandLifecycle(CommandLifecycle),
     /// The CLI asks Hive something (a permission). Every one needs an answer.
     ControlRequest(CliRequest),
     /// The CLI answers one of Hive's control requests.
@@ -307,6 +309,24 @@ pub struct TurnResult {
     pub total_cost_usd: Option<f64>,
 }
 
+/// A message sent with an id moving on: `queued` when the CLI takes it, `started` when its turn
+/// begins, `completed` after that turn's `result` (2.1.305; p28). A message sent while a turn
+/// streams stays queued until that turn's `result`, then starts a turn of its own. The CLI writes
+/// these only for a message that carries a `uuid`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CommandLifecycle {
+    /// The id the message was sent with.
+    #[serde(default)]
+    pub command_uuid: Option<String>,
+    /// `queued`, `started` or `completed`, as written: a new state is not a new kind of line.
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub uuid: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RateLimitLine {
     #[serde(default)]
@@ -353,6 +373,7 @@ fn from_value(value: Value) -> Event {
         Some("stream_event") => typed(&value, Event::Stream),
         Some("result") => typed(&value, Event::Result),
         Some("rate_limit_event") => typed(&value, Event::RateLimit),
+        Some("command_lifecycle") => typed(&value, Event::CommandLifecycle),
         Some("control_request") => match CliRequest::from_value(&value) {
             Some(request) => Ok(Event::ControlRequest(request)),
             None => Err("a control_request needs a string request_id and request.subtype".into()),
@@ -521,6 +542,7 @@ impl Event {
             Self::Stream(_) => "stream_event",
             Self::Result(_) => "result",
             Self::RateLimit(_) => "rate_limit_event",
+            Self::CommandLifecycle(_) => "command_lifecycle",
             Self::ControlRequest(_) => "control_request",
             Self::ControlResponse(_) => "control_response",
             Self::Unknown(_) => "unknown",

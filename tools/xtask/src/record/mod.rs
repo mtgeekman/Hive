@@ -936,9 +936,9 @@ mod tests {
     fn probe_selection_and_the_whole_folder_rule() {
         let dir = repo().join("tools/probes");
         let all = select_probes(&dir, None).unwrap();
-        assert_eq!(all.len(), 22);
+        assert_eq!(all.len(), 23);
         // The newest tested version is recorded with every probe; an older one may lack the
-        // probes added after it (2.1.296 has no p27).
+        // probes added after it (2.1.296 has no p27 or p28).
         let newest = hive_protocol::TESTED.iter().max().unwrap();
         let fixtures: Vec<String> =
             fs::read_dir(repo().join(format!("fixtures/cli-{newest}/stream")))

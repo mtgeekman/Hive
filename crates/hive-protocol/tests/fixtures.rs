@@ -42,12 +42,13 @@ fn every_recorded_cli_line_parses_to_a_known_event() {
         }
     }
     // Every type recorded is modeled and was exercised here: Phase 0's on 2.1.296, and
-    // system/task_progress, first recorded on 2.1.305 (p27).
+    // system/task_progress (p27) and command_lifecycle (p28), first recorded on 2.1.305.
     let kinds: Vec<&str> = seen.keys().map(String::as_str).collect();
     assert_eq!(
         kinds,
         [
             "assistant",
+            "command_lifecycle",
             "control_request",
             "control_response",
             "rate_limit_event",

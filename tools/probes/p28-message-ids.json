@@ -1,0 +1,130 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "note": "messages carrying an id, as Hive sends them: what the CLI streams about each (command_lifecycle, seen on 2.1.305 by the smoke's transcript-lag check), and for one sent while a turn runs"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "uuid": "${uuid:m1}",
+        "message": {
+          "role": "user",
+          "content": "Reply with exactly: ok"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "uuid": "${uuid:m2}",
+        "message": {
+          "role": "user",
+          "content": "Without using any tools, write the numbers from 1 to 300 as plain text, one per line, with nothing else."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "stream_event",
+        "event.type": "content_block_delta"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "a message while the second turn streams"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "uuid": "${uuid:m3}",
+        "message": {
+          "role": "user",
+          "content": "Then reply with exactly: queued"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r2"
+    },
+    {
+      "note": "time for a queued turn to run on its own"
+    },
+    {
+      "sleep_ms": 15000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "uuid": "${uuid:m4}",
+        "message": {
+          "role": "user",
+          "content": "Reply with exactly: last"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result",
+        "result": {
+          "$contains": "last"
+        }
+      },
+      "timeout_ms": 180000,
+      "as": "r4"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

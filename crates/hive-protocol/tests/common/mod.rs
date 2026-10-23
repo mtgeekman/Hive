@@ -102,8 +102,14 @@ pub fn answer_from(msg: &Value, request: &CliRequest) -> PermissionAnswer {
     }
 }
 
-/// The user message a recorded `user` in line carried.
+/// The user message a recorded `user` in line carried, with the id it was sent with (p28).
 pub fn user_input_from(msg: &Value) -> UserInput {
+    let mut input = content_from(msg);
+    input.uuid = msg["uuid"].as_str().map(str::to_owned);
+    input
+}
+
+fn content_from(msg: &Value) -> UserInput {
     let blocks = match &msg["message"]["content"] {
         Value::String(text) => return UserInput::text(text.clone()),
         Value::Array(blocks) => blocks,
