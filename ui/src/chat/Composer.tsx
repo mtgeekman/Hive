@@ -231,10 +231,12 @@ export function Composer({ session }: { session: string }) {
   const efforts = effort && !levels.includes(effort) ? [effort, ...levels] : levels;
   const unread = running && live.effort === null;
 
-  // The level a process runs at is read once it runs, so the picker shows it (probe p30).
+  // The level a process runs at is read once it runs, so the picker shows it (probe p30); a
+  // level still unknown, its read unanswered, is read again as each turn ends (re-review RR1).
+  const turns = live?.turns ?? 0;
   useEffect(() => {
     if (unread) readEffort(session);
-  }, [session, unread, readEffort]);
+  }, [session, unread, turns, readEffort]);
   const readout = [
     facts?.context != null ? tokens(facts.context) : null,
     live ? dollars(live.spendUsd) : null,

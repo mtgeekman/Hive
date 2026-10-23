@@ -1,7 +1,7 @@
 // Phase 7b.1 review findings in the UI: a picker's first entry taken as a choice (RV2), a shell's
 // output trimmed with no note (RV7) or read from its start once its file appeared (RV8), a sheet
 // left open after its session left the view (RV9), and a typed /effort lost at the next start
-// (RV10).
+// (RV10); from the re-review, a level never read again after a read that timed out (RR1).
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -136,5 +136,21 @@ describe("RV10: a level the process reports is the session's choice", () => {
     await waitFor(() => expect(useHive.getState().live[session]?.effort).toBe("high"));
     // The next start leaves the level to the CLI (the user's own settings), as before.
     expect(useHive.getState().choices[session]?.effort ?? null).toBeNull();
+  });
+});
+
+describe("the re-review", () => {
+  test("RR1: a level still unknown is read again when a turn ends", async () => {
+    const session = await openCinder((f) => {
+      // The CLI answers no read: the level stays unknown.
+      f.readEffort = async (s) => {
+        f.calls.push(`readEffort ${s}`);
+      };
+    });
+    warm(session);
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("readEffort"))).toHaveLength(1));
+    const now = fake.live.liveState(session)!;
+    act(() => fake.live.emitState({ ...now, turns: now.turns + 1, revision: 1000 }));
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("readEffort"))).toHaveLength(2));
   });
 });
