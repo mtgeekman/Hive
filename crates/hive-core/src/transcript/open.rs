@@ -270,7 +270,10 @@ impl OpenTranscript {
     /// when the result is not a shell's.
     pub fn shell_streams(&self, source: PayloadRef) -> io::Result<Option<Streams>> {
         let bytes = self.bytes_at(source)?;
-        let line: ShellLine = serde_json::from_slice(&bytes)
+        let text =
+            std::str::from_utf8(&bytes).map_err(|_| bad("the result's line is not UTF-8"))?;
+        // As the line reader reads it: a lone surrogate escape is repaired, not refused (RV2).
+        let (line, _) = hive_protocol::json::from_str::<ShellLine>(text)
             .map_err(|e| bad(&format!("the result's line does not read: {e}")))?;
         Ok(line.result.0)
     }
