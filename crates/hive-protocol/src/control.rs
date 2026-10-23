@@ -370,8 +370,9 @@ pub struct PermissionRequest {
     #[serde(default)]
     pub agent_id: Option<String>,
     /// Set on AskUserQuestion's requests: the CLI is asking the user something, not asking for
-    /// permission, and asks even in auto mode (probe p29, 2.1.305).
-    #[serde(default)]
+    /// permission, and asks even in auto mode (probe p29, 2.1.305). `null` reads as false, as
+    /// the protocol's other flags do (review RV6).
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub requires_user_interaction: bool,
 }
 
