@@ -130,6 +130,19 @@ export function Transcript({ session, root }: { session: string; root: string | 
     if (placed.current && !prepended && place.current.pinned) virtualizer.scrollToEnd();
   }, [lines, first, virtualizer]);
 
+  // And when the view itself changes size with no row changed: the terminal dock opening, the
+  // working line or a notice above the composer, the composer or the window resized. No scroll
+  // event fires, so nothing above sees it.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (place.current.pinned) virtualizer.scrollToEnd();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [virtualizer]);
+
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
