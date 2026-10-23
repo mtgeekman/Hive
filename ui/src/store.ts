@@ -751,15 +751,18 @@ export const useHive = create<HiveStore>()((set, get) => {
     interrupt(session) {
       engineCommand(() => ipc().interrupt(session));
     },
-    setModel(session, model) {
+    setModel(session, value) {
+      // A picker's first entry is no choice: the CLI's own, which nothing is sent for (review RV2).
+      const model = value === "" ? null : value;
       const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), model } };
       set({ choices });
-      if (reachable(session)) engineCommand(() => ipc().setModel(session, model));
+      if (model !== null && reachable(session)) engineCommand(() => ipc().setModel(session, model));
     },
-    setEffort(session, level) {
-      const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), effort: level } };
+    setEffort(session, value) {
+      const effort = value === "" ? null : value;
+      const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), effort } };
       set({ choices });
-      if (reachable(session)) engineCommand(() => ipc().setEffort(session, level));
+      if (effort !== null && reachable(session)) engineCommand(() => ipc().setEffort(session, effort));
     },
     readEffort(session) {
       engineCommand(() => ipc().readEffort(session));
