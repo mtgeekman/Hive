@@ -58,6 +58,7 @@ describe("format", () => {
         time: null,
         detail,
         launched: false,
+        task: null,
       },
     });
     expect(toolMeta(call({ kind: "lines", lines: 186, total: 186 }))).toBe("186 lines");

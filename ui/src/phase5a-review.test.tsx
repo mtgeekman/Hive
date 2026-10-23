@@ -51,6 +51,7 @@ const result = (text: string, fullLen: number): NonNullable<ToolCall["result"]> 
   time: "2026-10-19T10:00:00.200Z",
   detail: null,
   launched: false,
+  task: null,
 });
 
 async function openWith(blocks: ReplyBlock[]) {

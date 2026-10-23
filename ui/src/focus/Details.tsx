@@ -8,6 +8,7 @@ import { dollars, MODES } from "../chat/live";
 import { sessionName } from "../chat/Tabs";
 import type { FocusFacts, LiveState, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
+import { opens } from "../chat/RightPanel";
 import { useHive } from "../store";
 import { JobRow } from "./Cluster";
 import { jobState, type SessionTone } from "./ring";
@@ -46,6 +47,7 @@ const PRIMARY: Record<SessionTone, string> = {
 
 export function Details({ project, summary, facts, problem, jobs, live, tone, label, up, working, now }: Props) {
   const openSession = useHive((s) => s.openSession);
+  const openSheet = useHive((s) => s.openSheet);
   const select = useHive((s) => s.selectFocusSession);
   const interrupt = useHive((s) => s.interrupt);
   const [all, setAll] = useState(false);
@@ -102,7 +104,20 @@ export function Details({ project, summary, facts, problem, jobs, live, tone, la
         {jobs.length > 0 ? (
           <ul className="focus-jobs">
             {shown.map((job) => (
-              <JobRow key={job.id} job={job} state={jobState(job, up, working)} now={now} />
+              <JobRow
+                key={job.id}
+                job={job}
+                state={jobState(job, up, working)}
+                now={now}
+                onOpen={
+                  opens(job)
+                    ? () => {
+                        openSession(project, summary.id);
+                        openSheet({ session: summary.id, kind: "job", job });
+                      }
+                    : undefined
+                }
+              />
             ))}
           </ul>
         ) : (

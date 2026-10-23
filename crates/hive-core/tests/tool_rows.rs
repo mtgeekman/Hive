@@ -404,7 +404,8 @@ fn facts_come_from_the_active_branch() {
                 detail: None,
                 state: "started".into(),
                 started: time(16),
-                ended: None
+                ended: None,
+                task: None
             },
             SideJob {
                 id: "t7".into(),
@@ -413,7 +414,8 @@ fn facts_come_from_the_active_branch() {
                 detail: Some("map callers".into()),
                 state: "done".into(),
                 started: time(14),
-                ended: time(15)
+                ended: time(15),
+                task: None
             },
         ]
     );

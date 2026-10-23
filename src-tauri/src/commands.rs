@@ -10,6 +10,7 @@ use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
 use hive_core::overview::{CliStatus, Overview};
 use hive_core::render::{PayloadRef, SessionFacts, ToolCall};
+use hive_core::side_job::TaskOutput;
 use hive_core::state::{Counters, SessionPage};
 use hive_core::transcript::open::Payload;
 use tauri::{AppHandle, State, WebviewWindow};
@@ -140,6 +141,29 @@ pub async fn patch(
 #[tauri::command]
 pub async fn facts(hive: Hold<'_>, session: String) -> Result<SessionFacts, String> {
     hive.with_window(move |window| window.facts(&session))
+        .await?
+}
+
+/// The transcript of the subagent a session's tool call `job` started, under its own id, whole.
+#[tauri::command]
+pub async fn open_agent(
+    hive: Hold<'_>,
+    session: String,
+    job: String,
+) -> Result<SessionPage, String> {
+    hive.with_window(move |window| window.open_agent(&session, &job))
+        .await?
+}
+
+/// A session's background task's output, from byte `from` or, without it, its end.
+#[tauri::command]
+pub async fn task_output(
+    hive: Hold<'_>,
+    session: String,
+    task: String,
+    from: Option<u64>,
+) -> Result<TaskOutput, String> {
+    hive.with_window(move |window| window.task_output(&session, &task, from))
         .await?
 }
 

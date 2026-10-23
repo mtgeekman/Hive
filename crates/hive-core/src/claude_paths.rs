@@ -34,6 +34,39 @@ impl ClaudeRoot {
     }
 }
 
+/// Where a session's subagents' transcripts are: `<session>.jsonl`'s `<session>/subagents/`,
+/// each `agent-<id>.jsonl` beside an `agent-<id>.meta.json` that names the tool call that
+/// started it (`toolUseId`; 2.1.296 and 2.1.305).
+pub fn subagents_of(transcript: &Path) -> PathBuf {
+    transcript.with_extension("").join("subagents")
+}
+
+/// Where the CLI writes a background task's output (a shell run in the background, a Monitor):
+/// `<temp>/claude/<project folder>/<session>/tasks/<task>.output`, as p18's result and p19b's
+/// `task_started` named it on 2.1.305. The names come from transcript lines, so each must be a
+/// plain file name (letters, digits, `-`, `_` and `.`, and not `.` or `..`): `None` otherwise.
+pub fn task_output(project_folder: &str, session: &str, task: &str) -> Option<PathBuf> {
+    let plain = |name: &str| {
+        !name.is_empty()
+            && name != "."
+            && name != ".."
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    [project_folder, session, task]
+        .into_iter()
+        .all(plain)
+        .then(|| {
+            std::env::temp_dir()
+                .join("claude")
+                .join(project_folder)
+                .join(session)
+                .join("tasks")
+                .join(format!("{task}.output"))
+        })
+}
+
 /// Opens a file for reading only. Rust's default share mode on Windows lets the CLI keep
 /// writing, renaming and deleting the file while Hive holds the handle.
 pub fn open(path: &Path) -> io::Result<File> {
@@ -43,6 +76,38 @@ pub fn open(path: &Path) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sessions_subagents_and_its_tasks_output() {
+        let transcript = Path::new("base")
+            .join("projects")
+            .join("E--p")
+            .join("s1.jsonl");
+        assert_eq!(
+            subagents_of(&transcript),
+            Path::new("base")
+                .join("projects")
+                .join("E--p")
+                .join("s1")
+                .join("subagents")
+        );
+        let output = task_output("E--Development-Hive-sandbox", "00b5-f3f5", "bg7sovfgs").unwrap();
+        assert_eq!(
+            output,
+            std::env::temp_dir()
+                .join("claude")
+                .join("E--Development-Hive-sandbox")
+                .join("00b5-f3f5")
+                .join("tasks")
+                .join("bg7sovfgs.output")
+        );
+        // A name read from a transcript never leaves the task folder.
+        for bad in ["..", ".", "", "a/b", "a\\b", "C:x", "x y"] {
+            assert_eq!(task_output("E--p", "s1", bad), None, "{bad:?}");
+            assert_eq!(task_output(bad, "s1", "t1"), None, "{bad:?}");
+            assert_eq!(task_output("E--p", bad, "t1"), None, "{bad:?}");
+        }
+    }
 
     #[test]
     fn projects_live_under_the_root() {

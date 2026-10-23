@@ -178,6 +178,7 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
     time: time(seconds),
     detail,
     launched: false,
+    task: null,
   });
   switch (i % 10) {
     case 1:
@@ -274,6 +275,7 @@ export function sampleJobs(session: string, now: number): SideJob[] | null {
     state,
     started: at(started),
     ended: ended === null ? null : at(ended),
+    task: kind === "shell" ? `task-${id}` : null,
   });
   switch (session.slice(session.lastIndexOf("-s"))) {
     case "-s0":
@@ -338,10 +340,11 @@ function sampleFacts(items: Item[]): SessionFacts {
           state,
           started: block.time,
           ended: state === "started" ? null : (block.result?.time ?? null),
+          task: agent ? null : `task-${block.id}`,
         });
       } else if (block.name === "Skill") {
         const state = block.result?.isError ? "failed" : turnOver ? "done" : "started";
-        jobs.push({ id: block.id, kind: "skill", name: block.subject ?? "", detail: null, state, started: block.time, ended: null });
+        jobs.push({ id: block.id, kind: "skill", name: block.subject ?? "", detail: null, state, started: block.time, ended: null, task: null });
       }
     }
   }
@@ -576,6 +579,25 @@ export function createFake(options: FakeOptions = {}): Fake {
       const items = open.get(session);
       if (!items) throw `session ${session} is not open`;
       return factsOf(session, items);
+    },
+    async openAgent(session, job) {
+      fake.calls.push(`openAgent ${session} ${job}`);
+      if (!open.has(session)) throw `session ${session} is not open`;
+      const id = `agent:${job}`;
+      const at = new Date(now).toISOString();
+      const items: Item[] = [
+        { id: `${id}:p`, pos: 0, time: at, abandoned: false, body: { kind: "prompt", text: `The task given to ${job}`, attachments: [], queued: false, source: null } },
+        { id: `${id}:r`, pos: 1000, time: at, abandoned: false, body: { kind: "reply", model: "claude-haiku-5-5", apiError: null, blocks: [{ kind: "text", text: "Working on it." }] } },
+      ];
+      open.set(id, items);
+      return { session: id, items: structuredClone(items), more: false, complete: true };
+    },
+    async taskOutput(session, task, from) {
+      fake.calls.push(`taskOutput ${session} ${task} ${from ?? "end"}`);
+      // The output grows a line each time it is read again.
+      const text = from === null ? "build started\ncompiling\n" : `step ${from}\n`;
+      const start = from ?? 0;
+      return { text, from: start, to: start + text.length, cut: false };
     },
     async fileEdits(session, path) {
       fake.calls.push(`fileEdits ${session} ${path}`);

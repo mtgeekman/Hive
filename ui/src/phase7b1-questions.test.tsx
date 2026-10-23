@@ -138,6 +138,7 @@ describe("an answered question in the history", () => {
         ],
       },
       launched: false,
+      task: null,
     },
   };
 

@@ -24,6 +24,7 @@ use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
 use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::render::{Change, Item, PayloadRef, SessionFacts, ToolCall};
+use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload};
 
 /// Items in one page of a session: the first screen, and each "earlier" step after it.
@@ -515,6 +516,44 @@ impl Window {
     /// [`State::facts`], reading without the state held.
     pub fn facts(&self, id: &str) -> Result<SessionFacts, String> {
         Ok(facts(&self.with(|s| s.session(id))?))
+    }
+
+    /// The transcript of the subagent tool call `job` started in session `session`, opened under
+    /// its own id (`agent:<id>`) so its rows read, grow and fetch payloads as a session's do,
+    /// read whole (a subagent's transcript is short). Reads without the state held.
+    pub fn open_agent(&self, session: &str, job: &str) -> Result<SessionPage, String> {
+        let (file, cache) = self.with(|s| {
+            let file = overview::session_file(&s.index, session).map(Path::to_path_buf);
+            (file, s.cache.clone())
+        });
+        let file = file.ok_or_else(|| format!("there is no session {session}"))?;
+        let (agent, path) = side_job::find_agent(&file, job)
+            .map_err(|e| format!("cannot look for the subagent's transcript: {e}"))?
+            .ok_or("The CLI has written no transcript for this subagent yet.")?;
+        let id = format!("agent:{agent}");
+        let (shared, _) = cache
+            .get_or_open(&id, &mut || OpenTranscript::open(&path))
+            .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let mut open = hold(&shared);
+        while !open.history_done() {
+            open.read_history()
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        }
+        let items = open.model().items();
+        Ok(page(&id, &open, items))
+    }
+
+    /// Session `session`'s background task `task`'s output, from byte `from` (or its end).
+    pub fn task_output(
+        &self,
+        session: &str,
+        task: &str,
+        from: Option<u64>,
+    ) -> Result<TaskOutput, String> {
+        let file = self.with(|s| overview::session_file(&s.index, session).map(Path::to_path_buf));
+        let file = file.ok_or_else(|| format!("there is no session {session}"))?;
+        side_job::read_output(&file, task, from)
+            .map_err(|e| format!("cannot read the task's output: {e}"))
     }
 
     /// [`State::edits`], reading without the state held.

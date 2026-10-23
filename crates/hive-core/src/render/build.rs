@@ -1095,7 +1095,11 @@ impl Transcript {
                                 .and_then(|n| self.recs[n].time.as_deref())
                                 .or(read.and_then(|(_, at)| at)),
                         };
-                        facts.jobs.push(side_job(call, kind, state, time, ended));
+                        let mut job = side_job(call, kind, state, time, ended);
+                        if kind == "shell" {
+                            job.task = result.and_then(|o| o.task.clone());
+                        }
+                        facts.jobs.push(job);
                     } else if call.name == "Skill" {
                         // A skill runs in the session itself: it has no task lines, and it ends
                         // with the turn that loaded it.
@@ -1327,6 +1331,7 @@ impl Transcript {
                 == 1;
             let structured = tool_use_result.filter(|_| single);
             let launched = structured.as_ref().is_some_and(|r| r.launched);
+            let task = structured.as_ref().and_then(|r| r.task.clone());
             let detail = structured.as_ref().and_then(detail);
             let mut results = Vec::new();
             for (j, block) in blocks.iter().enumerate() {
@@ -1343,6 +1348,7 @@ impl Transcript {
                                 time: None,
                                 detail: detail.clone(),
                                 launched,
+                                task: task.clone(),
                             },
                         ));
                     }
@@ -1621,6 +1627,7 @@ fn side_job(
         state: state.into(),
         started: started.map(str::to_owned),
         ended: ended.map(str::to_owned),
+        task: None,
     }
 }
 

@@ -64,6 +64,7 @@ const result = (text: string, extra: Partial<NonNullable<ToolCall["result"]>> = 
   time: "2026-10-19T10:00:04.200Z",
   detail: null,
   launched: false,
+  task: null,
   ...extra,
 });
 

@@ -60,6 +60,8 @@ fn main() {
             commands::set_model,
             commands::set_effort,
             commands::file_edits,
+            commands::open_agent,
+            commands::task_output,
             commands::read_effort,
             commands::set_mode,
             commands::stop_session,

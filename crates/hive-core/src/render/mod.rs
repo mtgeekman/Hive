@@ -164,6 +164,9 @@ pub struct ToolOutcome {
     /// The result only says a job began in the background (an asynchronous subagent, a shell
     /// run in the background); how it ended comes later, in a task notification.
     pub launched: bool,
+    /// The background task the call started (a shell's or a Monitor's), whose output the CLI
+    /// writes to a file of its own.
+    pub task: Option<String>,
 }
 
 /// A tool result's summary, read from its shape rather than the tool's name, so it does not
@@ -302,6 +305,9 @@ pub struct SideJob {
     /// When the notification or result that ended it was written; `None` while `started`, and
     /// for a skill.
     pub ended: Option<String>,
+    /// A shell's background task, whose output its sheet shows; `None` for the others, and until
+    /// the call's result is read.
+    pub task: Option<String>,
 }
 
 /// What the UI applies to its copy of the items.

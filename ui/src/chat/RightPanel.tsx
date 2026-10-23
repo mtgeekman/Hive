@@ -45,7 +45,9 @@ export function sideJobs(history: SideJob[], live: LiveState | undefined): SideJ
   const byCall = new Map(live.jobs.filter((j) => j.toolUseId).map((j) => [j.toolUseId!, j]));
   const merged = history.map((job) => {
     const now = byCall.get(job.id);
-    return now && job.state === "started" ? { ...job, state: now.state, ended: job.ended ?? at(now.endedMs) } : job;
+    if (!now) return job;
+    const task = job.task ?? (job.kind === "shell" ? now.taskId : null);
+    return job.state === "started" ? { ...job, state: now.state, ended: job.ended ?? at(now.endedMs), task } : { ...job, task };
   });
   const known = new Set(history.map((job) => job.id));
   const fresh: SideJob[] = live.jobs
@@ -58,6 +60,7 @@ export function sideJobs(history: SideJob[], live: LiveState | undefined): SideJ
       state: job.state,
       started: at(job.startedMs),
       ended: at(job.endedMs),
+      task: job.kind === "shell" ? job.taskId : null,
     }));
   return [...fresh, ...merged];
 }
@@ -65,6 +68,11 @@ export function sideJobs(history: SideJob[], live: LiveState | undefined): SideJ
 /** A time the engine read, as the transcript writes times. */
 function at(ms: number | null): string | null {
   return ms === null ? null : new Date(ms).toISOString();
+}
+
+/** Whether a side job opens in the sheet: a subagent's transcript, or a shell's output; a skill runs in the session itself. */
+export function opens(job: SideJob): boolean {
+  return job.kind === "agent" || job.kind === "shell";
 }
 
 /** What kind of side job, in words. */
@@ -130,21 +138,40 @@ export function RightPanel({ session, summary, root }: { session: string; summar
         <h2>Side jobs</h2>
         {everyJob.length > 0 ? (
           <ul className="jobs">
-            {jobs.map((job) => (
-              <li key={job.id} className={`job ${job.state}`}>
-                <span className="job-hex hex" aria-hidden="true" />
-                <div className="job-text">
-                  <div className="job-line">
-                    <span className="mono job-name">{job.name}</span>
-                    <span className="mono job-state">{job.state}</span>
+            {jobs.map((job) => {
+              const row = (
+                <>
+                  <span className="job-hex hex" aria-hidden="true" />
+                  <div className="job-text">
+                    <div className="job-line">
+                      <span className="mono job-name">{job.name}</span>
+                      <span className="mono job-state">{job.state}</span>
+                    </div>
+                    <span className="job-detail">
+                      {jobKind(job.kind)}
+                      {job.detail ? ` · ${job.detail}` : ""}
+                    </span>
                   </div>
-                  <span className="job-detail">
-                    {jobKind(job.kind)}
-                    {job.detail ? ` · ${job.detail}` : ""}
-                  </span>
-                </div>
-              </li>
-            ))}
+                </>
+              );
+              const open = sheet?.kind === "job" && sheet.job.id === job.id;
+              return (
+                <li key={job.id} className={`job ${job.state}`}>
+                  {opens(job) ? (
+                    <button
+                      type="button"
+                      className={`job-open${open ? " open" : ""}`}
+                      aria-label={`${job.name}: see what it is doing`}
+                      onClick={() => openSheet({ session, kind: "job", job })}
+                    >
+                      {row}
+                    </button>
+                  ) : (
+                    row
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="panel-empty">No side jobs in this session.</p>

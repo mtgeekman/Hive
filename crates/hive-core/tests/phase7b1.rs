@@ -1,11 +1,14 @@
 //! Phase 7b.1, from the user's first days on Hive: the context figure after `/compact` (issue
 //! 2026-10-22: the right panel still read 403k after compacting), and a changed file's edits,
-//! which the right panel opens (enhancement 2026-10-22).
+//! which the right panel opens (enhancement 2026-10-22), and a subagent's own transcript, which
+//! its side job opens (enhancement 2026-10-22).
 
 use std::fs;
 use std::path::PathBuf;
 
-use hive_core::render::{SessionFacts, ToolCall, ToolDetail, Transcript};
+use hive_core::claude_paths::ClaudeRoot;
+use hive_core::render::{ItemBody, ReplyBlock, SessionFacts, ToolCall, ToolDetail, Transcript};
+use hive_core::state::{State, Window};
 use hive_core::transcript::open::OpenTranscript;
 use serde_json::{Value, json};
 
@@ -233,4 +236,101 @@ fn the_edits_agree_with_the_changed_files() {
         })
         .sum();
     assert_eq!(added, a.added);
+}
+
+/// A Claude root holding one recorded probe's sessions, their subagents' folders included.
+fn root_with(version: &str, probe: &str) -> (tempfile::TempDir, String) {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let path = entry.unwrap().path();
+            let dest = to.join(path.file_name().unwrap());
+            if path.is_dir() {
+                copy(&path, &dest);
+            } else {
+                fs::copy(&path, &dest).unwrap();
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(format!("cli-{version}/transcripts/{probe}"));
+    copy(
+        &from,
+        &dir.path()
+            .join("claude/projects/E--Development-Hive-sandbox"),
+    );
+    let session = fs::read_dir(&from)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .unwrap();
+    let id = session.file_stem().unwrap().to_string_lossy().into_owned();
+    (dir, id)
+}
+
+/// The tool call that started p16's subagent, as its meta file names it.
+fn agent_call(dir: &std::path::Path, session: &str) -> String {
+    let agents = dir.join(format!(
+        "claude/projects/E--Development-Hive-sandbox/{session}/subagents"
+    ));
+    let meta = fs::read_dir(&agents)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().ends_with(".meta.json"))
+        .unwrap();
+    let meta: Value = serde_json::from_slice(&fs::read(meta).unwrap()).unwrap();
+    meta["toolUseId"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_subagent_opens_as_a_transcript_of_its_own() {
+    for version in hive_protocol::TESTED {
+        let version = version.to_string();
+        let (dir, session) = root_with(&version, "p16-subagent");
+        let window = Window::new(State::open(
+            ClaudeRoot::at(dir.path().join("claude")),
+            &dir.path().join("Hive"),
+        ));
+        let job = agent_call(dir.path(), &session);
+        let page = window.open_agent(&session, &job).unwrap();
+        assert!(
+            page.session.starts_with("agent:"),
+            "{version}: {}",
+            page.session
+        );
+        assert!(page.complete, "{version}: read whole");
+        let prompts: Vec<&str> = page
+            .items
+            .iter()
+            .filter_map(|i| match &i.body {
+                ItemBody::Prompt(p) => Some(p.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        // The probe's task, as each version's run worded it.
+        assert!(
+            prompts.len() == 1 && prompts[0].starts_with("Reply with the number 4"),
+            "{version}: {prompts:?}"
+        );
+        let replies: String = page
+            .items
+            .iter()
+            .filter_map(|i| match &i.body {
+                ItemBody::Reply(r) => Some(&r.blocks),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|b| match b {
+                ReplyBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(replies.contains('4'), "{version}: {replies:?}");
+        // Opened under its id, it grows as a session does.
+        assert!(window.follow(&page.session).unwrap().changes.is_empty());
+        // A call that started no subagent has none to open.
+        assert!(window.open_agent(&session, "toolu_none").is_err());
+    }
 }

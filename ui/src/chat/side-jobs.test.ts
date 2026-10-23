@@ -13,6 +13,7 @@ const history = (id: string, state: string): SideJob => ({
   state,
   started: "2026-10-21T10:00:00.000Z",
   ended: null,
+  task: null,
 });
 
 const live = (jobs: LiveJob[]): LiveState => ({ jobs }) as unknown as LiveState;

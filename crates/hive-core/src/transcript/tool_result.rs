@@ -19,6 +19,7 @@
 //!   or a shell run in the background (`backgroundTaskId`).
 //! - AskUserQuestion: `questions`, and `answers`, an object from each question's text to the
 //!   answer (probe p29, 2.1.305).
+//! - A background task's id: a shell's `backgroundTaskId`, a Monitor's `taskId` (p18, p19b).
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -48,6 +49,8 @@ pub struct ToolUseResult {
     pub launched: bool,
     /// AskUserQuestion: each question's text and its answer, in the order written.
     pub answers: Vec<(String, String)>,
+    /// The background task the call started: a shell's or a Monitor's.
+    pub task: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -314,7 +317,13 @@ impl Shape for ToolUseResult {
                     r.launched |= status.as_deref() == Some("async_launched");
                 }
                 "backgroundTaskId" => {
-                    r.launched |= map.next_value::<Lenient<String>>()?.0.is_some();
+                    let task = map.next_value::<Lenient<String>>()?.0;
+                    r.launched |= task.is_some();
+                    r.task = r.task.take().or(task);
+                }
+                "taskId" => {
+                    let task = map.next_value::<Lenient<String>>()?.0;
+                    r.task = r.task.take().or(task);
                 }
                 "answers" => {
                     r.answers = map

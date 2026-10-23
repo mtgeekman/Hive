@@ -13,6 +13,7 @@ const job = (id: string, state: string, kind = "agent", started: string | null =
   state,
   started,
   ended,
+  task: null,
 });
 
 const summary = (live: SessionSummary["live"]): SessionSummary => ({ id: "s", title: null, lastPrompt: null, modifiedMs: 0, live });

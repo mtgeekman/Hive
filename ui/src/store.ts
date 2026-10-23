@@ -165,6 +165,11 @@ export type HiveStore = {
   loadPatch(session: string, source: PayloadRef): void;
   openSheet(sheet: Sheet): void;
   closeSheet(): void;
+  /**
+   * Opens the transcript of the subagent the session's call `job` started, for the sheet to show
+   * as a conversation of its own; resolves to its id, and rejects with why it cannot be opened.
+   */
+  openAgent(session: string, job: string): Promise<string>;
   setExpanded(key: string, open: boolean): void;
   setPlace(session: string, place: Place): void;
   openLink(url: string): void;
@@ -685,6 +690,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     closeSheet() {
       set({ sheet: null });
+    },
+    async openAgent(session, job) {
+      const page = await ipc().openAgent(session, job);
+      const opened: SessionState = { items: page.items, more: page.more, complete: page.complete, loading: false, waiting: false, error: null };
+      set({ sessions: { ...get().sessions, [page.session]: opened } });
+      return page.session;
     },
     loadPatch(session, source) {
       fetchOnce(

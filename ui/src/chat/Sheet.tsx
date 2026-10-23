@@ -1,31 +1,62 @@
 // The sheet over a session's conversation (Phase 7b.1): a changed file's edits from the session,
-// as the chat's own rows show them. Close, or Esc, takes it away; the conversation is under it.
+// as the chat's own rows show them, or a side job: a subagent's own transcript, shown as a
+// conversation, or a background shell's output. A job that runs is followed. Close, or Esc,
+// takes the sheet away; the conversation is under it.
 
-import { useEffect, useState } from "react";
-import type { ToolCall } from "../generated/core";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { SideJob, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { type Sheet as Shown, useHive } from "../store";
 import { relativePath } from "./format";
+import { jobKind, sideJobs } from "./RightPanel";
 import { ToolRow } from "./ToolRow";
+import { Transcript } from "./Transcript";
+
+/** How often a running job is read again. */
+export const FOLLOW_MS = 1000;
+/** The most of a shell's output the sheet keeps, in characters: its end. */
+export const OUTPUT_KEPT = 200_000;
 
 export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
   const close = useHive((s) => s.closeSheet);
-  const what = sheet.kind === "file" ? "Edits to" : "Side job";
+  const history = useHive((s) => s.facts[sheet.session]?.jobs);
+  const live = useHive((s) => s.live[sheet.session]);
+  // A job's state as it is now, not as it was when the sheet opened.
+  const job = useMemo(() => {
+    if (sheet.kind !== "job") return null;
+    return sideJobs(history ?? [], live).find((j) => j.id === sheet.job.id) ?? sheet.job;
+  }, [sheet, history, live]);
+  const what = job ? jobKind(job.kind) : "Edits to";
   const title = sheet.kind === "file" ? relativePath(sheet.path, root) : sheet.job.name;
   return (
     <section className="sheet" aria-label={`${what} ${title}`}>
       <div className="sheet-head">
         <div className="sheet-titles">
-          <span className="sheet-what">{what}</span>
-          <span className="sheet-title mono" title={sheet.kind === "file" ? sheet.path : undefined}>
+          <span className="sheet-what">{job ? what.charAt(0).toUpperCase() + what.slice(1) : what}</span>
+          <span className="sheet-title mono" title={sheet.kind === "file" ? sheet.path : (job?.detail ?? undefined)}>
             {title}
           </span>
+          {job && <span className="sheet-state mono">{job.state}</span>}
         </div>
         <button type="button" className="button" onClick={close}>
           Close <kbd>Esc</kbd>
         </button>
       </div>
-      <div className="sheet-body">{sheet.kind === "file" && <FileEdits session={sheet.session} path={sheet.path} root={root} />}</div>
+      {sheet.kind === "file" && (
+        <div className="sheet-body">
+          <FileEdits session={sheet.session} path={sheet.path} root={root} />
+        </div>
+      )}
+      {job?.kind === "agent" && <AgentTranscript key={job.id} session={sheet.session} job={job} root={root} />}
+      {job?.kind === "shell" && (
+        <div className="sheet-body">
+          {job.task ? (
+            <ShellOutput key={job.task} session={sheet.session} task={job.task} running={job.state === "started"} />
+          ) : (
+            <p className="sheet-empty">Hive does not know this shell's task yet, so it cannot find its output.</p>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -65,6 +96,128 @@ function FileEdits({ session, path, root }: { session: string; path: string; roo
       {edits.map((call) => (
         <ToolRow key={call.id} session={session} call={call} root={root} />
       ))}
+    </>
+  );
+}
+
+/**
+ * A subagent's own transcript, as the chat shows a session's: opened under its own id, and read
+ * again as it grows while the subagent runs. One the CLI has not written yet is looked for again.
+ */
+function AgentTranscript({ session, job, root }: { session: string; job: SideJob; root: string | null }) {
+  const openAgent = useHive((s) => s.openAgent);
+  const followSession = useHive((s) => s.followSession);
+  const [view, setView] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const running = job.state === "started";
+  useEffect(() => {
+    if (view) return;
+    let current = true;
+    const look = () =>
+      openAgent(session, job.id).then(
+        (id) => {
+          if (current) setView(id);
+        },
+        (e: unknown) => {
+          if (current) setProblem(errorText(e));
+        },
+      );
+    void look();
+    const timer = running ? setInterval(() => void look(), FOLLOW_MS) : null;
+    return () => {
+      current = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [session, job.id, running, view, openAgent]);
+  useEffect(() => {
+    if (!view || !running) return;
+    const timer = setInterval(() => void followSession(view), FOLLOW_MS);
+    return () => clearInterval(timer);
+  }, [view, running, followSession]);
+  if (!view) {
+    return (
+      <div className="sheet-body">
+        <p className="sheet-empty">{problem ?? "Reading the subagent's transcript…"}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="sheet-conversation">
+      <Transcript session={view} root={root} />
+    </div>
+  );
+}
+
+/** A background shell's output: its end, then what it adds while it runs. */
+function ShellOutput({ session, task, running }: { session: string; task: string; running: boolean }) {
+  const [text, setText] = useState<string | null>(null);
+  const [cut, setCut] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const next = useRef<number | null>(null);
+  const reading = useRef(false);
+  const scroller = useRef<HTMLPreElement>(null);
+  const atEnd = useRef(true);
+  useEffect(() => {
+    let current = true;
+    const read = () => {
+      if (reading.current) return;
+      reading.current = true;
+      const from = next.current;
+      ipc()
+        .taskOutput(session, task, from)
+        .then(
+          (out) => {
+            if (!current) return;
+            // A first read, or a file written again, starts the text afresh.
+            const fresh = from === null || out.from !== from;
+            setText((shown) => {
+              const whole = fresh ? out.text : (shown ?? "") + out.text;
+              return whole.length > OUTPUT_KEPT ? whole.slice(whole.length - OUTPUT_KEPT) : whole;
+            });
+            setCut((was) => (fresh ? out.cut : was) || (fresh ? out.text.length : 0) > OUTPUT_KEPT);
+            setProblem(null);
+            next.current = out.to;
+          },
+          (e: unknown) => {
+            if (current) setProblem(errorText(e));
+          },
+        )
+        .finally(() => {
+          reading.current = false;
+        });
+    };
+    read();
+    const timer = running ? setInterval(read, FOLLOW_MS) : null;
+    return () => {
+      current = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [session, task, running]);
+  // New output keeps the end in view, unless the user scrolled up to read.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [text]);
+  if (problem && text === null) return <p className="sheet-empty">Hive could not read the output: {problem}</p>;
+  if (text === null) return <p className="sheet-empty">Reading the output…</p>;
+  return (
+    <>
+      {cut && <p className="sheet-note">The start of the output is not shown.</p>}
+      {text === "" ? (
+        <p className="sheet-empty">{running ? "No output yet." : "No output."}</p>
+      ) : (
+        <pre
+          ref={scroller}
+          className="tool-output sheet-output"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          }}
+        >
+          {text}
+        </pre>
+      )}
+      {problem && <p className="sheet-empty">Hive could not read more of the output: {problem}</p>}
     </>
   );
 }

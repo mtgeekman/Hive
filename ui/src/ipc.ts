@@ -21,6 +21,7 @@ import type {
   SessionPage,
   Target,
   TerminalInfo,
+  TaskOutput,
   TextDelta,
   ToolCall,
   Whereabouts,
@@ -74,6 +75,10 @@ export interface Ipc {
   facts(session: string): Promise<SessionFacts>;
   /** An open session's edits to one of its changed files, in session order. */
   fileEdits(session: string, path: string): Promise<ToolCall[]>;
+  /** The transcript of the subagent a session's call `job` started, whole, under its own id. */
+  openAgent(session: string, job: string): Promise<SessionPage>;
+  /** A session's background task's output, from byte `from`, or its end when `from` is null. */
+  taskOutput(session: string, task: string, from: number | null): Promise<TaskOutput>;
   /** Opens a link in the user's browser; the shell refuses anything but http, https and mailto. */
   openLink(url: string): Promise<void>;
   /** Every live session's state, for a UI that has just loaded. */
@@ -170,6 +175,8 @@ export const tauriIpc: Ipc = {
   patch: (session, source) => invoke("patch", { session, source }),
   facts: (session) => invoke("facts", { session }),
   fileEdits: (session, path) => invoke("file_edits", { session, path }),
+  openAgent: (session, job) => invoke("open_agent", { session, job }),
+  taskOutput: (session, task, from) => invoke("task_output", { session, task, from }),
   openLink: (url) => invoke("open_link", { url }),
   liveStates: () => invoke("live_states"),
   warm: (target) => invoke("warm", { target }),

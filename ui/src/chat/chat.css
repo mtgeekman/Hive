@@ -333,6 +333,49 @@
   padding: 12px 24px 24px;
 }
 
+/* A subagent's transcript fills the sheet as the conversation fills the chat. */
+.sheet-conversation {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet-state {
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.sheet-output {
+  max-height: none;
+  margin: 0;
+  overflow: auto;
+}
+
+.job-open,
+.focus-job-open {
+  display: flex;
+  align-items: flex-start;
+  gap: inherit;
+  width: 100%;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.job-open:hover,
+.job-open.open,
+.focus-job-open:hover {
+  background: var(--hover-ground);
+}
+
 .sheet-note,
 .sheet-empty {
   margin: 0 0 10px;

@@ -74,6 +74,7 @@ describe("phase 6 review", () => {
         time: at(1),
         detail: null,
         launched: false,
+        task: null,
       },
     });
     expect(stateLabel(call("Monitor", "shell"), "done")).toBe("done");

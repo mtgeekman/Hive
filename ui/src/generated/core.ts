@@ -108,7 +108,12 @@ detail: ToolDetail | null,
  * The result only says a job began in the background (an asynchronous subagent, a shell
  * run in the background); how it ended comes later, in a task notification.
  */
-launched: boolean, };
+launched: boolean, 
+/**
+ * The background task the call started (a shell's or a Monitor's), whose output the CLI
+ * writes to a file of its own.
+ */
+task: string | null, };
 
 export type ToolDetail = { "kind": "lines", lines: number, total: number | null, } | { "kind": "matches", files: number, lines: number | null, } | { "kind": "patch", added: number, removed: number, 
 /**
@@ -222,7 +227,12 @@ started: string | null,
  * When the notification or result that ended it was written; `None` while `started`, and
  * for a skill.
  */
-ended: string | null, };
+ended: string | null, 
+/**
+ * A shell's background task, whose output its sheet shows; `None` for the others, and until
+ * the call's result is read.
+ */
+task: string | null, };
 
 export type Diagnostics = { lines: number, 
 /**
@@ -658,3 +668,13 @@ project: string,
 shell: string, state: TerminalState, };
 
 export type TerminalState = { "kind": "running" } | { "kind": "exited", code: number | null, };
+
+export type TaskOutput = { text: string, from: number, 
+/**
+ * Where the next read starts.
+ */
+to: number, 
+/**
+ * The file holds output before `from` that was not read.
+ */
+cut: boolean, };
