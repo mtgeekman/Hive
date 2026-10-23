@@ -5,6 +5,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  CallRecord,
   Cell,
   Change,
   Choice,
@@ -19,6 +20,7 @@ import type {
   Placement,
   SessionFacts,
   SessionPage,
+  Streams,
   Target,
   TerminalInfo,
   TaskOutput,
@@ -79,6 +81,12 @@ export interface Ipc {
   openAgent(session: string, job: string): Promise<SessionPage>;
   /** A session's background task's output, from byte `from`, or its end when `from` is null. */
   taskOutput(session: string, task: string, from: number | null): Promise<TaskOutput>;
+  /** An open session's tool calls, slim: its table and timeline. */
+  toolCalls(session: string): Promise<CallRecord[]>;
+  /** One tool call of an open session, whole: the inspector's. */
+  toolCall(session: string, call: string): Promise<ToolCall>;
+  /** A shell's stdout and stderr apart; `source` is its result's preview source. */
+  shellStreams(session: string, source: PayloadRef): Promise<Streams | null>;
   /** Opens a link in the user's browser; the shell refuses anything but http, https and mailto. */
   openLink(url: string): Promise<void>;
   /** Every live session's state, for a UI that has just loaded. */
@@ -176,6 +184,9 @@ export const tauriIpc: Ipc = {
   fileEdits: (session, path) => invoke("file_edits", { session, path }),
   openAgent: (session, job) => invoke("open_agent", { session, job }),
   taskOutput: (session, task, from) => invoke("task_output", { session, task, from }),
+  toolCalls: (session) => invoke("tool_calls", { session }),
+  toolCall: (session, call) => invoke("tool_call", { session, call }),
+  shellStreams: (session, source) => invoke("shell_streams", { session, source }),
   openLink: (url) => invoke("open_link", { url }),
   liveStates: () => invoke("live_states"),
   warm: (target) => invoke("warm", { target }),

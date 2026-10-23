@@ -183,6 +183,27 @@ export function RightPanel({ session, summary, root }: { session: string; summar
         )}
       </section>
       <section>
+        <h2>Tool calls</h2>
+        <div className="calls-links">
+          <button
+            type="button"
+            className={`panel-more${sheet?.kind === "calls" && sheet.view === "table" ? " open" : ""}`}
+            aria-label="Tool calls as a table"
+            onClick={() => openSheet({ session, kind: "calls", view: "table" })}
+          >
+            Table
+          </button>
+          <button
+            type="button"
+            className={`panel-more${sheet?.kind === "calls" && sheet.view === "timeline" ? " open" : ""}`}
+            aria-label="Tool calls on a timeline"
+            onClick={() => openSheet({ session, kind: "calls", view: "timeline" })}
+          >
+            Timeline
+          </button>
+        </div>
+      </section>
+      <section>
         <h2>Changed files</h2>
         {facts && facts.files.length > 0 ? (
           <ul className="files">

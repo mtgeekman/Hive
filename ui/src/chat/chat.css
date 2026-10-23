@@ -383,6 +383,291 @@
   color: var(--text-faint);
 }
 
+/* A tool row's head, and Open beside it (Phase 7b.2). */
+.tool-line {
+  display: flex;
+  align-items: stretch;
+}
+
+.tool-line .tool-head {
+  flex: 1;
+  min-width: 0;
+}
+
+.tool-open {
+  flex: none;
+  padding: 0 12px;
+  background: transparent;
+  border: 0;
+  border-left: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.tool-open:hover {
+  background: var(--hover-ground);
+  color: var(--blue-text);
+}
+
+/* The inspector: one tool call whole. */
+.inspector-subject {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.inspector-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin: 0 0 16px;
+  font-size: 12px;
+}
+
+.inspector-facts dt {
+  color: var(--text-faint);
+}
+
+.inspector-facts dd {
+  margin: 0;
+  color: var(--text-soft);
+}
+
+.inspector-section {
+  margin-bottom: 18px;
+}
+
+.inspector-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.inspector-section-head h3 {
+  flex: 1;
+  margin: 0 0 4px;
+  font-family: var(--font-label);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.inspector-path {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--blue-text);
+  overflow-wrap: anywhere;
+}
+
+.inspector-args {
+  margin: 0 0 8px;
+}
+
+.inspector-arg {
+  display: grid;
+  grid-template-columns: minmax(90px, max-content) minmax(0, 1fr);
+  gap: 12px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+.inspector-arg dt {
+  color: var(--text-faint);
+}
+
+.inspector-arg dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inspector-block {
+  margin: 8px 0;
+  padding: 8px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--ground);
+}
+
+.inspector-text {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  max-height: 480px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--ground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inspector-stream {
+  margin: 8px 0 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-faint);
+}
+
+/* A session's calls: a table with each tool's totals, or a timeline. */
+.calls-links {
+  display: flex;
+  gap: 14px;
+}
+
+.panel-more.open {
+  color: var(--blue-text);
+}
+
+.calls-views {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.calls-views [aria-selected="true"],
+.timeline-tools [aria-pressed="true"] {
+  color: var(--honey-text);
+  border-color: var(--honey-edge);
+}
+
+.calls-table {
+  width: 100%;
+  margin-bottom: 14px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.calls-table th {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--hairline);
+  font-weight: 400;
+  color: var(--text-faint);
+  text-align: left;
+}
+
+.calls-table td {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+
+.calls-table tr.chosen td,
+.calls-table tr:hover td {
+  background: var(--hover-ground);
+}
+
+.calls-table tr.failed td {
+  color: var(--coral);
+}
+
+.calls-filter,
+.calls-open {
+  padding: 0;
+  max-width: 100%;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.calls-list td:nth-child(2) {
+  width: 100%;
+  max-width: 0;
+}
+
+.calls-subject {
+  color: var(--text-faint);
+}
+
+.timeline-tools {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.timeline-tools .sheet-note {
+  flex: 1;
+  margin: 0;
+}
+
+.timeline {
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+
+.timeline-field {
+  position: relative;
+}
+
+.timeline-bar {
+  position: absolute;
+  height: 18px;
+  padding: 0 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: #2b4560;
+  color: var(--blue-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 18px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.timeline-bar.shell {
+  background: #3b3420;
+  color: var(--honey-text);
+}
+
+.timeline-bar.file {
+  background: #23402f;
+  color: #b9e2c9;
+}
+
+.timeline-bar.agent {
+  background: #3a2c4d;
+  color: #d9c8f0;
+}
+
+.timeline-bar.rustwiki,
+.timeline-bar.mcp {
+  background: #20414a;
+  color: #bde3ec;
+}
+
+.timeline-bar.failed {
+  background: var(--coral-ground);
+  color: var(--coral);
+  outline: 1px solid var(--coral-edge);
+}
+
+.timeline-bar.open {
+  opacity: 0.7;
+  border-right: 2px dashed var(--text-faint);
+}
+
+.timeline-bar:hover {
+  outline: 1px solid var(--blue);
+  z-index: 1;
+}
+
+.timeline-gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--edge-strong);
+}
+
 .chat-scroll {
   flex: 1 1 0;
   min-height: 0;

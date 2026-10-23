@@ -1,7 +1,8 @@
 // One tool call in a reply, as the design canvas draws it: a one-line row (name, subject, what
 // the result says, how long it took) that opens onto its output; an edit shows its diff; a call
 // that started a subagent or a background shell shows as a side-job notice, which opens the job
-// in the sheet and holds the subagent's report behind Expand (Phase 7b.2).
+// in the sheet and holds the subagent's report behind Expand (Phase 7b.2). A row keeps its quick
+// look, and Open shows the call whole in the inspector (Phase 7b.2, decided 2026-10-23).
 
 import { memo, type ReactNode } from "react";
 import type { SideJob, ToolCall } from "../generated/core";
@@ -19,7 +20,7 @@ type Props = { session: string; call: ToolCall; root: string | null };
 
 const encoder = new TextEncoder();
 
-function utf8Bytes(text: string): number {
+export function utf8Bytes(text: string): number {
   return encoder.encode(text).length;
 }
 
@@ -160,6 +161,21 @@ export function HandbackRow({ session, id, name, report }: { session: string; id
   );
 }
 
+/** Shows the call whole in the inspector, in the sheet over the conversation. */
+function OpenCall({ session, call }: { session: string; call: ToolCall }) {
+  const openSheet = useHive((s) => s.openSheet);
+  return (
+    <button
+      type="button"
+      className="tool-open"
+      aria-label={`Open ${call.name} in the inspector`}
+      onClick={() => openSheet({ session, kind: "call", call: call.id, name: call.name, back: null })}
+    >
+      Open
+    </button>
+  );
+}
+
 function useOpen(session: string, id: string, initial: boolean): [boolean, () => void] {
   const key = rowKey(session, id);
   const stored = useHive((s) => s.expanded[key]);
@@ -168,7 +184,7 @@ function useOpen(session: string, id: string, initial: boolean): [boolean, () =>
   return [open, () => setExpanded(key, !open)];
 }
 
-function PatchLines({ lines }: { lines: string[] }) {
+export function PatchLines({ lines }: { lines: string[] }) {
   return (
     <div className="diff">
       {lines.map((line, i) => {
@@ -196,14 +212,17 @@ function EditRow({ session, call, root }: Props) {
   const took = duration(call.time, result.time);
   return (
     <div className="tool">
-      <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
-        <span className="tool-name">{call.name}</span>{" "}
-        <span className="tool-subject">{call.subject ? relativePath(call.subject, root) : ""}</span>{" "}
-        {detail.created && <span className="tool-meta">new file </span>}
-        <span className="diff-added mono">+{detail.added}</span>{" "}
-        <span className="diff-removed mono">−{detail.removed}</span>{" "}
-        {took && <span className="tool-meta">{took}</span>}
-      </button>
+      <div className="tool-line">
+        <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+          <span className="tool-name">{call.name}</span>{" "}
+          <span className="tool-subject">{call.subject ? relativePath(call.subject, root) : ""}</span>{" "}
+          {detail.created && <span className="tool-meta">new file </span>}
+          <span className="diff-added mono">+{detail.added}</span>{" "}
+          <span className="diff-removed mono">−{detail.removed}</span>{" "}
+          {took && <span className="tool-meta">{took}</span>}
+        </button>
+        <OpenCall session={session} call={call} />
+      </div>
       {open && (
         <div className="tool-body">
           <PatchLines lines={lines} />
@@ -231,9 +250,12 @@ function AnswersRow({ session, call }: { session: string; call: ToolCall }) {
   if (detail?.kind !== "answers") return null;
   return (
     <div className="tool">
-      <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
-        <span className="tool-name">Asked</span> <span className="tool-subject">{call.subject ?? ""}</span>
-      </button>
+      <div className="tool-line">
+        <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+          <span className="tool-name">Asked</span> <span className="tool-subject">{call.subject ?? ""}</span>
+        </button>
+        <OpenCall session={session} call={call} />
+      </div>
       {open && (
         <dl className="tool-body answers">
           {detail.answers.map((a) => (
@@ -316,14 +338,17 @@ function PlainRow({ session, call, root }: Props) {
   const took = result ? duration(call.time, result.time) : null;
   return (
     <div className={`tool${result?.isError ? " failed" : ""}`}>
-      <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
-        <span className="tool-name">{call.name}</span>{" "}
-        <span className="tool-subject">{subject}</span>{" "}
-        {meta && <span className="tool-meta">{meta} </span>}
-        {result === null && <span className="tool-meta">{running ? "running…" : "no result"}</span>}
-        {result?.isError && <span className="tool-failed mono">failed </span>}
-        {took && <span className="tool-meta">{took}</span>}
-      </button>
+      <div className="tool-line">
+        <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+          <span className="tool-name">{call.name}</span>{" "}
+          <span className="tool-subject">{subject}</span>{" "}
+          {meta && <span className="tool-meta">{meta} </span>}
+          {result === null && <span className="tool-meta">{running ? "running…" : "no result"}</span>}
+          {result?.isError && <span className="tool-failed mono">failed </span>}
+          {took && <span className="tool-meta">{took}</span>}
+        </button>
+        <OpenCall session={session} call={call} />
+      </div>
       {open && (
         <div className="tool-body">
           {call.subject === null && <pre className="tool-input">{call.input.text}</pre>}

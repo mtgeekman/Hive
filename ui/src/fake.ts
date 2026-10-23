@@ -604,6 +604,49 @@ export function createFake(options: FakeOptions = {}): Fake {
       const start = from ?? 0;
       return { text, from: start, to: start + text.length, cut: false };
     },
+    async toolCalls(session) {
+      fake.calls.push(`toolCalls ${session}`);
+      const items = open.get(session);
+      if (!items) throw `session ${session} is not open`;
+      // As core lists them: every call of the replies read, slim, in order.
+      return items.flatMap((item) =>
+        item.body.kind === "reply" && !item.abandoned
+          ? item.body.blocks.flatMap((b) =>
+              b.kind === "tool"
+                ? [
+                    {
+                      id: b.id,
+                      name: b.name,
+                      subject: b.subject,
+                      item: item.id,
+                      started: b.time,
+                      ended: b.result?.time ?? null,
+                      failed: b.result?.isError ?? false,
+                      job: b.job,
+                      inputBytes: b.input.fullLen,
+                      outputBytes: b.result?.text.fullLen ?? null,
+                    },
+                  ]
+                : [],
+            )
+          : [],
+      );
+    },
+    async toolCall(session, call) {
+      fake.calls.push(`toolCall ${session} ${call}`);
+      const items = open.get(session);
+      if (!items) throw `session ${session} is not open`;
+      for (const item of items) {
+        if (item.body.kind !== "reply") continue;
+        const found = item.body.blocks.find((b) => b.kind === "tool" && b.id === call);
+        if (found?.kind === "tool") return structuredClone(found);
+      }
+      throw `session ${session} has no tool call ${call} read`;
+    },
+    async shellStreams(session, source) {
+      fake.calls.push(`shellStreams ${session} ${source.offset}`);
+      return { stdout: `stdout at ${source.offset}`, stderr: "warning: one", interrupted: false, exitNote: null };
+    },
     async fileEdits(session, path) {
       fake.calls.push(`fileEdits ${session} ${path}`);
       const items = open.get(session);

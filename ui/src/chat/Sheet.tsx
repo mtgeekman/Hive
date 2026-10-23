@@ -1,14 +1,17 @@
 // The sheet over a session's conversation (Phase 7b.1): a changed file's edits from the session,
 // as the chat's own rows show them, or a side job: a subagent's own transcript, shown as a
-// conversation, or a background shell's output. A job that runs is followed. Close, or Esc,
-// takes the sheet away; the conversation is under it.
+// conversation, or a background shell's output. A job that runs is followed. Since Phase 7b.2 it
+// also shows one tool call in the inspector, and the session's calls as a table or a timeline.
+// Close, or Esc, takes the sheet away; the conversation is under it.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SideJob, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { type Sheet as Shown, useHive } from "../store";
 import { relativePath } from "./format";
+import { callName, Inspector } from "./Inspector";
 import { jobKind, sideJobs } from "./RightPanel";
+import { Calls } from "./ToolCalls";
 import { ToolRow } from "./ToolRow";
 import { Transcript } from "./Transcript";
 
@@ -19,6 +22,7 @@ export const OUTPUT_KEPT = 200_000;
 
 export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
   const close = useHive((s) => s.closeSheet);
+  const openSheet = useHive((s) => s.openSheet);
   const history = useHive((s) => s.facts[sheet.session]?.jobs);
   const live = useHive((s) => s.live[sheet.session]);
   // A job's state as it is now, not as it was when the sheet opened.
@@ -26,8 +30,15 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
     if (sheet.kind !== "job") return null;
     return sideJobs(history ?? [], live).find((j) => j.id === sheet.job.id) ?? sheet.job;
   }, [sheet, history, live]);
-  const what = job ? jobKind(job.kind) : "Edits to";
-  const title = sheet.kind === "file" ? relativePath(sheet.path, root) : sheet.job.name;
+  const what = job ? jobKind(job.kind) : sheet.kind === "call" ? "Tool call" : sheet.kind === "calls" ? "Tool calls" : "Edits to";
+  const title =
+    sheet.kind === "file"
+      ? relativePath(sheet.path, root)
+      : sheet.kind === "job"
+        ? sheet.job.name
+        : sheet.kind === "call"
+          ? callName(sheet.name)
+          : "in this session";
   return (
     <section className="sheet" aria-label={`${what} ${title}`}>
       <div className="sheet-head">
@@ -38,6 +49,11 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
           </span>
           {job && <span className="sheet-state mono">{job.state}</span>}
         </div>
+        {sheet.kind === "call" && sheet.back && (
+          <button type="button" className="button bare" onClick={() => openSheet({ session: sheet.session, kind: "calls", view: sheet.back! })}>
+            Back to the calls
+          </button>
+        )}
         <button type="button" className="button" onClick={close}>
           Close <kbd>Esc</kbd>
         </button>
@@ -47,6 +63,8 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
           <FileEdits session={sheet.session} path={sheet.path} root={root} />
         </div>
       )}
+      {sheet.kind === "call" && <Inspector key={sheet.call} session={sheet.session} id={sheet.call} root={root} />}
+      {sheet.kind === "calls" && <Calls session={sheet.session} view={sheet.view} />}
       {job?.kind === "agent" && <AgentTranscript key={job.id} session={sheet.session} job={job} root={root} />}
       {job?.kind === "shell" && (
         <div className="sheet-body">

@@ -35,11 +35,19 @@ export const DOCK_MIN = 120;
 /** How often at most an open session's facts are fetched again while it grows. */
 export const FACTS_EVERY_MS = 500;
 
+/** The session's calls as a table or a timeline (Phase 7b.2). */
+export type CallsView = "table" | "timeline";
+
 /**
  * What the sheet over a session's conversation shows (Phase 7b.1): a changed file's edits, or a
- * side job.
+ * side job; and (Phase 7b.2) one tool call in the inspector, from its row or from the session's
+ * calls (`back` returns there), or the session's calls.
  */
-export type Sheet = { session: string; kind: "file"; path: string } | { session: string; kind: "job"; job: SideJob };
+export type Sheet =
+  | { session: string; kind: "file"; path: string }
+  | { session: string; kind: "job"; job: SideJob }
+  | { session: string; kind: "call"; call: string; name: string; back: CallsView | null }
+  | { session: string; kind: "calls"; view: CallsView };
 
 export type View =
   | { kind: "hive" }

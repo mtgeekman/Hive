@@ -1,0 +1,214 @@
+// A session's tool calls (Phase 7b.2), in the sheet over the conversation: a table, each tool's
+// totals over the calls, and a timeline, where calls made together sit in lanes one above
+// another. Core lists the calls slim, as far as the session has been read; a call opens in the
+// inspector, whose Back returns here.
+
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CallRecord } from "../generated/core";
+import { errorText, ipc } from "../ipc";
+import { type CallsView, useHive } from "../store";
+import { axis, lanes, layoutOf, took, totals } from "./calls";
+import { duration } from "./format";
+import { callName } from "./Inspector";
+
+/** Calls the table lists at first, newest first, and each "Show more" adds. */
+export const CALLS_SHOWN = 200;
+/** The timeline's pixels a second, from zoomed out to zoomed in. */
+const ZOOMS = [2, 10, 50] as const;
+/** The widest a pause with no call running is drawn, in pixels. */
+const GAP_PX = 40;
+const LANE_PX = 24;
+
+function seconds(total: number): string {
+  if (total < 60) return `${total < 10 ? total.toFixed(1) : Math.round(total)}s`;
+  const minutes = Math.floor(total / 60);
+  return minutes < 60 ? `${minutes}m ${Math.round(total - minutes * 60)}s` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function outcome(call: CallRecord): string {
+  if (call.failed) return "failed";
+  return call.ended === null ? "no result" : "done";
+}
+
+function CallTable({ calls, open }: { calls: CallRecord[]; open: (call: CallRecord) => void }) {
+  const [tool, setTool] = useState<string | null>(null);
+  const [shown, setShown] = useState(CALLS_SHOWN);
+  const all = useMemo(() => totals(calls), [calls]);
+  const listed = useMemo(() => (tool === null ? calls : calls.filter((c) => c.name === tool)).slice().reverse(), [calls, tool]);
+  return (
+    <>
+      <table className="calls-table" aria-label="Calls per tool">
+        <thead>
+          <tr>
+            <th>Tool</th>
+            <th>Calls</th>
+            <th>Failed</th>
+            <th>Time</th>
+          </tr>
+        </thead>
+        <tbody>
+          {all.map((t) => (
+            <tr key={t.name} className={t.name === tool ? "chosen" : ""}>
+              <td>
+                <button
+                  type="button"
+                  className="calls-filter mono"
+                  aria-pressed={t.name === tool}
+                  onClick={() => {
+                    setTool(t.name === tool ? null : t.name);
+                    setShown(CALLS_SHOWN);
+                  }}
+                >
+                  {callName(t.name)}
+                </button>
+              </td>
+              <td className="mono">{t.calls}</td>
+              <td className="mono">{t.failed || ""}</td>
+              <td className="mono">{seconds(t.seconds)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="sheet-note">
+        {listed.length} {listed.length === 1 ? "call" : "calls"}
+        {tool === null ? "" : ` to ${callName(tool)}`}, the newest first
+      </p>
+      <table className="calls-table calls-list" aria-label="Calls">
+        <thead>
+          <tr>
+            <th>Started</th>
+            <th>Tool</th>
+            <th>Took</th>
+            <th>Outcome</th>
+          </tr>
+        </thead>
+        <tbody>
+          {listed.slice(0, shown).map((call) => (
+            <tr key={call.id} className={call.failed ? "failed" : ""}>
+              <td className="mono">{call.started ? new Date(call.started).toLocaleTimeString() : ""}</td>
+              <td>
+                <button type="button" className="calls-open" onClick={() => open(call)}>
+                  <span className="mono">{callName(call.name)}</span> <span className="calls-subject">{call.subject ?? ""}</span>
+                </button>
+              </td>
+              <td className="mono">{duration(call.started, call.ended) ?? ""}</td>
+              <td className="mono">{outcome(call)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {listed.length > shown && (
+        <button type="button" className="tool-more" onClick={() => setShown(shown + CALLS_SHOWN)}>
+          Show {Math.min(CALLS_SHOWN, listed.length - shown)} more
+        </button>
+      )}
+    </>
+  );
+}
+
+function Timeline({ calls, open }: { calls: CallRecord[]; open: (call: CallRecord) => void }) {
+  const [zoom, setZoom] = useState<number>(ZOOMS[1]);
+  const [now] = useState(() => Date.now());
+  const placed = useMemo(() => lanes(calls, now), [calls, now]);
+  const { x, width, gaps } = useMemo(() => axis(placed, zoom, GAP_PX), [placed, zoom]);
+  const rows = placed.reduce((most, p) => Math.max(most, p.lane + 1), 0);
+  // It opens at its newest end, as the conversation does; once, so a place scrolled to stays as
+  // the calls are read again.
+  const field = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(false);
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el || atEnd.current || placed.length === 0) return;
+    atEnd.current = true;
+    el.scrollLeft = el.scrollWidth;
+  }, [placed]);
+  if (placed.length === 0) return <p className="sheet-empty">No call has a time to draw.</p>;
+  return (
+    <>
+      <div className="timeline-tools">
+        <span className="sheet-note">
+          {placed.length} calls in {rows} {rows === 1 ? "lane" : "lanes"}; a pause past {GAP_PX / zoom}s is drawn short
+        </span>
+        {ZOOMS.map((z) => (
+          <button key={z} type="button" className="button bare" aria-pressed={z === zoom} onClick={() => setZoom(z)}>
+            {z} px/s
+          </button>
+        ))}
+      </div>
+      <div ref={field} className="timeline" role="group" aria-label="Timeline">
+        <div className="timeline-field" style={{ width: Math.max(width, 1) + 8, height: rows * LANE_PX }}>
+          {gaps.map((g) => (
+            <span key={g.x} className="timeline-gap" style={{ left: g.x + GAP_PX / 2 }} title={`${seconds(g.seconds)} with no call running`} />
+          ))}
+          {placed.map((p) => {
+            const left = x(p.start);
+            const span = took(p.call.started, p.call.ended);
+            const label = `${callName(p.call.name)}${p.call.subject ? ` ${p.call.subject}` : ""}, ${span === null ? "no result" : seconds(span / 1000)}`;
+            return (
+              <button
+                key={p.call.id}
+                type="button"
+                className={`timeline-bar ${layoutOf(p.call.name)}${p.call.failed ? " failed" : ""}${p.call.ended === null ? " open" : ""}`}
+                style={{ left, top: p.lane * LANE_PX, width: Math.max(x(p.end) - left, 3) }}
+                title={label}
+                aria-label={label}
+                onClick={() => open(p.call)}
+              >
+                {callName(p.call.name)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** The session's calls, read again as it grows. */
+export function Calls({ session, view }: { session: string; view: CallsView }) {
+  const items = useHive((s) => s.sessions[session]?.items);
+  const openSheet = useHive((s) => s.openSheet);
+  const [calls, setCalls] = useState<CallRecord[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    ipc()
+      .toolCalls(session)
+      .then(
+        (read) => {
+          if (!current) return;
+          setCalls(read);
+          setProblem(null);
+        },
+        (e: unknown) => {
+          if (current) setProblem(errorText(e));
+        },
+      );
+    return () => {
+      current = false;
+    };
+  }, [session, items]);
+  const open = (call: CallRecord) => openSheet({ session, kind: "call", call: call.id, name: call.name, back: view });
+  return (
+    <div className="sheet-body calls">
+      <div className="calls-views" role="tablist" aria-label="Show the calls as">
+        {(["table", "timeline"] as const).map((v) => (
+          <button key={v} type="button" role="tab" aria-selected={v === view} className="button bare" onClick={() => openSheet({ session, kind: "calls", view: v })}>
+            {v === "table" ? "Table" : "Timeline"}
+          </button>
+        ))}
+      </div>
+      {problem && calls === null ? (
+        <p className="sheet-empty">Hive could not read the calls: {problem}</p>
+      ) : calls === null ? (
+        <p className="sheet-empty">Reading the calls…</p>
+      ) : calls.length === 0 ? (
+        <p className="sheet-empty">No tool calls in what has been read of the session.</p>
+      ) : view === "table" ? (
+        <CallTable calls={calls} open={open} />
+      ) : (
+        <Timeline calls={calls} open={open} />
+      )}
+    </div>
+  );
+}
