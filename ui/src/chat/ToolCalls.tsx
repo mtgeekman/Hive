@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CallRecord } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { type CallsView, useHive } from "../store";
-import { axis, lanes, layoutOf, took, totals } from "./calls";
+import { axis, lanes, layoutOf, stillRunning, took, totals } from "./calls";
 import { duration, span } from "./format";
 import { callName } from "./Inspector";
 
@@ -137,7 +137,8 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
           {placed.map((p) => {
             const left = x(p.start);
             const ms = took(p.call.started, p.call.ended);
-            const label = `${callName(p.call.name)}${p.call.subject ? ` ${p.call.subject}` : ""}, ${ms === null ? "no result" : span(ms / 1000)}`;
+            const outcome = ms !== null ? span(ms / 1000) : stillRunning(p.call.started, since) ? "running" : "no result";
+            const label = `${callName(p.call.name)}${p.call.subject ? ` ${p.call.subject}` : ""}, ${outcome}`;
             return (
               <button
                 key={p.call.id}

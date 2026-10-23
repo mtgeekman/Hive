@@ -118,11 +118,14 @@ describe("RV1: on the timeline", () => {
     const bar = () => within(screen.getByRole("group", { name: "Timeline" })).getByRole("button");
     await screen.findByRole("group", { name: "Timeline" });
     expect(bar().style.width).toBe("3px");
+    expect(bar().getAttribute("aria-label")).toMatch(/, no result$/);
     // A turn began before the call and is still working: the call is still running.
     working(Date.parse(at(-60)));
     fireEvent.click(screen.getByRole("tab", { name: "Table" }));
     fireEvent.click(screen.getByRole("tab", { name: "Timeline" }));
     await waitFor(() => expect(parseFloat(bar().style.width)).toBeGreaterThan(3));
+    // Its label says so too (third round, a twin of RR2).
+    expect(bar().getAttribute("aria-label")).toMatch(/, running$/);
   });
 });
 
