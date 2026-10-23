@@ -160,11 +160,23 @@ export function hide(project: string, host: HTMLElement): void {
 /** Starts the project's terminal in `cwd` at its screen's size; its output goes to the screen. */
 export async function start(project: string, cwd: string): Promise<void> {
   const inst = await instance(project);
-  if (inst.wired) inst.screen.write("\r\n");
-  inst.wired = true;
+  const wired = inst.wired;
+  if (wired) inst.screen.write("\r\n");
   const { cols, rows } = inst.screen;
-  await ipc().terminalStart(project, cwd, cols, rows, (bytes) => inst.screen.write(bytes));
+  // Set before the command answers: its terminal-state event can come first and show the
+  // screen again (re-review RR3). A new shell's output is live, so nothing of an old replay
+  // mutes what the screen answers it (RR5).
+  inst.wired = true;
   inst.told = `${cols}x${rows}`;
+  inst.muted = false;
+  try {
+    await ipc().terminalStart(project, cwd, cols, rows, (bytes) => inst.screen.write(bytes));
+  } catch (e) {
+    // Nothing started: an attach, or the size, is still to come (RR4).
+    inst.wired = wired;
+    inst.told = null;
+    throw e;
+  }
 }
 
 /**

@@ -1,7 +1,8 @@
 // xterm.js, loaded only when a terminal first shows (launch does not pay for it): this module
 // is imported dynamically, with its CSS. WebGL renders the terminal. xterm's DOM renderer adds
-// `<style>` elements, which Hive's CSP (`style-src 'self'`) refuses, so it is never used; a lost
-// WebGL context is made again the next time the terminal shows (spike at the Phase 7 open).
+// `<style>` elements, which Hive's CSP (`style-src 'self'`) refuses, so it is never used: a window
+// without WebGL says so rather than draw unstyled, and a lost WebGL context is made again at once
+// (spike at the Phase 7 open; reviews R2, R7, RR1).
 
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -38,6 +39,13 @@ const THEME = {
 const FONT = '"IBM Plex Mono", ui-monospace, monospace';
 const FONT_SIZE = 13;
 
+/** Whether this window gives a canvas a WebGL2 context, which xterm's WebGL renderer needs. */
+function webgl2(): boolean {
+  const context = document.createElement("canvas").getContext("webgl2");
+  context?.getExtension("WEBGL_lose_context")?.loseContext();
+  return context !== null;
+}
+
 export async function makeScreen(openLink: (url: string) => void): Promise<Screen> {
   // xterm measures its cells when it opens: the bundled face must be ready by then.
   await document.fonts.load(`${FONT_SIZE}px "IBM Plex Mono"`);
@@ -55,14 +63,14 @@ export async function makeScreen(openLink: (url: string) => void): Promise<Scree
   const element = document.createElement("div");
   element.className = "terminal-screen";
   let opened = false;
-  /** Opening failed: the WebGL renderer, started as xterm opened, found no WebGL. */
-  let failed = false;
+  /** The WebGL renderer cannot draw this screen: no WebGL2, or it did not start as xterm opened. */
+  let failed = !webgl2();
   let gl: WebglAddon | null = null;
 
-  /** Starts the WebGL renderer; false when this window has no WebGL. */
+  /** Starts the WebGL renderer; false when it cannot start. */
   function render(): boolean {
+    const addon = new WebglAddon();
     try {
-      const addon = new WebglAddon();
       addon.onContextLoss(() => {
         addon.dispose();
         gl = null;
@@ -76,6 +84,9 @@ export async function makeScreen(openLink: (url: string) => void): Promise<Scree
       gl = addon;
       return true;
     } catch {
+      // xterm keeps an addon that failed to start; let it go (re-review RR2). A screen whose
+      // context could not be made again says so at its next show, which tries again.
+      addon.dispose();
       return false;
     }
   }
@@ -83,7 +94,7 @@ export async function makeScreen(openLink: (url: string) => void): Promise<Scree
   // Loaded before the terminal opens, WebGL draws from the start, so xterm never makes its DOM
   // renderer, whose two `<style>` elements the CSP would refuse (the addon starts when xterm
   // opens). The scrollbar's theme `<style>` is refused all the same; terminal.css carries it.
-  render();
+  if (!failed) render();
 
   return {
     element,
@@ -94,17 +105,19 @@ export async function makeScreen(openLink: (url: string) => void): Promise<Scree
       return term.rows;
     },
     show() {
-      // A half-opened terminal is not opened again: it would come up on the unstyled DOM
-      // renderer and look drawn (review R7).
       if (failed) return false;
       if (!opened) {
-        try {
-          term.open(element);
-        } catch {
+        term.open(element);
+        opened = true;
+        // xterm 6 catches an addon failing as the terminal opens, so nothing throws when the
+        // renderer does not start: it draws on a canvas of its own, and without one the terminal
+        // is on the unstyled DOM renderer (re-review RR1; review R7 assumed a throw).
+        if (element.querySelector("canvas") === null) {
           failed = true;
+          gl?.dispose();
+          gl = null;
           return false;
         }
-        opened = true;
       }
       return gl !== null || render();
     },
