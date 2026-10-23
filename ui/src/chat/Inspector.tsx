@@ -216,12 +216,14 @@ function Request({ layout, name, input, root }: { layout: Layout; name: string; 
 
 /** A shell's stdout and stderr apart, read from the result the CLI kept beside the text. */
 function ShellResponse({ session, call, whole }: { session: string; call: ToolCall; whole: string }) {
-  const source = call.result!.text.source;
+  const { offset, len, block } = call.result!.text.source;
   const [streams, setStreams] = useState<Streams | null | undefined>(undefined);
+  // Read once per result line: the call is read again as the session grows, each time as a new
+  // object, and its line on disk does not change (review RV7).
   useEffect(() => {
     let current = true;
     ipc()
-      .shellStreams(session, source)
+      .shellStreams(session, { offset, len, block })
       .then(
         (read) => current && setStreams(read),
         () => current && setStreams(null),
@@ -229,7 +231,7 @@ function ShellResponse({ session, call, whole }: { session: string; call: ToolCa
     return () => {
       current = false;
     };
-  }, [session, source]);
+  }, [session, offset, len, block]);
   if (streams === undefined) return <p className="sheet-empty">Reading the output…</p>;
   if (streams === null) return <Plain text={whole} />;
   return (

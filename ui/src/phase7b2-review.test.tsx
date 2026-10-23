@@ -130,3 +130,23 @@ describe("RV6: a side job's row reaches its call", () => {
     expect(within(inspector).getByText("Find them")).toBeDefined();
   });
 });
+
+describe("RV7: a shell's output", () => {
+  test("is read once while the inspector shows it, not again at each growth", async () => {
+    const conversation = await openWith([tool("t1", "Bash", { subject: "ls" })]);
+    fireEvent.click(within(conversation).getByRole("button", { name: "Open Bash in the inspector" }));
+    const inspector = await screen.findByRole("region", { name: "Tool call Bash" });
+    expect(await within(inspector).findByText("stdout at 600")).toBeDefined();
+    const reads = () => fake.calls.filter((c) => c.startsWith("shellStreams")).length;
+    const calls = () => fake.calls.filter((c) => c.startsWith("toolCall ")).length;
+    const before = calls();
+    // The session grows: the call is read again.
+    act(() => {
+      const state = useHive.getState().sessions["atlas-s0"]!;
+      useHive.setState({ sessions: { ...useHive.getState().sessions, "atlas-s0": { ...state, items: [...state.items] } } });
+    });
+    await waitFor(() => expect(calls()).toBeGreaterThan(before));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(reads()).toBe(1);
+  });
+});
