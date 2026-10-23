@@ -649,8 +649,6 @@ impl LiveSession {
         }
     }
 
-    /// Fails Hive's requests that got no answer in `timeout`, and lets go of sent prompts whose
-    /// turn ended a while ago.
     /// One of Hive's requests is done with, answered or timed out: a read of the effort level
     /// waiting on it goes again.
     fn settled(&mut self, request: &Request) {
@@ -659,6 +657,8 @@ impl LiveSession {
         }
     }
 
+    /// Fails Hive's requests that got no answer in `timeout`, and lets go of sent prompts whose
+    /// turn ended a while ago.
     pub fn tick(&mut self, now: Instant, timeout: Duration) {
         let late: Vec<String> = self
             .asked
