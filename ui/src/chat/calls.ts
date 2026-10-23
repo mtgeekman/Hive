@@ -93,13 +93,18 @@ export type Placed = { call: CallRecord; lane: number; start: number; end: numbe
 
 /**
  * The timeline's lanes: calls made together sit one above another, and each call takes the first
- * lane free at its start. A call with no result yet runs to `now`; one with no start is left out.
+ * lane free at its start. A call with no result runs to `now` only while the session's turn is
+ * `working` and it is in the newest reply (the model writes no reply before every result of the
+ * last is in); any other never had one (a turn stopped mid-call) and is drawn where it began
+ * (review RV1). One with no start is left out.
  */
-export function lanes(calls: CallRecord[], now: number): Placed[] {
+export function lanes(calls: CallRecord[], now: number, working: boolean): Placed[] {
+  const newest = calls[calls.length - 1]?.item;
   const timed = calls
     .map((call) => {
       const start = call.started ? Date.parse(call.started) : NaN;
-      const end = call.ended ? Date.parse(call.ended) : now;
+      const running = working && call.item === newest;
+      const end = call.ended ? Date.parse(call.ended) : running ? now : start;
       return { call, lane: 0, start, end: Math.max(start, end) };
     })
     .filter((p) => Number.isFinite(p.start) && Number.isFinite(p.end))

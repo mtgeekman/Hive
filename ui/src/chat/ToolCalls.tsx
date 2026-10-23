@@ -106,10 +106,10 @@ function CallTable({ calls, open }: { calls: CallRecord[]; open: (call: CallReco
   );
 }
 
-function Timeline({ calls, open }: { calls: CallRecord[]; open: (call: CallRecord) => void }) {
+function Timeline({ calls, working, open }: { calls: CallRecord[]; working: boolean; open: (call: CallRecord) => void }) {
   const [zoom, setZoom] = useState<number>(ZOOMS[1]);
   const [now] = useState(() => Date.now());
-  const placed = useMemo(() => lanes(calls, now), [calls, now]);
+  const placed = useMemo(() => lanes(calls, now, working), [calls, now, working]);
   const { x, width, gaps } = useMemo(() => axis(placed, zoom, GAP_PX), [placed, zoom]);
   const rows = placed.reduce((most, p) => Math.max(most, p.lane + 1), 0);
   // It opens at its newest end, as the conversation does; once, so a place scrolled to stays as
@@ -168,6 +168,7 @@ function Timeline({ calls, open }: { calls: CallRecord[]; open: (call: CallRecor
 export function Calls({ session, view }: { session: string; view: CallsView }) {
   const items = useHive((s) => s.sessions[session]?.items);
   const openSheet = useHive((s) => s.openSheet);
+  const working = useHive((s) => s.live[session]?.turn.kind === "working");
   const [calls, setCalls] = useState<CallRecord[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -207,7 +208,7 @@ export function Calls({ session, view }: { session: string; view: CallsView }) {
       ) : view === "table" ? (
         <CallTable calls={calls} open={open} />
       ) : (
-        <Timeline calls={calls} open={open} />
+        <Timeline calls={calls} working={working} open={open} />
       )}
     </div>
   );
