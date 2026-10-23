@@ -1,8 +1,8 @@
 // Phase 7b.1 review findings in the UI: a picker's first entry taken as a choice (RV2), a shell's
 // output trimmed with no note (RV7) or read from its start once its file appeared (RV8), a sheet
 // left open after its session left the view (RV9), and a typed /effort lost at the next start
-// (RV10); from the re-review, a level never read again after a read that timed out (RR1), and a
-// level just picked replaced by a stale one (RR2).
+// (RV10); from the re-review, a level just picked replaced by a stale one (RR2). (RR1, a level
+// never read again after a read timed out, went with the automatic read: decided 2026-10-23.)
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -49,7 +49,7 @@ describe("RV2: a picker's first entry is no choice", () => {
   test("running, it tells the process nothing", async () => {
     const session = await openCinder();
     warm(session);
-    await waitFor(() => expect((screen.getByRole("combobox", { name: "Effort" }) as HTMLSelectElement).value).toBe("high"));
+    await waitFor(() => expect(useHive.getState().live[session]?.process.kind).toBe("live"));
     act(() => useHive.getState().setEffort(session, ""));
     act(() => useHive.getState().setModel(session, ""));
     expect(fake.calls.filter((c) => c.startsWith("setEffort") || c.startsWith("setModel"))).toEqual([]);
@@ -134,6 +134,9 @@ describe("RV10: a level the process reports is the session's choice", () => {
   test("with no level chosen, the level read is not made a choice", async () => {
     const session = await openCinder();
     warm(session);
+    await waitFor(() => expect(useHive.getState().live[session]?.process.kind).toBe("live"));
+    // A typed /effort high, read back.
+    act(() => fake.live.emitState({ ...fake.live.liveState(session)!, effort: "high", revision: 1000 }));
     await waitFor(() => expect(useHive.getState().live[session]?.effort).toBe("high"));
     // The next start leaves the level to the CLI (the user's own settings), as before.
     expect(useHive.getState().choices[session]?.effort ?? null).toBeNull();
@@ -141,20 +144,6 @@ describe("RV10: a level the process reports is the session's choice", () => {
 });
 
 describe("the re-review", () => {
-  test("RR1: a level still unknown is read again when a turn ends", async () => {
-    const session = await openCinder((f) => {
-      // The CLI answers no read: the level stays unknown.
-      f.readEffort = async (s) => {
-        f.calls.push(`readEffort ${s}`);
-      };
-    });
-    warm(session);
-    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("readEffort"))).toHaveLength(1));
-    const now = fake.live.liveState(session)!;
-    act(() => fake.live.emitState({ ...now, turns: now.turns + 1, revision: 1000 }));
-    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("readEffort"))).toHaveLength(2));
-  });
-
   test("RR2: a level just picked is not replaced by the old one still reported", async () => {
     const session = await openCinder((f) => {
       // The CLI has not answered the pick yet.
@@ -162,7 +151,7 @@ describe("the re-review", () => {
         f.calls.push(`setEffort ${s} ${level}`);
       };
     });
-    warm(session);
+    act(() => void fake.live.warm({ session, cwd: "E:\\dev\\cinder", start: { kind: "resume" }, model: null, effort: "high", mode: null, resumeUnknown: false }));
     await waitFor(() => expect(useHive.getState().live[session]?.effort).toBe("high"));
     fireEvent.change(screen.getByRole("combobox", { name: "Effort" }), { target: { value: "low" } });
     act(() => fake.live.emitState({ ...fake.live.liveState(session)!, effort: "high", revision: 2000 }));

@@ -77,7 +77,6 @@ export function Composer({ session }: { session: string }) {
   const interrupt = useHive((s) => s.interrupt);
   const setModel = useHive((s) => s.setModel);
   const setEffort = useHive((s) => s.setEffort);
-  const readEffort = useHive((s) => s.readEffort);
   const setMode = useHive((s) => s.setMode);
   const now = useNow();
   const [text, setTextOnly] = useState(() => typed.get(session) ?? "");
@@ -222,21 +221,15 @@ export function Composer({ session }: { session: string }) {
   const models = live?.info?.models ?? [];
   const model = choices?.model ?? "";
   const mode = choices?.mode ?? live?.mode ?? "default";
-  // A running process's level is the one in force (a typed /effort changes it too); asleep, the
-  // one chosen for the next start.
+  // A running process's level as Hive knows it: the one it started with or set, or one read back
+  // after a typed /effort; asleep, the one chosen for the next start. Nothing is read just to
+  // show it (decided 2026-10-23: the live bench replays a recording exactly), so a process left
+  // at the CLI's own level shows "Default effort".
   const running = live?.process.kind === "live";
   const levels = effortLevels(models, choices?.model ?? null, live?.model ?? null);
   // A model that takes no level shows none, whatever was reported before it was chosen.
   const effort = levels.length === 0 ? "" : ((running ? live.effort : choices?.effort) ?? "");
   const efforts = effort && !levels.includes(effort) ? [effort, ...levels] : levels;
-  const unread = running && live.effort === null;
-
-  // The level a process runs at is read once it runs, so the picker shows it (probe p30); a
-  // level still unknown, its read unanswered, is read again as each turn ends (re-review RR1).
-  const turns = live?.turns ?? 0;
-  useEffect(() => {
-    if (unread) readEffort(session);
-  }, [session, unread, turns, readEffort]);
   const readout = [
     facts?.context != null ? tokens(facts.context) : null,
     live ? dollars(live.spendUsd) : null,
@@ -364,7 +357,7 @@ export function Composer({ session }: { session: string }) {
             disabled={!allowed || efforts.length === 0}
             onChange={(e) => setEffort(session, e.target.value)}
           >
-            <option value="">{efforts.length === 0 ? "No effort levels" : "Effort"}</option>
+            <option value="">{efforts.length === 0 ? "No effort levels" : "Default effort"}</option>
             {efforts.map((level) => (
               <option key={level} value={level}>
                 {effortLabel(level)}

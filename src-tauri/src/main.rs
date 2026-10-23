@@ -62,7 +62,6 @@ fn main() {
             commands::file_edits,
             commands::open_agent,
             commands::task_output,
-            commands::read_effort,
             commands::set_mode,
             commands::stop_session,
             commands::whereabouts,

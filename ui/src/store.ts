@@ -182,8 +182,6 @@ export type HiveStore = {
   setModel(session: string, model: string): void;
   /** Sets the effort level: on the running process, or for the next start. */
   setEffort(session: string, level: string): void;
-  /** Asks the running process which effort level is in force (it comes as the live state). */
-  readEffort(session: string): void;
   setMode(session: string, mode: string): void;
   /** A tab for a new session in `project`, run in `cwd`. */
   newSession(project: string, cwd: string): void;
@@ -772,9 +770,6 @@ export const useHive = create<HiveStore>()((set, get) => {
       const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), effort } };
       set({ choices });
       if (effort !== null && reachable(session)) engineCommand(() => ipc().setEffort(session, effort));
-    },
-    readEffort(session) {
-      engineCommand(() => ipc().readEffort(session));
     },
     setMode(session, mode) {
       const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), mode } };

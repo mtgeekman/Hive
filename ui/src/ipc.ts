@@ -92,7 +92,6 @@ export interface Ipc {
   interrupt(session: string): Promise<void>;
   setModel(session: string, model: string): Promise<void>;
   setEffort(session: string, level: string): Promise<void>;
-  readEffort(session: string): Promise<void>;
   setMode(session: string, mode: string): Promise<void>;
   stopSession(session: string): Promise<void>;
   /** Where the session is live: one live elsewhere opens read-only, with Fork. */
@@ -185,7 +184,6 @@ export const tauriIpc: Ipc = {
   interrupt: (session) => invoke("interrupt", { session }),
   setModel: (session, model) => invoke("set_model", { session, model }),
   setEffort: (session, level) => invoke("set_effort", { session, level }),
-  readEffort: (session) => invoke("read_effort", { session }),
   setMode: (session, mode) => invoke("set_mode", { session, mode }),
   stopSession: (session) => invoke("stop_session", { session }),
   whereabouts: (session) => invoke("whereabouts", { session }),

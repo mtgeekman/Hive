@@ -24,7 +24,6 @@ export type FakeLive = {
   interrupt(session: string): Promise<void>;
   setModel(session: string, model: string): Promise<void>;
   setEffort(session: string, level: string): Promise<void>;
-  readEffort(session: string): Promise<void>;
   setMode(session: string, mode: string): Promise<void>;
   stopSession(session: string): Promise<void>;
   whereabouts(session: string): Promise<Whereabouts>;
@@ -273,13 +272,6 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     async setEffort(session, level) {
       calls.push(`setEffort ${session} ${level}`);
       state(session).effort = level;
-      emit(session);
-    },
-    async readEffort(session) {
-      calls.push(`readEffort ${session}`);
-      const current = state(session);
-      // The CLI's own level when nothing set one: the user's settings say high.
-      current.effort ??= "high";
       emit(session);
     },
     async setMode(session, mode) {

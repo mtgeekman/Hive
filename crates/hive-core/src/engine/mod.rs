@@ -592,7 +592,9 @@ impl Engine {
             .await
     }
 
-    /// Asks the running process which effort level is in force; nothing when none runs.
+    /// Asks the running process which effort level is in force; nothing when none runs. The UI
+    /// does not ask just to show the level (decided 2026-10-23); the engine reads it itself after
+    /// setting one and after a typed /effort.
     pub async fn read_effort(&self, session: &str) -> Result<(), String> {
         self.call(Command::ReadEffort(session.to_owned())).await
     }

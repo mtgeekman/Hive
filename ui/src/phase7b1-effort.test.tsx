@@ -1,8 +1,9 @@
 // Phase 7b.1, the effort picker beside the model and the mode (probe p30): its levels are the
-// session's model's, a running process's level is read and shown, a level set on a running
-// process goes to it at once, and one chosen while the session sleeps goes with its next start.
+// session's model's, a running process's level shows as Hive knows it (nothing is read just to
+// show it, decided 2026-10-23), a level set on a running process goes to it at once, and one
+// chosen while the session sleeps goes with its next start.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { EFFORTS, effortLabel, effortLevels } from "./chat/live";
@@ -52,6 +53,8 @@ async function openCinder() {
 }
 
 const picker = () => screen.getByRole("combobox", { name: "Effort" }) as HTMLSelectElement;
+const warm = (session: string, effort: string | null = null) =>
+  act(() => void fake.live.warm({ session, cwd: "E:\\dev\\cinder", start: { kind: "resume" }, model: null, effort, mode: null, resumeUnknown: false }));
 const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
 
 describe("the effort picker", () => {
@@ -66,30 +69,31 @@ describe("the effort picker", () => {
     await waitFor(() => expect(fake.live.liveState(session)?.effort).toBe("low"));
   });
 
-  test("a running process's level is read and shown, and a level set goes to it", async () => {
+  test("a running process at the CLI's own level shows Default effort; a level set goes to it", async () => {
     const session = await openCinder();
-    act(() => void fake.live.warm({ session, cwd: "E:\\dev\\cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
-    await waitFor(() => expect(calls("readEffort")).toEqual([`readEffort ${session}`]));
-    await waitFor(() => expect(picker().value).toBe("high"));
+    warm(session);
+    await waitFor(() => expect(useHive.getState().live[session]?.process.kind).toBe("live"));
+    expect(picker().value).toBe("");
+    expect(within(picker()).getByRole("option", { name: "Default effort" })).toBeDefined();
+    // Nothing is asked of the process just to show its level.
+    expect(fake.calls.filter((c) => c.startsWith("send") || c.startsWith("setEffort"))).toEqual([]);
     fireEvent.change(picker(), { target: { value: "xhigh" } });
     await waitFor(() => expect(calls("setEffort")).toEqual([`setEffort ${session} xhigh`]));
     await waitFor(() => expect(picker().value).toBe("xhigh"));
-    // The level is known now: it is not read again.
-    expect(calls("readEffort")).toHaveLength(1);
   });
 
   test("a level the CLI reports that the list lacks is still shown", async () => {
     const session = await openCinder();
-    act(() => void fake.live.warm({ session, cwd: "E:\\dev\\cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
-    await waitFor(() => expect(picker().value).toBe("high"));
+    warm(session);
+    await waitFor(() => expect(useHive.getState().live[session]?.process.kind).toBe("live"));
     act(() => fake.live.emitState({ ...fake.live.liveState(session)!, effort: "auto", revision: 1000 }));
     await waitFor(() => expect(picker().value).toBe("auto"));
   });
 
   test("a model that takes no effort level offers none", async () => {
     const session = await openCinder();
-    act(() => void fake.live.warm({ session, cwd: "E:\\dev\\cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
-    await waitFor(() => expect(picker().value).toBe("high"));
+    warm(session);
+    await waitFor(() => expect(picker().disabled).toBe(false));
     fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "haiku" } });
     await waitFor(() => expect(picker().disabled).toBe(true));
   });

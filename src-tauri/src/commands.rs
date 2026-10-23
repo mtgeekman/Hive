@@ -253,12 +253,6 @@ pub async fn set_effort(hive: Hold<'_>, session: String, level: String) -> Resul
     hive.engine().set_effort(&session, &level).await
 }
 
-/// Asks the session's process which effort level is in force; the answer comes as its live state.
-#[tauri::command]
-pub async fn read_effort(hive: Hold<'_>, session: String) -> Result<(), String> {
-    hive.engine().read_effort(&session).await
-}
-
 #[tauri::command]
 pub async fn set_mode(hive: Hold<'_>, session: String, mode: String) -> Result<(), String> {
     hive.engine().set_mode(&session, &mode).await
