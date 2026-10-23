@@ -536,12 +536,13 @@ impl Window {
             .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let mut open = hold(&shared);
         let unread = |e: io::Error| format!("cannot read {}: {e}", path.display());
+        // Opened before, it may have grown since: nothing followed it once its sheet closed
+        // (review RV3). Read first: a file found written again is opened afresh from its tail,
+        // and the history read after it makes it whole (re-review RR6).
+        open.read_growth().map_err(unread)?;
         while !open.history_done() {
             open.read_history().map_err(unread)?;
         }
-        // Opened before, it may have grown since: nothing followed it once its sheet closed
-        // (review RV3).
-        open.read_growth().map_err(unread)?;
         let items = open.model().items();
         Ok(page(&id, &open, items))
     }

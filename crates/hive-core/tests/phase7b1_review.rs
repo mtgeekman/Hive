@@ -1,5 +1,5 @@
 //! Phase 7b.1 review findings on core's reads: a subagent's transcript opened again after it grew
-//! (RV3).
+//! (RV3), or after it was written again (re-review RR6).
 
 use std::fs;
 use std::io::Write;
@@ -76,4 +76,48 @@ fn rv3_a_subagent_opened_again_shows_what_it_wrote_since() {
     let again = window.open_agent(&session, &call).unwrap();
     assert_eq!(again.items.len(), first.items.len() + 1);
     assert!(format!("{:?}", again.items.last().unwrap()).contains("And one more thing."));
+}
+
+/// RR6: a transcript found rewritten is opened again from its tail; read whole before it is
+/// handed back, as every open is, so no page says there is more.
+#[test]
+fn rr6_a_subagent_written_again_is_read_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let (session, call, agent) = p16(dir.path());
+    let window = Window::new(State::open(
+        ClaudeRoot::at(dir.path().join("claude")),
+        &dir.path().join("Hive"),
+    ));
+    window.open_agent(&session, &call).unwrap();
+    // Written again with more messages than an open's tail holds (50).
+    let lines: Vec<Value> = fs::read_to_string(&agent)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let prompt = lines.iter().find(|l| l["type"] == "user").unwrap().clone();
+    let reply = lines
+        .iter()
+        .find(|l| l["type"] == "assistant")
+        .unwrap()
+        .clone();
+    let mut text = String::new();
+    let mut parent = Value::Null;
+    for i in 0..80 {
+        let mut p = prompt.clone();
+        p["uuid"] = format!("rr6-p{i}").into();
+        p["parentUuid"] = parent.clone();
+        p["message"]["content"] = format!("Question {i}").into();
+        let mut r = reply.clone();
+        r["uuid"] = format!("rr6-r{i}").into();
+        r["parentUuid"] = p["uuid"].clone();
+        r["message"]["id"] = format!("msg_rr6_{i}").into();
+        parent = r["uuid"].clone();
+        text.push_str(&format!("{p}\n{r}\n"));
+    }
+    fs::write(&agent, text).unwrap();
+
+    let page = window.open_agent(&session, &call).unwrap();
+    assert!(page.complete && !page.more, "read whole");
+    assert_eq!(page.items.len(), 160);
 }
