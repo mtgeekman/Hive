@@ -131,6 +131,36 @@
   opacity: 0.75;
 }
 
+/*
+ * A project with a live session has a rim that fades in and out, as a running side job's hex does
+ * in the Focus view (Phase 7b.1): a hex behind the fill, seen only in the rim, which is a pixel
+ * wider while it shows. Blue for live; honey when a session needs the user, which wins.
+ */
+.tile.live::before,
+.tile.waiting::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  clip-path: var(--hex);
+  background: var(--blue);
+}
+
+.tile.waiting::before {
+  background: var(--honey);
+}
+
+.tile.live .tile-fill,
+.tile.waiting .tile-fill {
+  inset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tile.live::before,
+  .tile.waiting::before {
+    animation: hive-pulse 1.6s ease-in-out infinite;
+  }
+}
+
 .tile-fill {
   position: absolute;
   inset: 2px;

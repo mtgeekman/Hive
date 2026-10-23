@@ -43,7 +43,7 @@ export const Tile = memo(function Tile({ tile, now, lifted, waiting, flash, drag
   return (
     <button
       type="button"
-      className={`tile${flash ? " flash" : ""}${dragging ? " dragging" : ""}`}
+      className={`tile${tile.live > 0 ? " live" : ""}${waiting ? " waiting" : ""}${flash ? " flash" : ""}${dragging ? " dragging" : ""}`}
       data-key={tile.key}
       aria-label={label}
       draggable={false}
