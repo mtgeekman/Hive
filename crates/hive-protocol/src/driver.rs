@@ -92,8 +92,10 @@ pub struct SpawnOptions {
     /// `None` lets the CLI pick a new session id.
     pub session: Option<SessionStart>,
     pub model: Option<String>,
+    /// `--effort`: low, medium, high, xhigh or max (probe p30, 2.1.305).
+    pub effort: Option<String>,
     pub permission_mode: Option<String>,
-    /// Passed after the model and permission mode, before the session flags.
+    /// Passed after the model, effort and permission mode, before the session flags.
     pub extra_args: Vec<String>,
     /// Set in the child after the host variables are removed, so these win.
     pub env: Vec<(OsString, OsString)>,
@@ -106,6 +108,7 @@ impl SpawnOptions {
             cwd: cwd.into(),
             session,
             model: None,
+            effort: None,
             permission_mode: None,
             extra_args: Vec::new(),
             env: Vec::new(),
@@ -117,6 +120,9 @@ impl SpawnOptions {
         let mut args: Vec<String> = BASE_ARGS.iter().map(|&a| a.to_owned()).collect();
         if let Some(model) = &self.model {
             args.extend(["--model".to_owned(), model.clone()]);
+        }
+        if let Some(effort) = &self.effort {
+            args.extend(["--effort".to_owned(), effort.clone()]);
         }
         if let Some(mode) = &self.permission_mode {
             args.extend(["--permission-mode".to_owned(), mode.clone()]);

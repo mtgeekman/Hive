@@ -17,7 +17,7 @@ use hive_core::engine::{
     Choice, Engine, EngineConfig, LiveState, Outgoing, OutgoingAttachment, Process, Start, Target,
     TextDelta, Turn, Update,
 };
-use hive_core::render::{Change, Item, ItemBody, Prompt, ReplyBlock, ToolCall};
+use hive_core::render::{Change, Item, ItemBody, Prompt, ReplyBlock, ToolCall, ToolDetail};
 use hive_core::state::{State, Window};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
@@ -52,6 +52,8 @@ fn fake_claude() -> PathBuf {
 /// One process the engine will start: which recording fake-claude replays, and which recorded
 /// transcript it copies into the session's file.
 struct Replay {
+    /// The fixtures folder: `cli-2.1.296` unless a probe was recorded on a later version.
+    version: &'static str,
     probe: &'static str,
     proc_name: &'static str,
     transcript: &'static str,
@@ -59,8 +61,19 @@ struct Replay {
 
 fn replay(probe: &'static str, proc_name: &'static str, transcript: &'static str) -> Replay {
     Replay {
+        version: "cli-2.1.296",
         probe,
         proc_name,
+        transcript,
+    }
+}
+
+/// A probe recorded on 2.1.305 only.
+fn replay_305(probe: &'static str, transcript: &'static str) -> Replay {
+    Replay {
+        version: "cli-2.1.305",
+        probe,
+        proc_name: "main",
         transcript,
     }
 }
@@ -104,8 +117,9 @@ impl Rig {
         )];
         config.customize = Some(Arc::new(move |target: &Target, options| {
             let next = plan.lock().pop_front().expect("a replay for every start");
-            let stream = fixtures().join(format!("stream/{}.jsonl", next.probe));
-            let from = fixtures().join(format!(
+            let recorded = repo().join("fixtures").join(next.version);
+            let stream = recorded.join(format!("stream/{}.jsonl", next.probe));
+            let from = recorded.join(format!(
                 "transcripts/{}/{}.jsonl",
                 next.probe, next.transcript
             ));
@@ -421,6 +435,91 @@ async fn allow_once_runs_the_tool() {
         .answer(session, &card.request_id, Choice::Allow)
         .await;
     assert!(again.is_err());
+}
+
+/// p29's first question, as the probe sent it.
+const P29_ASK: &str = "Use the AskUserQuestion tool once, with exactly these two questions and no others. Question 1: question 'Pick a color', header 'Color', options 'Red' (description 'Warm') and 'Blue' (description 'Cool'), multiSelect false. Question 2: question 'Pick sizes', header 'Sizes', options 'Small' (description 'S') and 'Large' (description 'L'), multiSelect true. Then reply with one line that quotes exactly the answers you received for each question.";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_card_is_answered_with_the_users_answers() {
+    let session = "6ad771b7-4406-4e23-8883-29bedaf06b92";
+    let mut rig = Rig::new(vec![replay_305("p29-ask-question", session)], Some("[]"));
+    let mut target = rig.target(session, Start::New);
+    target.mode = Some("auto".into());
+    rig.engine.send(target, message(P29_ASK)).await.unwrap();
+    rig.until("the question card", |r| {
+        r.states.get(session).is_some_and(|s| !s.cards.is_empty())
+    })
+    .await;
+    // Asked in auto mode, and asking the user, not for permission: it needs the user all the
+    // same.
+    let state = rig.state(session);
+    assert!(state.needs_you());
+    let card = state.cards[0].clone();
+    assert_eq!(card.tool, "AskUserQuestion");
+    let asked: Vec<(&str, Option<&str>, bool, usize)> = card
+        .questions
+        .iter()
+        .map(|q| {
+            (
+                q.question.as_str(),
+                q.header.as_deref(),
+                q.multi_select,
+                q.options.len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            ("Pick a color", Some("Color"), false, 2),
+            ("Pick sizes", Some("Sizes"), true, 2)
+        ]
+    );
+    assert_eq!(card.questions[0].options[1].label, "Blue");
+    assert_eq!(
+        card.questions[0].options[1].description.as_deref(),
+        Some("Cool")
+    );
+
+    // Allowed without its answers, the question would reach the model unanswered.
+    let allowed = rig
+        .engine
+        .answer(session, &card.request_id, Choice::Allow)
+        .await;
+    assert!(allowed.is_err());
+    let answers = BTreeMap::from([
+        ("Pick a color".to_owned(), "Blue".to_owned()),
+        ("Pick sizes".to_owned(), "Small, Large".to_owned()),
+    ]);
+    rig.engine
+        .answer(session, &card.request_id, Choice::Answers { answers })
+        .await
+        .unwrap();
+    rig.until("the turn's end", |r| {
+        r.turns(session) == 1 && r.says(session, "Blue")
+    })
+    .await;
+    let state = rig.state(session);
+    assert!(state.cards.is_empty());
+    assert_eq!(state.decisions[0].choice, "answered");
+    // fake-claude checks each line's shape against the recording (an allow whose input changed),
+    // not its text; the session's tests pin the answers' text.
+    assert_eq!(state.notice, None);
+    let calls = rig.tool_calls(session);
+    let asked = calls.iter().find(|c| c.name == "AskUserQuestion").unwrap();
+    assert_eq!(asked.subject.as_deref(), Some("Pick a color"));
+    let Some(ToolDetail::Answers { answers }) = &asked.result.as_ref().unwrap().detail else {
+        panic!("{:?}", asked.result)
+    };
+    let shown: Vec<(&str, &str)> = answers
+        .iter()
+        .map(|a| (a.question.as_str(), a.answer.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("Pick a color", "Blue"), ("Pick sizes", "Small, Large")]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

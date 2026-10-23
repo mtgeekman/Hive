@@ -5,15 +5,16 @@
 //! [`Requests::send`] returns, and hands every [`ControlResponse`] to [`Requests::resolve`],
 //! so its loop never waits on a reply.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::event::typed;
 use crate::outbound::Outbound;
 
-/// A control request Hive sends. The set Phase 0 saw answered on 2.1.296.
+/// A control request Hive sends. The set Phase 0 saw answered on 2.1.296, and the effort
+/// setting p30 recorded on 2.1.305.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     Initialize,
@@ -24,6 +25,12 @@ pub enum Request {
     },
     SetModel {
         model: String,
+    },
+    /// Sets the running process's effort level through the CLI's flag settings layer
+    /// (`apply_flag_settings`): in memory, so no settings file is written; the later of this and
+    /// a typed `/effort` wins (probes p30 and p30b, 2.1.305).
+    SetEffort {
+        level: String,
     },
     GetSettings,
     GetContextUsage,
@@ -37,6 +44,7 @@ impl Request {
             Self::Interrupt => "interrupt",
             Self::SetPermissionMode { .. } => "set_permission_mode",
             Self::SetModel { .. } => "set_model",
+            Self::SetEffort { .. } => "apply_flag_settings",
             Self::GetSettings => "get_settings",
             Self::GetContextUsage => "get_context_usage",
             Self::McpStatus => "mcp_status",
@@ -50,6 +58,10 @@ impl Request {
                 json!({"subtype": "set_permission_mode", "mode": mode})
             }
             Self::SetModel { model } => json!({"subtype": "set_model", "model": model}),
+            Self::SetEffort { level } => json!({
+                "subtype": "apply_flag_settings",
+                "settings": {"effortLevel": level},
+            }),
             other => json!({"subtype": other.subtype()}),
         }
     }
@@ -81,7 +93,8 @@ impl Request {
                 typed(&payload, |m: Mode| Reply::PermissionMode { mode: m.mode })
             }
             Self::SetModel { .. } => Ok(Reply::Model),
-            Self::GetSettings => return Reply::Settings(payload),
+            Self::SetEffort { .. } => Ok(Reply::Effort),
+            Self::GetSettings => typed(&payload, Reply::Settings),
             Self::GetContextUsage => typed(&payload, Reply::ContextUsage),
             Self::McpStatus => typed(&payload, |m: Mcp| Reply::McpStatus(m.servers)),
         };
@@ -104,8 +117,8 @@ pub enum Reply {
         mode: Option<String>,
     },
     Model,
-    /// Kept as JSON until a phase reads it.
-    Settings(Value),
+    Effort,
+    Settings(Settings),
     ContextUsage(ContextUsage),
     McpStatus(Vec<McpServer>),
     /// The reply did not have the shape this request's replies had on the tested version.
@@ -138,6 +151,24 @@ pub struct InitializeInfo {
     pub available_output_styles: Vec<String>,
     #[serde(default)]
     pub capabilities: Vec<String>,
+}
+
+/// What `get_settings` returns, typed for what the process runs with now; the settings layers
+/// it also lists are not read.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Settings {
+    #[serde(default)]
+    pub applied: Applied,
+}
+
+/// The values in force, whichever layer set them: `--effort`, the flag settings layer or a
+/// typed `/effort` (probe p30, 2.1.305).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Applied {
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 /// What `get_context_usage` returns, typed for a context readout; the rest of the reply
@@ -256,8 +287,9 @@ pub struct CliRequest {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CliRequestKind {
-    /// May the model use this tool? Answered with a [`PermissionAnswer`].
-    CanUseTool(PermissionRequest),
+    /// May the model use this tool? Answered with a [`PermissionAnswer`]. Boxed: it is the
+    /// largest event by far and the rarest.
+    CanUseTool(Box<PermissionRequest>),
     /// A subtype Hive does not handle. The driver answers it with an error itself, as the
     /// CLI does for subtypes it does not know.
     Unsupported { subtype: String, raw: Value },
@@ -276,7 +308,7 @@ impl CliRequest {
         let request = value.get("request")?;
         let subtype = request.get("subtype")?.as_str()?.to_owned();
         let kind = match subtype.as_str() {
-            "can_use_tool" => match typed(request, CliRequestKind::CanUseTool) {
+            "can_use_tool" => match typed(request, |p| CliRequestKind::CanUseTool(Box::new(p))) {
                 Ok(kind) => kind,
                 Err(error) => CliRequestKind::Malformed {
                     subtype,
@@ -337,6 +369,10 @@ pub struct PermissionRequest {
     /// in the background can ask after its parent's turn has ended (probe p27, 2.1.305).
     #[serde(default)]
     pub agent_id: Option<String>,
+    /// Set on AskUserQuestion's requests: the CLI is asking the user something, not asking for
+    /// permission, and asks even in auto mode (probe p29, 2.1.305).
+    #[serde(default)]
+    pub requires_user_interaction: bool,
 }
 
 impl PermissionRequest {
@@ -396,6 +432,30 @@ impl PermissionAnswer {
         Self::Deny {
             message: message.into(),
         }
+    }
+
+    /// Answers an AskUserQuestion request: an allow whose input carries the user's answers, and
+    /// any notes on them, each keyed by its question's text. A multiSelect answer is its labels
+    /// joined with ", ", and any text is taken as an answer (probe p29, 2.1.305). `None` when
+    /// the request's input is not an object, so has no questions to answer.
+    pub fn answers(
+        request: &PermissionRequest,
+        answers: &BTreeMap<String, String>,
+        notes: &BTreeMap<String, String>,
+    ) -> Option<Self> {
+        let mut input = request.input.clone();
+        let fields = input.as_object_mut()?;
+        fields.insert("answers".into(), json!(answers));
+        if !notes.is_empty() {
+            let annotations: Map<String, Value> = notes
+                .iter()
+                .map(|(question, note)| (question.clone(), json!({"notes": note})))
+                .collect();
+            fields.insert("annotations".into(), Value::Object(annotations));
+        }
+        Some(Self::Allow {
+            updated_input: input,
+        })
     }
 
     fn body(&self) -> Value {
@@ -727,6 +787,35 @@ mod tests {
             }
             .reply(Value::Null),
             Reply::Model
+        );
+        let effort = Request::SetEffort {
+            level: "low".into(),
+        };
+        assert_eq!(
+            effort.body(),
+            json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": "low"}})
+        );
+        assert_eq!(effort.reply(Value::Null), Reply::Effort);
+        // As p30 recorded it after the flag layer set low.
+        let settings = Request::GetSettings.reply(json!({
+            "effective": {"effortLevel": "low"},
+            "sources": [{"source": "flagSettings", "settings": {"effortLevel": "low"}}],
+            "applied": {"model": "claude-haiku-5-5", "effort": "low", "advisor": null,
+                        "ultracode": false}
+        }));
+        assert_eq!(
+            settings,
+            Reply::Settings(Settings {
+                applied: Applied {
+                    model: Some("claude-haiku-5-5".into()),
+                    effort: Some("low".into()),
+                }
+            })
+        );
+        // 2.1.296 (p03) had no `applied`: nothing is known, which is not a changed shape.
+        assert_eq!(
+            Request::GetSettings.reply(json!({"effective": {}, "sources": []})),
+            Reply::Settings(Settings::default())
         );
         let bad = Request::Initialize.reply(json!({"commands": "not a list"}));
         assert!(matches!(bad, Reply::BadShape { .. }));

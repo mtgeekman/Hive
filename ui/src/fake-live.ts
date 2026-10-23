@@ -8,6 +8,7 @@ import type {
   LiveState,
   Outgoing,
   PermissionCard,
+  Question,
   SessionPage,
   Target,
   TextDelta,
@@ -40,6 +41,8 @@ export type FakeLive = {
   stream(session: string, messageId: string, text: string): void;
   /** Opens a permission card for a Bash command. */
   ask(session: string, command: string, rule?: string): PermissionCard;
+  /** Opens AskUserQuestion's question card. */
+  askQuestions(session: string, questions: Question[]): PermissionCard;
   /** Sessions live in another window, by id. */
   elsewhere: Set<string>;
   /** Whether live status is unknown. */
@@ -64,6 +67,28 @@ export type LiveOptions = {
   /** Event listeners register only once this settles. */
   listenGate?: Promise<void>;
 };
+
+/** p29's questions, which the preview asks. */
+export const SAMPLE_QUESTIONS: Question[] = [
+  {
+    question: "Pick a color",
+    header: "Color",
+    multiSelect: false,
+    options: [
+      { label: "Red", description: "Warm" },
+      { label: "Blue", description: "Cool" },
+    ],
+  },
+  {
+    question: "Pick sizes",
+    header: "Sizes",
+    multiSelect: true,
+    options: [
+      { label: "Small", description: "S" },
+      { label: "Large", description: "L" },
+    ],
+  },
+];
 
 export function createFakeLive(options: LiveOptions): FakeLive {
   const { calls, open } = options;
@@ -196,22 +221,35 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       current.turn = { kind: "working", sinceMs: options.now };
       emit(target.session);
       if (options.autoReply && !working) {
-        setTimeout(() => live.reply(target.session, `You said: ${message.text}`), 400);
+        // The preview asks back when told to, so the question card can be tried.
+        if (/\bask me\b/i.test(message.text)) setTimeout(() => live.askQuestions(target.session, SAMPLE_QUESTIONS), 400);
+        else setTimeout(() => live.reply(target.session, `You said: ${message.text}`), 400);
       }
     },
     async answer(session, requestId, choice) {
-      calls.push(`answer ${session} ${requestId} ${choice.kind}`);
+      // The answers, and a deny's message, are part of what is checked when there are any.
+      const said = choice.kind === "answers" ? JSON.stringify(choice.answers) : choice.kind === "deny" ? choice.message : null;
+      calls.push(`answer ${session} ${requestId} ${choice.kind}${said ? ` ${said}` : ""}`);
       const current = state(session);
       const card = current.cards.find((c) => c.requestId === requestId);
       if (!card) throw "That request was already answered or withdrawn.";
+      // As the engine does: a question is answered or skipped, a permission is not answered.
+      const asks = card.questions.length > 0;
+      if (asks && (choice.kind === "allow" || choice.kind === "always")) throw "That request is a question: answer it or skip it.";
+      if (!asks && choice.kind === "answers") throw "That request is not a question.";
       current.cards = current.cards.filter((c) => c.requestId !== requestId);
+      const names = { allow: "allowed", always: "always", deny: "denied", answers: "answered" } as const;
       current.decisions.push({
         toolUseId: card.toolUseId,
         tool: card.tool,
-        choice: choice.kind === "allow" ? "allowed" : choice.kind === "always" ? "always" : "denied",
+        choice: names[choice.kind],
         rule: choice.kind === "always" ? card.rule : null,
       });
       emit(session);
+      if (options.autoReply && choice.kind === "answers") {
+        const said = Object.entries(choice.answers).map(([q, a]) => `${q}: ${a}`);
+        setTimeout(() => live.reply(session, `You answered. ${said.join("; ")}`), 400);
+      }
     },
     async interrupt(session) {
       calls.push(`interrupt ${session}`);
@@ -318,6 +356,28 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         blockedPath: null,
         sinceMs: options.now - 60_000,
         agentId: null,
+        questions: [],
+      };
+      current.cards.push(card);
+      if (current.turn.kind !== "working") current.turn = { kind: "working", sinceMs: options.now };
+      emit(session);
+      return card;
+    },
+
+    askQuestions(session, questions) {
+      const current = state(session);
+      const card: PermissionCard = {
+        requestId: `req-${++serial}`,
+        toolUseId: `toolu-${serial}`,
+        tool: "AskUserQuestion",
+        title: "AskUserQuestion",
+        description: null,
+        input: JSON.stringify({ questions }),
+        rule: null,
+        blockedPath: null,
+        sinceMs: options.now - 5_000,
+        agentId: null,
+        questions,
       };
       current.cards.push(card);
       if (current.turn.kind !== "working") current.turn = { kind: "working", sinceMs: options.now };

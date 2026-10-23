@@ -17,7 +17,7 @@ pub use build::{Diagnostics, SessionMeta, Transcript};
 pub(crate) use build::{command_output, patch_lines, text_of, tool_result_text};
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 4;
+pub const RENDER_MODEL_VERSION: u32 = 5;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -185,6 +185,15 @@ pub enum ToolDetail {
         head: Vec<String>,
         more: u32,
     },
+    /// AskUserQuestion answered: each question and its answer, in the order written.
+    Answers { answers: Vec<Answered> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Answered {
+    pub question: String,
+    pub answer: String,
 }
 
 /// The first [`PREVIEW_BYTES`] of a payload.

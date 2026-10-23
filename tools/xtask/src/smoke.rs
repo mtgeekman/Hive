@@ -750,7 +750,7 @@ impl Session {
                             &request,
                             answer(permission),
                         )))?;
-                        permissions.push(permission.clone());
+                        permissions.push(PermissionRequest::clone(permission));
                     }
                 }
                 Event::ControlResponse(response) => {

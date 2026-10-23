@@ -1,0 +1,155 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--effort",
+    "high",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "started with --effort high: does get_settings report it?"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "s1",
+        "request": {
+          "subtype": "get_settings"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "s1"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "note": "set effort on the live process through the flag settings layer (in memory, no settings file)"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "f1",
+        "request": {
+          "subtype": "apply_flag_settings",
+          "settings": {
+            "effortLevel": "low"
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "f1"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "s2",
+        "request": {
+          "subtype": "get_settings"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "s2"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with the word: ok"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 120000,
+      "as": "r1"
+    },
+    {
+      "note": "the /effort slash command on the same process, for comparison"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "/effort medium"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 120000,
+      "as": "r2"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "s3",
+        "request": {
+          "subtype": "get_settings"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "s3"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

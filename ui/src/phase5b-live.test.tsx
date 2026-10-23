@@ -142,7 +142,7 @@ describe("the live rules", () => {
     expect(placeholder(liveState({ turn: { kind: "working", sinceMs: 0 } }), undefined)).toBe(
       "Send a message into this turn",
     );
-    const card = { requestId: "r", toolUseId: null, tool: "Bash", title: null, description: null, input: "{}", rule: null, blockedPath: null, sinceMs: 0, agentId: null };
+    const card = { requestId: "r", toolUseId: null, tool: "Bash", title: null, description: null, input: "{}", rule: null, blockedPath: null, sinceMs: 0, agentId: null, questions: [] };
     expect(placeholder(liveState({ cards: [card] }), undefined)).toBe("Reply, or answer the request above");
     expect(placeholder(undefined, { project: "p", cwd: "E:\\p", start: { kind: "new" } })).toBe("Message to start this session");
   });

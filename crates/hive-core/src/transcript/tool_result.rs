@@ -17,6 +17,8 @@
 //! - A job that only began, in the background: an Agent launched asynchronously
 //!   (`isAsync: true`, `status: "async_launched"`; 2.1.296 does so without `run_in_background`)
 //!   or a shell run in the background (`backgroundTaskId`).
+//! - AskUserQuestion: `questions`, and `answers`, an object from each question's text to the
+//!   answer (probe p29, 2.1.305).
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -44,6 +46,8 @@ pub struct ToolUseResult {
     /// The result only says a job began in the background; its end comes later, in a task
     /// notification.
     pub launched: bool,
+    /// AskUserQuestion: each question's text and its answer, in the order written.
+    pub answers: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -239,6 +243,22 @@ impl Shape for Usage {
     }
 }
 
+/// An object of texts, such as AskUserQuestion's answers: an entry whose value is not text is
+/// skipped.
+struct Texts(Vec<(String, String)>);
+
+impl Shape for Texts {
+    fn object<'de, A: MapAccess<'de>>(mut map: A) -> Result<Option<Self>, A::Error> {
+        let mut out = Vec::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if let Some(value) = map.next_value::<Lenient<String>>()?.0 {
+                out.push((key, value));
+            }
+        }
+        Ok(Some(Texts(out)))
+    }
+}
+
 /// Read's `file` object: only its line counts.
 struct FileLines {
     read: Option<u32>,
@@ -295,6 +315,13 @@ impl Shape for ToolUseResult {
                 }
                 "backgroundTaskId" => {
                     r.launched |= map.next_value::<Lenient<String>>()?.0.is_some();
+                }
+                "answers" => {
+                    r.answers = map
+                        .next_value::<Lenient<Texts>>()?
+                        .0
+                        .map(|t| t.0)
+                        .unwrap_or_default();
                 }
                 _ => {
                     map.next_value::<IgnoredAny>()?;
@@ -378,6 +405,31 @@ mod tests {
         );
         let glob = read(json!({"filenames": [], "numFiles": 9, "truncated": false})).unwrap();
         assert_eq!((glob.files, glob.lines), (Some(9), None));
+    }
+
+    #[test]
+    fn a_question_keeps_its_answers_in_order_and_skips_what_is_not_text() {
+        // As p29 recorded it, with a value of the wrong type added.
+        let r = read(json!({
+            "questions": [{"question": "Pick a color", "header": "Color", "options": [],
+                           "multiSelect": false}],
+            "answers": {"Pick sizes": "Small, Large", "Pick a color": "Blue", "Odd": 3},
+            "annotations": {"Pick a color": {"notes": "n"}}
+        }))
+        .unwrap();
+        assert_eq!(
+            r.answers,
+            [
+                ("Pick sizes".to_owned(), "Small, Large".to_owned()),
+                ("Pick a color".to_owned(), "Blue".to_owned()),
+            ]
+        );
+        assert!(
+            read(json!({"answers": "not an object"}))
+                .unwrap()
+                .answers
+                .is_empty()
+        );
     }
 
     #[test]

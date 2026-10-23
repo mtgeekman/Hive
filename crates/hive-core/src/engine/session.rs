@@ -1,21 +1,21 @@
 //! One session's live state, moved by the CLI's events and the user's commands. No I/O: each
 //! method returns what to send and what changed, and the owner does the rest.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use hive_protocol::event::{StreamEvent, System, TaskNotification, TaskStarted, TaskUpdated};
 use hive_protocol::message::ContentBlock;
 use hive_protocol::{
-    Answer, CliRequest, CliRequestKind, Event, Exit, Outbound, PermissionAnswer, Reply, Request,
-    Requests,
+    Answer, CliRequest, CliRequestKind, Event, Exit, Outbound, PermissionAnswer, PermissionRequest,
+    Reply, Request, Requests,
 };
 use serde_json::Value;
 
 use super::pool::Slot;
 use super::{
-    Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process, Refusal,
-    SentPrompt, SessionInfo, TextDelta, Turn,
+    Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process, Question,
+    Refusal, SentPrompt, SessionInfo, TextDelta, Turn,
 };
 use crate::render::PREVIEW_BYTES;
 
@@ -165,6 +165,26 @@ impl LiveSession {
         if choice == Choice::Always && !permission.can_allow_always() {
             return Err("The CLI suggested no rule to save for this request.".into());
         }
+        let questions = self
+            .state
+            .cards
+            .iter()
+            .find(|c| c.request_id == request_id)
+            .map(|c| c.questions.as_slice())
+            .unwrap_or_default();
+        // A question allowed without its answers reaches the model unanswered (seen 2026-10-22).
+        let answered = match (&choice, questions.is_empty()) {
+            (Choice::Allow | Choice::Always, false) => {
+                return Err("That request is a question: answer it or skip it.".into());
+            }
+            (Choice::Answers { .. }, true) => {
+                return Err("That request is not a question.".into());
+            }
+            (Choice::Answers { answers }, false) => {
+                Some(answer_questions(permission, questions, answers)?)
+            }
+            _ => None,
+        };
         let request = self.waiting.remove(request_id).expect("found above");
         let CliRequestKind::CanUseTool(permission) = &request.kind else {
             unreachable!("checked above");
@@ -181,6 +201,7 @@ impl LiveSession {
                 "denied",
                 None,
             ),
+            Choice::Answers { .. } => (answered.expect("built above"), "answered", None),
         };
         self.state.cards.retain(|c| c.request_id != request_id);
         self.state.decisions.push(Decision {
@@ -347,6 +368,7 @@ impl LiveSession {
                 ));
             }
             Reply::Interrupt { .. }
+            | Reply::Effort
             | Reply::Settings(_)
             | Reply::McpStatus(_)
             | Reply::ContextUsage(_) => {}
@@ -356,6 +378,7 @@ impl LiveSession {
     fn asked_by_cli(&mut self, request: CliRequest) {
         match &request.kind {
             CliRequestKind::CanUseTool(permission) => {
+                let questions = self.questions(permission);
                 let mut input = serde_json::to_string(&permission.input).unwrap_or_default();
                 if input.len() > PREVIEW_BYTES {
                     let mut cut = PREVIEW_BYTES;
@@ -378,6 +401,7 @@ impl LiveSession {
                     blocked_path: permission.blocked_path.clone(),
                     since_ms: now_ms(),
                     agent_id: permission.agent_id.clone(),
+                    questions,
                 });
                 self.waiting.insert(request.request_id.clone(), request);
             }
@@ -390,6 +414,30 @@ impl LiveSession {
             }
         }
         self.changed = true;
+    }
+
+    /// What a request asks the user, when it is AskUserQuestion's: its questions, or none when
+    /// they cannot be read, and then the request shows as a permission card with a notice.
+    fn questions(&mut self, permission: &PermissionRequest) -> Vec<Question> {
+        if !permission.requires_user_interaction && permission.tool_name != "AskUserQuestion" {
+            return Vec::new();
+        }
+        let read = permission
+            .input
+            .get("questions")
+            .cloned()
+            .map(serde_json::from_value::<Vec<Question>>);
+        match read {
+            Some(Ok(questions)) if !questions.is_empty() => questions,
+            _ => {
+                self.state.notice = Some(format!(
+                    "Hive could not read the questions {} asks; it shows the request as a \
+                     permission.",
+                    permission.tool_name
+                ));
+                Vec::new()
+            }
+        }
     }
 
     fn system(&mut self, system: System, now: Instant) {
@@ -635,6 +683,28 @@ fn job_state(status: &str) -> &'static str {
 }
 
 /// The rule an `addRules` suggestion saves, as the CLI writes rules: `Tool(content)`, or `Tool`.
+/// The answer a question card's answers make: each must be to one of its questions, and say
+/// something.
+fn answer_questions(
+    permission: &PermissionRequest,
+    questions: &[Question],
+    answers: &BTreeMap<String, String>,
+) -> Result<PermissionAnswer, String> {
+    if answers.is_empty() {
+        return Err("No question was answered.".into());
+    }
+    for (question, answer) in answers {
+        if !questions.iter().any(|q| &q.question == question) {
+            return Err(format!("\"{question}\" is not one of the questions asked."));
+        }
+        if answer.trim().is_empty() {
+            return Err(format!("The answer to \"{question}\" is empty."));
+        }
+    }
+    PermissionAnswer::answers(permission, answers, &BTreeMap::new())
+        .ok_or_else(|| "The question's request carries no input to answer.".into())
+}
+
 fn rule_of(suggestions: &[Value]) -> Option<String> {
     let rule = suggestions
         .iter()

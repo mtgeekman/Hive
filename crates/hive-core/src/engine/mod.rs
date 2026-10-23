@@ -23,12 +23,14 @@ mod owner;
 mod phase6_review_tests;
 #[cfg(test)]
 mod phase6_tests;
+#[cfg(test)]
+mod phase7b_tests;
 pub mod pool;
 #[cfg(test)]
 mod review_tests;
 mod session;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -221,6 +223,11 @@ pub enum Choice {
     Deny {
         message: Option<String>,
     },
+    /// The user's answers on a question card, keyed by each question's text: an option's label,
+    /// several labels joined with ", " for a multiSelect question, or what the user typed.
+    Answers {
+        answers: BTreeMap<String, String>,
+    },
 }
 
 /// Everything live about one session, as the UI shows it.
@@ -344,6 +351,33 @@ pub struct PermissionCard {
     pub since_ms: u64,
     /// The subagent asking, as its task id; `None` when the session itself asks.
     pub agent_id: Option<String>,
+    /// What AskUserQuestion asks: a card with questions is a question card, answered with
+    /// [`Choice::Answers`] or skipped with a deny; empty on a permission card.
+    pub questions: Vec<Question>,
+}
+
+/// One question AskUserQuestion asks, as its request carries it (probe p29, 2.1.305).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    /// The question's text, which keys its answer.
+    pub question: String,
+    /// A short label for it, such as `Color`.
+    #[serde(default)]
+    pub header: Option<String>,
+    #[serde(default)]
+    pub options: Vec<QuestionOption>,
+    /// More than one option may be chosen.
+    #[serde(default)]
+    pub multi_select: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -351,7 +385,7 @@ pub struct PermissionCard {
 pub struct Decision {
     pub tool_use_id: Option<String>,
     pub tool: String,
-    /// `allowed`, `always` or `denied`.
+    /// `allowed`, `always`, `denied` or `answered`.
     pub choice: String,
     /// The rule saved by `always`.
     pub rule: Option<String>,

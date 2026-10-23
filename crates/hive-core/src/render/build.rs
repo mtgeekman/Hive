@@ -29,9 +29,10 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use super::{
-    AttachmentRef, Change, ChangedFile, Command, Compaction, Item, ItemBody, LAST_REPLY_BYTES,
-    Notice, PATCH_HEAD_LINES, PREVIEW_BYTES, PayloadRef, Preview, Prompt, Reply, ReplyBlock,
-    SUBJECT_BYTES, SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    Answered, AttachmentRef, Change, ChangedFile, Command, Compaction, Item, ItemBody,
+    LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES, PayloadRef, Preview, Prompt, Reply,
+    ReplyBlock, SUBJECT_BYTES, SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome,
+    Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
@@ -1398,7 +1399,13 @@ fn notice(kind: String, level: Option<String>, text: String, retracted: Vec<u32>
 /// The field a tool row shows for each tool Hive summarizes, as `subject`: its first line,
 /// cut to [`SUBJECT_BYTES`], with an ellipsis when anything was left out.
 fn subject(name: &str, input: &Value) -> Option<String> {
+    // AskUserQuestion's subject is its first question.
+    let input = match name {
+        "AskUserQuestion" => input.get("questions")?.get(0)?,
+        _ => input,
+    };
     let field = match name {
+        "AskUserQuestion" => "question",
         "Read" | "Edit" | "Write" | "MultiEdit" => "file_path",
         "NotebookEdit" => "notebook_path",
         "Bash" | "PowerShell" | "Monitor" => "command",
@@ -1426,6 +1433,17 @@ fn subject(name: &str, input: &Value) -> Option<String> {
 
 /// A tool result's summary, from the shape of its structured copy.
 fn detail(r: &ToolUseResult) -> Option<ToolDetail> {
+    if !r.answers.is_empty() {
+        let answers = r
+            .answers
+            .iter()
+            .map(|(question, answer)| Answered {
+                question: question.clone(),
+                answer: answer.clone(),
+            })
+            .collect();
+        return Some(ToolDetail::Answers { answers });
+    }
     if let (Some("create"), Some(content)) = (r.kind.as_deref(), r.content.as_deref()) {
         let head: Vec<String> = content
             .lines()

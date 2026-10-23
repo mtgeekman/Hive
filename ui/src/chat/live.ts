@@ -8,12 +8,47 @@ import type {
   LiveState,
   Overlay,
   OverlayBlock,
+  Question,
   SentPrompt,
   Start,
   Target,
   TextDelta,
   Whereabouts,
 } from "../generated/core";
+
+/** What the user has chosen on one question of a question card. */
+export type Picked = {
+  /** The options chosen. */
+  labels: string[];
+  /** What the user typed as their own answer; null while Other is not chosen. */
+  other: string | null;
+};
+
+export const NOTHING_PICKED: Picked = { labels: [], other: null };
+
+/**
+ * A question's answer as the CLI takes it: the chosen labels in the options' order, then what
+ * the user typed, joined with ", " (probe p29); null while nothing is chosen.
+ */
+export function answerText(question: Question, picked: Picked): string | null {
+  const parts = question.options.map((o) => o.label).filter((label) => picked.labels.includes(label));
+  const typed = picked.other?.trim();
+  if (typed) parts.push(typed);
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+/** `picked` after the user chose `label` (or Other, when `label` is null). */
+export function pick(question: Question, picked: Picked, label: string | null): Picked {
+  if (!question.multiSelect) return label === null ? { labels: [], other: picked.other ?? "" } : { labels: [label], other: null };
+  if (label === null) return { ...picked, other: picked.other === null ? "" : null };
+  const labels = picked.labels.includes(label) ? picked.labels.filter((l) => l !== label) : [...picked.labels, label];
+  return { ...picked, labels };
+}
+
+/** `picked` after the user typed `text` as their own answer, which chooses Other. */
+export function typeOther(question: Question, picked: Picked, text: string): Picked {
+  return question.multiSelect ? { ...picked, other: text } : { labels: [], other: text };
+}
 
 /**
  * Items with `changes` applied, in file order. An upsert replaces the item with its id; a new one

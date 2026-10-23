@@ -80,17 +80,23 @@ fn recorded_permission_requests_are_read_whole() {
             };
             assert!(permission.tool_use_id.is_some(), "{}", row.probe);
             // The Bash requests suggested rules; p19b's Monitor request suggested none, so it
-            // gets no "Always allow".
-            let rules = match permission.tool_name.as_str() {
-                "Bash" => true,
-                "Monitor" => false,
+            // gets no "Always allow"; p29's AskUserQuestion requests ask the user, and only they
+            // say so.
+            let (rules, asks) = match permission.tool_name.as_str() {
+                "Bash" => (true, false),
+                "Monitor" => (false, false),
+                "AskUserQuestion" => (false, true),
                 other => panic!("{}: {other}", row.probe),
             };
             assert_eq!(permission.can_allow_always(), rules, "{}", row.probe);
+            assert_eq!(permission.requires_user_interaction, asks, "{}", row.probe);
             requests += 1;
         }
     }
-    assert!(requests >= 4, "p11, p12, p13 and p19b each recorded one");
+    assert!(
+        requests >= 6,
+        "p11, p12, p13 and p19b each recorded one, p29 two"
+    );
 }
 
 /// What Hive's encoder writes for the message a recorded in line carried, with the recorded

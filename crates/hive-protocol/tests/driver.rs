@@ -57,6 +57,8 @@ fn options_for(fixture: &Path, proc_name: &str, args: &[String]) -> SpawnOptions
     while let Some(arg) = rest.pop_front() {
         match arg.as_str() {
             "--model" => options.model = rest.pop_front(),
+            "--effort" => options.effort = rest.pop_front(),
+            "--permission-mode" => options.permission_mode = rest.pop_front(),
             "--session-id" => options.session = Some(SessionStart::New(rest.pop_front().unwrap())),
             "--resume" => {
                 let id = rest.pop_front().unwrap();

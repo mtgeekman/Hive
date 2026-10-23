@@ -7,7 +7,8 @@ use ts_rs::{Config, TS};
 use crate::engine::{
     Choice, CommandChoice, Decision, IMAGE_MAX_BYTES, IMAGE_TYPES, LiveJob, LiveState, ModelChoice,
     Outgoing, OutgoingAttachment, Overlay, OverlayBlock, PDF_MAX_BYTES, PermissionCard, Process,
-    Refusal, SentPrompt, SessionInfo, Start, TEXT_MAX_BYTES, Target, TextDelta, Turn,
+    Question, QuestionOption, Refusal, SentPrompt, SessionInfo, Start, TEXT_MAX_BYTES, Target,
+    TextDelta, Turn,
 };
 use crate::focus::{Focus, FocusFacts, FocusSession, NEWEST, Placement, SessionCell};
 use crate::index::{Index, Project, Session, TitleFrom};
@@ -18,9 +19,9 @@ use crate::overview::{
     VersionState,
 };
 use crate::render::{
-    AttachmentRef, Change, ChangedFile, Command, Compaction, Diagnostics, Item, ItemBody, Notice,
-    PayloadRef, Preview, Prompt, RENDER_MODEL_VERSION, Reply, ReplyBlock, SessionFacts, SideJob,
-    ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    Answered, AttachmentRef, Change, ChangedFile, Command, Compaction, Diagnostics, Item, ItemBody,
+    Notice, PayloadRef, Preview, Prompt, RENDER_MODEL_VERSION, Reply, ReplyBlock, SessionFacts,
+    SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::state::{Counters, PAGE_ITEMS, SessionPage};
 use crate::terminal::{TerminalInfo, TerminalState};
@@ -43,6 +44,7 @@ pub fn typescript() -> String {
         ToolCall::decl(&cfg),
         ToolOutcome::decl(&cfg),
         ToolDetail::decl(&cfg),
+        Answered::decl(&cfg),
         Preview::decl(&cfg),
         PayloadRef::decl(&cfg),
         Command::decl(&cfg),
@@ -84,6 +86,8 @@ pub fn typescript() -> String {
         Refusal::decl(&cfg),
         Turn::decl(&cfg),
         PermissionCard::decl(&cfg),
+        Question::decl(&cfg),
+        QuestionOption::decl(&cfg),
         Decision::decl(&cfg),
         SentPrompt::decl(&cfg),
         LiveJob::decl(&cfg),

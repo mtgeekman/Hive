@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -77,6 +78,12 @@ pub fn request_from(msg: &Value) -> Option<Request> {
         "set_model" => Request::SetModel {
             model: field("model"),
         },
+        "apply_flag_settings" => Request::SetEffort {
+            level: msg["request"]["settings"]["effortLevel"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        },
         "get_settings" => Request::GetSettings,
         "get_context_usage" => Request::GetContextUsage,
         "mcp_status" => Request::McpStatus,
@@ -91,6 +98,22 @@ pub fn answer_from(msg: &Value, request: &CliRequest) -> PermissionAnswer {
         panic!("answered a {:?}", request.kind)
     };
     let response = &msg["response"]["response"];
+    if let Some(answers) = response["updatedInput"].get("answers") {
+        let texts = |v: &Value| -> BTreeMap<String, String> {
+            v.as_object()
+                .into_iter()
+                .flatten()
+                .map(|(q, a)| (q.clone(), a.as_str().unwrap().to_owned()))
+                .collect()
+        };
+        let notes: BTreeMap<String, String> = response["updatedInput"]["annotations"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(q, a)| (q.clone(), a["notes"].as_str().unwrap().to_owned()))
+            .collect();
+        return PermissionAnswer::answers(permission, &texts(answers), &notes).unwrap();
+    }
     match (
         response["behavior"].as_str().unwrap(),
         response.get("updatedPermissions").is_some(),

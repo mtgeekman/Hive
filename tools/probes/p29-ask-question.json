@@ -1,0 +1,145 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--permission-mode",
+    "auto",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the AskUserQuestion tool once, with exactly these two questions and no others. Question 1: question 'Pick a color', header 'Color', options 'Red' (description 'Warm') and 'Blue' (description 'Cool'), multiSelect false. Question 2: question 'Pick sizes', header 'Sizes', options 'Small' (description 'S') and 'Large' (description 'L'), multiSelect true. Then reply with one line that quotes exactly the answers you received for each question."
+        }
+      }
+    },
+    {
+      "note": "AskUserQuestion reaches the host as can_use_tool even in auto mode (seen in Hive 2026-10-22); answered with the answers added to its input"
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool",
+        "request.tool_name": "AskUserQuestion"
+      },
+      "as": "ask",
+      "timeout_ms": 120000
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${ask.request_id}",
+          "response": {
+            "behavior": "allow",
+            "updatedInput": {
+              "questions": "${ask.request.input.questions}",
+              "answers": {
+                "Pick a color": "Blue",
+                "Pick sizes": "Small, Large"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the AskUserQuestion tool once more, with exactly one question: question 'Pick a fruit', header 'Fruit', options 'Apple' (description 'Red') and 'Pear' (description 'Green'), multiSelect false. Then reply with one line that quotes exactly what you received."
+        }
+      }
+    },
+    {
+      "note": "the user writes their own answer (Other) and a note on it"
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool",
+        "request.tool_name": "AskUserQuestion"
+      },
+      "as": "ask2",
+      "timeout_ms": 120000
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${ask2.request_id}",
+          "response": {
+            "behavior": "allow",
+            "updatedInput": {
+              "questions": "${ask2.request.input.questions}",
+              "answers": {
+                "Pick a fruit": "Mango"
+              },
+              "annotations": {
+                "Pick a fruit": {
+                  "notes": "Neither option; I typed my own."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r2"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

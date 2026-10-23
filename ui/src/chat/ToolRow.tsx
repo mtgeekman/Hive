@@ -132,6 +132,30 @@ function EditRow({ session, call, root }: Props) {
   );
 }
 
+/** AskUserQuestion's row: its first question, then every question and the user's answer. */
+function AnswersRow({ session, call }: { session: string; call: ToolCall }) {
+  const [open, toggle] = useOpen(session, call.id, true);
+  const detail = call.result?.detail;
+  if (detail?.kind !== "answers") return null;
+  return (
+    <div className="tool">
+      <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+        <span className="tool-name">Asked</span> <span className="tool-subject">{call.subject ?? ""}</span>
+      </button>
+      {open && (
+        <dl className="tool-body answers">
+          {detail.answers.map((a) => (
+            <div key={a.question} className="answer">
+              <dt>{a.question}</dt>
+              <dd>{a.answer}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
 function Output({ session, call }: { session: string; call: ToolCall }) {
   const result = call.result!;
   const key = sourceKey(session, result.text.source);
@@ -179,7 +203,8 @@ function Output({ session, call }: { session: string; call: ToolCall }) {
 /** What the user answered on this call's permission card, this run. */
 function DecisionNote({ session, id }: { session: string; id: string }) {
   const decision = useHive((s) => s.live[session]?.decisions.find((d) => d.toolUseId === id));
-  if (!decision) return null;
+  // An answered question's row shows the answers themselves.
+  if (!decision || decision.choice === "answered") return null;
   const text =
     decision.choice === "always"
       ? `Rule saved: ${decision.rule ?? decision.tool}`
@@ -223,6 +248,8 @@ export const ToolRow = memo(function ToolRow({ session, call, root }: Props) {
       <SideJobRow session={session} call={call} />
     ) : call.result?.detail?.kind === "patch" ? (
       <EditRow session={session} call={call} root={root} />
+    ) : call.result?.detail?.kind === "answers" ? (
+      <AnswersRow session={session} call={call} />
     ) : (
       <PlainRow session={session} call={call} root={root} />
     );
