@@ -57,8 +57,6 @@ pub(super) struct LiveSession {
     pub changed: bool,
     /// The model asked for by `set_model`, applied when it is answered.
     asked_model: Option<String>,
-    /// The effort level asked for by `set_effort`, applied when it is answered.
-    asked_effort: Option<String>,
     /// A `get_settings` is on its way: another read waits for its answer.
     reading_effort: bool,
     /// A message of this turn typed `/effort`: the level is read once the turn ends.
@@ -85,7 +83,6 @@ impl LiveSession {
             follow_until: None,
             changed: true,
             asked_model: None,
-            asked_effort: None,
             reading_effort: false,
             effort_typed: false,
         }
@@ -254,7 +251,6 @@ impl LiveSession {
     /// Sets the effort level through the CLI's flag settings layer; once it is answered the level
     /// is read back, as p30 did.
     pub fn set_effort(&mut self, level: &str, now: Instant) -> Vec<Effect> {
-        self.asked_effort = Some(level.to_owned());
         self.last_used = now;
         vec![self.ask(
             Request::SetEffort {
@@ -357,11 +353,7 @@ impl LiveSession {
         now: Instant,
     ) -> Vec<Effect> {
         self.changed = true;
-        match request {
-            Request::SetEffort { .. } => self.asked_effort = None,
-            Request::GetSettings => self.reading_effort = false,
-            _ => {}
-        }
+        self.settled(&request);
         let reply = match reply {
             Ok(reply) => reply,
             Err(e) => {
@@ -656,6 +648,14 @@ impl LiveSession {
 
     /// Fails Hive's requests that got no answer in `timeout`, and lets go of sent prompts whose
     /// turn ended a while ago.
+    /// One of Hive's requests is done with, answered or timed out: a read of the effort level
+    /// waiting on it goes again.
+    fn settled(&mut self, request: &Request) {
+        if *request == Request::GetSettings {
+            self.reading_effort = false;
+        }
+    }
+
     pub fn tick(&mut self, now: Instant, timeout: Duration) {
         let late: Vec<String> = self
             .asked
@@ -666,6 +666,8 @@ impl LiveSession {
         for id in late {
             self.asked.remove(&id);
             if let Some(request) = self.requests.forget(&id) {
+                // Timed out, it no longer holds what waited on it (review RV1).
+                self.settled(&request);
                 self.state.notice = Some(format!(
                     "The CLI did not answer Hive's {} request within {} s.",
                     request.subtype(),
@@ -698,7 +700,6 @@ impl LiveSession {
         self.asked.clear();
         // The next process starts at the level it is given, or one unknown until read.
         self.state.effort = None;
-        self.asked_effort = None;
         self.reading_effort = false;
         self.effort_typed = false;
         // Its side jobs ran in its process tree, which is gone now (review R3).

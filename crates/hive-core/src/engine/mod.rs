@@ -24,6 +24,8 @@ mod phase6_review_tests;
 #[cfg(test)]
 mod phase6_tests;
 #[cfg(test)]
+mod phase7b1_review_tests;
+#[cfg(test)]
 mod phase7b_tests;
 pub mod pool;
 #[cfg(test)]
