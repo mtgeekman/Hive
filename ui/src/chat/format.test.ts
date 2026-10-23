@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ToolCall } from "../generated/core";
-import { duration, headLines, relativePath, shortName, tokens, toolMeta } from "./format";
+import { duration, headLines, relativePath, shortName, span, tokens, toolMeta } from "./format";
 
 const at = (s: number) => new Date(Date.UTC(2026, 9, 19, 10, 0, 0) + s * 1000).toISOString();
 
@@ -10,6 +10,15 @@ describe("format", () => {
     expect(duration(at(0), at(42))).toBe("42s");
     expect(duration(at(0), at(72))).toBe("1m 12s");
     expect(duration(at(0), at(3780))).toBe("1h 3m");
+  });
+
+  test("a length is rounded before its unit is chosen (re-review RR6)", () => {
+    expect(span(9.94)).toBe("9.9s");
+    expect(span(9.97)).toBe("10s");
+    expect(span(59.6)).toBe("1m 0s");
+    expect(span(119.7)).toBe("2m 0s");
+    expect(span(3599.6)).toBe("1h 0m");
+    expect(span(0)).toBe("0.0s");
   });
 
   test("a missing or backwards time gives no duration", () => {

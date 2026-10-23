@@ -10,11 +10,16 @@ export function duration(from: string | null, to: string | null): string | null 
   return span(ms / 1000);
 }
 
-/** A length of time as the rows and the calls' totals show it: 4.2s, 41s, 3m 12s, 2h 5m. */
+/**
+ * A length of time as the rows and the calls' totals show it: 4.2s, 41s, 3m 12s, 2h 5m. It is
+ * rounded first, so 59.6s reads 1m 0s, not 60s (re-review RR6).
+ */
 export function span(seconds: number): string {
-  if (seconds < 60) return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${Math.round(seconds - minutes * 60)}s`;
+  if (Math.round(seconds * 10) < 100) return `${seconds.toFixed(1)}s`;
+  const whole = Math.round(seconds);
+  if (whole < 60) return `${whole}s`;
+  const minutes = Math.floor(whole / 60);
+  if (minutes < 60) return `${minutes}m ${whole - minutes * 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
