@@ -948,6 +948,54 @@ impl Transcript {
         }
     }
 
+    /// The edits the session made to the file at `path` (a changed file's path as
+    /// [`SessionFacts::files`] gives it), in session order, as far as the history has been read:
+    /// each tool call whose result carries a patch, as the chat's rows show it. One rule with the
+    /// facts: the items on the active branch.
+    pub fn edits(&self, path: &str) -> Vec<ToolCall> {
+        let mut edits = Vec::new();
+        for key in self.order.values() {
+            let Key::Reply(_) = key else {
+                continue;
+            };
+            let Some(members) = self.items.get(key) else {
+                continue;
+            };
+            if members
+                .first()
+                .is_none_or(|&first| self.recs[first].state == State::Abandoned)
+            {
+                continue;
+            }
+            for &r in members {
+                let RecBody::Reply(reply) = &self.recs[r].body else {
+                    continue;
+                };
+                for block in &reply.blocks {
+                    let ReplyBlock::Tool(call) = block else {
+                        continue;
+                    };
+                    if call.subject.as_deref() != Some(path) {
+                        continue;
+                    }
+                    let ReplyBlock::Tool(call) =
+                        self.with_result(block, self.recs[r].time.as_deref())
+                    else {
+                        unreachable!("a tool block stays one");
+                    };
+                    let patched = call
+                        .result
+                        .as_ref()
+                        .is_some_and(|o| matches!(o.detail, Some(ToolDetail::Patch { .. })));
+                    if patched {
+                        edits.push(*call);
+                    }
+                }
+            }
+        }
+        edits
+    }
+
     /// What the history says beside its rows, from the items on the active branch.
     pub fn facts(&self) -> SessionFacts {
         let mut facts = SessionFacts {

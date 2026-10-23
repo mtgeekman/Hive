@@ -58,6 +58,7 @@ fn main() {
             commands::interrupt,
             commands::set_model,
             commands::set_effort,
+            commands::file_edits,
             commands::read_effort,
             commands::set_mode,
             commands::stop_session,

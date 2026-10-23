@@ -12,6 +12,7 @@ import { Composer } from "./Composer";
 import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
 import { Rail } from "./Rail";
+import { Sheet } from "./Sheet";
 import { Tabs } from "./Tabs";
 import { Transcript } from "./Transcript";
 import "./chat.css";
@@ -112,6 +113,7 @@ export function ChatView() {
   const openFocus = useHive((s) => s.openFocus);
   const newSession = useHive((s) => s.newSession);
   const checkWhereabouts = useHive((s) => s.checkWhereabouts);
+  const sheet = useHive((s) => s.sheet);
   const now = useNow();
   const session = view.kind === "session" ? view.session : null;
   const revision = overview?.revision;
@@ -173,7 +175,10 @@ export function ChatView() {
         <Banner session={view.session} />
         {state?.error && <div className="chat-error">{state.error}</div>}
         {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}
-        <Transcript key={view.session} session={view.session} root={root} />
+        <div className="chat-body">
+          <Transcript key={view.session} session={view.session} root={root} />
+          {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
+        </div>
         <Composer key={`composer:${view.session}`} session={view.session} />
       </section>
       <RightPanel key={view.session} session={view.session} summary={summary} root={root} />

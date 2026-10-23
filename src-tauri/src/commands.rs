@@ -9,7 +9,7 @@ use hive_core::focus::{Focus, Placement};
 use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
 use hive_core::overview::{CliStatus, Overview};
-use hive_core::render::{PayloadRef, SessionFacts};
+use hive_core::render::{PayloadRef, SessionFacts, ToolCall};
 use hive_core::state::{Counters, SessionPage};
 use hive_core::transcript::open::Payload;
 use tauri::{AppHandle, State, WebviewWindow};
@@ -133,6 +133,18 @@ pub async fn patch(
 #[tauri::command]
 pub async fn facts(hive: Hold<'_>, session: String) -> Result<SessionFacts, String> {
     hive.with_window(move |window| window.facts(&session))
+        .await?
+}
+
+/// An open session's edits to one of its changed files, in session order: what the right
+/// panel's changed file opens.
+#[tauri::command]
+pub async fn file_edits(
+    hive: Hold<'_>,
+    session: String,
+    path: String,
+) -> Result<Vec<ToolCall>, String> {
+    hive.with_window(move |window| window.edits(&session, &path))
         .await?
 }
 

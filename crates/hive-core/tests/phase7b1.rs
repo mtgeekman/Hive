@@ -1,10 +1,11 @@
 //! Phase 7b.1, from the user's first days on Hive: the context figure after `/compact` (issue
-//! 2026-10-22: the right panel still read 403k after compacting).
+//! 2026-10-22: the right panel still read 403k after compacting), and a changed file's edits,
+//! which the right panel opens (enhancement 2026-10-22).
 
 use std::fs;
 use std::path::PathBuf;
 
-use hive_core::render::SessionFacts;
+use hive_core::render::{SessionFacts, ToolCall, ToolDetail, Transcript};
 use hive_core::transcript::open::OpenTranscript;
 use serde_json::{Value, json};
 
@@ -59,12 +60,16 @@ fn summary(uuid: &str, parent: &str) -> Value {
     summary
 }
 
-fn facts(lines: &[Value]) -> SessionFacts {
+fn read<T>(lines: &[Value], what: impl Fn(&Transcript) -> T) -> T {
     let dir = tempfile::tempdir().unwrap();
     let path: PathBuf = dir.path().join("s.jsonl");
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     fs::write(&path, text).unwrap();
-    OpenTranscript::open(&path).unwrap().model().facts()
+    what(OpenTranscript::open(&path).unwrap().model())
+}
+
+fn facts(lines: &[Value]) -> SessionFacts {
+    read(lines, Transcript::facts)
 }
 
 fn before() -> Vec<Value> {
@@ -122,4 +127,110 @@ fn an_older_compaction_does_not_hide_a_newer_reply() {
     lines.push(prompt("p2", Some("s1"), "third"));
     lines.push(reply("a2", "p2", 18_500));
     assert_eq!(facts(&lines).context, Some(18_500));
+}
+
+const A: &str = "E:\\p\\src\\a.rs";
+const B: &str = "E:\\p\\src\\b.rs";
+
+/// A reply calling `tool` on `file`.
+fn calls(uuid: &str, parent: &str, id: &str, tool: &str, file: &str) -> Value {
+    line(
+        "assistant",
+        uuid,
+        Some(parent),
+        json!({"message": {"id": format!("m-{uuid}"), "model": "claude-opus-5-5", "role": "assistant",
+            "content": [{"type": "tool_use", "id": id, "name": tool,
+                         "input": {"file_path": file, "old_string": "one", "new_string": "uno"}}]}}),
+    )
+}
+
+/// The result of tool call `id`: `outcome` is its `toolUseResult`, or `None` for an error.
+fn result(uuid: &str, parent: &str, id: &str, outcome: Option<Value>) -> Value {
+    let error = outcome.is_none();
+    let mut fields = json!({
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id,
+            "content": if error { "String to replace not found" } else { "ok" }, "is_error": error}]},
+        "sourceToolAssistantUUID": parent
+    });
+    if let Some(outcome) = outcome {
+        fields["toolUseResult"] = outcome;
+    }
+    line("user", uuid, Some(parent), fields)
+}
+
+fn patch(lines: &[&str]) -> Value {
+    json!({"structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1,
+                                "lines": lines}]})
+}
+
+/// a.rs created, a.rs edited, b.rs edited, a failed edit of a.rs, then an edit of a.rs on a
+/// branch the user rewound away from.
+fn edited() -> Vec<Value> {
+    vec![
+        prompt("p1", None, "make a.rs"),
+        calls("a1", "p1", "t1", "Write", A),
+        result(
+            "r1",
+            "a1",
+            "t1",
+            Some(
+                json!({"type": "create", "filePath": A, "content": "one\ntwo", "structuredPatch": []}),
+            ),
+        ),
+        calls("a2", "r1", "t2", "Edit", A),
+        result("r2", "a2", "t2", Some(patch(&["-one", "+uno"]))),
+        calls("a3", "r2", "t3", "Edit", B),
+        result("r3", "a3", "t3", Some(patch(&["-x", "+y"]))),
+        calls("a4", "r3", "t4", "Edit", A),
+        result("r4", "a4", "t4", None),
+        prompt("p2", Some("r4"), "and again"),
+        calls("a5", "p2", "t5", "Edit", A),
+        result("r5", "a5", "t5", Some(patch(&["-uno", "+eins"]))),
+        prompt("p3", Some("r4"), "no, something else"),
+        reply("a6", "p3", 20_000),
+    ]
+}
+
+fn ids(edits: &[ToolCall]) -> Vec<&str> {
+    edits.iter().map(|c| c.id.as_str()).collect()
+}
+
+#[test]
+fn a_files_edits_are_its_patches_in_session_order() {
+    let edits = read(&edited(), |t| t.edits(A));
+    // Not b.rs's, not the edit that failed, not the one on the branch rewound away from.
+    assert_eq!(ids(&edits), ["t1", "t2"]);
+    let detail = |c: &ToolCall| c.result.as_ref().and_then(|r| r.detail.clone());
+    assert!(matches!(
+        detail(&edits[0]),
+        Some(ToolDetail::Patch {
+            created: true,
+            added: 2,
+            ..
+        })
+    ));
+    let Some(ToolDetail::Patch { head, .. }) = detail(&edits[1]) else {
+        panic!("{:?}", edits[1])
+    };
+    assert_eq!(head, ["@@ -1,1 +1,1 @@", "-one", "+uno"]);
+    // As the chat's rows have it: the call's time, and the result's.
+    assert!(edits[1].time.is_some() && edits[1].result.as_ref().unwrap().time.is_some());
+    assert_eq!(ids(&read(&edited(), |t| t.edits(B))), ["t3"]);
+    assert!(read(&edited(), |t| t.edits("E:\\p\\src\\c.rs")).is_empty());
+}
+
+#[test]
+fn the_edits_agree_with_the_changed_files() {
+    let lines = edited();
+    let files = facts(&lines).files;
+    let a = files.iter().find(|f| f.path == A).unwrap();
+    let edits = read(&lines, |t| t.edits(A));
+    let added: u32 = edits
+        .iter()
+        .filter_map(|c| match c.result.as_ref()?.detail.as_ref()? {
+            ToolDetail::Patch { added, .. } => Some(*added),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(added, a.added);
 }

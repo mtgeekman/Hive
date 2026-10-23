@@ -22,6 +22,7 @@ import type {
   Target,
   TerminalInfo,
   TextDelta,
+  ToolCall,
   Whereabouts,
 } from "./generated/core";
 
@@ -69,6 +70,8 @@ export interface Ipc {
   patch(session: string, source: PayloadRef): Promise<string[]>;
   /** What an open session's history says beside its rows: the right panel's facts. */
   facts(session: string): Promise<SessionFacts>;
+  /** An open session's edits to one of its changed files, in session order. */
+  fileEdits(session: string, path: string): Promise<ToolCall[]>;
   /** Opens a link in the user's browser; the shell refuses anything but http, https and mailto. */
   openLink(url: string): Promise<void>;
   /** Every live session's state, for a UI that has just loaded. */
@@ -163,6 +166,7 @@ export const tauriIpc: Ipc = {
   payload: (session, source) => invoke("payload", { session, source }),
   patch: (session, source) => invoke("patch", { session, source }),
   facts: (session) => invoke("facts", { session }),
+  fileEdits: (session, path) => invoke("file_edits", { session, path }),
   openLink: (url) => invoke("open_link", { url }),
   liveStates: () => invoke("live_states"),
   warm: (target) => invoke("warm", { target }),

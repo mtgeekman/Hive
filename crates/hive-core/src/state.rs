@@ -23,7 +23,7 @@ use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
 use crate::overview::{self, Overview, SessionSummary, Tile};
-use crate::render::{Change, Item, PayloadRef, SessionFacts};
+use crate::render::{Change, Item, PayloadRef, SessionFacts, ToolCall};
 use crate::transcript::open::{OpenTranscript, Payload};
 
 /// Items in one page of a session: the first screen, and each "earlier" step after it.
@@ -246,6 +246,11 @@ impl State {
     /// What an open session's history says beside its rows, as far as it has been read.
     pub fn facts(&self, id: &str) -> Result<SessionFacts, String> {
         Ok(facts(&self.session(id)?))
+    }
+
+    /// An open session's edits to the file at `path`, as far as it has been read.
+    pub fn edits(&self, id: &str, path: &str) -> Result<Vec<ToolCall>, String> {
+        Ok(hold(&self.session(id)?).model().edits(path))
     }
 
     /// An open session's transcript, to read without the state held.
@@ -501,6 +506,11 @@ impl Window {
     /// [`State::facts`], reading without the state held.
     pub fn facts(&self, id: &str) -> Result<SessionFacts, String> {
         Ok(facts(&self.with(|s| s.session(id))?))
+    }
+
+    /// [`State::edits`], reading without the state held.
+    pub fn edits(&self, id: &str, path: &str) -> Result<Vec<ToolCall>, String> {
+        Ok(hold(&self.with(|s| s.session(id))?).model().edits(path))
     }
 
     /// [`State::focus`], reading the sessions without the state held.

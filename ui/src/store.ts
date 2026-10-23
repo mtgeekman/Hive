@@ -21,6 +21,7 @@ import {
   type Payload,
   type PayloadRef,
   type SessionFacts,
+  type SideJob,
   type TerminalInfo,
   type TextDelta,
   type Whereabouts,
@@ -33,6 +34,12 @@ export const DOCK_MIN = 120;
 
 /** How often at most an open session's facts are fetched again while it grows. */
 export const FACTS_EVERY_MS = 500;
+
+/**
+ * What the sheet over a session's conversation shows (Phase 7b.1): a changed file's edits, or a
+ * side job.
+ */
+export type Sheet = { session: string; kind: "file"; path: string } | { session: string; kind: "job"; job: SideJob };
 
 export type View =
   | { kind: "hive" }
@@ -107,6 +114,8 @@ export type HiveStore = {
   closeAsked: CloseAsked | null;
   /** Each open session's facts (model, context, branch, changed files, side jobs). */
   facts: Record<string, SessionFacts>;
+  /** What the sheet over the conversation shows, for the session it was opened in. */
+  sheet: Sheet | null;
   /** Whole payloads and patches fetched for rows, by `sourceKey`. */
   payloads: Record<string, Fetched<Payload>>;
   patches: Record<string, Fetched<string[]>>;
@@ -152,6 +161,8 @@ export type HiveStore = {
   dismissError(): void;
   loadPayload(session: string, source: PayloadRef): void;
   loadPatch(session: string, source: PayloadRef): void;
+  openSheet(sheet: Sheet): void;
+  closeSheet(): void;
   setExpanded(key: string, open: boolean): void;
   setPlace(session: string, place: Place): void;
   openLink(url: string): void;
@@ -516,6 +527,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     closeAsked: null,
     facts: {},
     payloads: {},
+    sheet: null,
     patches: {},
     expanded: {},
     places: {},
@@ -664,6 +676,12 @@ export const useHive = create<HiveStore>()((set, get) => {
         sourceKey(session, source),
         () => ipc().payload(session, source),
       );
+    },
+    openSheet(sheet) {
+      set({ sheet });
+    },
+    closeSheet() {
+      set({ sheet: null });
     },
     loadPatch(session, source) {
       fetchOnce(

@@ -68,6 +68,9 @@ export function App() {
         setPaletteOpen(true);
       } else if (e.key === "Escape" && useHive.getState().closeAsked) {
         useHive.getState().answerClose(false);
+      } else if (e.key === "Escape" && view.kind === "session" && useHive.getState().sheet?.session === view.session && !paletteOpen && !e.defaultPrevented) {
+        // The sheet over the conversation goes first.
+        useHive.getState().closeSheet();
       } else if (e.key === "Escape" && view.kind === "session" && !paletteOpen && !e.defaultPrevented) {
         // While the session in view works, Esc stops its turn (the canvas's "Esc to
         // interrupt"); otherwise it goes back to the hive (decided at the 5b open).

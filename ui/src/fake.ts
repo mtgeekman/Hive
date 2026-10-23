@@ -560,6 +560,19 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (!items) throw `session ${session} is not open`;
       return factsOf(session, items);
     },
+    async fileEdits(session, path) {
+      fake.calls.push(`fileEdits ${session} ${path}`);
+      const items = open.get(session);
+      if (!items) throw `session ${session} is not open`;
+      // As core reads them: the calls on this file whose result carries a patch, in order.
+      return structuredClone(
+        items.flatMap((item) =>
+          item.body.kind === "reply"
+            ? item.body.blocks.flatMap((b) => (b.kind === "tool" && b.subject === path && b.result?.detail?.kind === "patch" ? [b] : []))
+            : [],
+        ),
+      );
+    },
     async focus(project) {
       fake.calls.push(`focus ${project}`);
       const { tile, placement } = focusPlacement(project);

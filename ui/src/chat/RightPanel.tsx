@@ -77,6 +77,8 @@ export function jobKind(kind: string): string {
 export function RightPanel({ session, summary, root }: { session: string; summary: SessionSummary | undefined; root: string | null }) {
   const facts = useHive((s) => s.facts[session]);
   const live = useHive((s) => s.live[session]);
+  const sheet = useHive((s) => (s.sheet?.session === session ? s.sheet : null));
+  const openSheet = useHive((s) => s.openSheet);
   const now = useNow();
   const [allJobs, setAllJobs] = useState(false);
   const [allFiles, setAllFiles] = useState(false);
@@ -158,11 +160,19 @@ export function RightPanel({ session, summary, root }: { session: string; summar
         {facts && facts.files.length > 0 ? (
           <ul className="files">
             {files.map((file) => (
-              <li key={file.path} className="file" title={file.path}>
-                <span className="file-path">{relativePath(file.path, root)}</span>
-                {file.created && <span className="file-new">new</span>}
-                <span className="diff-added">+{file.added}</span>
-                {file.removed > 0 && <span className="diff-removed">−{file.removed}</span>}
+              <li key={file.path}>
+                <button
+                  type="button"
+                  className={`file${sheet?.kind === "file" && sheet.path === file.path ? " open" : ""}`}
+                  title={file.path}
+                  aria-label={`${relativePath(file.path, root)}: see its edits`}
+                  onClick={() => openSheet({ session, kind: "file", path: file.path })}
+                >
+                  <span className="file-path">{relativePath(file.path, root)}</span>
+                  {file.created && <span className="file-new">new</span>}
+                  <span className="diff-added">+{file.added}</span>
+                  {file.removed > 0 && <span className="diff-removed">−{file.removed}</span>}
+                </button>
               </li>
             ))}
           </ul>
