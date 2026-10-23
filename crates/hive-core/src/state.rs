@@ -535,10 +535,13 @@ impl Window {
             .get_or_open(&id, &mut || OpenTranscript::open(&path))
             .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let mut open = hold(&shared);
+        let unread = |e: io::Error| format!("cannot read {}: {e}", path.display());
         while !open.history_done() {
-            open.read_history()
-                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            open.read_history().map_err(unread)?;
         }
+        // Opened before, it may have grown since: nothing followed it once its sheet closed
+        // (review RV3).
+        open.read_growth().map_err(unread)?;
         let items = open.model().items();
         Ok(page(&id, &open, items))
     }
