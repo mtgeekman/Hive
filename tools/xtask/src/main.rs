@@ -98,7 +98,8 @@ enum Command {
     },
     /// Regenerate ui/src/generated/core.ts from hive-core's types.
     Ts,
-    /// Run the release app's live chat on fake-claude and a scratch root (local only).
+    /// Run the release app's live chat on fake-claude and a scratch root, then a project's
+    /// terminal on the real shell (local only).
     LiveBench {
         /// The app to run; defaults to the workspace's release build.
         #[arg(long)]
@@ -106,7 +107,8 @@ enum Command {
         /// The fake-claude to run; defaults to the workspace's debug build.
         #[arg(long)]
         fake: Option<PathBuf>,
-        /// Fail on any step not done, any notice, or streaming frames over budget.
+        /// Fail on any step not done, any notice, a wrong decision, streaming or terminal frames
+        /// over budget, or a CSP refusal other than xterm's known scrollbar style.
         #[arg(long)]
         check: bool,
     },
@@ -118,7 +120,8 @@ enum Command {
         /// Runs counted, after one uncounted warm-up run.
         #[arg(long, default_value_t = 20)]
         runs: usize,
-        /// Fail when the launch or switch p90 is over its budget.
+        /// Fail when a budgeted p90 (launch, switch, cold open, memory) is over its budget, or a
+        /// check fails.
         #[arg(long)]
         check: bool,
         /// Run the window maximized, at the screen's own size (the default is 1280 x 800).

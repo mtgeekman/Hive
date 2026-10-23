@@ -286,7 +286,8 @@ fn command(program: &OsStr, env: &[(OsString, OsString)]) -> Command {
 static STARTED: AtomicU64 = AtomicU64::new(0);
 
 /// How many `claude` processes this run has started, sessions and short commands alike: the
-/// pillar 2 spawn counter (spec Verifiers). Every spawn goes through `start`.
+/// `claude` half of the pillar 2 spawn counter (spec Verifiers; `hive-core`'s `Counters` adds the
+/// terminals' shells). Every spawn goes through `start`.
 pub fn started() -> u64 {
     STARTED.load(Ordering::Relaxed)
 }

@@ -1,6 +1,6 @@
 // The fake shell's terminals: a toy shell that echoes what is typed and shows a prompt after each
 // line, enough for the UI tests and the browser preview. `exit` ends it with code 0, `exit N`
-// with N; End ends it as Windows does a killed shell (exit code 127, from portable-pty).
+// with N; End ends it with code 127, a stand-in (portable-pty's Windows killer makes it 1).
 
 import type { TerminalInfo } from "./generated/core";
 import type { TerminalOutput, Unsubscribe } from "./ipc";

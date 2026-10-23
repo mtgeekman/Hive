@@ -1,9 +1,9 @@
 //! The processes below a process, read from one process snapshot by parent id.
 //!
 //! A parent id is only a number: once a process exits its id can be reused, and a process whose
-//! parent exited still names that id. So a process counts as a child only when it was created
-//! after the process that now holds its parent's id. A process that exits while the tree is read
-//! is left out.
+//! parent exited still names that id. So a process counts as a child only when it was created at
+//! or after the process that now holds its parent's id. A process that exits while the tree is
+//! read is left out.
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
