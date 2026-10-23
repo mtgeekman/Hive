@@ -60,7 +60,10 @@ mod imp {
             gone: 0,
             each: Vec::new(),
         };
-        for (pid, name) in tree(root)? {
+        let (tree, unreadable) = tree(root)?;
+        // A child that could not be read is counted as one that could not be (review R9).
+        memory.gone += unreadable;
+        for (pid, name) in tree {
             match private_bytes(pid) {
                 Ok(bytes) => {
                     memory.bytes += bytes;

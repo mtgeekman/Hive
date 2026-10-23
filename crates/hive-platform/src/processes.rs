@@ -11,36 +11,50 @@ use std::io;
 /// The running processes that `root` started, directly or through a child of it that still
 /// runs. Empty when it has started nothing still running.
 pub fn descendants(root: u32) -> io::Result<Vec<u32>> {
-    imp::tree(root).map(|tree| tree.into_iter().skip(1).map(|(pid, _)| pid).collect())
+    imp::tree(root).map(|(tree, _)| tree.into_iter().skip(1).map(|(pid, _)| pid).collect())
+}
+
+/// What a walk of the tree below a process found.
+// Off Windows there are no process trees to walk; the tests still run.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Walk {
+    /// The root, then every process below it, parents before their children.
+    pub found: Vec<u32>,
+    /// Children left out because their creation time could not be read (gone by then, or not
+    /// open to Hive), so whether they are children could not be told.
+    pub unreadable: usize,
 }
 
 /// The processes below `root`, created at `born`, by parent id (`children`): a process is taken
 /// as a child only when created at or after its parent, so an orphan whose parent's id was reused
 /// by a process in the tree is left out. `created` reads a creation time; `None` when it cannot.
-/// A pid reused in a loop is taken once. Returns the root, then every process below it, parents
-/// before their children.
-// Off Windows there are no process trees to walk; the tests still run.
+/// A pid reused in a loop is taken once.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn walk(
     root: u32,
     born: u64,
     children: &HashMap<u32, Vec<u32>>,
     created: impl Fn(u32) -> Option<u64>,
-) -> Vec<u32> {
-    let mut found = vec![root];
+) -> Walk {
+    let mut walk = Walk {
+        found: vec![root],
+        unreadable: 0,
+    };
     let mut queue = VecDeque::from([(root, born)]);
     while let Some((pid, parent_born)) = queue.pop_front() {
         for &child in children.get(&pid).map(Vec::as_slice).unwrap_or_default() {
             let Some(child_born) = created(child) else {
+                walk.unreadable += 1;
                 continue;
             };
-            if child_born >= parent_born && !found.contains(&child) {
-                found.push(child);
+            if child_born >= parent_born && !walk.found.contains(&child) {
+                walk.found.push(child);
                 queue.push_back((child, child_born));
             }
         }
     }
-    found
+    walk
 }
 
 #[cfg(windows)]
@@ -59,13 +73,14 @@ pub(crate) mod imp {
     };
 
     /// `root` and every running process below it, each with its program's name, `root` first
-    /// (see [`super::walk`]).
-    pub(crate) fn tree(root: u32) -> io::Result<Vec<(u32, String)>> {
+    /// (see [`super::walk`]), and how many children could not be read.
+    pub(crate) fn tree(root: u32) -> io::Result<(Vec<(u32, String)>, usize)> {
         let born = created(root)?;
         let snapshot = snapshot()?;
-        let found = super::walk(root, born, &snapshot.children, |pid| created(pid).ok());
+        let walk = super::walk(root, born, &snapshot.children, |pid| created(pid).ok());
         let name = |pid: u32| snapshot.names.get(&pid).cloned().unwrap_or_default();
-        Ok(found.into_iter().map(|pid| (pid, name(pid))).collect())
+        let found = walk.found.into_iter().map(|pid| (pid, name(pid))).collect();
+        Ok((found, walk.unreadable))
     }
 
     /// Every process's children, by parent id, and every process's program name, from one
@@ -153,7 +168,7 @@ pub(crate) mod imp {
 pub(crate) mod imp {
     use std::io;
 
-    pub(crate) fn tree(_root: u32) -> io::Result<Vec<(u32, String)>> {
+    pub(crate) fn tree(_root: u32) -> io::Result<(Vec<(u32, String)>, usize)> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "reading a process's descendants is built for Windows only",
@@ -176,17 +191,29 @@ mod tests {
         let tree = children(&[(8, &[12, 20]), (12, &[16])]);
         let born = HashMap::from([(12, 150), (16, 200), (20, 50)]);
 
-        let found = walk(8, 100, &tree, |pid| born.get(&pid).copied());
+        let walk = walk(8, 100, &tree, |pid| born.get(&pid).copied());
 
-        assert_eq!(found, [8, 12, 16]);
+        assert_eq!(walk.found, [8, 12, 16]);
+        assert_eq!(walk.unreadable, 0);
+    }
+
+    /// Review R9 (Phase 7a): a child whose creation time cannot be read is counted, not lost.
+    #[test]
+    fn r9_a_child_that_cannot_be_read_is_counted() {
+        let tree = children(&[(8, &[12, 16])]);
+
+        let walk = walk(8, 100, &tree, |pid| (pid == 12).then_some(150));
+
+        assert_eq!(walk.found, [8, 12]);
+        assert_eq!(walk.unreadable, 1);
     }
 
     #[test]
     fn a_pid_reused_in_a_loop_is_taken_once() {
         let tree = children(&[(8, &[12]), (12, &[8])]);
 
-        let found = walk(8, 100, &tree, |_| Some(100));
+        let walk = walk(8, 100, &tree, |_| Some(100));
 
-        assert_eq!(found, [8, 12]);
+        assert_eq!(walk.found, [8, 12]);
     }
 }
