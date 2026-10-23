@@ -247,8 +247,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         if (/\bask me\b/i.test(message.text)) {
           const questions = /\bpreviews?\b/i.test(message.text) ? PREVIEW_QUESTIONS : SAMPLE_QUESTIONS;
           setTimeout(() => live.askQuestions(target.session, questions), 400);
-        }
-        else setTimeout(() => live.reply(target.session, `You said: ${message.text}`), 400);
+        } else setTimeout(() => live.reply(target.session, `You said: ${message.text}`), 400);
       }
     },
     async answer(session, requestId, choice) {

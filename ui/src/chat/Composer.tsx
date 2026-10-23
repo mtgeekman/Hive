@@ -2,7 +2,8 @@
 // mode selects, the context and spend readout, and Send that becomes Stop while a turn runs.
 // Enter sends and Shift+Enter starts a new line; a message sent while a turn runs joins it at the
 // CLI's next step (probe p23). Focusing it starts the session's process (pre-warm, D8). A slash
-// as the first word lists the commands the process said it takes (initialize's `commands`).
+// as the first word lists the commands the process said it takes (initialize's `commands`). Up
+// brings back what was sent, as in a shell (Phase 7b.2).
 
 import {
   type ClipboardEvent,
@@ -29,13 +30,27 @@ import {
 import { rank } from "../palette/match";
 import { useHive } from "../store";
 import { tokens } from "./format";
-import { canSend, dollars, effortLabel, effortLevels, MODES, placeholder, runningFor, slashQuery, working } from "./live";
+import {
+  canSend,
+  dollars,
+  effortLabel,
+  effortLevels,
+  history,
+  MODES,
+  placeholder,
+  runningFor,
+  slashQuery,
+  working,
+} from "./live";
 
 /** An attachment ready to send, with what the composer shows for it. */
 export type Attached = { name: string; attachment: OutgoingAttachment };
 
 /** Text the user typed per session, kept while another tab shows. */
 const typed = new Map<string, string>();
+
+/** Where Up has gone: the history as it was when Up was first pressed, the entry shown, the draft. */
+type Recall = { entries: string[]; at: number; draft: string };
 
 function base64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -89,6 +104,7 @@ export function Composer({ session }: { session: string }) {
   // Esc closed the command list; it opens again once the text changes (review A1).
   const [closed, setClosed] = useState(false);
   const [selected, setSelected] = useState(0);
+  const [recall, setRecall] = useState<Recall | null>(null);
   // Whether the user moved the choice (the arrows, the pointer) since the text last changed.
   const [moved, setMoved] = useState(false);
   const listId = useId();
@@ -171,7 +187,43 @@ export function Composer({ session }: { session: string }) {
     }
   }
 
+  /**
+   * Up and Down through what was sent. Browsing goes on while the message brought back is
+   * unchanged (an edited one is the draft), so Up does not climb a long one line by line; it
+   * begins from an empty composer or its first line, where the textarea's own Up has nowhere to
+   * go, and takes the draft aside. Down past the newest, or Esc, gives the draft back. True when
+   * the key was taken.
+   */
+  function browse(e: KeyboardEvent<HTMLTextAreaElement>, browsing: boolean): boolean {
+    if (e.nativeEvent.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
+    if (recall !== null && browsing) {
+      const at = e.key === "ArrowUp" ? Math.min(recall.at + 1, recall.entries.length - 1) : recall.at - 1;
+      if (e.key === "Escape" || (e.key === "ArrowDown" && at < 0)) {
+        setText(recall.draft);
+        setRecall(null);
+        return true;
+      }
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return false;
+      setText(recall.entries[at]!);
+      setRecall({ ...recall, at });
+      return true;
+    }
+    if (e.key !== "ArrowUp" || text.slice(0, e.currentTarget.selectionStart).includes("\n")) return false;
+    const { sessions, live: lives } = useHive.getState();
+    const entries = history(sessions[session]?.items ?? [], lives[session]);
+    if (entries.length === 0) return false;
+    setRecall({ entries, at: 0, draft: text });
+    setText(entries[0]!);
+    return true;
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    // A command brought back keeps the arrows for the history, not for the command list.
+    const browsing = recall !== null && text === recall.entries[recall.at];
+    if (browsing && browse(e, true)) {
+      e.preventDefault();
+      return;
+    }
     const chosen = matches[active];
     if (chosen && !e.nativeEvent.isComposing) {
       const enter = e.key === "Enter" && !e.shiftKey;
@@ -197,6 +249,10 @@ export function Composer({ session }: { session: string }) {
         setClosed(true);
         return;
       }
+    }
+    if (!browsing && browse(e, false)) {
+      e.preventDefault();
+      return;
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();

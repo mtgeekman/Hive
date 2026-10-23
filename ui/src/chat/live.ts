@@ -105,6 +105,23 @@ export function onTheirWay(live: LiveState | undefined, items: Item[]): SentProm
   return live.sent.filter((prompt) => !landed.has(prompt.uuid));
 }
 
+/**
+ * What the composer's Up brings back, newest first: messages on their way, then the session's
+ * own messages and typed slash commands as read (decided 2026-10-23), with a message repeated
+ * in a row there once. Attachments do not come back, only the text.
+ */
+export function history(items: Item[], live: LiveState | undefined): string[] {
+  const out: string[] = onTheirWay(live, items)
+    .map((prompt) => prompt.text)
+    .reverse();
+  for (let i = items.length - 1; i >= 0; i--) {
+    const body = items[i]!.body;
+    const text = body.kind === "prompt" ? body.text : body.kind === "command" ? `${body.name} ${body.args}`.trim() : null;
+    if (text !== null && text.trim() !== "" && out[out.length - 1] !== text) out.push(text);
+  }
+  return out;
+}
+
 /** A session started in Hive and not yet written: a new session or a fork. */
 export type Draft = { project: string; cwd: string; start: Start };
 
