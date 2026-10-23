@@ -749,7 +749,6 @@ fn job_state(status: &str) -> &'static str {
     }
 }
 
-/// The rule an `addRules` suggestion saves, as the CLI writes rules: `Tool(content)`, or `Tool`.
 /// Takes out a question's `header` and an option's `description` or `preview` when it is not
 /// text, so the rest of the card still reads; the CLI's own request is answered unchanged.
 fn drop_odd_texts(questions: &mut Value) {
@@ -806,6 +805,7 @@ fn answer_questions(
         .ok_or_else(|| "The question's request carries no input to answer.".into())
 }
 
+/// The rule an `addRules` suggestion saves, as the CLI writes rules: `Tool(content)`, or `Tool`.
 fn rule_of(suggestions: &[Value]) -> Option<String> {
     let rule = suggestions
         .iter()
