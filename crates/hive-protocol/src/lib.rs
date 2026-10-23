@@ -17,7 +17,7 @@ pub mod outbound;
 pub mod version;
 
 pub use control::{
-    Answer, Applied, CliRequest, CliRequestKind, ControlResponse, PermissionAnswer,
+    Annotation, Answer, Applied, CliRequest, CliRequestKind, ControlResponse, PermissionAnswer,
     PermissionRequest, Reply, Request, Requests, Resolved, Settings,
 };
 pub use driver::{

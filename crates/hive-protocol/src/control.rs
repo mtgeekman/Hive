@@ -403,6 +403,14 @@ fn is_rule(suggestion: &Value) -> bool {
     suggestion.get("type").and_then(Value::as_str) == Some("addRules")
 }
 
+/// What goes beside one question's answer (`annotations`): the user's note, and the preview of
+/// the option chosen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Annotation {
+    pub notes: Option<String>,
+    pub preview: Option<String>,
+}
+
 /// Hive's answer to a permission request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PermissionAnswer {
@@ -441,22 +449,32 @@ impl PermissionAnswer {
     }
 
     /// Answers an AskUserQuestion request: an allow whose input carries the user's answers, and
-    /// any notes on them, each keyed by its question's text. A multiSelect answer is its labels
-    /// joined with ", ", and any text is taken as an answer (probe p29, 2.1.305). `None` when
+    /// anything added to them, each keyed by its question's text. A multiSelect answer is its
+    /// labels joined with ", ", and any text is taken as an answer (probe p29, 2.1.305); the
+    /// preview of an option chosen reaches the model as "selected preview" (p33). `None` when
     /// the request's input is not an object, so has no questions to answer.
     pub fn answers(
         request: &PermissionRequest,
         answers: &BTreeMap<String, String>,
-        notes: &BTreeMap<String, String>,
+        annotations: &BTreeMap<String, Annotation>,
     ) -> Option<Self> {
         let mut input = request.input.clone();
         let fields = input.as_object_mut()?;
         fields.insert("answers".into(), json!(answers));
-        if !notes.is_empty() {
-            let annotations: Map<String, Value> = notes
-                .iter()
-                .map(|(question, note)| (question.clone(), json!({"notes": note})))
-                .collect();
+        let annotations: Map<String, Value> = annotations
+            .iter()
+            .map(|(question, annotation)| {
+                let mut fields = Map::new();
+                if let Some(notes) = &annotation.notes {
+                    fields.insert("notes".into(), json!(notes));
+                }
+                if let Some(preview) = &annotation.preview {
+                    fields.insert("preview".into(), json!(preview));
+                }
+                (question.clone(), Value::Object(fields))
+            })
+            .collect();
+        if !annotations.is_empty() {
             fields.insert("annotations".into(), Value::Object(annotations));
         }
         Some(Self::Allow {
@@ -626,6 +644,48 @@ mod tests {
         assert_eq!(
             deny.to_value()["response"]["response"],
             json!({"behavior": "deny", "message": "No."})
+        );
+    }
+
+    #[test]
+    fn answers_carry_a_note_and_the_preview_chosen_as_recorded() {
+        let request = permission_request();
+        let CliRequestKind::CanUseTool(ref permission) = request.kind else {
+            panic!()
+        };
+        let answers = BTreeMap::from([
+            ("Pick a fruit".to_owned(), "Mango".to_owned()),
+            ("Pick a layout".to_owned(), "Grid".to_owned()),
+        ]);
+        let annotations = BTreeMap::from([
+            (
+                "Pick a fruit".to_owned(),
+                Annotation {
+                    notes: Some("Neither option; I typed my own.".into()),
+                    preview: None,
+                },
+            ),
+            (
+                "Pick a layout".to_owned(),
+                Annotation {
+                    notes: None,
+                    preview: Some("# Grid".into()),
+                },
+            ),
+        ]);
+        let answer = PermissionAnswer::answers(permission, &answers, &annotations).unwrap();
+        // p29's note and p33's preview, as recorded.
+        assert_eq!(
+            Answer::permission(&request, answer).to_value()["response"]["response"]["updatedInput"]
+                ["annotations"],
+            json!({"Pick a fruit": {"notes": "Neither option; I typed my own."},
+                   "Pick a layout": {"preview": "# Grid"}})
+        );
+        let bare = PermissionAnswer::answers(permission, &answers, &BTreeMap::new()).unwrap();
+        let sent = Answer::permission(&request, bare).to_value();
+        assert_eq!(
+            sent["response"]["response"]["updatedInput"].get("annotations"),
+            None
         );
     }
 

@@ -580,7 +580,12 @@ header: string | null, options: Array<QuestionOption>,
  */
 multiSelect: boolean, };
 
-export type QuestionOption = { label: string, description: string | null, };
+export type QuestionOption = { label: string, description: string | null, 
+/**
+ * Markdown to show while the option is in focus (p33; 89 of 4,567 options in the user's
+ * transcripts, 2026-10-23).
+ */
+preview: string | null, };
 
 export type Decision = { toolUseId: string | null, tool: string, 
 /**

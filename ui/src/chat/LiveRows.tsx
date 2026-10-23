@@ -1,10 +1,11 @@
 // The rows a live session shows before the transcript has them: a message on its way, the reply
 // being written (its text as it streams), a permission card (the canvas's Deny / Allow once /
-// Always allow), and AskUserQuestion's question card (Phase 7b.1).
+// Always allow), and AskUserQuestion's question card (Phase 7b.1), with each option's preview
+// (Phase 7b.2).
 
-import { memo, useState } from "react";
+import { type KeyboardEvent, memo, useState } from "react";
 import { useNow } from "../clock";
-import type { OverlayBlock, PermissionCard, SentPrompt } from "../generated/core";
+import type { OverlayBlock, PermissionCard, Question, SentPrompt } from "../generated/core";
 import { useHive } from "../store";
 import { answerText, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
@@ -56,14 +57,47 @@ export function StreamingRow({ blocks }: { blocks: OverlayBlock[] }) {
   );
 }
 
+/** The option whose preview a question shows first: its first with one. */
+function firstPreview(q: Question): string | null {
+  return q.options.find((o) => o.preview !== null)?.label ?? null;
+}
+
+/**
+ * The arrow keys move between a multiSelect question's checkboxes, as a radio group's do natively
+ * between its options; moving checks nothing.
+ */
+function moveAmongBoxes(e: KeyboardEvent<HTMLDivElement>) {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  const from = e.target;
+  if (!(from instanceof HTMLInputElement) || from.type !== "checkbox") return;
+  const boxes = [...e.currentTarget.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  const at = boxes.indexOf(from);
+  const step = e.key === "ArrowDown" ? 1 : boxes.length - 1;
+  boxes[(at + step) % boxes.length]?.focus();
+  e.preventDefault();
+}
+
+/** The preview of the option `label` names, as Markdown. */
+function OptionPreview({ q, label }: { q: Question; label: string }) {
+  const option = q.options.find((o) => o.label === label);
+  return (
+    <section className="question-preview" aria-label={`Preview of ${label}`}>
+      {option?.preview ? <Markdown text={option.preview} /> : <p className="question-preview-none">No preview for this option.</p>}
+    </section>
+  );
+}
+
 /**
  * AskUserQuestion's card: each question with its options (one, or any for a multiSelect
- * question) and an answer of the user's own; Submit sends the answers, Skip declines.
+ * question) and an answer of the user's own; an option in focus or pointed at shows its preview
+ * beside them; Submit sends the answers, Skip declines.
  */
 function QuestionCard({ session, card }: { session: string; card: PermissionCard }) {
   const answer = useHive((s) => s.answer);
   const now = useNow();
   const [picked, setPicked] = useState<Picked[]>(() => card.questions.map(() => NOTHING_PICKED));
+  const [shown, setShown] = useState<(string | null)[]>(() => card.questions.map(firstPreview));
+  const show = (i: number, label: string) => setShown((all) => all.map((s, j) => (j === i ? label : s)));
   const answers = card.questions.map((q, i) => answerText(q, picked[i] ?? NOTHING_PICKED));
   const ready = answers.every((a) => a !== null);
   const update = (i: number, next: Picked) => setPicked((all) => all.map((p, j) => (j === i ? next : p)));
@@ -85,30 +119,45 @@ function QuestionCard({ session, card }: { session: string; card: PermissionCard
         const p = picked[i] ?? NOTHING_PICKED;
         const type = q.multiSelect ? "checkbox" : "radio";
         const name = `${card.requestId}-${i}`;
+        const previewed = shown[i] ?? null;
         return (
-          <fieldset key={name} className="question">
+          <fieldset key={name} className={`question${previewed !== null ? " with-preview" : ""}`}>
             <legend>
               {q.header && <span className="question-header mono">{q.header}</span>}
               <span className="question-text">{q.question}</span>
               {q.multiSelect && <span className="question-hint">choose any</span>}
             </legend>
-            {q.options.map((o) => (
-              <label key={o.label} className="question-option">
-                <input type={type} name={name} checked={p.labels.includes(o.label)} onChange={() => update(i, pick(q, p, o.label))} />
-                <span className="option-label">{o.label}</span>
-                {o.description && <span className="option-description">{o.description}</span>}
-              </label>
-            ))}
-            <div className="question-option other">
-              <input type={type} name={name} aria-label="Other" checked={p.other !== null} onChange={() => update(i, pick(q, p, null))} />
-              <input
-                type="text"
-                className="question-other"
-                placeholder="Other: your own answer"
-                aria-label={`Your own answer to ${q.question}`}
-                value={p.other ?? ""}
-                onChange={(e) => update(i, typeOther(q, p, e.target.value))}
-              />
+            <div className="question-body">
+              <div className="question-options" onKeyDown={q.multiSelect ? moveAmongBoxes : undefined}>
+                {q.options.map((o) => (
+                  <label key={o.label} className="question-option" onMouseEnter={previewed !== null ? () => show(i, o.label) : undefined}>
+                    <input
+                      type={type}
+                      name={name}
+                      checked={p.labels.includes(o.label)}
+                      onFocus={previewed !== null ? () => show(i, o.label) : undefined}
+                      onChange={() => {
+                        update(i, pick(q, p, o.label));
+                        if (previewed !== null) show(i, o.label);
+                      }}
+                    />
+                    <span className="option-label">{o.label}</span>
+                    {o.description && <span className="option-description">{o.description}</span>}
+                  </label>
+                ))}
+                <div className="question-option other">
+                  <input type={type} name={name} aria-label="Other" checked={p.other !== null} onChange={() => update(i, pick(q, p, null))} />
+                  <input
+                    type="text"
+                    className="question-other"
+                    placeholder="Other: your own answer"
+                    aria-label={`Your own answer to ${q.question}`}
+                    value={p.other ?? ""}
+                    onChange={(e) => update(i, typeOther(q, p, e.target.value))}
+                  />
+                </div>
+              </div>
+              {previewed !== null && <OptionPreview q={q} label={previewed} />}
             </div>
           </fieldset>
         );

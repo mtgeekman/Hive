@@ -26,6 +26,8 @@ mod phase6_tests;
 #[cfg(test)]
 mod phase7b1_review_tests;
 #[cfg(test)]
+mod phase7b2_tests;
+#[cfg(test)]
 mod phase7b_tests;
 pub mod pool;
 #[cfg(test)]
@@ -387,6 +389,10 @@ pub struct QuestionOption {
     pub label: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// Markdown to show while the option is in focus (p33; 89 of 4,567 options in the user's
+    /// transcripts, 2026-10-23).
+    #[serde(default)]
+    pub preview: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

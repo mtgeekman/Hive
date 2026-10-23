@@ -1,0 +1,97 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--permission-mode",
+    "auto",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the AskUserQuestion tool once, with exactly one question: question 'Pick a layout', header 'Layout', multiSelect false, and two options. Option 'Grid' with description 'Tiles in rows' and a preview that is a Markdown heading 'Grid' followed by a two-row Markdown table. Option 'List' with description 'One per line' and a preview that is a Markdown heading 'List' followed by a two-item bulleted list. Then reply with one line that quotes exactly the tool result you received."
+        }
+      }
+    },
+    {
+      "note": "options carry a Markdown preview (the Claude desktop app shows it beside the options); answered with the chosen option's preview in annotations, as the CLI's own picker reports it"
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool",
+        "request.tool_name": "AskUserQuestion"
+      },
+      "as": "ask",
+      "timeout_ms": 120000
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${ask.request_id}",
+          "response": {
+            "behavior": "allow",
+            "updatedInput": {
+              "questions": "${ask.request.input.questions}",
+              "answers": {
+                "Pick a layout": "Grid"
+              },
+              "annotations": {
+                "Pick a layout": {
+                  "preview": "${ask.request.input.questions.0.options.0.preview}"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use hive_protocol::{Attachment, CliRequest, CliRequestKind, PermissionAnswer, Request, UserInput};
+use hive_protocol::{
+    Annotation, Attachment, CliRequest, CliRequestKind, PermissionAnswer, Request, UserInput,
+};
 use serde_json::Value;
 
 pub fn repo() -> PathBuf {
@@ -106,13 +108,20 @@ pub fn answer_from(msg: &Value, request: &CliRequest) -> PermissionAnswer {
                 .map(|(q, a)| (q.clone(), a.as_str().unwrap().to_owned()))
                 .collect()
         };
-        let notes: BTreeMap<String, String> = response["updatedInput"]["annotations"]
+        let annotations: BTreeMap<String, Annotation> = response["updatedInput"]["annotations"]
             .as_object()
             .into_iter()
             .flatten()
-            .map(|(q, a)| (q.clone(), a["notes"].as_str().unwrap().to_owned()))
+            .map(|(q, a)| {
+                let text = |name: &str| a.get(name).map(|v| v.as_str().unwrap().to_owned());
+                let annotation = Annotation {
+                    notes: text("notes"),
+                    preview: text("preview"),
+                };
+                (q.clone(), annotation)
+            })
             .collect();
-        return PermissionAnswer::answers(permission, &texts(answers), &notes).unwrap();
+        return PermissionAnswer::answers(permission, &texts(answers), &annotations).unwrap();
     }
     match (
         response["behavior"].as_str().unwrap(),

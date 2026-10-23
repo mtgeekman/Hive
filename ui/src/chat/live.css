@@ -262,6 +262,40 @@
   font: inherit;
 }
 
+/* An option's preview: below the options, or beside them where the card is wide enough. */
+.question-card {
+  container-type: inline-size;
+}
+
+.question.with-preview .question-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@container (min-width: 600px) {
+  .question.with-preview .question-body {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    align-items: start;
+  }
+}
+
+.question-preview {
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--ground);
+  font-size: 13px;
+}
+
+.question-preview-none {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
 .answers .answer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

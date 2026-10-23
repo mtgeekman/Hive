@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use hive_protocol::event::{StreamEvent, System, TaskNotification, TaskStarted, TaskUpdated};
 use hive_protocol::message::ContentBlock;
 use hive_protocol::{
-    Answer, CliRequest, CliRequestKind, Event, Exit, Outbound, PermissionAnswer, PermissionRequest,
-    Reply, Request, Requests,
+    Annotation, Answer, CliRequest, CliRequestKind, Event, Exit, Outbound, PermissionAnswer,
+    PermissionRequest, Reply, Request, Requests,
 };
 use serde_json::Value;
 
@@ -476,7 +476,10 @@ impl LiveSession {
         if !asks {
             return Vec::new();
         }
-        let read = field.cloned().map(serde_json::from_value::<Vec<Question>>);
+        let read = field.cloned().map(|mut questions| {
+            drop_odd_texts(&mut questions);
+            serde_json::from_value::<Vec<Question>>(questions)
+        });
         match read {
             Some(Ok(questions)) if !questions.is_empty() => questions,
             _ => {
@@ -747,8 +750,29 @@ fn job_state(status: &str) -> &'static str {
 }
 
 /// The rule an `addRules` suggestion saves, as the CLI writes rules: `Tool(content)`, or `Tool`.
+/// Takes out a question's `header` and an option's `description` or `preview` when it is not
+/// text, so the rest of the card still reads; the CLI's own request is answered unchanged.
+fn drop_odd_texts(questions: &mut Value) {
+    fn drop_unless_text(item: &mut Value, key: &str) {
+        if let Some(fields) = item.as_object_mut()
+            && fields.get(key).is_some_and(|v| !v.is_string())
+        {
+            fields.remove(key);
+        }
+    }
+    for question in questions.as_array_mut().into_iter().flatten() {
+        drop_unless_text(question, "header");
+        let options = question.get_mut("options").and_then(Value::as_array_mut);
+        for option in options.into_iter().flatten() {
+            drop_unless_text(option, "description");
+            drop_unless_text(option, "preview");
+        }
+    }
+}
+
 /// The answer a question card's answers make: each must be to one of its questions, and say
-/// something.
+/// something. An answer that is one option of a single-choice question tells the CLI the preview
+/// that option showed, if it had one, as the CLI's own picker does (p33).
 fn answer_questions(
     permission: &PermissionRequest,
     questions: &[Question],
@@ -757,15 +781,28 @@ fn answer_questions(
     if answers.is_empty() {
         return Err("No question was answered.".into());
     }
+    let mut annotations = BTreeMap::new();
     for (question, answer) in answers {
-        if !questions.iter().any(|q| &q.question == question) {
+        let Some(asked) = questions.iter().find(|q| &q.question == question) else {
             return Err(format!("\"{question}\" is not one of the questions asked."));
-        }
+        };
         if answer.trim().is_empty() {
             return Err(format!("The answer to \"{question}\" is empty."));
         }
+        let shown = asked
+            .options
+            .iter()
+            .find(|o| !asked.multi_select && &o.label == answer)
+            .and_then(|o| o.preview.clone());
+        if let Some(preview) = shown {
+            let annotation = Annotation {
+                notes: None,
+                preview: Some(preview),
+            };
+            annotations.insert(question.clone(), annotation);
+        }
     }
-    PermissionAnswer::answers(permission, answers, &BTreeMap::new())
+    PermissionAnswer::answers(permission, answers, &annotations)
         .ok_or_else(|| "The question's request carries no input to answer.".into())
 }
 

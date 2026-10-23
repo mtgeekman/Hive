@@ -76,8 +76,8 @@ export const SAMPLE_QUESTIONS: Question[] = [
     header: "Color",
     multiSelect: false,
     options: [
-      { label: "Red", description: "Warm" },
-      { label: "Blue", description: "Cool" },
+      { label: "Red", description: "Warm", preview: null },
+      { label: "Blue", description: "Cool", preview: null },
     ],
   },
   {
@@ -85,8 +85,26 @@ export const SAMPLE_QUESTIONS: Question[] = [
     header: "Sizes",
     multiSelect: true,
     options: [
-      { label: "Small", description: "S" },
-      { label: "Large", description: "L" },
+      { label: "Small", description: "S", preview: null },
+      { label: "Large", description: "L", preview: null },
+    ],
+  },
+];
+
+/** p33's question, whose options carry previews, and an option without one; the preview asks it. */
+export const PREVIEW_QUESTIONS: Question[] = [
+  {
+    question: "Pick a layout",
+    header: "Layout",
+    multiSelect: false,
+    options: [
+      {
+        label: "Grid",
+        description: "Tiles in rows",
+        preview: "# Grid\n\n| Tile A | Tile B | Tile C |\n|--------|--------|--------|\n| Tile D | Tile E | Tile F |",
+      },
+      { label: "List", description: "One per line", preview: "# List\n\n- First item\n- Second item" },
+      { label: "Cards", description: "Not drawn yet", preview: null },
     ],
   },
 ];
@@ -226,7 +244,10 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       emit(target.session);
       if (options.autoReply && !working) {
         // The preview asks back when told to, so the question card can be tried.
-        if (/\bask me\b/i.test(message.text)) setTimeout(() => live.askQuestions(target.session, SAMPLE_QUESTIONS), 400);
+        if (/\bask me\b/i.test(message.text)) {
+          const questions = /\bpreviews?\b/i.test(message.text) ? PREVIEW_QUESTIONS : SAMPLE_QUESTIONS;
+          setTimeout(() => live.askQuestions(target.session, questions), 400);
+        }
         else setTimeout(() => live.reply(target.session, `You said: ${message.text}`), 400);
       }
     },
