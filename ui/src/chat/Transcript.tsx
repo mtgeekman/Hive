@@ -134,7 +134,10 @@ export function Transcript({ session, root }: { session: string; root: string | 
     const el = scroller.current;
     if (!el) return;
     const top = virtualizer.getVirtualItems().find((v) => v.end > el.scrollTop);
-    place.current = { pinned: virtualizer.isAtEnd(PINNED_WITHIN), anchor: top ? String(top.key) : null };
+    // Read from the element: this handler runs before the virtualizer's own, whose offset is
+    // still the one from the scroll event before.
+    const pinned = el.scrollHeight - el.clientHeight - el.scrollTop <= PINNED_WITHIN;
+    place.current = { pinned, anchor: top ? String(top.key) : null };
     if (el.scrollTop < EARLIER_AT && state?.more && !state.loading && state.items.length > 0) {
       void earlier(session);
     }
