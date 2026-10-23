@@ -5,6 +5,7 @@
 //! after the process that now holds its parent's id. A process that exits while the tree is read
 //! is left out.
 
+use std::collections::{HashMap, VecDeque};
 use std::io;
 
 /// The running processes that `root` started, directly or through a child of it that still
@@ -13,9 +14,38 @@ pub fn descendants(root: u32) -> io::Result<Vec<u32>> {
     imp::tree(root).map(|tree| tree.into_iter().skip(1).map(|(pid, _)| pid).collect())
 }
 
+/// The processes below `root`, created at `born`, by parent id (`children`): a process is taken
+/// as a child only when created at or after its parent, so an orphan whose parent's id was reused
+/// by a process in the tree is left out. `created` reads a creation time; `None` when it cannot.
+/// A pid reused in a loop is taken once. Returns the root, then every process below it, parents
+/// before their children.
+// Off Windows there are no process trees to walk; the tests still run.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn walk(
+    root: u32,
+    born: u64,
+    children: &HashMap<u32, Vec<u32>>,
+    created: impl Fn(u32) -> Option<u64>,
+) -> Vec<u32> {
+    let mut found = vec![root];
+    let mut queue = VecDeque::from([(root, born)]);
+    while let Some((pid, parent_born)) = queue.pop_front() {
+        for &child in children.get(&pid).map(Vec::as_slice).unwrap_or_default() {
+            let Some(child_born) = created(child) else {
+                continue;
+            };
+            if child_born >= parent_born && !found.contains(&child) {
+                found.push(child);
+                queue.push_back((child, child_born));
+            }
+        }
+    }
+    found
+}
+
 #[cfg(windows)]
 pub(crate) mod imp {
-    use std::collections::{HashMap, VecDeque};
+    use std::collections::HashMap;
     use std::io;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
@@ -28,33 +58,14 @@ pub(crate) mod imp {
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
-    /// `root` and every running process below it, each with its program's name, `root` first.
-    /// A process is taken as a child only when created after its parent, so an orphan whose
-    /// parent's id was reused by a process in the tree is not in it.
+    /// `root` and every running process below it, each with its program's name, `root` first
+    /// (see [`super::walk`]).
     pub(crate) fn tree(root: u32) -> io::Result<Vec<(u32, String)>> {
         let born = created(root)?;
         let snapshot = snapshot()?;
+        let found = super::walk(root, born, &snapshot.children, |pid| created(pid).ok());
         let name = |pid: u32| snapshot.names.get(&pid).cloned().unwrap_or_default();
-        let mut found = vec![(root, name(root))];
-        let mut queue = VecDeque::from([(root, born)]);
-        while let Some((pid, parent_born)) = queue.pop_front() {
-            for &child in snapshot
-                .children
-                .get(&pid)
-                .map(Vec::as_slice)
-                .unwrap_or_default()
-            {
-                let Ok(child_born) = created(child) else {
-                    continue;
-                };
-                // A pid reused in a loop is taken once.
-                if child_born >= parent_born && !found.iter().any(|(p, _)| *p == child) {
-                    found.push((child, name(child)));
-                    queue.push_back((child, child_born));
-                }
-            }
-        }
-        Ok(found)
+        Ok(found.into_iter().map(|pid| (pid, name(pid))).collect())
     }
 
     /// Every process's children, by parent id, and every process's program name, from one
@@ -147,5 +158,35 @@ pub(crate) mod imp {
             io::ErrorKind::Unsupported,
             "reading a process's descendants is built for Windows only",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn children(pairs: &[(u32, &[u32])]) -> HashMap<u32, Vec<u32>> {
+        pairs.iter().map(|(p, c)| (*p, c.to_vec())).collect()
+    }
+
+    #[test]
+    fn a_child_made_before_the_process_holding_its_parents_id_is_not_below_it() {
+        // 8 was made at 100, 12 at 150 and 16 at 200 below it; 20 at 50 names 8 as its parent,
+        // an earlier process that had 8's id.
+        let tree = children(&[(8, &[12, 20]), (12, &[16])]);
+        let born = HashMap::from([(12, 150), (16, 200), (20, 50)]);
+
+        let found = walk(8, 100, &tree, |pid| born.get(&pid).copied());
+
+        assert_eq!(found, [8, 12, 16]);
+    }
+
+    #[test]
+    fn a_pid_reused_in_a_loop_is_taken_once() {
+        let tree = children(&[(8, &[12]), (12, &[8])]);
+
+        let found = walk(8, 100, &tree, |_| Some(100));
+
+        assert_eq!(found, [8, 12]);
     }
 }
