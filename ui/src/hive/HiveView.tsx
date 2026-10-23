@@ -7,7 +7,7 @@ import {
   useState,
   type PointerEvent,
 } from "react";
-import type { Cell, Tile as TileData } from "../generated/core";
+import type { Cell, Region, Tile as TileData } from "../generated/core";
 import { useNow } from "../clock";
 import { useHive } from "../store";
 import { type Camera, fit, toScreen, toWorld, visible, zoomAt, ZOOM_STEP } from "./camera";
@@ -31,7 +31,7 @@ import { HiveFooter } from "./HiveFooter";
 import { CARD_W, HoverCard } from "./HoverCard";
 import { PaintBar } from "./PaintBar";
 import { editPaint, newPaint, type Paint, stroke } from "./paint";
-import { regionByCell, regionTint, tagPosition, tilesIn } from "./regions";
+import { landsBlocked, movedCells, regionByCell, regionOffset, regionTint, tagPosition, tilesIn } from "./regions";
 import { Tile, type TileHandlers } from "./Tile";
 import "./hive.css";
 
@@ -59,6 +59,16 @@ type Drag = {
   pointer: Point;
   moved: boolean;
 };
+/** A region dragged by its tag: the tag, its floor and its tiles follow the pointer. */
+type RegionDrag = {
+  region: Region;
+  pointerId: number;
+  start: Point;
+  els: HTMLElement[];
+  moved: boolean;
+  /** The cells it would move by if dropped now. */
+  offset: Cell;
+};
 type Pan = { pointerId: number; start: Point; camera: Camera };
 type Stroke = { pointerId: number; erase: boolean; last: string | null };
 type Menu = { key: string; x: number; y: number };
@@ -82,6 +92,7 @@ export function HiveView({ active }: { active: boolean }) {
   const createRegion = useHive((s) => s.createRegion);
   const updateRegion = useHive((s) => s.updateRegion);
   const deleteRegion = useHive((s) => s.deleteRegion);
+  const moveRegion = useHive((s) => s.moveRegion);
   const tidy = useHive((s) => s.tidy);
 
   const fieldRef = useRef<HTMLDivElement>(null);
@@ -98,6 +109,11 @@ export function HiveView({ active }: { active: boolean }) {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [space, setSpace] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
+  const regionDrag = useRef<RegionDrag | null>(null);
+  // A drag's own click comes right after its release; it does not open the region for editing.
+  const tagDragged = useRef(false);
+  // Where a dragged region would land, and whether core would refuse it there.
+  const [landing, setLanding] = useState<{ cells: Cell[]; blocked: boolean } | null>(null);
 
   const tiles = useMemo(() => overview?.tiles ?? [], [overview]);
   const regions = useMemo(() => overview?.regions ?? [], [overview]);
@@ -494,6 +510,66 @@ export function HiveView({ active }: { active: boolean }) {
     );
   }
 
+  // Dragging a region by its tag moves it with its tiles (Phase 7b.1); a press without a drag is
+  // still a click, which opens it for editing. Core refuses a landing on another region or on a
+  // tile off it, and the region goes back where it was.
+  const fieldPoint = (e: { clientX: number; clientY: number }): Point => {
+    const rect = fieldRef.current?.getBoundingClientRect();
+    return { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
+  };
+  const onTagPointerDown = (region: Region, e: PointerEvent<HTMLButtonElement>) => {
+    tagDragged.current = false;
+    if (e.button !== 0 || paint) return;
+    const field = fieldRef.current;
+    capture(e.currentTarget, e.pointerId);
+    const floor = [...(field?.querySelectorAll<HTMLElement>(`[data-region="${region.id}"]`) ?? [])];
+    const onIt = tilesIn(region, tiles).flatMap((t) => tileElement(field, t.key) ?? []);
+    regionDrag.current = {
+      region,
+      pointerId: e.pointerId,
+      start: fieldPoint(e),
+      els: [e.currentTarget, ...floor, ...onIt],
+      moved: false,
+      offset: { q: 0, r: 0 },
+    };
+  };
+  const onTagPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
+    const d = regionDrag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const p = fieldPoint(e);
+    if (!d.moved) {
+      if (Math.hypot(p.x - d.start.x, p.y - d.start.y) < DRAG_THRESHOLD) return;
+      d.moved = true;
+      // As a tile's move does, the edit keeps the view where it is.
+      if (camera === null) setCamera(cam);
+    }
+    const delta = { x: (p.x - d.start.x) / cam.zoom, y: (p.y - d.start.y) / cam.zoom };
+    for (const el of d.els) {
+      // The tag is centred on its spot by a transform of its own.
+      const base = el === d.els[0] ? "translateX(-50%) " : "";
+      el.style.transform = `${base}translate(${delta.x}px, ${delta.y}px)`;
+    }
+    const offset = regionOffset(d.region, delta);
+    if (!sameCell(offset, d.offset)) {
+      d.offset = offset;
+      const still = offset.q === 0 && offset.r === 0;
+      setLanding(still ? null : { cells: movedCells(d.region, offset), blocked: landsBlocked(d.region, offset, regions, tiles) });
+    }
+  };
+  const endTagDrag = (e: PointerEvent<HTMLButtonElement>, dropped: boolean) => {
+    const d = regionDrag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    regionDrag.current = null;
+    if (!d.moved) return;
+    tagDragged.current = dropped;
+    setLanding(null);
+    const back = () => {
+      for (const el of d.els) el.style.transform = "";
+    };
+    if (!dropped || (d.offset.q === 0 && d.offset.r === 0)) back();
+    else void moveRegion(d.region.id, d.offset).finally(back);
+  };
+
   const className = ["field", panning ? "panning" : "", paint ? "painting" : "", space ? "space" : ""]
     .filter(Boolean)
     .join(" ");
@@ -518,6 +594,7 @@ export function HiveView({ active }: { active: boolean }) {
               return (
                 <span
                   key={`${region.id} ${cellKey(cell)}`}
+                  data-region={region.id}
                   className="floor"
                   style={{
                     left: c.x - FLOOR_W / 2,
@@ -555,6 +632,13 @@ export function HiveView({ active }: { active: boolean }) {
               style={{ left: center(target).x - TILE_W / 2, top: center(target).y - TILE_H / 2 }}
             />
           )}
+          {landing?.cells.map((cell) => (
+            <span
+              key={`landing ${cellKey(cell)}`}
+              className={`ghost${landing.blocked ? " blocked" : ""}`}
+              style={{ left: center(cell).x - TILE_W / 2, top: center(cell).y - TILE_H / 2 }}
+            />
+          ))}
           {tiles.map((tile) => (
             <Tile
               key={tile.key}
@@ -585,9 +669,20 @@ export function HiveView({ active }: { active: boolean }) {
                   color: tint.labelFg,
                   borderColor: region.id === hotRegion ? tint.labelFg : tint.labelEdge,
                 }}
-                title="Edit this region"
+                title="Drag to move this region; click to edit it"
                 disabled={paint !== null}
-                onClick={() => setPaint(editPaint(region))}
+                onPointerDown={(e) => onTagPointerDown(region, e)}
+                onPointerMove={onTagPointerMove}
+                onPointerUp={(e) => endTagDrag(e, true)}
+                onPointerCancel={(e) => endTagDrag(e, false)}
+                onClick={(e) => {
+                  if (tagDragged.current) {
+                    tagDragged.current = false;
+                    e.preventDefault();
+                    return;
+                  }
+                  setPaint(editPaint(region));
+                }}
               >
                 {region.name}
                 <span className="count">

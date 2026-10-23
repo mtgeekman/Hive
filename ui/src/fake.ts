@@ -509,6 +509,23 @@ export function createFake(options: FakeOptions = {}): Fake {
       }
       return served();
     },
+    async moveRegion(id, offset) {
+      fake.calls.push(`moveRegion ${id} ${offset.q},${offset.r}`);
+      const region = fake.state.regions.find((r) => r.id === id);
+      if (!region) throw `there is no region ${id}`;
+      const key = (c: Cell) => `${c.q},${c.r}`;
+      const own = new Set(region.cells.map(key));
+      const by = (c: Cell) => ({ q: c.q + offset.q, r: c.r + offset.r });
+      const landing = new Set(region.cells.map((c) => key(by(c))));
+      const other = fake.state.regions.find((r) => r.id !== id && r.cells.some((c) => landing.has(key(c))));
+      if (other) throw `the region would land on the region ${other.name}`;
+      if (fake.state.tiles.some((t) => !own.has(key(t.cell)) && landing.has(key(t.cell)))) {
+        throw "the region would land on a project outside it";
+      }
+      for (const tile of fake.state.tiles) if (own.has(key(tile.cell))) tile.cell = by(tile.cell);
+      region.cells = sortCells(region.cells.map(by));
+      return served();
+    },
     async deleteRegion(id) {
       fake.calls.push(`deleteRegion ${id}`);
       if (!fake.state.regions.some((r) => r.id === id)) throw `there is no region ${id}`;

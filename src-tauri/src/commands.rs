@@ -66,6 +66,13 @@ pub async fn update_region(
     updated.await?.map_err(|e| e.to_string())
 }
 
+/// Moves a region by `offset` with the projects on it, or says why it cannot.
+#[tauri::command]
+pub async fn move_region(hive: Hold<'_>, id: String, offset: Cell) -> Result<Overview, String> {
+    let moved = hive.with_state(move |state| state.move_region(&id, offset));
+    moved.await?.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn delete_region(hive: Hold<'_>, id: String) -> Result<Overview, String> {
     let deleted = hive.with_state(move |state| state.delete_region(&id));

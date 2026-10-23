@@ -56,6 +56,8 @@ export interface Ipc {
   cliStatus(): Promise<CliStatus>;
   counters(): Promise<Counters>;
   place(key: string, cell: Cell): Promise<Overview>;
+  /** Moves a region by `offset` with the tiles on it; refused when it would land on another region or a tile off it. */
+  moveRegion(id: string, offset: Cell): Promise<Overview>;
   setHidden(key: string, hidden: boolean): Promise<Overview>;
   createRegion(name: string, cells: Cell[]): Promise<Overview>;
   updateRegion(id: string, name: string | null, cells: Cell[] | null): Promise<Overview>;
@@ -155,6 +157,7 @@ export const tauriIpc: Ipc = {
   cliStatus: () => invoke("cli_status"),
   counters: () => invoke("counters"),
   place: (key, cell) => invoke("place", { key, cell }),
+  moveRegion: (id, offset) => invoke("move_region", { id, offset }),
   setHidden: (key, hidden) => invoke("set_hidden", { key, hidden }),
   createRegion: (name, cells) => invoke("create_region", { name, cells }),
   updateRegion: (id, name, cells) => invoke("update_region", { id, name, cells }),

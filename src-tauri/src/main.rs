@@ -42,6 +42,7 @@ fn main() {
             commands::set_hidden,
             commands::create_region,
             commands::update_region,
+            commands::move_region,
             commands::delete_region,
             commands::tidy,
             commands::open_session,

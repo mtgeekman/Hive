@@ -150,6 +150,8 @@ export type HiveStore = {
   createRegion(name: string, cells: Cell[]): Promise<boolean>;
   updateRegion(id: string, name: string | null, cells: Cell[] | null): Promise<boolean>;
   deleteRegion(id: string): Promise<void>;
+  /** Moves a region by `offset` with its tiles; false when refused (the reason is shown). */
+  moveRegion(id: string, offset: Cell): Promise<boolean>;
   tidy(): Promise<void>;
   openProject(key: string): void;
   openSession(project: string, session: string): void;
@@ -601,6 +603,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     createRegion: (name, cells) => overviewCommand(() => ipc().createRegion(name, cells)),
     updateRegion: (id, name, cells) => overviewCommand(() => ipc().updateRegion(id, name, cells)),
+    moveRegion: (id, offset) => overviewCommand(() => ipc().moveRegion(id, offset)),
     deleteRegion: async (id) => {
       await overviewCommand(() => ipc().deleteRegion(id));
     },

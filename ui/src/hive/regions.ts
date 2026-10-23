@@ -2,7 +2,7 @@
 // canvas's (Active dev, Mods & games, Archive).
 
 import type { Cell, Region, Tile } from "../generated/core";
-import { cellKey, center, FLOOR_H } from "./geometry";
+import { cellKey, center, FLOOR_H, type Point, toCell } from "./geometry";
 
 export type RegionTint = { floor: string; hot: string; labelBg: string; labelFg: string; labelEdge: string };
 
@@ -34,6 +34,32 @@ export function tagPosition(cells: Cell[]): { x: number; y: number } {
   const row = cells.filter((c) => c.r === top).map(center);
   const x = row.reduce((sum, p) => sum + p.x, 0) / row.length;
   return { x, y: row[0]!.y - FLOOR_H / 2 - 34 };
+}
+
+/** The cells a region moves by when its tag is dragged `delta` world units: its first cell's. */
+export function regionOffset(region: Region, delta: Point): Cell {
+  const anchor = region.cells[0]!;
+  const from = center(anchor);
+  const to = toCell(from.x + delta.x, from.y + delta.y);
+  return { q: to.q - anchor.q, r: to.r - anchor.r };
+}
+
+/** A region's cells moved by `offset`. */
+export function movedCells(region: Region, offset: Cell): Cell[] {
+  return region.cells.map((c) => ({ q: c.q + offset.q, r: c.r + offset.r }));
+}
+
+/**
+ * Whether core would refuse a region moved by `offset`: a cell it lands on is another region's,
+ * or holds a tile not on it (decided 2026-10-22). Shown while the region is dragged; core has
+ * the final say.
+ */
+export function landsBlocked(region: Region, offset: Cell, regions: Region[], tiles: Tile[]): boolean {
+  const landing = new Set(movedCells(region, offset).map(cellKey));
+  const own = new Set(region.cells.map(cellKey));
+  const onRegion = regions.some((r) => r.id !== region.id && r.cells.some((c) => landing.has(cellKey(c))));
+  const onTile = tiles.some((t) => !own.has(cellKey(t.cell)) && landing.has(cellKey(t.cell)));
+  return onRegion || onTile;
 }
 
 /** The tiles standing on a region's cells. */

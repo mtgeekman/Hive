@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use crate::layout::{Cell, LayoutStore};
+use crate::layout::{Cell, LayoutStore, RegionError};
 
 /// The six neighbours of a cell, clockwise from the right.
 pub const DIRECTIONS: [Cell; 6] = [
@@ -99,6 +99,50 @@ impl LayoutStore {
         }
         self.set_cell(project, Some(target));
         true
+    }
+
+    /// Moves region `id` by `offset` with the projects on it, by its title (Phase 7b.1). Refused,
+    /// changing nothing, when a cell it would land on is another region's or holds a shown
+    /// project that is not on the region (decided 2026-10-22): a region's move moves nothing but
+    /// the region and its own tiles. Returns whether anything moved.
+    pub fn move_region(
+        &mut self,
+        present: &[&str],
+        id: &str,
+        offset: Cell,
+    ) -> Result<bool, RegionError> {
+        let region = self
+            .regions()
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| RegionError::NoSuchRegion(id.to_owned()))?;
+        if offset == (Cell { q: 0, r: 0 }) {
+            return Ok(false);
+        }
+        let own: HashSet<Cell> = region.cells.iter().copied().collect();
+        let landing: HashSet<Cell> = own
+            .iter()
+            .map(|c| Cell {
+                q: c.q + offset.q,
+                r: c.r + offset.r,
+            })
+            .collect();
+        if let Some(other) = self
+            .regions()
+            .iter()
+            .find(|r| r.id != id && r.cells.iter().any(|c| landing.contains(c)))
+        {
+            return Err(RegionError::OnRegion(other.name.clone()));
+        }
+        let stray = self.shown(present).into_iter().find(|p| {
+            self.cell_of(p)
+                .is_some_and(|c| !own.contains(&c) && landing.contains(&c))
+        });
+        if let Some(project) = stray {
+            return Err(RegionError::OnTile(project.to_owned()));
+        }
+        self.shift_region(id, offset);
+        Ok(true)
     }
 
     /// Shows a hidden project again: on its old cell if no shown project holds it, else on the
@@ -196,6 +240,95 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let store = LayoutStore::load(tmp.path()).store;
         (tmp, store)
+    }
+
+    /// Region "home" on (0,0) and (1,0) with tiles a and b on them, a hidden project on (1,0)
+    /// too, region "other" on (3,0), a stray tile on (0,2).
+    fn regions() -> (tempfile::TempDir, LayoutStore, String) {
+        let (tmp, mut store) = store();
+        let home = store.create_region("home", &[c(0, 0), c(1, 0)]).unwrap();
+        store.create_region("other", &[c(3, 0)]).unwrap();
+        store.set_cell("a", Some(c(0, 0)));
+        store.set_cell("b", Some(c(1, 0)));
+        store.set_cell("hid", Some(c(1, 0)));
+        store.set_hidden("hid", true);
+        store.set_cell("stray", Some(c(0, 2)));
+        (tmp, store, home)
+    }
+
+    const PRESENT: [&str; 4] = ["a", "b", "hid", "stray"];
+
+    fn cells_of(store: &LayoutStore, id: &str) -> Vec<Cell> {
+        store
+            .regions()
+            .iter()
+            .find(|r| r.id == id)
+            .unwrap()
+            .cells
+            .clone()
+    }
+
+    #[test]
+    fn a_region_moves_with_its_tiles_hidden_ones_too() {
+        let (_tmp, mut store, home) = regions();
+        assert_eq!(store.move_region(&PRESENT, &home, c(0, 1)), Ok(true));
+        assert_eq!(cells_of(&store, &home), [c(0, 1), c(1, 1)]);
+        assert_eq!(store.cell_of("a"), Some(c(0, 1)));
+        assert_eq!(store.cell_of("b"), Some(c(1, 1)));
+        assert_eq!(
+            store.cell_of("hid"),
+            Some(c(1, 1)),
+            "comes back with its region"
+        );
+        assert_eq!(
+            store.cell_of("stray"),
+            Some(c(0, 2)),
+            "a tile off the region stays"
+        );
+        // One step left, onto part of itself.
+        assert_eq!(store.move_region(&PRESENT, &home, c(-1, 0)), Ok(true));
+        assert_eq!(cells_of(&store, &home), [c(-1, 1), c(0, 1)]);
+    }
+
+    #[test]
+    fn a_region_does_not_land_on_another_region_or_a_stray_tile() {
+        let (_tmp, mut store, home) = regions();
+        let before = store.layout().clone();
+        // (1,0) + (2,0) = (3,0), the other region's.
+        assert_eq!(
+            store.move_region(&PRESENT, &home, c(2, 0)),
+            Err(RegionError::OnRegion("other".into()))
+        );
+        // (0,0) + (0,2) = (0,2), the stray tile's.
+        assert_eq!(
+            store.move_region(&PRESENT, &home, c(0, 2)),
+            Err(RegionError::OnTile("stray".into()))
+        );
+        assert_eq!(store.layout(), &before, "a refused move changes nothing");
+    }
+
+    #[test]
+    fn a_hidden_or_vanished_project_off_the_region_does_not_block_it() {
+        let (_tmp, mut store, home) = regions();
+        store.set_cell("gone", Some(c(0, 1)));
+        store.set_cell("away", Some(c(1, 1)));
+        store.set_hidden("away", true);
+        assert_eq!(store.move_region(&PRESENT, &home, c(0, 1)), Ok(true));
+        assert_eq!(
+            store.cell_of("gone"),
+            Some(c(0, 1)),
+            "only the region's own move"
+        );
+    }
+
+    #[test]
+    fn no_move_and_no_region_change_nothing() {
+        let (_tmp, mut store, home) = regions();
+        assert_eq!(store.move_region(&PRESENT, &home, c(0, 0)), Ok(false));
+        assert_eq!(
+            store.move_region(&PRESENT, "r99", c(0, 1)),
+            Err(RegionError::NoSuchRegion("r99".into()))
+        );
     }
 
     #[test]

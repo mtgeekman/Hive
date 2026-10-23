@@ -59,6 +59,11 @@
   opacity: 0.32;
 }
 
+/* Where a dragged region would land, when core would refuse it there. */
+.ghost.blocked {
+  background: var(--coral);
+}
+
 .paint-cell {
   background: var(--honey);
   opacity: 0.22;
@@ -67,6 +72,8 @@
 .region-tag {
   position: absolute;
   transform: translateX(-50%);
+  cursor: grab;
+  touch-action: none;
   display: inline-flex;
   align-items: center;
   gap: 8px;

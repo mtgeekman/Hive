@@ -91,6 +91,10 @@ pub enum RegionError {
     EmptyName,
     LongName,
     NoCells,
+    /// A moved region would land on another region, named here.
+    OnRegion(String),
+    /// A moved region would land on a project that is not on it, by key.
+    OnTile(String),
 }
 
 impl std::fmt::Display for RegionError {
@@ -100,6 +104,8 @@ impl std::fmt::Display for RegionError {
             Self::EmptyName => write!(f, "a region needs a name"),
             Self::LongName => write!(f, "a region's name is at most {REGION_NAME_MAX} characters"),
             Self::NoCells => write!(f, "a region needs at least one cell"),
+            Self::OnRegion(name) => write!(f, "the region would land on the region {name}"),
+            Self::OnTile(_) => write!(f, "the region would land on a project outside it"),
         }
     }
 }
@@ -303,6 +309,27 @@ impl LayoutStore {
             return Err(RegionError::NoSuchRegion(id.to_owned()));
         }
         Ok(())
+    }
+
+    /// Moves region `id`'s cells by `offset`, and every project on them, shown or not, so a
+    /// hidden project comes back with its region. Checks nothing: [`LayoutStore::move_region`]
+    /// holds the rules.
+    pub(crate) fn shift_region(&mut self, id: &str, offset: Cell) {
+        let by = |c: Cell| Cell {
+            q: c.q + offset.q,
+            r: c.r + offset.r,
+        };
+        let Some(region) = self.layout.regions.iter_mut().find(|r| r.id == id) else {
+            return;
+        };
+        let cells: std::collections::HashSet<Cell> = region.cells.iter().copied().collect();
+        region.cells = region.cells.iter().map(|&c| by(c)).collect();
+        region.cells.sort_by_key(|c| (c.r, c.q));
+        for project in self.layout.projects.values_mut() {
+            if let Some(cell) = project.cell.filter(|c| cells.contains(c)) {
+                project.cell = Some(by(cell));
+            }
+        }
     }
 
     /// Takes `cells` from every region but `id`, dropping a region that loses its last cell.

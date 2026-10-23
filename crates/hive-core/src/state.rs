@@ -162,6 +162,15 @@ impl State {
         Ok(self.overview())
     }
 
+    /// Moves a region by `offset` with the projects on it; see [`LayoutStore::move_region`].
+    pub fn move_region(&mut self, id: &str, offset: Cell) -> Result<Overview, RegionError> {
+        let present = self.present();
+        if self.layout.move_region(&refs(&present), id, offset)? {
+            self.save();
+        }
+        Ok(self.overview())
+    }
+
     pub fn delete_region(&mut self, id: &str) -> Result<Overview, RegionError> {
         self.layout.delete_region(id)?;
         self.save();
