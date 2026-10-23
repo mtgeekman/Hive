@@ -1,6 +1,7 @@
 // Phase 7b.1 review findings in the UI: a picker's first entry taken as a choice (RV2), a shell's
-// output trimmed with no note (RV7) or read from its start once its file appeared (RV8), and a
-// sheet left open after its session left the view (RV9).
+// output trimmed with no note (RV7) or read from its start once its file appeared (RV8), a sheet
+// left open after its session left the view (RV9), and a typed /effort lost at the next start
+// (RV10).
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -115,5 +116,25 @@ describe("RV9: a sheet belongs to its session in view", () => {
     fireEvent.click(screen.getByRole("tab", { name: /cinder session 1/ }));
     await screen.findByText("Reply 119");
     expect(screen.queryByRole("region", { name: /^Edits to / })).toBeNull();
+  });
+});
+
+describe("RV10: a level the process reports is the session's choice", () => {
+  test("a typed /effort read back replaces the level chosen, for the next start", async () => {
+    const session = await openCinder();
+    fireEvent.change(screen.getByRole("combobox", { name: "Effort" }), { target: { value: "low" } });
+    act(() => void fake.live.warm({ session, cwd: "E:\\dev\\cinder", start: { kind: "resume" }, model: null, effort: "low", mode: null, resumeUnknown: false }));
+    await waitFor(() => expect(useHive.getState().live[session]?.effort).toBe("low"));
+    // The user typed /effort high; the engine read it back.
+    act(() => fake.live.emitState({ ...fake.live.liveState(session)!, effort: "high", revision: 1000 }));
+    await waitFor(() => expect(useHive.getState().choices[session]?.effort).toBe("high"));
+  });
+
+  test("with no level chosen, the level read is not made a choice", async () => {
+    const session = await openCinder();
+    warm(session);
+    await waitFor(() => expect(useHive.getState().live[session]?.effort).toBe("high"));
+    // The next start leaves the level to the CLI (the user's own settings), as before.
+    expect(useHive.getState().choices[session]?.effort ?? null).toBeNull();
   });
 });

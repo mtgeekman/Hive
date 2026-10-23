@@ -308,6 +308,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     pending = pending.filter((delta) => delta.session !== state.session);
     const live = { ...get().live, [state.session]: state };
     set({ live, overlays: { ...get().overlays, [state.session]: state.overlay }, ...counts(live) });
+    // A level chosen for the session follows the one its process reports, a typed /effort
+    // included, so the next start keeps it (review RV10). With none chosen, the CLI's own stays.
+    const chosen = get().choices[state.session];
+    if (chosen?.effort && state.effort && state.effort !== chosen.effort) {
+      set({ choices: { ...get().choices, [state.session]: { ...chosen, effort: state.effort } } });
+    }
   }
 
   /**
