@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use hive_core::render::{
-    Command, Compaction, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, Reply, ReplyBlock,
-    ToolCall, Unreadable,
+    Command, Compaction, Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, Reply,
+    ReplyBlock, ToolCall, Unreadable,
 };
 use hive_core::typescript::{OUTPUT, typescript};
 use serde_json::Value;
@@ -62,6 +62,7 @@ fn no_body_field_collides_with_the_tag() {
                     time: None,
                     input: preview(),
                     result: None,
+                    reports: Vec::new(),
                 })),
                 ReplyBlock::Unknown { block_type: None },
             ],
@@ -81,6 +82,12 @@ fn no_body_field_collides_with_the_tag() {
             level: None,
             text: "x".into(),
             count: 1,
+        }),
+        ItemBody::Handback(Handback {
+            agent: None,
+            name: None,
+            report: "r".into(),
+            call: None,
         }),
         ItemBody::Unreadable(Unreadable {
             reason: "x".into(),

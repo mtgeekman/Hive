@@ -910,6 +910,47 @@
   color: var(--text-faint);
 }
 
+/* A side job's report, behind Expand. */
+.job-report {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 7px 12px 8px 34px;
+  font-size: 12px;
+  color: #93b8db;
+}
+
+.job-head + .job-report {
+  border-top: 1px dashed #2e4258;
+}
+
+.job-expand {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font-size: 12px;
+  color: var(--blue-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.job-report-body {
+  flex-basis: 100%;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.job-report-item + .job-report-item {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #2e4258;
+}
+
+.tool > .job-report {
+  padding-left: 12px;
+}
+
 /* The right panel. */
 
 .right-panel {

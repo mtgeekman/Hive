@@ -134,6 +134,23 @@ pub struct Attachment {
     pub prompt: Option<String>,
     /// On a `queued_command`: the id the message was sent with.
     pub source_uuid: Option<String>,
+    /// On a `queued_command` a subagent's `SubagentHandback` call wrote: its report.
+    pub handback: Option<Handback>,
+}
+
+/// A subagent's report, handed back to the session that started it. The CLI files it as a
+/// queued message from a peer (`origin: {kind: "peer", handback: true}`); seen in the Claude
+/// desktop app's sessions from 2.1.280 to 2.1.305 (207 in the user's transcripts, 2026-10-23).
+/// Hive's own runs have no `SubagentHandback` tool (probes p31 and p32, not kept).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handback {
+    /// The subagent's id (`origin.senderTaskId`, else `from`), which the result of the Agent call
+    /// that started it names as `agentId`.
+    pub agent: Option<String>,
+    /// The subagent type (`origin.name`), when written.
+    pub name: Option<String>,
+    /// The report: `handbackReportText` when written, else the text under the frame in `body`.
+    pub report: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -408,6 +425,7 @@ impl RawMessage {
                     kind: attachment.kind,
                     prompt: attachment.prompt,
                     source_uuid: attachment.source_uuid,
+                    handback: attachment.origin.as_ref().and_then(handback),
                 })
             }
             _ => Body::System(System {
@@ -456,6 +474,42 @@ struct AttachmentBody {
     prompt: Option<String>,
     #[serde(default, deserialize_with = "string_or_none")]
     source_uuid: Option<String>,
+    /// Who queued the message, when not the user: read whole, since only a peer's hand-back has
+    /// one and each is a few kilobytes.
+    #[serde(default)]
+    origin: Option<Value>,
+}
+
+/// The frame's last words in a hand-back's `body`; under them, the report with every line
+/// indented two spaces (every hand-back in the user's transcripts, 2.1.280 to 2.1.305; where
+/// `handbackReportText` is written too, the two agree exactly).
+const REPORT_FOLLOWS: &str = "The report follows:\n";
+
+/// The hand-back an `origin` describes, if it describes one; a field of another type reads as
+/// absent.
+fn handback(origin: &Value) -> Option<Handback> {
+    let text = |name: &str| origin.get(name).and_then(Value::as_str);
+    if text("kind") != Some("peer") || origin.get("handback").and_then(Value::as_bool) != Some(true)
+    {
+        return None;
+    }
+    let report = match (text("handbackReportText"), text("body")) {
+        (Some(report), _) => report.to_owned(),
+        (None, Some(body)) => match body.split_once(REPORT_FOLLOWS) {
+            Some((_, framed)) => framed
+                .split('\n')
+                .map(|line| line.strip_prefix("  ").unwrap_or(line))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            None => body.to_owned(),
+        },
+        (None, None) => String::new(),
+    };
+    Some(Handback {
+        agent: text("senderTaskId").or(text("from")).map(str::to_owned),
+        name: text("name").map(str::to_owned),
+        report,
+    })
 }
 
 #[derive(Deserialize)]
@@ -684,6 +738,7 @@ mod tests {
                 kind: "queued_command".into(),
                 prompt: Some("also this".into()),
                 source_uuid: Some("u-sent".into()),
+                handback: None,
             })
         );
         let Line::Message(m) = line(with(
@@ -693,8 +748,63 @@ mod tests {
             panic!()
         };
         assert!(
-            matches!(m.body, Body::Attachment(Attachment { ref kind, prompt: None, source_uuid: None }) if kind == "hook_additional_context")
+            matches!(m.body, Body::Attachment(Attachment { ref kind, prompt: None, source_uuid: None, handback: None }) if kind == "hook_additional_context")
         );
+    }
+
+    #[test]
+    fn a_handback_carries_its_subagent_and_report() {
+        let framed = "[Subagent hand-back] The text below is the final report. The report follows:\n  Found it.\n  \n  - one";
+        let parsed = |origin: Value| {
+            let Line::Message(m) = line(with(
+                "attachment",
+                json!({"attachment": {"type": "queued_command", "prompt": "<agent-message>", "origin": origin}}),
+            )) else {
+                panic!()
+            };
+            let Body::Attachment(a) = m.body else {
+                panic!()
+            };
+            a.handback
+        };
+        // The report under the frame, its lines' two-space indent taken off.
+        assert_eq!(
+            parsed(
+                json!({"kind": "peer", "senderTaskId": "ag1", "from": "ag1", "name": "Explore", "body": framed, "handback": true})
+            ),
+            Some(Handback {
+                agent: Some("ag1".into()),
+                name: Some("Explore".into()),
+                report: "Found it.\n\n- one".into(),
+            })
+        );
+        // `handbackReportText` when written; `from` when there is no `senderTaskId`.
+        assert_eq!(
+            parsed(
+                json!({"kind": "peer", "from": "ag2", "body": framed, "handback": true, "handbackReportText": "Exact."})
+            ),
+            Some(Handback {
+                agent: Some("ag2".into()),
+                name: None,
+                report: "Exact.".into(),
+            })
+        );
+        // A body with no frame is the report.
+        assert_eq!(
+            parsed(json!({"kind": "peer", "body": "Plain.", "handback": true})).map(|h| h.report),
+            Some("Plain.".into())
+        );
+        // Not a hand-back: another session's message, a field of the wrong type, no origin.
+        assert_eq!(
+            parsed(json!({"kind": "peer", "from": "s2", "body": "hi"})),
+            None
+        );
+        assert_eq!(
+            parsed(json!({"kind": "peer", "handback": "yes", "body": "x"})),
+            None
+        );
+        assert_eq!(parsed(json!("not an object")), None);
+        assert_eq!(parsed(Value::Null), None);
     }
 
     #[test]

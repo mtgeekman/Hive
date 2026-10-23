@@ -67,6 +67,7 @@ describe("phase 6 review", () => {
       jobState: "done",
       time: at(0),
       input: { text: "{}", fullLen: 2, source: { offset: 0, len: 0, block: 0 } },
+      reports: [],
       result: {
         text: { text: "", fullLen: 0, source: { offset: 0, len: 0, block: 0 } },
         isError: false,

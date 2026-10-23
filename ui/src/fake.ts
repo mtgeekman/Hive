@@ -170,6 +170,7 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
     jobState: null,
     time: time(0),
     input: { text: '{"command":"ls"}', fullLen: 16, source: { offset: pos, len: 10, block: 1 } },
+    reports: [],
   };
   const result = (text: string, detail: ToolDetail | null, seconds = 1) => ({
     text: { text, fullLen: text.length, source: { offset: pos + 500, len: 10, block: 0 } },
@@ -221,7 +222,12 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
         agent: "Explore",
         job: "agent",
         jobState: "done",
-        result: result("Found 23 callers.", null, 41),
+        ...(i % 20 === 7
+          ? {
+              result: result("This agent's report was delivered to you as a message.", null, 41),
+              reports: [{ time: time(43), text: "Found **23** callers of `layout_lanes` in 6 files.\n\n- `grid.rs`: 9\n- `focus.rs`: 6" }],
+            }
+          : { result: result("Found 23 callers.", null, 41) }),
       };
     default:
       return { ...base, name: "Bash", subject: "ls", result: result("file.txt", null) };

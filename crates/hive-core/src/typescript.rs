@@ -19,9 +19,9 @@ use crate::overview::{
     VersionState,
 };
 use crate::render::{
-    Answered, AttachmentRef, Change, ChangedFile, Command, Compaction, Diagnostics, Item, ItemBody,
-    Notice, PayloadRef, Preview, Prompt, RENDER_MODEL_VERSION, Reply, ReplyBlock, SessionFacts,
-    SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    Answered, AttachmentRef, Change, ChangedFile, Command, Compaction, Diagnostics, Handback, Item,
+    ItemBody, Notice, PayloadRef, Preview, Prompt, RENDER_MODEL_VERSION, Reply, ReplyBlock, Report,
+    SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage};
@@ -43,6 +43,7 @@ pub fn typescript() -> String {
         Reply::decl(&cfg),
         ReplyBlock::decl(&cfg),
         ToolCall::decl(&cfg),
+        Report::decl(&cfg),
         ToolOutcome::decl(&cfg),
         ToolDetail::decl(&cfg),
         Answered::decl(&cfg),
@@ -51,6 +52,7 @@ pub fn typescript() -> String {
         Command::decl(&cfg),
         Compaction::decl(&cfg),
         Notice::decl(&cfg),
+        Handback::decl(&cfg),
         Unreadable::decl(&cfg),
         Change::decl(&cfg),
         SessionFacts::decl(&cfg),

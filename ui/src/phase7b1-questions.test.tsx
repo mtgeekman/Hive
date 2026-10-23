@@ -125,6 +125,7 @@ describe("an answered question in the history", () => {
     jobState: null,
     time: null,
     input: { text: "{}", fullLen: 2, source: { offset: 0, len: 2, block: 0 } },
+    reports: [],
     result: {
       text: { text: "Your questions have been answered", fullLen: 33, source: { offset: 3, len: 33, block: 0 } },
       isError: false,

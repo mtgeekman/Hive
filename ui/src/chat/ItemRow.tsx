@@ -1,12 +1,13 @@
 // One row of the chat: a prompt bubble, a reply (markdown, thinking, tool rows), a slash command,
-// a compaction, a notice, or a line Hive could not read. Rows are memoized on their item, so
+// a compaction, a notice, a subagent's report whose call is not read, or a line Hive could not
+// read. Rows are memoized on their item, so
 // scrolling and fetching more rows re-render only rows whose item changed.
 
 import { memo } from "react";
 import type { Item, ReplyBlock } from "../generated/core";
 import { rowKey, sourceKey, useHive } from "../store";
 import { Markdown } from "./Markdown";
-import { ToolRow } from "./ToolRow";
+import { HandbackRow, ToolRow } from "./ToolRow";
 
 type Props = { session: string; item: Item; root: string | null };
 
@@ -127,6 +128,9 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
           {body.count > 1 ? ` (${body.count} times)` : ""}
         </div>
       );
+    case "handback":
+      // One whose call is read has no row of its own (see `rows`); its call's row shows it.
+      return <HandbackRow session={session} id={item.id} name={body.name} report={body.report} />;
     case "unreadable":
       return (
         <div className="note-row failed">

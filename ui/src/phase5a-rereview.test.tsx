@@ -40,6 +40,7 @@ function job(id: string, extra: Partial<ToolCall>): ReplyBlock {
     time: "2026-10-19T10:00:00.000Z",
     input: preview("{}"),
     result: null,
+    reports: [],
     ...extra,
   };
 }

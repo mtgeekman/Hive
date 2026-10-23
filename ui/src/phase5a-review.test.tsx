@@ -40,6 +40,7 @@ function tool(id: string, name: string, extra: Partial<ToolCall>): ReplyBlock {
     time: "2026-10-19T10:00:00.000Z",
     input: preview("{}", 1, 2),
     result: null,
+    reports: [],
     ...extra,
   };
 }
@@ -80,13 +81,13 @@ describe("Phase 5a review", () => {
     expect(row.textContent).not.toContain("done");
   });
 
-  test("R2: a subagent's row opens onto its result", async () => {
+  test("R2: a subagent's row opens onto its result (behind Expand since 7b.2; the row's click opens its transcript)", async () => {
     const report = "Found 23 callers of layout_lanes.";
     const conversation = await openWith([
       tool("t1", "Agent", { subject: "map callers", agent: "Explore", job: "agent", jobState: "done", result: result(report, report.length) }),
     ]);
     expect(within(conversation).queryByText(report)).toBeNull();
-    fireEvent.click(within(conversation).getByRole("button", { name: /Explore/ }));
+    fireEvent.click(within(conversation).getByRole("button", { name: "Expand" }));
     expect(within(conversation).getByText(report)).toBeDefined();
   });
 

@@ -36,6 +36,7 @@ function tool(id: string, name: string, extra: Partial<ToolCall>): ReplyBlock {
     time: "2026-10-19T10:00:00.000Z",
     input: preview("{}", 1),
     result: null,
+    reports: [],
     ...extra,
   };
 }

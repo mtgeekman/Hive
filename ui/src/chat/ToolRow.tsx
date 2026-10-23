@@ -1,11 +1,13 @@
 // One tool call in a reply, as the design canvas draws it: a one-line row (name, subject, what
 // the result says, how long it took) that opens onto its output; an edit shows its diff; a call
-// that started a subagent or a background shell shows as a side-job notice.
+// that started a subagent or a background shell shows as a side-job notice, which opens the job
+// in the sheet and holds the subagent's report behind Expand (Phase 7b.2).
 
-import { memo } from "react";
-import type { ToolCall } from "../generated/core";
+import { memo, type ReactNode } from "react";
+import type { SideJob, ToolCall } from "../generated/core";
 import { rowKey, sourceKey, useHive } from "../store";
 import { duration, headLines, relativePath, toolMeta } from "./format";
+import { Markdown } from "./Markdown";
 import { inputLine } from "./rows";
 
 /** Output lines a closed-up result shows when opened, before "Show all". */
@@ -38,20 +40,93 @@ function jobState(call: ToolCall, live: string | undefined): string {
  */
 export function stateLabel(call: ToolCall, state: string): string {
   const result = call.result;
-  const ranHere = result !== null && call.job === "agent" && !call.background && !result.launched;
-  const took = state === "done" && ranHere ? duration(call.time, result.time) : null;
+  const took = state === "done" && ranHere(call) ? duration(call.time, result?.time ?? null) : null;
   return took ? `${state} · ${took}` : state;
+}
+
+/** A subagent run in place: its result is its final message, not a note that it began. */
+function ranHere(call: ToolCall): boolean {
+  return call.result !== null && call.job === "agent" && !call.background && !call.result.launched;
+}
+
+/** The side job `call` started, for the sheet; the sheet takes the facts' copy when they have one. */
+function jobOf(call: ToolCall, state: string): SideJob {
+  const agent = call.job === "agent";
+  return {
+    id: call.id,
+    kind: call.job ?? "agent",
+    name: agent ? (call.agent ?? call.name) : (call.subject ?? ""),
+    detail: agent ? call.subject : null,
+    state,
+    started: call.time,
+    ended: null,
+    task: agent ? null : (call.result?.task ?? null),
+  };
+}
+
+/** What a side job has to show behind Expand, under `label`. */
+function Reports({ session, id, label, children }: { session: string; id: string; label: string; children: ReactNode }) {
+  const [open, toggle] = useOpen(session, `${id}#report`, false);
+  return (
+    <div className="job-report">
+      <span className="job-report-label">{label}</span>
+      <button type="button" className="job-expand" aria-expanded={open} onClick={toggle}>
+        {open ? "Collapse" : "Expand"}
+      </button>
+      {open && <div className="job-report-body">{children}</div>}
+    </div>
+  );
+}
+
+/** The reports a subagent handed back, oldest first. */
+function HandedBack({ session, call }: { session: string; call: ToolCall }) {
+  const n = call.reports.length;
+  return (
+    <Reports session={session} id={call.id} label={n === 1 ? "Report" : `${n} reports`}>
+      {call.reports.map((report, i) => (
+        <div key={i} className="job-report-item">
+          <Markdown text={report.text} />
+        </div>
+      ))}
+    </Reports>
+  );
+}
+
+/** A subagent's result, as Markdown: the whole of it once read, else its preview. */
+function ResultReport({ session, call }: { session: string; call: ToolCall }) {
+  const result = call.result!;
+  const key = sourceKey(session, result.text.source);
+  const whole = useHive((s) => s.payloads[key]);
+  const loadPayload = useHive((s) => s.loadPayload);
+  const text = whole?.state === "done" && whole.value.kind === "text" ? whole.value.text : null;
+  const cut = result.text.fullLen > utf8Bytes(result.text.text);
+  return (
+    <>
+      <Markdown text={text ?? result.text.text} />
+      {text === null && cut && (
+        <button
+          type="button"
+          className="tool-more"
+          disabled={whole?.state === "loading"}
+          onClick={() => loadPayload(session, result.text.source)}
+        >
+          {whole?.state === "loading" ? "Reading the report…" : "Show all of it"}
+        </button>
+      )}
+      {whole?.state === "failed" && <div className="tool-error">{whole.error}</div>}
+    </>
+  );
 }
 
 function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
   const agent = call.job === "agent";
   const live = useHive((s) => s.live[session]?.jobs.find((j) => j.toolUseId === call.id)?.state);
+  const openSheet = useHive((s) => s.openSheet);
   const state = jobState(call, live);
   const failed = state === "failed";
-  const [open, toggle] = useOpen(session, call.id, false);
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>
-      <button type="button" className="job-head" aria-expanded={open} onClick={toggle}>
+      <button type="button" className="job-head" onClick={() => openSheet({ session, kind: "job", job: jobOf(call, state) })}>
         <span className="job-hex hex" aria-hidden="true" />
         <span>
           Started <strong>{agent ? (call.agent ?? call.name) : "a background shell"}</strong> as a side job
@@ -59,11 +134,28 @@ function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
         {call.subject && <span className="job-detail">{call.subject} </span>}
         <span className="job-state mono">{stateLabel(call, state)}</span>
       </button>
-      {open && (
-        <div className="tool-body job-body">
-          {call.result ? <Output session={session} call={call} /> : <div className="tool-meta">No result was written.</div>}
-        </div>
-      )}
+      {call.reports.length > 0 ? (
+        <HandedBack session={session} call={call} />
+      ) : call.result?.isError ? (
+        <Reports session={session} id={call.id} label="Error">
+          <Output session={session} call={call} />
+        </Reports>
+      ) : ranHere(call) && state === "done" ? (
+        <Reports session={session} id={call.id} label="Report">
+          <ResultReport session={session} call={call} />
+        </Reports>
+      ) : null}
+    </div>
+  );
+}
+
+/** A subagent's report whose call is not read (or not in this session): never the user's message. */
+export function HandbackRow({ session, id, name, report }: { session: string; id: string; name: string | null; report: string }) {
+  return (
+    <div className="job-row">
+      <Reports session={session} id={id} label={`Report from ${name ?? "a subagent"}`}>
+        <Markdown text={report} />
+      </Reports>
     </div>
   );
 }
@@ -238,6 +330,7 @@ function PlainRow({ session, call, root }: Props) {
           {result ? <Output session={session} call={call} /> : <div className="tool-meta">No result was written.</div>}
         </div>
       )}
+      {call.reports.length > 0 && <HandedBack session={session} call={call} />}
     </div>
   );
 }

@@ -17,7 +17,7 @@ pub use build::{Diagnostics, SessionMeta, Transcript};
 pub(crate) use build::{command_output, patch_lines, text_of, tool_result_text};
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 5;
+pub const RENDER_MODEL_VERSION: u32 = 6;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -63,6 +63,9 @@ pub enum ItemBody {
     /// A note from the CLI: an API error, a model fallback, a background task's report, a turn
     /// the user stopped.
     Notice(Notice),
+    /// A subagent's report handed back to the session, which the CLI files as a queued message
+    /// from a peer: never the user's message.
+    Handback(Handback),
     /// A line Hive could not read; never dropped silently.
     Unreadable(Unreadable),
 }
@@ -77,6 +80,20 @@ pub struct Prompt {
     /// `source_uuid`. Hive gives each message it sends an id, which the CLI keeps, so the row
     /// Hive shows while a message is on its way finds the one read from the transcript.
     pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Handback {
+    /// The subagent's id.
+    pub agent: Option<String>,
+    /// The subagent type, when written.
+    pub name: Option<String>,
+    /// Markdown source.
+    pub report: String,
+    /// The tool call that started the subagent, once read: its row shows the report (in
+    /// [`ToolCall::reports`]), so the chat shows no row of this one's.
+    pub call: Option<String>,
 }
 
 /// An image or document sent with a prompt; its data stays on disk until asked for.
@@ -148,6 +165,19 @@ pub struct ToolCall {
     pub input: Preview,
     /// `None` until the tool's result has been read (or if it never came).
     pub result: Option<ToolOutcome>,
+    /// The reports the subagent this call started handed back, oldest first: one, or one more
+    /// each time it was resumed. Its result only points at them.
+    pub reports: Vec<Report>,
+}
+
+/// One report a subagent handed back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    /// When the hand-back's line was written.
+    pub time: Option<String>,
+    /// Markdown source.
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -168,6 +198,11 @@ pub struct ToolOutcome {
     /// the one it started, whose output the CLI writes to a file of its own (a call that acts on
     /// a task, such as TaskStop, names that one; only shell side jobs read it).
     pub task: Option<String>,
+    /// The subagent the result names (`agentId`): an Agent call's, which its hand-backs name
+    /// too. Core files them under the call; the UI gets them in [`ToolCall::reports`].
+    #[serde(skip)]
+    #[ts(skip)]
+    pub agent: Option<String>,
 }
 
 /// A tool result's summary, read from its shape rather than the tool's name, so it does not

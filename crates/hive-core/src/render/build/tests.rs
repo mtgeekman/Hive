@@ -256,6 +256,7 @@ fn summary(t: &Transcript) -> Vec<String> {
                 ),
                 ItemBody::Compaction(c) => format!("compaction {:?} {:?}", c.trigger, c.summary),
                 ItemBody::Notice(n) => format!("notice {} {:?} x{}", n.subtype, n.text, n.count),
+                ItemBody::Handback(h) => format!("handback {:?} -> {:?}", h.agent, h.call),
                 ItemBody::Unreadable(u) => {
                     format!("unreadable {}", u.reason.split(':').next().unwrap())
                 }
@@ -572,4 +573,239 @@ fn before_pages_back_from_an_offset_in_file_order() {
         all,
         "a page larger than the rest"
     );
+}
+
+/// An Agent call starting `subagent` to do `description`.
+fn agent(id: &str, description: &str) -> Value {
+    json!({"type": "tool_use", "id": id, "name": "Agent",
+           "input": {"description": description, "subagent_type": "Explore", "prompt": "go"}})
+}
+
+/// An Agent call's result naming the subagent it started (`agentId`), run in place or launched.
+fn agent_result(uuid: &str, parent: &str, tool_id: &str, agent: &str, launched: bool) -> Value {
+    let status = if launched {
+        "async_launched"
+    } else {
+        "completed"
+    };
+    extend(
+        result(
+            uuid,
+            parent,
+            parent,
+            tool_id,
+            "This agent's report was delivered to you as a message.",
+        ),
+        json!({"toolUseResult": {"status": status, "isAsync": launched, "agentId": agent, "description": "d"}}),
+    )
+}
+
+/// A subagent's hand-back as the CLI files it (2.1.280 to 2.1.305, the user's transcripts): a
+/// queued message from a peer whose body frames the report, every line indented two spaces;
+/// `origin` adds to or replaces the origin's fields.
+fn handback(uuid: &str, parent: &str, agent: &str, report: &str, origin: Value) -> Value {
+    let framed: Vec<String> = report.split('\n').map(|l| format!("  {l}")).collect();
+    let body = format!(
+        "[Subagent hand-back] The text below is the final report of a subagent this session delegated to. The report follows:\n{}",
+        framed.join("\n")
+    );
+    let base = json!({"kind": "peer", "from": agent, "senderTaskId": agent, "name": "Explore",
+                      "body": body, "handback": true});
+    attachment(
+        uuid,
+        parent,
+        json!({"type": "queued_command", "commandMode": "prompt", "isMeta": true,
+               "prompt": format!("<agent-message from=\"{agent}\">\n{body}\n</agent-message>"),
+               "source_uuid": format!("src-{uuid}"), "origin": extend(base, origin)}),
+    )
+}
+
+/// A subagent run in place and one launched in the background, each handing back; the first
+/// resumed and handing back again; a hand-back whose call is not in the file; and a later copy
+/// of a hand-back.
+fn handbacks() -> Vec<String> {
+    [
+        prompt("p1", None, "look into it"),
+        reply("a1", "p1", "m1", json!([agent("t1", "map callers")])),
+        agent_result("r1", "a1", "t1", "ag1", false),
+        reply("a2", "r1", "m2", json!([agent("t2", "run the tests")])),
+        agent_result("r2", "a2", "t2", "ag2", true),
+        handback("h1", "r2", "ag1", "Found 3 callers.\n\n- one", json!({})),
+        reply("a3", "h1", "m3", json!([text("ok")])),
+        handback(
+            "h2",
+            "a3",
+            "ag2",
+            "ignored",
+            json!({"handbackReportText": "All 40 pass."}),
+        ),
+        handback("h3", "h2", "ag9", "From elsewhere.", json!({"name": null})),
+        handback("h4", "h3", "ag1", "Second report.", json!({})),
+        reply("a4", "h4", "m4", json!([text("end")])),
+        // A later copy of the first hand-back: the first copy wins.
+        handback("h1", "a4", "ag1", "Found 3 callers.\n\n- one", json!({})),
+    ]
+    .iter()
+    .map(|l| serde_json::to_string(l).unwrap())
+    .collect()
+}
+
+/// The summary, with each tool call's reports and each hand-back's item.
+fn reported(t: &Transcript) -> Vec<String> {
+    t.items()
+        .iter()
+        .map(|item| match &item.body {
+            ItemBody::Reply(r) => {
+                let calls: Vec<String> = r
+                    .blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        ReplyBlock::Tool(call) => Some(format!(
+                            "{} {:?}",
+                            call.id,
+                            call.reports
+                                .iter()
+                                .map(|r| r.text.as_str())
+                                .collect::<Vec<_>>()
+                        )),
+                        _ => None,
+                    })
+                    .collect();
+                format!("{}: {}", item.id, calls.join(", "))
+            }
+            ItemBody::Handback(h) => format!(
+                "{}: handback {:?} {:?} {:?} -> {:?}",
+                item.id, h.agent, h.name, h.report, h.call
+            ),
+            ItemBody::Prompt(p) => format!("{}: prompt {:?}", item.id, p.text),
+            _ => format!("{}: other", item.id),
+        })
+        .collect()
+}
+
+#[test]
+fn a_handback_is_its_calls_report_never_a_prompt() {
+    let t = forward(&handbacks());
+    assert_eq!(
+        reported(&t),
+        [
+            "line:p1: prompt \"look into it\"",
+            "reply:m1: t1 [\"Found 3 callers.\\n\\n- one\", \"Second report.\"]",
+            "reply:m2: t2 [\"All 40 pass.\"]",
+            "line:h1: handback Some(\"ag1\") Some(\"Explore\") \"Found 3 callers.\\n\\n- one\" -> Some(\"t1\")",
+            "reply:m3: ",
+            "line:h2: handback Some(\"ag2\") Some(\"Explore\") \"All 40 pass.\" -> Some(\"t2\")",
+            "line:h3: handback Some(\"ag9\") None \"From elsewhere.\" -> None",
+            "line:h4: handback Some(\"ag1\") Some(\"Explore\") \"Second report.\" -> Some(\"t1\")",
+            "reply:m4: ",
+        ]
+    );
+    assert_eq!(
+        t.messages(),
+        5,
+        "a hand-back is not one of the user's messages"
+    );
+    let ItemBody::Reply(r) = &t.items()[1].body else {
+        panic!()
+    };
+    let ReplyBlock::Tool(call) = &r.blocks[0] else {
+        panic!()
+    };
+    assert_eq!(
+        call.reports
+            .iter()
+            .map(|r| r.time.as_deref())
+            .collect::<Vec<_>>(),
+        [
+            Some("2026-10-18T10:00:00.000Z#h1"),
+            Some("2026-10-18T10:00:00.000Z#h4")
+        ]
+    );
+}
+
+#[test]
+fn every_split_files_a_handback_with_its_call() {
+    let lines = handbacks();
+    let expected = reported(&forward(&lines));
+    for k in 1..lines.len() {
+        let t = read_in(&lines, &[(k, lines.len()), (0, k)]);
+        assert_eq!(reported(&t), expected, "split at line {k}");
+    }
+    let chunks: Vec<(usize, usize)> = (0..lines.len()).rev().map(|i| (i, i + 1)).collect();
+    assert_eq!(
+        reported(&read_in(&lines, &chunks)),
+        expected,
+        "a line at a time"
+    );
+    for at in 1..lines.len() {
+        let t = read_in(&lines, &[(0, at), (at, lines.len())]);
+        assert_eq!(reported(&t), expected, "growth from line {at}");
+    }
+}
+
+#[test]
+fn a_handback_read_as_growth_changes_its_calls_reply() {
+    let lines = handbacks();
+    let (data, starts) = file(&lines);
+    let mut t = Transcript::new();
+    t.add(&chunk(&data, starts[0], starts[5]));
+    let changes = t.add(&chunk(&data, starts[5], starts[6]));
+    let mut ids: Vec<&str> = changes
+        .iter()
+        .map(|c| match c {
+            Change::Upsert { item } => item.id.as_str(),
+            Change::Remove { id } => id.as_str(),
+        })
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["line:h1", "reply:m1"]);
+}
+
+#[test]
+fn a_handback_names_its_call_only_once_the_call_is_read() {
+    let lines = handbacks();
+    let (data, starts) = file(&lines);
+    let mut t = Transcript::new();
+    // The result and everything after it first; the call's reply after.
+    t.add(&chunk(&data, starts[2], starts[lines.len()]));
+    let h1 = |t: &Transcript| {
+        reported(t)
+            .into_iter()
+            .find(|l| l.starts_with("line:h1"))
+            .unwrap()
+    };
+    assert!(h1(&t).ends_with("-> None"), "{}", h1(&t));
+    t.add(&chunk(&data, starts[0], starts[2]));
+    assert!(h1(&t).ends_with("-> Some(\"t1\")"), "{}", h1(&t));
+}
+
+#[test]
+fn the_earliest_result_naming_a_subagent_is_the_call_that_started_it() {
+    let mut lines = handbacks();
+    // A later call whose result names the same subagent (a resumed one, say).
+    lines.extend(
+        [
+            reply("a5", "a4", "m5", json!([agent("t5", "go on")])),
+            agent_result("r5", "a5", "t5", "ag1", false),
+        ]
+        .iter()
+        .map(|l| serde_json::to_string(l).unwrap()),
+    );
+    let n = lines.len();
+    for chunks in [
+        vec![(0, n)],
+        vec![(n - 1, n), (0, n - 1)],
+        vec![(3, n), (0, 3)],
+    ] {
+        let t = read_in(&lines, &chunks);
+        let calls = reported(&t);
+        assert!(
+            calls.contains(&"reply:m5: t5 []".to_owned()),
+            "{chunks:?}: {calls:?}"
+        );
+        assert!(
+            calls.iter().any(|l| l.starts_with("reply:m1: t1 [\"Found")),
+            "{chunks:?}: {calls:?}"
+        );
+    }
 }

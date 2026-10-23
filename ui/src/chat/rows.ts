@@ -25,6 +25,8 @@ export function liveRows(live: LiveState | undefined, overlay: Overlay | null | 
 export function rows(items: Item[]): Row[] {
   const out: Row[] = [];
   for (const item of items) {
+    // A subagent's report shows on the row of the call that started it, once that is read.
+    if (item.body.kind === "handback" && item.body.call !== null) continue;
     const last = out[out.length - 1];
     if (!item.abandoned) out.push({ kind: "item", item });
     else if (last?.kind === "abandoned") last.items.push(item);

@@ -51,6 +51,7 @@ describe("format", () => {
       jobState: null,
       time: null,
       input: { text: "", fullLen: 0, source: { offset: 0, len: 0, block: 0 } },
+      reports: [],
       result: {
         text: { text: "", fullLen: 0, source: { offset: 0, len: 0, block: 0 } },
         isError: false,

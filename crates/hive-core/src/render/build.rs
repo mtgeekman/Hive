@@ -29,9 +29,9 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use super::{
-    Answered, AttachmentRef, Change, ChangedFile, Command, Compaction, Item, ItemBody,
+    Answered, AttachmentRef, Change, ChangedFile, Command, Compaction, Handback, Item, ItemBody,
     LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES, PayloadRef, Preview, Prompt, Reply,
-    ReplyBlock, SUBJECT_BYTES, SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome,
+    ReplyBlock, Report, SUBJECT_BYTES, SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome,
     Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
@@ -195,6 +195,7 @@ enum RecBody {
     Boundary(Box<BoundaryRec>),
     Summary(Box<str>),
     Notice(Box<NoticeRec>),
+    Handback(Box<HandbackRec>),
     Hidden,
 }
 
@@ -229,6 +230,15 @@ struct NoticeRec {
     retracted: Vec<u32>,
     /// On a task notification: the tool call whose background job it ended, and its status.
     task: Option<(u32, Box<str>)>,
+}
+
+/// A subagent's report handed back (a peer's queued message).
+#[derive(Debug)]
+struct HandbackRec {
+    /// The subagent's id, as a name.
+    agent: Option<u32>,
+    name: Option<String>,
+    report: String,
 }
 
 /// One conversation line, as kept.
@@ -267,6 +277,13 @@ pub struct Transcript {
     tool_owner: HashMap<u32, Key>,
     /// Tool-use id to the newest task notification that names it.
     endings: HashMap<u32, usize>,
+    /// A subagent's id to the tool call that started it, and where that call's result is: the
+    /// earliest result that names it (`agentId`).
+    agent_calls: HashMap<u32, (u32, u64)>,
+    /// Tool-use id to the subagent its result names, the other way round.
+    call_agents: HashMap<u32, u32>,
+    /// A subagent's id to its hand-backs read, in file order.
+    handbacks: HashMap<u32, Vec<usize>>,
     unreadable: HashMap<u64, Unreadable>,
     complete: bool,
     meta: SessionMeta,
@@ -342,6 +359,9 @@ impl Transcript {
         self.items.shrink_to_fit();
         self.results.shrink_to_fit();
         self.tool_owner.shrink_to_fit();
+        self.agent_calls.shrink_to_fit();
+        self.call_agents.shrink_to_fit();
+        self.handbacks.shrink_to_fit();
         changes
     }
 
@@ -459,7 +479,8 @@ impl Transcript {
                 touched.keys.insert(owner);
             }
         }
-        // A retired copy is never read again; keep its slot, not its content.
+        // A retired copy is never read again; keep its slot, not its content (a hand-back's list
+        // skips it, and the earlier copy files itself).
         self.recs[index].body = RecBody::Hidden;
         self.recs[index].time = None;
     }
@@ -477,9 +498,11 @@ impl Transcript {
             RecBody::Notice(notice) if notice.kind == "api_error" => {
                 Some(Key::Retries(rec.parent.unwrap_or(rec.uuid)))
             }
-            RecBody::Notice(_) => Some(Key::Line(rec.uuid)),
+            RecBody::Notice(_) | RecBody::Handback(_) => Some(Key::Line(rec.uuid)),
             RecBody::ToolResults(_) | RecBody::Hidden => None,
         };
+        // The subagents the results name, filed once the line is.
+        let mut agents: Vec<(u32, String)> = Vec::new();
         if let RecBody::ToolResults(results) = &rec.body {
             let pos = rec.pos;
             let tools: Vec<(u32, usize)> = results
@@ -487,6 +510,11 @@ impl Transcript {
                 .enumerate()
                 .map(|(j, &(t, _))| (t, j))
                 .collect();
+            agents.extend(
+                results
+                    .iter()
+                    .filter_map(|(t, o)| o.agent.clone().map(|a| (*t, a))),
+            );
             for (tool, j) in tools {
                 let earlier = self
                     .results
@@ -517,6 +545,20 @@ impl Transcript {
                 }
             }
         }
+        let pos = self.recs[index].pos;
+        for (tool, agent) in agents {
+            let agent = self.names.id(&agent);
+            self.name_agent(agent, tool, pos, touched);
+        }
+        if let RecBody::Handback(handback) = &self.recs[index].body
+            && let Some(agent) = handback.agent
+        {
+            let recs = &self.recs;
+            let list = self.handbacks.entry(agent).or_default();
+            let at = list.partition_point(|&r| recs[r].pos < pos);
+            list.insert(at, index);
+            self.touch_call(agent, touched);
+        }
         let rec = &self.recs[index];
         if let (Some(key @ Key::Reply(_)), RecBody::Reply(reply)) = (key, &rec.body) {
             let tools: Vec<u32> = reply
@@ -529,11 +571,57 @@ impl Transcript {
                 .collect();
             for tool in tools {
                 self.tool_owner.insert(tool, key);
+                // Its subagent's hand-backs now have their call read.
+                if let Some(&agent) = self.call_agents.get(&tool) {
+                    self.touch_handbacks(agent, touched);
+                }
             }
         }
         if let Some(key) = key {
             self.recs[index].key = Some(key);
             self.add_member(key, index, touched);
+        }
+    }
+
+    /// Notes that the result at `pos` of tool call `tool` names subagent `agent`; the earliest
+    /// such result's call is the one that started it.
+    fn name_agent(&mut self, agent: u32, tool: u32, pos: u64, touched: &mut Touched) {
+        let old = self.agent_calls.get(&agent).copied();
+        if old.is_some_and(|(_, at)| at <= pos) {
+            return;
+        }
+        if let Some((old_tool, _)) = old
+            && old_tool != tool
+        {
+            self.call_agents.remove(&old_tool);
+            if let Some(&owner) = self.tool_owner.get(&old_tool) {
+                touched.keys.insert(owner);
+            }
+        }
+        self.agent_calls.insert(agent, (tool, pos));
+        self.call_agents.insert(tool, agent);
+        if let Some(&owner) = self.tool_owner.get(&tool) {
+            touched.keys.insert(owner);
+        }
+        self.touch_handbacks(agent, touched);
+    }
+
+    /// Touches the reply holding the call that started subagent `agent`, whose row shows its
+    /// reports.
+    fn touch_call(&self, agent: u32, touched: &mut Touched) {
+        if let Some((tool, _)) = self.agent_calls.get(&agent)
+            && let Some(&owner) = self.tool_owner.get(tool)
+        {
+            touched.keys.insert(owner);
+        }
+    }
+
+    /// Touches the items of subagent `agent`'s hand-backs, which name its call once read.
+    fn touch_handbacks(&self, agent: u32, touched: &mut Touched) {
+        for &r in self.handbacks.get(&agent).into_iter().flatten() {
+            if let Some(key) = self.recs[r].key {
+                touched.keys.insert(key);
+            }
         }
     }
 
@@ -859,6 +947,12 @@ impl Transcript {
                         text: notice.text.clone(),
                         count: recs.len() as u32,
                     }),
+                    RecBody::Handback(handback) => ItemBody::Handback(Handback {
+                        agent: handback.agent.map(|a| self.names.name(a).to_owned()),
+                        name: handback.name.clone(),
+                        report: handback.report.clone(),
+                        call: handback.agent.and_then(|a| self.call_of(a)),
+                    }),
                     _ => ItemBody::Unreadable(Unreadable {
                         reason: "a line filed under the wrong item".into(),
                         len: 0,
@@ -891,7 +985,36 @@ impl Transcript {
         let job = self.job(&call, call.result.as_ref());
         call.job = job.map(|(kind, _)| kind.to_owned());
         call.job_state = job.map(|(_, state)| state.to_owned());
+        call.reports = self.reports(&call.id);
         ReplyBlock::Tool(call)
+    }
+
+    /// The call that started subagent `agent`, once both it and the result naming the subagent
+    /// are read.
+    fn call_of(&self, agent: u32) -> Option<String> {
+        let &(tool, _) = self.agent_calls.get(&agent)?;
+        self.tool_owner
+            .contains_key(&tool)
+            .then(|| self.names.name(tool).to_owned())
+    }
+
+    /// The reports handed back by the subagent tool call `id` started, oldest first.
+    fn reports(&self, id: &str) -> Vec<Report> {
+        let Some(agent) = self.names.get(id).and_then(|t| self.call_agents.get(&t)) else {
+            return Vec::new();
+        };
+        self.handbacks
+            .get(agent)
+            .into_iter()
+            .flatten()
+            .filter_map(|&r| match &self.recs[r].body {
+                RecBody::Handback(handback) => Some(Report {
+                    time: self.recs[r].time.as_deref().map(str::to_owned),
+                    text: handback.report.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The side job `call` started, if it started one, and where it stands: the notification
@@ -1207,6 +1330,7 @@ impl Transcript {
                                 name: t.name,
                                 input: preview(&input, source(i)),
                                 result: None,
+                                reports: Vec::new(),
                             }))
                         }
                         ContentBlock::Fallback(f) => ReplyBlock::Fallback {
@@ -1236,14 +1360,23 @@ impl Transcript {
                 (Role::Assistant, body)
             }
             Body::Attachment(att) => {
-                let body = match (att.kind.as_str(), att.prompt) {
-                    ("queued_command", Some(prompt)) => RecBody::Prompt(Box::new(Prompt {
+                let body = match (att.kind.as_str(), att.prompt, att.handback) {
+                    // A subagent's report: filed with the call that started it, never as the
+                    // user's message.
+                    ("queued_command", _, Some(handback)) => {
+                        RecBody::Handback(Box::new(HandbackRec {
+                            agent: handback.agent.map(|a| self.names.id(&a)),
+                            name: handback.name,
+                            report: handback.report,
+                        }))
+                    }
+                    ("queued_command", Some(prompt), None) => RecBody::Prompt(Box::new(Prompt {
                         text: prompt,
                         attachments: Vec::new(),
                         queued: true,
                         source: att.source_uuid,
                     })),
-                    (kind, _) => self.hide(&format!("attachment: {kind}")),
+                    (kind, _, _) => self.hide(&format!("attachment: {kind}")),
                 };
                 (Role::Attachment, body)
             }
@@ -1332,6 +1465,7 @@ impl Transcript {
             let structured = tool_use_result.filter(|_| single);
             let launched = structured.as_ref().is_some_and(|r| r.launched);
             let task = structured.as_ref().and_then(|r| r.task.clone());
+            let agent = structured.as_ref().and_then(|r| r.agent.clone());
             let detail = structured.as_ref().and_then(detail);
             let mut results = Vec::new();
             for (j, block) in blocks.iter().enumerate() {
@@ -1349,6 +1483,7 @@ impl Transcript {
                                 detail: detail.clone(),
                                 launched,
                                 task: task.clone(),
+                                agent: agent.clone(),
                             },
                         ));
                     }

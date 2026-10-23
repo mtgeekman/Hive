@@ -52,6 +52,9 @@ pub struct ToolUseResult {
     /// The background task the result names (`backgroundTaskId`, else `taskId`): a shell's or a
     /// Monitor's that the call started, or one a call such as TaskStop acted on.
     pub task: Option<String>,
+    /// The subagent the result names (`agentId`): an Agent call's (1,749 in the user's
+    /// transcripts, 2026-10-23) or a Skill's run as a subagent (7).
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -329,6 +332,7 @@ impl Shape for ToolUseResult {
                     let task = map.next_value::<Lenient<String>>()?.0;
                     r.task = r.task.take().or(task);
                 }
+                "agentId" => r.agent = map.next_value::<Lenient<String>>()?.0,
                 "answers" => {
                     r.answers = map
                         .next_value::<Lenient<Texts>>()?
