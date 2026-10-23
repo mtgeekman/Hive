@@ -177,7 +177,9 @@ function ShellOutput({ session, task, running }: { session: string; task: string
               return { text: over ? whole.slice(whole.length - OUTPUT_KEPT) : whole, cut };
             });
             setProblem(null);
-            next.current = out.to;
+            // Nothing read to byte 0 is a file not written yet (or empty): once it is, it is read
+            // from its end, not streamed from its start (review RV8).
+            next.current = out.to === 0 ? null : out.to;
           },
           (e: unknown) => {
             if (current) setProblem(errorText(e));

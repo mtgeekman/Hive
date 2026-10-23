@@ -1,5 +1,5 @@
 // Phase 7b.1 review findings in the UI: a picker's first entry taken as a choice (RV2), and a
-// shell's output trimmed with no note (RV7).
+// shell's output trimmed with no note (RV7) or read from its start once its file appeared (RV8).
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -82,5 +82,13 @@ describe("a shell's output", () => {
     const sheet = await openShell();
     await waitFor(() => expect(froms.length).toBeGreaterThan(1), { timeout: 3000 });
     expect(await within(sheet).findByText("The start of the output is not shown.")).toBeDefined();
+  });
+
+  test("RV8: a file that did not exist yet is read from its end once it does", async () => {
+    const froms: (number | null)[] = [];
+    await openCinder(shell((from) => ({ text: "", from: from ?? 0, to: 0, cut: false }), froms));
+    await openShell();
+    await waitFor(() => expect(froms.length).toBeGreaterThan(1), { timeout: 3000 });
+    expect(froms.slice(0, 2)).toEqual([null, null]);
   });
 });
