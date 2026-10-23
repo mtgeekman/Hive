@@ -62,13 +62,13 @@ pub async fn terminal_start(
 }
 
 /// Sends the project's terminal output, from what it kept onward, to a new channel: a UI that
-/// has reloaded.
+/// has reloaded. Answers how many kept bytes were replayed first.
 #[tauri::command]
 pub async fn terminal_attach(
     hive: State<'_, Arc<Hive>>,
     project: String,
     output: Channel<InvokeResponseBody>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     blocking(&hive, move |t| t.attach(&project, sink(output))).await
 }
 

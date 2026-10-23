@@ -106,8 +106,11 @@ export interface Ipc {
    * output goes to `output`. Refused while one runs; an ended one is replaced.
    */
   terminalStart(project: string, cwd: string, cols: number, rows: number, output: TerminalOutput): Promise<void>;
-  /** Sends a terminal's output, from what the shell kept, to `output` instead (after a reload). */
-  terminalAttach(project: string, output: TerminalOutput): Promise<void>;
+  /**
+   * Sends a terminal's output, from what the shell kept, to `output` instead (after a reload);
+   * answers how many bytes of kept output it replayed first.
+   */
+  terminalAttach(project: string, output: TerminalOutput): Promise<number>;
   /** Types into a terminal; one write at a time, so input keeps its order. */
   terminalWrite(project: string, data: string): Promise<void>;
   terminalResize(project: string, cols: number, rows: number): Promise<void>;

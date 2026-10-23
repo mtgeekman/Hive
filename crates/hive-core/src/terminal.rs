@@ -42,6 +42,11 @@ const READ_BYTES: usize = 64 * 1024;
 const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 /// The largest side a terminal is given; a console's size is a 16-bit signed number.
 const MAX_SIDE: u16 = 4096;
+/// How long End waits for the shell to have ended: past the output grace, as the end is
+/// reported only after it.
+const END_WAIT: Duration = Duration::from_secs(5);
+/// How often End looks.
+const END_POLL: Duration = Duration::from_millis(10);
 
 /// Receives a terminal's output as it is read, one call at a time.
 pub type Sink = Box<dyn FnMut(&[u8]) + Send>;
@@ -186,10 +191,10 @@ impl Terminals {
         Ok(term)
     }
 
-    /// Sends `project`'s terminal output, from what is kept onward, to `sink` instead.
-    pub fn attach(&self, project: &str, sink: Sink) -> io::Result<()> {
-        self.get(project)?.out.lock().attach(sink);
-        Ok(())
+    /// Sends `project`'s terminal output, from what is kept onward, to `sink` instead; answers
+    /// how many kept bytes it replayed first, so the UI can tell the replay from new output.
+    pub fn attach(&self, project: &str, sink: Sink) -> io::Result<usize> {
+        Ok(self.get(project)?.out.lock().attach(sink))
     }
 
     /// Types `data` into `project`'s terminal.
@@ -212,14 +217,26 @@ impl Terminals {
     }
 
     /// Ends `project`'s terminal: its shell is killed and its console closes, which ends the
-    /// console programs attached to it. Nothing to do once it has ended. Whether it ended shows
-    /// as the terminal's state: portable-pty 0.9.0's Windows killer reports a kill that worked as
-    /// an error and one that failed as success (it tests `TerminateProcess`'s result the wrong
-    /// way round), so its answer says nothing.
+    /// console programs attached to it. Nothing to do once it has ended. Returns once the
+    /// terminal has ended, or fails when it has not within [`END_WAIT`] (review R4): what the
+    /// killer answers says nothing, since portable-pty 0.9.0's Windows killer reports a kill that
+    /// worked as an error and one that failed as success (it tests `TerminateProcess`'s result
+    /// the wrong way round), so the terminal's own state is the answer.
     pub fn end(&self, project: &str) -> io::Result<()> {
         let term = self.get(project)?;
-        if term.running() {
-            let _ = term.killer.lock().kill();
+        if !term.running() {
+            return Ok(());
+        }
+        let _ = term.killer.lock().kill();
+        let deadline = std::time::Instant::now() + END_WAIT;
+        while term.running() {
+            if std::time::Instant::now() > deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the terminal's shell did not end",
+                ));
+            }
+            thread::sleep(END_POLL);
         }
         Ok(())
     }
@@ -353,8 +370,8 @@ impl Output {
         }
     }
 
-    /// Replays what is kept to `sink`, which then takes new output.
-    fn attach(&mut self, mut sink: Sink) {
+    /// Replays what is kept to `sink`, which then takes new output; answers how much it replayed.
+    fn attach(&mut self, mut sink: Sink) -> usize {
         let (a, b) = self.kept.as_slices();
         for part in [a, b] {
             if !part.is_empty() {
@@ -362,6 +379,7 @@ impl Output {
             }
         }
         self.sink = Some(sink);
+        self.kept.len()
     }
 }
 
@@ -423,7 +441,7 @@ mod tests {
         out.push(b"one ");
         let (second, second_got) = collecting();
 
-        out.attach(second);
+        assert_eq!(out.attach(second), 4);
         out.push(b"two");
 
         assert_eq!(&*first_got.lock(), b"one ");

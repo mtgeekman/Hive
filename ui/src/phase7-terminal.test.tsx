@@ -39,8 +39,9 @@ class FakeScreen implements Screen {
   fit() {
     return false;
   }
-  write(data: Uint8Array | string) {
+  write(data: Uint8Array | string, done?: () => void) {
     this.written += typeof data === "string" ? data : new TextDecoder().decode(data);
+    done?.();
   }
   onData(handler: (data: string) => void) {
     this.data = handler;
@@ -50,6 +51,9 @@ class FakeScreen implements Screen {
   }
   selection() {
     return this.selected;
+  }
+  clearSelection() {
+    this.selected = "";
   }
   focus() {
     this.focused += 1;
@@ -286,12 +290,16 @@ describe("the terminal dock", () => {
     act(() => fake.live.askClose({ sessions: false, terminals: [key("cinder")] }));
 
     const dialog = await screen.findByRole("alertdialog", { name: "Close Hive?" });
-    expect(within(dialog).getByText("A command is running in the terminal of cinder. Closing Hive ends it.")).toBeDefined();
+    expect(
+      within(dialog).getByText(
+        "A command is running in the terminal of cinder. Closing Hive ends the console programs running there.",
+      ),
+    ).toBeDefined();
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep Hive open" }));
     act(() => fake.live.askClose({ sessions: true, terminals: [key("cinder"), key("beacon")] }));
     expect(
       await screen.findByText(
-        "A session is working or waiting on you, and a command is running in the terminals of cinder, beacon. Closing Hive stops them.",
+        "A session is working or waiting on you, and a command is running in the terminals of cinder, beacon. Closing Hive stops the session and ends the console programs running there.",
       ),
     ).toBeDefined();
   });

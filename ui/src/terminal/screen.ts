@@ -55,6 +55,8 @@ export async function makeScreen(openLink: (url: string) => void): Promise<Scree
   const element = document.createElement("div");
   element.className = "terminal-screen";
   let opened = false;
+  /** Opening failed: the WebGL renderer, started as xterm opened, found no WebGL. */
+  let failed = false;
   let gl: WebglAddon | null = null;
 
   /** Starts the WebGL renderer; false when this window has no WebGL. */
@@ -64,6 +66,11 @@ export async function makeScreen(openLink: (url: string) => void): Promise<Scree
       addon.onContextLoss(() => {
         addon.dispose();
         gl = null;
+        // Without it xterm draws with its DOM renderer, which the CSP leaves unstyled: a screen in
+        // view gets a new context at once, not at its next show (review R2).
+        setTimeout(() => {
+          if (gl === null && element.isConnected) render();
+        }, 0);
       });
       term.loadAddon(addon);
       gl = addon;
@@ -87,11 +94,14 @@ export async function makeScreen(openLink: (url: string) => void): Promise<Scree
       return term.rows;
     },
     show() {
+      // A half-opened terminal is not opened again: it would come up on the unstyled DOM
+      // renderer and look drawn (review R7).
+      if (failed) return false;
       if (!opened) {
         try {
           term.open(element);
         } catch {
-          // The WebGL renderer, started as xterm opens, found no WebGL.
+          failed = true;
           return false;
         }
         opened = true;
@@ -103,12 +113,13 @@ export async function makeScreen(openLink: (url: string) => void): Promise<Scree
       fit.fit();
       return `${term.cols}x${term.rows}` !== before;
     },
-    write: (data) => term.write(data),
+    write: (data, done) => term.write(data, done),
     onData: (handler) => {
       term.onData(handler);
     },
     onKey: (handler) => term.attachCustomKeyEventHandler(handler),
     selection: () => term.getSelection(),
+    clearSelection: () => term.clearSelection(),
     focus: () => term.focus(),
     refresh: () => term.refresh(0, term.rows - 1),
   };

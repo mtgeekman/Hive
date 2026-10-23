@@ -11,9 +11,12 @@ import { type HiveStore, projectName, useHive } from "./store";
 import { TerminalDock } from "./terminal/TerminalDock";
 import "./shell.css";
 
-/** Whether a key event comes from inside the terminal dock, whose terminal takes every key. */
+/**
+ * Whether a key event comes from the terminal's screen, which takes every key; the dock's own
+ * buttons do not (review R14).
+ */
 function fromTerminal(e: KeyboardEvent): boolean {
-  return e.target instanceof Element && e.target.closest(".terminal-dock") !== null;
+  return e.target instanceof Element && e.target.closest(".terminal-screen") !== null;
 }
 
 /** The close dialog's reason: what closing Hive now would stop. */
@@ -21,10 +24,12 @@ function closeText(asked: CloseAsked, state: HiveStore): string {
   const names = asked.terminals.map((p) => projectName(state, p));
   const terminals =
     names.length === 1 ? `the terminal of ${names[0]}` : `the terminals of ${names.join(", ")}`;
+  // Closing ends a terminal's console programs; a window started from it (an editor, a browser)
+  // stays open, though it counts as running there (review R6).
   if (asked.sessions && names.length > 0) {
-    return `A session is working or waiting on you, and a command is running in ${terminals}. Closing Hive stops them.`;
+    return `A session is working or waiting on you, and a command is running in ${terminals}. Closing Hive stops the session and ends the console programs running there.`;
   }
-  if (names.length > 0) return `A command is running in ${terminals}. Closing Hive ends it.`;
+  if (names.length > 0) return `A command is running in ${terminals}. Closing Hive ends the console programs running there.`;
   return "A session is working or waiting on you. Closing Hive stops every session it runs.";
 }
 

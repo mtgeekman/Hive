@@ -7,7 +7,7 @@ import type { TerminalOutput, Unsubscribe } from "./ipc";
 
 export type FakeTerminals = {
   terminalStart(project: string, cwd: string, cols: number, rows: number, output: TerminalOutput): Promise<void>;
-  terminalAttach(project: string, output: TerminalOutput): Promise<void>;
+  terminalAttach(project: string, output: TerminalOutput): Promise<number>;
   terminalWrite(project: string, data: string): Promise<void>;
   terminalResize(project: string, cols: number, rows: number): Promise<void>;
   terminalEnd(project: string): Promise<void>;
@@ -87,7 +87,9 @@ export function createFakeTerminals(options: { calls: string[]; listenGate?: Pro
       const term = terms.get(project);
       if (!term) throw "this project has no terminal";
       term.output = output;
-      if (term.kept) output(encoder.encode(term.kept));
+      const kept = encoder.encode(term.kept);
+      if (kept.length > 0) output(kept);
+      return kept.length;
     },
     async terminalWrite(project, data) {
       calls.push(`terminalWrite ${project} ${JSON.stringify(data)}`);

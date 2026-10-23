@@ -167,12 +167,30 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
         .count()
 }
 
-/// A fresh folder for one test, named so its name shows in a path the shell prints.
-fn folder(tag: &str) -> PathBuf {
+/// A fresh folder for one test, named so its name shows in a path the shell prints; removed
+/// when the test is done with it (review R13).
+fn folder(tag: &str) -> Folder {
     let dir = std::env::temp_dir().join(format!("hive-term-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    Folder(dir)
+}
+
+struct Folder(PathBuf);
+
+impl std::ops::Deref for Folder {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // A program still ending may hold a file in it for a moment; a folder left then is
+        // left, not a failure.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// A line that prints `hive-<word>` when the shell runs it (PowerShell and `sh` both join
@@ -331,7 +349,7 @@ fn a_project_without_a_terminal_is_not_found() {
         terms.write("none", b"x"),
         terms.end("none"),
         terms.resize("none", SIZE),
-        terms.attach("none", Box::new(|_: &[u8]| {})),
+        terms.attach("none", Box::new(|_: &[u8]| {})).map(|_| ()),
     ] {
         assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::NotFound);
     }
@@ -484,4 +502,18 @@ fn a_killed_host_takes_its_terminals_programs_with_it() {
         stops(&beat, Duration::from_secs(15)),
         "the sleeper outlived its host"
     );
+}
+
+/// Review R4 (Phase 7a): End returns once the shell has ended, so what it answers is what
+/// happened; it no longer returns at once whatever the kill did.
+#[test]
+fn r4_end_returns_once_the_terminal_has_ended() {
+    let (terms, _states) = terminals();
+    let dir = folder("r4");
+    let mut out = start(&terms, "p", &dir);
+    assert!(out.wait(&terms, |b| !b.is_empty(), START));
+
+    terms.end("p").unwrap();
+
+    assert_ne!(terms.list()[0].state, TerminalState::Running);
 }

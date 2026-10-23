@@ -2,7 +2,8 @@
 // screen's element out of the dock and back, so its scrollback stays and nothing is sent to the
 // shell (pillar 2). A screen is made on first need, which loads xterm.js. Input goes to the shell
 // one write at a time, the next carrying whatever was typed meanwhile, so keystrokes keep their
-// order across commands.
+// order across commands. The shell is told the screen's size whenever the screen is fitted and the
+// size differs from what it was last told (review R1).
 
 import { ipc } from "../ipc";
 import { useHive } from "../store";
@@ -19,11 +20,13 @@ export interface Screen {
   show(): boolean;
   /** Fits the terminal to its element; whether its size changed. */
   fit(): boolean;
-  write(data: Uint8Array | string): void;
+  /** Prints `data`; `done` runs once the terminal has taken it in (and answered any query in it). */
+  write(data: Uint8Array | string, done?: () => void): void;
   onData(handler: (data: string) => void): void;
   /** Sees each key event first; false keeps it from the terminal. */
   onKey(handler: (event: KeyboardEvent) => boolean): void;
   selection(): string;
+  clearSelection(): void;
   focus(): void;
   refresh(): void;
 }
@@ -47,6 +50,13 @@ type Instance = {
   sending: boolean;
   /** The shell's output reaches this screen: it started the terminal or attached to it. */
   wired: boolean;
+  /** The size the shell was last told, `colsxrows`; `null` when not known (after an attach). */
+  told: string | null;
+  /**
+   * Input is dropped while a replay is taken in: what the terminal answers to the queries in old
+   * output (the shell's start-up cursor query) must not reach the shell (review R3).
+   */
+  muted: boolean;
 };
 
 const instances = new Map<string, Promise<Instance>>();
@@ -61,7 +71,7 @@ function instance(project: string): Promise<Instance> {
   if (!made) {
     // A link clicked in a terminal opens in the user's browser, as a transcript's does.
     made = maker((url) => useHive.getState().openLink(url)).then((screen) => {
-      const inst: Instance = { project, screen, pending: "", sending: false, wired: false };
+      const inst: Instance = { project, screen, pending: "", sending: false, wired: false, told: null, muted: false };
       screen.onData((data) => type(inst, data));
       screen.onKey((e) => keep(screen, e));
       return inst;
@@ -83,12 +93,20 @@ function keep(screen: Screen, e: KeyboardEvent): boolean {
   const key = e.key.toLowerCase();
   if (key === "c" && !e.shiftKey && screen.selection()) {
     void navigator.clipboard?.writeText(screen.selection());
+    // As Windows Terminal does, so the next Ctrl+C reaches the shell (review R5).
+    screen.clearSelection();
     return false;
   }
   return key !== "v";
 }
 
+/** Types `data` into the project's terminal as its screen would: in order with what it typed. */
+export async function input(project: string, data: string): Promise<void> {
+  type(await instance(project), data);
+}
+
 function type(inst: Instance, data: string) {
+  if (inst.muted) return;
   inst.pending += data;
   if (!inst.sending) void send(inst);
 }
@@ -113,12 +131,23 @@ async function send(inst: Instance) {
  * reaches it once it is started or attached.
  */
 export async function show(project: string, host: HTMLElement): Promise<boolean> {
-  const { screen } = await instance(project);
+  const inst = await instance(project);
+  const { screen } = inst;
   if (screen.element.parentElement !== host) host.replaceChildren(screen.element);
   if (!screen.show()) return false;
   screen.fit();
   screen.refresh();
+  await tell(inst);
   return true;
+}
+
+/** Tells a running shell the screen's size when it differs from what it was last told. */
+async function tell(inst: Instance): Promise<void> {
+  const { cols, rows } = inst.screen;
+  const size = `${cols}x${rows}`;
+  if (inst.told === size || useHive.getState().terminals[inst.project]?.state.kind !== "running") return;
+  inst.told = size;
+  await ipc().terminalResize(inst.project, cols, rows);
 }
 
 /** Takes the project's screen out of `host`, if it is there. */
@@ -135,6 +164,7 @@ export async function start(project: string, cwd: string): Promise<void> {
   inst.wired = true;
   const { cols, rows } = inst.screen;
   await ipc().terminalStart(project, cwd, cols, rows, (bytes) => inst.screen.write(bytes));
+  inst.told = `${cols}x${rows}`;
 }
 
 /**
@@ -145,15 +175,39 @@ export async function attach(project: string): Promise<void> {
   const inst = await instance(project);
   if (inst.wired) return;
   inst.wired = true;
-  await ipc().terminalAttach(project, (bytes) => inst.screen.write(bytes));
+  // The replay comes first on the channel, before or after the command answers how long it is;
+  // input stays muted until the terminal has taken in that many bytes.
+  inst.muted = true;
+  let received = 0;
+  let taken = 0;
+  let replay: number | null = null;
+  const unmute = () => {
+    if (replay !== null && taken >= replay) inst.muted = false;
+  };
+  try {
+    replay = await ipc().terminalAttach(project, (bytes) => {
+      const end = (received += bytes.length);
+      inst.screen.write(bytes, () => {
+        taken = Math.max(taken, end);
+        unmute();
+      });
+    });
+    unmute();
+  } catch (e) {
+    // Tried again the next time the screen shows (review R10).
+    inst.wired = false;
+    inst.muted = false;
+    throw e;
+  }
 }
 
 /** Fits the screen to its host and tells the shell a new size. */
-export async function fit(project: string, running: boolean): Promise<void> {
+export async function fit(project: string): Promise<void> {
   const made = instances.get(project);
   if (!made) return;
-  const { screen } = await made;
-  if (screen.fit() && running) await ipc().terminalResize(project, screen.cols, screen.rows);
+  const inst = await made;
+  inst.screen.fit();
+  await tell(inst);
 }
 
 export async function focus(project: string): Promise<void> {

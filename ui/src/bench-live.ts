@@ -11,9 +11,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { onTheirWay, unlanded } from "./chat/live";
-import { ipc } from "./ipc";
 import { useHive } from "./store";
-import { type Screen, setScreenMaker } from "./terminal/terminals";
+import { input, type Screen, setScreenMaker } from "./terminal/terminals";
 
 /** Prints 4,000 lines, then a word the typed line itself does not hold. */
 const PRINT = '1..4000 | ForEach-Object { "hive line $_" }; "hive-" + "done"';
@@ -90,13 +89,14 @@ function recording(into: { printed: string }): void {
       },
       show: () => real.show(),
       fit: () => real.fit(),
-      write: (data) => {
+      write: (data, done) => {
         into.printed += typeof data === "string" ? data : decoder.decode(data, { stream: true });
-        real.write(data);
+        real.write(data, done);
       },
       onData: (handler) => real.onData(handler),
       onKey: (handler) => real.onKey(handler),
       selection: () => real.selection(),
+      clearSelection: () => real.clearSelection(),
       focus: () => real.focus(),
       refresh: () => real.refresh(),
     };
@@ -178,14 +178,15 @@ export async function runLive(): Promise<void> {
     seen = out.printed.length;
     return settled;
   });
-  const input = document.querySelector<HTMLTextAreaElement>(".terminal-screen textarea");
+  const textarea = document.querySelector<HTMLTextAreaElement>(".terminal-screen textarea");
   const paste = new DataTransfer();
   paste.setData("text/plain", PRINT);
-  input?.dispatchEvent(new ClipboardEvent("paste", { clipboardData: paste, bubbles: true, cancelable: true }));
+  textarea?.dispatchEvent(new ClipboardEvent("paste", { clipboardData: paste, bubbles: true, cancelable: true }));
   const printedDone = untilFrame(() => out.printed.includes("hive-done"));
   const terminalFrames = timeFrames(printedDone);
   await new Promise((resolve) => setTimeout(resolve, 200));
-  await ipc().terminalWrite(tile.key, "\r");
+  // Through the screen's input queue, so Enter follows the pasted command (review R12).
+  await input(tile.key, "\r");
   result.terminalPrinted = await printedDone;
   result.terminalFrameMs = await terminalFrames;
   store.getState().endTerminal(tile.key);

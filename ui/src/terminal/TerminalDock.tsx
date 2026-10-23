@@ -85,7 +85,7 @@ export function TerminalDock({ project }: { project: string }) {
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        fit(project, running).catch((e: unknown) => setProblem(errorText(e)));
+        fit(project).catch((e: unknown) => setProblem(errorText(e)));
       });
     });
     observer.observe(el);
