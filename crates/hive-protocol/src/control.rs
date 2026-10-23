@@ -357,8 +357,13 @@ pub struct PermissionRequest {
     pub description: Option<String>,
     #[serde(default)]
     pub input: Value,
-    /// `addRules`, `addDirectories` and `setMode` entries, sent back as they are.
-    #[serde(default, rename = "permission_suggestions")]
+    /// `addRules`, `addDirectories` and `setMode` entries, sent back as they are. `null` reads
+    /// as none (re-review RR3, RV6's sibling).
+    #[serde(
+        default,
+        rename = "permission_suggestions",
+        deserialize_with = "crate::json::null_as_default"
+    )]
     pub suggestions: Vec<Value>,
     #[serde(default)]
     pub blocked_path: Option<String>,
