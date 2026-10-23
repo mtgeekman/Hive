@@ -1,6 +1,8 @@
 //! The only module that names the Claude data directory. Pillar 1 (CLI is the engine): Hive
 //! never writes Claude Code's files, and `cargo xtask gates` fails on any other code that
-//! spells the directory. Everything here hands out paths to read and read-only handles.
+//! spells the directory. Everything here hands out paths to read and read-only handles. One path
+//! is not under that directory: a background task's output, which the CLI writes in the temp
+//! folder's `claude` tree ([`task_output`]); the gate does not scan for that name.
 
 use std::fs::File;
 use std::io;
@@ -43,8 +45,9 @@ pub fn subagents_of(transcript: &Path) -> PathBuf {
 
 /// Where the CLI writes a background task's output (a shell run in the background, a Monitor):
 /// `<temp>/claude/<project folder>/<session>/tasks/<task>.output`, as p18's result and p19b's
-/// `task_started` named it on 2.1.305. The names come from transcript lines, so each must be a
-/// plain file name (letters, digits, `-`, `_` and `.`, and not `.` or `..`): `None` otherwise.
+/// `task_notification` (its `output_file`) named it on 2.1.305. The names come from transcript
+/// lines, so each must be a plain file name (letters, digits, `-`, `_` and `.`, and not `.` or
+/// `..`): `None` otherwise.
 pub fn task_output(project_folder: &str, session: &str, task: &str) -> Option<PathBuf> {
     let plain = |name: &str| {
         !name.is_empty()

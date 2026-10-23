@@ -156,7 +156,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     current.notice = null;
     current.model = target.model ?? "claude-opus-5-5";
     current.mode = target.mode ?? "default";
-    // As the engine: known when started with one, else read.
+    // As the engine: known when started with one, else unknown (nothing reads it just to show it).
     current.effort = target.effort;
     current.info = {
       version: "2.1.296",

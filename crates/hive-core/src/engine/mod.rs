@@ -1,9 +1,9 @@
 //! The session engine: Hive's own `claude` processes and everything live about them.
 //!
 //! One owner task holds the process driver and every live session's state (process, turn,
-//! permission cards, prompts on their way, spend, context, side jobs, the text streaming in),
-//! so nothing waits on a child while holding the window's state. The shell talks to it through
-//! an [`Engine`] handle and gets [`Update`]s back.
+//! permission and question cards, prompts on their way, spend, context, effort level, side jobs,
+//! the text streaming in), so nothing waits on a child while holding the window's state. The
+//! shell talks to it through an [`Engine`] handle and gets [`Update`]s back.
 //!
 //! The transcript stays the truth (decided at the Phase 5 open): chat rows come from the
 //! transcript's growth, read by the window's state. The engine adds what the file cannot (text

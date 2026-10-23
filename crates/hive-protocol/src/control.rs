@@ -818,7 +818,8 @@ mod tests {
                 }
             })
         );
-        // 2.1.296 (p03) had no `applied`: nothing is known, which is not a changed shape.
+        // A reply without `applied` (the p03 fixtures have one, on 2.1.296 and 2.1.305): nothing
+        // is known, which is not a changed shape.
         assert_eq!(
             Request::GetSettings.reply(json!({"effective": {}, "sources": []})),
             Reply::Settings(Settings::default())
