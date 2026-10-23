@@ -192,8 +192,7 @@ enum RecBody {
     CommandOutput(Box<Preview>),
     ToolResults(Box<[(u32, ToolOutcome)]>),
     Reply(Box<ReplyRec>),
-    /// The compaction's trigger.
-    Boundary(Option<Box<str>>),
+    Boundary(Box<BoundaryRec>),
     Summary(Box<str>),
     Notice(Box<NoticeRec>),
     Hidden,
@@ -212,6 +211,14 @@ struct ReplyRec {
     api_error: Option<String>,
     /// Tokens in the context the model was given (`message.usage`).
     context: Option<u64>,
+}
+
+#[derive(Debug)]
+struct BoundaryRec {
+    /// `auto` or `manual`.
+    trigger: Option<String>,
+    /// The context's size after the compaction, in tokens.
+    post_tokens: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -833,8 +840,8 @@ impl Transcript {
                 };
                 for rec in &recs {
                     match &rec.body {
-                        RecBody::Boundary(trigger) => {
-                            compaction.trigger = trigger.as_deref().map(str::to_owned);
+                        RecBody::Boundary(boundary) => {
+                            compaction.trigger = boundary.trigger.clone();
                         }
                         RecBody::Summary(text) => compaction.summary = Some(text.to_string()),
                         _ => {}
@@ -951,6 +958,9 @@ impl Transcript {
         // Read newest first: once a prompt or a command is passed, every earlier item is in a
         // turn that has ended, and so is every skill it loaded.
         let mut turn_over = false;
+        // A compaction newer than every reply sets the context: the reply before it was given
+        // the context it replaced (seen 2026-10-22: 403k shown after /compact).
+        let mut context_known = false;
         for key in self.order.values().rev() {
             let Some(members) = self.items.get(key) else {
                 continue;
@@ -965,6 +975,10 @@ impl Transcript {
                 // A message sent while a turn ran joins that turn (p23).
                 (Key::Line(_), RecBody::Prompt(prompt)) if !prompt.queued => turn_over = true,
                 (Key::Command(_), _) => turn_over = true,
+                (Key::Compaction(_), RecBody::Boundary(boundary)) if !context_known => {
+                    facts.context = boundary.post_tokens;
+                    context_known = true;
+                }
                 _ => {}
             }
             let Key::Reply(_) = key else {
@@ -983,7 +997,10 @@ impl Transcript {
                     && let Some(model) = reply.model.as_deref().filter(|m| *m != "<synthetic>")
                 {
                     facts.model = Some(model.to_owned());
-                    facts.context = reply.context;
+                    if !context_known {
+                        facts.context = reply.context;
+                        context_known = true;
+                    }
                 }
                 for block in reply.blocks.iter().rev() {
                     let ReplyBlock::Tool(call) = block else {
@@ -1181,7 +1198,10 @@ impl Transcript {
             Body::System(s) => {
                 boundary = s.subtype == "compact_boundary";
                 let body = match s.subtype.as_str() {
-                    "compact_boundary" => RecBody::Boundary(s.trigger.map(String::into_boxed_str)),
+                    "compact_boundary" => RecBody::Boundary(Box::new(BoundaryRec {
+                        trigger: s.trigger,
+                        post_tokens: s.post_tokens,
+                    })),
                     "local_command" => {
                         let content = s.content.unwrap_or_default();
                         match command_output(&content) {

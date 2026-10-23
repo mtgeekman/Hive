@@ -151,6 +151,9 @@ pub struct System {
     pub hook_errors: usize,
     /// On a `compact_boundary`: `auto` or `manual`.
     pub trigger: Option<String>,
+    /// On a `compact_boundary`: the context's size after it, in tokens (`postTokens`, on every
+    /// boundary in the user's data from 2.1.111 to 2.1.308, read 2026-10-23).
+    pub post_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -286,6 +289,11 @@ fn string_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::
     })
 }
 
+/// A count that is not a whole number counts as missing rather than failing the line.
+fn count_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    Ok(Value::deserialize(d)?.as_u64())
+}
+
 /// Every field Hive reads from the four conversation line types, in one struct: one pass over
 /// the line, with nothing buffered (`serde(flatten)` would buffer the whole line first).
 #[derive(Deserialize)]
@@ -418,7 +426,11 @@ impl RawMessage {
                 max_retries: self.max_retries,
                 retracted: self.retracted_message_uuids,
                 hook_errors: self.hook_errors.len(),
-                trigger: self.compact_metadata.and_then(|m| m.trigger),
+                trigger: self
+                    .compact_metadata
+                    .as_ref()
+                    .and_then(|m| m.trigger.clone()),
+                post_tokens: self.compact_metadata.and_then(|m| m.post_tokens),
             }),
         };
         Ok(Message {
@@ -450,6 +462,8 @@ struct AttachmentBody {
 struct CompactMetadata {
     #[serde(default, deserialize_with = "string_or_none")]
     trigger: Option<String>,
+    #[serde(default, rename = "postTokens", deserialize_with = "count_or_none")]
+    post_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -623,12 +637,20 @@ mod tests {
         let (logical, s) = system(json!({
             "subtype": "compact_boundary", "content": "Conversation compacted", "level": "info",
             "logicalParentUuid": "u9", "parentUuid": null,
-            "compactMetadata": {"trigger": "auto", "preTokens": 1}
+            "compactMetadata": {"trigger": "auto", "preTokens": 404076, "postTokens": 35766}
         }));
         assert_eq!(logical.as_deref(), Some("u9"));
         assert_eq!(
-            (s.subtype.as_str(), s.trigger.as_deref()),
-            ("compact_boundary", Some("auto"))
+            (s.subtype.as_str(), s.trigger.as_deref(), s.post_tokens),
+            ("compact_boundary", Some("auto"), Some(35766))
+        );
+        // A size that is not a count is unknown; the line still reads.
+        let (_, s) = system(json!({
+            "subtype": "compact_boundary", "compactMetadata": {"trigger": "manual", "postTokens": "35k"}
+        }));
+        assert_eq!(
+            (s.trigger.as_deref(), s.post_tokens),
+            (Some("manual"), None)
         );
         let (_, s) = system(json!({
             "subtype": "api_error", "level": "error", "retryAttempt": 2, "maxRetries": 10,
