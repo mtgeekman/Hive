@@ -98,6 +98,9 @@ pub struct Target {
     pub start: Start,
     /// The model to start with (`--model`); `None` for the CLI's choice.
     pub model: Option<String>,
+    /// The effort level to start with (`--effort`); `None` for the CLI's choice.
+    #[serde(default)]
+    pub effort: Option<String>,
     /// The permission mode to start with (`--permission-mode`).
     pub mode: Option<String>,
     /// The user agreed to resume although live status is unknown (spec Defaults, Collisions).
@@ -241,6 +244,9 @@ pub struct LiveState {
     pub turn: Turn,
     pub model: Option<String>,
     pub mode: Option<String>,
+    /// The effort level in force, when known: what Hive started the process with or set, as the
+    /// CLI's `get_settings` confirms it, a typed `/effort` included (probe p30).
+    pub effort: Option<String>,
     /// Permission requests waiting for the user, oldest first.
     pub cards: Vec<PermissionCard>,
     /// What the user answered this run, newest last (the 50 newest).
@@ -279,6 +285,7 @@ impl LiveState {
             turn: Turn::Idle,
             model: None,
             mode: None,
+            effort: None,
             cards: Vec::new(),
             decisions: Vec::new(),
             sent: Vec::new(),
@@ -466,6 +473,10 @@ pub struct ModelChoice {
     pub value: String,
     pub label: String,
     pub description: Option<String>,
+    /// The model id it runs as (`claude-opus-5-5`), as the session's model reads.
+    pub resolved: Option<String>,
+    /// The effort levels it takes; empty when it takes none.
+    pub efforts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -503,6 +514,8 @@ enum Command {
     },
     Interrupt(String),
     SetModel(String, String),
+    SetEffort(String, String),
+    ReadEffort(String),
     SetMode(String, String),
     Stop(String),
 }
@@ -569,6 +582,17 @@ impl Engine {
     /// Stops the running turn.
     pub async fn interrupt(&self, session: &str) -> Result<(), String> {
         self.call(Command::Interrupt(session.to_owned())).await
+    }
+
+    /// Sets the effort level: on the running process at once, or for the next start.
+    pub async fn set_effort(&self, session: &str, level: &str) -> Result<(), String> {
+        self.call(Command::SetEffort(session.to_owned(), level.to_owned()))
+            .await
+    }
+
+    /// Asks the running process which effort level is in force; nothing when none runs.
+    pub async fn read_effort(&self, session: &str) -> Result<(), String> {
+        self.call(Command::ReadEffort(session.to_owned())).await
     }
 
     pub async fn set_model(&self, session: &str, model: &str) -> Result<(), String> {
@@ -641,6 +665,7 @@ fn spawn_options(config: &EngineConfig, target: &Target) -> SpawnOptions {
     let mut options = SpawnOptions::new(PathBuf::from(&target.cwd), Some(session_start(target)));
     options.program = config.program.clone();
     options.model = target.model.clone();
+    options.effort = target.effort.clone();
     options.permission_mode = target.mode.clone();
     options.env = config.env.clone();
     if let Some(customize) = &config.customize {
@@ -703,6 +728,7 @@ mod tests {
             cwd: ".".into(),
             start,
             model: Some("haiku".into()),
+            effort: None,
             mode: Some("plan".into()),
             resume_unknown: false,
         };
@@ -730,6 +756,14 @@ mod tests {
                 "s-new".into()
             ]),
             "{args:?}"
+        );
+        // An effort chosen while the session slept goes with its start (probe p30's order).
+        let mut chosen = target(Start::Resume);
+        chosen.effort = Some("low".into());
+        let args = spawn_options(&config, &chosen).args();
+        assert_eq!(
+            args[args.len() - 7..].join(" "),
+            "haiku --effort low --permission-mode plan --resume s-new"
         );
     }
 }

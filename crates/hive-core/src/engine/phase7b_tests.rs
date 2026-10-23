@@ -175,3 +175,108 @@ fn a_permission_card_carries_no_questions() {
     assert!(s.state.cards[0].questions.is_empty());
     assert_eq!(s.state.notice, None);
 }
+
+// The effort picker (probe p30, CLI 2.1.305): `apply_flag_settings` sets the level on the running
+// process, `get_settings` reports the one in force, and a typed `/effort` changes it too.
+
+fn control_reply(request_id: &str, payload: Option<Value>) -> hive_protocol::Event {
+    let mut response = json!({"subtype": "success", "request_id": request_id});
+    if let Some(payload) = payload {
+        response["response"] = payload;
+    }
+    parse(&json!({"type": "control_response", "response": response}).to_string())
+}
+
+fn settings(effort: &str) -> Value {
+    json!({"effective": {}, "sources": [],
+           "applied": {"model": "claude-haiku-5-5", "effort": effort, "advisor": null}})
+}
+
+/// The subtype and id of each control request in `effects`.
+fn requests(effects: &[Effect]) -> Vec<(String, String)> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Send(Outbound::Request {
+                request_id,
+                request,
+            }) => Some((request.subtype().to_owned(), request_id.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_level_set_is_read_back_and_the_cli_has_the_last_word() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let set = requests(&s.set_effort("low", now));
+    assert_eq!(set[0].0, "apply_flag_settings");
+    let read = requests(&s.on_event(control_reply(&set[0].1, None), now));
+    assert_eq!(s.state.effort.as_deref(), Some("low"));
+    assert_eq!(read[0].0, "get_settings", "read back, as p30 did");
+    // The CLI runs at another level than the one asked: it is what shows.
+    s.on_event(control_reply(&read[0].1, Some(settings("medium"))), now);
+    assert_eq!(s.state.effort.as_deref(), Some("medium"));
+}
+
+#[test]
+fn one_read_at_a_time() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let first = requests(&s.read_effort(now));
+    assert_eq!(first.len(), 1);
+    assert!(s.read_effort(now).is_empty(), "a read is on its way");
+    s.on_event(control_reply(&first[0].1, Some(settings("high"))), now);
+    assert_eq!(s.state.effort.as_deref(), Some("high"));
+    assert_eq!(requests(&s.read_effort(now)).len(), 1);
+}
+
+#[test]
+fn a_typed_effort_command_is_read_when_its_turn_ends() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.prompt(hive_protocol::UserInput::text("hello"), now);
+    s.on_event(
+        parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#),
+        now,
+    );
+    let ended = s.on_event(parse(r#"{"type":"result","subtype":"success"}"#), now);
+    assert!(requests(&ended).is_empty(), "a plain turn reads nothing");
+    s.prompt(hive_protocol::UserInput::text("/effort medium"), now);
+    let ended = s.on_event(parse(r#"{"type":"result","subtype":"success"}"#), now);
+    assert_eq!(requests(&ended)[0].0, "get_settings");
+}
+
+#[test]
+fn a_refused_level_says_so_and_reads_nothing() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let set = requests(&s.set_effort("xhigh", now));
+    let refused = parse(
+        &json!({"type": "control_response", "response": {
+            "subtype": "error", "request_id": set[0].1, "error": "bad level"}})
+        .to_string(),
+    );
+    assert!(requests(&s.on_event(refused, now)).is_empty());
+    assert_eq!(s.state.effort, None);
+    assert!(
+        s.state
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("bad level"))
+    );
+}
+
+#[test]
+fn a_process_that_ends_leaves_the_level_unknown() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.effort = Some("high".into());
+    let read = requests(&s.read_effort(now));
+    s.exited(None, now);
+    assert_eq!(s.state.effort, None);
+    // The read that was on its way is gone with the process; the next one goes.
+    assert_eq!(read.len(), 1);
+    assert_eq!(requests(&s.read_effort(now)).len(), 1);
+}

@@ -37,6 +37,7 @@ function refusedState(session: string, patch: Partial<LiveState>): LiveState {
     turn: { kind: "idle" },
     model: null,
     mode: null,
+    effort: null,
     cards: [],
     decisions: [],
     sent: [],

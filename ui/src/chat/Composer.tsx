@@ -29,7 +29,7 @@ import {
 import { rank } from "../palette/match";
 import { useHive } from "../store";
 import { tokens } from "./format";
-import { canSend, dollars, MODES, placeholder, runningFor, slashQuery, working } from "./live";
+import { canSend, dollars, effortLabel, effortLevels, MODES, placeholder, runningFor, slashQuery, working } from "./live";
 
 /** An attachment ready to send, with what the composer shows for it. */
 export type Attached = { name: string; attachment: OutgoingAttachment };
@@ -76,6 +76,8 @@ export function Composer({ session }: { session: string }) {
   const send = useHive((s) => s.send);
   const interrupt = useHive((s) => s.interrupt);
   const setModel = useHive((s) => s.setModel);
+  const setEffort = useHive((s) => s.setEffort);
+  const readEffort = useHive((s) => s.readEffort);
   const setMode = useHive((s) => s.setMode);
   const now = useNow();
   const [text, setTextOnly] = useState(() => typed.get(session) ?? "");
@@ -220,6 +222,19 @@ export function Composer({ session }: { session: string }) {
   const models = live?.info?.models ?? [];
   const model = choices?.model ?? "";
   const mode = choices?.mode ?? live?.mode ?? "default";
+  // A running process's level is the one in force (a typed /effort changes it too); asleep, the
+  // one chosen for the next start.
+  const running = live?.process.kind === "live";
+  const levels = effortLevels(models, choices?.model ?? null, live?.model ?? null);
+  // A model that takes no level shows none, whatever was reported before it was chosen.
+  const effort = levels.length === 0 ? "" : ((running ? live.effort : choices?.effort) ?? "");
+  const efforts = effort && !levels.includes(effort) ? [effort, ...levels] : levels;
+  const unread = running && live.effort === null;
+
+  // The level a process runs at is read once it runs, so the picker shows it (probe p30).
+  useEffect(() => {
+    if (unread) readEffort(session);
+  }, [session, unread, readEffort]);
   const readout = [
     facts?.context != null ? tokens(facts.context) : null,
     live ? dollars(live.spendUsd) : null,
@@ -337,6 +352,20 @@ export function Composer({ session }: { session: string }) {
             {models.map((m) => (
               <option key={m.value} value={m.value}>
                 {m.label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Effort"
+            className="composer-select"
+            value={effort}
+            disabled={!allowed || efforts.length === 0}
+            onChange={(e) => setEffort(session, e.target.value)}
+          >
+            <option value="">{efforts.length === 0 ? "No effort levels" : "Effort"}</option>
+            {efforts.map((level) => (
+              <option key={level} value={level}>
+                {effortLabel(level)}
               </option>
             ))}
           </select>

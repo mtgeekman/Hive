@@ -31,6 +31,7 @@ fn target(session: &str, cwd: &Path) -> Target {
         cwd: cwd.to_string_lossy().into_owned(),
         start: Start::Resume,
         model: None,
+        effort: None,
         mode: None,
         resume_unknown: false,
     }

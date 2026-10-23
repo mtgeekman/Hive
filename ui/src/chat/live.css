@@ -82,7 +82,13 @@
   padding: 6px 8px 8px;
 }
 
+/* The buttons keep their size; the pickers give way when the chat is narrow. */
+.composer-bar > .button {
+  flex-shrink: 0;
+}
+
 .composer-select {
+  min-width: 0;
   height: 32px;
   padding: 0 8px;
   max-width: 200px;

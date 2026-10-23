@@ -194,6 +194,7 @@ describe("phase 6 review", () => {
       turn: { kind: "idle" },
       model: null,
       mode: null,
+      effort: null,
       cards: [],
       decisions: [],
       sent: [],

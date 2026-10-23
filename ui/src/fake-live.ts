@@ -23,6 +23,8 @@ export type FakeLive = {
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
   interrupt(session: string): Promise<void>;
   setModel(session: string, model: string): Promise<void>;
+  setEffort(session: string, level: string): Promise<void>;
+  readEffort(session: string): Promise<void>;
   setMode(session: string, mode: string): Promise<void>;
   stopSession(session: string): Promise<void>;
   whereabouts(session: string): Promise<Whereabouts>;
@@ -118,6 +120,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       turn: { kind: "idle" },
       model: null,
       mode: null,
+      effort: null,
       cards: [],
       decisions: [],
       sent: [],
@@ -154,12 +157,14 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     current.notice = null;
     current.model = target.model ?? "claude-opus-5-5";
     current.mode = target.mode ?? "default";
+    // As the engine: known when started with one, else read.
+    current.effort = target.effort;
     current.info = {
       version: "2.1.296",
       models: [
-        { value: "default", label: "Default (recommended)", description: null },
-        { value: "opus", label: "Opus", description: null },
-        { value: "haiku", label: "Haiku", description: null },
+        { value: "default", label: "Default (recommended)", description: null, resolved: "claude-opus-5-5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { value: "opus", label: "Opus", description: null, resolved: "claude-opus-5-5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { value: "haiku", label: "Haiku", description: null, resolved: "claude-haiku-4-5", efforts: [] },
       ],
       commands: [
         { name: "compact", description: "Compact the conversation", hint: null },
@@ -263,6 +268,18 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     async setModel(session, model) {
       calls.push(`setModel ${session} ${model}`);
       state(session).model = model;
+      emit(session);
+    },
+    async setEffort(session, level) {
+      calls.push(`setEffort ${session} ${level}`);
+      state(session).effort = level;
+      emit(session);
+    },
+    async readEffort(session) {
+      calls.push(`readEffort ${session}`);
+      const current = state(session);
+      // The CLI's own level when nothing set one: the user's settings say high.
+      current.effort ??= "high";
       emit(session);
     },
     async setMode(session, mode) {

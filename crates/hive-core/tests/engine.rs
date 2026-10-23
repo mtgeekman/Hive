@@ -153,6 +153,7 @@ impl Rig {
             cwd: self.cwd.to_string_lossy().into_owned(),
             start,
             model: None,
+            effort: None,
             mode: None,
             resume_unknown: false,
         }
@@ -519,6 +520,52 @@ async fn a_question_card_is_answered_with_the_users_answers() {
     assert_eq!(
         shown,
         [("Pick a color", "Blue"), ("Pick sizes", "Small, Large")]
+    );
+}
+
+/// p30's order: started with `--effort high`, read; set to low, which reads back; a turn; a typed
+/// `/effort medium`, read when its turn ends. fake-claude fails on a request out of that order.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_effort_is_set_and_read_as_p30_recorded() {
+    let session = "81b843de-5c1c-4c60-8680-481a0b6054b0";
+    let mut rig = Rig::new(vec![replay_305("p30-effort", session)], Some("[]"));
+    let mut target = rig.target(session, Start::New);
+    target.effort = Some("high".into());
+    rig.engine.warm(target.clone()).await.unwrap();
+    rig.until("the process", |r| {
+        r.states
+            .get(session)
+            .is_some_and(|s| matches!(s.process, Process::Live { .. }) && s.info.is_some())
+    })
+    .await;
+    assert_eq!(rig.state(session).effort.as_deref(), Some("high"));
+    let levels = &rig.state(session).info.unwrap().models[0].efforts;
+    assert_eq!(levels, &["low", "medium", "high", "xhigh", "max"]);
+
+    rig.engine.read_effort(session).await.unwrap();
+    rig.engine.set_effort(session, "low").await.unwrap();
+    rig.until("the level read back", |r| {
+        r.states.get(session).and_then(|s| s.effort.as_deref()) == Some("low")
+    })
+    .await;
+    rig.engine
+        .send(target.clone(), message("Reply with the word: ok"))
+        .await
+        .unwrap();
+    rig.until("the first turn", |r| r.turns(session) == 1).await;
+    rig.engine
+        .send(target, message("/effort medium"))
+        .await
+        .unwrap();
+    rig.until("the typed level read", |r| {
+        r.turns(session) == 2
+            && r.states.get(session).and_then(|s| s.effort.as_deref()) == Some("medium")
+    })
+    .await;
+    assert_eq!(
+        rig.state(session).notice,
+        None,
+        "fake-claude saw the recorded order"
     );
 }
 

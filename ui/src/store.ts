@@ -6,7 +6,7 @@
 // project's Focus view as last read; from Phase 7, each project's terminal and the dock.
 
 import { create } from "zustand";
-import { applyChanges, applyDeltas, type Choices, type Draft, targetFor } from "./chat/live";
+import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, targetFor } from "./chat/live";
 import {
   type Cell,
   type Choice,
@@ -162,6 +162,10 @@ export type HiveStore = {
   answer(session: string, requestId: string, choice: Choice): void;
   interrupt(session: string): void;
   setModel(session: string, model: string): void;
+  /** Sets the effort level: on the running process, or for the next start. */
+  setEffort(session: string, level: string): void;
+  /** Asks the running process which effort level is in force (it comes as the live state). */
+  readEffort(session: string): void;
   setMode(session: string, mode: string): void;
   /** A tab for a new session in `project`, run in `cwd`. */
   newSession(project: string, cwd: string): void;
@@ -716,12 +720,20 @@ export const useHive = create<HiveStore>()((set, get) => {
       engineCommand(() => ipc().interrupt(session));
     },
     setModel(session, model) {
-      const choices = { ...get().choices, [session]: { model, mode: get().choices[session]?.mode ?? null } };
+      const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), model } };
       set({ choices });
       if (reachable(session)) engineCommand(() => ipc().setModel(session, model));
     },
+    setEffort(session, level) {
+      const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), effort: level } };
+      set({ choices });
+      if (reachable(session)) engineCommand(() => ipc().setEffort(session, level));
+    },
+    readEffort(session) {
+      engineCommand(() => ipc().readEffort(session));
+    },
     setMode(session, mode) {
-      const choices = { ...get().choices, [session]: { model: get().choices[session]?.model ?? null, mode } };
+      const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), mode } };
       set({ choices });
       if (reachable(session)) engineCommand(() => ipc().setMode(session, mode));
     },

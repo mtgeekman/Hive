@@ -410,6 +410,10 @@ cwd: string, start: Start,
  */
 model: string | null, 
 /**
+ * The effort level to start with (`--effort`); `None` for the CLI's choice.
+ */
+effort: string | null, 
+/**
  * The permission mode to start with (`--permission-mode`).
  */
 mode: string | null, 
@@ -435,6 +439,11 @@ export type LiveState = { session: string,
  * Grows with every change, so the UI can drop a state older than one it has.
  */
 revision: number, process: Process, turn: Turn, model: string | null, mode: string | null, 
+/**
+ * The effort level in force, when known: what Hive started the process with or set, as the
+ * CLI's `get_settings` confirms it, a typed `/effort` included (probe p30).
+ */
+effort: string | null, 
 /**
  * Permission requests waiting for the user, oldest first.
  */
@@ -591,7 +600,15 @@ export type ModelChoice = {
 /**
  * What `--model` and `set_model` take.
  */
-value: string, label: string, description: string | null, };
+value: string, label: string, description: string | null, 
+/**
+ * The model id it runs as (`claude-opus-5-5`), as the session's model reads.
+ */
+resolved: string | null, 
+/**
+ * The effort levels it takes; empty when it takes none.
+ */
+efforts: Array<string>, };
 
 export type CommandChoice = { name: string, description: string | null, hint: string | null, };
 

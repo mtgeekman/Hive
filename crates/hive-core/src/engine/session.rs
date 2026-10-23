@@ -57,6 +57,12 @@ pub(super) struct LiveSession {
     pub changed: bool,
     /// The model asked for by `set_model`, applied when it is answered.
     asked_model: Option<String>,
+    /// The effort level asked for by `set_effort`, applied when it is answered.
+    asked_effort: Option<String>,
+    /// A `get_settings` is on its way: another read waits for its answer.
+    reading_effort: bool,
+    /// A message of this turn typed `/effort`: the level is read once the turn ends.
+    effort_typed: bool,
 }
 
 fn now_ms() -> u64 {
@@ -79,6 +85,9 @@ impl LiveSession {
             follow_until: None,
             changed: true,
             asked_model: None,
+            asked_effort: None,
+            reading_effort: false,
+            effort_typed: false,
         }
     }
 
@@ -136,6 +145,9 @@ impl LiveSession {
 
     pub fn prompt(&mut self, input: hive_protocol::UserInput, now: Instant) -> Vec<Effect> {
         let uuid = input.uuid.clone().unwrap_or_default();
+        if input.text.trim_start().starts_with("/effort") {
+            self.effort_typed = true;
+        }
         self.state.sent.push(SentPrompt {
             uuid,
             text: input.text.clone(),
@@ -239,6 +251,28 @@ impl LiveSession {
         )]
     }
 
+    /// Sets the effort level through the CLI's flag settings layer; once it is answered the level
+    /// is read back, as p30 did.
+    pub fn set_effort(&mut self, level: &str, now: Instant) -> Vec<Effect> {
+        self.asked_effort = Some(level.to_owned());
+        self.last_used = now;
+        vec![self.ask(
+            Request::SetEffort {
+                level: level.to_owned(),
+            },
+            now,
+        )]
+    }
+
+    /// Reads the effort level in force, unless a read is already on its way.
+    pub fn read_effort(&mut self, now: Instant) -> Vec<Effect> {
+        if self.reading_effort {
+            return Vec::new();
+        }
+        self.reading_effort = true;
+        vec![self.ask(Request::GetSettings, now)]
+    }
+
     pub fn set_mode(&mut self, mode: &str, now: Instant) -> Vec<Effect> {
         self.last_used = now;
         vec![self.ask(
@@ -257,7 +291,7 @@ impl LiveSession {
             Event::ControlResponse(response) => {
                 self.asked.remove(&response.request_id);
                 if let Some(resolved) = self.requests.resolve(response) {
-                    self.resolved(resolved.request, resolved.reply);
+                    effects.extend(self.resolved(resolved.request, resolved.reply, now));
                 }
             }
             Event::ControlRequest(request) => self.asked_by_cli(request),
@@ -284,6 +318,10 @@ impl LiveSession {
         }
         if ends_turn {
             self.turn_ended(now);
+            // A typed `/effort` changed the level in force (p30).
+            if std::mem::take(&mut self.effort_typed) {
+                effects.extend(self.read_effort(now));
+            }
         }
         effects
     }
@@ -316,13 +354,19 @@ impl LiveSession {
         &mut self,
         request: Request,
         reply: Result<Reply, hive_protocol::control::ControlError>,
-    ) {
+        now: Instant,
+    ) -> Vec<Effect> {
         self.changed = true;
+        match request {
+            Request::SetEffort { .. } => self.asked_effort = None,
+            Request::GetSettings => self.reading_effort = false,
+            _ => {}
+        }
         let reply = match reply {
             Ok(reply) => reply,
             Err(e) => {
                 self.state.notice = Some(format!("{} failed: {}", request.subtype(), e.message));
-                return;
+                return Vec::new();
             }
         };
         match reply {
@@ -340,6 +384,8 @@ impl LiveSession {
                             value: m.value.clone(),
                             label: m.display_name.clone().unwrap_or_else(|| m.value.clone()),
                             description: m.description.clone(),
+                            resolved: m.resolved_model.clone(),
+                            efforts: m.supported_effort_levels.clone(),
                         })
                         .collect(),
                     commands: info
@@ -354,6 +400,18 @@ impl LiveSession {
                 });
             }
             Reply::Model => self.state.model = self.asked_model.take(),
+            Reply::Effort => {
+                if let Request::SetEffort { level } = request {
+                    self.state.effort = Some(level);
+                }
+                // The CLI may take a level other than the one asked; read what it runs at.
+                return self.read_effort(now);
+            }
+            Reply::Settings(settings) => {
+                if settings.applied.effort.is_some() {
+                    self.state.effort = settings.applied.effort;
+                }
+            }
             Reply::PermissionMode { mode } => {
                 let asked = match request {
                     Request::SetPermissionMode { mode } => Some(mode),
@@ -367,12 +425,9 @@ impl LiveSession {
                     request.subtype()
                 ));
             }
-            Reply::Interrupt { .. }
-            | Reply::Effort
-            | Reply::Settings(_)
-            | Reply::McpStatus(_)
-            | Reply::ContextUsage(_) => {}
+            Reply::Interrupt { .. } | Reply::McpStatus(_) | Reply::ContextUsage(_) => {}
         }
+        Vec::new()
     }
 
     fn asked_by_cli(&mut self, request: CliRequest) {
@@ -641,6 +696,11 @@ impl LiveSession {
         self.background.clear();
         self.requests.drain();
         self.asked.clear();
+        // The next process starts at the level it is given, or one unknown until read.
+        self.state.effort = None;
+        self.asked_effort = None;
+        self.reading_effort = false;
+        self.effort_typed = false;
         // Its side jobs ran in its process tree, which is gone now (review R3).
         for job in &mut self.state.jobs {
             if job.state == "started" {

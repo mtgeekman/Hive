@@ -133,6 +133,23 @@ impl Owner {
                 // Asleep, the composer's choice goes with the next start (`Target::model`).
                 Ok(())
             }
+            Command::SetEffort(session, level) => {
+                if let Ok(live) = self.running(&session) {
+                    let effects = live.set_effort(&level, now);
+                    self.apply(&session, effects);
+                } else if let Some(target) = self.starting(&session) {
+                    target.effort = Some(level);
+                }
+                // Asleep, the composer's choice goes with the next start (`Target::effort`).
+                Ok(())
+            }
+            Command::ReadEffort(session) => {
+                if let Ok(live) = self.running(&session) {
+                    let effects = live.read_effort(now);
+                    self.apply(&session, effects);
+                }
+                Ok(())
+            }
             Command::SetMode(session, mode) => {
                 if let Ok(live) = self.running(&session) {
                     let effects = live.set_mode(&mode, now);
@@ -254,6 +271,9 @@ impl Owner {
         let pid = child.pid();
         self.children.insert(child.id(), session.to_owned());
         self.shared.pids.lock().insert(pid);
+        // Started with `--effort`, the process runs at that level (p30); otherwise it is unknown
+        // until read.
+        entry.live.state.effort = entry.target.effort.clone();
         let mut effects = entry.live.spawned(pid, now);
         effects.extend(
             std::mem::take(&mut entry.held)

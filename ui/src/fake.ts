@@ -421,6 +421,8 @@ export function createFake(options: FakeOptions = {}): Fake {
     answer: live.answer,
     interrupt: live.interrupt,
     setModel: live.setModel,
+    setEffort: live.setEffort,
+    readEffort: live.readEffort,
     setMode: live.setMode,
     stopSession: live.stopSession,
     whereabouts: live.whereabouts,

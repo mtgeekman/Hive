@@ -6,6 +6,7 @@ import type {
   Change,
   Item,
   LiveState,
+  ModelChoice,
   Overlay,
   OverlayBlock,
   Question,
@@ -107,8 +108,32 @@ export function onTheirWay(live: LiveState | undefined, items: Item[]): SentProm
 /** A session started in Hive and not yet written: a new session or a fork. */
 export type Draft = { project: string; cwd: string; start: Start };
 
-/** The composer's model and mode for a session, applied at its next start when it is asleep. */
-export type Choices = { model: string | null; mode: string | null };
+/**
+ * The composer's model, effort and mode for a session, applied at its next start when it is
+ * asleep.
+ */
+export type Choices = { model: string | null; effort: string | null; mode: string | null };
+
+export const NO_CHOICES: Choices = { model: null, effort: null, mode: null };
+
+/** The levels `--effort` takes (2.1.305), offered while the session's models are not known. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+/**
+ * The effort levels the session's model takes: the chosen model's, else the one it runs as;
+ * every level `--effort` takes while neither is known.
+ */
+export function effortLevels(models: ModelChoice[], chosen: string | null, running: string | null): string[] {
+  const model =
+    models.find((m) => m.value === chosen) ?? models.find((m) => m.resolved !== null && m.resolved === running);
+  return model ? model.efforts : EFFORTS;
+}
+
+/** An effort level in words: `xhigh` reads "Extra high effort". */
+export function effortLabel(level: string): string {
+  const word = level === "xhigh" ? "Extra high" : level.charAt(0).toUpperCase() + level.slice(1);
+  return `${word} effort`;
+}
 
 /** What the engine needs to start or reach the session's process. */
 export function targetFor(
@@ -123,6 +148,7 @@ export function targetFor(
     cwd: draft?.cwd ?? cwd,
     start: draft?.start ?? { kind: "resume" },
     model: choices?.model ?? null,
+    effort: choices?.effort ?? null,
     mode: choices?.mode ?? null,
     resumeUnknown,
   };

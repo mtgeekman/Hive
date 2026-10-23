@@ -61,6 +61,7 @@ function liveState(patch: Partial<LiveState>): LiveState {
     turn: { kind: "idle" },
     model: null,
     mode: null,
+    effort: null,
     cards: [],
     decisions: [],
     sent: [],
@@ -150,8 +151,16 @@ describe("the live rules", () => {
   test("a target resumes unless the session is a draft", () => {
     expect(targetFor("s", "E:\\p", undefined, undefined).start).toEqual({ kind: "resume" });
     const draft = { project: "p", cwd: "E:\\q", start: { kind: "fork" as const, from: "old" } };
-    const target = targetFor("s", "E:\\p", draft, { model: "haiku", mode: null }, true);
-    expect(target).toEqual({ session: "s", cwd: "E:\\q", start: { kind: "fork", from: "old" }, model: "haiku", mode: null, resumeUnknown: true });
+    const target = targetFor("s", "E:\\p", draft, { model: "haiku", effort: "low", mode: null }, true);
+    expect(target).toEqual({
+      session: "s",
+      cwd: "E:\\q",
+      start: { kind: "fork", from: "old" },
+      model: "haiku",
+      effort: "low",
+      mode: null,
+      resumeUnknown: true,
+    });
   });
 
   test("a card shows the command, and how long it has waited", () => {
