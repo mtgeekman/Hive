@@ -110,8 +110,9 @@ detail: ToolDetail | null,
  */
 launched: boolean, 
 /**
- * The background task the call started (a shell's or a Monitor's), whose output the CLI
- * writes to a file of its own.
+ * The background task the result names: for a shell run in the background or a Monitor,
+ * the one it started, whose output the CLI writes to a file of its own (a call that acts on
+ * a task, such as TaskStop, names that one; only shell side jobs read it).
  */
 task: string | null, };
 

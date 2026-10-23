@@ -49,7 +49,8 @@ pub struct ToolUseResult {
     pub launched: bool,
     /// AskUserQuestion: each question's text and its answer, in the order written.
     pub answers: Vec<(String, String)>,
-    /// The background task the call started: a shell's or a Monitor's.
+    /// The background task the result names (`backgroundTaskId`, else `taskId`): a shell's or a
+    /// Monitor's that the call started, or one a call such as TaskStop acted on.
     pub task: Option<String>,
 }
 
