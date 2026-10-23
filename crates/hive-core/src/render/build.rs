@@ -1370,12 +1370,15 @@ impl Transcript {
                             report: handback.report,
                         }))
                     }
-                    ("queued_command", Some(prompt), None) => RecBody::Prompt(Box::new(Prompt {
-                        text: prompt,
-                        attachments: Vec::new(),
-                        queued: true,
-                        source: att.source_uuid,
-                    })),
+                    ("queued_command", Some(prompt), None) => match self.task_notice(&prompt) {
+                        Some(notice) => notice,
+                        None => RecBody::Prompt(Box::new(Prompt {
+                            text: prompt,
+                            attachments: Vec::new(),
+                            queued: true,
+                            source: att.source_uuid,
+                        })),
+                    },
                     (kind, _, _) => self.hide(&format!("attachment: {kind}")),
                 };
                 (Role::Attachment, body)
@@ -1525,18 +1528,8 @@ impl Transcript {
             let text = interrupt.trim_matches(['[', ']']).to_owned();
             return notice("interrupt".into(), None, text, Vec::new());
         }
-        if trimmed.starts_with("<task-notification>") {
-            let summary = tag(&text, "summary").unwrap_or(&text).to_owned();
-            let task = tag(&text, "tool-use-id")
-                .zip(tag(&text, "status"))
-                .map(|(tool, status)| (self.names.id(tool), status.into()));
-            return RecBody::Notice(Box::new(NoticeRec {
-                kind: "task".into(),
-                level: None,
-                text: summary,
-                retracted: Vec::new(),
-                task,
-            }));
+        if let Some(notice) = self.task_notice(&text) {
+            return notice;
         }
         let mut attachments = Vec::new();
         if let UserContent::Blocks(blocks) = &content {
@@ -1565,6 +1558,25 @@ impl Transcript {
             queued: false,
             source: None,
         }))
+    }
+
+    /// A background task's report, whether the CLI wrote it as a user line or queued it while
+    /// the session was busy: a notice, which ends the job its tool call started.
+    fn task_notice(&mut self, text: &str) -> Option<RecBody> {
+        if !text.trim_start().starts_with("<task-notification>") {
+            return None;
+        }
+        let summary = tag(text, "summary").unwrap_or(text).to_owned();
+        let task = tag(text, "tool-use-id")
+            .zip(tag(text, "status"))
+            .map(|(tool, status)| (self.names.id(tool), status.into()));
+        Some(RecBody::Notice(Box::new(NoticeRec {
+            kind: "task".into(),
+            level: None,
+            text: summary,
+            retracted: Vec::new(),
+            task,
+        })))
     }
 
     /// A tool result's text (borrowed when it is one string, as most are) and image count.

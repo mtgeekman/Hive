@@ -809,3 +809,63 @@ fn the_earliest_result_naming_a_subagent_is_the_call_that_started_it() {
         );
     }
 }
+
+/// A task notification the CLI queued while the session was busy, as 2.1.281 to 2.1.305 write
+/// it (1,027 in the user's transcripts, 2026-10-23; the newer ones say `origin.kind:
+/// "task-notification"`).
+fn queued_notification(uuid: &str, parent: &str, tool_id: &str, status: &str) -> Value {
+    attachment(
+        uuid,
+        parent,
+        json!({"type": "queued_command", "commandMode": "task-notification",
+               "prompt": format!("<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>{tool_id}</tool-use-id>\n<status>{status}</status>\n<summary>Background command finished</summary>\n</task-notification>"),
+               "source_uuid": format!("src-{uuid}"),
+               "origin": {"kind": "task-notification", "producer": "session-task"}}),
+    )
+}
+
+#[test]
+fn a_queued_task_notification_is_a_notice_that_ends_its_job() {
+    let background = json!({"type": "tool_use", "id": "t1", "name": "Bash",
+                            "input": {"command": "cargo test", "run_in_background": true}});
+    let lines: Vec<String> = [
+        prompt("p1", None, "run them"),
+        reply("a1", "p1", "m1", json!([background])),
+        extend(
+            result(
+                "r1",
+                "a1",
+                "a1",
+                "t1",
+                "Command running in background with ID: b1",
+            ),
+            json!({"toolUseResult": {"backgroundTaskId": "b1"}}),
+        ),
+        reply("a2", "r1", "m2", json!([text("started")])),
+        queued_notification("n1", "a2", "t1", "completed"),
+        reply("a3", "n1", "m3", json!([text("done")])),
+    ]
+    .iter()
+    .map(|l| serde_json::to_string(l).unwrap())
+    .collect();
+    let t = forward(&lines);
+    assert_eq!(
+        summary(&t)[3],
+        "line:n1: notice task \"Background command finished\" x1"
+    );
+    let ItemBody::Reply(r) = &t.items()[1].body else {
+        panic!()
+    };
+    let ReplyBlock::Tool(call) = &r.blocks[0] else {
+        panic!()
+    };
+    assert_eq!(
+        (call.job.as_deref(), call.job_state.as_deref()),
+        (Some("shell"), Some("done"))
+    );
+    assert_eq!(
+        t.messages(),
+        4,
+        "the notification is not one of the user's messages"
+    );
+}
