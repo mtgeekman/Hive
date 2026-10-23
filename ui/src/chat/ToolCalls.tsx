@@ -8,7 +8,7 @@ import type { CallRecord } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { type CallsView, useHive } from "../store";
 import { axis, lanes, layoutOf, took, totals } from "./calls";
-import { duration } from "./format";
+import { duration, span } from "./format";
 import { callName } from "./Inspector";
 
 /** Calls the table lists at first, newest first, and each "Show more" adds. */
@@ -18,12 +18,6 @@ const ZOOMS = [2, 10, 50] as const;
 /** The widest a pause with no call running is drawn, in pixels. */
 const GAP_PX = 40;
 const LANE_PX = 24;
-
-function seconds(total: number): string {
-  if (total < 60) return `${total < 10 ? total.toFixed(1) : Math.round(total)}s`;
-  const minutes = Math.floor(total / 60);
-  return minutes < 60 ? `${minutes}m ${Math.round(total - minutes * 60)}s` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
 
 function outcome(call: CallRecord): string {
   if (call.failed) return "failed";
@@ -64,7 +58,7 @@ function CallTable({ calls, open }: { calls: CallRecord[]; open: (call: CallReco
               </td>
               <td className="mono">{t.calls}</td>
               <td className="mono">{t.failed || ""}</td>
-              <td className="mono">{seconds(t.seconds)}</td>
+              <td className="mono">{span(t.seconds)}</td>
             </tr>
           ))}
         </tbody>
@@ -138,12 +132,12 @@ function Timeline({ calls, working, open }: { calls: CallRecord[]; working: bool
       <div ref={field} className="timeline" role="group" aria-label="Timeline">
         <div className="timeline-field" style={{ width: Math.max(width, 1) + 8, height: rows * LANE_PX }}>
           {gaps.map((g) => (
-            <span key={g.x} className="timeline-gap" style={{ left: g.x + GAP_PX / 2 }} title={`${seconds(g.seconds)} with no call running`} />
+            <span key={g.x} className="timeline-gap" style={{ left: g.x + GAP_PX / 2 }} title={`${span(g.seconds)} with no call running`} />
           ))}
           {placed.map((p) => {
             const left = x(p.start);
-            const span = took(p.call.started, p.call.ended);
-            const label = `${callName(p.call.name)}${p.call.subject ? ` ${p.call.subject}` : ""}, ${span === null ? "no result" : seconds(span / 1000)}`;
+            const ms = took(p.call.started, p.call.ended);
+            const label = `${callName(p.call.name)}${p.call.subject ? ` ${p.call.subject}` : ""}, ${ms === null ? "no result" : span(ms / 1000)}`;
             return (
               <button
                 key={p.call.id}

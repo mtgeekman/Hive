@@ -7,7 +7,11 @@ export function duration(from: string | null, to: string | null): string | null 
   if (from === null || to === null) return null;
   const ms = Date.parse(to) - Date.parse(from);
   if (!Number.isFinite(ms) || ms < 0) return null;
-  const seconds = ms / 1000;
+  return span(ms / 1000);
+}
+
+/** A length of time as the rows and the calls' totals show it: 4.2s, 41s, 3m 12s, 2h 5m. */
+export function span(seconds: number): string {
   if (seconds < 60) return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)}s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${Math.round(seconds - minutes * 60)}s`;
