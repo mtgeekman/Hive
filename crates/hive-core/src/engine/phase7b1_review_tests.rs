@@ -1,8 +1,10 @@
-//! Phase 7b.1 review findings on the session engine: an effort read that times out (RV1).
+//! Phase 7b.1 review findings on the session engine: an effort read that times out (RV1), and a
+//! request that needs the user from a tool other than AskUserQuestion (RV4).
 
 use std::time::{Duration, Instant};
 
 use hive_protocol::{Outbound, parse};
+use serde_json::json;
 
 use super::session::{Effect, LiveSession};
 
@@ -33,4 +35,46 @@ fn rv1_an_effort_read_that_timed_out_does_not_stop_the_next() {
     );
     // Rule pin: while one is on its way, a second still waits for it.
     assert_eq!(reads(&s.read_effort(now + timeout)), 0);
+}
+
+fn asks(tool: &str, input: serde_json::Value) -> hive_protocol::Event {
+    parse(
+        &json!({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "can_use_tool", "tool_name": tool, "input": input,
+            "tool_use_id": "toolu_1", "requires_user_interaction": true}})
+        .to_string(),
+    )
+}
+
+/// RV4: another tool may need the user too (a plan to approve); it has no questions, and its
+/// request is a permission card with nothing wrong to say.
+#[test]
+fn rv4_another_tool_that_needs_the_user_is_a_permission_without_a_notice() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.on_event(asks("ExitPlanMode", json!({"plan": "1. Do it"})), now);
+    assert!(s.state.cards[0].questions.is_empty());
+    assert_eq!(s.state.notice, None);
+}
+
+/// RV4, the rule kept: AskUserQuestion's questions that do not read still say so.
+#[test]
+fn rv4_unreadable_ask_user_question_still_says_so() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.on_event(asks("AskUserQuestion", json!({"questions": 3})), now);
+    assert!(s.state.notice.is_some());
+}
+
+/// RV4, the rule kept: a request that needs the user and carries questions is a question card,
+/// whatever its tool is called.
+#[test]
+fn rv4_questions_that_need_the_user_are_asked_whatever_the_tool() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let questions =
+        json!([{"question": "Pick one", "options": [{"label": "A"}], "multiSelect": false}]);
+    s.on_event(asks("AskUser", json!({"questions": questions})), now);
+    assert_eq!(s.state.cards[0].questions.len(), 1);
+    assert_eq!(s.state.notice, None);
 }

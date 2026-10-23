@@ -463,17 +463,18 @@ impl LiveSession {
         self.changed = true;
     }
 
-    /// What a request asks the user, when it is AskUserQuestion's: its questions, or none when
-    /// they cannot be read, and then the request shows as a permission card with a notice.
+    /// What a request asks the user, when it is AskUserQuestion's (or carries questions and
+    /// needs the user): its questions, or none when they cannot be read, and then the request
+    /// shows as a permission card with a notice. Another tool that needs the user (a plan to
+    /// approve) asks no questions and is a permission card (review RV4).
     fn questions(&mut self, permission: &PermissionRequest) -> Vec<Question> {
-        if !permission.requires_user_interaction && permission.tool_name != "AskUserQuestion" {
+        let field = permission.input.get("questions");
+        let asks = permission.tool_name == "AskUserQuestion"
+            || (permission.requires_user_interaction && field.is_some());
+        if !asks {
             return Vec::new();
         }
-        let read = permission
-            .input
-            .get("questions")
-            .cloned()
-            .map(serde_json::from_value::<Vec<Question>>);
+        let read = field.cloned().map(serde_json::from_value::<Vec<Question>>);
         match read {
             Some(Ok(questions)) if !questions.is_empty() => questions,
             _ => {
