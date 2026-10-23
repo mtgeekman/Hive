@@ -1,9 +1,11 @@
-// Phase 7b.1 review findings in the UI: a picker's first entry taken as a choice (RV2).
+// Phase 7b.1 review findings in the UI: a picker's first entry taken as a choice (RV2), and a
+// shell's output trimmed with no note (RV7).
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { createFake, type Fake } from "./fake";
+import type { TaskOutput } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 
@@ -17,8 +19,9 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 /** Opens cinder's newest session, which no process runs. */
-async function openCinder() {
+async function openCinder(prepare?: (fake: Fake) => void) {
   fake = createFake({ now: Date.now() });
+  prepare?.(fake);
   setIpc(fake);
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
@@ -47,5 +50,37 @@ describe("RV2: a picker's first entry is no choice", () => {
     act(() => useHive.getState().setEffort(session, ""));
     act(() => useHive.getState().setModel(session, ""));
     expect(fake.calls.filter((c) => c.startsWith("setEffort") || c.startsWith("setModel"))).toEqual([]);
+  });
+});
+
+/** The fake's shell task output, answered by `answer` and recorded by where each read began. */
+function shell(answer: (from: number | null) => TaskOutput, froms: (number | null)[]) {
+  return (f: Fake) => {
+    f.taskOutput = async (_session, _task, from) => {
+      froms.push(from);
+      return answer(from);
+    };
+  };
+}
+
+async function openShell() {
+  fireEvent.click(await screen.findByRole("button", { name: /^cargo test --watch: see what it is doing$/ }));
+  return screen.findByRole("region", { name: /^background shell / });
+}
+
+describe("a shell's output", () => {
+  test("RV7: output trimmed as it grows says its start is not shown", async () => {
+    const froms: (number | null)[] = [];
+    const line = (c: string, n: number) => `${c.repeat(n)}\n`;
+    await openCinder(
+      shell((from) => {
+        const text = from === null ? line("a", 150_000) : line("b", 100_000);
+        const start = from ?? 0;
+        return { text, from: start, to: start + text.length, cut: false };
+      }, froms),
+    );
+    const sheet = await openShell();
+    await waitFor(() => expect(froms.length).toBeGreaterThan(1), { timeout: 3000 });
+    expect(await within(sheet).findByText("The start of the output is not shown.")).toBeDefined();
   });
 });

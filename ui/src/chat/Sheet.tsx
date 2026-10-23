@@ -150,8 +150,7 @@ function AgentTranscript({ session, job, root }: { session: string; job: SideJob
 
 /** A background shell's output: its end, then what it adds while it runs. */
 function ShellOutput({ session, task, running }: { session: string; task: string; running: boolean }) {
-  const [text, setText] = useState<string | null>(null);
-  const [cut, setCut] = useState(false);
+  const [shown, setShown] = useState<{ text: string; cut: boolean } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const next = useRef<number | null>(null);
   const reading = useRef(false);
@@ -170,11 +169,13 @@ function ShellOutput({ session, task, running }: { session: string; task: string
             if (!current) return;
             // A first read, or a file written again, starts the text afresh.
             const fresh = from === null || out.from !== from;
-            setText((shown) => {
-              const whole = fresh ? out.text : (shown ?? "") + out.text;
-              return whole.length > OUTPUT_KEPT ? whole.slice(whole.length - OUTPUT_KEPT) : whole;
+            setShown((was) => {
+              const whole = fresh || !was ? out.text : was.text + out.text;
+              const over = whole.length > OUTPUT_KEPT;
+              // Trimmed as it grows, its start is gone as surely as one never read (review RV7).
+              const cut = (fresh || !was ? out.cut : was.cut) || over;
+              return { text: over ? whole.slice(whole.length - OUTPUT_KEPT) : whole, cut };
             });
-            setCut((was) => (fresh ? out.cut : was) || (fresh ? out.text.length : 0) > OUTPUT_KEPT);
             setProblem(null);
             next.current = out.to;
           },
@@ -197,13 +198,13 @@ function ShellOutput({ session, task, running }: { session: string; task: string
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [text]);
-  if (problem && text === null) return <p className="sheet-empty">Hive could not read the output: {problem}</p>;
-  if (text === null) return <p className="sheet-empty">Reading the output…</p>;
+  }, [shown]);
+  if (problem && shown === null) return <p className="sheet-empty">Hive could not read the output: {problem}</p>;
+  if (shown === null) return <p className="sheet-empty">Reading the output…</p>;
   return (
     <>
-      {cut && <p className="sheet-note">The start of the output is not shown.</p>}
-      {text === "" ? (
+      {shown.cut && <p className="sheet-note">The start of the output is not shown.</p>}
+      {shown.text === "" ? (
         <p className="sheet-empty">{running ? "No output yet." : "No output."}</p>
       ) : (
         <pre
@@ -214,7 +215,7 @@ function ShellOutput({ session, task, running }: { session: string; task: string
             atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
           }}
         >
-          {text}
+          {shown.text}
         </pre>
       )}
       {problem && <p className="sheet-empty">Hive could not read more of the output: {problem}</p>}
