@@ -100,10 +100,10 @@ function CallTable({ calls, open }: { calls: CallRecord[]; open: (call: CallReco
   );
 }
 
-function Timeline({ calls, working, open }: { calls: CallRecord[]; working: boolean; open: (call: CallRecord) => void }) {
+function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number | null; open: (call: CallRecord) => void }) {
   const [zoom, setZoom] = useState<number>(ZOOMS[1]);
   const [now] = useState(() => Date.now());
-  const placed = useMemo(() => lanes(calls, now, working), [calls, now, working]);
+  const placed = useMemo(() => lanes(calls, now, since), [calls, now, since]);
   const { x, width, gaps } = useMemo(() => axis(placed, zoom, GAP_PX), [placed, zoom]);
   const rows = placed.reduce((most, p) => Math.max(most, p.lane + 1), 0);
   // It opens at its newest end, as the conversation does; once, so a place scrolled to stays as
@@ -162,7 +162,11 @@ function Timeline({ calls, working, open }: { calls: CallRecord[]; working: bool
 export function Calls({ session, view }: { session: string; view: CallsView }) {
   const items = useHive((s) => s.sessions[session]?.items);
   const openSheet = useHive((s) => s.openSheet);
-  const working = useHive((s) => s.live[session]?.turn.kind === "working");
+  // When the turn now working began; `null` while none works.
+  const since = useHive((s) => {
+    const turn = s.live[session]?.turn;
+    return turn?.kind === "working" ? turn.sinceMs : null;
+  });
   const [calls, setCalls] = useState<CallRecord[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -202,7 +206,7 @@ export function Calls({ session, view }: { session: string; view: CallsView }) {
       ) : view === "table" ? (
         <CallTable calls={calls} open={open} />
       ) : (
-        <Timeline calls={calls} working={working} open={open} />
+        <Timeline calls={calls} since={since} open={open} />
       )}
     </div>
   );

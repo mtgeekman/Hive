@@ -92,19 +92,28 @@ export function totals(calls: CallRecord[]): Total[] {
 export type Placed = { call: CallRecord; lane: number; start: number; end: number };
 
 /**
- * The timeline's lanes: calls made together sit one above another, and each call takes the first
- * lane free at its start. A call with no result runs to `now` only while the session's turn is
- * `working` and it is in the newest reply (the model writes no reply before every result of the
- * last is in); any other never had one (a turn stopped mid-call) and is drawn where it began
- * (review RV1). One with no start is left out.
+ * Whether a call with no result is still running: only when the session's turn now working began
+ * before the call (`since`, its start in milliseconds; `null` while no turn works). A call from
+ * before that turn never had its result written: its process ended mid-call (a Stop writes an
+ * interrupted result, p24; a process killed writes none). One in a session live in another
+ * window is not known to run, as its row says (review RV1, re-review RR1 and RR2).
  */
-export function lanes(calls: CallRecord[], now: number, working: boolean): Placed[] {
-  const newest = calls[calls.length - 1]?.item;
+export function stillRunning(started: string | null, since: number | null): boolean {
+  if (since === null || started === null) return false;
+  const at = Date.parse(started);
+  return Number.isFinite(at) && at >= since;
+}
+
+/**
+ * The timeline's lanes: calls made together sit one above another, and each call takes the first
+ * lane free at its start. A call with no result that is still running (`stillRunning`) runs to
+ * `now`; any other is drawn where it began. One with no start is left out.
+ */
+export function lanes(calls: CallRecord[], now: number, since: number | null): Placed[] {
   const timed = calls
     .map((call) => {
       const start = call.started ? Date.parse(call.started) : NaN;
-      const running = working && call.item === newest;
-      const end = call.ended ? Date.parse(call.ended) : running ? now : start;
+      const end = call.ended ? Date.parse(call.ended) : stillRunning(call.started, since) ? now : start;
       return { call, lane: 0, start, end: Math.max(start, end) };
     })
     .filter((p) => Number.isFinite(p.start) && Number.isFinite(p.end))

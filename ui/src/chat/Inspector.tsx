@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { Preview, Streams, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { sourceKey, useHive } from "../store";
-import { frontMatter, type Layout, layoutOf, mcpName, shapeOf } from "./calls";
+import { frontMatter, type Layout, layoutOf, mcpName, shapeOf, stillRunning } from "./calls";
 import { duration, relativePath } from "./format";
 import { CodeBlock, Markdown } from "./Markdown";
 import { PatchLines, utf8Bytes } from "./ToolRow";
@@ -342,7 +342,10 @@ function status(call: ToolCall, running: boolean): string {
 }
 
 function Facts({ session, call }: { session: string; call: ToolCall }) {
-  const running = useHive((s) => call.result === null && s.live[session]?.turn.kind === "working");
+  const running = useHive((s) => {
+    const turn = s.live[session]?.turn;
+    return call.result === null && turn?.kind === "working" && stillRunning(call.time, turn.sinceMs);
+  });
   const decision = useHive((s) => s.live[session]?.decisions.find((d) => d.toolUseId === call.id));
   const took = call.result ? duration(call.time, call.result.time) : null;
   const facts: [string, string][] = [

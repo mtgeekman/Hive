@@ -1,6 +1,8 @@
 // Phase 7b.2 review findings in the UI: a call with no result drawn running to now (RV1), a side
 // job's row with no way to its call (RV6), and a shell's output read again from disk on every
-// growth while the inspector shows it (RV7).
+// growth while the inspector shows it (RV7); from the re-review, a call from before the turn now
+// working taken for running (RR1, and the row's and the inspector's word for it, RR2), and the
+// row's own click not checked (RR5).
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -44,7 +46,7 @@ describe("RV1: a call with no result", () => {
 
   test("from a turn that is over is drawn where it began, not to now", () => {
     // Interrupted at 10:00 mid-call; the session went on with another call at 10:10.
-    const placed = lanes([record("a", "reply:1", 0, null), record("b", "reply:2", 600, 601)], eightHours, false);
+    const placed = lanes([record("a", "reply:1", 0, null), record("b", "reply:2", 600, 601)], eightHours, null);
     expect(placed.map((p) => [p.call.id, p.lane, p.end - p.start])).toEqual([
       ["a", 0, 0],
       ["b", 0, 1000],
@@ -53,8 +55,8 @@ describe("RV1: a call with no result", () => {
     expect(axis(placed, 10, 40).width).toBe(50);
   });
 
-  test("in the turn still working, the newest reply's runs to now; an older one's does not", () => {
-    const placed = lanes([record("a", "reply:1", 0, null), record("b", "reply:2", 600, null), record("c", "reply:2", 601, 602)], Date.parse(at(700)), true);
+  test("one begun in the turn now working runs to now; one begun before that turn does not", () => {
+    const placed = lanes([record("a", "reply:1", 0, null), record("b", "reply:2", 600, null), record("c", "reply:2", 601, 602)], Date.parse(at(700)), Date.parse(at(590)));
     expect(placed.map((p) => [p.call.id, p.end - p.start])).toEqual([
       ["a", 0],
       ["b", 100_000],
@@ -81,6 +83,12 @@ function tool(id: string, name: string, extra: Partial<ToolCall>): ToolCall & { 
     reports: [],
     ...extra,
   };
+}
+
+/** The session's turn is working, begun at `since`. */
+function working(since: number) {
+  act(() => void fake.live.warm({ session: "atlas-s0", cwd: "E:\\dev\\atlas", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
+  act(() => fake.live.emitState({ ...fake.live.liveState("atlas-s0")!, turn: { kind: "working", sinceMs: since }, revision: 500 }));
 }
 
 async function openWith(calls: (ToolCall & { kind: "tool" })[]) {
@@ -110,9 +118,8 @@ describe("RV1: on the timeline", () => {
     const bar = () => within(screen.getByRole("group", { name: "Timeline" })).getByRole("button");
     await screen.findByRole("group", { name: "Timeline" });
     expect(bar().style.width).toBe("3px");
-    // The session's turn is working: the call is still running.
-    act(() => void fake.live.warm({ session: "atlas-s0", cwd: "E:\\dev\\atlas", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
-    act(() => fake.live.emitState({ ...fake.live.liveState("atlas-s0")!, turn: { kind: "working", sinceMs: Date.now() }, revision: 500 }));
+    // A turn began before the call and is still working: the call is still running.
+    working(Date.parse(at(-60)));
     fireEvent.click(screen.getByRole("tab", { name: "Table" }));
     fireEvent.click(screen.getByRole("tab", { name: "Timeline" }));
     await waitFor(() => expect(parseFloat(bar().style.width)).toBeGreaterThan(3));
@@ -148,5 +155,29 @@ describe("RV7: a shell's output", () => {
     await waitFor(() => expect(calls()).toBeGreaterThan(before));
     await new Promise((r) => setTimeout(r, 50));
     expect(reads()).toBe(1);
+  });
+});
+
+describe("the re-review", () => {
+  test("RR1: a call with no result from before the turn now working is not drawn to now", () => {
+    // Its process was killed mid-call; the session was resumed, and a new turn works (no call yet).
+    const eightHours = Date.parse(at(8 * 3600));
+    const placed = lanes([record("x", "reply:1", 0, null)], eightHours, eightHours - 60_000);
+    expect(placed.map((p) => p.end - p.start)).toEqual([0]);
+  });
+
+  test("RR2: its row and the inspector say no result, not running; one in the turn says running", async () => {
+    const conversation = await openWith([tool("t1", "Bash", { subject: "sleep 9", result: null })]);
+    working(Date.parse(at(60)));
+    const row = () => within(conversation).getByRole("button", { name: /^Bash sleep 9/ });
+    await waitFor(() => expect(useHive.getState().live["atlas-s0"]?.turn.kind).toBe("working"));
+    expect(row().textContent).toContain("no result");
+    fireEvent.click(within(conversation).getByRole("button", { name: "Open Bash in the inspector" }));
+    const inspector = await screen.findByRole("region", { name: "Tool call Bash" });
+    expect(within(inspector).getByText("no result")).toBeDefined();
+    // A turn begun before the call: it is running.
+    working(Date.parse(at(-60)));
+    await waitFor(() => expect(row().textContent).toContain("running…"));
+    expect(within(inspector).getByText("running")).toBeDefined();
   });
 });

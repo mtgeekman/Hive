@@ -83,7 +83,7 @@ describe("the table's totals", () => {
 describe("the timeline", () => {
   test("calls made together take lanes; a lane is reused once its call has ended", () => {
     const calls = [call("a", "Read", 0, 4), call("b", "Grep", 1, 2), call("c", "Glob", 1, 3), call("d", "Bash", 2.5, 5), call("e", "Bash", 6, 7)];
-    expect(lanes(calls, Date.parse(at(10)), false).map((p) => [p.call.id, p.lane])).toEqual([
+    expect(lanes(calls, Date.parse(at(10)), null).map((p) => [p.call.id, p.lane])).toEqual([
       ["a", 0],
       ["b", 1],
       ["c", 2],
@@ -93,12 +93,12 @@ describe("the timeline", () => {
   });
 
   test("a call with no result yet, in the turn still working, runs to now; one with no times is left out", () => {
-    const placed = lanes([{ ...call("b", "Bash", 0, 1), started: null }, call("a", "Bash", 0, null)], Date.parse(at(30)), true);
+    const placed = lanes([{ ...call("b", "Bash", 0, 1), started: null }, call("a", "Bash", 0, null)], Date.parse(at(30)), Date.parse(at(0)));
     expect(placed.map((p) => [p.call.id, p.end - p.start])).toEqual([["a", 30_000]]);
   });
 
   test("time is drawn to scale, and an idle stretch past the gap is cut to it", () => {
-    const placed = lanes([call("a", "Read", 0, 2), call("b", "Read", 1, 3), call("c", "Bash", 600, 601)], Date.parse(at(700)), false);
+    const placed = lanes([call("a", "Read", 0, 2), call("b", "Read", 1, 3), call("c", "Bash", 600, 601)], Date.parse(at(700)), null);
     // 10 px a second; a gap drawn at most 30 px.
     const { x, width, gaps } = axis(placed, 10, 30);
     expect(x(Date.parse(at(0)))).toBe(0);

@@ -7,6 +7,7 @@
 import { memo, type ReactNode } from "react";
 import type { SideJob, ToolCall } from "../generated/core";
 import { rowKey, sourceKey, useHive } from "../store";
+import { stillRunning } from "./calls";
 import { duration, headLines, relativePath, toolMeta } from "./format";
 import { Markdown } from "./Markdown";
 import { inputLine } from "./rows";
@@ -334,8 +335,11 @@ function DecisionNote({ session, id }: { session: string; id: string }) {
 
 function PlainRow({ session, call, root }: Props) {
   const result = call.result;
-  // A call with no result yet in a session whose turn runs is still running.
-  const running = useHive((s) => result === null && s.live[session]?.turn.kind === "working");
+  // A call with no result begun in the turn now working is still running (re-review RR2).
+  const running = useHive((s) => {
+    const turn = s.live[session]?.turn;
+    return result === null && turn?.kind === "working" && stillRunning(call.time, turn.sinceMs);
+  });
   const [open, toggle] = useOpen(session, call.id, result?.isError ?? false);
   const subject = call.subject ? relativePath(call.subject, root) : inputLine(call.input.text);
   const meta = toolMeta(call);
