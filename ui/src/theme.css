@@ -38,6 +38,8 @@
   --font-label: "Space Grotesk", system-ui, sans-serif;
   --font-ui: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  /* The conversation's text (decided 2026-10-23 after a side-by-side: easier on the eyes). */
+  --font-read: "Atkinson Hyperlegible", system-ui, sans-serif;
 
   --hex: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
 
