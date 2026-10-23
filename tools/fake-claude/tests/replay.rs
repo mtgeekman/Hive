@@ -111,9 +111,9 @@ fn every_fixture_process_replays_its_recorded_output() {
             }
         }
     }
-    // 2.1.296: 21 fixtures; 2.1.305: those, p27, p28, p29 and p30. In each, p21 recorded three
-    // processes and p22 two.
-    assert_eq!(replayed, 24 + 28);
+    // 2.1.296: 21 fixtures; 2.1.305: those, p27, p28, p29, p30 and p33. In each, p21 recorded
+    // three processes and p22 two.
+    assert_eq!(replayed, 24 + 29);
 }
 
 fn procs_in(path: &Path) -> Vec<String> {
