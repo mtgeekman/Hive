@@ -1,6 +1,6 @@
 //! Phase 7b.2, tool call tracking in core: a call read whole for the inspector, and a shell's
 //! result read again for its stdout and stderr apart, which the text the model saw runs together
-//! (all 767 shell results with stderr in the user's transcripts, 2026-10-23).
+//! (all 767 shell results with stderr in the user's 300 newest sessions, 2026-10-23).
 
 use std::fs;
 use std::path::PathBuf;
