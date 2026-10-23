@@ -25,7 +25,9 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use hive_protocol::driver::ChildEventKind;
@@ -382,7 +384,8 @@ async fn check_lag(target: &Target) -> Outcome {
             (path, extra, None)
         }
     };
-    let watch = Watch::start(transcript.clone());
+    // The dry run's transcript is a temporary file; the watch removes it however the check ends.
+    let watch = Watch::start(transcript, matches!(target, Target::Fake { .. }));
     let mut s = Session::start_with(target, "p10", "main", session, &extra).await?;
     // Two turns, as p10 recorded them; each prompt is sent with an id the CLI writes as its line's.
     let mut prompts = Vec::new();
@@ -397,9 +400,6 @@ async fn check_lag(target: &Target) -> Outcome {
     s.close().await?;
     let all: Vec<(String, Instant)> = streamed.iter().chain(&prompts).cloned().collect();
     let landed = watch.until_all(&all, LAG_LIMIT + Duration::from_secs(1));
-    if matches!(target, Target::Fake { .. }) {
-        let _ = fs::remove_file(&transcript);
-    }
     lags(&streamed, &prompts, &landed)
 }
 
@@ -446,22 +446,27 @@ fn lag_ms(
     Ok(ms)
 }
 
-/// Watches a file that may not exist yet, noting when each line's `uuid` first appears.
+/// Watches a file that may not exist yet, noting when each line's `uuid` first appears. Dropping
+/// it stops the watching thread (review R13: a check that failed early left it polling) and, when
+/// asked, removes the file.
 struct Watch {
     seen: Arc<Mutex<HashMap<String, Instant>>>,
-    stop: Arc<Mutex<bool>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    path: PathBuf,
+    remove: bool,
 }
 
 impl Watch {
-    fn start(path: PathBuf) -> Self {
+    fn start(path: PathBuf, remove: bool) -> Self {
         let seen = Arc::new(Mutex::new(HashMap::new()));
-        let stop = Arc::new(Mutex::new(false));
-        let (into, stopped) = (seen.clone(), stop.clone());
-        std::thread::spawn(move || {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (into, stopped, file_path) = (seen.clone(), stop.clone(), path.clone());
+        let thread = std::thread::spawn(move || {
             let mut read = 0u64;
             let mut partial = Vec::new();
-            while !*stopped.lock().unwrap() {
-                if let Ok(mut file) = fs::File::open(&path)
+            while !stopped.load(Ordering::Relaxed) {
+                if let Ok(mut file) = fs::File::open(&file_path)
                     && file.seek(SeekFrom::Start(read)).is_ok()
                 {
                     let mut grown = Vec::new();
@@ -482,7 +487,13 @@ impl Watch {
                 std::thread::sleep(LAG_POLL);
             }
         });
-        Self { seen, stop }
+        Self {
+            seen,
+            stop,
+            thread: Some(thread),
+            path,
+            remove,
+        }
     }
 
     /// When each of `expected` landed, waiting up to `within` for the last of them.
@@ -495,10 +506,21 @@ impl Watch {
         loop {
             let seen = self.seen.lock().unwrap().clone();
             if expected.iter().all(|(id, _)| seen.contains_key(id)) || Instant::now() > deadline {
-                *self.stop.lock().unwrap() = true;
                 return seen;
             }
             std::thread::sleep(LAG_POLL);
+        }
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        if self.remove {
+            let _ = fs::remove_file(&self.path);
         }
     }
 }
@@ -907,6 +929,28 @@ mod tests {
             outcomes[1..]
                 .iter()
                 .all(|(_, o)| o == &Err("no sandbox".into()))
+        );
+    }
+
+    /// Review R13 (Phase 7a): a watch dropped before it was waited on stops and cleans up.
+    #[test]
+    fn r13_a_dropped_watch_stops_and_removes_its_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lag.jsonl");
+        fs::write(&path, "{\"uuid\": \"a\"}\n").unwrap();
+        let watch = Watch::start(path.clone(), true);
+        let stop = watch.stop.clone();
+
+        drop(watch);
+
+        assert!(stop.load(Ordering::Relaxed));
+        assert!(!path.exists(), "the watched file was left behind");
+        let kept = tmp.path().join("kept.jsonl");
+        fs::write(&kept, "").unwrap();
+        drop(Watch::start(kept.clone(), false));
+        assert!(
+            kept.exists(),
+            "a file the watch was not to remove was removed"
         );
     }
 
