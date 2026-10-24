@@ -245,6 +245,8 @@ fn read_session(file: &Path) -> io::Result<SessionRead> {
                         sources.push(call.input.source);
                         if let Some(result) = &call.result {
                             sources.push(result.text.source);
+                            // Each image alone, as a thumbnail asks for it (Phase 7b.3).
+                            sources.extend(result.images.iter().map(|i| i.source));
                             if let Some(ToolDetail::Patch { .. }) = result.detail {
                                 patches.push(result.text.source);
                             }
