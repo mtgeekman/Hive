@@ -281,7 +281,17 @@ impl LiveSession {
             return Vec::new();
         }
         self.reading_context = true;
+        if self.state.context_failed.take().is_some() {
+            self.changed = true;
+        }
         vec![self.ask(Request::GetContextUsage, now)]
+    }
+
+    /// Says why a context read came to nothing, for the panel that asked (review RV3).
+    fn context_failed(&mut self, request: &Request, why: &str) {
+        if *request == Request::GetContextUsage {
+            self.state.context_failed = Some(why.to_owned());
+        }
     }
 
     pub fn set_mode(&mut self, mode: &str, now: Instant) -> Vec<Effect> {
@@ -375,7 +385,9 @@ impl LiveSession {
         let reply = match reply {
             Ok(reply) => reply,
             Err(e) => {
-                self.state.notice = Some(format!("{} failed: {}", request.subtype(), e.message));
+                let why = format!("{} failed: {}", request.subtype(), e.message);
+                self.context_failed(&request, &why);
+                self.state.notice = Some(why);
                 return Vec::new();
             }
         };
@@ -436,10 +448,12 @@ impl LiveSession {
                 self.state.mode = mode.or(asked);
             }
             Reply::BadShape { error, .. } => {
-                self.state.notice = Some(format!(
+                let why = format!(
                     "Hive could not read the CLI's answer to {}: {error}",
                     request.subtype()
-                ));
+                );
+                self.context_failed(&request, &why);
+                self.state.notice = Some(why);
             }
             Reply::ContextUsage(usage) => return vec![Effect::Context(Box::new(usage))],
             Reply::Interrupt { .. } | Reply::McpStatus(_) => {}
@@ -699,11 +713,13 @@ impl LiveSession {
             if let Some(request) = self.requests.forget(&id) {
                 // Timed out, it no longer holds what waited on it (review RV1).
                 self.settled(&request);
-                self.state.notice = Some(format!(
+                let why = format!(
                     "The CLI did not answer Hive's {} request within {} s.",
                     request.subtype(),
                     timeout.as_secs()
-                ));
+                );
+                self.context_failed(&request, &why);
+                self.state.notice = Some(why);
                 self.changed = true;
             }
         }

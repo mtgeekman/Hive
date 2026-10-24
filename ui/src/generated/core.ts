@@ -662,7 +662,12 @@ refused: Refusal | null,
 /**
  * From `initialize`: what the selects and the slash-command list offer.
  */
-info: SessionInfo | null, };
+info: SessionInfo | null, 
+/**
+ * Why the last context read came to nothing (Phase 7b.3 review RV3): the CLI refused it,
+ * its answer did not read, or it did not answer in time; cleared by the next read.
+ */
+contextFailed?: string, };
 
 export type Process = { "kind": "asleep" } | { "kind": "starting" } | { "kind": "live", pid: number, };
 

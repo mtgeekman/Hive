@@ -30,6 +30,8 @@ mod phase7b2_tests;
 #[cfg(test)]
 mod phase7b3_tests;
 #[cfg(test)]
+mod phase7b3_review_tests;
+#[cfg(test)]
 mod phase7b_tests;
 pub mod pool;
 #[cfg(test)]
@@ -279,6 +281,11 @@ pub struct LiveState {
     pub refused: Option<Refusal>,
     /// From `initialize`: what the selects and the slash-command list offer.
     pub info: Option<SessionInfo>,
+    /// Why the last context read came to nothing (Phase 7b.3 review RV3): the CLI refused it,
+    /// its answer did not read, or it did not answer in time; cleared by the next read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub context_failed: Option<String>,
 }
 
 impl LiveState {
@@ -302,6 +309,7 @@ impl LiveState {
             notice: None,
             refused: None,
             info: None,
+            context_failed: None,
         }
     }
 

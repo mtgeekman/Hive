@@ -54,8 +54,8 @@ export function ContextFact({ session, total, live }: { session: string; total: 
         <dd className="context-detail">
           {!running ? (
             <p className="panel-empty">Hive reads what fills the context from the session's process, and none is running.</p>
-          ) : problem ? (
-            <p className="panel-empty">Hive could not read what fills the context: {problem}</p>
+          ) : problem || live.contextFailed ? (
+            <p className="panel-empty">Hive could not read what fills the context: {problem ?? live.contextFailed}</p>
           ) : breakdown ? (
             <Breakdown breakdown={breakdown} />
           ) : (
