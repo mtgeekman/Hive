@@ -86,8 +86,14 @@ function instance(project: string): Promise<Instance> {
 /**
  * Whether the terminal takes a key. Ctrl+` belongs to the window (it toggles the dock); Ctrl+C
  * with text selected copies it; Ctrl+V is left to the browser, whose paste the terminal takes.
+ * Esc belongs to what sits over the whole window, the close dialog or an image, while one is up:
+ * a key the terminal takes never reaches the window (xterm cancels it; 7b.3 re-review RR1).
  */
 function keep(screen: Screen, e: KeyboardEvent): boolean {
+  if (e.key === "Escape") {
+    const over = useHive.getState();
+    if (over.closeAsked || over.image) return false;
+  }
   if (e.type !== "keydown" || !e.ctrlKey || e.altKey) return true;
   if (e.code === "Backquote") return false;
   const key = e.key.toLowerCase();

@@ -2,7 +2,7 @@
 // context read left saying it was reading (RV3), the context bar counting what is not in the
 // context (RV4), a skill sheet that never read again after its first read failed (RV5), a side
 // job's row that lost its result's images (RV8), and Esc closing the image before the close
-// dialog (RV10).
+// dialog (RV10); from the re-review, Esc typed in the terminal never reaching either (RR1).
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -12,6 +12,7 @@ import { createFake, type Fake } from "./fake";
 import type { AttachmentRef, ContextBreakdown, Item, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { forgetScreens, type Screen, setScreenMaker } from "./terminal/terminals";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -215,21 +216,76 @@ describe("RV10: Esc", () => {
   });
 });
 
-describe("RR1 (re-review): Esc from inside the terminal", () => {
-  /** A key press from the terminal's screen, as xterm's text box sends it. */
-  function escapeInTerminal() {
-    const screenEl = document.createElement("div");
-    screenEl.className = "terminal-screen";
-    const input = document.createElement("textarea");
-    screenEl.appendChild(input);
-    document.body.appendChild(screenEl);
-    fireEvent.keyDown(input, { key: "Escape" });
-    screenEl.remove();
+describe("RR1 (re-review): Esc typed in the terminal", () => {
+  /**
+   * The terminal's screen as xterm 6 handles a key: the screen's key handler sees it first; a key
+   * the terminal takes goes to the shell and its event is cancelled (xterm's `cancel`:
+   * preventDefault and stopPropagation), so the window never sees it.
+   */
+  class XtermLike implements Screen {
+    readonly element = document.createElement("div");
+    readonly input = document.createElement("textarea");
+    readonly cols = 100;
+    readonly rows = 20;
+    /** Keys the shell got. */
+    shell: string[] = [];
+    private key: ((event: KeyboardEvent) => boolean) | null = null;
+    constructor() {
+      this.element.className = "terminal-screen";
+      this.element.append(this.input);
+      this.input.addEventListener("keydown", (e) => {
+        if (this.key?.(e) === false) return;
+        this.shell.push(e.key);
+        e.preventDefault();
+        e.stopPropagation();
+      });
+    }
+    show() {
+      return true;
+    }
+    fit() {
+      return false;
+    }
+    write(_data: Uint8Array | string, done?: () => void) {
+      done?.();
+    }
+    onData() {}
+    onKey(handler: (event: KeyboardEvent) => boolean) {
+      this.key = handler;
+    }
+    selection() {
+      return "";
+    }
+    clearSelection() {}
+    focus() {}
+    refresh() {}
   }
 
-  test("closes the image over the window, which the terminal sits under", async () => {
+  let shown: XtermLike[];
+
+  /** Opens atlas's session with `items`, and its terminal started in the dock. */
+  async function withTerminal(setup?: (fake: Fake) => void, items?: Item[]) {
+    forgetScreens();
+    shown = [];
+    setScreenMaker(async () => {
+      const made = new XtermLike();
+      shown.push(made);
+      return made;
+    });
+    const conversation = await openAtlas(setup, items);
+    const dock = screen.getByRole("region", { name: "Terminal" });
+    fireEvent.click(within(dock).getByRole("button", { name: /Terminal/ }));
+    fireEvent.click(await within(dock).findByRole("button", { name: "Start terminal" }));
+    await waitFor(() => expect(shown).toHaveLength(1));
+    await waitFor(() => expect(Object.values(useHive.getState().terminals).some((t) => t.state.kind === "running")).toBe(true));
+    return conversation;
+  }
+
+  const escapeInTerminal = () => fireEvent.keyDown(shown[0]!.input, { key: "Escape" });
+
+  test("closes the image over the window, and the shell never gets it", async () => {
     const image: AttachmentRef = { kind: "image", mediaType: "image/png", title: null, source: { offset: 200, len: 64, block: 0, part: 1 } };
-    const conversation = await openAtlas(
+    const conversation = await withTerminal(
       (f) => {
         f.payload = async () => ({ kind: "data", mediaType: "image/png", base64: "IMG" });
       },
@@ -239,19 +295,22 @@ describe("RR1 (re-review): Esc from inside the terminal", () => {
     await screen.findByRole("dialog", { name: /^Image 1 of 1/ });
     escapeInTerminal();
     await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Image/ })).toBeNull());
+    expect(shown[0]!.shell).toEqual([]);
   });
 
   test("answers the close dialog", async () => {
-    await openAtlas();
+    await withTerminal();
     act(() => fake.live.askClose());
     await screen.findByRole("alertdialog");
     escapeInTerminal();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(shown[0]!.shell).toEqual([]);
   });
 
-  test("still goes to the shell when nothing is over the window", async () => {
-    await openAtlas();
+  test("goes to the shell when nothing is over the window", async () => {
+    await withTerminal();
     escapeInTerminal();
+    expect(shown[0]!.shell).toEqual(["Escape"]);
     await new Promise((r) => setTimeout(r, 20));
     expect(useHive.getState().view.kind).toBe("session");
   });
