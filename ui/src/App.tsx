@@ -62,9 +62,6 @@ export function App() {
           e.preventDefault();
           toggleDock();
         }
-      } else if (e.key === "Escape" && useHive.getState().image) {
-        // The image over the window goes first.
-        useHive.getState().closeImage();
       } else if (fromTerminal(e)) {
         // The terminal takes Ctrl+K, Esc and the rest (PSReadLine uses both).
       } else if (e.ctrlKey && (e.key === "k" || e.key === "K")) {
@@ -72,6 +69,10 @@ export function App() {
         setPaletteOpen(true);
       } else if (e.key === "Escape" && useHive.getState().closeAsked) {
         useHive.getState().answerClose(false);
+      } else if (e.key === "Escape" && useHive.getState().image) {
+        // The image over the window goes next, before the sheet (the close dialog is above it:
+        // 7b.3 review RV10).
+        useHive.getState().closeImage();
       } else if (e.key === "Escape" && view.kind === "session" && useHive.getState().sheet?.session === view.session && !paletteOpen && !e.defaultPrevented) {
         // The sheet over the conversation goes first.
         useHive.getState().closeSheet();
