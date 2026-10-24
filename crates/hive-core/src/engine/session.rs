@@ -149,6 +149,9 @@ impl LiveSession {
             sent_ms: now_ms(),
             joined_turn: self.working(),
         });
+        // What went wrong before (an API error's notice, say) was said; the session goes on, and
+        // the reply's own row keeps its error (issue 2026-10-23: it stayed until a restart).
+        self.state.notice = None;
         self.last_used = now;
         self.follow(now);
         self.changed = true;
