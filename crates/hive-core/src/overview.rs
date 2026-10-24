@@ -27,7 +27,8 @@ pub struct Overview {
     /// Hidden projects that still exist, most recently active first.
     pub hidden: Vec<HiddenProject>,
     pub live: LiveCount,
-    /// What the user should know about the layout file: moved aside, newer, or not saved.
+    /// What the user should know about the layout file (moved aside, newer, or not saved) or,
+    /// failing that, about how the settings file loaded.
     pub layout_notice: Option<String>,
 }
 

@@ -503,7 +503,8 @@ tiles: Array<Tile>, regions: Array<Region>,
  */
 hidden: Array<HiddenProject>, live: LiveCount, 
 /**
- * What the user should know about the layout file: moved aside, newer, or not saved.
+ * What the user should know about the layout file (moved aside, newer, or not saved) or,
+ * failing that, about how the settings file loaded.
  */
 layoutNotice: string | null, };
 

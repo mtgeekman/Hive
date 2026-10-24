@@ -4,7 +4,7 @@
 //!
 //! The live scenario (`HIVE_BENCH_SCENARIO=live`, from `cargo xtask live-bench`) is the scripted
 //! run of the real app the chat verifier names: the app reads a scratch Claude root
-//! (`HIVE_BENCH_ROOT`, with its layout in `HIVE_BENCH_LAYOUT`), runs fake-claude (`HIVE_CLAUDE`),
+//! (`HIVE_BENCH_ROOT`, with its layout and settings in `HIVE_BENCH_LAYOUT`), runs fake-claude (`HIVE_CLAUDE`),
 //! and gives each process it starts the next recording in `HIVE_BENCH_REPLAYS` (`stream>transcript`
 //! pairs joined by `;`), writing its transcript into `HIVE_BENCH_TRANSCRIPTS`. Nothing of the
 //! user's Claude data is read or touched.
@@ -47,7 +47,8 @@ pub fn shape_window(app: &AppHandle) {
     }
 }
 
-/// The scratch Claude root and layout folder of the live scenario, in bench mode only.
+/// The scratch Claude root and the folder holding the layout and settings of the live scenario,
+/// in bench mode only.
 pub fn scratch_root() -> Option<(ClaudeRoot, PathBuf)> {
     if !enabled() {
         return None;

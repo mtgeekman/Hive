@@ -1,7 +1,7 @@
 // Images in the conversation (Phase 7b.3): a tool result's images and a prompt's attached images
 // show as small thumbnails in their rows (see `thumbnails.ts` for how each is made and kept); a
 // click opens one whole over the window. The whole image is read when it opens and let go when
-// it closes; Esc closes it before it does anything else.
+// it closes; Esc closes it, after the close dialog and before anything else.
 
 import { useEffect, useState } from "react";
 import type { AttachmentRef } from "../generated/core";

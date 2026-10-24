@@ -1,8 +1,8 @@
 // The plan's usage limits, beside the plan in the top bar (Phase 7b.3, decided 2026-10-24): the
 // 5-hour and the 7-day windows as small bars; each one's numbers, and when it starts again, on
-// hover. They come from the CLI's rate limit line, which a process Hive runs writes as each turn
-// starts; the last one is kept across restarts and says when it was seen until a process reports
-// again.
+// hover. They come from the CLI's rate limit line, which a process Hive runs writes about once, after
+// a reply has streamed, not at every turn; the last one is kept across restarts and says when it
+// was seen until a process reports again.
 
 import type { UsageWindow } from "../generated/core";
 import { useNow } from "../clock";

@@ -606,9 +606,11 @@ impl ContextBreakdown {
 }
 
 /// The plan's usage limits as a process Hive runs last reported them (Phase 7b.3): the CLI's
-/// rate limit line, written as each turn starts, carries how much of each usage window is used
-/// and when it starts again (`unifiedWindows`, p10 on 2.1.296 and 2.1.305). The shell keeps the
-/// newest in Hive's settings, so the top bar shows it, "as of" its time, after a restart.
+/// rate limit line carries how much of each usage window is used and when it starts again
+/// (`unifiedWindows`, p10 on 2.1.296 and 2.1.305). A process writes it about once, after a reply
+/// has streamed (29 lines in 28 processes over 52 turns in the 2.1.305 recordings), not at every
+/// turn. The shell keeps the newest in Hive's settings, so the top bar shows it, "as of" its
+/// time, after a restart.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanUsage {
