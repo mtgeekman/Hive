@@ -174,12 +174,8 @@ impl LayoutStore {
                 }
             }
             Err(Unreadable::Bad(error)) => {
-                let seconds = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                let aside = dir.join(format!("{FILE}.bad-{seconds}"));
-                let notice = match fs::rename(&path, &aside) {
-                    Ok(()) => format!(
+                let notice = match set_aside(&path) {
+                    Ok(aside) => format!(
                         "{} could not be read ({error}); it was kept as {} and Hive started with an empty layout",
                         path.display(),
                         aside.display()
@@ -355,22 +351,41 @@ impl LayoutStore {
         if let Some(why) = &self.read_only {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, why.clone()));
         }
-        if let Some(root) = ClaudeRoot::for_current_user()
-            && inside(&self.dir, root.dir())
-        {
-            // Pillar 1: Hive never writes in the Claude data directory.
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("{} is inside the Claude data directory", self.dir.display()),
-            ));
-        }
-        fs::create_dir_all(&self.dir)?;
-        let temp = self.dir.join(format!("{FILE}.tmp"));
-        let mut text = serde_json::to_string_pretty(&self.layout).map_err(io::Error::other)?;
-        text.push('\n');
-        fs::write(&temp, text)?;
-        fs::rename(&temp, self.dir.join(FILE))
+        write_whole(&self.dir, FILE, &self.layout)
     }
+}
+
+/// Writes `value` as `dir/name`'s whole JSON: to a temporary file, which then replaces it, so a
+/// crash mid-write leaves the old file whole. Refuses a `dir` inside the Claude data directory
+/// (pillar 1). Hive's own files (the layout, the settings) are written only through here.
+pub(crate) fn write_whole(dir: &Path, name: &str, value: &impl Serialize) -> io::Result<()> {
+    if let Some(root) = ClaudeRoot::for_current_user()
+        && inside(dir, root.dir())
+    {
+        // Pillar 1: Hive never writes in the Claude data directory.
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is inside the Claude data directory", dir.display()),
+        ));
+    }
+    fs::create_dir_all(dir)?;
+    let temp = dir.join(format!("{name}.tmp"));
+    let mut text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+    text.push('\n');
+    fs::write(&temp, text)?;
+    fs::rename(&temp, dir.join(name))
+}
+
+/// Moves a file that cannot be read aside, as `<name>.bad-<seconds>`, and says where.
+pub(crate) fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".bad-{seconds}"));
+    let aside = path.with_file_name(name);
+    fs::rename(path, &aside)?;
+    Ok(aside)
 }
 
 /// Makes a file's regions what Hive writes, since the file may have been edited by hand: cells in
