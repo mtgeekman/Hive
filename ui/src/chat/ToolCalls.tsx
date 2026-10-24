@@ -101,7 +101,11 @@ function CallTable({ calls, open }: { calls: CallRecord[]; open: (call: CallReco
 }
 
 function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number | null; open: (call: CallRecord) => void }) {
-  const [zoom, setZoom] = useState<number>(ZOOMS[1]);
+  // The zoom last picked, remembered across restarts (Phase 7b.3); one the timeline does not
+  // offer is ignored.
+  const saved = useHive((s) => s.settings?.timelineZoom ?? null);
+  const setZoom = useHive((s) => s.setTimelineZoom);
+  const zoom: number = ZOOMS.find((z) => z === saved) ?? ZOOMS[1];
   const [now] = useState(() => Date.now());
   const placed = useMemo(() => lanes(calls, now, since), [calls, now, since]);
   const { x, width, gaps } = useMemo(() => axis(placed, zoom, GAP_PX), [placed, zoom]);

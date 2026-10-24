@@ -20,6 +20,7 @@ import type {
   Placement,
   SessionFacts,
   SessionPage,
+  Settings,
   Streams,
   Target,
   TerminalInfo,
@@ -81,6 +82,10 @@ export interface Ipc {
   openAgent(session: string, job: string): Promise<SessionPage>;
   /** A session's background task's output, from byte `from`, or its end when `from` is null. */
   taskOutput(session: string, task: string, from: number | null): Promise<TaskOutput>;
+  /** What Hive remembers across restarts. */
+  settings(): Promise<Settings>;
+  /** Remembers the tool calls timeline's zoom, in pixels a second. */
+  setTimelineZoom(px: number): Promise<Settings>;
   /** An open session's tool calls, slim: its table and timeline. */
   toolCalls(session: string): Promise<CallRecord[]>;
   /** One tool call of an open session, whole: the inspector's. */
@@ -184,6 +189,8 @@ export const tauriIpc: Ipc = {
   fileEdits: (session, path) => invoke("file_edits", { session, path }),
   openAgent: (session, job) => invoke("open_agent", { session, job }),
   taskOutput: (session, task, from) => invoke("task_output", { session, task, from }),
+  settings: () => invoke("settings"),
+  setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),
   toolCalls: (session) => invoke("tool_calls", { session }),
   toolCall: (session, call) => invoke("tool_call", { session, call }),
   shellStreams: (session, source) => invoke("shell_streams", { session, source }),

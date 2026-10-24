@@ -15,6 +15,7 @@ import type {
   Region,
   SessionFacts,
   SessionPage,
+  Settings,
   SideJob,
   Tile,
   ToolCall,
@@ -74,6 +75,8 @@ export type FakeOptions = {
 export type Fake = Ipc & {
   calls: string[];
   state: Overview;
+  /** Hive's settings as the shell would have them on disk. */
+  settingsState: Settings;
   emitOverview(overview: Overview): void;
   emitCliStatus(status: CliStatus): void;
   emitHistory(event: HistoryEvent): void;
@@ -424,6 +427,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     calls,
     live,
     state: sampleOverview(now, options.projects ?? 20),
+    settingsState: { version: 0, timelineZoom: null },
     liveStates: live.liveStates,
     warm: live.warm,
     send: live.send,
@@ -603,6 +607,15 @@ export function createFake(options: FakeOptions = {}): Fake {
       const text = from === null ? "build started\ncompiling\n" : `step ${from}\n`;
       const start = from ?? 0;
       return { text, from: start, to: start + text.length, cut: false };
+    },
+    async settings() {
+      fake.calls.push("settings");
+      return structuredClone(fake.settingsState);
+    },
+    async setTimelineZoom(px) {
+      fake.calls.push(`setTimelineZoom ${px}`);
+      fake.settingsState = { ...fake.settingsState, version: 1, timelineZoom: px };
+      return structuredClone(fake.settingsState);
     },
     async toolCalls(session) {
       fake.calls.push(`toolCalls ${session}`);

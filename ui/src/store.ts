@@ -21,6 +21,7 @@ import {
   type Payload,
   type PayloadRef,
   type SessionFacts,
+  type Settings,
   type SideJob,
   type TerminalInfo,
   type TextDelta,
@@ -72,6 +73,12 @@ export type Fetched<T> =
   | { state: "done"; value: T }
   | { state: "failed"; error: string };
 
+/** A settings object's fields that are set, so a later read does not undo a change made since. */
+function nonNull(settings: Settings | null): Partial<Settings> {
+  if (!settings) return {};
+  return Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== null)) as Partial<Settings>;
+}
+
 /** The key a payload or patch is kept under: its session and where it is on disk. */
 export function sourceKey(session: string, source: PayloadRef): string {
   return `${session}|${source.offset}|${source.block}`;
@@ -95,6 +102,8 @@ export type HiveStore = {
   overview: Overview | null;
   loadError: string | null;
   cli: CliStatus;
+  /** What Hive remembers across restarts (Phase 7b.3); `null` until read. */
+  settings: Settings | null;
   versionDismissed: boolean;
   /** The last command that failed, until dismissed. */
   error: string | null;
@@ -172,6 +181,8 @@ export type HiveStore = {
   loadPayload(session: string, source: PayloadRef): void;
   loadPatch(session: string, source: PayloadRef): void;
   openSheet(sheet: Sheet): void;
+  /** Remembers the tool calls timeline's zoom: at once for this run, and in the settings file. */
+  setTimelineZoom(px: number): void;
   closeSheet(): void;
   /**
    * Opens the transcript of the subagent the session's call `job` started, for the sheet to show
@@ -533,6 +544,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     overview: null,
     loadError: null,
     cli: CHECKING,
+    settings: null,
     versionDismissed: false,
     error: null,
     view: { kind: "hive" },
@@ -598,6 +610,11 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc()
           .cliStatus()
           .then((cli) => set({ cli }))
+          .catch((e) => set({ error: errorText(e) }));
+        ipc()
+          .settings()
+          // A zoom picked before the read came back is newer.
+          .then((settings) => set({ settings: { ...settings, ...nonNull(get().settings) } }))
           .catch((e) => set({ error: errorText(e) }));
         ipc()
           .liveStates()
@@ -702,6 +719,13 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     openSheet(sheet) {
       set({ sheet });
+    },
+    setTimelineZoom(px) {
+      set({ settings: { version: get().settings?.version ?? 0, ...get().settings, timelineZoom: px } });
+      // The zoom holds for this run even when it cannot be saved; the reason is not worth a notice.
+      ipc()
+        .setTimelineZoom(px)
+        .catch(() => undefined);
     },
     closeSheet() {
       set({ sheet: null });

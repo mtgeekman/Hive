@@ -24,6 +24,7 @@ use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
 use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::render::{CallRecord, Change, Item, PayloadRef, SessionFacts, ToolCall};
+use crate::settings::{Settings, SettingsStore};
 use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
 
@@ -68,6 +69,10 @@ pub struct State {
     layout: LayoutStore,
     /// What loading the layout file reported.
     load_notice: Option<String>,
+    /// Hive's settings (Phase 7b.3), from the same directory as the layout.
+    settings: SettingsStore,
+    /// What loading the settings file reported.
+    settings_notice: Option<String>,
     /// Why the last save failed, until one succeeds.
     save_error: Option<String>,
     live: Option<Live>,
@@ -83,11 +88,14 @@ impl State {
     pub fn open(root: ClaudeRoot, layout_dir: &Path) -> Self {
         let index = Index::scan(&root);
         let Loaded { store, notice } = LayoutStore::load(layout_dir);
+        let (settings, settings_notice) = SettingsStore::load(layout_dir);
         let mut state = Self {
             root,
             index,
             layout: store,
             load_notice: notice,
+            settings,
+            settings_notice,
             save_error: None,
             live: None,
             cache: Arc::new(MemoryCache::new()),
@@ -104,13 +112,35 @@ impl State {
 
     /// The overview without a revision, for telling whether anything shown changed.
     fn model(&self) -> Overview {
-        let notice = self.save_error.as_deref().or(self.load_notice.as_deref());
+        let notice = self
+            .save_error
+            .as_deref()
+            .or(self.load_notice.as_deref())
+            .or(self.settings_notice.as_deref());
         overview::build(&self.index, &self.layout, self.live.as_ref(), notice)
     }
 
     fn stamp(&self, mut overview: Overview) -> Overview {
         overview.revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
         overview
+    }
+
+    /// What Hive remembers across restarts (Phase 7b.3).
+    pub fn settings(&self) -> Settings {
+        self.settings.settings().clone()
+    }
+
+    /// Remembers the tool calls timeline's zoom, in pixels a second (1 to 1,000). The change
+    /// holds for this run even when the file cannot be written, which the error says.
+    pub fn set_timeline_zoom(&mut self, px: u32) -> Result<Settings, String> {
+        if !(1..=1000).contains(&px) {
+            return Err(format!(
+                "{px} pixels a second is not a zoom the timeline draws"
+            ));
+        }
+        let saved = self.settings.change(|s| s.timeline_zoom = Some(px));
+        saved.map_err(|e| format!("the zoom holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
     }
 
     pub fn counters(&self) -> Counters {

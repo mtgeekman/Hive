@@ -326,6 +326,12 @@ interrupted: boolean,
  */
 exitNote: string | null, };
 
+export type Settings = { version: number, 
+/**
+ * The tool calls timeline's pixels a second, as last picked.
+ */
+timelineZoom: number | null, };
+
 export type Index = { 
 /**
  * By folder name.

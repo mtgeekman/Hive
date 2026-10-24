@@ -10,6 +10,7 @@ use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
 use hive_core::overview::{CliStatus, Overview};
 use hive_core::render::{CallRecord, PayloadRef, SessionFacts, ToolCall};
+use hive_core::settings::Settings;
 use hive_core::side_job::TaskOutput;
 use hive_core::state::{Counters, SessionPage};
 use hive_core::transcript::open::{Payload, Streams};
@@ -176,6 +177,19 @@ pub async fn file_edits(
     path: String,
 ) -> Result<Vec<ToolCall>, String> {
     hive.with_window(move |window| window.edits(&session, &path))
+        .await?
+}
+
+/// What Hive remembers across restarts.
+#[tauri::command]
+pub async fn settings(hive: Hold<'_>) -> Result<Settings, String> {
+    hive.with_state(|state| state.settings()).await
+}
+
+/// Remembers the tool calls timeline's zoom, in pixels a second.
+#[tauri::command]
+pub async fn set_timeline_zoom(hive: Hold<'_>, px: u32) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_timeline_zoom(px))
         .await?
 }
 

@@ -23,6 +23,7 @@ use crate::render::{
     Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, RENDER_MODEL_VERSION, Reply,
     ReplyBlock, Report, SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
+use crate::settings::Settings;
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage};
 use crate::terminal::{TerminalInfo, TerminalState};
@@ -62,6 +63,7 @@ pub fn typescript() -> String {
         Diagnostics::decl(&cfg),
         Payload::decl(&cfg),
         Streams::decl(&cfg),
+        Settings::decl(&cfg),
         Index::decl(&cfg),
         Project::decl(&cfg),
         Session::decl(&cfg),

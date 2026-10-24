@@ -60,6 +60,8 @@ fn main() {
             commands::set_model,
             commands::set_effort,
             commands::file_edits,
+            commands::settings,
+            commands::set_timeline_zoom,
             commands::tool_calls,
             commands::tool_call,
             commands::shell_streams,
