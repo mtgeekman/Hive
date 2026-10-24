@@ -1705,7 +1705,8 @@ impl Transcript {
         })))
     }
 
-    /// A tool result's text (borrowed when it is one string, as most are) and image count.
+    /// A tool result's text (borrowed when it is one string, as most are), counting the blocks Hive
+    /// does not model.
     fn result_text<'a>(&mut self, content: &'a ToolResultContent) -> Cow<'a, str> {
         let (text, unknown) = tool_result_text(content);
         self.diagnostics.unknown_blocks += unknown;

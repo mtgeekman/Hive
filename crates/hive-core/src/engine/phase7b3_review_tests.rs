@@ -27,7 +27,10 @@ fn rv3_a_context_read_the_cli_refuses_says_why_and_the_next_ask_clears_it() {
     let now = Instant::now();
     let mut s = LiveSession::new("s", now);
     let id = asked(&mut s, now);
-    s.on_event(reply(&id, json!({"subtype": "error", "error": "not now"})), now);
+    s.on_event(
+        reply(&id, json!({"subtype": "error", "error": "not now"})),
+        now,
+    );
     let failed = s.state.context_failed.clone().unwrap();
     assert!(failed.contains("not now"), "{failed}");
     asked(&mut s, now);
@@ -40,7 +43,10 @@ fn rv3_an_answer_hive_cannot_read_says_so() {
     let mut s = LiveSession::new("s", now);
     let id = asked(&mut s, now);
     s.on_event(
-        reply(&id, json!({"subtype": "success", "response": {"totals": 5}})),
+        reply(
+            &id,
+            json!({"subtype": "success", "response": {"totals": 5}}),
+        ),
         now,
     );
     assert!(s.state.context_failed.is_some());

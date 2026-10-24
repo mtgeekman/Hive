@@ -3,14 +3,14 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use hive_protocol::{Child, ChildEvent, ChildEventKind, ChildId, Driver, Outbound};
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
 use super::pool::{self, Slot};
-use super::session::{Effect, LiveSession};
+use super::session::{Effect, LiveSession, now_ms};
 use super::{
     Call, Command, ContextBreakdown, EngineConfig, PlanUsage, Process, Refusal, Shared, Start,
     Target, Update, spawn_options,
@@ -19,12 +19,6 @@ use crate::live::{self, Live, Whereabouts};
 
 const TICK: Duration = Duration::from_millis(100);
 
-/// Now, in milliseconds since the Unix epoch.
-fn epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
 /// How often the warm pool's policy runs (and after every start).
 const POOL_EVERY: Duration = Duration::from_secs(5);
 /// How long a process Hive ends has to exit before it is killed.
@@ -319,11 +313,11 @@ impl Owner {
                     let _ = self.updates.send(Update::Text(delta));
                 }
                 Effect::Context(usage) => {
-                    let breakdown = ContextBreakdown::read(session, &usage, epoch_ms());
+                    let breakdown = ContextBreakdown::read(session, &usage, now_ms());
                     let _ = self.updates.send(Update::Context(Box::new(breakdown)));
                 }
                 Effect::Usage(windows) => {
-                    let seen = epoch_ms();
+                    let seen = now_ms();
                     let _ = self
                         .updates
                         .send(Update::Usage(PlanUsage::read(&windows, seen)));

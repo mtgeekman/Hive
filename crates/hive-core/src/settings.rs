@@ -70,7 +70,10 @@ impl SettingsStore {
         let read = serde_json::from_str::<Value>(&text).and_then(|value| {
             let version = value.get("version").and_then(Value::as_u64).unwrap_or(0);
             if version > u64::from(SETTINGS_VERSION) {
-                return Ok(Err((version, Settings::deserialize(&value).unwrap_or_default())));
+                return Ok(Err((
+                    version,
+                    Settings::deserialize(&value).unwrap_or_default(),
+                )));
             }
             serde_json::from_value::<Settings>(value).map(Ok)
         });

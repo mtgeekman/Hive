@@ -8,7 +8,6 @@ import { dollars, MODES } from "../chat/live";
 import { sessionName } from "../chat/Tabs";
 import type { FocusFacts, LiveState, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
-import { opens } from "../chat/RightPanel";
 import { useHive } from "../store";
 import { JobRow } from "./Cluster";
 import { jobState, type SessionTone } from "./ring";
@@ -109,14 +108,10 @@ export function Details({ project, summary, facts, problem, jobs, live, tone, la
                 job={job}
                 state={jobState(job, up, working)}
                 now={now}
-                onOpen={
-                  opens(job)
-                    ? () => {
-                        openSession(project, summary.id);
-                        openSheet({ session: summary.id, kind: "job", job });
-                      }
-                    : undefined
-                }
+                onOpen={() => {
+                  openSession(project, summary.id);
+                  openSheet({ session: summary.id, kind: "job", job });
+                }}
               />
             ))}
           </ul>

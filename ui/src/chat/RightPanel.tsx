@@ -71,11 +71,6 @@ function at(ms: number | null): string | null {
   return ms === null ? null : new Date(ms).toISOString();
 }
 
-/** Whether a side job opens in the sheet: a subagent's transcript, a shell's output, or what a skill did (Phase 7b.3). */
-export function opens(job: SideJob): boolean {
-  return job.kind === "agent" || job.kind === "shell" || job.kind === "skill";
-}
-
 /** What kind of side job, in words. */
 export function jobKind(kind: string): string {
   if (kind === "agent") return "subagent";
@@ -156,19 +151,17 @@ export function RightPanel({ session, summary, root }: { session: string; summar
               );
               const open = sheet?.kind === "job" && sheet.job.id === job.id;
               return (
+                // Each opens in the sheet: a subagent's transcript, a shell's output, or what a
+                // skill did (since Phase 7b.3).
                 <li key={job.id} className={`job ${job.state}`}>
-                  {opens(job) ? (
-                    <button
-                      type="button"
-                      className={`job-open${open ? " open" : ""}`}
-                      aria-label={`${job.name}: see what it is doing`}
-                      onClick={() => openSheet({ session, kind: "job", job })}
-                    >
-                      {row}
-                    </button>
-                  ) : (
-                    row
-                  )}
+                  <button
+                    type="button"
+                    className={`job-open${open ? " open" : ""}`}
+                    aria-label={`${job.name}: see what it is doing`}
+                    onClick={() => openSheet({ session, kind: "job", job })}
+                  >
+                    {row}
+                  </button>
                 </li>
               );
             })}

@@ -21,5 +21,8 @@ fn rv1_a_newer_hives_settings_are_never_set_aside_whatever_their_shape() {
     assert_eq!(names, ["settings.json"], "nothing moved aside");
     assert_eq!(store.settings().timeline_zoom, None);
     assert!(store.change(|s| s.timeline_zoom = Some(50)).is_err());
-    assert_eq!(fs::read_to_string(dir.path().join("settings.json")).unwrap(), newer);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("settings.json")).unwrap(),
+        newer
+    );
 }

@@ -155,8 +155,8 @@ export const Cluster = memo(function Cluster({ summary, hue, tone, label, slots,
   );
 });
 
-/** A side job's row in the details panel; one that opens (a subagent, a shell) is a button. */
-export function JobRow({ job, state, now, onOpen }: { job: SideJob; state: JobState; now: number; onOpen?: () => void }) {
+/** A side job's row in the details panel: a button that opens the job in the session's sheet. */
+export function JobRow({ job, state, now, onOpen }: { job: SideJob; state: JobState; now: number; onOpen: () => void }) {
   const row = (
     <>
       <span className="focus-job-hex hex" aria-hidden="true">
@@ -174,13 +174,9 @@ export function JobRow({ job, state, now, onOpen }: { job: SideJob; state: JobSt
   );
   return (
     <li className={`focus-job ${state}`}>
-      {onOpen ? (
-        <button type="button" className="focus-job-open" aria-label={`${job.name}: see what it is doing`} onClick={onOpen}>
-          {row}
-        </button>
-      ) : (
-        row
-      )}
+      <button type="button" className="focus-job-open" aria-label={`${job.name}: see what it is doing`} onClick={onOpen}>
+        {row}
+      </button>
     </li>
   );
 }
