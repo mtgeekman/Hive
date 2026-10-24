@@ -1,7 +1,7 @@
 // Phase 7b.3, inline image thumbnails (enhancement image-thumbnails): a tool result's images and
 // a prompt's attached images show as small thumbnails in their rows, each read and shrunk once
 // when its row first shows and kept small; a click opens the image whole over the window, and Esc
-// closes it before anything else.
+// closes it, after the close dialog and before anything else.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";

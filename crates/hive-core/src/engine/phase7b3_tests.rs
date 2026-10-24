@@ -60,8 +60,9 @@ fn until_then_the_notice_stays_through_the_turns_end() {
     );
 }
 
-/// Each turn starts with the CLI's rate limit line, which carries the plan's usage windows
-/// (p10, 2.1.305): the session hands them on for the shell, whatever its state.
+/// A process writes the CLI's rate limit line about once, after a reply has streamed; it carries
+/// the plan's usage windows (p10, 2.1.305): the session hands them on for the shell, whatever
+/// its state.
 #[test]
 fn a_rate_limit_line_hands_on_the_plans_usage() {
     let now = Instant::now();
