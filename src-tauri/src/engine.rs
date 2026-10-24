@@ -20,6 +20,8 @@ pub const TEXT_EVENT: &str = "live-text";
 pub const GREW_EVENT: &str = "session-grew";
 /// A process Hive runs reported the plan's usage limits (Phase 7b.3).
 pub const USAGE_EVENT: &str = "plan-usage";
+/// A session's process said what fills its context, as the UI asked (Phase 7b.3).
+pub const CONTEXT_EVENT: &str = "context-usage";
 /// The user asked to close Hive while a turn ran, a card waited or a terminal ran a command
 /// (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
@@ -65,6 +67,9 @@ pub async fn forward(
                 let _ = app.emit(TEXT_EVENT, delta);
             }
             Update::Grew { session } => follow(&app, &hive, session).await,
+            Update::Context(breakdown) => {
+                let _ = app.emit(CONTEXT_EVENT, &*breakdown);
+            }
             Update::Usage(usage) => {
                 let _ = app.emit(USAGE_EVENT, &usage);
                 // Kept for the next run's top bar; this run shows it either way.

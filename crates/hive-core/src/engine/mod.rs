@@ -508,6 +508,93 @@ pub enum Update {
     Grew { session: String },
     /// A process Hive runs reported the plan's usage limits.
     Usage(PlanUsage),
+    /// A session's process said what fills its context, as the UI asked.
+    Context(Box<ContextBreakdown>),
+}
+
+/// What fills a session's context, as its process reported it (Phase 7b.3): the CLI's
+/// `get_context_usage`, asked when the right panel's breakdown opens and again as each turn ends
+/// while it is open, never by itself (p34 on 2.1.305).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextBreakdown {
+    pub session: String,
+    /// Tokens in the context, and the most it holds.
+    pub total: u64,
+    pub max: u64,
+    /// Where the CLI compacts the conversation by itself.
+    pub auto_compact_at: Option<u64>,
+    /// The CLI's own parts, in its order: the system prompt, its tools, skills, messages, the
+    /// autocompact buffer and the space left.
+    pub parts: Vec<ContextPart>,
+    /// The messages part by kind of message, the largest first; kinds with none left out.
+    pub messages: Vec<ContextPart>,
+    /// The skills listed to the model, the largest first.
+    pub skills: Vec<ContextPart>,
+    /// When Hive read it, in milliseconds since the Unix epoch.
+    pub read_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextPart {
+    pub name: String,
+    pub tokens: u64,
+    /// `used`, `deferred` (tools loaded only when asked for), `buffer` or `free`, as the CLI
+    /// says; `used` when it says nothing.
+    pub kind: String,
+}
+
+impl ContextBreakdown {
+    /// Session `session`'s context as its process answered, read at `read_ms`.
+    pub fn read(session: &str, usage: &hive_protocol::control::ContextUsage, read_ms: u64) -> Self {
+        let part = |name: &str, tokens: u64| ContextPart {
+            name: name.to_owned(),
+            tokens,
+            kind: "used".to_owned(),
+        };
+        let largest_first = |mut parts: Vec<ContextPart>| {
+            parts.sort_by_key(|p| std::cmp::Reverse(p.tokens));
+            parts
+        };
+        let m = &usage.message_breakdown;
+        let messages = [
+            ("Tool calls", m.tool_call_tokens),
+            ("Tool results", m.tool_result_tokens),
+            ("Attachments", m.attachment_tokens),
+            ("Your messages", m.user_message_tokens),
+            ("Claude's replies", m.assistant_message_tokens),
+        ]
+        .into_iter()
+        .filter(|&(_, tokens)| tokens > 0)
+        .map(|(name, tokens)| part(name, tokens))
+        .collect();
+        Self {
+            session: session.to_owned(),
+            total: usage.total_tokens,
+            max: usage.max_tokens,
+            auto_compact_at: usage.auto_compact_threshold,
+            parts: usage
+                .categories
+                .iter()
+                .map(|c| ContextPart {
+                    name: c.name.clone(),
+                    tokens: c.tokens,
+                    kind: c.kind.clone().unwrap_or_else(|| "used".to_owned()),
+                })
+                .collect(),
+            messages: largest_first(messages),
+            skills: largest_first(
+                usage
+                    .skills
+                    .listed
+                    .iter()
+                    .map(|s| part(&s.name, s.tokens))
+                    .collect(),
+            ),
+            read_ms,
+        }
+    }
 }
 
 /// The plan's usage limits as a process Hive runs last reported them (Phase 7b.3): the CLI's
@@ -573,6 +660,7 @@ enum Command {
     SetModel(String, String),
     SetEffort(String, String),
     ReadEffort(String),
+    ReadContext(String),
     SetMode(String, String),
     Stop(String),
 }
@@ -652,6 +740,13 @@ impl Engine {
     /// setting one and after a typed /effort.
     pub async fn read_effort(&self, session: &str) -> Result<(), String> {
         self.call(Command::ReadEffort(session.to_owned())).await
+    }
+
+    /// Asks the running process what fills its context; the answer comes as
+    /// [`Update::Context`]. A session with no process running is refused: reading never starts
+    /// one (pillar 2).
+    pub async fn read_context(&self, session: &str) -> Result<(), String> {
+        self.call(Command::ReadContext(session.to_owned())).await
     }
 
     pub async fn set_model(&self, session: &str, model: &str) -> Result<(), String> {

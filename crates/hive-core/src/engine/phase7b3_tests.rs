@@ -114,3 +114,101 @@ fn the_plans_usage_is_kept_as_a_share_and_epoch_seconds() {
     assert_eq!((seven.used, seven.resets_at), (1.0, None));
     assert_eq!(usage.seen_ms, 1_792_600_000_000);
 }
+
+/// The breakdown is asked for once at a time: a second ask while one is on its way sends nothing,
+/// and its answer is handed on as the breakdown.
+#[test]
+fn the_context_is_read_once_at_a_time_and_its_answer_handed_on() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let sent = s.read_context(now);
+    let id = match sent.as_slice() {
+        [
+            Effect::Send(hive_protocol::Outbound::Request {
+                request_id,
+                request,
+            }),
+        ] => {
+            assert_eq!(*request, hive_protocol::Request::GetContextUsage);
+            request_id.clone()
+        }
+        other => panic!("{other:?}"),
+    };
+    assert!(s.read_context(now).is_empty(), "one is on its way");
+    let answer = parse(
+        &json!({"type": "control_response", "response": {"subtype": "success", "request_id": id,
+                "response": {"totalTokens": 24436, "maxTokens": 1000000,
+                             "categories": [{"name": "Messages", "tokens": 3949, "kind": "used"}]}}})
+        .to_string(),
+    );
+    let effects = s.on_event(answer, now);
+    let usage: Vec<_> = effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Context(usage) => Some(usage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0].total_tokens, 24436);
+    // Answered, it can be asked again.
+    assert_eq!(s.read_context(now).len(), 1);
+}
+
+#[test]
+fn the_breakdown_lists_the_parts_the_messages_by_kind_and_the_largest_skills_first() {
+    let usage: hive_protocol::control::ContextUsage = serde_json::from_value(json!({
+        "totalTokens": 24436, "maxTokens": 1000000, "autoCompactThreshold": 967000,
+        "categories": [
+            {"name": "System prompt", "tokens": 3276, "kind": "used"},
+            {"name": "System tools (deferred)", "tokens": 15502, "kind": "deferred"},
+            {"name": "Free space", "tokens": 942564, "kind": "free"},
+            {"name": "Odd", "tokens": 1}],
+        "messageBreakdown": {"toolCallTokens": 0, "toolResultTokens": 12, "attachmentTokens": 26501,
+                             "assistantMessageTokens": 7, "userMessageTokens": 6},
+        "skills": {"skillFrontmatter": [{"name": "loop", "tokens": 115}, {"name": "dataviz", "tokens": 482}]}
+    }))
+    .unwrap();
+    let b = super::ContextBreakdown::read("s", &usage, 9);
+    assert_eq!(
+        (
+            b.session.as_str(),
+            b.total,
+            b.max,
+            b.auto_compact_at,
+            b.read_ms
+        ),
+        ("s", 24436, 1000000, Some(967000), 9)
+    );
+    let parts: Vec<(&str, u64, &str)> = b
+        .parts
+        .iter()
+        .map(|p| (p.name.as_str(), p.tokens, p.kind.as_str()))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("System prompt", 3276, "used"),
+            ("System tools (deferred)", 15502, "deferred"),
+            ("Free space", 942564, "free"),
+            ("Odd", 1, "used")
+        ]
+    );
+    // The largest kinds first; kinds with none are left out.
+    let messages: Vec<(&str, u64)> = b
+        .messages
+        .iter()
+        .map(|p| (p.name.as_str(), p.tokens))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            ("Attachments", 26501),
+            ("Tool results", 12),
+            ("Claude's replies", 7),
+            ("Your messages", 6)
+        ]
+    );
+    let skills: Vec<&str> = b.skills.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(skills, ["dataviz", "loop"]);
+}

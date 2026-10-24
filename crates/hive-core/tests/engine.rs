@@ -14,8 +14,8 @@ use std::time::Duration;
 use base64::Engine as _;
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::engine::{
-    Choice, Engine, EngineConfig, LiveState, Outgoing, OutgoingAttachment, PlanUsage, Process,
-    Start, Target, TextDelta, Turn, Update,
+    Choice, ContextBreakdown, Engine, EngineConfig, LiveState, Outgoing, OutgoingAttachment,
+    PlanUsage, Process, Start, Target, TextDelta, Turn, Update,
 };
 use hive_core::render::{Change, Item, ItemBody, Prompt, ReplyBlock, ToolCall, ToolDetail};
 use hive_core::state::{State, Window};
@@ -92,6 +92,8 @@ struct Rig {
     texts: Vec<TextDelta>,
     /// The plan's usage limits as each process reported them (Phase 7b.3).
     usage: Vec<PlanUsage>,
+    /// Each context breakdown a process answered with (Phase 7b.3).
+    contexts: Vec<ContextBreakdown>,
 }
 
 impl Rig {
@@ -147,6 +149,7 @@ impl Rig {
             states: HashMap::new(),
             texts: Vec::new(),
             usage: Vec::new(),
+            contexts: Vec::new(),
         }
     }
 
@@ -179,6 +182,7 @@ impl Rig {
                 }
                 Update::Text(delta) => self.texts.push(delta),
                 Update::Usage(usage) => self.usage.push(usage),
+                Update::Context(breakdown) => self.contexts.push(*breakdown),
                 Update::Grew { session } => {
                     let window = self.window.clone();
                     let id = session.clone();
@@ -574,6 +578,54 @@ async fn the_effort_is_set_and_read_as_p30_recorded() {
             && r.states.get(session).and_then(|s| s.effort.as_deref()) == Some("medium")
     })
     .await;
+    assert_eq!(
+        rig.state(session).notice,
+        None,
+        "fake-claude saw the recorded order"
+    );
+}
+
+/// p34's order (Phase 7b.3): the breakdown asked for on a live process before its first turn, a
+/// turn, and asked again as the turn ended. A session with no process is refused and none is
+/// started for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_context_is_read_as_p34_recorded_and_never_starts_a_process() {
+    let session = "3114a0ce-296e-4812-8068-f3c35470d3d7";
+    let mut rig = Rig::new(vec![replay_305("p34-context-usage", session)], Some("[]"));
+    let refused = rig.engine.read_context(session).await.unwrap_err();
+    assert!(refused.to_lowercase().contains("no process"), "{refused}");
+    assert!(rig.engine.pids().is_empty(), "reading started nothing");
+
+    let target = rig.target(session, Start::New);
+    rig.engine.warm(target.clone()).await.unwrap();
+    rig.until("the process", |r| {
+        r.states.get(session).is_some_and(|s| s.info.is_some())
+    })
+    .await;
+    rig.engine.read_context(session).await.unwrap();
+    rig.until("the first breakdown", |r| !r.contexts.is_empty())
+        .await;
+    let first = &rig.contexts[0];
+    assert_eq!(
+        (first.session.as_str(), first.total, first.max),
+        (session, 20432, 1000000)
+    );
+    let part = |b: &ContextBreakdown, name: &str| {
+        b.parts.iter().find(|p| p.name == name).map(|p| p.tokens)
+    };
+    assert_eq!(part(first, "System prompt"), Some(3276));
+    assert_eq!(part(first, "Messages"), Some(10));
+    assert_eq!(first.skills.len(), 15);
+
+    rig.engine
+        .send(target, message("Reply with the word: ok"))
+        .await
+        .unwrap();
+    rig.until("the turn", |r| r.turns(session) == 1).await;
+    rig.engine.read_context(session).await.unwrap();
+    rig.until("the second breakdown", |r| r.contexts.len() == 2)
+        .await;
+    assert_eq!(part(&rig.contexts[1], "Messages"), Some(3949));
     assert_eq!(
         rig.state(session).notice,
         None,

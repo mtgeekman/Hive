@@ -8,9 +8,10 @@ import { useNow } from "../clock";
 import type { LiveState, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
-import { relativePath, tokens } from "./format";
+import { relativePath } from "./format";
 import { dollars, MODES } from "./live";
 import { sessionName } from "./Tabs";
+import { ContextFact } from "./Context";
 
 /**
  * Entries each list draws before "Show all": a long session can hold hundreds of side jobs and
@@ -124,8 +125,7 @@ export function RightPanel({ session, summary, root }: { session: string; summar
               <dd className="mono">{dollars(live.spendUsd)}</dd>
             </>
           )}
-          <dt>Context</dt>
-          <dd>{facts?.context != null ? tokens(facts.context) : "Unknown"}</dd>
+          <ContextFact session={session} total={facts?.context ?? null} live={live} />
           {facts?.branch && (
             <>
               <dt>Branch</dt>

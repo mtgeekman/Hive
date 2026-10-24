@@ -12,12 +12,19 @@ use tokio::time::MissedTickBehavior;
 use super::pool::{self, Slot};
 use super::session::{Effect, LiveSession};
 use super::{
-    Call, Command, EngineConfig, PlanUsage, Process, Refusal, Shared, Start, Target, Update,
-    spawn_options,
+    Call, Command, ContextBreakdown, EngineConfig, PlanUsage, Process, Refusal, Shared, Start,
+    Target, Update, spawn_options,
 };
 use crate::live::{self, Live, Whereabouts};
 
 const TICK: Duration = Duration::from_millis(100);
+
+/// Now, in milliseconds since the Unix epoch.
+fn epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
 /// How often the warm pool's policy runs (and after every start).
 const POOL_EVERY: Duration = Duration::from_secs(5);
 /// How long a process Hive ends has to exit before it is killed.
@@ -149,6 +156,11 @@ impl Owner {
                     let effects = live.read_effort(now);
                     self.apply(&session, effects);
                 }
+                Ok(())
+            }
+            Command::ReadContext(session) => {
+                let effects = self.running(&session)?.read_context(now);
+                self.apply(&session, effects);
                 Ok(())
             }
             Command::SetMode(session, mode) => {
@@ -306,10 +318,12 @@ impl Owner {
                 Effect::Text(delta) => {
                     let _ = self.updates.send(Update::Text(delta));
                 }
+                Effect::Context(usage) => {
+                    let breakdown = ContextBreakdown::read(session, &usage, epoch_ms());
+                    let _ = self.updates.send(Update::Context(Box::new(breakdown)));
+                }
                 Effect::Usage(windows) => {
-                    let seen = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map_or(0, |d| d.as_millis() as u64);
+                    let seen = epoch_ms();
                     let _ = self
                         .updates
                         .send(Update::Usage(PlanUsage::read(&windows, seen)));

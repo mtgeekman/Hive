@@ -1,0 +1,98 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "Phase 7b.3: the right panel's context breakdown opened on a live process before its first turn, as Hive asks it"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "c1",
+        "request": {
+          "subtype": "get_context_usage"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "c1"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with the word: ok"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 120000,
+      "as": "r1"
+    },
+    {
+      "note": "and again as the turn ends, while the breakdown is open: the messages now count"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "c2",
+        "request": {
+          "subtype": "get_context_usage"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "c2"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

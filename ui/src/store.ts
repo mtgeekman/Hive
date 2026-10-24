@@ -12,6 +12,7 @@ import {
   type Cell,
   type Choice,
   type CliStatus,
+  type ContextBreakdown,
   type Focus,
   type Item,
   type LiveState,
@@ -131,6 +132,10 @@ export type HiveStore = {
   settings: Settings | null;
   /** A process Hive runs reported the plan's usage this run; until then it is the last run's. */
   usageFresh: boolean;
+  /** What fills each session's context, as its process last said (Phase 7b.3). */
+  contexts: Record<string, ContextBreakdown>;
+  /** Asks the session's running process what fills its context; rejects with why it cannot. */
+  readContext(session: string): Promise<void>;
   versionDismissed: boolean;
   /** The last command that failed, until dismissed. */
   error: string | null;
@@ -606,6 +611,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     sheet: null,
     image: null,
     usageFresh: false,
+    contexts: {},
     patches: {},
     expanded: {},
     places: {},
@@ -634,6 +640,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onCloseAsked((closeAsked) => set({ closeAsked })),
         ipc().onTerminalState(takeTerminal),
         ipc().onPlanUsage(takeUsage),
+        ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
       ]).then((settled) => {
         for (const result of settled) {
           if (result.status === "fulfilled") offs.push(result.value);
@@ -792,6 +799,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       const items = [...before, ...view.items];
       set({ sessions: { ...get().sessions, [id]: opened({ session: id, items, more: false, complete: true }) } });
       return { kind: "turn", id, instructions: view.instructions, ended: view.ended, last: items.at(-1)?.pos ?? null };
+    },
+    readContext(session) {
+      return ipc().readContext(session);
     },
     openImage(image) {
       set({ image });

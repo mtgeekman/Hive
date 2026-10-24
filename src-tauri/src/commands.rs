@@ -305,6 +305,13 @@ pub async fn set_effort(hive: Hold<'_>, session: String, level: String) -> Resul
     hive.engine().set_effort(&session, &level).await
 }
 
+/// Asks the session's running process what fills its context; the answer comes as the
+/// `context-usage` event. Refused when no process runs: reading never starts one.
+#[tauri::command]
+pub async fn read_context(hive: Hold<'_>, session: String) -> Result<(), String> {
+    hive.engine().read_context(&session).await
+}
+
 #[tauri::command]
 pub async fn set_mode(hive: Hold<'_>, session: String, mode: String) -> Result<(), String> {
     hive.engine().set_mode(&session, &mode).await

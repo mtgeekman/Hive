@@ -7,6 +7,7 @@ import type {
   Item,
   LiveState,
   Outgoing,
+  ContextBreakdown,
   PermissionCard,
   PlanUsage,
   Question,
@@ -36,6 +37,8 @@ export type FakeLive = {
   onGrew(handler: (event: GrewEvent) => void): Promise<Unsubscribe>;
   onCloseAsked(handler: (asked: CloseAsked) => void): Promise<Unsubscribe>;
   onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
+  onContext(handler: (breakdown: ContextBreakdown) => void): Promise<Unsubscribe>;
+  readContext(session: string): Promise<void>;
   /** The live state as the engine holds it. */
   liveState(session: string): LiveState | undefined;
   /** Streams `text` as the session's reply, lands the prompt and the reply, and ends the turn. */
@@ -58,6 +61,8 @@ export type FakeLive = {
   emitState(state: LiveState): void;
   /** Delivers the plan's usage as the shell's event would. */
   emitUsage(usage: PlanUsage): void;
+  /** Delivers a context breakdown as the shell's event would. */
+  emitContext(breakdown: ContextBreakdown): void;
 };
 
 export type LiveOptions = {
@@ -121,6 +126,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
   const grewHandlers = new Set<(event: GrewEvent) => void>();
   const closeHandlers = new Set<(asked: CloseAsked) => void>();
   const usageHandlers = new Set<(usage: PlanUsage) => void>();
+  const contextHandlers = new Set<(breakdown: ContextBreakdown) => void>();
   let revision = 0;
   let serial = 0;
 
@@ -334,6 +340,37 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     onGrew: (handler) => listener(grewHandlers, handler),
     onCloseAsked: (handler) => listener(closeHandlers, handler),
     onPlanUsage: (handler) => listener(usageHandlers, handler),
+    onContext: (handler) => listener(contextHandlers, handler),
+
+    // As the engine does: a session with no process is refused, and none is started for it.
+    async readContext(session) {
+      calls.push(`readContext ${session}`);
+      if (states.get(session)?.process.kind !== "live") throw "The session has no process running.";
+      const part = (name: string, tokens: number, kind = "used") => ({ name, tokens, kind });
+      const breakdown: ContextBreakdown = {
+        session,
+        total: 24_436,
+        max: 1_000_000,
+        autoCompactAt: 967_000,
+        parts: [
+          part("System prompt", 3276),
+          part("System tools", 14_972),
+          part("System tools (deferred)", 15_502, "deferred"),
+          part("Skills", 2239),
+          part("Messages", 3949),
+          part("Autocompact buffer", 33_000, "buffer"),
+          part("Free space", 942_564, "free"),
+        ],
+        messages: [part("Attachments", 3800), part("Claude's replies", 7), part("Your messages", 6)],
+        skills: [part("dataviz", 482), part("claude-api", 361), part("code-review", 331)],
+        readMs: Date.now(),
+      };
+      setTimeout(() => contextHandlers.forEach((h) => h(breakdown)), 0);
+    },
+
+    emitContext(breakdown) {
+      for (const handler of contextHandlers) handler(breakdown);
+    },
 
     emitUsage(usage) {
       for (const handler of usageHandlers) handler(usage);

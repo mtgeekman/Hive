@@ -10,6 +10,7 @@ import type {
   Change,
   Choice,
   CliStatus,
+  ContextBreakdown,
   Counters,
   Focus,
   LiveState,
@@ -112,6 +113,11 @@ export interface Ipc {
   interrupt(session: string): Promise<void>;
   setModel(session: string, model: string): Promise<void>;
   setEffort(session: string, level: string): Promise<void>;
+  /**
+   * Asks the session's running process what fills its context; the answer comes as
+   * `onContext`. Refused when no process runs: reading never starts one.
+   */
+  readContext(session: string): Promise<void>;
   setMode(session: string, mode: string): Promise<void>;
   stopSession(session: string): Promise<void>;
   /** Where the session is live: one live elsewhere opens read-only, with Fork. */
@@ -165,6 +171,8 @@ export interface Ipc {
   onTerminalState(handler: (info: TerminalInfo) => void): Promise<Unsubscribe>;
   /** A process Hive runs reported the plan's usage limits. */
   onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
+  /** A session's process said what fills its context, as `readContext` asked. */
+  onContext(handler: (breakdown: ContextBreakdown) => void): Promise<Unsubscribe>;
 }
 
 /** A channel that hands each raw message (an `ArrayBuffer`) to `output` as bytes. */
@@ -212,6 +220,7 @@ export const tauriIpc: Ipc = {
   interrupt: (session) => invoke("interrupt", { session }),
   setModel: (session, model) => invoke("set_model", { session, model }),
   setEffort: (session, level) => invoke("set_effort", { session, level }),
+  readContext: (session) => invoke("read_context", { session }),
   setMode: (session, mode) => invoke("set_mode", { session, mode }),
   stopSession: (session) => invoke("stop_session", { session }),
   whereabouts: (session) => invoke("whereabouts", { session }),
@@ -232,6 +241,7 @@ export const tauriIpc: Ipc = {
   onHistory: (handler) => subscribe("session-history", handler),
   onLive: (handler) => subscribe("live-state", handler),
   onPlanUsage: (handler) => subscribe("plan-usage", handler),
+  onContext: (handler) => subscribe("context-usage", handler),
   onText: (handler) => subscribe("live-text", handler),
   onGrew: (handler) => subscribe("session-grew", handler),
   onCloseAsked: (handler) => subscribe("close-asked", handler),

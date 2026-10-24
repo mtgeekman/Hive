@@ -36,6 +36,8 @@ pub(super) enum Effect {
     Text(TextDelta),
     /// The plan's usage windows, from the CLI's rate limit line.
     Usage(hive_protocol::event::UsageWindows),
+    /// What fills the context, as `get_context_usage` answered.
+    Context(Box<hive_protocol::control::ContextUsage>),
 }
 
 pub(super) struct LiveSession {
@@ -59,6 +61,8 @@ pub(super) struct LiveSession {
     pub changed: bool,
     /// A `get_settings` is on its way: another read waits for its answer.
     reading_effort: bool,
+    /// A `get_context_usage` is on its way: another ask waits for its answer.
+    reading_context: bool,
     /// A message of this turn typed `/effort`: the level is read once the turn ends.
     effort_typed: bool,
 }
@@ -83,6 +87,7 @@ impl LiveSession {
             follow_until: None,
             changed: true,
             reading_effort: false,
+            reading_context: false,
             effort_typed: false,
         }
     }
@@ -270,6 +275,15 @@ impl LiveSession {
         vec![self.ask(Request::GetSettings, now)]
     }
 
+    /// Asks what fills the context, unless an ask is already on its way.
+    pub fn read_context(&mut self, now: Instant) -> Vec<Effect> {
+        if self.reading_context {
+            return Vec::new();
+        }
+        self.reading_context = true;
+        vec![self.ask(Request::GetContextUsage, now)]
+    }
+
     pub fn set_mode(&mut self, mode: &str, now: Instant) -> Vec<Effect> {
         self.last_used = now;
         vec![self.ask(
@@ -427,7 +441,8 @@ impl LiveSession {
                     request.subtype()
                 ));
             }
-            Reply::Interrupt { .. } | Reply::McpStatus(_) | Reply::ContextUsage(_) => {}
+            Reply::ContextUsage(usage) => return vec![Effect::Context(Box::new(usage))],
+            Reply::Interrupt { .. } | Reply::McpStatus(_) => {}
         }
         Vec::new()
     }
@@ -663,8 +678,10 @@ impl LiveSession {
     /// One of Hive's requests is done with, answered or timed out: a read of the effort level
     /// waiting on it goes again.
     fn settled(&mut self, request: &Request) {
-        if *request == Request::GetSettings {
-            self.reading_effort = false;
+        match request {
+            Request::GetSettings => self.reading_effort = false,
+            Request::GetContextUsage => self.reading_context = false,
+            _ => {}
         }
     }
 
@@ -715,6 +732,7 @@ impl LiveSession {
         // The next process starts at the level it is given, or one unknown until read.
         self.state.effort = None;
         self.reading_effort = false;
+        self.reading_context = false;
         self.effort_typed = false;
         // Its side jobs ran in its process tree, which is gone now (review R3).
         for job in &mut self.state.jobs {

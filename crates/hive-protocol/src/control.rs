@@ -171,10 +171,11 @@ pub struct Applied {
     pub effort: Option<String>,
 }
 
-/// What `get_context_usage` returns, typed for a context readout; the rest of the reply
-/// (categories, the message breakdown, the grid) is not read. Nothing sends the request yet: the
-/// composer's readout is `SessionFacts::context`, read from the transcript. Shape from probe p03
-/// on 2.1.296.
+/// What `get_context_usage` returns, typed for the right panel's breakdown (Phase 7b.3): the
+/// totals, the CLI's own parts, the messages part by kind and the skills listed. The rest (the
+/// grid, memory files, MCP tools and agents, which p34 recorded empty) is not read. Shape from
+/// probes p03 (2.1.296 and 2.1.305) and p34 (2.1.305). A list or a group that does not read is
+/// empty, and the totals still read.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ContextUsage {
     #[serde(rename = "totalTokens")]
@@ -186,6 +187,62 @@ pub struct ContextUsage {
     pub percentage: Option<f64>,
     #[serde(default, rename = "autoCompactThreshold")]
     pub auto_compact_threshold: Option<u64>,
+    #[serde(default, deserialize_with = "crate::json::or_default")]
+    pub categories: Vec<ContextCategory>,
+    #[serde(
+        default,
+        rename = "messageBreakdown",
+        deserialize_with = "crate::json::or_default"
+    )]
+    pub message_breakdown: MessageBreakdown,
+    #[serde(default, deserialize_with = "crate::json::or_default")]
+    pub skills: ContextSkills,
+}
+
+/// One of the CLI's parts of the context: the system prompt, its tools, skills, messages, the
+/// autocompact buffer, the space left.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ContextCategory {
+    pub name: String,
+    #[serde(default)]
+    pub tokens: u64,
+    /// `used`, `deferred` (tools loaded only when asked for), `buffer` or `free`, as written.
+    #[serde(default)]
+    pub kind: Option<String>,
+}
+
+/// The messages part by kind of message.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageBreakdown {
+    #[serde(default)]
+    pub tool_call_tokens: u64,
+    #[serde(default)]
+    pub tool_result_tokens: u64,
+    #[serde(default)]
+    pub attachment_tokens: u64,
+    #[serde(default)]
+    pub assistant_message_tokens: u64,
+    #[serde(default)]
+    pub user_message_tokens: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ContextSkills {
+    /// Each skill's frontmatter as the model is given it.
+    #[serde(
+        default,
+        rename = "skillFrontmatter",
+        deserialize_with = "crate::json::or_default"
+    )]
+    pub listed: Vec<ListedSkill>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ListedSkill {
+    pub name: String,
+    #[serde(default)]
+    pub tokens: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -800,6 +857,9 @@ mod tests {
                 max_tokens: 1000000,
                 percentage: Some(3.0),
                 auto_compact_threshold: Some(967000),
+                categories: Vec::new(),
+                message_breakdown: MessageBreakdown::default(),
+                skills: ContextSkills::default(),
             }))
         );
         let (id2, _) = requests.send(Request::GetContextUsage);
@@ -811,6 +871,57 @@ mod tests {
             requests.resolve(changed).unwrap().reply,
             Ok(Reply::BadShape { .. })
         ));
+    }
+
+    /// As p34 recorded it after a turn (2.1.305): the parts, the messages by kind and the skills.
+    #[test]
+    fn context_usage_reads_the_parts_the_messages_and_the_skills() {
+        let read = |payload: Value| match Request::GetContextUsage.reply(payload) {
+            Reply::ContextUsage(usage) => usage,
+            other => panic!("{other:?}"),
+        };
+        let usage = read(json!({
+            "totalTokens": 24436, "maxTokens": 1000000, "autoCompactThreshold": 967000,
+            "categories": [
+                {"id": "system_prompt", "name": "System prompt", "tokens": 3276, "color": "promptBorder", "kind": "used"},
+                {"id": "system_tools_deferred", "name": "System tools (deferred)", "tokens": 15502, "isDeferred": true, "kind": "deferred"},
+                {"id": "messages", "name": "Messages", "tokens": 3949, "kind": "used"}],
+            "messageBreakdown": {"toolCallTokens": 0, "toolResultTokens": 0, "attachmentTokens": 26501,
+                                 "assistantMessageTokens": 7, "userMessageTokens": 6, "toolCallsByType": []},
+            "skills": {"totalSkills": 2, "tokens": 511, "skillFrontmatter": [
+                {"name": "dataviz", "source": "built-in", "tokens": 482},
+                {"name": "hive-probe", "source": "projectSettings", "path": "E:/s/SKILL.md", "tokens": 29}]}
+        }));
+        let parts: Vec<(&str, u64, Option<&str>)> = usage
+            .categories
+            .iter()
+            .map(|c| (c.name.as_str(), c.tokens, c.kind.as_deref()))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("System prompt", 3276, Some("used")),
+                ("System tools (deferred)", 15502, Some("deferred")),
+                ("Messages", 3949, Some("used"))
+            ]
+        );
+        assert_eq!(usage.message_breakdown.attachment_tokens, 26501);
+        assert_eq!(usage.message_breakdown.user_message_tokens, 6);
+        assert_eq!(usage.skills.listed[1].name, "hive-probe");
+        // A part that does not read empties its list; the totals still read.
+        let odd = read(
+            json!({"totalTokens": 5, "maxTokens": 10, "categories": [{"tokens": 1}],
+                              "messageBreakdown": "none", "skills": {"skillFrontmatter": 3}}),
+        );
+        assert_eq!(
+            (
+                odd.total_tokens,
+                odd.categories.len(),
+                odd.skills.listed.len()
+            ),
+            (5, 0, 0)
+        );
+        assert_eq!(odd.message_breakdown, MessageBreakdown::default());
     }
 
     #[test]

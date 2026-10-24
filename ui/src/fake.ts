@@ -459,6 +459,8 @@ export function createFake(options: FakeOptions = {}): Fake {
     onGrew: live.onGrew,
     onCloseAsked: live.onCloseAsked,
     onPlanUsage: live.onPlanUsage,
+    onContext: live.onContext,
+    readContext: live.readContext,
     terminal,
     terminalStart: terminal.terminalStart,
     terminalAttach: terminal.terminalAttach,

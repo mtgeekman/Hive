@@ -19,6 +19,22 @@ where
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
+/// For `#[serde(default, deserialize_with = "or_none")]`: a value that does not read as `T` reads
+/// as none, and the line around it still reads.
+pub fn or_none<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(T::deserialize(serde_json::Value::deserialize(d)?).ok())
+}
+
+/// For `#[serde(default, deserialize_with = "or_default")]` on a list or a group of counts: one
+/// that does not read as `T` reads as the default, and the reply around it still reads.
+pub fn or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
+    d: D,
+) -> Result<T, D::Error> {
+    Ok(T::deserialize(serde_json::Value::deserialize(d)?).unwrap_or_default())
+}
+
 /// Parses `line` as `T`; on failure, retries with lone surrogate escapes replaced. Returns the
 /// value and the number of escapes replaced (0 when the line parsed as written). The error is
 /// always the one from the line as written.

@@ -1,0 +1,131 @@
+// The context, and what fills it (Phase 7b.3, decided 2026-10-24): the right panel's Context row
+// opens into the breakdown the session's process gives (`get_context_usage`), asked when the row
+// opens and again as each turn ends while it is open, never by itself. A session with no process
+// running shows the transcript's total only: opening the row never starts a process (pillar 2).
+
+import { useEffect, useState } from "react";
+import type { ContextBreakdown, ContextPart, LiveState } from "../generated/core";
+import { errorText } from "../ipc";
+import { useHive } from "../store";
+import { tokens } from "./format";
+
+/** A part's share of the context's room, in words: "1.5%", "<0.1%". */
+export function share(part: number, max: number): string {
+  if (max <= 0) return "";
+  const percent = (part / max) * 100;
+  if (percent > 0 && percent < 0.1) return "<0.1%";
+  return `${percent < 10 ? percent.toFixed(1).replace(/\.0$/, "") : Math.round(percent)}%`;
+}
+
+/** The Context fact: the transcript's total, opening into the breakdown. */
+export function ContextFact({ session, total, live }: { session: string; total: number | null; live: LiveState | undefined }) {
+  const [open, setOpen] = useState(false);
+  const breakdown = useHive((s) => s.contexts[session]);
+  const readContext = useHive((s) => s.readContext);
+  const [problem, setProblem] = useState<string | null>(null);
+  // A process that has answered `initialize`, as p34 asked it.
+  const running = live?.process.kind === "live" && live.info !== null;
+  const turns = live?.turns ?? 0;
+  // Asked when it opens, when a process starts while it is open, and as each turn ends.
+  useEffect(() => {
+    if (!open || !running) return;
+    let current = true;
+    readContext(session).then(
+      () => {
+        if (current) setProblem(null);
+      },
+      (e: unknown) => {
+        if (current) setProblem(errorText(e));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [open, running, turns, session, readContext]);
+  return (
+    <>
+      <dt>Context</dt>
+      <dd>
+        <button type="button" className="context-toggle" aria-expanded={open} aria-label={`Context: ${total !== null ? tokens(total) : "unknown"}`} onClick={() => setOpen(!open)}>
+          {total !== null ? tokens(total) : "Unknown"}
+        </button>
+      </dd>
+      {open && (
+        <dd className="context-detail">
+          {!running ? (
+            <p className="panel-empty">Hive reads what fills the context from the session's process, and none is running.</p>
+          ) : problem ? (
+            <p className="panel-empty">Hive could not read what fills the context: {problem}</p>
+          ) : breakdown ? (
+            <Breakdown breakdown={breakdown} />
+          ) : (
+            <p className="panel-empty">Reading the context{"…"}</p>
+          )}
+        </dd>
+      )}
+    </>
+  );
+}
+
+function Breakdown({ breakdown }: { breakdown: ContextBreakdown }) {
+  const [skills, setSkills] = useState(false);
+  const { total, max, parts } = breakdown;
+  return (
+    <>
+      <p className="context-total">
+        {tokens(total)} of {tokens(max).replace(" tokens", "")} ({share(total, max)})
+        {breakdown.autoCompactAt !== null && <span className="context-note"> · compacts at {tokens(breakdown.autoCompactAt).replace(" tokens", "")}</span>}
+      </p>
+      <div className="context-bar" aria-hidden="true">
+        {parts
+          .filter((p) => p.kind !== "free")
+          .map((p, i) => (
+            <span key={i} className={`context-seg ${p.kind}`} style={{ width: `${(p.tokens / Math.max(1, max)) * 100}%` }} />
+          ))}
+      </div>
+      <ul className="context-parts" aria-label="What fills the context">
+        {parts.map((p, i) => (
+          <li key={i}>
+            <Row part={p} max={max} />
+            {p.name === "Messages" && breakdown.messages.length > 0 && (
+              <ul className="context-sub" aria-label="The messages, by kind">
+                {breakdown.messages.map((m, j) => (
+                  <li key={j}>
+                    <Row part={m} max={max} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+      {breakdown.skills.length > 0 && (
+        <>
+          <button type="button" className="panel-more" aria-expanded={skills} onClick={() => setSkills(!skills)}>
+            Skills listed ({breakdown.skills.length})
+          </button>
+          {skills && (
+            <ul className="context-sub" aria-label="The skills listed">
+              {breakdown.skills.map((s, i) => (
+                <li key={i}>
+                  <Row part={s} max={max} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function Row({ part, max }: { part: ContextPart; max: number }) {
+  return (
+    <span className={`context-row ${part.kind}`}>
+      <span className={`context-key ${part.kind}`} aria-hidden="true" />
+      <span className="context-name">{part.name}</span>
+      <span className="context-tokens mono">{tokens(part.tokens).replace(" tokens", "")}</span>
+      <span className="context-share mono">{share(part.tokens, max)}</span>
+    </span>
+  );
+}

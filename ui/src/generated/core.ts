@@ -381,6 +381,40 @@ used: number,
  */
 resetsAt: number | null, };
 
+export type ContextBreakdown = { session: string, 
+/**
+ * Tokens in the context, and the most it holds.
+ */
+total: number, max: number, 
+/**
+ * Where the CLI compacts the conversation by itself.
+ */
+autoCompactAt: number | null, 
+/**
+ * The CLI's own parts, in its order: the system prompt, its tools, skills, messages, the
+ * autocompact buffer and the space left.
+ */
+parts: Array<ContextPart>, 
+/**
+ * The messages part by kind of message, the largest first; kinds with none left out.
+ */
+messages: Array<ContextPart>, 
+/**
+ * The skills listed to the model, the largest first.
+ */
+skills: Array<ContextPart>, 
+/**
+ * When Hive read it, in milliseconds since the Unix epoch.
+ */
+readMs: number, };
+
+export type ContextPart = { name: string, tokens: number, 
+/**
+ * `used`, `deferred` (tools loaded only when asked for), `buffer` or `free`, as the CLI
+ * says; `used` when it says nothing.
+ */
+kind: string, };
+
 export type Index = { 
 /**
  * By folder name.

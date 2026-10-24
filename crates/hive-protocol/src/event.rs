@@ -344,16 +344,20 @@ pub struct RateLimitInfo {
     pub rate_limit_type: Option<String>,
     /// How much of the plan's usage windows is used (`unifiedWindows`; 2.1.296 and 2.1.305).
     /// One that does not read leaves the rest of the line as read.
-    #[serde(default, rename = "unifiedWindows", deserialize_with = "or_none")]
+    #[serde(
+        default,
+        rename = "unifiedWindows",
+        deserialize_with = "crate::json::or_none"
+    )]
     pub windows: Option<UsageWindows>,
 }
 
 /// The plan's usage windows, each read on its own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct UsageWindows {
-    #[serde(default, deserialize_with = "or_none")]
+    #[serde(default, deserialize_with = "crate::json::or_none")]
     pub five_hour: Option<UsageWindow>,
-    #[serde(default, deserialize_with = "or_none")]
+    #[serde(default, deserialize_with = "crate::json::or_none")]
     pub seven_day: Option<UsageWindow>,
 }
 
@@ -364,12 +368,6 @@ pub struct UsageWindow {
     /// Seconds since the Unix epoch.
     #[serde(default, rename = "resetsAt")]
     pub resets_at: Option<i64>,
-}
-
-/// For `#[serde(default, deserialize_with = "or_none")]`: a value that does not read as `T` reads
-/// as none, and the line around it still reads.
-fn or_none<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
-    Ok(T::deserialize(Value::deserialize(d)?).ok())
 }
 
 /// Parses one stdout line. Never fails and never panics; see the module docs.

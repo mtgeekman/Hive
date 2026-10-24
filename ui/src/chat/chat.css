@@ -1459,6 +1459,97 @@
   overflow-wrap: anywhere;
 }
 
+/* The Context fact opens into what fills the context (Phase 7b.3). */
+.context-toggle {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.facts dd.context-detail {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
+
+.context-total {
+  margin: 0 0 6px;
+  color: var(--text-soft);
+}
+
+.context-note {
+  color: var(--text-faint);
+}
+
+.context-bar {
+  display: flex;
+  height: 6px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--hairline);
+}
+
+.context-seg.used,
+.context-key.used {
+  background: var(--blue);
+}
+
+.context-seg.deferred,
+.context-key.deferred {
+  background: var(--idle);
+}
+
+.context-seg.buffer,
+.context-key.buffer {
+  background: var(--honey-edge);
+}
+
+.context-key.free {
+  background: var(--hairline);
+}
+
+.context-parts,
+.context-sub {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.context-sub {
+  padding-left: 14px;
+}
+
+.context-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto 44px;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.context-key {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.context-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-tokens,
+.context-share {
+  text-align: right;
+  color: var(--text-faint);
+}
+
 .panel-empty {
   margin: 0;
   font-size: 13px;
