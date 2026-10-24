@@ -22,27 +22,42 @@ export function until(ms: number): string {
   return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
-/** A window's words: how much is used, when it starts again, and, kept from before, since when. */
-export function windowText(long: string, window: UsageWindow, seenMs: number, fresh: boolean, now: number): string {
-  const parts = [`${long} limit: ${Math.round(window.used * 100)}% used`];
-  if (window.resetsAt !== null) {
-    const at = window.resetsAt * 1000;
-    if (at <= now) {
-      parts.push(fresh ? "starting again now" : "has started again since");
-    } else {
+/** A report older than this says when it was seen, though this run read it (review RV2). */
+export const STALE_MS = 10 * 60_000;
+
+/** Whether a window has started again since it was seen: what it held then is gone. */
+function restarted(window: UsageWindow, now: number): boolean {
+  return window.resetsAt !== null && window.resetsAt * 1000 <= now;
+}
+
+/**
+ * A window's words: how much is used and when it starts again, or, once it has, what it held
+ * before; and since when, for a report from before this run or older than [`STALE_MS`].
+ */
+export function windowText(long: string, window: UsageWindow, seenMs: number, current: boolean, now: number): string {
+  const used = Math.round(window.used * 100);
+  const parts: string[] = [];
+  if (restarted(window, now)) {
+    parts.push(`${long} limit: has started again since (${used}% used before)`);
+  } else {
+    parts.push(`${long} limit: ${used}% used`);
+    if (window.resetsAt !== null) {
+      const at = window.resetsAt * 1000;
       const day = at - now >= 86_400_000;
       const clock = new Date(at).toLocaleString([], day ? { weekday: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
       parts.push(`resets ${clock} (in ${until(at - now)})`);
     }
   }
-  if (!fresh) parts.push(`as of ${ago(seenMs, now)}`);
+  if (!current) parts.push(`as of ${ago(seenMs, now)}`);
   return parts.join(" · ");
 }
 
-function Window({ name, long, window, seenMs, fresh, now }: { name: string; long: string; window: UsageWindow; seenMs: number; fresh: boolean; now: number }) {
-  const percent = Math.round(window.used * 100);
-  const text = windowText(long, window, seenMs, fresh, now);
-  const level = window.used >= FULL ? " full" : window.used >= HIGH ? " high" : "";
+function Window({ name, long, window, seenMs, current, now }: { name: string; long: string; window: UsageWindow; seenMs: number; current: boolean; now: number }) {
+  // A window that has started again is drawn empty: what it held is gone.
+  const shown = restarted(window, now) ? 0 : window.used;
+  const percent = Math.round(shown * 100);
+  const text = windowText(long, window, seenMs, current, now);
+  const level = shown >= FULL ? " full" : shown >= HIGH ? " high" : "";
   return (
     <span className="usage-window" title={text}>
       <span className="usage-name">{name}</span>
@@ -66,10 +81,12 @@ export function Usage() {
   const fresh = useHive((s) => s.usageFresh);
   const now = useNow();
   if (!usage || (!usage.fiveHour && !usage.sevenDay)) return null;
+  // Read this run is not enough: an idle afternoon makes a morning's report old (review RV2).
+  const current = fresh && now - usage.seenMs < STALE_MS;
   return (
-    <span className={`chip usage${fresh ? "" : " stale"}`}>
-      {usage.fiveHour && <Window name="5h" long="5-hour" window={usage.fiveHour} seenMs={usage.seenMs} fresh={fresh} now={now} />}
-      {usage.sevenDay && <Window name="7d" long="7-day" window={usage.sevenDay} seenMs={usage.seenMs} fresh={fresh} now={now} />}
+    <span className={`chip usage${current ? "" : " stale"}`}>
+      {usage.fiveHour && <Window name="5h" long="5-hour" window={usage.fiveHour} seenMs={usage.seenMs} current={current} now={now} />}
+      {usage.sevenDay && <Window name="7d" long="7-day" window={usage.sevenDay} seenMs={usage.seenMs} current={current} now={now} />}
     </span>
   );
 }

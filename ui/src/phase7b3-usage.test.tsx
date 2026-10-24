@@ -82,7 +82,8 @@ describe("the plan's usage", () => {
     await start({ version: 1, timelineZoom: null, planUsage: usage(0.9, 0.5, NOW - 8 * HOUR, NOW - HOUR) });
     const five = await screen.findByRole("meter", { name: "5-hour limit" });
     expect(five.getAttribute("aria-valuetext")).toMatch(/has started again since/);
-    expect(five.className).toContain("high");
+    // Drawn empty since review RV2: what it held before it started again is gone.
+    expect(five.className).not.toContain("high");
   });
 
   test("none known shows no bars", async () => {
