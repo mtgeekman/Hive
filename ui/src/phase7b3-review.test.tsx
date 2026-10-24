@@ -214,3 +214,45 @@ describe("RV10: Esc", () => {
     expect(screen.getByRole("dialog", { name: /^Image 1 of 1/ })).toBeDefined();
   });
 });
+
+describe("RR1 (re-review): Esc from inside the terminal", () => {
+  /** A key press from the terminal's screen, as xterm's text box sends it. */
+  function escapeInTerminal() {
+    const screenEl = document.createElement("div");
+    screenEl.className = "terminal-screen";
+    const input = document.createElement("textarea");
+    screenEl.appendChild(input);
+    document.body.appendChild(screenEl);
+    fireEvent.keyDown(input, { key: "Escape" });
+    screenEl.remove();
+  }
+
+  test("closes the image over the window, which the terminal sits under", async () => {
+    const image: AttachmentRef = { kind: "image", mediaType: "image/png", title: null, source: { offset: 200, len: 64, block: 0, part: 1 } };
+    const conversation = await openAtlas(
+      (f) => {
+        f.payload = async () => ({ kind: "data", mediaType: "image/png", base64: "IMG" });
+      },
+      [reply("reply:x", 0, [call("t1", "mcp__browser__screenshot", { result: { text: preview("Took it.", 200), isError: false, images: [image], time: at(1), detail: null, launched: false, task: null } })])],
+    );
+    fireEvent.click(await within(conversation).findByRole("button", { name: /^Open image 1 of 1/ }));
+    await screen.findByRole("dialog", { name: /^Image 1 of 1/ });
+    escapeInTerminal();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Image/ })).toBeNull());
+  });
+
+  test("answers the close dialog", async () => {
+    await openAtlas();
+    act(() => fake.live.askClose());
+    await screen.findByRole("alertdialog");
+    escapeInTerminal();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  test("still goes to the shell when nothing is over the window", async () => {
+    await openAtlas();
+    escapeInTerminal();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useHive.getState().view.kind).toBe("session");
+  });
+});
