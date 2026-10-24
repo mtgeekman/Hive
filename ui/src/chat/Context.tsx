@@ -77,8 +77,10 @@ function Breakdown({ breakdown }: { breakdown: ContextBreakdown }) {
         {breakdown.autoCompactAt !== null && <span className="context-note"> · compacts at {tokens(breakdown.autoCompactAt).replace(" tokens", "")}</span>}
       </p>
       <div className="context-bar" aria-hidden="true">
+        {/* What is in the context only: deferred tools load when asked for, and the buffer is
+            room kept free (review RV4). */}
         {parts
-          .filter((p) => p.kind !== "free")
+          .filter((p) => p.kind === "used")
           .map((p, i) => (
             <span key={i} className={`context-seg ${p.kind}`} style={{ width: `${(p.tokens / Math.max(1, max)) * 100}%` }} />
           ))}
