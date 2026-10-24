@@ -144,6 +144,8 @@ function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
         {/* The job opens on the row; the call that started it, here (review RV6). */}
         <OpenCall session={session} call={call} />
       </div>
+      {/* As a plain row shows them (7b.3 review RV8). */}
+      {call.result && call.result.images.length > 0 && <Thumbnails session={session} images={call.result.images} />}
       {call.reports.length > 0 ? (
         <HandedBack session={session} call={call} />
       ) : call.result?.isError ? (
