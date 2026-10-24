@@ -78,6 +78,7 @@ async function openWith(calls: ToolCall[]) {
         started: c.time,
         ended: c.result?.time ?? null,
         failed: c.result?.isError ?? false,
+        error: c.result?.isError ? c.result.text.text.split("\n")[0]! : null,
         job: c.job,
         inputBytes: c.input.fullLen,
         outputBytes: c.result?.text.fullLen ?? null,

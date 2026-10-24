@@ -35,6 +35,7 @@ function record(id: string, item: string, start: number, end: number | null): Ca
     started: at(start),
     ended: end === null ? null : at(end),
     failed: false,
+    error: null,
     job: null,
     inputBytes: 10,
     outputBytes: end === null ? null : 20,

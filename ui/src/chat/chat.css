@@ -591,6 +591,45 @@
   color: var(--text-faint);
 }
 
+/* The calls table's filter bar, and a failed call's error under it (Phase 7b.3). */
+.calls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.calls-bar select,
+.calls-search {
+  padding: 4px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--text);
+  font: inherit;
+}
+
+.calls-search {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.calls-failed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-soft);
+}
+
+.calls-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--coral);
+}
+
 .timeline-tools {
   display: flex;
   align-items: baseline;

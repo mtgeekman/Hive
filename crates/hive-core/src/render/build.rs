@@ -29,10 +29,10 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use super::{
-    Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, Handback, Item,
-    ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES, PayloadRef, Preview,
-    Prompt, Reply, ReplyBlock, Report, SUBJECT_BYTES, SessionFacts, SideJob, ToolCall, ToolDetail,
-    ToolOutcome, Unreadable,
+    Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, ERROR_CHARS,
+    Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES,
+    PayloadRef, Preview, Prompt, Reply, ReplyBlock, Report, SUBJECT_BYTES, SessionFacts, SideJob,
+    ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
@@ -1094,6 +1094,7 @@ impl Transcript {
                         started: self.recs[r].time.as_deref().map(str::to_owned),
                         ended: read.and_then(|(_, at)| at).map(str::to_owned),
                         failed: read.is_some_and(|(o, _)| o.is_error),
+                        error: read.and_then(|(o, _)| o.is_error.then(|| first_line(&o.text.text))),
                         job: job.map(|(kind, _)| kind.to_owned()),
                         input_bytes: call.input.full_len,
                         output_bytes: read.map(|(o, _)| o.text.full_len),
@@ -1801,6 +1802,22 @@ fn job(name: &str, background: bool) -> Option<(&'static str, bool)> {
         "Monitor" => Some(("shell", true)),
         _ => None,
     }
+}
+
+/// A failed call's error as its record carries it: the first line with text, cut to
+/// [`ERROR_CHARS`] characters with an ellipsis.
+fn first_line(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default();
+    if line.chars().count() <= ERROR_CHARS {
+        return line.to_owned();
+    }
+    let mut cut: String = line.chars().take(ERROR_CHARS - 1).collect();
+    cut.push('…');
+    cut
 }
 
 /// The right panel's entry for the side job of `kind` that `call` started at `started`,

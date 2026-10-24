@@ -635,6 +635,7 @@ export function createFake(options: FakeOptions = {}): Fake {
                       started: b.time,
                       ended: b.result?.time ?? null,
                       failed: b.result?.isError ?? false,
+                      error: b.result?.isError ? (b.result.text.text.split("\n").find((l) => l.trim() !== "") ?? "") : null,
                       job: b.job,
                       inputBytes: b.input.fullLen,
                       outputBytes: b.result?.text.fullLen ?? null,

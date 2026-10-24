@@ -15,6 +15,7 @@ function call(id: string, name: string, start: number, end: number | null, extra
     started: at(start),
     ended: end === null ? null : at(end),
     failed: false,
+    error: null,
     job: null,
     inputBytes: 10,
     outputBytes: end === null ? null : 20,

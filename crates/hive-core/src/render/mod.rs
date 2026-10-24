@@ -16,8 +16,11 @@ use ts_rs::TS;
 pub use build::{Diagnostics, SessionMeta, Transcript};
 pub(crate) use build::{command_output, patch_lines, text_of, tool_result_text};
 
+/// The most of a failed call's error a [`CallRecord`] carries, in characters.
+pub const ERROR_CHARS: usize = 200;
+
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 6;
+pub const RENDER_MODEL_VERSION: u32 = 7;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -188,6 +191,9 @@ pub struct CallRecord {
     pub ended: Option<String>,
     /// The result says the tool failed.
     pub failed: bool,
+    /// A failed call's error: its result's first line, cut to [`ERROR_CHARS`] (Phase 7b.3, so
+    /// the table shows why without opening each call); `None` for a call that did not fail.
+    pub error: Option<String>,
     /// The side job it started (`agent`, `shell`), as on the call.
     pub job: Option<String>,
     /// The input's bytes, and the result's text's once read.

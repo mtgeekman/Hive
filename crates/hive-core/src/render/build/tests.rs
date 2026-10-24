@@ -926,3 +926,43 @@ fn one_call_reads_whole_with_its_result_and_reports() {
     assert_eq!(call.time.as_deref(), Some("2026-10-18T10:00:00.000Z#a1"));
     assert_eq!(t.call("t404"), None);
 }
+
+#[test]
+fn a_failed_calls_record_carries_its_errors_first_line_and_only_a_failed_one() {
+    let long = "x".repeat(400);
+    let failed = |uuid: &str, parent: &str, tool_id: &str, text: &str| {
+        extend(
+            envelope("user", uuid, Some(parent)),
+            json!({"message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id,
+                               "content": text, "is_error": true}]}, "sourceToolAssistantUUID": parent}),
+        )
+    };
+    let lines: Vec<String> = [
+        prompt("p1", None, "go"),
+        reply(
+            "a1",
+            "p1",
+            "m1",
+            json!([tool("t1", "Bash"), tool("t2", "Bash"), tool("t3", "Bash")]),
+        ),
+        failed(
+            "r1",
+            "a1",
+            "t1",
+            "Exit code 101\nerror[E0425]: cannot find value",
+        ),
+        failed("r2", "a1", "t2", &long),
+        result("r3", "a1", "a1", "t3", "fine\nsecond line"),
+    ]
+    .iter()
+    .map(|l| serde_json::to_string(l).unwrap())
+    .collect();
+    let calls = forward(&lines).calls();
+    assert_eq!(calls[0].error.as_deref(), Some("Exit code 101"));
+    let cut = calls[1].error.as_deref().unwrap();
+    assert!(cut.chars().count() <= 200 && cut.ends_with('…'), "{cut}");
+    assert_eq!(
+        calls[2].error, None,
+        "a call that did not fail carries none"
+    );
+}

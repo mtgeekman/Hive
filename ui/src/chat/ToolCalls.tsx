@@ -24,11 +24,30 @@ function outcome(call: CallRecord): string {
   return call.ended === null ? "no result" : "done";
 }
 
+/** Whether a call is one the table's filter bar lets through (Phase 7b.3). */
+export function passes(call: CallRecord, tool: string | null, failedOnly: boolean, query: string): boolean {
+  if (tool !== null && call.name !== tool) return false;
+  if (failedOnly && !call.failed) return false;
+  const words = query.trim().toLowerCase();
+  if (words === "") return true;
+  return [call.subject, call.error, call.name].some((text) => text?.toLowerCase().includes(words));
+}
+
 function CallTable({ calls, open }: { calls: CallRecord[]; open: (call: CallRecord) => void }) {
-  const [tool, setTool] = useState<string | null>(null);
+  const [tool, setToolOnly] = useState<string | null>(null);
+  const [failedOnly, setFailedOnly] = useState(false);
+  const [query, setQuery] = useState("");
   const [shown, setShown] = useState(CALLS_SHOWN);
   const all = useMemo(() => totals(calls), [calls]);
-  const listed = useMemo(() => (tool === null ? calls : calls.filter((c) => c.name === tool)).slice().reverse(), [calls, tool]);
+  const listed = useMemo(
+    () => calls.filter((c) => passes(c, tool, failedOnly, query)).reverse(),
+    [calls, tool, failedOnly, query],
+  );
+  // Each change of the filter starts the list from its newest calls again.
+  const setTool = (next: string | null) => {
+    setToolOnly(next);
+    setShown(CALLS_SHOWN);
+  };
   return (
     <>
       <table className="calls-table" aria-label="Calls per tool">
@@ -48,10 +67,7 @@ function CallTable({ calls, open }: { calls: CallRecord[]; open: (call: CallReco
                   type="button"
                   className="calls-filter mono"
                   aria-pressed={t.name === tool}
-                  onClick={() => {
-                    setTool(t.name === tool ? null : t.name);
-                    setShown(CALLS_SHOWN);
-                  }}
+                  onClick={() => setTool(t.name === tool ? null : t.name)}
                 >
                   {callName(t.name)}
                 </button>
@@ -63,9 +79,43 @@ function CallTable({ calls, open }: { calls: CallRecord[]; open: (call: CallReco
           ))}
         </tbody>
       </table>
+      <div className="calls-bar" role="group" aria-label="Filter the calls">
+        <select aria-label="Tool" value={tool ?? ""} onChange={(e) => setTool(e.target.value === "" ? null : e.target.value)}>
+          <option value="">Every tool</option>
+          {all.map((t) => (
+            <option key={t.name} value={t.name}>
+              {callName(t.name)}
+            </option>
+          ))}
+        </select>
+        <label className="calls-failed">
+          <input
+            type="checkbox"
+            checked={failedOnly}
+            onChange={(e) => {
+              setFailedOnly(e.target.checked);
+              setShown(CALLS_SHOWN);
+            }}
+          />
+          Failed only
+        </label>
+        <input
+          type="search"
+          className="calls-search"
+          aria-label="Search the calls"
+          placeholder="Search commands and errors"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setShown(CALLS_SHOWN);
+          }}
+        />
+      </div>
       <p className="sheet-note">
         {listed.length} {listed.length === 1 ? "call" : "calls"}
-        {tool === null ? "" : ` to ${callName(tool)}`}, the newest first
+        {tool === null ? "" : ` to ${callName(tool)}`}
+        {failedOnly ? " that failed" : ""}
+        {query.trim() === "" ? "" : ` matching “${query.trim()}”`}, the newest first
       </p>
       <table className="calls-table calls-list" aria-label="Calls">
         <thead>
@@ -84,6 +134,7 @@ function CallTable({ calls, open }: { calls: CallRecord[]; open: (call: CallReco
                 <button type="button" className="calls-open" onClick={() => open(call)}>
                   <span className="mono">{callName(call.name)}</span> <span className="calls-subject">{call.subject ?? ""}</span>
                 </button>
+                {call.error !== null && <div className="calls-error mono">{call.error}</div>}
               </td>
               <td className="mono">{duration(call.started, call.ended) ?? ""}</td>
               <td className="mono">{outcome(call)}</td>
