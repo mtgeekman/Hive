@@ -209,7 +209,9 @@ function SkillSheet({ session, job, root }: { session: string; job: SideJob; roo
     };
     const grew = () => {
       if (reading) again = true;
-      else if (last?.kind === "turn" && !last.ended) void read(last.last);
+      // A first read that failed is tried again (review RV5).
+      else if (last === null) void read(null);
+      else if (last.kind === "turn" && !last.ended) void read(last.last);
     };
     follow.current = grew;
     void read(null);
