@@ -81,6 +81,49 @@
   color: var(--text-faint);
 }
 
+/* The plan's usage limits beside the plan (Phase 7b.3): a small bar a window. */
+.chip.usage {
+  gap: 12px;
+}
+
+.chip.usage.stale {
+  color: var(--text-faint);
+}
+
+.usage-window {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.usage-bar {
+  position: relative;
+  width: 40px;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--chip-edge);
+}
+
+.usage-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--blue);
+}
+
+.usage-bar.high > span {
+  background: var(--honey);
+}
+
+.usage-bar.full > span {
+  background: var(--coral);
+}
+
+.chip.usage.stale .usage-bar > span {
+  opacity: 0.55;
+}
+
 .chip .side-job {
   width: 9px;
   height: 10px;

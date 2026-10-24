@@ -18,6 +18,8 @@ pub const LIVE_EVENT: &str = "live-state";
 pub const TEXT_EVENT: &str = "live-text";
 /// Rows read from a session's transcript as it grew.
 pub const GREW_EVENT: &str = "session-grew";
+/// A process Hive runs reported the plan's usage limits (Phase 7b.3).
+pub const USAGE_EVENT: &str = "plan-usage";
 /// The user asked to close Hive while a turn ran, a card waited or a terminal ran a command
 /// (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
@@ -63,6 +65,17 @@ pub async fn forward(
                 let _ = app.emit(TEXT_EVENT, delta);
             }
             Update::Grew { session } => follow(&app, &hive, session).await,
+            Update::Usage(usage) => {
+                let _ = app.emit(USAGE_EVENT, &usage);
+                // Kept for the next run's top bar; this run shows it either way.
+                match hive
+                    .with_state(move |state| state.set_plan_usage(usage))
+                    .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) | Err(e) => eprintln!("hive: {e}"),
+                }
+            }
         }
     }
 }

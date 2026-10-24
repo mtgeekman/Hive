@@ -358,7 +358,28 @@ export type Settings = { version: number,
 /**
  * The tool calls timeline's pixels a second, as last picked.
  */
-timelineZoom: number | null, };
+timelineZoom: number | null, 
+/**
+ * The plan's usage limits as last reported, for the top bar until a process Hive runs
+ * reports them again.
+ */
+planUsage: PlanUsage | null, };
+
+export type PlanUsage = { fiveHour: UsageWindow | null, sevenDay: UsageWindow | null, 
+/**
+ * When Hive read it, in milliseconds since the Unix epoch.
+ */
+seenMs: number, };
+
+export type UsageWindow = { 
+/**
+ * The share used, 0 to 1.
+ */
+used: number, 
+/**
+ * When the window starts again, in seconds since the Unix epoch.
+ */
+resetsAt: number | null, };
 
 export type Index = { 
 /**

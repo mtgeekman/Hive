@@ -1,13 +1,14 @@
 //! Phase 7b.3 in the engine: a notice set while the process lives (an API error's) stayed until the
 //! process was started again, so a session that went on kept saying its reply had failed
-//! (issue 2026-10-23); it now clears when the user sends the next message.
+//! (issue 2026-10-23); it now clears when the user sends the next message. And the plan's usage
+//! limits, which the CLI's rate limit line carries, are handed on for the top bar.
 
 use std::time::Instant;
 
 use hive_protocol::{UserInput, parse};
 use serde_json::json;
 
-use super::session::LiveSession;
+use super::session::{Effect, LiveSession};
 
 /// The assistant line the CLI writes when the model's reply failed.
 fn failed_reply() -> hive_protocol::Event {
@@ -57,4 +58,59 @@ fn until_then_the_notice_stays_through_the_turns_end() {
         s.state.notice.is_some(),
         "the turn ended on the error; it still says so"
     );
+}
+
+/// Each turn starts with the CLI's rate limit line, which carries the plan's usage windows
+/// (p10, 2.1.305): the session hands them on for the shell, whatever its state.
+#[test]
+fn a_rate_limit_line_hands_on_the_plans_usage() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let line = |info: serde_json::Value| {
+        parse(
+            &json!({"type": "rate_limit_event", "uuid": "u", "session_id": "s",
+                    "rate_limit_info": info})
+            .to_string(),
+        )
+    };
+    let effects = s.on_event(
+        line(json!({"status": "allowed", "unifiedWindows": {
+            "five_hour": {"utilization": 0.03, "resetsAt": 1792635000},
+            "seven_day": {"utilization": 0.52, "resetsAt": 1792764000}}})),
+        now,
+    );
+    let usage: Vec<_> = effects
+        .into_iter()
+        .filter_map(|e| match e {
+            Effect::Usage(windows) => Some(windows),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0].five_hour.unwrap().utilization, 0.03);
+    assert_eq!(usage[0].seven_day.unwrap().resets_at, Some(1792764000));
+    // A line without the windows hands on nothing.
+    let none = s.on_event(line(json!({"status": "allowed"})), now);
+    assert!(!none.iter().any(|e| matches!(e, Effect::Usage(_))));
+}
+
+#[test]
+fn the_plans_usage_is_kept_as_a_share_and_epoch_seconds() {
+    let windows = hive_protocol::event::UsageWindows {
+        five_hour: Some(hive_protocol::event::UsageWindow {
+            utilization: 0.034,
+            resets_at: Some(1792635000),
+        }),
+        seven_day: Some(hive_protocol::event::UsageWindow {
+            utilization: 1.7,
+            resets_at: Some(-5),
+        }),
+    };
+    let usage = super::PlanUsage::read(&windows, 1_792_600_000_000);
+    let five = usage.five_hour.unwrap();
+    assert_eq!((five.used, five.resets_at), (0.034, Some(1792635000)));
+    // What cannot be a share or a time is not shown as one.
+    let seven = usage.seven_day.unwrap();
+    assert_eq!((seven.used, seven.resets_at), (1.0, None));
+    assert_eq!(usage.seen_ms, 1_792_600_000_000);
 }

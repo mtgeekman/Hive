@@ -34,6 +34,8 @@ pub(super) const DENIED: &str = "The user denied this in Hive.";
 pub(super) enum Effect {
     Send(Outbound),
     Text(TextDelta),
+    /// The plan's usage windows, from the CLI's rate limit line.
+    Usage(hive_protocol::event::UsageWindows),
 }
 
 pub(super) struct LiveSession {
@@ -302,6 +304,9 @@ impl LiveSession {
                 self.follow(now);
             }
             Event::User(_) => self.follow(now),
+            Event::RateLimit(line) => {
+                effects.extend(line.rate_limit_info.windows.map(Effect::Usage))
+            }
             Event::Result(result) => {
                 // The CLI's total is the session's running total, carried into a process that
                 // resumes it (review R1, third round T1): shown as it is, never summed.

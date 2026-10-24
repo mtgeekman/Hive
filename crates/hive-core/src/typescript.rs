@@ -6,9 +6,9 @@ use ts_rs::{Config, TS};
 
 use crate::engine::{
     Choice, CommandChoice, Decision, IMAGE_MAX_BYTES, IMAGE_TYPES, LiveJob, LiveState, ModelChoice,
-    Outgoing, OutgoingAttachment, Overlay, OverlayBlock, PDF_MAX_BYTES, PermissionCard, Process,
-    Question, QuestionOption, Refusal, SentPrompt, SessionInfo, Start, TEXT_MAX_BYTES, Target,
-    TextDelta, Turn,
+    Outgoing, OutgoingAttachment, Overlay, OverlayBlock, PDF_MAX_BYTES, PermissionCard, PlanUsage,
+    Process, Question, QuestionOption, Refusal, SentPrompt, SessionInfo, Start, TEXT_MAX_BYTES,
+    Target, TextDelta, Turn, UsageWindow,
 };
 use crate::focus::{Focus, FocusFacts, FocusSession, NEWEST, Placement, SessionCell};
 use crate::index::{Index, Project, Session, TitleFrom};
@@ -66,6 +66,8 @@ pub fn typescript() -> String {
         Payload::decl(&cfg),
         Streams::decl(&cfg),
         Settings::decl(&cfg),
+        PlanUsage::decl(&cfg),
+        UsageWindow::decl(&cfg),
         Index::decl(&cfg),
         Project::decl(&cfg),
         Session::decl(&cfg),

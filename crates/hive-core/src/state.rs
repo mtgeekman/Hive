@@ -18,6 +18,7 @@ use ts_rs::TS;
 
 use crate::cache::{MemoryCache, Shared, TranscriptCache, hold};
 use crate::claude_paths::{self, ClaudeRoot};
+use crate::engine::PlanUsage;
 use crate::focus::{self, Focus, FocusFacts, FocusSession, Placement};
 use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
@@ -152,6 +153,12 @@ impl State {
         let saved = self.settings.change(|s| s.timeline_zoom = Some(px));
         saved.map_err(|e| format!("the zoom holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
+    }
+
+    /// Keeps the plan's usage limits a process reported, newest only, for the next run.
+    pub fn set_plan_usage(&mut self, usage: PlanUsage) -> Result<(), String> {
+        let saved = self.settings.change(|s| s.plan_usage = Some(usage));
+        saved.map_err(|e| format!("the plan's usage was not saved: {e}"))
     }
 
     pub fn counters(&self) -> Counters {

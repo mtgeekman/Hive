@@ -1,11 +1,12 @@
 //! Phase 7b.3 in core: Hive's settings through the window state (decided 2026-10-24: what the UI
 //! asks Hive to remember across restarts lives in `settings.json` beside the layout), and a
 //! skill's sheet (a forked skill's transcript, an in-session skill's turn), and the images in a
-//! tool's result.
+//! tool's result, and the plan's usage limits kept for the next run.
 
 use std::fs;
 
 use hive_core::claude_paths::ClaudeRoot;
+use hive_core::engine::{PlanUsage, UsageWindow};
 use hive_core::render::ItemBody;
 use hive_core::state::{SkillView, State, Window};
 use hive_core::transcript::open::{OpenTranscript, Payload};
@@ -214,4 +215,29 @@ fn a_tool_results_images_are_addressed_one_by_one_and_read_whole_on_demand() {
     assert!(open.payload(text_part).is_err());
     text_part.part = Some(9);
     assert!(open.payload(text_part).is_err());
+}
+
+#[test]
+fn the_plans_usage_last_reported_is_kept_for_the_next_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = ClaudeRoot::at(tmp.path().join("claude"));
+    fs::create_dir_all(tmp.path().join("claude").join("projects")).unwrap();
+    let dir = tmp.path().join("Hive");
+    let mut state = State::open(root.clone(), &dir);
+    assert_eq!(state.settings().plan_usage, None);
+    let usage = |used: f64, seen_ms: u64| PlanUsage {
+        five_hour: Some(UsageWindow {
+            used,
+            resets_at: Some(1792635000),
+        }),
+        seven_day: None,
+        seen_ms,
+    };
+    state.set_plan_usage(usage(0.03, 1)).unwrap();
+    state.set_plan_usage(usage(0.05, 2)).unwrap();
+    // The zoom set before is kept beside it.
+    state.set_timeline_zoom(25).unwrap();
+    let again = State::open(root, &dir);
+    assert_eq!(again.settings().plan_usage, Some(usage(0.05, 2)));
+    assert_eq!(again.settings().timeline_zoom, Some(25));
 }

@@ -1,0 +1,92 @@
+// Phase 7b.3, the plan's usage limits in the top bar (enhancement plan-usage-limits, decided
+// 2026-10-24): beside the plan, the 5-hour and the 7-day windows as small bars, their numbers
+// and when each starts again on hover. The last report is kept across restarts and says when it
+// was seen until a process Hive runs reports again.
+
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { App } from "./App";
+import { createFake, type Fake } from "./fake";
+import type { PlanUsage, Settings } from "./generated/core";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+
+const initial = useHive.getState();
+let fake: Fake;
+// The bar reads the real clock.
+const NOW = Date.now();
+const HOUR = 3_600_000;
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+});
+
+afterEach(() => cleanup());
+
+function usage(five: number, seven: number, seenMs: number, fiveResets = NOW + 2 * HOUR): PlanUsage {
+  return {
+    fiveHour: { used: five, resetsAt: Math.round(fiveResets / 1000) },
+    sevenDay: { used: seven, resetsAt: Math.round((NOW + 76 * HOUR) / 1000) },
+    seenMs,
+  };
+}
+
+async function start(settings: Settings, read?: Promise<void>) {
+  fake = createFake({ now: NOW });
+  fake.settingsState = settings;
+  if (read) {
+    const settle = fake.settings.bind(fake);
+    fake.settings = async () => {
+      await read;
+      return settle();
+    };
+  }
+  setIpc(fake);
+  render(<App />);
+  await screen.findByRole("button", { name: /^cinder,/ });
+}
+
+const meter = (name: string) => screen.getByRole("meter", { name });
+
+describe("the plan's usage", () => {
+  test("kept from the last run shows beside the plan, saying when it was seen", async () => {
+    await start({ version: 1, timelineZoom: null, planUsage: usage(0.18, 0.52, NOW - 3 * HOUR) });
+    const five = await screen.findByRole("meter", { name: "5-hour limit" });
+    expect(five.getAttribute("aria-valuenow")).toBe("18");
+    expect(meter("7-day limit").getAttribute("aria-valuenow")).toBe("52");
+    expect(five.getAttribute("aria-valuetext")).toMatch(/^5-hour limit: 18% used · resets .+ \(in \d+h \d+m\) · as of \dh ago$/);
+    expect(meter("7-day limit").getAttribute("aria-valuetext")).toMatch(/\(in 3d \d+h\)/);
+    expect(five.closest(".chip")!.className).toContain("stale");
+  });
+
+  test("a process's report replaces it, and says nothing of when", async () => {
+    await start({ version: 1, timelineZoom: null, planUsage: usage(0.18, 0.52, NOW - 3 * HOUR) });
+    await screen.findByRole("meter", { name: "5-hour limit" });
+    act(() => fake.live.emitUsage(usage(0.25, 0.53, Date.now())));
+    await waitFor(() => expect(meter("5-hour limit").getAttribute("aria-valuenow")).toBe("25"));
+    expect(meter("5-hour limit").getAttribute("aria-valuetext")).not.toContain("as of");
+    expect(meter("5-hour limit").closest(".chip")!.className).not.toContain("stale");
+  });
+
+  test("a report that comes before the settings are read is not undone by them", async () => {
+    let release = () => {};
+    const read = new Promise<void>((resolve) => (release = resolve));
+    await start({ version: 1, timelineZoom: 50, planUsage: usage(0.18, 0.52, NOW - 3 * HOUR) }, read);
+    act(() => fake.live.emitUsage(usage(0.4, 0.6, Date.now())));
+    await act(async () => release());
+    await waitFor(() => expect(useHive.getState().settings?.timelineZoom).toBe(50));
+    expect(meter("5-hour limit").getAttribute("aria-valuenow")).toBe("40");
+  });
+
+  test("a window that has started again since it was seen says so", async () => {
+    await start({ version: 1, timelineZoom: null, planUsage: usage(0.9, 0.5, NOW - 8 * HOUR, NOW - HOUR) });
+    const five = await screen.findByRole("meter", { name: "5-hour limit" });
+    expect(five.getAttribute("aria-valuetext")).toMatch(/has started again since/);
+    expect(five.className).toContain("high");
+  });
+
+  test("none known shows no bars", async () => {
+    await start({ version: 0, timelineZoom: null, planUsage: null });
+    expect(screen.queryByRole("meter")).toBeNull();
+  });
+});

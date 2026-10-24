@@ -506,6 +506,53 @@ pub enum Update {
     Text(TextDelta),
     /// The session's transcript has probably grown: read it.
     Grew { session: String },
+    /// A process Hive runs reported the plan's usage limits.
+    Usage(PlanUsage),
+}
+
+/// The plan's usage limits as a process Hive runs last reported them (Phase 7b.3): the CLI's
+/// rate limit line, written as each turn starts, carries how much of each usage window is used
+/// and when it starts again (`unifiedWindows`, p10 on 2.1.296 and 2.1.305). The shell keeps the
+/// newest in Hive's settings, so the top bar shows it, "as of" its time, after a restart.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanUsage {
+    #[serde(default)]
+    pub five_hour: Option<UsageWindow>,
+    #[serde(default)]
+    pub seven_day: Option<UsageWindow>,
+    /// When Hive read it, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub seen_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageWindow {
+    /// The share used, 0 to 1.
+    #[serde(default)]
+    pub used: f64,
+    /// When the window starts again, in seconds since the Unix epoch.
+    #[serde(default)]
+    pub resets_at: Option<u64>,
+}
+
+impl PlanUsage {
+    /// The windows a rate limit line carried, read at `seen_ms`. A share outside 0 to 1 is held
+    /// to it, and a time before the epoch is no time.
+    pub fn read(windows: &hive_protocol::event::UsageWindows, seen_ms: u64) -> Self {
+        let window = |w: &Option<hive_protocol::event::UsageWindow>| {
+            w.map(|w| UsageWindow {
+                used: w.utilization.clamp(0.0, 1.0),
+                resets_at: w.resets_at.and_then(|at| u64::try_from(at).ok()),
+            })
+        };
+        Self {
+            five_hour: window(&windows.five_hour),
+            seven_day: window(&windows.seven_day),
+            seen_ms,
+        }
+    }
 }
 
 /// A command and where its answer goes.

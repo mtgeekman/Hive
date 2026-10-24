@@ -21,6 +21,7 @@ import {
   PAGE_ITEMS,
   type Payload,
   type PayloadRef,
+  type PlanUsage,
   type Preview,
   type SessionFacts,
   type SessionPage,
@@ -85,6 +86,9 @@ export type Fetched<T> =
   | { state: "done"; value: T }
   | { state: "failed"; error: string };
 
+/** Settings before any are read, as a missing file reads. */
+const NO_SETTINGS: Settings = { version: 0, timelineZoom: null, planUsage: null };
+
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
 function opened(page: SessionPage): SessionState {
   return { items: page.items, more: page.more, complete: page.complete, loading: false, waiting: false, error: null };
@@ -125,6 +129,8 @@ export type HiveStore = {
   cli: CliStatus;
   /** What Hive remembers across restarts (Phase 7b.3); `null` until read. */
   settings: Settings | null;
+  /** A process Hive runs reported the plan's usage this run; until then it is the last run's. */
+  usageFresh: boolean;
   versionDismissed: boolean;
   /** The last command that failed, until dismissed. */
   error: string | null;
@@ -342,6 +348,11 @@ export const useHive = create<HiveStore>()((set, get) => {
       sideJobs += state.jobs.filter((job) => job.state === "started").length;
     }
     return { waiting, sideJobs };
+  }
+
+  /** Takes the plan's usage a process reported: newer than any kept, and kept for the next run by core. */
+  function takeUsage(usage: PlanUsage) {
+    set({ settings: { ...(get().settings ?? NO_SETTINGS), planUsage: usage }, usageFresh: true });
   }
 
   /** Takes a live state unless a newer one is shown; its overlay is the reply as of then. */
@@ -594,6 +605,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     payloads: {},
     sheet: null,
     image: null,
+    usageFresh: false,
     patches: {},
     expanded: {},
     places: {},
@@ -621,6 +633,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onGrew((event) => void grew(event)),
         ipc().onCloseAsked((closeAsked) => set({ closeAsked })),
         ipc().onTerminalState(takeTerminal),
+        ipc().onPlanUsage(takeUsage),
       ]).then((settled) => {
         for (const result of settled) {
           if (result.status === "fulfilled") offs.push(result.value);
@@ -753,7 +766,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ sheet });
     },
     setTimelineZoom(px) {
-      set({ settings: { version: get().settings?.version ?? 0, ...get().settings, timelineZoom: px } });
+      set({ settings: { ...(get().settings ?? NO_SETTINGS), timelineZoom: px } });
       // The zoom holds for this run even when it cannot be saved; the reason is not worth a notice.
       ipc()
         .setTimelineZoom(px)

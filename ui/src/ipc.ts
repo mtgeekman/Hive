@@ -18,6 +18,7 @@ import type {
   Payload,
   PayloadRef,
   Placement,
+  PlanUsage,
   SessionFacts,
   SessionPage,
   Settings,
@@ -162,6 +163,8 @@ export interface Ipc {
   onCloseAsked(handler: (asked: CloseAsked) => void): Promise<Unsubscribe>;
   /** A terminal started or ended. */
   onTerminalState(handler: (info: TerminalInfo) => void): Promise<Unsubscribe>;
+  /** A process Hive runs reported the plan's usage limits. */
+  onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
 }
 
 /** A channel that hands each raw message (an `ArrayBuffer`) to `output` as bytes. */
@@ -228,6 +231,7 @@ export const tauriIpc: Ipc = {
   onCliStatus: (handler) => subscribe("cli-status", handler),
   onHistory: (handler) => subscribe("session-history", handler),
   onLive: (handler) => subscribe("live-state", handler),
+  onPlanUsage: (handler) => subscribe("plan-usage", handler),
   onText: (handler) => subscribe("live-text", handler),
   onGrew: (handler) => subscribe("session-grew", handler),
   onCloseAsked: (handler) => subscribe("close-asked", handler),

@@ -14,8 +14,8 @@ use std::time::Duration;
 use base64::Engine as _;
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::engine::{
-    Choice, Engine, EngineConfig, LiveState, Outgoing, OutgoingAttachment, Process, Start, Target,
-    TextDelta, Turn, Update,
+    Choice, Engine, EngineConfig, LiveState, Outgoing, OutgoingAttachment, PlanUsage, Process,
+    Start, Target, TextDelta, Turn, Update,
 };
 use hive_core::render::{Change, Item, ItemBody, Prompt, ReplyBlock, ToolCall, ToolDetail};
 use hive_core::state::{State, Window};
@@ -90,6 +90,8 @@ struct Rig {
     rows: HashMap<String, BTreeMap<String, Item>>,
     states: HashMap<String, LiveState>,
     texts: Vec<TextDelta>,
+    /// The plan's usage limits as each process reported them (Phase 7b.3).
+    usage: Vec<PlanUsage>,
 }
 
 impl Rig {
@@ -144,6 +146,7 @@ impl Rig {
             rows: HashMap::new(),
             states: HashMap::new(),
             texts: Vec::new(),
+            usage: Vec::new(),
         }
     }
 
@@ -175,6 +178,7 @@ impl Rig {
                     self.states.insert(state.session.clone(), *state);
                 }
                 Update::Text(delta) => self.texts.push(delta),
+                Update::Usage(usage) => self.usage.push(usage),
                 Update::Grew { session } => {
                     let window = self.window.clone();
                     let id = session.clone();
@@ -353,6 +357,14 @@ async fn a_message_streams_and_its_rows_come_from_the_transcript() {
             .any(|d| d.session == P10 && d.kind == "text" && d.text.contains("ok")),
         "the reply streamed"
     );
+    // The turn's rate limit line told the plan's usage (p10: 18% of five hours, 2% of seven days).
+    let usage = rig.usage.last().expect("the plan's usage was handed on");
+    assert_eq!(
+        (usage.five_hour.unwrap().used, usage.seven_day.unwrap().used),
+        (0.18, 0.02)
+    );
+    assert_eq!(usage.seven_day.unwrap().resets_at, Some(1792764000));
+    assert!(usage.seen_ms > 1_700_000_000_000, "{}", usage.seen_ms);
     // The transcript's prompt line carries the id Hive gave the message.
     assert!(
         rig.prompts(P10)

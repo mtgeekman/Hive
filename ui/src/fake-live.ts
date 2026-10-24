@@ -8,6 +8,7 @@ import type {
   LiveState,
   Outgoing,
   PermissionCard,
+  PlanUsage,
   Question,
   SessionPage,
   Target,
@@ -34,6 +35,7 @@ export type FakeLive = {
   onText(handler: (delta: TextDelta) => void): Promise<Unsubscribe>;
   onGrew(handler: (event: GrewEvent) => void): Promise<Unsubscribe>;
   onCloseAsked(handler: (asked: CloseAsked) => void): Promise<Unsubscribe>;
+  onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
   /** The live state as the engine holds it. */
   liveState(session: string): LiveState | undefined;
   /** Streams `text` as the session's reply, lands the prompt and the reply, and ends the turn. */
@@ -54,6 +56,8 @@ export type FakeLive = {
   askClose(asked?: CloseAsked): void;
   /** Delivers a live state as the shell's event would, as it is. */
   emitState(state: LiveState): void;
+  /** Delivers the plan's usage as the shell's event would. */
+  emitUsage(usage: PlanUsage): void;
 };
 
 export type LiveOptions = {
@@ -116,6 +120,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
   const textHandlers = new Set<(delta: TextDelta) => void>();
   const grewHandlers = new Set<(event: GrewEvent) => void>();
   const closeHandlers = new Set<(asked: CloseAsked) => void>();
+  const usageHandlers = new Set<(usage: PlanUsage) => void>();
   let revision = 0;
   let serial = 0;
 
@@ -328,6 +333,11 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     onText: (handler) => listener(textHandlers, handler),
     onGrew: (handler) => listener(grewHandlers, handler),
     onCloseAsked: (handler) => listener(closeHandlers, handler),
+    onPlanUsage: (handler) => listener(usageHandlers, handler),
+
+    emitUsage(usage) {
+      for (const handler of usageHandlers) handler(usage);
+    },
 
     liveState: (session) => states.get(session),
 

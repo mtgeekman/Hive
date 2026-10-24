@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::engine::PlanUsage;
 use crate::layout::{set_aside, write_whole};
 
 /// The schema written today.
@@ -29,6 +30,10 @@ pub struct Settings {
     /// The tool calls timeline's pixels a second, as last picked.
     #[serde(default)]
     pub timeline_zoom: Option<u32>,
+    /// The plan's usage limits as last reported, for the top bar until a process Hive runs
+    /// reports them again.
+    #[serde(default)]
+    pub plan_usage: Option<PlanUsage>,
 }
 
 pub struct SettingsStore {

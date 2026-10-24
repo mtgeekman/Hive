@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hive_protocol::{Child, ChildEvent, ChildEventKind, ChildId, Driver, Outbound};
 use tokio::sync::mpsc;
@@ -12,7 +12,8 @@ use tokio::time::MissedTickBehavior;
 use super::pool::{self, Slot};
 use super::session::{Effect, LiveSession};
 use super::{
-    Call, Command, EngineConfig, Process, Refusal, Shared, Start, Target, Update, spawn_options,
+    Call, Command, EngineConfig, PlanUsage, Process, Refusal, Shared, Start, Target, Update,
+    spawn_options,
 };
 use crate::live::{self, Live, Whereabouts};
 
@@ -304,6 +305,14 @@ impl Owner {
                 },
                 Effect::Text(delta) => {
                     let _ = self.updates.send(Update::Text(delta));
+                }
+                Effect::Usage(windows) => {
+                    let seen = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as u64);
+                    let _ = self
+                        .updates
+                        .send(Update::Usage(PlanUsage::read(&windows, seen)));
                 }
             }
         }
