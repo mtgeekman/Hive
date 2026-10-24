@@ -65,19 +65,23 @@ impl SettingsStore {
                 return (store(Settings::default(), Some(why.clone())), Some(why));
             }
         };
-        let read = serde_json::from_str::<Value>(&text)
-            .and_then(|value| Ok((value.clone(), serde_json::from_value::<Settings>(value)?)));
+        // The version first, as the layout's migrate does: a newer Hive's file is read as far as
+        // it can be and never set aside, whatever shape its fields have now (review RV1).
+        let read = serde_json::from_str::<Value>(&text).and_then(|value| {
+            let version = value.get("version").and_then(Value::as_u64).unwrap_or(0);
+            if version > u64::from(SETTINGS_VERSION) {
+                return Ok(Err((version, Settings::deserialize(&value).unwrap_or_default())));
+            }
+            serde_json::from_value::<Settings>(value).map(Ok)
+        });
         match read {
-            Ok((value, settings)) => {
-                let version = value.get("version").and_then(Value::as_u64).unwrap_or(0);
-                if version > u64::from(SETTINGS_VERSION) {
-                    let why = format!(
-                        "{} was written by a newer Hive (settings version {version}); settings will not be saved",
-                        path.display()
-                    );
-                    return (store(settings, Some(why.clone())), Some(why));
-                }
-                (store(settings, None), None)
+            Ok(Ok(settings)) => (store(settings, None), None),
+            Ok(Err((version, settings))) => {
+                let why = format!(
+                    "{} was written by a newer Hive (settings version {version}); settings will not be saved",
+                    path.display()
+                );
+                (store(settings, Some(why.clone())), Some(why))
             }
             Err(error) => match set_aside(&path) {
                 Ok(aside) => {
