@@ -9,6 +9,7 @@ import type { SideJob, ToolCall } from "../generated/core";
 import { rowKey, sourceKey, useHive } from "../store";
 import { stillRunning } from "./calls";
 import { duration, headLines, relativePath, toolMeta } from "./format";
+import { Thumbnails } from "./Images";
 import { Markdown } from "./Markdown";
 import { inputLine } from "./rows";
 
@@ -317,11 +318,6 @@ function Output({ session, call }: { session: string; call: ToolCall }) {
       ) : (
         <div className="tool-meta">No output.</div>
       )}
-      {result.images > 0 && (
-        <div className="tool-meta">
-          {result.images} {result.images === 1 ? "image" : "images"} in the result
-        </div>
-      )}
       {cut && (
         <button
           type="button"
@@ -376,6 +372,7 @@ function PlainRow({ session, call, root }: Props) {
         {call.name === "Skill" && <OpenSkill session={session} call={call} />}
         <OpenCall session={session} call={call} />
       </div>
+      {result && result.images.length > 0 && <Thumbnails session={session} images={result.images} />}
       {open && (
         <div className="tool-body">
           {call.subject === null && <pre className="tool-input">{call.input.text}</pre>}

@@ -8,6 +8,7 @@
 import { create } from "zustand";
 import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, targetFor } from "./chat/live";
 import {
+  type AttachmentRef,
   type Cell,
   type Choice,
   type CliStatus,
@@ -97,8 +98,12 @@ function nonNull(settings: Settings | null): Partial<Settings> {
 
 /** The key a payload or patch is kept under: its session and where it is on disk. */
 export function sourceKey(session: string, source: PayloadRef): string {
-  return `${session}|${source.offset}|${source.block}`;
+  const part = source.part === undefined ? "" : `|${source.part}`;
+  return `${session}|${source.offset}|${source.block}${part}`;
 }
+
+/** An image opened whole over the window (Phase 7b.3), and its name. */
+export type ViewedImage = { session: string; image: AttachmentRef; label: string };
 
 /** The key a row's expanded state is kept under, so it survives the row scrolling away. */
 export function rowKey(session: string, id: string): string {
@@ -211,6 +216,10 @@ export type HiveStore = {
    * view's own id with the rows read before `from`. Rejects with why it cannot be opened.
    */
   openSkill(session: string, job: string, from: number | null): Promise<SkillShown>;
+  /** The image opened whole over the window, if any. */
+  image: ViewedImage | null;
+  openImage(image: ViewedImage): void;
+  closeImage(): void;
   setExpanded(key: string, open: boolean): void;
   setPlace(session: string, place: Place): void;
   openLink(url: string): void;
@@ -584,6 +593,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     facts: {},
     payloads: {},
     sheet: null,
+    image: null,
     patches: {},
     expanded: {},
     places: {},
@@ -769,6 +779,12 @@ export const useHive = create<HiveStore>()((set, get) => {
       const items = [...before, ...view.items];
       set({ sessions: { ...get().sessions, [id]: opened({ session: id, items, more: false, complete: true }) } });
       return { kind: "turn", id, instructions: view.instructions, ended: view.ended, last: items.at(-1)?.pos ?? null };
+    },
+    openImage(image) {
+      set({ image });
+    },
+    closeImage() {
+      set({ image: null });
     },
     loadPatch(session, source) {
       fetchOnce(

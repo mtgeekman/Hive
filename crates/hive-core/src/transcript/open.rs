@@ -9,7 +9,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hive_protocol::message::{ContentBlock, UserContent};
+use hive_protocol::message::{ContentBlock, ToolResultContent, UserContent};
 use serde::de::{IgnoredAny, MapAccess};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -238,8 +238,20 @@ impl OpenTranscript {
             ContentBlock::ToolUse(t) => Payload::Text {
                 text: serde_json::to_string(&t.input).unwrap_or_default(),
             },
-            ContentBlock::ToolResult(r) => Payload::Text {
-                text: tool_result_text(&r.content).0.into_owned(),
+            // An image in the result is read alone; the result's text otherwise.
+            ContentBlock::ToolResult(r) => match (source.part, r.content) {
+                (None, content) => Payload::Text {
+                    text: tool_result_text(&content).0.into_owned(),
+                },
+                (Some(k), ToolResultContent::Blocks(parts)) => {
+                    match parts.into_iter().nth(k as usize) {
+                        Some(ContentBlock::Image(image)) => data(image.source),
+                        _ => return Err(bad("the tool result has no image there")),
+                    }
+                }
+                (Some(_), ToolResultContent::Text(_)) => {
+                    return Err(bad("the tool result holds text only"));
+                }
             },
             ContentBlock::Image(image) => data(image.source),
             ContentBlock::Document(doc) => match doc.source.kind.as_str() {

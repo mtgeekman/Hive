@@ -1339,10 +1339,13 @@ impl Transcript {
             }
         }
         // Looked for only when a skill's sheet asks: the earliest copy is the one kept.
-        let instructions = self.by_pos.values().find_map(|&r| match &self.recs[r].body {
-            RecBody::Instructions(found) if found.0 == tool => Some(found.1.clone()),
-            _ => None,
-        });
+        let instructions = self
+            .by_pos
+            .values()
+            .find_map(|&r| match &self.recs[r].body {
+                RecBody::Instructions(found) if found.0 == tool => Some(found.1.clone()),
+                _ => None,
+            });
         Some(Skill::Turn(SkillTurn {
             instructions,
             items,
@@ -1391,6 +1394,7 @@ impl Transcript {
             offset: pos,
             len,
             block: block as u32,
+            part: None,
         };
         let mut msg = None;
         let mut source_assistant = None;
@@ -1595,7 +1599,8 @@ impl Transcript {
             for (j, block) in blocks.iter().enumerate() {
                 match block {
                     ContentBlock::ToolResult(r) => {
-                        let (text, images) = self.result_text(&r.content);
+                        let text = self.result_text(&r.content);
+                        let images = result_images(&r.content, source(j));
                         let tool = self.names.id(&r.tool_use_id);
                         results.push((
                             tool,
@@ -1701,10 +1706,10 @@ impl Transcript {
     }
 
     /// A tool result's text (borrowed when it is one string, as most are) and image count.
-    fn result_text<'a>(&mut self, content: &'a ToolResultContent) -> (Cow<'a, str>, u32) {
-        let (text, images, unknown) = tool_result_text(content);
+    fn result_text<'a>(&mut self, content: &'a ToolResultContent) -> Cow<'a, str> {
+        let (text, unknown) = tool_result_text(content);
         self.diagnostics.unknown_blocks += unknown;
-        (text, images)
+        text
     }
 
     fn hide(&mut self, reason: &str) -> RecBody {
@@ -1942,19 +1947,17 @@ pub(crate) fn text_of(content: &UserContent) -> String {
     }
 }
 
-/// A tool result's text (borrowed when it is one string, as most are), its image count, and
-/// how many of its blocks Hive does not model. Previews and payloads both read results here.
-pub(crate) fn tool_result_text(content: &ToolResultContent) -> (Cow<'_, str>, u32, u64) {
+/// A tool result's text (borrowed when it is one string, as most are), and how many of its
+/// blocks Hive does not model. Previews and payloads both read results here.
+pub(crate) fn tool_result_text(content: &ToolResultContent) -> (Cow<'_, str>, u64) {
     match content {
-        ToolResultContent::Text(text) => (Cow::Borrowed(text), 0, 0),
+        ToolResultContent::Text(text) => (Cow::Borrowed(text), 0),
         ToolResultContent::Blocks(blocks) => {
             let mut parts = Vec::new();
-            let mut images = 0;
             let mut unknown = 0;
             for block in blocks {
                 match block {
                     ContentBlock::Text(t) => parts.push(t.text.clone()),
-                    ContentBlock::Image(_) => images += 1,
                     ContentBlock::ToolReference(r) => {
                         parts.push(format!("Loaded tool: {}", r.tool_name))
                     }
@@ -1962,9 +1965,33 @@ pub(crate) fn tool_result_text(content: &ToolResultContent) -> (Cow<'_, str>, u3
                     _ => {}
                 }
             }
-            (Cow::Owned(parts.join("\n")), images, unknown)
+            (Cow::Owned(parts.join("\n")), unknown)
         }
     }
+}
+
+/// The images in a tool result whose block is at `result`: each one's place in the result's
+/// content, so its payload reads that image alone.
+fn result_images(content: &ToolResultContent, result: PayloadRef) -> Vec<AttachmentRef> {
+    let ToolResultContent::Blocks(blocks) = content else {
+        return Vec::new();
+    };
+    blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(k, block)| match block {
+            ContentBlock::Image(image) => Some(AttachmentRef {
+                kind: "image".into(),
+                media_type: image.source.media_type.clone(),
+                title: None,
+                source: PayloadRef {
+                    part: Some(k as u32),
+                    ..result
+                },
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Where a user message's text starts: its first text block (0 for a string). A preview of

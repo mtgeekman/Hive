@@ -80,7 +80,7 @@ function tool(id: string, name: string, extra: Partial<ToolCall>): ToolCall & { 
     jobState: null,
     time: at(0),
     input: preview('{"command":"ls"}', 100),
-    result: { text: preview("a.rs", 600), isError: false, images: 0, time: at(1), detail: null, launched: false, task: null },
+    result: { text: preview("a.rs", 600), isError: false, images: [], time: at(1), detail: null, launched: false, task: null },
     reports: [],
     ...extra,
   };

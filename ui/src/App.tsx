@@ -7,6 +7,7 @@ import { HiveView } from "./hive/HiveView";
 import type { CloseAsked } from "./ipc";
 import { Palette } from "./palette/Palette";
 import { ChatView } from "./chat/ChatView";
+import { ImageViewer } from "./chat/Images";
 import { type HiveStore, projectName, useHive } from "./store";
 import { TerminalDock } from "./terminal/TerminalDock";
 import "./shell.css";
@@ -61,6 +62,9 @@ export function App() {
           e.preventDefault();
           toggleDock();
         }
+      } else if (e.key === "Escape" && useHive.getState().image) {
+        // The image over the window goes first.
+        useHive.getState().closeImage();
       } else if (fromTerminal(e)) {
         // The terminal takes Ctrl+K, Esc and the rest (PSReadLine uses both).
       } else if (e.ctrlKey && (e.key === "k" || e.key === "K")) {
@@ -104,6 +108,7 @@ export function App() {
       )}
       {view.kind !== "hive" && <TerminalDock key={view.project} project={view.project} />}
       {paletteOpen && <Palette />}
+      <ImageViewer />
       {closeAsked && (
         <div className="dialog-backdrop">
           <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-title">

@@ -33,6 +33,7 @@ fn preview() -> Preview {
             offset: 0,
             len: 1,
             block: 0,
+            part: None,
         },
     }
 }

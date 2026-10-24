@@ -129,7 +129,7 @@ describe("an answered question in the history", () => {
     result: {
       text: { text: "Your questions have been answered", fullLen: 33, source: { offset: 3, len: 33, block: 0 } },
       isError: false,
-      images: 0,
+      images: [],
       time: null,
       detail: {
         kind: "answers",

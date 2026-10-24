@@ -63,7 +63,7 @@ const rowOf = (conversation: HTMLElement, subject: string) =>
 
 describe("Phase 5a re-review", () => {
   test("RR3: a side job's row says what core says of it, with or without a result", async () => {
-    const launched = { text: preview("Async agent launched"), isError: false, images: 0, time: null, detail: null, launched: true, task: null };
+    const launched = { text: preview("Async agent launched"), isError: false, images: [], time: null, detail: null, launched: true, task: null };
     const conversation = await openWith([
       job("t1", {}),
       job("t2", { jobState: "stopped", result: launched }),
@@ -134,7 +134,7 @@ describe("Phase 5a re-review", () => {
   });
 
   test("T3: a side job that a notification says failed is drawn failed, as in the right panel", async () => {
-    const launched = { text: preview("Async agent launched"), isError: false, images: 0, time: null, detail: null, launched: true, task: null };
+    const launched = { text: preview("Async agent launched"), isError: false, images: [], time: null, detail: null, launched: true, task: null };
     const conversation = await openWith([job("t1", { jobState: "failed", result: launched })]);
     expect(rowOf(conversation, "job t1").classList.contains("failed")).toBe(true);
   });

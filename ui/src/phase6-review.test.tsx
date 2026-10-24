@@ -71,7 +71,7 @@ describe("phase 6 review", () => {
       result: {
         text: { text: "", fullLen: 0, source: { offset: 0, len: 0, block: 0 } },
         isError: false,
-        images: 0,
+        images: [],
         time: at(1),
         detail: null,
         launched: false,

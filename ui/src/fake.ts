@@ -162,6 +162,9 @@ const PATCH: string[] = [
 
 type ToolCallBlock = { kind: "tool" } & ToolCall;
 
+/** A one-pixel PNG. */
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
 /** One sample tool call, varied by `i` so the preview shows each kind of row. */
 function sampleTool(session: string, i: number, pos: number, time: (s: number) => string): ToolCallBlock {
   const base = {
@@ -178,7 +181,7 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
   const result = (text: string, detail: ToolDetail | null, seconds = 1) => ({
     text: { text, fullLen: text.length, source: { offset: pos + 500, len: 10, block: 0 } },
     isError: false,
-    images: 0,
+    images: [],
     time: time(seconds),
     detail,
     launched: false,
@@ -217,6 +220,17 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
           4,
         ),
       };
+    case 9:
+      if (i % 20 !== 9) break;
+      return {
+        ...base,
+        name: "mcp__Claude_Browser__computer",
+        subject: null,
+        result: {
+          ...result("Took a screenshot.", null),
+          images: [{ kind: "image", mediaType: "image/png", title: null, source: { offset: pos + 500, len: 10, block: 0, part: 1 } }],
+        },
+      };
     case 7:
       return {
         ...base,
@@ -232,9 +246,8 @@ function sampleTool(session: string, i: number, pos: number, time: (s: number) =
             }
           : { result: result("Found 23 callers.", null, 41) }),
       };
-    default:
-      return { ...base, name: "Bash", subject: "ls", result: result("file.txt", null) };
   }
+  return { ...base, name: "Bash", subject: "ls", result: result("file.txt", null) };
 }
 
 function sessionItems(session: string, count: number, now: number): Item[] {
@@ -577,6 +590,8 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async payload(session, source): Promise<Payload> {
       fake.calls.push(`payload ${session} ${source.offset}`);
+      // An image in a tool result: a pixel, so the preview's thumbnail decodes.
+      if (source.part !== undefined) return { kind: "data", mediaType: "image/png", base64: PIXEL };
       return { kind: "text", text: `payload at ${source.offset}` };
     },
     async patch(session, source) {

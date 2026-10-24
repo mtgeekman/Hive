@@ -71,6 +71,7 @@ fn f6_a_busy_sessions_read_does_not_hold_up_another_sessions_open() {
         offset: 0,
         len: 1,
         block: 0,
+        part: None,
     };
     let reads: Vec<(&str, Read)> = vec![
         ("open_session", Box::new(|w| w.open_session("a").map(drop))),

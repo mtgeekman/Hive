@@ -12,6 +12,7 @@ import { frontMatter, type Layout, layoutOf, mcpName, shapeOf, stillRunning } fr
 import { duration, relativePath } from "./format";
 import { CodeBlock, Markdown } from "./Markdown";
 import { PatchLines, utf8Bytes } from "./ToolRow";
+import { Thumbnails } from "./Images";
 
 /** The most of one text the inspector shows, in characters; Copy takes the whole. */
 const SHOWN_MAX = 200_000;
@@ -421,11 +422,7 @@ function Body({ session, call, root }: { session: string; call: ToolCall; root: 
         ) : (
           <Response session={session} layout={layout} call={call} whole={response.text} />
         )}
-        {call.result !== null && call.result.images > 0 && (
-          <p className="sheet-note">
-            {call.result.images} {call.result.images === 1 ? "image" : "images"} in the result
-          </p>
-        )}
+        {call.result !== null && call.result.images.length > 0 && <Thumbnails session={session} images={call.result.images} />}
       </Section>
     </>
   );

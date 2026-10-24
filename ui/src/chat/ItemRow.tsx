@@ -5,7 +5,8 @@
 
 import { memo } from "react";
 import type { Item, ReplyBlock } from "../generated/core";
-import { rowKey, sourceKey, useHive } from "../store";
+import { rowKey, useHive } from "../store";
+import { imageLabel, Thumbnail } from "./Images";
 import { Markdown } from "./Markdown";
 import { HandbackRow, ToolRow } from "./ToolRow";
 
@@ -45,36 +46,21 @@ function Block({ session, itemId, index, block, root }: { session: string; itemI
   }
 }
 
+/** A prompt's attachments: each image as a thumbnail (Phase 7b.3), each document by its name. */
 function Attachments({ session, item }: { session: string; item: Item }) {
-  const loadPayload = useHive((s) => s.loadPayload);
-  const payloads = useHive((s) => s.payloads);
   if (item.body.kind !== "prompt") return null;
+  const images = item.body.attachments.filter((a) => a.kind === "image");
   return (
     <div className="attachments">
-      {item.body.attachments.map((a, i) => {
-        const fetched = payloads[sourceKey(session, a.source)];
-        const image = fetched?.state === "done" && fetched.value.kind === "data" ? fetched.value : null;
-        const label = a.title ?? (a.kind === "image" ? `Image${a.mediaType ? ` (${a.mediaType.replace("image/", "")})` : ""}` : "Document");
-        return image && a.kind === "image" ? (
-          <img
-            key={i}
-            className="attachment-image"
-            alt={label}
-            src={`data:${image.mediaType ?? "image/png"};base64,${image.base64}`}
-          />
+      {item.body.attachments.map((a, i) =>
+        a.kind === "image" ? (
+          <Thumbnail key={i} session={session} image={a} label={imageLabel(a, images.indexOf(a), images.length)} />
         ) : (
-          <button
-            key={i}
-            type="button"
-            className="attachment"
-            disabled={a.kind !== "image" || fetched?.state === "loading"}
-            onClick={() => loadPayload(session, a.source)}
-          >
-            {label}
-            {fetched?.state === "failed" ? ` · ${fetched.error}` : ""}
-          </button>
-        );
-      })}
+          <span key={i} className="attachment">
+            {a.title ?? "Document"}
+          </span>
+        ),
+      )}
     </div>
   );
 }

@@ -345,7 +345,11 @@ struct RawMessage {
     is_compact_summary: bool,
     #[serde(default, rename = "sourceToolAssistantUUID")]
     source_tool_assistant_uuid: Option<String>,
-    #[serde(default, rename = "sourceToolUseID", deserialize_with = "string_or_none")]
+    #[serde(
+        default,
+        rename = "sourceToolUseID",
+        deserialize_with = "string_or_none"
+    )]
     source_tool_use_id: Option<String>,
     #[serde(default)]
     tool_use_result: Lenient<ToolUseResult>,

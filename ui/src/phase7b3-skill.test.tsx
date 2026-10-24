@@ -46,7 +46,7 @@ function skillCall(id: string, name: string): ToolCall {
     jobState: null,
     time: at(1),
     input: preview(`{"skill":"${name}"}`, 100),
-    result: { text: preview(`Launching skill: ${name}`, 200), isError: false, images: 0, time: at(2), detail: null, launched: false, task: null },
+    result: { text: preview(`Launching skill: ${name}`, 200), isError: false, images: [], time: at(2), detail: null, launched: false, task: null },
     reports: [],
   };
 }
@@ -57,7 +57,7 @@ function shell(id: string, offset: number): ToolCall {
     ...skillCall(id, "ls"),
     name: "Bash",
     input: preview('{"command":"ls"}', offset - 100),
-    result: { text: preview("a.rs", offset, 5000), isError: false, images: 0, time: at(3), detail: null, launched: false, task: null },
+    result: { text: preview("a.rs", offset, 5000), isError: false, images: [], time: at(3), detail: null, launched: false, task: null },
   };
 }
 

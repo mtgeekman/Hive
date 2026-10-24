@@ -1,12 +1,14 @@
 //! Phase 7b.3 in core: Hive's settings through the window state (decided 2026-10-24: what the UI
 //! asks Hive to remember across restarts lives in `settings.json` beside the layout), and a
-//! skill's sheet (a forked skill's transcript, an in-session skill's turn).
+//! skill's sheet (a forked skill's transcript, an in-session skill's turn), and the images in a
+//! tool's result.
 
 use std::fs;
 
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::render::ItemBody;
 use hive_core::state::{SkillView, State, Window};
+use hive_core::transcript::open::{OpenTranscript, Payload};
 use serde_json::json;
 
 #[test]
@@ -52,9 +54,7 @@ fn skills(dir: &std::path::Path, fork: &str) -> (Window, String) {
         }
         v
     };
-    let skill = |id: &str, name: &str| {
-        json!({"type": "tool_use", "id": id, "name": "Skill", "input": {"skill": name}})
-    };
+    let skill = |id: &str, name: &str| json!({"type": "tool_use", "id": id, "name": "Skill", "input": {"skill": name}});
     let result = |uuid: &str, parent: &str, id: &str, text: &str| {
         with(
             base("user", uuid, Some(parent)),
@@ -104,7 +104,11 @@ fn skills(dir: &std::path::Path, fork: &str) -> (Window, String) {
     ];
     let text: Vec<String> = forked.into_iter().map(line).collect();
     fs::write(agents.join("agent-ag9.jsonl"), text.join("\n") + "\n").unwrap();
-    fs::write(agents.join("agent-ag9.meta.json"), r#"{"agentType":"general-purpose"}"#).unwrap();
+    fs::write(
+        agents.join("agent-ag9.meta.json"),
+        r#"{"agentType":"general-purpose"}"#,
+    )
+    .unwrap();
     let window = Window::new(State::open(
         ClaudeRoot::at(dir.join("claude")),
         &dir.join("Hive"),
@@ -149,4 +153,65 @@ fn a_fork_named_with_a_path_is_never_looked_for_and_a_missing_one_says_so() {
     let (window, session) = skills(dir.path(), "ag404");
     let missing = window.open_skill(&session, "s1", None).unwrap_err();
     assert!(missing.contains("no transcript"), "{missing}");
+}
+
+/// A screenshot tool's result: text and two images, each addressed on its own (the tool_result
+/// block, then the image's place in it) and read back whole only when asked for.
+#[test]
+fn a_tool_results_images_are_addressed_one_by_one_and_read_whole_on_demand() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lines = [
+        json!({"type": "user", "uuid": "p1", "parentUuid": null, "timestamp": "2026-10-24T10:00:00.000Z",
+               "message": {"role": "user", "content": "take a screenshot"}}),
+        json!({"type": "assistant", "uuid": "a1", "parentUuid": "p1", "timestamp": "2026-10-24T10:00:01.000Z",
+               "message": {"id": "m1", "role": "assistant", "content": [
+                   {"type": "tool_use", "id": "t1", "name": "mcp__browser__screenshot", "input": {}}]}}),
+        json!({"type": "user", "uuid": "r1", "parentUuid": "a1", "timestamp": "2026-10-24T10:00:02.000Z",
+               "sourceToolAssistantUUID": "a1",
+               "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [
+                   {"type": "text", "text": "Took a screenshot."},
+                   {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}},
+                   {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "/9j/4AAQ"}}]}]}}),
+    ];
+    let text: String = lines
+        .iter()
+        .map(|l| serde_json::to_string(l).unwrap() + "\n")
+        .collect();
+    let path = tmp.path().join("s1.jsonl");
+    fs::write(&path, text).unwrap();
+    let open = OpenTranscript::open(&path).unwrap();
+    let call = open.model().call("t1").unwrap();
+    let result = call.result.unwrap();
+    assert_eq!(result.text.text, "Took a screenshot.");
+    let found: Vec<(Option<&str>, u32, Option<u32>)> = result
+        .images
+        .iter()
+        .map(|i| (i.media_type.as_deref(), i.source.block, i.source.part))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Some("image/png"), 0, Some(1)),
+            (Some("image/jpeg"), 0, Some(2))
+        ]
+    );
+    assert_eq!(
+        open.payload(result.images[1].source).unwrap(),
+        Payload::Data {
+            media_type: Some("image/jpeg".into()),
+            base64: "/9j/4AAQ".into()
+        }
+    );
+    // The result's text is still read as its text; a part that is no image is refused.
+    assert_eq!(
+        open.payload(result.text.source).unwrap(),
+        Payload::Text {
+            text: "Took a screenshot.".into()
+        }
+    );
+    let mut text_part = result.images[0].source;
+    text_part.part = Some(0);
+    assert!(open.payload(text_part).is_err());
+    text_part.part = Some(9);
+    assert!(open.payload(text_part).is_err());
 }

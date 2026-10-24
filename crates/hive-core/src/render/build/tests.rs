@@ -1012,7 +1012,13 @@ fn skill_session(ended: bool) -> Vec<String> {
     if ended {
         lines.push(prompt("p2", Some("a3"), "now review it"));
         lines.push(reply("a4", "p2", "m4", json!([skill("s2", "code-review")])));
-        lines.push(result("r3", "a4", "a4", "s2", "Launching skill: code-review"));
+        lines.push(result(
+            "r3",
+            "a4",
+            "a4",
+            "s2",
+            "Launching skill: code-review",
+        ));
         lines.push(instructions("i2", "r3", "s2", "Review the diff."));
         lines.push(reply("a5", "i2", "m5", json!([text("Reviewed.")])));
     }
@@ -1114,9 +1120,16 @@ fn every_split_finds_a_skills_turn_and_instructions() {
     }
     let t = read_in(
         &lines,
-        &(0..lines.len()).rev().map(|i| (i, i + 1)).collect::<Vec<_>>(),
+        &(0..lines.len())
+            .rev()
+            .map(|i| (i, i + 1))
+            .collect::<Vec<_>>(),
     );
-    assert_eq!(turn_of(&t, "s1", None), expected, "one line a chunk, newest first");
+    assert_eq!(
+        turn_of(&t, "s1", None),
+        expected,
+        "one line a chunk, newest first"
+    );
 }
 
 #[test]

@@ -814,15 +814,90 @@
   color: var(--text-soft);
 }
 
-.attachment:disabled {
-  cursor: default;
+.attachment {
+  display: inline-flex;
+  align-items: center;
 }
 
-.attachment-image {
-  max-width: 320px;
-  max-height: 240px;
-  border-radius: 8px;
+/* Images, small in their rows, and one opened whole over the window (Phase 7b.3). */
+.thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px 8px;
+}
+
+.thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  max-width: 120px;
+  height: 80px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--ground);
   border: 1px solid var(--edge);
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+
+.thumb img {
+  display: block;
+  max-width: 120px;
+  max-height: 80px;
+}
+
+.thumb:hover,
+.thumb:focus-visible {
+  border-color: var(--blue-text);
+}
+
+.thumb-note {
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.image-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.image-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 94vw;
+  max-height: 92vh;
+  padding: 10px;
+  background: var(--panel-raised);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+}
+
+.image-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.image-label {
+  flex: 1;
+}
+
+.image-whole {
+  display: block;
+  max-width: calc(94vw - 20px);
+  max-height: calc(92vh - 60px);
+  object-fit: contain;
 }
 
 .reply {

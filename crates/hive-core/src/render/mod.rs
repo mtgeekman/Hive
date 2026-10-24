@@ -20,7 +20,7 @@ pub(crate) use build::{command_output, patch_lines, text_of, tool_result_text};
 pub const ERROR_CHARS: usize = 200;
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 8;
+pub const RENDER_MODEL_VERSION: u32 = 9;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -216,8 +216,9 @@ pub struct Report {
 pub struct ToolOutcome {
     pub text: Preview,
     pub is_error: bool,
-    /// Images in the result; their data stays on disk.
-    pub images: u32,
+    /// The images in the result, each addressed on its own (Phase 7b.3, for its thumbnail);
+    /// their data stays on disk.
+    pub images: Vec<AttachmentRef>,
     /// When the result's line was written; with the call's time, how long the tool ran.
     pub time: Option<String>,
     /// What the CLI's structured copy of the result adds, for the results Hive summarizes.
@@ -284,6 +285,10 @@ pub struct PayloadRef {
     pub offset: u64,
     pub len: u64,
     pub block: u32,
+    /// For an image inside a tool result (Phase 7b.3): its index in the result's content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub part: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]

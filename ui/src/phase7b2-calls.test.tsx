@@ -48,7 +48,7 @@ function tool(id: string, name: string, input: object, out: string | null, extra
     result:
       out === null
         ? null
-        : { text: preview(out, offset + 500), isError: false, images: 0, time: "2026-10-19T10:00:04.200Z", detail: null, launched: false, task: null },
+        : { text: preview(out, offset + 500), isError: false, images: [], time: "2026-10-19T10:00:04.200Z", detail: null, launched: false, task: null },
     reports: [],
     ...extra,
   };
@@ -174,7 +174,7 @@ describe("the inspector", () => {
   test("another tool: its input as indented JSON; a failed result as an error", async () => {
     const conversation = await openWith([
       tool("t1", "TodoWrite", { todos: [{ content: "one", status: "pending" }] }, "Todo list broke", {
-        result: { text: preview("Todo list broke", 9000), isError: true, images: 0, time: null, detail: null, launched: false, task: null },
+        result: { text: preview("Todo list broke", 9000), isError: true, images: [], time: null, detail: null, launched: false, task: null },
       }),
     ]);
     const sheet = await inspect(conversation, "TodoWrite");

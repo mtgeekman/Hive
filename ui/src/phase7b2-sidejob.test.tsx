@@ -45,7 +45,7 @@ function tool(id: string, name: string, extra: Partial<ToolCall>): ReplyBlock {
 const result = (text: string, extra: Partial<NonNullable<ToolCall["result"]>> = {}): NonNullable<ToolCall["result"]> => ({
   text: preview(text),
   isError: false,
-  images: 0,
+  images: [],
   time: "2026-10-19T10:00:04.200Z",
   detail: null,
   launched: false,
