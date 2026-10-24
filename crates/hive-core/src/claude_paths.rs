@@ -43,20 +43,30 @@ pub fn subagents_of(transcript: &Path) -> PathBuf {
     transcript.with_extension("").join("subagents")
 }
 
+/// The transcript of subagent `agent` of the session whose transcript is `transcript`, for an id
+/// a transcript line names (a forked skill's result, `agentId`, whose meta file names no call):
+/// `None` unless the id is a plain file name, as [`task_output`]'s names must be.
+pub fn agent_transcript(transcript: &Path, agent: &str) -> Option<PathBuf> {
+    plain(agent).then(|| subagents_of(transcript).join(format!("agent-{agent}.jsonl")))
+}
+
+/// A name read from a transcript line that stays in the folder it is joined to: letters, digits,
+/// `-`, `_` and `.`, and not `.` or `..`.
+fn plain(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 /// Where the CLI writes a background task's output (a shell run in the background, a Monitor):
 /// `<temp>/claude/<project folder>/<session>/tasks/<task>.output`, as p18's result and p19b's
 /// `task_notification` (its `output_file`) named it on 2.1.305. The names come from transcript
 /// lines, so each must be a plain file name (letters, digits, `-`, `_` and `.`, and not `.` or
 /// `..`): `None` otherwise.
 pub fn task_output(project_folder: &str, session: &str, task: &str) -> Option<PathBuf> {
-    let plain = |name: &str| {
-        !name.is_empty()
-            && name != "."
-            && name != ".."
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    };
     [project_folder, session, task]
         .into_iter()
         .all(plain)
@@ -109,6 +119,18 @@ mod tests {
             assert_eq!(task_output("E--p", "s1", bad), None, "{bad:?}");
             assert_eq!(task_output(bad, "s1", "t1"), None, "{bad:?}");
             assert_eq!(task_output("E--p", bad, "t1"), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_subagents_transcript_by_an_id_a_line_names() {
+        let transcript = Path::new("base").join("E--p").join("s1.jsonl");
+        assert_eq!(
+            agent_transcript(&transcript, "a9f3"),
+            Some(subagents_of(&transcript).join("agent-a9f3.jsonl"))
+        );
+        for bad in ["..", ".", "", "a/b", "x y", "../../x"] {
+            assert_eq!(agent_transcript(&transcript, bad), None, "{bad:?}");
         }
     }
 

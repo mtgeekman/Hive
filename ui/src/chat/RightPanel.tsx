@@ -70,9 +70,9 @@ function at(ms: number | null): string | null {
   return ms === null ? null : new Date(ms).toISOString();
 }
 
-/** Whether a side job opens in the sheet: a subagent's transcript, or a shell's output; a skill runs in the session itself. */
+/** Whether a side job opens in the sheet: a subagent's transcript, a shell's output, or what a skill did (Phase 7b.3). */
 export function opens(job: SideJob): boolean {
-  return job.kind === "agent" || job.kind === "shell";
+  return job.kind === "agent" || job.kind === "shell" || job.kind === "skill";
 }
 
 /** What kind of side job, in words. */

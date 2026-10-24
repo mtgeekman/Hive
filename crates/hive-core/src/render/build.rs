@@ -32,7 +32,7 @@ use super::{
     Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, ERROR_CHARS,
     Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES,
     PayloadRef, Preview, Prompt, Reply, ReplyBlock, Report, SUBJECT_BYTES, SessionFacts, SideJob,
-    ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    Skill, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
@@ -196,6 +196,9 @@ enum RecBody {
     Summary(Box<str>),
     Notice(Box<NoticeRec>),
     Handback(Box<HandbackRec>),
+    /// A skill's instructions, hidden like any injected line: the Skill call they follow, and
+    /// where they are.
+    Instructions(Box<(u32, Preview)>),
     Hidden,
 }
 
@@ -499,7 +502,7 @@ impl Transcript {
                 Some(Key::Retries(rec.parent.unwrap_or(rec.uuid)))
             }
             RecBody::Notice(_) | RecBody::Handback(_) => Some(Key::Line(rec.uuid)),
-            RecBody::ToolResults(_) | RecBody::Hidden => None,
+            RecBody::ToolResults(_) | RecBody::Instructions(_) | RecBody::Hidden => None,
         };
         // The subagents the results name, filed once the line is.
         let mut agents: Vec<(u32, String)> = Vec::new();
@@ -1197,15 +1200,12 @@ impl Transcript {
             if self.recs[first].state == State::Abandoned {
                 continue;
             }
-            match (key, &self.recs[first].body) {
-                // A message sent while a turn ran joins that turn (p23).
-                (Key::Line(_), RecBody::Prompt(prompt)) if !prompt.queued => turn_over = true,
-                (Key::Command(_), _) => turn_over = true,
-                (Key::Compaction(_), RecBody::Boundary(boundary)) if !context_known => {
-                    facts.context = boundary.post_tokens;
-                    context_known = true;
-                }
-                _ => {}
+            turn_over |= self.ends_turn(*key);
+            if let (Key::Compaction(_), RecBody::Boundary(boundary)) = (key, &self.recs[first].body)
+                && !context_known
+            {
+                facts.context = boundary.post_tokens;
+                context_known = true;
             }
             let Key::Reply(_) = key else {
                 continue;
@@ -1294,6 +1294,62 @@ impl Transcript {
         facts
     }
 
+    /// Whether item `key` ends the turn before it: a prompt typed (a message sent while a turn
+    /// ran joins that turn, p23) or a command. One rule for the facts' skills and a skill's turn;
+    /// a prompt edited away later was still typed after the turn (the facts skip abandoned items
+    /// before they ask).
+    fn ends_turn(&self, key: Key) -> bool {
+        let Some(&first) = self.items.get(&key).and_then(|m| m.first()) else {
+            return false;
+        };
+        match (key, &self.recs[first].body) {
+            (Key::Line(_), RecBody::Prompt(prompt)) => !prompt.queued,
+            (Key::Command(_), _) => true,
+            _ => false,
+        }
+    }
+
+    /// What the Skill call `id` ran, as far as the history has been read: the fork its result
+    /// names, else the items of its turn from position `from` on (every one when `None`) with its
+    /// instructions. `None` when no reply read made a Skill call `id`.
+    pub fn skill(&self, id: &str, from: Option<u64>) -> Option<Skill> {
+        let tool = self.names.get(id)?;
+        let key = *self.tool_owner.get(&tool)?;
+        let made = self.items.get(&key)?.iter().any(|&r| {
+            matches!(&self.recs[r].body, RecBody::Reply(reply) if reply.blocks.iter().any(
+                |b| matches!(b, ReplyBlock::Tool(call) if call.id == id && call.name == "Skill")))
+        });
+        if !made {
+            return None;
+        }
+        if let Some(agent) = self.result_of(id).and_then(|(o, _)| o.agent.clone()) {
+            return Some(Skill::Forked { agent });
+        }
+        // From the reply that made the call, which is no prompt and no command.
+        let start = self.key_pos(key)?;
+        let mut items = Vec::new();
+        let mut ended = false;
+        for (&pos, &k) in self.order.range(start..) {
+            if self.ends_turn(k) {
+                ended = true;
+                break;
+            }
+            if from.is_none_or(|from| pos >= from) {
+                items.push(self.item(k));
+            }
+        }
+        // Looked for only when a skill's sheet asks: the earliest copy is the one kept.
+        let instructions = self.by_pos.values().find_map(|&r| match &self.recs[r].body {
+            RecBody::Instructions(found) if found.0 == tool => Some(found.1.clone()),
+            _ => None,
+        });
+        Some(Skill::Turn(SkillTurn {
+            instructions,
+            items,
+            ended,
+        }))
+    }
+
     /// A reply's text blocks, joined and cut to [`LAST_REPLY_BYTES`]; `None` when it has none.
     fn reply_text(&self, members: &[usize]) -> Option<String> {
         let mut text = String::new();
@@ -1346,7 +1402,17 @@ impl Transcript {
                     .as_deref()
                     .map(|s| self.names.id(s));
                 let body = if m.meta {
-                    self.hide("user: isMeta")
+                    let hidden = self.hide("user: isMeta");
+                    // A skill's instructions name the call that loaded them: its sheet shows them.
+                    match &user.source_tool_use {
+                        Some(tool) => {
+                            let tool = self.names.id(tool);
+                            let text = text_of(&user.content);
+                            let at = source(first_text_block(&user.content));
+                            RecBody::Instructions(Box::new((tool, preview(&text, at))))
+                        }
+                        None => hidden,
+                    }
                 } else if user.compact_summary {
                     RecBody::Summary(text_of(&user.content).into_boxed_str())
                 } else {

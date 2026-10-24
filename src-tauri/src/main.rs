@@ -66,6 +66,7 @@ fn main() {
             commands::tool_call,
             commands::shell_streams,
             commands::open_agent,
+            commands::open_skill,
             commands::task_output,
             commands::set_mode,
             commands::stop_session,

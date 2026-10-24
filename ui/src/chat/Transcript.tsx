@@ -63,7 +63,7 @@ const LineView = memo(function LineView({ session, line, root }: { session: stri
   }
 });
 
-function Head({ session }: { session: string }) {
+function Head({ session, start }: { session: string; start: string }) {
   const state = useHive((s) => s.sessions[session]);
   const earlier = useHive((s) => s.earlier);
   return (
@@ -73,13 +73,29 @@ function Head({ session }: { session: string }) {
           {state.waiting ? "Reading earlier messages…" : "Show earlier messages"}
         </button>
       ) : state && state.items.length > 0 ? (
-        <span className="chat-start">The start of this session</span>
+        <span className="chat-start">{start}</span>
       ) : null}
     </div>
   );
 }
 
-export function Transcript({ session, root }: { session: string; root: string | null }) {
+/**
+ * `session` is whose rows the store keeps; `rowsOf`, when they are another session's rows kept
+ * under a view's own id (a skill's turn, Phase 7b.3), is the session they act on: their payloads,
+ * their expanded state and the sheets they open. `start` heads the first row.
+ */
+export function Transcript({
+  session,
+  root,
+  rowsOf,
+  start = "The start of this session",
+}: {
+  session: string;
+  root: string | null;
+  rowsOf?: string;
+  start?: string;
+}) {
+  const rowSession = rowsOf ?? session;
   const state = useHive((s) => s.sessions[session]);
   const live = useHive((s) => s.live[session]);
   const overlay = useHive((s) => s.overlays[session]);
@@ -158,7 +174,7 @@ export function Transcript({ session, root }: { session: string; root: string | 
 
   return (
     <div ref={scroller} className="chat-scroll" onScroll={onScroll} aria-label="Conversation" role="region">
-      <Head session={session} />
+      <Head session={session} start={start} />
       <div className="chat-list" data-count={lines.length} style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((v) => (
           <div
@@ -169,7 +185,7 @@ export function Transcript({ session, root }: { session: string; root: string | 
             className="chat-line"
             style={{ transform: `translateY(${v.start - HEAD}px)` }}
           >
-            <LineView session={session} line={lines[v.index]!} root={root} />
+            <LineView session={rowSession} line={lines[v.index]!} root={root} />
           </div>
         ))}
       </div>

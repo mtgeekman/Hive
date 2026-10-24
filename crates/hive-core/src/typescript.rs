@@ -21,11 +21,12 @@ use crate::overview::{
 use crate::render::{
     Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, Diagnostics,
     Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, RENDER_MODEL_VERSION, Reply,
-    ReplyBlock, Report, SessionFacts, SideJob, ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    ReplyBlock, Report, SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome,
+    Unreadable,
 };
 use crate::settings::Settings;
 use crate::side_job::TaskOutput;
-use crate::state::{Counters, PAGE_ITEMS, SessionPage};
+use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
 use crate::terminal::{TerminalInfo, TerminalState};
 use crate::transcript::open::{Payload, Streams};
 
@@ -60,6 +61,7 @@ pub fn typescript() -> String {
         SessionFacts::decl(&cfg),
         ChangedFile::decl(&cfg),
         SideJob::decl(&cfg),
+        SkillTurn::decl(&cfg),
         Diagnostics::decl(&cfg),
         Payload::decl(&cfg),
         Streams::decl(&cfg),
@@ -82,6 +84,7 @@ pub fn typescript() -> String {
         VersionState::decl(&cfg),
         LoginState::decl(&cfg),
         SessionPage::decl(&cfg),
+        SkillView::decl(&cfg),
         Counters::decl(&cfg),
         Target::decl(&cfg),
         Start::decl(&cfg),

@@ -12,7 +12,7 @@ use hive_core::overview::{CliStatus, Overview};
 use hive_core::render::{CallRecord, PayloadRef, SessionFacts, ToolCall};
 use hive_core::settings::Settings;
 use hive_core::side_job::TaskOutput;
-use hive_core::state::{Counters, SessionPage};
+use hive_core::state::{Counters, SessionPage, SkillView};
 use hive_core::transcript::open::{Payload, Streams};
 use tauri::{AppHandle, State, WebviewWindow};
 
@@ -153,6 +153,19 @@ pub async fn open_agent(
     job: String,
 ) -> Result<SessionPage, String> {
     hive.with_window(move |window| window.open_agent(&session, &job))
+        .await?
+}
+
+/// What a session's Skill call `job` ran: its fork's transcript, or its turn's rows from item
+/// position `from` on (every one without it).
+#[tauri::command]
+pub async fn open_skill(
+    hive: Hold<'_>,
+    session: String,
+    job: String,
+    from: Option<u64>,
+) -> Result<SkillView, String> {
+    hive.with_window(move |window| window.open_skill(&session, &job, from))
         .await?
 }
 

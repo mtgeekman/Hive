@@ -110,6 +110,10 @@ pub struct User {
     pub compact_summary: bool,
     /// On a tool result: the assistant line that issued the tool call.
     pub source_tool_assistant: Option<String>,
+    /// On a hidden line the CLI wrote for a tool call (`sourceToolUseID`): a skill's
+    /// instructions name the Skill call that loaded them (2.1.286 to 2.1.305, the user's
+    /// transcripts).
+    pub source_tool_use: Option<String>,
     /// On a tool result: what the CLI's structured copy of it says (`toolUseResult`).
     pub tool_use_result: Option<ToolUseResult>,
 }
@@ -341,6 +345,8 @@ struct RawMessage {
     is_compact_summary: bool,
     #[serde(default, rename = "sourceToolAssistantUUID")]
     source_tool_assistant_uuid: Option<String>,
+    #[serde(default, rename = "sourceToolUseID", deserialize_with = "string_or_none")]
+    source_tool_use_id: Option<String>,
     #[serde(default)]
     tool_use_result: Lenient<ToolUseResult>,
     // assistant (a string) and system (an object)
@@ -394,6 +400,7 @@ impl RawMessage {
                     .ok_or("a user line needs `message.content`")?,
                 compact_summary: self.is_compact_summary,
                 source_tool_assistant: self.source_tool_assistant_uuid,
+                source_tool_use: self.source_tool_use_id,
                 tool_use_result: self.tool_use_result.0,
             }),
             "assistant" => {
@@ -625,6 +632,7 @@ mod tests {
                 content: UserContent::Text("hi".into()),
                 compact_summary: false,
                 source_tool_assistant: None,
+                source_tool_use: None,
                 tool_use_result: None,
             })
         );
@@ -643,9 +651,29 @@ mod tests {
         };
         let Body::User(user) = m.body else { panic!() };
         assert_eq!(user.source_tool_assistant.as_deref(), Some("a1"));
+        assert_eq!(user.source_tool_use, None);
         assert!(
             matches!(user.content, UserContent::Blocks(ref b) if matches!(b[0], ContentBlock::ToolResult(_)))
         );
+    }
+
+    #[test]
+    fn a_skills_instructions_name_the_call_that_loaded_them() {
+        let read = |id: Value| {
+            let Line::Message(m) = line(with(
+                "user",
+                json!({"isMeta": true, "sourceToolUseID": id,
+                       "message": {"role": "user", "content": [{"type": "text", "text": "Do it."}]}}),
+            )) else {
+                panic!()
+            };
+            assert!(m.meta);
+            let Body::User(user) = m.body else { panic!() };
+            user.source_tool_use
+        };
+        assert_eq!(read(json!("toolu_s1")).as_deref(), Some("toolu_s1"));
+        // One that is not a string names none, and the line still reads.
+        assert_eq!(read(json!(7)), None);
     }
 
     #[test]

@@ -21,6 +21,7 @@ import type {
   SessionFacts,
   SessionPage,
   Settings,
+  SkillView,
   Streams,
   Target,
   TerminalInfo,
@@ -80,6 +81,11 @@ export interface Ipc {
   fileEdits(session: string, path: string): Promise<ToolCall[]>;
   /** The transcript of the subagent a session's call `job` started, whole, under its own id. */
   openAgent(session: string, job: string): Promise<SessionPage>;
+  /**
+   * What a session's Skill call `job` ran: its fork's transcript, or its turn's rows from item
+   * position `from` on (every one when `from` is null).
+   */
+  openSkill(session: string, job: string, from: number | null): Promise<SkillView>;
   /** A session's background task's output, from byte `from`, or its end when `from` is null. */
   taskOutput(session: string, task: string, from: number | null): Promise<TaskOutput>;
   /** What Hive remembers across restarts. */
@@ -188,6 +194,7 @@ export const tauriIpc: Ipc = {
   facts: (session) => invoke("facts", { session }),
   fileEdits: (session, path) => invoke("file_edits", { session, path }),
   openAgent: (session, job) => invoke("open_agent", { session, job }),
+  openSkill: (session, job, from) => invoke("open_skill", { session, job, from }),
   taskOutput: (session, task, from) => invoke("task_output", { session, task, from }),
   settings: () => invoke("settings"),
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),

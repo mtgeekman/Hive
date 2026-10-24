@@ -966,3 +966,186 @@ fn a_failed_calls_record_carries_its_errors_first_line_and_only_a_failed_one() {
         "a call that did not fail carries none"
     );
 }
+
+/// A Skill call loading `name`.
+fn skill(id: &str, name: &str) -> Value {
+    json!({"type": "tool_use", "id": id, "name": "Skill", "input": {"skill": name}})
+}
+
+/// A skill's instructions as the CLI files them after the call's result: a hidden user line that
+/// names the call (`sourceToolUseID`; 2.1.286 to 2.1.305, the user's transcripts).
+fn instructions(uuid: &str, parent: &str, tool_id: &str, text: &str) -> Value {
+    extend(
+        envelope("user", uuid, Some(parent)),
+        json!({"isMeta": true, "sourceToolUseID": tool_id,
+               "message": {"role": "user", "content": [{"type": "text", "text": text}]}}),
+    )
+}
+
+/// A skill loaded in the session, its turn working on (a message queued meanwhile joins it), and,
+/// when `ended`, a prompt after it whose turn loads a second skill.
+fn skill_session(ended: bool) -> Vec<String> {
+    let mut lines = vec![
+        prompt("p1", None, "reconcile the docs"),
+        reply(
+            "a1",
+            "p1",
+            "m1",
+            json!([text("Loading it."), skill("s1", "doc-reconcile")]),
+        ),
+        result("r1", "a1", "a1", "s1", "Launching skill: doc-reconcile"),
+        instructions(
+            "i1",
+            "r1",
+            "s1",
+            "Base directory for this skill: /skills/doc-reconcile\n\nRead every page.",
+        ),
+        reply("a2", "i1", "m2", json!([tool("t1", "Bash")])),
+        result("r2", "a2", "a2", "t1", "ok"),
+        attachment(
+            "q1",
+            "r2",
+            json!({"type": "queued_command", "prompt": "and the wiki", "commandMode": "prompt"}),
+        ),
+        reply("a3", "q1", "m3", json!([text("Reconciled.")])),
+    ];
+    if ended {
+        lines.push(prompt("p2", Some("a3"), "now review it"));
+        lines.push(reply("a4", "p2", "m4", json!([skill("s2", "code-review")])));
+        lines.push(result("r3", "a4", "a4", "s2", "Launching skill: code-review"));
+        lines.push(instructions("i2", "r3", "s2", "Review the diff."));
+        lines.push(reply("a5", "i2", "m5", json!([text("Reviewed.")])));
+    }
+    lines
+        .iter()
+        .map(|l| serde_json::to_string(l).unwrap())
+        .collect()
+}
+
+fn turn_of(t: &Transcript, id: &str, from: Option<u64>) -> SkillTurn {
+    match t.skill(id, from) {
+        Some(Skill::Turn(turn)) => turn,
+        other => panic!("{id}: {other:?}"),
+    }
+}
+
+fn item_ids(items: &[Item]) -> Vec<&str> {
+    items.iter().map(|i| i.id.as_str()).collect()
+}
+
+#[test]
+fn an_in_session_skill_is_its_turns_items_with_its_instructions() {
+    let lines = skill_session(true);
+    let t = forward(&lines);
+    let turn = turn_of(&t, "s1", None);
+    assert_eq!(
+        item_ids(&turn.items),
+        ["reply:m1", "reply:m2", "line:q1", "reply:m3"]
+    );
+    assert!(turn.ended);
+    let instructions = turn.instructions.unwrap();
+    assert!(
+        instructions.text.ends_with("Read every page."),
+        "{instructions:?}"
+    );
+    // It points at its own line, to be read whole on demand.
+    let (_, starts) = file(&lines);
+    assert_eq!(instructions.source.offset, starts[3] as u64);
+    // Not rows, and counted as hidden as before.
+    assert_eq!(t.diagnostics().hidden.get("user: isMeta"), Some(&2));
+    assert!(!item_ids(&t.items()).iter().any(|id| id.contains(":i")));
+    // One rule with the right panel: the turn has ended, so has the skill; the next one's has not.
+    let state = |id: &str| {
+        let job = t.facts().jobs.into_iter().find(|j| j.id == id).unwrap();
+        (job.kind, job.state)
+    };
+    assert_eq!(state("s1"), ("skill".into(), "done".into()));
+    assert_eq!(state("s2"), ("skill".into(), "started".into()));
+    // Each skill's instructions are its own.
+    let second = turn_of(&t, "s2", None);
+    assert_eq!(second.instructions.unwrap().text, "Review the diff.");
+    assert_eq!(item_ids(&second.items), ["reply:m4", "reply:m5"]);
+    assert!(!second.ended);
+}
+
+#[test]
+fn a_prompt_typed_after_a_skill_ends_its_turn_even_when_edited_away_later() {
+    let mut lines = skill_session(false);
+    // The user typed a prompt, then went back and typed another in its place.
+    for line in [
+        prompt("p2", Some("a3"), "thanks"),
+        reply("a4", "p2", "m4", json!([text("Welcome.")])),
+        prompt("p3", Some("a3"), "thanks, edited"),
+    ] {
+        lines.push(serde_json::to_string(&line).unwrap());
+    }
+    let t = forward(&lines);
+    assert!(summary(&t).iter().any(|s| s.contains("(abandoned)")));
+    let turn = turn_of(&t, "s1", None);
+    assert!(turn.ended);
+    assert_eq!(
+        item_ids(&turn.items),
+        ["reply:m1", "reply:m2", "line:q1", "reply:m3"]
+    );
+}
+
+#[test]
+fn a_skill_whose_turn_goes_on_runs_to_the_end_and_reads_on_from_an_item() {
+    let t = forward(&skill_session(false));
+    let turn = turn_of(&t, "s1", None);
+    assert!(!turn.ended);
+    assert_eq!(turn.items.len(), 4);
+    let job = t.facts().jobs.into_iter().find(|j| j.id == "s1").unwrap();
+    assert_eq!(job.state, "started");
+    // Read on from the item it last had (which may have grown): that one and every later one.
+    let more = turn_of(&t, "s1", Some(turn.items[2].pos));
+    assert_eq!(item_ids(&more.items), ["line:q1", "reply:m3"]);
+    assert!(more.instructions.is_some());
+}
+
+#[test]
+fn every_split_finds_a_skills_turn_and_instructions() {
+    let lines = skill_session(true);
+    let whole = forward(&lines);
+    let expected = turn_of(&whole, "s1", None);
+    for cut in 1..lines.len() {
+        let t = read_in(&lines, &[(cut, lines.len()), (0, cut)]);
+        assert_eq!(turn_of(&t, "s1", None), expected, "split at {cut}");
+    }
+    let t = read_in(
+        &lines,
+        &(0..lines.len()).rev().map(|i| (i, i + 1)).collect::<Vec<_>>(),
+    );
+    assert_eq!(turn_of(&t, "s1", None), expected, "one line a chunk, newest first");
+}
+
+#[test]
+fn a_forked_skill_names_its_fork_and_other_calls_are_no_skills() {
+    let lines: Vec<String> = [
+        prompt("p1", None, "review it"),
+        reply(
+            "a1",
+            "p1",
+            "m1",
+            json!([skill("s1", "review"), tool("t1", "Bash")]),
+        ),
+        extend(
+            result("r1", "a1", "a1", "s1", "The review found nothing."),
+            json!({"toolUseResult": {"success": true, "commandName": "review", "status": "forked",
+                                     "agentId": "ag9", "result": "The review found nothing."}}),
+        ),
+        result("r2", "a1", "a1", "t1", "ok"),
+    ]
+    .iter()
+    .map(|l| serde_json::to_string(l).unwrap())
+    .collect();
+    let t = forward(&lines);
+    assert_eq!(
+        t.skill("s1", None),
+        Some(Skill::Forked {
+            agent: "ag9".into()
+        })
+    );
+    assert_eq!(t.skill("t1", None), None, "a Bash call is no skill");
+    assert_eq!(t.skill("t404", None), None, "a call not read");
+}

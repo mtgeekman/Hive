@@ -20,7 +20,7 @@ pub(crate) use build::{command_output, patch_lines, text_of, tool_result_text};
 pub const ERROR_CHARS: usize = 200;
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 7;
+pub const RENDER_MODEL_VERSION: u32 = 8;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -357,8 +357,8 @@ pub struct ChangedFile {
 pub struct SideJob {
     /// The tool call that started it.
     pub id: String,
-    /// `agent`, `shell` or `skill`. A skill runs in the session itself and has no end of its
-    /// own: it is `started` until a prompt or command after it shows its turn has ended.
+    /// `agent`, `shell` or `skill`. A skill has no end of its own: it is `started` until a
+    /// prompt or command after it shows its turn has ended (see [`Skill`] for what it ran).
     pub kind: String,
     /// The subagent type, the shell's command or the skill's name.
     pub name: String,
@@ -375,6 +375,33 @@ pub struct SideJob {
     /// A shell's background task, whose output its sheet shows; `None` for the others, and until
     /// the call's result is read.
     pub task: Option<String>,
+}
+
+/// What a Skill call ran, for its sheet (Phase 7b.3). Most skills run in the session itself:
+/// the call's result says the skill launched, and the CLI gives the model the skill's
+/// instructions in a hidden message after it. A skill whose frontmatter asks for a fork runs in
+/// a subagent of its own, and the call's result names it (`agentId`, with `status: "forked"`;
+/// 11 of 525 Skill calls in the user's transcripts, 2026-10-24).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Skill {
+    Forked { agent: String },
+    Turn(SkillTurn),
+}
+
+/// A skill run in the session: the rows of the turn that loaded it, as far as read.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillTurn {
+    /// The skill's instructions: the hidden user line that names the call (`sourceToolUseID`),
+    /// cut to a preview that points at the whole. `None` until read (a skill that failed to
+    /// load has none).
+    pub instructions: Option<Preview>,
+    /// The items from the reply that made the call to the end of its turn, from the asked
+    /// position on.
+    pub items: Vec<Item>,
+    /// A prompt typed or a command after the call shows its turn has ended (one rule with the
+    /// skill's [`SideJob::state`]).
+    pub ended: bool,
 }
 
 /// What the UI applies to its copy of the items.

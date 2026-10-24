@@ -17,13 +17,15 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::cache::{MemoryCache, Shared, TranscriptCache, hold};
-use crate::claude_paths::ClaudeRoot;
+use crate::claude_paths::{self, ClaudeRoot};
 use crate::focus::{self, Focus, FocusFacts, FocusSession, Placement};
 use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
 use crate::overview::{self, Overview, SessionSummary, Tile};
-use crate::render::{CallRecord, Change, Item, PayloadRef, SessionFacts, ToolCall};
+use crate::render::{
+    CallRecord, Change, Item, PayloadRef, SessionFacts, Skill, SkillTurn, ToolCall,
+};
 use crate::settings::{Settings, SettingsStore};
 use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
@@ -52,6 +54,15 @@ pub struct SessionPage {
     pub more: bool,
     /// Whether the whole file has been read.
     pub complete: bool,
+}
+
+/// What a skill's sheet shows (Phase 7b.3): a fork's transcript, opened under its own id as a
+/// subagent's is, or the turn of a skill run in the session.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SkillView {
+    Forked { page: SessionPage },
+    Turn(SkillTurn),
 }
 
 /// The pillar 2 counters (spec Verifiers): transcripts parsed and processes started this run,
@@ -560,21 +571,38 @@ impl Window {
         let (agent, path) = side_job::find_agent(&file, job)
             .map_err(|e| format!("cannot look for the subagent's transcript: {e}"))?
             .ok_or("The CLI has written no transcript for this subagent yet.")?;
-        let id = format!("agent:{agent}");
-        let (shared, _) = cache
-            .get_or_open(&id, &mut || OpenTranscript::open(&path))
-            .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-        let mut open = hold(&shared);
-        let unread = |e: io::Error| format!("cannot read {}: {e}", path.display());
-        // Opened before, it may have grown since: nothing followed it once its sheet closed
-        // (review RV3). Read first: a file found written again is opened afresh from its tail,
-        // and the history read after it makes it whole (re-review RR6).
-        open.read_growth().map_err(unread)?;
-        while !open.history_done() {
-            open.read_history().map_err(unread)?;
+        whole(cache.as_ref(), &format!("agent:{agent}"), &path)
+    }
+
+    /// What the Skill call `job` of session `session` ran: a fork's transcript, read whole as a
+    /// subagent's is, or its turn's items from position `from` on (every one when `None`), as
+    /// far as the session has been read. Reads without the state held.
+    pub fn open_skill(
+        &self,
+        session: &str,
+        job: &str,
+        from: Option<u64>,
+    ) -> Result<SkillView, String> {
+        let (file, cache, shared) = self.with(|s| {
+            let file = overview::session_file(&s.index, session).map(Path::to_path_buf);
+            (file, s.cache.clone(), s.session(session))
+        });
+        let file = file.ok_or_else(|| format!("there is no session {session}"))?;
+        let skill = hold(&shared?)
+            .model()
+            .skill(job, from)
+            .ok_or_else(|| format!("session {session} has no skill call {job} read"))?;
+        let agent = match skill {
+            Skill::Turn(turn) => return Ok(SkillView::Turn(turn)),
+            Skill::Forked { agent } => agent,
+        };
+        let path = claude_paths::agent_transcript(&file, &agent)
+            .ok_or_else(|| format!("{agent} is not a subagent id Hive can look for"))?;
+        if !path.is_file() {
+            return Err("The CLI wrote no transcript for this skill's fork.".into());
         }
-        let items = open.model().items();
-        Ok(page(&id, &open, items))
+        let page = whole(cache.as_ref(), &format!("agent:{agent}"), &path)?;
+        Ok(SkillView::Forked { page })
     }
 
     /// Session `session`'s background task `task`'s output, from byte `from` (or its end).
@@ -676,6 +704,25 @@ pub fn read_history(shared: &Shared) -> io::Result<()> {
         // (F6: 1,482 ms on the 276 MB session).
         parking_lot::MutexGuard::unlock_fair(open);
     }
+}
+
+/// The transcript at `path`, kept under `id` so its rows read, grow and fetch payloads as a
+/// session's do, and read whole (a subagent's transcript is short).
+fn whole(cache: &MemoryCache, id: &str, path: &Path) -> Result<SessionPage, String> {
+    let (shared, _) = cache
+        .get_or_open(id, &mut || OpenTranscript::open(path))
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let mut open = hold(&shared);
+    let unread = |e: io::Error| format!("cannot read {}: {e}", path.display());
+    // Opened before, it may have grown since: nothing followed it once its sheet closed
+    // (review RV3). Read first: a file found written again is opened afresh from its tail,
+    // and the history read after it makes it whole (re-review RR6).
+    open.read_growth().map_err(unread)?;
+    while !open.history_done() {
+        open.read_history().map_err(unread)?;
+    }
+    let items = open.model().items();
+    Ok(page(id, &open, items))
 }
 
 fn page(id: &str, open: &OpenTranscript, items: Vec<Item>) -> SessionPage {

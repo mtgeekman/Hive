@@ -344,6 +344,27 @@
   flex-direction: column;
 }
 
+/* A skill's instructions, collapsed above its turn's rows (Phase 7b.3). */
+.skill-instructions {
+  flex: none;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+}
+
+.skill-instructions-body {
+  max-height: 40vh;
+  overflow-y: auto;
+  margin-top: 8px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.skill-note {
+  flex: none;
+  margin: 8px 24px 0;
+}
+
 .sheet-state {
   font-size: 11px;
   color: var(--text-faint);

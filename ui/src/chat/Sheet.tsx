@@ -1,18 +1,20 @@
 // The sheet over a session's conversation (Phase 7b.1): a changed file's edits from the session,
 // as the chat's own rows show them, or a side job: a subagent's own transcript, shown as a
 // conversation, or a background shell's output. A job that runs is followed. Since Phase 7b.2 it
-// also shows one tool call in the inspector, and the session's calls as a table or a timeline.
-// Close, or Esc, takes the sheet away; the conversation is under it.
+// also shows one tool call in the inspector, and the session's calls as a table or a timeline;
+// since Phase 7b.3, what a skill did. Close, or Esc, takes the sheet away; the conversation is
+// under it.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { SideJob, ToolCall } from "../generated/core";
+import type { Preview, SideJob, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
-import { type Sheet as Shown, useHive } from "../store";
+import { type Sheet as Shown, type SkillShown, sourceKey, useHive } from "../store";
 import { relativePath } from "./format";
 import { callName, Inspector } from "./Inspector";
 import { jobKind, sideJobs } from "./RightPanel";
+import { Markdown } from "./Markdown";
 import { Calls } from "./ToolCalls";
-import { ToolRow } from "./ToolRow";
+import { ToolRow, utf8Bytes } from "./ToolRow";
 import { Transcript } from "./Transcript";
 
 /** How often a running job is read again. */
@@ -66,6 +68,7 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
       {sheet.kind === "call" && <Inspector key={sheet.call} session={sheet.session} id={sheet.call} root={root} />}
       {sheet.kind === "calls" && <Calls session={sheet.session} view={sheet.view} />}
       {job?.kind === "agent" && <AgentTranscript key={job.id} session={sheet.session} job={job} root={root} />}
+      {job?.kind === "skill" && <SkillSheet key={job.id} session={sheet.session} job={job} root={root} />}
       {job?.kind === "shell" && (
         <div className="sheet-body">
           {job.task ? (
@@ -162,6 +165,113 @@ function AgentTranscript({ session, job, root }: { session: string; job: SideJob
   return (
     <div className="sheet-conversation">
       <Transcript session={view} root={root} />
+    </div>
+  );
+}
+
+/**
+ * What a skill did (Phase 7b.3): one run in a fork shows the fork's transcript, as a subagent's;
+ * one run in the session shows its turn's rows, its instructions collapsed above them. A turn not
+ * yet ended is read on from its last row each time the session grows (a growth during a read is
+ * read after it), and whole once more when a read finds its end, since rows before where that
+ * read began may have changed meanwhile.
+ */
+function SkillSheet({ session, job, root }: { session: string; job: SideJob; root: string | null }) {
+  const openSkill = useHive((s) => s.openSkill);
+  const grown = useHive((s) => s.sessions[session]?.items);
+  const [shown, setShown] = useState<SkillShown | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const rows = useHive((s) => (shown ? (s.sessions[shown.id]?.items.length ?? 0) : 0));
+  const follow = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let reading = false;
+    let again = false;
+    let last: SkillShown | null = null;
+    const read = async (from: number | null) => {
+      reading = true;
+      try {
+        let next = await openSkill(session, job.id, from);
+        if (from !== null && next.kind === "turn" && next.ended) next = await openSkill(session, job.id, null);
+        if (!alive) return;
+        last = next;
+        setShown(next);
+        setProblem(null);
+      } catch (e: unknown) {
+        if (alive) setProblem(errorText(e));
+      } finally {
+        reading = false;
+        if (again && alive) {
+          again = false;
+          grew();
+        }
+      }
+    };
+    const grew = () => {
+      if (reading) again = true;
+      else if (last?.kind === "turn" && !last.ended) void read(last.last);
+    };
+    follow.current = grew;
+    void read(null);
+    return () => {
+      alive = false;
+      follow.current = null;
+    };
+  }, [session, job.id, openSkill]);
+  // Only a change is a growth: not the rows the sheet opened over.
+  const seen = useRef(grown);
+  useEffect(() => {
+    if (seen.current === grown) return;
+    seen.current = grown;
+    follow.current?.();
+  }, [grown]);
+  if (!shown) {
+    return (
+      <div className="sheet-body">
+        <p className="sheet-empty">{problem ?? "Reading what the skill did…"}</p>
+      </div>
+    );
+  }
+  if (shown.kind === "forked") {
+    return (
+      <div className="sheet-conversation">
+        <Transcript session={shown.id} root={root} />
+      </div>
+    );
+  }
+  return (
+    <div className="sheet-conversation">
+      {shown.instructions && <Instructions key={shown.id} session={session} preview={shown.instructions} />}
+      {problem && <p className="sheet-empty skill-note">Hive could not read more of the skill's turn: {problem}</p>}
+      {rows === 0 && <p className="sheet-empty skill-note">The skill has written nothing in the session yet.</p>}
+      <Transcript session={shown.id} rowsOf={session} root={root} start="The skill's turn starts here" />
+    </div>
+  );
+}
+
+/** A skill's instructions, collapsed; open, their preview, and the whole of them on request. */
+function Instructions({ session, preview }: { session: string; preview: Preview }) {
+  const [open, setOpen] = useState(false);
+  const whole = useHive((s) => s.payloads[sourceKey(session, preview.source)]);
+  const loadPayload = useHive((s) => s.loadPayload);
+  const text = whole?.state === "done" && whole.value.kind === "text" ? whole.value.text : null;
+  const cut = preview.fullLen > utf8Bytes(preview.text);
+  return (
+    <div className="skill-instructions">
+      <button type="button" className="job-expand" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Instructions {open ? "(hide)" : "(show)"}
+      </button>
+      {open && (
+        <div className="skill-instructions-body">
+          <Markdown text={text ?? preview.text} />
+          {text === null && cut && (
+            <button type="button" className="tool-more" disabled={whole?.state === "loading"} onClick={() => loadPayload(session, preview.source)}>
+              {whole?.state === "loading" ? "Reading them…" : "Show all of them"}
+            </button>
+          )}
+          {whole?.state === "failed" && <div className="tool-error">{whole.error}</div>}
+        </div>
+      )}
     </div>
   );
 }

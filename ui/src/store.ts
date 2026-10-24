@@ -20,7 +20,9 @@ import {
   PAGE_ITEMS,
   type Payload,
   type PayloadRef,
+  type Preview,
   type SessionFacts,
+  type SessionPage,
   type Settings,
   type SideJob,
   type TerminalInfo,
@@ -55,6 +57,15 @@ export type View =
   | { kind: "focus"; project: string }
   | { kind: "session"; project: string; session: string };
 
+/**
+ * What a skill's sheet shows: the fork's transcript, or the skill's turn, kept under `id`, with
+ * its instructions, whether the turn has ended, and its last row's position (where the next read
+ * starts).
+ */
+export type SkillShown =
+  | { kind: "forked"; id: string }
+  | { kind: "turn"; id: string; instructions: Preview | null; ended: boolean; last: number | null };
+
 export type SessionState = {
   items: Item[];
   /** Items exist before the first one shown, or may once the history is read. */
@@ -72,6 +83,11 @@ export type Fetched<T> =
   | { state: "loading" }
   | { state: "done"; value: T }
   | { state: "failed"; error: string };
+
+/** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
+function opened(page: SessionPage): SessionState {
+  return { items: page.items, more: page.more, complete: page.complete, loading: false, waiting: false, error: null };
+}
 
 /** A settings object's fields that are set, so a later read does not undo a change made since. */
 function nonNull(settings: Settings | null): Partial<Settings> {
@@ -189,6 +205,12 @@ export type HiveStore = {
    * as a conversation of its own; resolves to its id, and rejects with why it cannot be opened.
    */
   openAgent(session: string, job: string): Promise<string>;
+  /**
+   * Opens what the session's Skill call `job` ran, for the sheet: a fork's transcript (as
+   * `openAgent` does), or the rows of its turn from item position `from` on, kept under the
+   * view's own id with the rows read before `from`. Rejects with why it cannot be opened.
+   */
+  openSkill(session: string, job: string, from: number | null): Promise<SkillShown>;
   setExpanded(key: string, open: boolean): void;
   setPlace(session: string, place: Place): void;
   openLink(url: string): void;
@@ -732,9 +754,21 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     async openAgent(session, job) {
       const page = await ipc().openAgent(session, job);
-      const opened: SessionState = { items: page.items, more: page.more, complete: page.complete, loading: false, waiting: false, error: null };
-      set({ sessions: { ...get().sessions, [page.session]: opened } });
+      set({ sessions: { ...get().sessions, [page.session]: opened(page) } });
       return page.session;
+    },
+    async openSkill(session, job, from) {
+      const view = await ipc().openSkill(session, job, from);
+      if (view.kind === "forked") {
+        set({ sessions: { ...get().sessions, [view.page.session]: opened(view.page) } });
+        return { kind: "forked", id: view.page.session };
+      }
+      const id = `skill:${session}:${job}`;
+      // Read on from `from`: the rows before it stay as they were read.
+      const before = from === null ? [] : (get().sessions[id]?.items ?? []).filter((i) => i.pos < from);
+      const items = [...before, ...view.items];
+      set({ sessions: { ...get().sessions, [id]: opened({ session: id, items, more: false, complete: true }) } });
+      return { kind: "turn", id, instructions: view.instructions, ended: view.ended, last: items.at(-1)?.pos ?? null };
     },
     loadPatch(session, source) {
       fetchOnce(

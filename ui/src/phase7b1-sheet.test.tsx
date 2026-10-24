@@ -1,7 +1,8 @@
 // Phase 7b.1, the sheet over the conversation: a changed file in the right panel opens that
 // file's edits from the session, as the chat's own diff rows, oldest first; Esc and Close take it
 // away, and it belongs to the session it was opened in. A side job opens there too: a subagent's
-// own transcript as a conversation, a shell's output as it grows; a skill does not open.
+// own transcript as a conversation, a shell's output as it grows (and, since Phase 7b.3, what a
+// skill did: phase7b3-skill.test.tsx).
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -96,11 +97,10 @@ describe("a side job", () => {
     expect(reads[1]).toMatch(/ \d+$/);
   });
 
-  test("a skill runs in the session itself, so it does not open", async () => {
+  test("a skill opens too, since Phase 7b.3", async () => {
     await openCinder();
-    await screen.findByRole("button", { name: /^Explore: see what it is doing$/ });
-    expect(screen.queryByRole("button", { name: /^doc-reconcile: see what it is doing$/ })).toBeNull();
-    expect(screen.getByText("doc-reconcile")).toBeDefined();
+    fireEvent.click(await screen.findByRole("button", { name: /^doc-reconcile: see what it is doing$/ }));
+    expect(await screen.findByRole("region", { name: /^skill doc-reconcile$/ })).toBeDefined();
   });
 
   test("the Focus view's row opens the session with the job in its sheet", async () => {

@@ -51,12 +51,15 @@ function ranHere(call: ToolCall): boolean {
   return call.result !== null && call.job === "agent" && !call.background && !call.result.launched;
 }
 
-/** The side job `call` started, for the sheet; the sheet takes the facts' copy when they have one. */
+/**
+ * The side job `call` started, for the sheet; the sheet takes the facts' copy when they have one.
+ * A call that starts none is a Skill call's row: skills are side jobs in the facts only.
+ */
 function jobOf(call: ToolCall, state: string): SideJob {
   const agent = call.job === "agent";
   return {
     id: call.id,
-    kind: call.job ?? "agent",
+    kind: call.job ?? "skill",
     name: agent ? (call.agent ?? call.name) : (call.subject ?? ""),
     detail: agent ? call.subject : null,
     state,
@@ -163,6 +166,21 @@ export function HandbackRow({ session, id, name, report }: { session: string; id
         <Markdown text={report} />
       </Reports>
     </div>
+  );
+}
+
+/** A Skill call's row opens what the skill did in the sheet (Phase 7b.3). */
+function OpenSkill({ session, call }: { session: string; call: ToolCall }) {
+  const openSheet = useHive((s) => s.openSheet);
+  return (
+    <button
+      type="button"
+      className="tool-open"
+      aria-label={`See what ${call.subject ?? "the skill"} did`}
+      onClick={() => openSheet({ session, kind: "job", job: jobOf(call, call.result?.isError ? "failed" : "started") })}
+    >
+      Steps
+    </button>
   );
 }
 
@@ -355,6 +373,7 @@ function PlainRow({ session, call, root }: Props) {
           {result?.isError && <span className="tool-failed mono">failed </span>}
           {took && <span className="tool-meta">{took}</span>}
         </button>
+        {call.name === "Skill" && <OpenSkill session={session} call={call} />}
         <OpenCall session={session} call={call} />
       </div>
       {open && (

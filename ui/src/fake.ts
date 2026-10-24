@@ -601,6 +601,24 @@ export function createFake(options: FakeOptions = {}): Fake {
       open.set(id, items);
       return { session: id, items: structuredClone(items), more: false, complete: true };
     },
+    async openSkill(session, job, from) {
+      fake.calls.push(`openSkill ${session} ${job} ${from ?? "all"}`);
+      const items = open.get(session);
+      if (!items) throw `session ${session} is not open`;
+      // As core reads it: from the reply that made the call to the next prompt typed or command.
+      // A sample job not in the rows takes the session's last few rows as its turn.
+      const made = items.findIndex((i) => i.body.kind === "reply" && i.body.blocks.some((b) => b.kind === "tool" && b.id === job && b.name === "Skill"));
+      const start = made >= 0 ? made : Math.max(0, items.length - 3);
+      const end = items.findIndex((i, n) => n > start && ((i.body.kind === "prompt" && !i.body.queued) || i.body.kind === "command"));
+      const turn = items.slice(start, end >= 0 ? end : items.length).filter((i) => from === null || i.pos >= from);
+      const text = "Base directory for this skill: /skills/sample\n\nFollow these steps.";
+      return {
+        kind: "turn",
+        instructions: { text, fullLen: text.length, source: { offset: items[start]!.pos + 1, len: 64, block: 0 } },
+        items: structuredClone(turn),
+        ended: end >= 0,
+      };
+    },
     async taskOutput(session, task, from) {
       fake.calls.push(`taskOutput ${session} ${task} ${from ?? "end"}`);
       // The output grows a line each time it is read again.
