@@ -26,3 +26,4 @@ pub mod state;
 pub mod terminal;
 pub mod transcript;
 pub mod typescript;
+mod versioned;
