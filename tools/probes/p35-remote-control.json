@@ -55,7 +55,7 @@
       "timeout_ms": 60000
     },
     {
-      "note": "the user opens the session's link (claude.ai or the phone) and sends one message: Reply with the word: ok. The turn it starts is one Hive did not start"
+      "note": "the user opens the session's link (claude.ai or the phone) and sends one short message (recorded on 2.1.305: Ok). The turn it starts is one Hive did not start"
     },
     {
       "wait": {
