@@ -140,6 +140,38 @@ kbd {
   }
 }
 
+/*
+ * A live hex's glow (Phase 7b.4): a soft halo around a project's tile or a session's hex while a
+ * process runs it, blue, honey while a session needs the user. The hex itself is clipped to its
+ * shape, which clips any shadow it draws, so the glow is an element of its own behind it, the
+ * hex's size: its drop-shadow shows around the hex in front. Only its opacity breathes; under
+ * reduced motion it stays lit.
+ */
+.glow {
+  --glow: var(--blue);
+  position: absolute;
+  pointer-events: none;
+  filter: drop-shadow(0 0 5px var(--glow)) drop-shadow(0 0 14px var(--glow));
+}
+
+.glow.waiting {
+  --glow: var(--honey);
+}
+
+.glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  clip-path: var(--hex);
+  background: var(--glow);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .glow {
+    animation: hive-pulse 1.6s ease-in-out infinite;
+  }
+}
+
 .button {
   display: inline-flex;
   align-items: center;

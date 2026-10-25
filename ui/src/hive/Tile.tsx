@@ -24,6 +24,22 @@ type Props = {
   handlers: TileHandlers;
 };
 
+/**
+ * A live project's glow, drawn in the tile's place under every tile (the tile is clipped to its
+ * hex, so it cannot draw one itself); a drag moves it with its tile.
+ */
+export function TileGlow({ tile, waiting }: { tile: TileData; waiting: boolean }) {
+  const c = center(tile.cell);
+  return (
+    <span
+      className={`glow${waiting ? " waiting" : ""}`}
+      data-glow={tile.key}
+      aria-hidden="true"
+      style={{ left: c.x - TILE_W / 2, top: c.y - TILE_H / 2, width: TILE_W, height: TILE_H }}
+    />
+  );
+}
+
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }

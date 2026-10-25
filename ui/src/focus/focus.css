@@ -147,6 +147,12 @@
   background: #263140;
 }
 
+/* A session with a process up glows around its hex, as a live tile does in the Hive view. */
+.core-glow {
+  left: 47px;
+  top: 36px;
+}
+
 .ring-hex {
   position: absolute;
   width: 38px;

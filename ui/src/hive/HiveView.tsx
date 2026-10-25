@@ -32,7 +32,7 @@ import { CARD_W, HoverCard } from "./HoverCard";
 import { PaintBar } from "./PaintBar";
 import { editPaint, newPaint, type Paint, stroke } from "./paint";
 import { landsBlocked, movedCells, regionByCell, regionOffset, regionTint, tagPosition, tilesIn } from "./regions";
-import { Tile, type TileHandlers } from "./Tile";
+import { Tile, TileGlow, type TileHandlers } from "./Tile";
 import "./hive.css";
 
 /** Pixels a pointer moves before a press on a tile becomes a drag. */
@@ -52,6 +52,8 @@ type Drag = {
   key: string;
   from: Cell;
   el: HTMLButtonElement;
+  /** The tile's glow, if it is live: it moves with the tile. */
+  glow: HTMLElement | undefined;
   pointerId: number;
   start: Point;
   /** The pointer's offset from the tile's centre, in world units. */
@@ -179,6 +181,7 @@ export function HiveView({ active }: { active: boolean }) {
       const y = w.y - d.offset.y;
       const home = center(d.from);
       d.el.style.transform = `translate(${x - home.x}px, ${y - home.y}px) scale(1.05)`;
+      if (d.glow) d.glow.style.transform = d.el.style.transform;
       const cell = toCell(x, y);
       if (!drag.target || !sameCell(cell, drag.target)) {
         drag.target = cell;
@@ -225,6 +228,7 @@ export function HiveView({ active }: { active: boolean }) {
           key: tile.key,
           from: tile.cell,
           el: e.currentTarget,
+          glow: glowElement(fieldRef.current, tile.key),
           pointerId: e.pointerId,
           start: p,
           offset: { x: w.x - c.x, y: w.y - c.y },
@@ -260,6 +264,7 @@ export function HiveView({ active }: { active: boolean }) {
         setSettling((keys) => new Set(keys).add(d.key));
         const settle = () => {
           d.el.style.transform = "";
+          if (d.glow) d.glow.style.transform = "";
           setSettling((keys) => {
             const left = new Set(keys);
             left.delete(d.key);
@@ -278,6 +283,7 @@ export function HiveView({ active }: { active: boolean }) {
         drag.frame = null;
         drag.target = null;
         d.el.style.transform = "";
+        if (d.glow) d.glow.style.transform = "";
         setDragging(null);
         setTarget(null);
       },
@@ -523,7 +529,7 @@ export function HiveView({ active }: { active: boolean }) {
     const field = fieldRef.current;
     capture(e.currentTarget, e.pointerId);
     const floor = [...(field?.querySelectorAll<HTMLElement>(`[data-region="${region.id}"]`) ?? [])];
-    const onIt = tilesIn(region, tiles).flatMap((t) => tileElement(field, t.key) ?? []);
+    const onIt = tilesIn(region, tiles).flatMap((t) => [tileElement(field, t.key), glowElement(field, t.key)].filter((el) => el !== undefined));
     regionDrag.current = {
       region,
       pointerId: e.pointerId,
@@ -639,6 +645,10 @@ export function HiveView({ active }: { active: boolean }) {
               style={{ left: center(cell).x - TILE_W / 2, top: center(cell).y - TILE_H / 2 }}
             />
           ))}
+          {tiles.map((tile) => {
+            const waiting = waitingProjects.has(tile.key);
+            return tile.live > 0 || waiting ? <TileGlow key={`glow ${tile.key}`} tile={tile} waiting={waiting} /> : null;
+          })}
           {tiles.map((tile) => (
             <Tile
               key={tile.key}
@@ -780,4 +790,9 @@ function capture(el: Element, pointerId: number) {
 function tileElement(field: HTMLElement | null, key: string): HTMLButtonElement | undefined {
   const tiles = field?.querySelectorAll<HTMLButtonElement>(".tile") ?? [];
   return [...tiles].find((el) => el.dataset.key === key);
+}
+
+function glowElement(field: HTMLElement | null, key: string): HTMLElement | undefined {
+  const glows = field?.querySelectorAll<HTMLElement>(".glow") ?? [];
+  return [...glows].find((el) => el.dataset.glow === key);
 }

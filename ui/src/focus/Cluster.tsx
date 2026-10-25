@@ -120,6 +120,9 @@ export const Cluster = memo(function Cluster({ summary, hue, tone, label, slots,
   return (
     <div className={`cluster${dragging ? " dragging" : ""}`} style={{ left, top }}>
       {selected && <span className="halo hex" aria-hidden="true" />}
+      {tone !== "asleep" && (
+        <span className={`glow core-glow${tone === "waiting" ? " waiting" : ""}`} aria-hidden="true" style={{ width: CORE_W, height: CORE_H }} />
+      )}
       {slots.map((slot, i) => (
         <RingHex key={i} slot={slot} index={i} now={now} />
       ))}
