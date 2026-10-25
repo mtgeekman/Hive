@@ -32,6 +32,8 @@ mod phase7b3_review_tests;
 #[cfg(test)]
 mod phase7b3_tests;
 #[cfg(test)]
+mod phase7b4_review_tests;
+#[cfg(test)]
 mod phase7b4_tests;
 #[cfg(test)]
 mod phase7b_tests;

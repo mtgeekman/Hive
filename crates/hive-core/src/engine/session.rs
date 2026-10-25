@@ -19,6 +19,10 @@ use super::{
 };
 use crate::render::PREVIEW_BYTES;
 
+/// The bridge states that end Remote Control (the 2.1.305 CLI's): a failure, or an organization's
+/// policy turning it off. Any other word (ready, connected, ...) means it is on.
+const ENDS_REMOTE: &[&str] = &["failed", "policy_disabled"];
+
 /// How long a sent prompt is kept after the turn that took it ended; its line lands well before
 /// (165 ms at most when measured).
 const SENT_KEPT: Duration = Duration::from_secs(10);
@@ -600,6 +604,15 @@ impl LiveSession {
             }) => {
                 self.set_job(&task_id, job_state(status.as_deref().unwrap_or("")));
                 self.follow(now);
+            }
+            System::BridgeState(bridge) if ENDS_REMOTE.contains(&bridge.state.as_str()) => {
+                // Remote Control is over: the process need not be kept for it (review RV2).
+                self.state.remote = None;
+                let why = bridge
+                    .detail
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or(bridge.state);
+                self.state.notice = Some(format!("Remote Control stopped: {why}"));
             }
             System::BridgeState(bridge) => {
                 // The CLI's word for where the connection stands; it may come before the reply to

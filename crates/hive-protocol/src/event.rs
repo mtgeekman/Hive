@@ -71,7 +71,8 @@ pub enum System {
     /// A subagent's step, as it starts each tool (2.1.305; p27).
     TaskProgress(TaskProgress),
     /// Where Remote Control's connection to claude.ai stands: `ready`, then `connected` once a
-    /// device has the session open (2.1.305; p35).
+    /// device has the session open (2.1.305; p35); the CLI also writes `failed` (with a
+    /// `failure_kind`) and `policy_disabled`, each with a `detail` saying why.
     BridgeState(BridgeState),
     /// The CLI's own one-line summary of a turn just ended: where the work stands and what it
     /// needs (2.1.305; seen first in p35, after a turn started remotely).
@@ -193,6 +194,9 @@ pub struct BridgeState {
     pub state: String,
     #[serde(default, deserialize_with = "crate::json::or_none")]
     pub bridge_epoch: Option<u64>,
+    /// Why, when the CLI says.
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
