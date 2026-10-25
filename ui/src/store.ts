@@ -158,6 +158,8 @@ export type HiveStore = {
   picked: Partial<Settings>;
   /** The user's notes on each project, by key (Phase 7b.4); null until read. */
   notes: Record<string, ProjectNotes> | null;
+  /** Why the notes could not be read, if they could not; the panel says so and edits nothing. */
+  notesFailed: string | null;
   /** The project whose notes panel is open, if one is; it closes on a move to another project. */
   notesOpen: string | null;
   openNotes(project: string): void;
@@ -341,8 +343,12 @@ export function projectName(state: HiveStore, project: string): string {
 const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "checking" } };
 
 export const useHive = create<HiveStore>()((set, get) => {
-  /** Each project's latest notes save, counted, so an earlier one's late answer is not taken. */
-  const noteSaves = new Map<string, number>();
+  /**
+   * Each project's notes saves, counted: those sent, and the latest whose answer was taken, so an
+   * earlier one's late answer never replaces a later one's (review RV13), yet is taken when the
+   * later one failed (re-review RR7).
+   */
+  const noteSaves = new Map<string, { sent: number; taken: number }>();
 
   /** Changes the settings shown, and keeps the change over the file's read. */
   function pick(change: Partial<Settings>) {
@@ -668,6 +674,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     settings: null,
     picked: {},
     notes: null,
+    notesFailed: null,
     notesOpen: null,
     search: null,
     versionDismissed: false,
@@ -749,7 +756,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc()
           .notes()
           .then((notes) => set({ notes: { ...notes, ...get().notes } }))
-          .catch((e) => set({ error: errorText(e) }));
+          .catch((e) => set({ error: errorText(e), notesFailed: errorText(e) }));
         offs.push(
           // The notes panel belongs to its project: a move to another one (or the hive) closes it.
           useHive.subscribe((now, before) => {
@@ -967,12 +974,15 @@ export const useHive = create<HiveStore>()((set, get) => {
       await queued(session, () => prepend(session, (first) => (pos < first ? ipc().backTo(session, pos, first) : null)));
     },
     async saveNotes(project, text, link) {
-      const serial = (noteSaves.get(project) ?? 0) + 1;
-      noteSaves.set(project, serial);
+      const saves = noteSaves.get(project) ?? { sent: 0, taken: 0 };
+      noteSaves.set(project, saves);
+      const serial = ++saves.sent;
       try {
         const kept = await ipc().setNotes(project, text, link);
-        // Answered after a newer save was sent: that one's answer is the notes kept (review RV13).
-        if (noteSaves.get(project) === serial) set({ notes: { ...get().notes, [project]: kept } });
+        if (serial > saves.taken) {
+          saves.taken = serial;
+          set({ notes: { ...get().notes, [project]: kept } });
+        }
         return null;
       } catch (e) {
         return errorText(e);

@@ -45,6 +45,8 @@ export function Rail({ current }: { current: string }) {
 
   const closeMenu = (m: Menu) => {
     setMenu(null);
+    // Opened from the keyboard, nothing else holds the rail (re-review RR3).
+    if (!pointerIn) setHeld(null);
     m.opener.focus();
   };
   const pin = async (m: Menu, pin: boolean) => {

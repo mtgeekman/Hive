@@ -18,6 +18,9 @@ function standing(live: LiveState | undefined): string {
       return "On · open the link on another device";
     case "connected":
       return "Connected";
+    case "failed":
+      // Lost: the CLI may connect again (re-review RR1).
+      return remote.detail ? `Lost · ${remote.detail}` : "Lost";
     default:
       return `On · ${remote.state}`;
   }

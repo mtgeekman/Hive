@@ -722,13 +722,18 @@ export type Refusal = { "kind": "elsewhere" } | { "kind": "unknown" } | { "kind"
 export type Remote = { 
 /**
  * `starting` (asked, no word yet), then the CLI's bridge state: `ready` (the link works, no
- * device has it open) or `connected`, or another word a later CLI uses.
+ * device has it open), `connected`, `failed` (lost; the CLI may connect again), or another
+ * word a later CLI uses.
  */
 state: string, 
 /**
  * The session's link on claude.ai, once the CLI gives it.
  */
-url: string | null, };
+url: string | null, 
+/**
+ * Why, when the CLI says (a failed bridge's reason).
+ */
+detail?: string, };
 
 export type Turn = { "kind": "idle" } | { "kind": "working", sinceMs: number, };
 

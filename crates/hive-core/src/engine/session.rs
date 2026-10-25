@@ -19,9 +19,10 @@ use super::{
 };
 use crate::render::PREVIEW_BYTES;
 
-/// The bridge states that end Remote Control (the 2.1.305 CLI's): a failure, or an organization's
-/// policy turning it off. Any other word (ready, connected, ...) means it is on.
-const ENDS_REMOTE: &[&str] = &["failed", "policy_disabled"];
+/// The bridge states that end Remote Control (the 2.1.305 CLI's): an organization's policy turning
+/// it off. Any other word means it is on, `failed` included: the CLI keeps a failed bridge and may
+/// connect it again (re-review RR1).
+const ENDS_REMOTE: &[&str] = &["policy_disabled"];
 
 /// How long a sent prompt is kept after the turn that took it ended; its line lands well before
 /// (165 ms at most when measured).
@@ -301,6 +302,7 @@ impl LiveSession {
             self.state.remote = Some(Remote {
                 state: "starting".into(),
                 url: None,
+                detail: None,
             });
             self.changed = true;
         }
@@ -488,6 +490,7 @@ impl LiveSession {
                     let remote = self.state.remote.get_or_insert_with(|| Remote {
                         state: "starting".into(),
                         url: None,
+                        detail: None,
                     });
                     remote.url = info.session_url.filter(|url| !url.is_empty());
                     // The bridge says ready before the reply comes (p35); without it, the link
@@ -616,11 +619,21 @@ impl LiveSession {
             }
             System::BridgeState(bridge) => {
                 // The CLI's word for where the connection stands; it may come before the reply to
-                // Hive's request does (p35).
+                // Hive's request does (p35). Lost, it says why, and the link stays for when it
+                // connects again (re-review RR1).
                 let remote = self.state.remote.get_or_insert_with(|| Remote {
                     state: String::new(),
                     url: None,
+                    detail: None,
                 });
+                remote.detail = bridge.detail.filter(|d| !d.is_empty());
+                if bridge.state == "failed" {
+                    let why = remote
+                        .detail
+                        .clone()
+                        .unwrap_or_else(|| bridge.state.clone());
+                    self.state.notice = Some(format!("Remote Control lost its connection: {why}"));
+                }
                 remote.state = bridge.state;
             }
             System::BackgroundTasksChanged(_)

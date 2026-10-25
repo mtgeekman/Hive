@@ -16,6 +16,14 @@ export const SAVE_AFTER_MS = 600;
 /** Lines of a project's notes its hover card shows. */
 const CARD_LINES = 3;
 
+/** Text with emphasis around words taken off: `**a**`, `__a__`, `*a*`, `_a_`, never inside a word. */
+function unmarked(text: string): string {
+  return text
+    .replace(/(^|[^\w*])(\*\*|__)(\S(?:.*?\S)?)\2(?![\w*])/g, "$1$3")
+    .replace(/(^|[^\w*])([*_])(\S(?:.*?\S)?)\2(?![\w*])/g, "$1$3")
+    .replace(/`/g, "");
+}
+
 /** The first lines of notes with something in them, without their Markdown marks: for a glance. */
 export function noteLines(text: string | undefined): string[] {
   return (text ?? "")
@@ -24,11 +32,11 @@ export function noteLines(text: string | undefined): string[] {
       line
         .trim()
         .replace(/^(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|>\s*|\d+[.)]\s+)/, "")
-        // Only Markdown's marks: code's backticks, and emphasis around words, never an
-        // underscore inside a name (review RV11).
-        .replace(/`/g, "")
-        .replace(/(\*\*|__)(\S(?:.*?\S)?)\1/g, "$2")
-        .replace(/(^|[^\w*])([*_])(\S(?:.*?\S)?)\2(?![\w*])/g, "$1$3"),
+        // Only Markdown's marks: a code span's backticks (its words as written), and emphasis
+        // around words, never marks inside a name (review RV11, re-review RR4).
+        .split(/(`[^`]*`)/)
+        .map((part) => (/^`[^`]*`$/.test(part) ? part.slice(1, -1) : unmarked(part)))
+        .join(""),
     )
     .filter((line) => line.length > 0)
     .slice(0, CARD_LINES);
@@ -62,11 +70,15 @@ export function NotesButtons({ project }: { project: string }) {
 export function NotesPanel({ project, name }: { project: string; name: string }) {
   const open = useHive((s) => s.notesOpen === project);
   const read = useHive((s) => s.notes !== null);
+  const failed = useHive((s) => s.notesFailed);
   if (!open) return null;
   if (!read) {
+    // Read and refused, they stay closed to editing for this run (re-review RR6).
     return (
       <section className="notes-panel" aria-label={`Notes for ${name}`}>
-        <p className="notes-empty">Reading the notes{"\u2026"}</p>
+        <p className={failed === null ? "notes-empty" : "notes-problem"}>
+          {failed === null ? "Reading the notes\u2026" : `Hive could not read the notes: ${failed}`}
+        </p>
       </section>
     );
   }
@@ -118,7 +130,11 @@ function Panel({ project, name }: { project: string; name: string }) {
   // Typing still waiting is left to its own save, with the link as kept then: a link refused
   // here refuses the whole save, which must not take the typing with it.
   const commitLink = async () => {
-    if (link.trim() === keptLink()) return;
+    if (link.trim() === keptLink()) {
+      // Back to the link kept: nothing is refused any more (re-review RR5).
+      setLinkProblem(null);
+      return;
+    }
     setStatus({ kind: "saving" });
     const problem = await saveNotes(project, text, link);
     setLinkProblem(problem);

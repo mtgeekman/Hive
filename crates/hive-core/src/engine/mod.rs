@@ -303,10 +303,15 @@ pub struct LiveState {
 #[serde(rename_all = "camelCase")]
 pub struct Remote {
     /// `starting` (asked, no word yet), then the CLI's bridge state: `ready` (the link works, no
-    /// device has it open) or `connected`, or another word a later CLI uses.
+    /// device has it open), `connected`, `failed` (lost; the CLI may connect again), or another
+    /// word a later CLI uses.
     pub state: String,
     /// The session's link on claude.ai, once the CLI gives it.
     pub url: Option<String>,
+    /// Why, when the CLI says (a failed bridge's reason).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
 }
 
 impl LiveState {

@@ -132,6 +132,8 @@ export function Transcript({
   const search = useHive((s) => (rowsOf === undefined && s.search?.session === session ? s.search : null));
   const reach = useHive((s) => s.reach);
   const setExpanded = useHive((s) => s.setExpanded);
+  // A row opened or closed shows more text or less: the highlights are drawn again (re-review RR2).
+  const expanded = useHive((s) => s.expanded);
   const live = useHive((s) => s.live[session]);
   const overlay = useHive((s) => s.overlays[session]);
   const earlier = useHive((s) => s.earlier);
@@ -219,7 +221,8 @@ export function Transcript({
   const found = useMemo(() => new Set((hits ?? []).map((h) => h.item)), [hits]);
 
   // The words found, highlighted in the rows drawn, the current match's row apart; drawn again
-  // when the words, the match, the rows drawn or their items change (review RV12). The
+  // when the words, the match, the rows drawn, their items or what they show open change (review
+  // RV12). The
   // highlights are the window's: only the transcript that drew them takes them away, so another
   // one (the sheet's) leaves them be (review RV4).
   const query = search?.query ?? "";
@@ -246,7 +249,7 @@ export function Transcript({
     registry.set(FOUND, new Highlight(...all));
     registry.set(FOUND_HERE, new Highlight(...here));
     drew.current = true;
-  }, [query, hitItem, drawnRows, lines]);
+  }, [query, hitItem, drawnRows, lines, expanded]);
   useEffect(
     () => () => {
       if (!drew.current || typeof CSS === "undefined" || !CSS.highlights) return;
