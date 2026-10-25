@@ -21,7 +21,10 @@ import type {
   ToolCall,
   ToolDetail,
   ProjectNotes,
+  Search,
+  SearchHit,
 } from "./generated/core";
+import { SEARCH_HITS_MAX } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -102,6 +105,64 @@ function hue(name: string): number {
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
   return hash % 360;
+}
+
+/** The text the chat shows of an item, as core's search takes it (Phase 7b.4): never the thinking. */
+function searchTexts(item: Item): string[] {
+  const body = item.body;
+  switch (body.kind) {
+    case "prompt":
+      return [body.text];
+    case "reply":
+      return body.blocks.flatMap((b) =>
+        b.kind === "text"
+          ? [b.text]
+          : b.kind === "tool"
+            ? [b.name, ...(b.subject ? [b.subject] : []), b.input.text, ...(b.result ? [b.result.text.text] : []), ...b.reports.map((r) => r.text)]
+            : [],
+      );
+    case "command":
+      return [body.name, body.args, ...(body.output ? [body.output.text] : [])];
+    case "compaction":
+      return body.summary ? [body.summary] : [];
+    case "notice":
+      return [body.text];
+    case "handback":
+      return body.call === null ? [body.report] : [];
+    default:
+      return [];
+  }
+}
+
+/** Core's search over sample items: case aside, in file order, the first `SEARCH_HITS_MAX` kept. */
+export function searchItems(items: Item[], query: string, complete: boolean): Search {
+  const hits: SearchHit[] = [];
+  let total = 0;
+  const needle = query.toLowerCase();
+  if (needle) {
+    for (const item of items) {
+      for (const text of searchTexts(item)) {
+        const lower = text.toLowerCase();
+        for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, at + needle.length)) {
+          total += 1;
+          if (hits.length < SEARCH_HITS_MAX) {
+            const end = at + needle.length;
+            const from = Math.max(0, at - 40);
+            const to = Math.min(text.length, end + 80);
+            const line = (s: string) => s.replace(/\s/g, " ");
+            hits.push({
+              item: item.id,
+              pos: item.pos,
+              before: (from > 0 ? "\u2026" : "") + line(text.slice(from, at)),
+              found: text.slice(at, end),
+              after: line(text.slice(end, to)) + (to < text.length ? "\u2026" : ""),
+            });
+          }
+        }
+      }
+    }
+  }
+  return { hits, total, complete };
 }
 
 export function sampleOverview(now: number, count: number): Overview {
@@ -683,6 +744,23 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (!text && !kept.link) delete fake.notesState[key];
       else fake.notesState[key] = kept;
       return structuredClone(kept);
+    },
+    async search(session, query) {
+      fake.calls.push(`search ${session} ${query}`);
+      const items = open.get(session);
+      if (!items) throw `session ${session} is not open`;
+      return searchItems(items, query, !pending.has(session));
+    },
+    async backTo(session, from, before) {
+      fake.calls.push(`backTo ${session} ${from} ${before}`);
+      const items = open.get(session);
+      if (!items) throw `session ${session} is not open`;
+      // As core: from the match up to the first shown, with five above.
+      const start = items.findIndex((i) => i.pos >= from);
+      const end = items.findIndex((i) => i.pos >= before);
+      const top = Math.max(0, (start < 0 ? items.length : start) - 5);
+      const complete = !pending.has(session);
+      return { session, items: structuredClone(items.slice(top, end < 0 ? items.length : end)), more: top > 0 || !complete, complete };
     },
     async setRailOpen(open) {
       fake.calls.push(`setRailOpen ${open}`);

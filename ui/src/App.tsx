@@ -73,9 +73,17 @@ export function App() {
       } else if (e.ctrlKey && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
         setPaletteOpen(true);
+      } else if (e.ctrlKey && !e.altKey && (e.key === "f" || e.key === "F")) {
+        // Never WebView2's own find bar, which cannot find rows not drawn; a session's search
+        // finds them all (Phase 7b.4).
+        e.preventDefault();
+        if (view.kind === "session" && !paletteOpen) useHive.getState().openSearch(view.session);
       } else if (e.key === "Escape" && useHive.getState().notesOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // A project's notes panel sits over the sheet: it goes first.
         useHive.getState().closeNotes();
+      } else if (e.key === "Escape" && useHive.getState().search !== null && !paletteOpen && !e.defaultPrevented) {
+        // Then the search bar, before the sheet and before Esc can stop a turn.
+        useHive.getState().closeSearch();
       } else if (e.key === "Escape" && view.kind === "session" && useHive.getState().sheet?.session === view.session && !paletteOpen && !e.defaultPrevented) {
         // The sheet over the conversation goes first.
         useHive.getState().closeSheet();

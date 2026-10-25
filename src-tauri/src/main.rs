@@ -67,6 +67,8 @@ fn main() {
             commands::set_rail_open,
             commands::notes,
             commands::set_notes,
+            commands::search,
+            commands::back_to,
             commands::tool_calls,
             commands::tool_call,
             commands::shell_streams,

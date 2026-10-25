@@ -3,7 +3,9 @@
 // and stays there while the reader is at the bottom; when earlier rows are added above, the row
 // the reader was looking at stays where it was. Each session's place is kept while another tab
 // shows. A live session's rows follow the transcript's: a message on its way, the reply being
-// written, a permission card (Phase 5b).
+// written, a permission card (Phase 5b). A search's current match is scrolled to, loading what
+// lies between when it is far above; the rows with matches are marked, and the words found in the
+// rows drawn are highlighted (Phase 7b.4).
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
@@ -26,6 +28,31 @@ const HEAD = 56;
 
 function keyOf(line: Row): string {
   return line.kind === "item" ? line.item.id : line.id;
+}
+
+/** The items a row shows: its own, or an earlier attempt's. */
+function itemsOf(line: Row): string[] {
+  return line.kind === "item" ? [line.item.id] : line.kind === "abandoned" ? line.items.map((i) => i.id) : [];
+}
+
+/** The highlights of a search's words in the rows drawn (the CSS Custom Highlight API). */
+const FOUND = "hive-search";
+const FOUND_HERE = "hive-search-current";
+
+/** Where `needle` (lowercased) is in the text under `el`, as ranges. */
+function rangesIn(el: Element, needle: string): Range[] {
+  const ranges: Range[] = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = (node.nodeValue ?? "").toLowerCase();
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + needle.length);
+      ranges.push(range);
+    }
+  }
+  return ranges;
 }
 
 function Abandoned({ session, line, root }: { session: string; line: Extract<Row, { kind: "abandoned" }>; root: string | null }) {
@@ -97,6 +124,10 @@ export function Transcript({
 }) {
   const rowSession = rowsOf ?? session;
   const state = useHive((s) => s.sessions[session]);
+  // A search is of the session's own conversation, never of rows another view keeps.
+  const search = useHive((s) => (rowsOf === undefined && s.search?.session === session ? s.search : null));
+  const reach = useHive((s) => s.reach);
+  const setExpanded = useHive((s) => s.setExpanded);
   const live = useHive((s) => s.live[session]);
   const overlay = useHive((s) => s.overlays[session]);
   const earlier = useHive((s) => s.earlier);
@@ -159,6 +190,55 @@ export function Transcript({
     return () => observer.disconnect();
   }, [virtualizer]);
 
+  // A search's current match: its page loaded if it is above the items shown, then its row
+  // scrolled to the middle once it is there (an earlier attempt holding it opened), once each.
+  const hits = search?.hits;
+  const hit = search && search.current >= 0 ? search.hits[search.current] : undefined;
+  const hitKey = hit && search ? `${search.query}|${search.current}|${hit.item}` : null;
+  const hitPos = hit?.pos;
+  useEffect(() => {
+    if (hitPos !== undefined) void reach(session, hitPos);
+  }, [hitKey, hitPos, reach, session]);
+  const jumped = useRef<string | null>(null);
+  const hitItem = hit?.item;
+  useLayoutEffect(() => {
+    if (hitKey === null || hitItem === undefined || jumped.current === hitKey) return;
+    const index = lines.findIndex((line) => itemsOf(line).includes(hitItem));
+    if (index < 0) return;
+    jumped.current = hitKey;
+    const line = lines[index]!;
+    if (line.kind === "abandoned") setExpanded(rowKey(rowSession, line.id), true);
+    virtualizer.scrollToIndex(index, { align: "center" });
+  }, [hitKey, hitItem, lines, virtualizer, setExpanded, rowSession]);
+  const found = useMemo(() => new Set((hits ?? []).map((h) => h.item)), [hits]);
+
+  // The words found, highlighted in the rows drawn, the current match's row apart; drawn again
+  // after each render, as rows come and go with the scroll.
+  const query = search?.query.toLowerCase() ?? "";
+  useEffect(() => {
+    const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
+    const el = scroller.current;
+    if (!registry || typeof Highlight === "undefined" || !el) return;
+    if (!query) {
+      registry.delete(FOUND);
+      registry.delete(FOUND_HERE);
+      return;
+    }
+    const all: Range[] = [];
+    const here: Range[] = [];
+    for (const row of el.querySelectorAll(".chat-line")) (row.classList.contains("search-current") ? here : all).push(...rangesIn(row, query));
+    registry.set(FOUND, new Highlight(...all));
+    registry.set(FOUND_HERE, new Highlight(...here));
+  });
+  useEffect(
+    () => () => {
+      if (typeof CSS === "undefined" || !CSS.highlights) return;
+      CSS.highlights.delete(FOUND);
+      CSS.highlights.delete(FOUND_HERE);
+    },
+    [],
+  );
+
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
@@ -176,18 +256,23 @@ export function Transcript({
     <div ref={scroller} className="chat-scroll" onScroll={onScroll} aria-label="Conversation" role="region">
       <Head session={session} start={start} />
       <div className="chat-list" data-count={lines.length} style={{ height: virtualizer.getTotalSize() }}>
-        {virtualizer.getVirtualItems().map((v) => (
-          <div
-            key={v.key}
-            data-index={v.index}
-            data-key={v.key}
-            ref={virtualizer.measureElement}
-            className="chat-line"
-            style={{ transform: `translateY(${v.start - HEAD}px)` }}
-          >
-            <LineView session={rowSession} line={lines[v.index]!} root={root} />
-          </div>
-        ))}
+        {virtualizer.getVirtualItems().map((v) => {
+          const line = lines[v.index]!;
+          const ids = found.size > 0 ? itemsOf(line) : [];
+          const mark = hitItem !== undefined && ids.includes(hitItem) ? " search-current" : ids.some((id) => found.has(id)) ? " search-found" : "";
+          return (
+            <div
+              key={v.key}
+              data-index={v.index}
+              data-key={v.key}
+              ref={virtualizer.measureElement}
+              className={`chat-line${mark}`}
+              style={{ transform: `translateY(${v.start - HEAD}px)` }}
+            >
+              <LineView session={rowSession} line={line} root={root} />
+            </div>
+          );
+        })}
       </div>
     </div>
   );

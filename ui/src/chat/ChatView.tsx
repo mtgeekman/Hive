@@ -13,6 +13,7 @@ import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
 import { Rail } from "./Rail";
+import { SearchBar } from "./Search";
 import { Sheet } from "./Sheet";
 import { Tabs } from "./Tabs";
 import { Transcript } from "./Transcript";
@@ -182,6 +183,7 @@ export function ChatView() {
           {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
           <NotesPanel project={view.project} name={tile?.name ?? folderName(view.project)} />
         </div>
+        <SearchBar session={view.session} />
         <Composer key={`composer:${view.session}`} session={view.session} />
       </section>
       <RightPanel key={view.session} session={view.session} summary={summary} root={root} />

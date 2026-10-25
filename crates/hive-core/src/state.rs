@@ -26,7 +26,7 @@ use crate::live::{Live, Whereabouts};
 use crate::notes::{self, NOTE_MAX_CHARS, NotesStore, ProjectNotes};
 use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::render::{
-    CallRecord, Change, Item, PayloadRef, SessionFacts, Skill, SkillTurn, ToolCall,
+    CallRecord, Change, Item, PayloadRef, Search, SessionFacts, Skill, SkillTurn, ToolCall,
 };
 use crate::settings::{Settings, SettingsStore};
 use crate::side_job::{self, TaskOutput};
@@ -34,6 +34,8 @@ use crate::transcript::open::{OpenTranscript, Payload, Streams};
 
 /// Items in one page of a session: the first screen, and each "earlier" step after it.
 pub const PAGE_ITEMS: usize = 50;
+/// Items loaded above a search's match far above the page shown, so it does not open at the top.
+const BACK_TO_CONTEXT: usize = 5;
 
 /// What reading a session's new lines found ([`Window::follow`]).
 #[derive(Debug, Default)]
@@ -607,6 +609,25 @@ impl Window {
     /// [`State::earlier`], reading without the state held.
     pub fn earlier(&self, id: &str, before: u64) -> Result<SessionPage, String> {
         Ok(earlier(id, &self.with(|s| s.session(id))?, before))
+    }
+
+    /// Every match of `query` in an open session, as far as it has been read (Phase 7b.4).
+    pub fn search(&self, id: &str, query: &str) -> Result<Search, String> {
+        let shared = self.with(|s| s.session(id))?;
+        let open = hold(&shared);
+        Ok(open.model().search(query, open.history_done()))
+    }
+
+    /// The items of an open session from file offset `from` up to `before` (the first item the
+    /// UI has), with a few more above for context: what a jump to a search's match far above
+    /// the page shown loads.
+    pub fn back_to(&self, id: &str, from: u64, before: u64) -> Result<SessionPage, String> {
+        let shared = self.with(|s| s.session(id))?;
+        let open = hold(&shared);
+        let model = open.model();
+        let mut items = model.before(from, BACK_TO_CONTEXT);
+        items.extend(model.between(from, before));
+        Ok(page(id, &open, items))
     }
 
     /// [`State::payload`], reading without the state held.

@@ -395,6 +395,17 @@ impl Transcript {
         items
     }
 
+    /// The items that start at file offset `from` or after it and before `to`, in file order.
+    pub fn between(&self, from: u64, to: u64) -> Vec<Item> {
+        if from >= to {
+            return Vec::new();
+        }
+        self.order
+            .range(from..to)
+            .map(|(_, &k)| self.item(k))
+            .collect()
+    }
+
     /// Up to `n` items that start before file offset `pos`, in file order: the page above an
     /// item the UI already shows.
     pub fn before(&self, pos: u64, n: usize) -> Vec<Item> {

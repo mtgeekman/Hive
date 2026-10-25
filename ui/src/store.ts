@@ -32,6 +32,7 @@ import {
   type TextDelta,
   type Whereabouts,
   type ProjectNotes,
+  type SearchHit,
 } from "./generated/core";
 import { type CloseAsked, errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
 
@@ -97,6 +98,22 @@ function opened(page: SessionPage): SessionState {
 }
 
 /** A settings object's fields that are set, so a later read does not undo a change made since. */
+/**
+ * A search of the session in view (Phase 7b.4): what was asked, its matches in file order, how
+ * many there are in all, and which one is shown (-1 for none).
+ */
+export type SessionSearch = {
+  session: string;
+  query: string;
+  hits: SearchHit[];
+  total: number;
+  /** Whether the whole file had been read when the search ran. */
+  complete: boolean;
+  current: number;
+  /** Counts each Ctrl+F, so the bar takes the focus again when it is already open. */
+  asked: number;
+};
+
 /** The project a view shows, if it shows one. */
 export function viewProject(view: View): string | null {
   return view.kind === "hive" ? null : view.project;
@@ -144,6 +161,17 @@ export type HiveStore = {
   closeNotes(): void;
   /** Saves a project's notes and wiki link; what went wrong, or null. */
   saveNotes(project: string, text: string, link: string): Promise<string | null>;
+  /** The search of the session in view, while its bar is open; it closes on a move to another. */
+  search: SessionSearch | null;
+  /** Opens the search bar on a session, or takes it the focus again. */
+  openSearch(session: string): void;
+  closeSearch(): void;
+  /** Searches the session for `query`; the newest match is shown first. */
+  findText(query: string): Promise<void>;
+  /** Shows the next match (1) or the one before (-1), round the ends. */
+  stepSearch(by: 1 | -1): void;
+  /** Loads a session's items back to file offset `pos`, if they are not loaded yet. */
+  reach(session: string, pos: number): Promise<void>;
   /** A process Hive runs reported the plan's usage this run; until then it is the last run's. */
   usageFresh: boolean;
   /** What fills each session's context, as its process last said (Phase 7b.3). */
@@ -556,15 +584,26 @@ export const useHive = create<HiveStore>()((set, get) => {
   }
 
   /** The page before the first item shown, added above it. */
-  async function fetchEarlier(session: string) {
+  /** Loads the page above a session's first item. */
+  function fetchEarlier(session: string) {
+    return prepend(session, (first) => ipc().earlier(session, first));
+  }
+
+  /**
+   * Adds a page `load` reads above a session's first item (given its file offset) to the items
+   * shown; `load` answers null when there is nothing to read.
+   */
+  async function prepend(session: string, load: (first: number) => Promise<SessionPage> | null) {
     const first = get().sessions[session]?.items[0];
     if (!first) {
       patchSession(session, { loading: false });
       return;
     }
+    const reading = load(first.pos);
+    if (!reading) return;
     patchSession(session, { loading: true, waiting: false });
     try {
-      const page = await ipc().earlier(session, first.pos);
+      const page = await reading;
       const now = get().sessions[session]!;
       // An item read while the history was still coming in can turn up again; show it once.
       const shown = new Set(now.items.map((item) => item.id));
@@ -608,6 +647,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       }
       await fetchFacts(session);
       if (get().sessions[session]?.waiting) await fetchEarlier(session);
+      // A search run while the history was read is run again over all of it.
+      const search = get().search;
+      if (search?.session === session && search.query) void get().findText(search.query);
     });
   }
 
@@ -619,6 +661,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     picked: {},
     notes: null,
     notesOpen: null,
+    search: null,
     versionDismissed: false,
     error: null,
     view: { kind: "hive" },
@@ -703,6 +746,9 @@ export const useHive = create<HiveStore>()((set, get) => {
           // The notes panel belongs to its project: a move to another one (or the hive) closes it.
           useHive.subscribe((now, before) => {
             if (now.notesOpen !== null && now.view !== before.view && viewProject(now.view) !== now.notesOpen) set({ notesOpen: null });
+            // So does a session's search, when another view shows.
+            const search = now.search;
+            if (search !== null && now.view !== before.view && (now.view.kind !== "session" || now.view.session !== search.session)) set({ search: null });
           }),
         );
         ipc()
@@ -861,6 +907,45 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     closeNotes() {
       set({ notesOpen: null });
+    },
+    openSearch(session) {
+      const search = get().search;
+      if (search?.session === session) set({ search: { ...search, asked: search.asked + 1 } });
+      else set({ search: { session, query: "", hits: [], total: 0, complete: true, current: -1, asked: 1 } });
+    },
+    closeSearch() {
+      set({ search: null });
+    },
+    async findText(query) {
+      const asked = get().search;
+      if (!asked) return;
+      if (!query) {
+        set({ search: { ...asked, query, hits: [], total: 0, complete: true, current: -1 } });
+        return;
+      }
+      set({ search: { ...asked, query } });
+      try {
+        const found = await ipc().search(asked.session, query);
+        const now = get().search;
+        // A newer query, or the bar closed, while this one ran.
+        if (now?.session !== asked.session || now.query !== query) return;
+        // The match shown stays shown when it is still found (a search run again as the
+        // session grows); otherwise the newest is, the one nearest the reader.
+        const shown = now.hits[now.current];
+        const same = shown ? found.hits.findIndex((h) => h.item === shown.item && h.before === shown.before && h.found === shown.found) : -1;
+        set({ search: { ...now, hits: found.hits, total: found.total, complete: found.complete, current: same >= 0 ? same : found.hits.length - 1 } });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    stepSearch(by) {
+      const search = get().search;
+      if (!search || search.hits.length === 0) return;
+      const n = search.hits.length;
+      set({ search: { ...search, current: (search.current + by + n) % n } });
+    },
+    async reach(session, pos) {
+      await queued(session, () => prepend(session, (first) => (pos < first ? ipc().backTo(session, pos, first) : null)));
     },
     async saveNotes(project, text, link) {
       try {

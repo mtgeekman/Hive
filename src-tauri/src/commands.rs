@@ -11,7 +11,7 @@ use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
 use hive_core::notes::ProjectNotes;
 use hive_core::overview::{CliStatus, Overview};
-use hive_core::render::{CallRecord, PayloadRef, SessionFacts, ToolCall};
+use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall};
 use hive_core::settings::Settings;
 use hive_core::side_job::TaskOutput;
 use hive_core::state::{Counters, SessionPage, SkillView};
@@ -237,6 +237,25 @@ pub async fn set_notes(
 #[tauri::command]
 pub async fn set_rail_open(hive: Hold<'_>, open: bool) -> Result<Settings, String> {
     hive.with_state(move |state| state.set_rail_open(open))
+        .await?
+}
+
+/// Every match of `query` in an open session, as far as it has been read.
+#[tauri::command]
+pub async fn search(hive: Hold<'_>, session: String, query: String) -> Result<Search, String> {
+    hive.with_window(move |window| window.search(&session, &query))
+        .await?
+}
+
+/// An open session's items from `from` up to `before`, for a jump to a search's match.
+#[tauri::command]
+pub async fn back_to(
+    hive: Hold<'_>,
+    session: String,
+    from: u64,
+    before: u64,
+) -> Result<SessionPage, String> {
+    hive.with_window(move |window| window.back_to(&session, from, before))
         .await?
 }
 

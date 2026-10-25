@@ -32,6 +32,7 @@ import type {
   ToolCall,
   Whereabouts,
   ProjectNotes,
+  Search,
 } from "./generated/core";
 
 /**
@@ -101,6 +102,10 @@ export interface Ipc {
   notes(): Promise<Record<string, ProjectNotes>>;
   /** Replaces a project's notes and wiki link (empty for none); refused for a link that is not http or https. */
   setNotes(key: string, text: string, link: string): Promise<ProjectNotes>;
+  /** Every match of `query` in an open session, as far as it has been read. */
+  search(session: string, query: string): Promise<Search>;
+  /** An open session's items from `from` up to `before`, with a few above: a jump to a match far above. */
+  backTo(session: string, from: number, before: number): Promise<SessionPage>;
   /** An open session's tool calls, slim: its table and timeline. */
   toolCalls(session: string): Promise<CallRecord[]>;
   /** One tool call of an open session, whole: the inspector's. */
@@ -220,6 +225,8 @@ export const tauriIpc: Ipc = {
   setRailOpen: (open) => invoke("set_rail_open", { open }),
   notes: () => invoke("notes"),
   setNotes: (key, text, link) => invoke("set_notes", { key, text, link }),
+  search: (session, query) => invoke("search", { session, query }),
+  backTo: (session, from, before) => invoke("back_to", { session, from, before }),
   toolCalls: (session) => invoke("tool_calls", { session }),
   toolCall: (session, call) => invoke("tool_call", { session, call }),
   shellStreams: (session, source) => invoke("shell_streams", { session, source }),

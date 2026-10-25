@@ -22,8 +22,8 @@ use crate::overview::{
 use crate::render::{
     Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, Diagnostics,
     Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, RENDER_MODEL_VERSION, Reply,
-    ReplyBlock, Report, SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome,
-    Unreadable,
+    ReplyBlock, Report, SEARCH_HITS_MAX, Search, SearchHit, SessionFacts, SideJob, SkillTurn,
+    ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::settings::Settings;
 use crate::side_job::TaskOutput;
@@ -68,6 +68,8 @@ pub fn typescript() -> String {
         Streams::decl(&cfg),
         Settings::decl(&cfg),
         ProjectNotes::decl(&cfg),
+        Search::decl(&cfg),
+        SearchHit::decl(&cfg),
         PlanUsage::decl(&cfg),
         UsageWindow::decl(&cfg),
         ContextBreakdown::decl(&cfg),
@@ -127,6 +129,7 @@ pub fn typescript() -> String {
     );
     out += &format!("export const RENDER_MODEL_VERSION = {RENDER_MODEL_VERSION};\n");
     out += &format!("export const PAGE_ITEMS = {PAGE_ITEMS};\n");
+    out += &format!("export const SEARCH_HITS_MAX = {SEARCH_HITS_MAX};\n");
     out += &format!("export const FOCUS_NEWEST = {NEWEST};\n");
     // The attachment limits the engine checks, so the composer checks the same (review R11).
     out += &format!("export const IMAGE_MAX_BYTES = {IMAGE_MAX_BYTES};\n");

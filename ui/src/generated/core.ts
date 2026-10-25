@@ -2,6 +2,7 @@
 
 export const RENDER_MODEL_VERSION = 9;
 export const PAGE_ITEMS = 50;
+export const SEARCH_HITS_MAX = 1000;
 export const FOCUS_NEWEST = 12;
 export const IMAGE_MAX_BYTES = 5242880;
 export const PDF_MAX_BYTES = 33554432;
@@ -378,6 +379,26 @@ text: string,
  * The project's main wiki page: an http or https address.
  */
 link: string | null, };
+
+export type Search = { hits: Array<SearchHit>, total: number, 
+/**
+ * Whether the whole file had been read: while it is being read, earlier matches may come.
+ */
+complete: boolean, };
+
+export type SearchHit = { item: string, 
+/**
+ * The item's file offset, for loading the page that holds it.
+ */
+pos: number, 
+/**
+ * The text before the match, cut to a few words (starting with an ellipsis when cut).
+ */
+before: string, 
+/**
+ * The match as written.
+ */
+found: string, after: string, };
 
 export type PlanUsage = { fiveHour: UsageWindow | null, sevenDay: UsageWindow | null, 
 /**

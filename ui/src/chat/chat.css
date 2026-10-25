@@ -1827,3 +1827,104 @@
   font-size: 12px;
   color: var(--blue);
 }
+
+/* A session's search (Phase 7b.4): the bar above the composer, and the rows and words it found. */
+
+.search-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 24px;
+  padding: 8px 10px;
+  border: 1px solid var(--edge);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--panel);
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--text);
+  font-size: 13px;
+}
+
+/* Esc closes the bar; the field's own clear button is not needed. */
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-count {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.search-step {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.search-step:hover:not(:disabled),
+.search-step:focus-visible {
+  background: var(--hover-ground);
+  color: var(--text);
+  outline: none;
+}
+
+.search-step:disabled {
+  opacity: 0.4;
+}
+
+.search-snippet {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-snippet mark {
+  border-radius: 2px;
+  background: var(--honey);
+  color: var(--honey-ink);
+}
+
+.chat-line.search-found {
+  box-shadow: inset 2px 0 0 var(--honey-edge);
+}
+
+.chat-line.search-current {
+  box-shadow: inset 3px 0 0 var(--honey);
+}
+
+::highlight(hive-search) {
+  background-color: rgba(242, 179, 61, 0.3);
+}
+
+::highlight(hive-search-current) {
+  background-color: var(--honey);
+  color: var(--honey-ink);
+}
