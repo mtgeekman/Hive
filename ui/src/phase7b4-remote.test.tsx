@@ -51,13 +51,21 @@ describe("Remote Control", () => {
     fireEvent.click(toggle(panel));
     // Listed on claude.ai by its project and its name.
     await waitFor(() => expect(asked()).toEqual(["setRemoteControl atlas-s0 true atlas: atlas session 1"]));
+    // As p35: ready, the link, then connected to claude.ai (well before any device opens it).
     await waitFor(() => expect(words(panel)).toBe("On · open the link on another device"));
     expect(toggle(panel).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(within(panel).getByRole("button", { name: "Open link" }));
     expect(fake.calls).toContain("openLink https://remote-control.localhost/session");
+  });
+
+  test("ready is still connecting; connected is the link to open, never a device arrived", async () => {
+    const panel = await open(true);
     const state = useHive.getState().live["atlas-s0"]!;
-    act(() => fake.live.emitState({ ...state, remote: { state: "connected", url: state.remote!.url }, revision: state.revision + 1 }));
-    await waitFor(() => expect(words(panel)).toBe("Connected"));
+    const url = "https://remote-control.localhost/session";
+    act(() => fake.live.emitState({ ...state, remote: { state: "ready", url }, revision: state.revision + 1 }));
+    await waitFor(() => expect(words(panel)).toBe("Connecting to claude.ai…"));
+    act(() => fake.live.emitState({ ...state, remote: { state: "connected", url }, revision: state.revision + 2 }));
+    await waitFor(() => expect(words(panel)).toBe("On · open the link on another device"));
   });
 
   test("shows as turning on until the CLI says more", async () => {

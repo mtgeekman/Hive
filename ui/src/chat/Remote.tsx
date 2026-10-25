@@ -14,10 +14,12 @@ function standing(live: LiveState | undefined): string {
   switch (remote.state) {
     case "starting":
       return "Turning on…";
+    // The bridge is ready before it reaches claude.ai, and connected once it has, well before a
+    // device opens the link (p35: 0.4 s after the reply, 76 s before the message).
     case "ready":
-      return "On · open the link on another device";
+      return "Connecting to claude.ai…";
     case "connected":
-      return "Connected";
+      return "On · open the link on another device";
     case "failed":
       // Lost: the CLI may connect again (re-review RR1).
       return remote.detail ? `Lost · ${remote.detail}` : "Lost";

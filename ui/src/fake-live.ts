@@ -360,6 +360,11 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         if (!current.remote) return;
         current.remote = { state: "ready", url: "https://remote-control.localhost/session" };
         emit(session);
+        queueMicrotask(() => {
+          if (!current.remote) return;
+          current.remote = { ...current.remote, state: "connected" };
+          emit(session);
+        });
       });
     },
     async readContext(session) {
