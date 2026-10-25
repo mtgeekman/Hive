@@ -140,6 +140,11 @@ async function coldOpen(project: string, session: string): Promise<number | null
   return (await nextPaint()) - t0;
 }
 
+/** Pixels from the top within which the chat asks for its earlier page (Transcript's `EARLIER_AT`). */
+const NEAR_TOP = 400;
+/** Times the anchoring probe sets its scroll before saying it did not hold. */
+const SCROLL_TRIES = 5;
+
 /**
  * Scrolls near the top of an open session whose earlier page is not loaded yet, holds that page
  * back until the row at the top of the view has been noted, then checks the row is still there,
@@ -151,16 +156,30 @@ async function anchorCheck(session: string): Promise<{ kept: boolean; shiftPx: n
   const real = io.earlier;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
+  let asked = 0;
   io.earlier = async (s, before) => {
+    asked += 1;
     await gate;
     return real(s, before);
   };
   try {
     const scroller = document.querySelector<HTMLElement>(".chat-scroll")!;
     const before = store.getState().sessions[session]?.items.length ?? 0;
-    scroller.scrollTop = 200;
-    await nextPaint();
-    await nextPaint();
+    const topBefore = scroller.scrollTop;
+    // The list can put a fresh scroll back at the end before it has seen it: a row drawn at the end
+    // changing size in that frame, TanStack Virtual's end anchoring still holds its old offset and
+    // writes it back. Seen in about 5% of runs at the 7b.4 close; the scroll is set again until it
+    // holds, a few times at most, and a scroll that never holds is said as such.
+    let tries = 0;
+    do {
+      scroller.scrollTop = 200;
+      tries += 1;
+      await nextPaint();
+      await nextPaint();
+    } while (scroller.scrollTop >= NEAR_TOP && tries < SCROLL_TRIES);
+    if (scroller.scrollTop >= NEAR_TOP) {
+      return { kept: false, shiftPx: null, why: `the view did not stay where the probe scrolled it (${tries} tries; scrollTop ${Math.round(scroller.scrollTop)})` };
+    }
     const noted = firstShown();
     release();
     const grew = await untilState(
@@ -170,7 +189,12 @@ async function anchorCheck(session: string): Promise<{ kept: boolean; shiftPx: n
     await nextPaint();
     await nextPaint();
     if (!noted) return { kept: false, shiftPx: null, why: "no row was in view before the page came" };
-    if (!grew) return { kept: false, shiftPx: null, why: "no earlier page came within 5 s" };
+    if (!grew) {
+      // What the session looked like, so a miss says why (the probe asked, the store was busy, ...).
+      const now = store.getState().sessions[session];
+      const seen = `asked ${asked} time(s); scrollTop ${Math.round(topBefore)} -> ${Math.round(scroller.scrollTop)} of ${scroller.scrollHeight - scroller.clientHeight}; items ${before} -> ${now?.items.length ?? 0}; loading ${now?.loading}, more ${now?.more}, waiting ${now?.waiting}, complete ${now?.complete}`;
+      return { kept: false, shiftPx: null, why: `no earlier page came within 5 s (${seen})` };
+    }
     const row = document.querySelector<HTMLElement>(`.chat-line[data-key="${CSS.escape(noted.key)}"]`);
     if (!row) return { kept: false, shiftPx: null, why: "the row was no longer drawn" };
     const shiftPx = row.getBoundingClientRect().top - noted.top;
