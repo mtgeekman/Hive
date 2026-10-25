@@ -1,0 +1,110 @@
+/* A project's notes panel (Phase 7b.4): over the top right of the chat's conversation or the Focus
+   view's field, under the project header that opened it. */
+
+.notes-panel {
+  position: absolute;
+  z-index: 30;
+  top: 8px;
+  right: 16px;
+  width: min(460px, calc(100% - 32px));
+  max-height: calc(100% - 16px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  background: var(--card);
+  border: 1px solid var(--card-edge);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+.notes-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.notes-head h2 {
+  margin: 0;
+  font-family: var(--font-label);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.notes-status {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.notes-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.notes-link input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.notes-problem {
+  margin: 0;
+  font-size: 12px;
+  color: var(--coral);
+}
+
+.notes-text {
+  min-height: 220px;
+  flex: 1 1 auto;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font-read);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.notes-body {
+  min-height: 60px;
+  overflow-y: auto;
+  font-family: var(--font-read);
+  font-size: 14px;
+}
+
+.notes-empty {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+/* The first lines of a project's notes in its hover card in the Hive view. */
+.hover-card .card-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ground);
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.hover-card .card-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

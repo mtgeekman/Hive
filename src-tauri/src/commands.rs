@@ -2,12 +2,14 @@
 //! Each that reads core's state waits for the startup scan, then runs off the async threads;
 //! the types are core's, and their TypeScript is generated into `ui/src/generated/core.ts`.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use hive_core::engine::{Choice, LiveState, Outgoing, Target};
 use hive_core::focus::{Focus, Placement};
 use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
+use hive_core::notes::ProjectNotes;
 use hive_core::overview::{CliStatus, Overview};
 use hive_core::render::{CallRecord, PayloadRef, SessionFacts, ToolCall};
 use hive_core::settings::Settings;
@@ -210,6 +212,24 @@ pub async fn settings(hive: Hold<'_>) -> Result<Settings, String> {
 #[tauri::command]
 pub async fn set_timeline_zoom(hive: Hold<'_>, px: u32) -> Result<Settings, String> {
     hive.with_state(move |state| state.set_timeline_zoom(px))
+        .await?
+}
+
+/// The user's notes on every project, by key.
+#[tauri::command]
+pub async fn notes(hive: Hold<'_>) -> Result<BTreeMap<String, ProjectNotes>, String> {
+    hive.with_state(|state| state.notes()).await
+}
+
+/// Replaces a project's notes and wiki link.
+#[tauri::command]
+pub async fn set_notes(
+    hive: Hold<'_>,
+    key: String,
+    text: String,
+    link: String,
+) -> Result<ProjectNotes, String> {
+    hive.with_state(move |state| state.set_notes(&key, text, &link))
         .await?
 }
 

@@ -11,6 +11,7 @@ import { useHive } from "../store";
 import { Composer } from "./Composer";
 import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
+import { NotesButtons, NotesPanel } from "../chrome/Notes";
 import { Rail } from "./Rail";
 import { Sheet } from "./Sheet";
 import { Tabs } from "./Tabs";
@@ -156,6 +157,7 @@ export function ChatView() {
             <span className="mono project-where">{where}</span>
           </div>
           <div className="project-actions">
+            <NotesButtons project={view.project} />
             {root && (
               <button type="button" className="button" onClick={() => newSession(view.project, root)}>
                 New session
@@ -178,6 +180,7 @@ export function ChatView() {
         <div className="chat-body">
           <Transcript key={view.session} session={view.session} root={root} />
           {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
+          <NotesPanel project={view.project} name={tile?.name ?? folderName(view.project)} />
         </div>
         <Composer key={`composer:${view.session}`} session={view.session} />
       </section>

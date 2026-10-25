@@ -1,3 +1,4 @@
+import { noteLines } from "../chrome/Notes";
 import type { SessionSummary, Tile } from "../generated/core";
 import { ago, freshness, tint } from "./fade";
 
@@ -19,14 +20,20 @@ type Props = {
   tile: Tile;
   regionName: string | null;
   waitingSessions: Set<string>;
+  /** The project's notes, if the user keeps any: their first lines show. */
+  notes: string | undefined;
   now: number;
   left: number;
   top: number;
 };
 
-/** The project's path and region, and its three most recent sessions with their state. */
-export function HoverCard({ tile, regionName, waitingSessions, now, left, top }: Props) {
+/**
+ * The project's path and region, the first lines of the user's notes on it, and its three most
+ * recent sessions with their state.
+ */
+export function HoverCard({ tile, regionName, waitingSessions, notes, now, left, top }: Props) {
   const rim = tint(tile.hue, freshness(tile.lastActiveMs, now)).rim;
+  const lines = noteLines(notes);
   return (
     <div className="hover-card" style={{ left, top }} aria-hidden="true">
       <div className="title">
@@ -37,6 +44,15 @@ export function HoverCard({ tile, regionName, waitingSessions, now, left, top }:
       <div className="path">
         {tile.path ?? tile.key} · {regionName ?? "no region"}
       </div>
+      {lines.length > 0 && (
+        <div className="card-notes">
+          {lines.map((line, i) => (
+            <div className="card-note" key={i}>
+              {line}
+            </div>
+          ))}
+        </div>
+      )}
       {tile.sessions.slice(0, 3).map((session) => {
         const state = sessionState(session, waitingSessions.has(session.id), now);
         return (

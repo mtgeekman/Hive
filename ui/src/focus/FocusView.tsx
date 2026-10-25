@@ -16,6 +16,7 @@ import { Details } from "./Details";
 import { center, CLUSTER, CORE_H, CORE_W, FIELD_W, fieldCells, fieldHeight, onField, shownIds, toCell } from "./field";
 import { Glossary } from "./Glossary";
 import { jobState, processUp, ring, sessionState, turnRuns } from "./ring";
+import { NotesButtons, NotesPanel } from "../chrome/Notes";
 import "./focus.css";
 
 const ARROWS: Record<string, Direction> = {
@@ -212,6 +213,7 @@ export function FocusView({ project }: { project: string }) {
         </nav>
         <span className="mono focus-meta">{meta}</span>
         <div className="focus-bar-actions">
+          <NotesButtons project={project} />
           {newest && (
             <button type="button" className="button" onClick={() => openSession(project, newest.id)}>
               Open latest chat
@@ -225,6 +227,7 @@ export function FocusView({ project }: { project: string }) {
         </div>
       </div>
       <div className="focus-body">
+        <NotesPanel project={project} name={tile.name} />
         <section className="focus-main" aria-label="Sessions">
           <div className="focus-field-wrap">
             {!focus ? (

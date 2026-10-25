@@ -65,6 +65,8 @@ fn main() {
             commands::settings,
             commands::set_timeline_zoom,
             commands::set_rail_open,
+            commands::notes,
+            commands::set_notes,
             commands::tool_calls,
             commands::tool_call,
             commands::shell_streams,

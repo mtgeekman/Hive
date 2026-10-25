@@ -1,6 +1,7 @@
 //! Phase 7b.4 in core: pinned projects (decided 2026-10-25: kept in the layout, version 4, in the
 //! order pinned; a hidden project keeps its pin but is not listed) and the rail's open state kept
-//! in the settings (version 2).
+//! in the settings (version 2); each project's notes and wiki link, kept in a notes file of their
+//! own (decided 2026-10-25).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -122,4 +123,82 @@ fn the_rail_is_open_or_closed_as_last_left() {
     assert!(text.contains("\"version\": 2"), "{text}");
     assert!(!again.set_rail_open(false).unwrap().rail_open);
     assert!(!r.open().settings().rail_open);
+}
+
+#[test]
+fn a_projects_notes_and_wiki_link_are_kept_across_a_restart() {
+    let r = Root::three();
+    let mut state = r.open();
+    assert!(state.notes().is_empty());
+    let kept = state
+        .set_notes(
+            "E:\\mid",
+            "## Next\n- the rail".into(),
+            " https://wiki.example/hive ",
+        )
+        .unwrap();
+    assert_eq!(kept.link.as_deref(), Some("https://wiki.example/hive"));
+    drop(state);
+    let mut again = r.open();
+    let notes = again.notes();
+    assert_eq!(notes["E:\\mid"].text, "## Next\n- the rail");
+    assert_eq!(
+        notes["E:\\mid"].link.as_deref(),
+        Some("https://wiki.example/hive")
+    );
+    // Cleared, they leave the file.
+    again.set_notes("E:\\mid", String::new(), "").unwrap();
+    assert!(r.open().notes().is_empty());
+}
+
+#[test]
+fn notes_are_refused_for_no_project_a_bad_link_or_past_the_most_kept() {
+    let r = Root::three();
+    let mut state = r.open();
+    assert!(
+        state
+            .set_notes("E:\\nowhere", "x".into(), "")
+            .unwrap_err()
+            .contains("no project")
+    );
+    assert!(
+        state
+            .set_notes("E:\\old", "x".into(), "wiki/hive")
+            .unwrap_err()
+            .contains("not an http or https address")
+    );
+    let long = "a".repeat(hive_core::notes::NOTE_MAX_CHARS + 1);
+    assert!(
+        state
+            .set_notes("E:\\old", long, "")
+            .unwrap_err()
+            .contains("at most")
+    );
+    assert!(state.notes().is_empty());
+    assert!(!r.dir().join("notes.json").exists(), "nothing written");
+    // The most kept is kept.
+    let most = "a".repeat(hive_core::notes::NOTE_MAX_CHARS);
+    assert!(state.set_notes("E:\\old", most, "").is_ok());
+}
+
+#[test]
+fn a_notes_file_from_a_newer_hive_is_said_and_never_written() {
+    let r = Root::three();
+    fs::create_dir_all(r.dir()).unwrap();
+    let newer = r#"{"version": 9, "projects": {"E:\\old": {"text": "from later"}}}"#;
+    fs::write(r.dir().join("notes.json"), newer).unwrap();
+    let mut state = r.open();
+    let notice = state.overview().layout_notice.unwrap();
+    assert!(notice.contains("notes version 9"), "{notice}");
+    assert_eq!(state.notes()["E:\\old"].text, "from later");
+    assert!(
+        state
+            .set_notes("E:\\old", "now".into(), "")
+            .unwrap_err()
+            .contains("not saved")
+    );
+    assert_eq!(
+        fs::read_to_string(r.dir().join("notes.json")).unwrap(),
+        newer
+    );
 }

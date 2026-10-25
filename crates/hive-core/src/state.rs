@@ -7,7 +7,7 @@
 //! Every change to the layout is saved at once. A save that fails keeps the change for the run
 //! and says so in [`Overview::layout_notice`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,6 +23,7 @@ use crate::focus::{self, Focus, FocusFacts, FocusSession, Placement};
 use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
+use crate::notes::{self, NOTE_MAX_CHARS, NotesStore, ProjectNotes};
 use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::render::{
     CallRecord, Change, Item, PayloadRef, SessionFacts, Skill, SkillTurn, ToolCall,
@@ -85,6 +86,10 @@ pub struct State {
     settings: SettingsStore,
     /// What loading the settings file reported.
     settings_notice: Option<String>,
+    /// The user's notes on each project (Phase 7b.4), from the same directory as the layout.
+    notes: NotesStore,
+    /// What loading the notes file reported.
+    notes_notice: Option<String>,
     /// Why the last save failed, until one succeeds.
     save_error: Option<String>,
     live: Option<Live>,
@@ -101,6 +106,7 @@ impl State {
         let index = Index::scan(&root);
         let Loaded { store, notice } = LayoutStore::load(layout_dir);
         let (settings, settings_notice) = SettingsStore::load(layout_dir);
+        let (notes, notes_notice) = NotesStore::load(layout_dir);
         let mut state = Self {
             root,
             index,
@@ -108,6 +114,8 @@ impl State {
             load_notice: notice,
             settings,
             settings_notice,
+            notes,
+            notes_notice,
             save_error: None,
             live: None,
             cache: Arc::new(MemoryCache::new()),
@@ -128,7 +136,8 @@ impl State {
             .save_error
             .as_deref()
             .or(self.load_notice.as_deref())
-            .or(self.settings_notice.as_deref());
+            .or(self.settings_notice.as_deref())
+            .or(self.notes_notice.as_deref());
         overview::build(&self.index, &self.layout, self.live.as_ref(), notice)
     }
 
@@ -162,6 +171,36 @@ impl State {
         saved
             .map_err(|e| format!("the rail stays so until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
+    }
+
+    /// The user's notes on every project, by key (Phase 7b.4).
+    pub fn notes(&self) -> BTreeMap<String, ProjectNotes> {
+        self.notes.all().clone()
+    }
+
+    /// Replaces a project's notes: Markdown as typed, and its wiki link (an http or https address,
+    /// or empty for none). Refused for a key that names no project, a link that is not such an
+    /// address, or notes past [`NOTE_MAX_CHARS`]. A change holds for this run even when the file
+    /// cannot be written, which the error says.
+    pub fn set_notes(
+        &mut self,
+        key: &str,
+        text: String,
+        link: &str,
+    ) -> Result<ProjectNotes, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        if text.chars().count() > NOTE_MAX_CHARS {
+            return Err(format!(
+                "a project's notes are at most {NOTE_MAX_CHARS} characters"
+            ));
+        }
+        let link = notes::check_link(link)?;
+        let kept = ProjectNotes { text, link };
+        let saved = self.notes.set(key, kept.clone());
+        saved.map_err(|e| format!("the notes hold until Hive closes, but were not saved: {e}"))?;
+        Ok(kept)
     }
 
     /// Keeps the plan's usage limits a process reported, newest only, for the next run.

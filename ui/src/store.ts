@@ -31,6 +31,7 @@ import {
   type TerminalInfo,
   type TextDelta,
   type Whereabouts,
+  type ProjectNotes,
 } from "./generated/core";
 import { type CloseAsked, errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
 
@@ -96,6 +97,11 @@ function opened(page: SessionPage): SessionState {
 }
 
 /** A settings object's fields that are set, so a later read does not undo a change made since. */
+/** The project a view shows, if it shows one. */
+export function viewProject(view: View): string | null {
+  return view.kind === "hive" ? null : view.project;
+}
+
 /** The key a payload or patch is kept under: its session and where it is on disk. */
 export function sourceKey(session: string, source: PayloadRef): string {
   const part = source.part === undefined ? "" : `|${source.part}`;
@@ -130,6 +136,14 @@ export type HiveStore = {
    * the file's when its read comes back after them.
    */
   picked: Partial<Settings>;
+  /** The user's notes on each project, by key (Phase 7b.4); null until read. */
+  notes: Record<string, ProjectNotes> | null;
+  /** The project whose notes panel is open, if one is; it closes on a move to another project. */
+  notesOpen: string | null;
+  openNotes(project: string): void;
+  closeNotes(): void;
+  /** Saves a project's notes and wiki link; what went wrong, or null. */
+  saveNotes(project: string, text: string, link: string): Promise<string | null>;
   /** A process Hive runs reported the plan's usage this run; until then it is the last run's. */
   usageFresh: boolean;
   /** What fills each session's context, as its process last said (Phase 7b.3). */
@@ -603,6 +617,8 @@ export const useHive = create<HiveStore>()((set, get) => {
     cli: CHECKING,
     settings: null,
     picked: {},
+    notes: null,
+    notesOpen: null,
     versionDismissed: false,
     error: null,
     view: { kind: "hive" },
@@ -679,6 +695,16 @@ export const useHive = create<HiveStore>()((set, get) => {
           // A setting changed before the read came back is newer.
           .then((settings) => set({ settings: { ...settings, ...get().picked } }))
           .catch((e) => set({ error: errorText(e) }));
+        ipc()
+          .notes()
+          .then((notes) => set({ notes: { ...notes, ...get().notes } }))
+          .catch((e) => set({ error: errorText(e) }));
+        offs.push(
+          // The notes panel belongs to its project: a move to another one (or the hive) closes it.
+          useHive.subscribe((now, before) => {
+            if (now.notesOpen !== null && now.view !== before.view && viewProject(now.view) !== now.notesOpen) set({ notesOpen: null });
+          }),
+        );
         ipc()
           .liveStates()
           .then((states) => states.forEach(takeLive))
@@ -829,6 +855,21 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     closeImage() {
       set({ image: null });
+    },
+    openNotes(project) {
+      set({ notesOpen: project });
+    },
+    closeNotes() {
+      set({ notesOpen: null });
+    },
+    async saveNotes(project, text, link) {
+      try {
+        const kept = await ipc().setNotes(project, text, link);
+        set({ notes: { ...get().notes, [project]: kept } });
+        return null;
+      } catch (e) {
+        return errorText(e);
+      }
     },
     loadPatch(session, source) {
       fetchOnce(

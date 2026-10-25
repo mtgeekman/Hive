@@ -18,6 +18,7 @@ pub mod grid;
 pub mod index;
 pub mod layout;
 pub mod live;
+pub mod notes;
 pub mod overview;
 pub mod render;
 pub mod settings;

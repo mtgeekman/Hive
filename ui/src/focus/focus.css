@@ -74,6 +74,8 @@
 }
 
 .focus-body {
+  /* The notes panel sits over its top right. */
+  position: relative;
   flex: 1 0 auto;
   display: flex;
   flex-wrap: wrap;

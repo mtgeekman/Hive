@@ -73,6 +73,9 @@ export function App() {
       } else if (e.ctrlKey && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
         setPaletteOpen(true);
+      } else if (e.key === "Escape" && useHive.getState().notesOpen !== null && !paletteOpen && !e.defaultPrevented) {
+        // A project's notes panel sits over the sheet: it goes first.
+        useHive.getState().closeNotes();
       } else if (e.key === "Escape" && view.kind === "session" && useHive.getState().sheet?.session === view.session && !paletteOpen && !e.defaultPrevented) {
         // The sheet over the conversation goes first.
         useHive.getState().closeSheet();

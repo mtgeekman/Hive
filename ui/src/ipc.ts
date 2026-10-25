@@ -31,6 +31,7 @@ import type {
   TextDelta,
   ToolCall,
   Whereabouts,
+  ProjectNotes,
 } from "./generated/core";
 
 /**
@@ -96,6 +97,10 @@ export interface Ipc {
   /** Remembers the tool calls timeline's zoom, in pixels a second. */
   setTimelineZoom(px: number): Promise<Settings>;
   setRailOpen(open: boolean): Promise<Settings>;
+  /** The user's notes on every project, by key. */
+  notes(): Promise<Record<string, ProjectNotes>>;
+  /** Replaces a project's notes and wiki link (empty for none); refused for a link that is not http or https. */
+  setNotes(key: string, text: string, link: string): Promise<ProjectNotes>;
   /** An open session's tool calls, slim: its table and timeline. */
   toolCalls(session: string): Promise<CallRecord[]>;
   /** One tool call of an open session, whole: the inspector's. */
@@ -213,6 +218,8 @@ export const tauriIpc: Ipc = {
   settings: () => invoke("settings"),
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),
   setRailOpen: (open) => invoke("set_rail_open", { open }),
+  notes: () => invoke("notes"),
+  setNotes: (key, text, link) => invoke("set_notes", { key, text, link }),
   toolCalls: (session) => invoke("tool_calls", { session }),
   toolCall: (session, call) => invoke("tool_call", { session, call }),
   shellStreams: (session, source) => invoke("shell_streams", { session, source }),

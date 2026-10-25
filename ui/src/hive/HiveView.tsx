@@ -122,6 +122,7 @@ export function HiveView({ active }: { active: boolean }) {
   const byCell = useMemo(() => regionByCell(regions), [regions]);
   const waitingProjects = useMemo(() => new Set(waiting.map((w) => w.project)), [waiting]);
   const waitingSessions = useMemo(() => new Set(waiting.map((w) => w.session)), [waiting]);
+  const notes = useHive((s) => s.notes);
   const pinnedList = useHive((s) => s.overview?.pinned);
   const pinnedProjects = useMemo(() => new Set(pinnedList ?? []), [pinnedList]);
   const setPinned = useHive((s) => s.setPinned);
@@ -512,6 +513,7 @@ export function HiveView({ active }: { active: boolean }) {
         tile={hovered}
         regionName={region?.name ?? null}
         waitingSessions={waitingSessions}
+        notes={notes?.[hovered.key]?.text}
         now={now}
         left={right ? s.x + reach : s.x - reach - CARD_W}
         top={top}

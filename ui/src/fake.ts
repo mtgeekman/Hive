@@ -20,6 +20,7 @@ import type {
   Tile,
   ToolCall,
   ToolDetail,
+  ProjectNotes,
 } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
@@ -77,6 +78,8 @@ export type Fake = Ipc & {
   state: Overview;
   /** Hive's settings as the shell would have them on disk. */
   settingsState: Settings;
+  /** The notes file, by project key. */
+  notesState: Record<string, ProjectNotes>;
   emitOverview(overview: Overview): void;
   emitCliStatus(status: CliStatus): void;
   emitHistory(event: HistoryEvent): void;
@@ -446,6 +449,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     live,
     state: sampleOverview(now, options.projects ?? 20),
     settingsState: { version: 0, timelineZoom: null, planUsage: null, railOpen: false },
+    notesState: {},
     liveStates: live.liveStates,
     warm: live.warm,
     send: live.send,
@@ -664,6 +668,21 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setTimelineZoom ${px}`);
       fake.settingsState = { ...fake.settingsState, version: 2, timelineZoom: px };
       return structuredClone(fake.settingsState);
+    },
+    async notes() {
+      fake.calls.push("notes");
+      return structuredClone(fake.notesState);
+    },
+    async setNotes(key, text, link) {
+      fake.calls.push(`setNotes ${key} ${JSON.stringify(text)} ${JSON.stringify(link)}`);
+      // As core refuses them.
+      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+      const trimmed = link.trim();
+      if (trimmed && !/^https?:\/\/\S+$/i.test(trimmed)) throw `${trimmed} is not an http or https address`;
+      const kept: ProjectNotes = { text, link: trimmed || null };
+      if (!text && !kept.link) delete fake.notesState[key];
+      else fake.notesState[key] = kept;
+      return structuredClone(kept);
     },
     async setRailOpen(open) {
       fake.calls.push(`setRailOpen ${open}`);

@@ -369,6 +369,16 @@ planUsage: PlanUsage | null,
  */
 railOpen: boolean, };
 
+export type ProjectNotes = { 
+/**
+ * Markdown, as typed.
+ */
+text: string, 
+/**
+ * The project's main wiki page: an http or https address.
+ */
+link: string | null, };
+
 export type PlanUsage = { fiveHour: UsageWindow | null, sevenDay: UsageWindow | null, 
 /**
  * When Hive read it, in milliseconds since the Unix epoch.
