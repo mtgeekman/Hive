@@ -35,15 +35,39 @@ pub fn bench_mode() -> bool {
     enabled()
 }
 
-/// Maximizes the window when the launch bench asks (`HIVE_BENCH_MAXIMIZED=1`, from
-/// `--maximized`): the drags measured at the screen's own size, not only at 1280 x 800.
+/// In bench mode the window stays out of the user's way (asked 2026-10-25): the benches start the
+/// app again and again while the user works or plays in other windows. Opening without the focus
+/// was not enough (WebView2 took it as the page loaded), so the window also can never be activated
+/// (Windows' no-activate style: the benches click and type through the page, never the system)
+/// and stays below every other window.
+pub fn open_unfocused<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
+    if enabled() {
+        leave_focus(&mut context.config_mut().app.windows);
+    }
+}
+
+fn leave_focus(windows: &mut [tauri::utils::config::WindowConfig]) {
+    for window in windows {
+        window.focus = false;
+        window.focusable = false;
+        window.always_on_bottom = true;
+    }
+}
+
+/// Gives the window the screen's work area when the launch bench asks (`HIVE_BENCH_MAXIMIZED=1`,
+/// from `--maximized`): the drags measured at the screen's own size, not only at 1280 x 800.
+/// Sized rather than maximized: maximizing activates the window, which would take the focus.
 pub fn shape_window(app: &AppHandle) {
     if !enabled() || std::env::var_os("HIVE_BENCH_MAXIMIZED").is_none_or(|v| v != "1") {
         return;
     }
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window("main")
+        && let Ok(Some(monitor)) = window.current_monitor()
+    {
         // A window that refuses is measured at its own size; the report prints the size.
-        let _ = window.maximize();
+        let area = *monitor.work_area();
+        let _ = window.set_position(area.position);
+        let _ = window.set_size(area.size);
     }
 }
 
@@ -161,4 +185,26 @@ pub fn bench_line(app: AppHandle, mut line: serde_json::Value, last: bool) -> Re
         app.exit(0);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_benchs_windows_stay_out_of_the_way() {
+        let mut windows = vec![tauri::utils::config::WindowConfig::default(); 2];
+        assert!(
+            windows
+                .iter()
+                .all(|w| w.focus && w.focusable && !w.always_on_bottom),
+            "a window takes the focus unless told"
+        );
+        leave_focus(&mut windows);
+        assert!(
+            windows
+                .iter()
+                .all(|w| !w.focus && !w.focusable && w.always_on_bottom)
+        );
+    }
 }

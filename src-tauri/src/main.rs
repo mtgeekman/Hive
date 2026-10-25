@@ -16,6 +16,8 @@ mod terminal;
 
 fn main() {
     bench::mark_start();
+    let mut context = tauri::generate_context!();
+    bench::open_unfocused(&mut context);
     tauri::Builder::default()
         .setup(|app| {
             bench::shape_window(app.handle());
@@ -96,6 +98,6 @@ fn main() {
             bench::bench_pause,
             bench::bench_line,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Tauri failed to start Hive");
 }
