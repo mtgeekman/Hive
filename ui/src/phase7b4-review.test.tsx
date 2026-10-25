@@ -160,7 +160,7 @@ describe("RV6: the search box reopened", () => {
 
 describe("RV3: the notes panel opened before the notes are read", () => {
   test("waits for them, so typing never replaces them", async () => {
-    fake.notesState = { [key("atlas")]: { text: "Kept from before.", link: "https://wiki.example/atlas" } };
+    fake.notesState = { [key("atlas")]: { text: "Kept from before.", link: "https://wiki.localhost/atlas" } };
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const read = fake.notes.bind(fake);
@@ -177,7 +177,7 @@ describe("RV3: the notes panel opened before the notes are read", () => {
     await act(async () => release());
     const panel = await screen.findByRole("region", { name: "Notes for atlas" });
     expect(await within(panel).findByText("Kept from before.")).toBeDefined();
-    expect((within(panel).getByRole("textbox", { name: "Wiki page" }) as HTMLInputElement).value).toBe("https://wiki.example/atlas");
+    expect((within(panel).getByRole("textbox", { name: "Wiki page" }) as HTMLInputElement).value).toBe("https://wiki.localhost/atlas");
   });
 });
 

@@ -358,7 +358,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       emit(session);
       queueMicrotask(() => {
         if (!current.remote) return;
-        current.remote = { state: "ready", url: "https://example.invalid/remote-control" };
+        current.remote = { state: "ready", url: "https://remote-control.localhost/session" };
         emit(session);
       });
     },

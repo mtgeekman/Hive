@@ -54,7 +54,7 @@ describe("Remote Control", () => {
     await waitFor(() => expect(words(panel)).toBe("On · open the link on another device"));
     expect(toggle(panel).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(within(panel).getByRole("button", { name: "Open link" }));
-    expect(fake.calls).toContain("openLink https://example.invalid/remote-control");
+    expect(fake.calls).toContain("openLink https://remote-control.localhost/session");
     const state = useHive.getState().live["atlas-s0"]!;
     act(() => fake.live.emitState({ ...state, remote: { state: "connected", url: state.remote!.url }, revision: state.revision + 1 }));
     await waitFor(() => expect(words(panel)).toBe("Connected"));

@@ -76,15 +76,15 @@ describe("a project's notes", () => {
     expect(await within(panel).findByText("wiki/hive is not an http or https address")).toBeDefined();
     expect(within(head()).queryByRole("button", { name: "Wiki" })).toBeNull();
     // Text typed while the link is half typed is saved with the link as kept.
-    fireEvent.change(field, { target: { value: "https://wiki.exa" } });
+    fireEvent.change(field, { target: { value: "https://wiki.localhost" } });
     fireEvent.change(within(panel).getByRole("textbox", { name: "Notes" }), { target: { value: "x" } });
     await waitFor(() => expect(saves().at(-1)).toBe(`setNotes ${key("atlas")} "x" ""`));
-    fireEvent.change(field, { target: { value: "https://wiki.example/claude/projects/hive" } });
+    fireEvent.change(field, { target: { value: "https://wiki.localhost/claude/projects/hive" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect(saves().at(-1)).toBe(`setNotes ${key("atlas")} "x" "https://wiki.example/claude/projects/hive"`));
+    await waitFor(() => expect(saves().at(-1)).toBe(`setNotes ${key("atlas")} "x" "https://wiki.localhost/claude/projects/hive"`));
     expect(within(panel).queryByText(/not an http or https address/)).toBeNull();
     fireEvent.click(await within(head()).findByRole("button", { name: "Wiki" }));
-    expect(fake.calls).toContain("openLink https://wiki.example/claude/projects/hive");
+    expect(fake.calls).toContain("openLink https://wiki.localhost/claude/projects/hive");
     // Leaving the field with the link unchanged saves nothing more.
     const before = saves().length;
     fireEvent.blur(field);
@@ -116,19 +116,19 @@ describe("a project's notes", () => {
   });
 
   test("kept notes show rendered, their links open in the browser, and Edit edits them", async () => {
-    fake.notesState = { [key("atlas")]: { text: "See [the plan](https://wiki.example/plan).", link: "https://wiki.example/hive" } };
+    fake.notesState = { [key("atlas")]: { text: "See [the plan](https://wiki.localhost/plan).", link: "https://wiki.localhost/hive" } };
     await openAtlas();
     const panel = await openNotes();
     expect(within(panel).queryByRole("textbox", { name: "Notes" })).toBeNull();
-    expect((within(panel).getByRole("textbox", { name: "Wiki page" }) as HTMLInputElement).value).toBe("https://wiki.example/hive");
+    expect((within(panel).getByRole("textbox", { name: "Wiki page" }) as HTMLInputElement).value).toBe("https://wiki.localhost/hive");
     fireEvent.click(within(panel).getByRole("link", { name: "the plan" }));
-    expect(fake.calls).toContain("openLink https://wiki.example/plan");
+    expect(fake.calls).toContain("openLink https://wiki.localhost/plan");
     fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
-    expect((within(panel).getByRole("textbox", { name: "Notes" }) as HTMLTextAreaElement).value).toBe("See [the plan](https://wiki.example/plan).");
+    expect((within(panel).getByRole("textbox", { name: "Notes" }) as HTMLTextAreaElement).value).toBe("See [the plan](https://wiki.localhost/plan).");
     // Done with typing waiting saves it at once.
     fireEvent.change(within(panel).getByRole("textbox", { name: "Notes" }), { target: { value: "Plan changed." } });
     fireEvent.click(within(panel).getByRole("button", { name: "Done" }));
-    expect(saves()).toEqual([`setNotes ${key("atlas")} "Plan changed." "https://wiki.example/hive"`]);
+    expect(saves()).toEqual([`setNotes ${key("atlas")} "Plan changed." "https://wiki.localhost/hive"`]);
     expect(await within(panel).findByText("Plan changed.")).toBeDefined();
   });
 
@@ -152,12 +152,12 @@ describe("a project's notes", () => {
   });
 
   test("the Focus view's bar opens them too", async () => {
-    fake.notesState = { [key("cinder")]: { text: "", link: "https://wiki.example/cinder" } };
+    fake.notesState = { [key("cinder")]: { text: "", link: "https://wiki.localhost/cinder" } };
     render(<App />);
     fireEvent.keyDown(await tile("cinder"), { key: "f" });
     const bar = (await screen.findByRole("heading", { name: "cinder", level: 1 })).closest(".focus-bar") as HTMLElement;
     fireEvent.click(within(bar).getByRole("button", { name: "Wiki" }));
-    expect(fake.calls).toContain("openLink https://wiki.example/cinder");
+    expect(fake.calls).toContain("openLink https://wiki.localhost/cinder");
     fireEvent.click(within(bar).getByRole("button", { name: "Notes" }));
     expect(await screen.findByRole("region", { name: "Notes for cinder" })).toBeDefined();
     fireEvent.keyDown(window, { key: "Escape" });
