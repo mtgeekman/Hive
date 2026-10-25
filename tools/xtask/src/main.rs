@@ -124,7 +124,7 @@ enum Command {
         /// check fails.
         #[arg(long)]
         check: bool,
-        /// Run the window maximized, at the screen's own size (the default is 1280 x 800).
+        /// Give the window the screen's work area (the default is 1280 x 800).
         #[arg(long)]
         maximized: bool,
     },

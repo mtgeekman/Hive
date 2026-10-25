@@ -7,8 +7,9 @@
 //! the project's folder, a pasted command prints thousands of lines, End ends it) and reports
 //! each step, the frame times while the reply streamed and while the terminal printed, any notice
 //! shown, and anything the page's CSP refused. This covers the shell's glue between the UI and the
-//! session engine and the terminal, which no CI test reaches. Local only: CI runners have no
-//! desktop session.
+//! session engine and the terminal, which no CI test reaches. The app's window opens without the
+//! focus, cannot be activated and stays below the other windows (`src-tauri/src/bench.rs`). Local
+//! only: CI runners have no desktop session.
 //!
 //! The scratch root is `%LOCALAPPDATA%\Hive\bench-live`, Hive's own cache folder (pillar 1),
 //! made afresh on every run.

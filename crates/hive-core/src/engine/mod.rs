@@ -1,8 +1,9 @@
 //! The session engine: Hive's own `claude` processes and everything live about them.
 //!
 //! One owner task holds the process driver and every live session's state (process, turn,
-//! permission and question cards, prompts on their way, spend, context, effort level, side jobs,
-//! the text streaming in), so nothing waits on a child while holding the window's state. The
+//! permission and question cards, prompts on their way, spend, context, effort level, Remote
+//! Control, side jobs, the text streaming in), so nothing waits on a child while holding the
+//! window's state. The
 //! shell talks to it through an [`Engine`] handle and gets [`Update`]s back.
 //!
 //! The transcript stays the truth (decided at the Phase 5 open): chat rows come from the
@@ -302,9 +303,9 @@ pub struct LiveState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Remote {
-    /// `starting` (asked, no word yet), then the CLI's bridge state: `ready` (the link works, no
-    /// device has it open), `connected`, `failed` (lost; the CLI may connect again), or another
-    /// word a later CLI uses.
+    /// `starting` (asked, no word yet), then the CLI's bridge state: `ready`, then `connected`
+    /// (p35 had it about 0.4 s later, before any device sent a message), `failed` (lost; the CLI
+    /// may connect again; not in a recording), or another word a later CLI uses.
     pub state: String,
     /// The session's link on claude.ai, once the CLI gives it.
     pub url: Option<String>,

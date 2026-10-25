@@ -37,9 +37,9 @@ pub fn bench_mode() -> bool {
 
 /// In bench mode the window stays out of the user's way (asked 2026-10-25): the benches start the
 /// app again and again while the user works or plays in other windows. Opening without the focus
-/// was not enough (WebView2 took it as the page loaded), so the window also can never be activated
-/// (Windows' no-activate style: the benches click and type through the page, never the system)
-/// and stays below every other window.
+/// was not enough (something activated the window after it showed, most likely WebView2), so the
+/// window also can never be activated (Windows' no-activate style: the benches click and type
+/// through the page, never the system) and stays below every other window.
 pub fn open_unfocused<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
     if enabled() {
         leave_focus(&mut context.config_mut().app.windows);

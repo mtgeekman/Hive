@@ -7,9 +7,11 @@
 //! processes) with those sessions open; plus frame times during drags for reference (across the
 //! hive, at its edge, and in the busiest project's Focus view), and a check that a row in view
 //! stays in place when earlier rows arrive. A memory reading far above the runs' median is
-//! printed with every process it counted, so it can be explained. `--maximized` runs the window
-//! maximized, the user's own screen size. `--check` fails when a budgeted p90 or the memory
-//! breaks its budget. Local only: CI runners have no desktop session.
+//! printed with every process it counted, so it can be explained. `--maximized` gives the window
+//! the screen's work area, the user's own screen size. `--check` fails when a budgeted p90 or the
+//! memory breaks its budget. The app's window opens without the focus, cannot be activated and
+//! stays below the other windows (`src-tauri/src/bench.rs`). Local only: CI runners have no
+//! desktop session.
 //!
 //! The first run is not counted: it warms the WebView2 profile and the file cache, as the Phase 0
 //! measurement of the empty shell did.
@@ -40,7 +42,7 @@ pub struct Args {
     /// The largest sessions on disk, largest first; the first one shown is opened cold, the
     /// worst case.
     pub largest: Vec<String>,
-    /// Runs the window maximized.
+    /// Gives the window the screen's work area.
     pub maximized: bool,
 }
 

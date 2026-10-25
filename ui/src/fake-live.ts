@@ -353,7 +353,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         emit(session);
         return;
       }
-      // As p35: starting, then the bridge ready with the link, then a device connected.
+      // As p35: starting, then the bridge ready with the link, then connected.
       current.remote = { state: "starting", url: null };
       emit(session);
       queueMicrotask(() => {

@@ -1,5 +1,5 @@
-//! Core's state for one Hive window: the index, the layout, Hive's settings, live status and
-//! the open transcripts. The shell keeps one inside a [`Window`], which holds the lock, and turns its
+//! Core's state for one Hive window: the index, the layout, Hive's settings, the projects'
+//! notes, live status and the open transcripts. The shell keeps one inside a [`Window`], which holds the lock, and turns its
 //! methods into commands and events. Everything here is synchronous file work, so the shell
 //! calls it off the UI thread; reading a session's history runs through [`read_history`]
 //! without holding the state.

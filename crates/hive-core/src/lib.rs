@@ -1,6 +1,6 @@
 //! Hive's headless core: the session index, transcript reader and parser, render model,
 //! transcript cache, layout store and the honeycomb's placement rules, Hive's own settings
-//! ([`settings`]), live-elsewhere detection, the files a side job leaves ([`side_job`]), the
+//! ([`settings`]), the user's notes on each project ([`notes`]), live-elsewhere detection, the files a side job leaves ([`side_job`]), the
 //! Hive view's model ([`overview`]),
 //! the Focus view's ([`focus`]) and the window state the shell holds ([`state`]), the session
 //! engine that runs Hive's own `claude` processes ([`engine`], with the warm pool's policy), and

@@ -70,9 +70,10 @@ pub enum System {
     ThinkingTokens(ThinkingTokens),
     /// A subagent's step, as it starts each tool (2.1.305; p27).
     TaskProgress(TaskProgress),
-    /// Where Remote Control's connection to claude.ai stands: `ready`, then `connected` once a
-    /// device has the session open (2.1.305; p35); the CLI also writes `failed` (with a
-    /// `failure_kind`) and `policy_disabled`, each with a `detail` saying why.
+    /// Where Remote Control's connection to claude.ai stands: `ready`, then `connected` (2.1.305;
+    /// p35 had `connected` about 0.4 s after the reply to the request, 76 s before the other
+    /// device sent anything). The 2.1.305 binary also writes `failed` (with a `failure_kind`) and
+    /// `policy_disabled`, each with a `detail` saying why; no recording holds either.
     BridgeState(BridgeState),
     /// The CLI's own one-line summary of a turn just ended: where the work stands and what it
     /// needs (2.1.305; seen first in p35, after a turn started remotely).

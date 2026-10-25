@@ -37,7 +37,8 @@ import type {
 
 /**
  * The `close-asked` event: what closing Hive now would stop that the user should agree to. A turn
- * running or a card waiting in a session, and the projects whose terminal runs a command.
+ * running or a card waiting in a session, Remote Control on for one (closing ends its remote
+ * session), and the projects whose terminal runs a command.
  */
 export type CloseAsked = { sessions: boolean; remote: boolean; terminals: string[] };
 
@@ -179,7 +180,7 @@ export interface Ipc {
   onLive(handler: (state: LiveState) => void): Promise<Unsubscribe>;
   onText(handler: (delta: TextDelta) => void): Promise<Unsubscribe>;
   onGrew(handler: (event: GrewEvent) => void): Promise<Unsubscribe>;
-  /** The user asked to close Hive while a turn ran, a card waited or a terminal ran a command. */
+  /** The user asked to close Hive while a turn ran, a card waited, Remote Control was on or a terminal ran a command. */
   onCloseAsked(handler: (asked: CloseAsked) => void): Promise<Unsubscribe>;
   /** A terminal started or ended. */
   onTerminalState(handler: (info: TerminalInfo) => void): Promise<Unsubscribe>;

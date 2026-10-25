@@ -22,8 +22,8 @@ pub const GREW_EVENT: &str = "session-grew";
 pub const USAGE_EVENT: &str = "plan-usage";
 /// A session's process said what fills its context, as the UI asked (Phase 7b.3).
 pub const CONTEXT_EVENT: &str = "context-usage";
-/// The user asked to close Hive while a turn ran, a card waited or a terminal ran a command
-/// (`hive::CloseAsked` says which).
+/// The user asked to close Hive while a turn ran, a card waited, Remote Control was on or a
+/// terminal ran a command (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
 
 /// The engine for Hive's own processes, and the task that forwards what it says.

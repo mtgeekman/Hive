@@ -1,6 +1,6 @@
 //! The Focus view (Phase 6): one project's sessions on a coarse honeycomb, each with the side
 //! jobs around it. This module holds which sessions show, the field they sit on and where each
-//! sits; the layout file keeps the cells (version 3), and [`crate::state`] reads each shown
+//! sits; the layout file keeps the cells (since version 3), and [`crate::state`] reads each shown
 //! session's facts.
 //!
 //! Decided at the Phase 6 open (2026-10-21): the newest [`NEWEST`] sessions show, and every live

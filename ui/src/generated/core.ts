@@ -721,9 +721,9 @@ export type Refusal = { "kind": "elsewhere" } | { "kind": "unknown" } | { "kind"
 
 export type Remote = { 
 /**
- * `starting` (asked, no word yet), then the CLI's bridge state: `ready` (the link works, no
- * device has it open), `connected`, `failed` (lost; the CLI may connect again), or another
- * word a later CLI uses.
+ * `starting` (asked, no word yet), then the CLI's bridge state: `ready`, then `connected`
+ * (p35 had it about 0.4 s later, before any device sent a message), `failed` (lost; the CLI
+ * may connect again; not in a recording), or another word a later CLI uses.
  */
 state: string, 
 /**

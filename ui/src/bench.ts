@@ -7,7 +7,7 @@
 // holds the view panning at its edge at the smallest zoom, and (Phase 7) while a session is
 // dragged in the Focus view of the project with the most sessions. It also checks that a row in
 // view stays in place when earlier rows arrive above it, and reports the window's size (the
-// launch bench can run maximized) and, with each memory reading, every process read. Each result goes to the shell, which prints
+// launch bench can run at the screen's work area) and, with each memory reading, every process read. Each result goes to the shell, which prints
 // it for `cargo xtask launch-bench`; the script also reports whether the page was styled and
 // whether each drag engaged, so a number from a page that did nothing is not counted.
 
