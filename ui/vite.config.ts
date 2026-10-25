@@ -9,5 +9,8 @@ export default defineConfig({
   clearScreen: false,
   server: { host: "127.0.0.1", port: 1420, strictPort: true },
   build: { target: "es2022" },
-  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"] },
+  // A test that opens a session in the whole app takes about a second alone and up to 5 s with
+  // the full suite running in parallel, vitest's default limit: 15 s keeps the margin (decided
+  // 2026-10-25, when one flaked about one run in three). A test that hangs still fails.
+  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], testTimeout: 15_000 },
 });
