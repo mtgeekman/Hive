@@ -379,7 +379,13 @@ impl Transcript {
 
     /// Every item, in file order.
     pub fn items(&self) -> Vec<Item> {
-        self.order.values().map(|&key| self.item(key)).collect()
+        self.each_item().collect()
+    }
+
+    /// Every item, in file order, each built as it is taken: a pass over a whole session that
+    /// holds one item at a time (the search's, Phase 7b.4 review RV8).
+    pub(crate) fn each_item(&self) -> impl Iterator<Item = Item> + '_ {
+        self.order.values().map(|&key| self.item(key))
     }
 
     /// The last `n` items, in file order.

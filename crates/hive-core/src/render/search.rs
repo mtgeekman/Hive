@@ -51,7 +51,7 @@ impl Transcript {
         if needle.is_empty() {
             return search;
         }
-        for item in self.items() {
+        for item in self.each_item() {
             for text in texts(&item) {
                 for (start, end) in matches(text, &needle) {
                     search.total += 1;
@@ -104,6 +104,11 @@ fn texts(item: &Item) -> Vec<&str> {
 /// Where `needle` (lowercased) is in `text` without regard to case, as character ranges of
 /// `text`, each after the last.
 fn matches(text: &str, needle: &[char]) -> Vec<(usize, usize)> {
+    // Most of a transcript is ASCII: compared byte by byte, where a byte is a character, with
+    // nothing built (review RV9).
+    if text.is_ascii() && needle.iter().all(char::is_ascii) {
+        return ascii_matches(text.as_bytes(), needle);
+    }
     // Each lowercased character with the index of the character of `text` it came from: a
     // character can lowercase to more than one.
     let lower: Vec<(char, usize)> = text
@@ -122,6 +127,22 @@ fn matches(text: &str, needle: &[char]) -> Vec<(usize, usize)> {
             let start = lower[at].1;
             let end = lower[at + needle.len() - 1].1 + 1;
             found.push((start, end));
+            at += needle.len();
+        } else {
+            at += 1;
+        }
+    }
+    found
+}
+
+/// [`matches`] for ASCII text and an ASCII needle.
+fn ascii_matches(text: &[u8], needle: &[char]) -> Vec<(usize, usize)> {
+    let needle: Vec<u8> = needle.iter().map(|&c| c as u8).collect();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + needle.len() <= text.len() {
+        if text[at..at + needle.len()].eq_ignore_ascii_case(&needle) {
+            found.push((at, at + needle.len()));
             at += needle.len();
         } else {
             at += 1;
@@ -175,6 +196,42 @@ mod tests {
         assert_eq!(ranges("aaaa", "aa"), [(0, 2), (2, 4)]);
         assert_eq!(ranges("nothing here", "stash"), []);
         assert_eq!(ranges("ab", "abc"), []);
+    }
+
+    #[test]
+    fn ascii_text_is_matched_as_any_text_is() {
+        for (text, query) in [
+            ("Stash the stash, STASH", "sTaSh"),
+            ("aaaa", "aa"),
+            ("ab", "abc"),
+            ("", "x"),
+            ("tail stash", "stash"),
+        ] {
+            let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+            let lower: Vec<(char, usize)> = text
+                .chars()
+                .enumerate()
+                .flat_map(|(i, c)| c.to_lowercase().map(move |l| (l, i)))
+                .collect();
+            let mut slow = Vec::new();
+            let mut at = 0;
+            while at + needle.len() <= lower.len() {
+                if lower[at..at + needle.len()]
+                    .iter()
+                    .map(|&(c, _)| c)
+                    .eq(needle.iter().copied())
+                {
+                    slow.push((lower[at].1, lower[at + needle.len() - 1].1 + 1));
+                    at += needle.len();
+                } else {
+                    at += 1;
+                }
+            }
+            assert_eq!(ranges(text, query), slow, "{text:?} {query:?}");
+        }
+        // A needle that is not ASCII never matches ASCII text by bytes.
+        // U+0161 cut to a byte would be an "a".
+        assert_eq!(ranges("stash", "st\u{161}sh"), []);
     }
 
     #[test]
