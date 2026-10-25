@@ -3,7 +3,8 @@
 // then the live ones, then the rest by activity, the one showing ringed in honey. Closed, each hex
 // carries a code unique among the projects shown; open (the toggle at the top, remembered across
 // restarts), each row also has the project's name and what it is doing. The rail keeps its places
-// while the pointer or the focus is in it, so nothing moves under a click. A click opens the
+// while the pointer is on it or its menu is open, so nothing moves under a click (focus left on a
+// clicked hex does not hold it: review RV14). A click opens the
 // project's latest session, as a tile click does in the Hive view; the right-click menu pins it.
 
 import { type KeyboardEvent, type MouseEvent, useMemo, useState } from "react";
@@ -29,14 +30,13 @@ export function Rail({ current }: { current: string }) {
   const sections = useMemo(() => railSections(tiles ?? [], pinned ?? [], waiting), [tiles, pinned, waiting]);
   const codes = useMemo(() => {
     const shown = tiles ?? [];
-    const made = railCodes(shown.map((t) => t.name));
+    const made = railCodes(shown);
     return new Map(shown.map((t, i) => [t.key, made[i]!]));
   }, [tiles]);
   const [held, setHeld] = useState<Sections | null>(null);
   const [pointerIn, setPointerIn] = useState(false);
-  const [focusIn, setFocusIn] = useState(false);
   const [menu, setMenu] = useState<Menu | null>(null);
-  const holding = pointerIn || focusIn || menu !== null;
+  const holding = pointerIn || menu !== null;
   const hold = () => setHeld((h) => h ?? sections);
   const release = (still: boolean) => {
     if (!still) setHeld(null);
@@ -122,16 +122,7 @@ export function Rail({ current }: { current: string }) {
       }}
       onPointerLeave={() => {
         setPointerIn(false);
-        release(focusIn || menu !== null);
-      }}
-      onFocus={() => {
-        setFocusIn(true);
-        hold();
-      }}
-      onBlur={(e) => {
-        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-        setFocusIn(false);
-        release(pointerIn || menu !== null);
+        release(menu !== null);
       }}
     >
       <button

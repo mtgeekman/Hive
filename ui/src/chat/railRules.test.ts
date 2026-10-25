@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import type { Tile } from "../generated/core";
-import { CODE_MAX, keepPlaces, railCodes, railSections } from "./railRules";
+import { CODE_MAX, keepPlaces, railCodes as codesOf, railSections } from "./railRules";
+
+/** Codes for projects named `names`, keyed by their place. */
+const railCodes = (names: string[]) => codesOf(names.map((name, i) => ({ key: `E:\\${String(i).padStart(3, "0")}`, name })));
 
 describe("a project's code on the closed rail", () => {
   test("is every word's initial, else a one-word name's first two letters, in capitals", () => {

@@ -39,16 +39,20 @@ function itemsOf(line: Row): string[] {
 const FOUND = "hive-search";
 const FOUND_HERE = "hive-search-current";
 
-/** Where `needle` (lowercased) is in the text under `el`, as ranges. */
-function rangesIn(el: Element, needle: string): Range[] {
+/**
+ * Where `words` are in the text under `el` without regard to case, as ranges. Found in the text
+ * as it is (a case-blind pattern), never in a lowercased copy, whose offsets differ where a
+ * character's lowercase is longer (review RV1).
+ */
+function rangesIn(el: Element, words: string): Range[] {
+  const pattern = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
   const ranges: Range[] = [];
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = (node.nodeValue ?? "").toLowerCase();
-    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+    for (const found of (node.nodeValue ?? "").matchAll(pattern)) {
       const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + needle.length);
+      range.setStart(node, found.index);
+      range.setEnd(node, found.index + found[0].length);
       ranges.push(range);
     }
   }
@@ -202,6 +206,8 @@ export function Transcript({
   const jumped = useRef<string | null>(null);
   const hitItem = hit?.item;
   useLayoutEffect(() => {
+    // Closed, the next search goes to its match even with the same words (review RV5).
+    if (hitKey === null) jumped.current = null;
     if (hitKey === null || hitItem === undefined || jumped.current === hitKey) return;
     const index = lines.findIndex((line) => itemsOf(line).includes(hitItem));
     if (index < 0) return;
@@ -213,15 +219,25 @@ export function Transcript({
   const found = useMemo(() => new Set((hits ?? []).map((h) => h.item)), [hits]);
 
   // The words found, highlighted in the rows drawn, the current match's row apart; drawn again
-  // after each render, as rows come and go with the scroll.
-  const query = search?.query.toLowerCase() ?? "";
+  // when the words, the match, the rows drawn or their items change (review RV12). The
+  // highlights are the window's: only the transcript that drew them takes them away, so another
+  // one (the sheet's) leaves them be (review RV4).
+  const query = search?.query ?? "";
+  const drawnRows = virtualizer
+    .getVirtualItems()
+    .map((v) => v.key)
+    .join("|");
+  const drew = useRef(false);
   useEffect(() => {
     const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
     const el = scroller.current;
     if (!registry || typeof Highlight === "undefined" || !el) return;
     if (!query) {
-      registry.delete(FOUND);
-      registry.delete(FOUND_HERE);
+      if (drew.current) {
+        registry.delete(FOUND);
+        registry.delete(FOUND_HERE);
+        drew.current = false;
+      }
       return;
     }
     const all: Range[] = [];
@@ -229,10 +245,11 @@ export function Transcript({
     for (const row of el.querySelectorAll(".chat-line")) (row.classList.contains("search-current") ? here : all).push(...rangesIn(row, query));
     registry.set(FOUND, new Highlight(...all));
     registry.set(FOUND_HERE, new Highlight(...here));
-  });
+    drew.current = true;
+  }, [query, hitItem, drawnRows, lines]);
   useEffect(
     () => () => {
-      if (typeof CSS === "undefined" || !CSS.highlights) return;
+      if (!drew.current || typeof CSS === "undefined" || !CSS.highlights) return;
       CSS.highlights.delete(FOUND);
       CSS.highlights.delete(FOUND_HERE);
     },

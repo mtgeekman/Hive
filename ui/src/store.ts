@@ -341,6 +341,9 @@ export function projectName(state: HiveStore, project: string): string {
 const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "checking" } };
 
 export const useHive = create<HiveStore>()((set, get) => {
+  /** Each project's latest notes save, counted, so an earlier one's late answer is not taken. */
+  const noteSaves = new Map<string, number>();
+
   /** Changes the settings shown, and keeps the change over the file's read. */
   function pick(change: Partial<Settings>) {
     set({ picked: { ...get().picked, ...change }, settings: { ...(get().settings ?? NO_SETTINGS), ...change } });
@@ -964,9 +967,12 @@ export const useHive = create<HiveStore>()((set, get) => {
       await queued(session, () => prepend(session, (first) => (pos < first ? ipc().backTo(session, pos, first) : null)));
     },
     async saveNotes(project, text, link) {
+      const serial = (noteSaves.get(project) ?? 0) + 1;
+      noteSaves.set(project, serial);
       try {
         const kept = await ipc().setNotes(project, text, link);
-        set({ notes: { ...get().notes, [project]: kept } });
+        // Answered after a newer save was sent: that one's answer is the notes kept (review RV13).
+        if (noteSaves.get(project) === serial) set({ notes: { ...get().notes, [project]: kept } });
         return null;
       } catch (e) {
         return errorText(e);

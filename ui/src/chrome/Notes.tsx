@@ -24,7 +24,11 @@ export function noteLines(text: string | undefined): string[] {
       line
         .trim()
         .replace(/^(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|>\s*|\d+[.)]\s+)/, "")
-        .replace(/[*_`]/g, ""),
+        // Only Markdown's marks: code's backticks, and emphasis around words, never an
+        // underscore inside a name (review RV11).
+        .replace(/`/g, "")
+        .replace(/(\*\*|__)(\S(?:.*?\S)?)\1/g, "$2")
+        .replace(/(^|[^\w*])([*_])(\S(?:.*?\S)?)\2(?![\w*])/g, "$1$3"),
     )
     .filter((line) => line.length > 0)
     .slice(0, CARD_LINES);
@@ -51,10 +55,22 @@ export function NotesButtons({ project }: { project: string }) {
   );
 }
 
-/** The notes panel, while it is open on `project`. */
+/**
+ * The notes panel, while it is open on `project`. Until the notes are read it only says so: an
+ * editor opened on nothing would save over them (review RV3).
+ */
 export function NotesPanel({ project, name }: { project: string; name: string }) {
   const open = useHive((s) => s.notesOpen === project);
-  return open ? <Panel key={project} project={project} name={name} /> : null;
+  const read = useHive((s) => s.notes !== null);
+  if (!open) return null;
+  if (!read) {
+    return (
+      <section className="notes-panel" aria-label={`Notes for ${name}`}>
+        <p className="notes-empty">Reading the notes{"\u2026"}</p>
+      </section>
+    );
+  }
+  return <Panel key={project} project={project} name={name} />;
 }
 
 type Status = { kind: "saving" } | { kind: "saved" } | { kind: "problem"; text: string };
@@ -67,6 +83,8 @@ function Panel({ project, name }: { project: string; name: string }) {
   const [link, setLink] = useState(kept?.link ?? "");
   const [editing, setEditing] = useState(!kept?.text);
   const [status, setStatus] = useState<Status | null>(null);
+  /** Why the link in the field was refused, until one is kept (review RV7). */
+  const [linkProblem, setLinkProblem] = useState<string | null>(null);
   /** The save waiting for typing to stop, and the text it will save. */
   const pending = useRef<{ timer: ReturnType<typeof setTimeout>; text: string } | null>(null);
   const keptLink = () => useHive.getState().notes?.[project]?.link ?? "";
@@ -99,9 +117,12 @@ function Panel({ project, name }: { project: string; name: string }) {
   };
   // Typing still waiting is left to its own save, with the link as kept then: a link refused
   // here refuses the whole save, which must not take the typing with it.
-  const commitLink = () => {
+  const commitLink = async () => {
     if (link.trim() === keptLink()) return;
-    void save(text, link);
+    setStatus({ kind: "saving" });
+    const problem = await saveNotes(project, text, link);
+    setLinkProblem(problem);
+    setStatus(problem === null ? { kind: "saved" } : null);
   };
 
   // Closed or moved away from with typing not yet saved: saved now.
@@ -144,12 +165,13 @@ function Panel({ project, name }: { project: string; name: string }) {
           placeholder="https://"
           spellCheck={false}
           onChange={(e) => setLink(e.target.value)}
-          onBlur={commitLink}
+          onBlur={() => void commitLink()}
           onKeyDown={(e) => {
-            if (e.key === "Enter") commitLink();
+            if (e.key === "Enter") void commitLink();
           }}
         />
       </label>
+      {linkProblem !== null && <p className="notes-problem">{linkProblem}</p>}
       {status?.kind === "problem" && <p className="notes-problem">{status.text}</p>}
       {editing ? (
         <textarea

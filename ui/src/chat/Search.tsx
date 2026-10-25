@@ -13,7 +13,13 @@ export const FIND_AFTER_MS = 200;
 /** How long after the session last grew a search open on it runs again. */
 const AGAIN_AFTER_MS = 500;
 
+/** The bar, while a search of `session` is open: its words start afresh each time (review RV6). */
 export function SearchBar({ session }: { session: string }) {
+  const open = useHive((s) => s.search?.session === session);
+  return open ? <Bar key={session} session={session} /> : null;
+}
+
+function Bar({ session }: { session: string }) {
   const search = useHive((s) => (s.search?.session === session ? s.search : null));
   const findText = useHive((s) => s.findText);
   const stepSearch = useHive((s) => s.stepSearch);

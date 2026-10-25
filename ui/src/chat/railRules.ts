@@ -67,13 +67,14 @@ function letters(name: string): { all: string; start: number } {
 }
 
 /**
- * Each name's code on the closed rail, in `names`' order: its start, lengthened a letter at a
- * time while it is the same as another's, up to `CODE_MAX` letters. Two still the same at the
- * most letters end in the first letter where their names differ; the same name twice is
- * numbered.
+ * Each project's code on the closed rail, in `projects`' order: its name's start, lengthened a
+ * letter at a time while it is the same as another's, up to `CODE_MAX` letters. Two still the same
+ * at the most letters end in the first letter where their names differ; the same name twice is
+ * numbered in the order of the projects' keys, so a code stays with its project whichever is
+ * more recent (review RV10).
  */
-export function railCodes(names: string[]): string[] {
-  const cut = names.map(letters);
+export function railCodes(projects: { key: string; name: string }[]): string[] {
+  const cut = projects.map((p) => letters(p.name));
   const length = cut.map((c) => c.start);
   const codes = () => cut.map((c, i) => c.all.slice(0, length[i]));
   const groups = (list: string[]) => {
@@ -103,7 +104,8 @@ export function railCodes(names: string[]): string[] {
     }
   }
   for (const group of groups(result)) {
-    group.forEach((i, n) => {
+    const byKey = [...group].sort((a, b) => (projects[a]!.key < projects[b]!.key ? -1 : projects[a]!.key > projects[b]!.key ? 1 : 0));
+    byKey.forEach((i, n) => {
       const number = String(n + 1);
       result[i] = result[i]!.slice(0, CODE_MAX - number.length) + number;
     });
