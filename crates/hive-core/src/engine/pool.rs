@@ -3,8 +3,9 @@
 //! A process starts when the composer gets focus (pre-warm) or a message is sent. It is stopped
 //! after [`Limits::idle`] without use, and when more than [`Limits::cap`] are running the least
 //! recently used idle ones are stopped. A working process (a turn running), a blocked one (a
-//! permission card waiting) or one whose side job still runs (stopping it would kill the job;
-//! decided 2026-10-21) is never stopped, so the cap can be passed while every process is busy;
+//! permission card waiting), one whose side job still runs (stopping it would kill the job;
+//! decided 2026-10-21) or one with Remote Control on (stopping it would end the remote session;
+//! decided 2026-10-25) is never stopped, so the cap can be passed while every process is busy;
 //! the extra ones go as soon as they are idle.
 //!
 //! Pure: the caller passes the time, so tests run on a fake clock.
@@ -42,11 +43,13 @@ pub struct Slot {
     /// A side job run in the background (a subagent or a shell) is still running; one run in the
     /// foreground ends with its turn.
     pub jobs: bool,
+    /// Remote Control is on: the user may be going on with the session from another device.
+    pub remote: bool,
 }
 
 impl Slot {
     fn stoppable(&self) -> bool {
-        !self.working && !self.blocked && !self.jobs
+        !self.working && !self.blocked && !self.jobs && !self.remote
     }
 }
 
@@ -86,6 +89,7 @@ mod tests {
             working: false,
             blocked: false,
             jobs: false,
+            remote: false,
         }
     }
 
@@ -110,6 +114,16 @@ mod tests {
         assert_eq!(to_stop(&slots, &limits, now), ["s0"]);
         // Six is the cap, so six run with nothing stopped.
         assert!(to_stop(&slots[1..], &limits, now).is_empty());
+    }
+
+    #[test]
+    fn a_process_with_remote_control_on_is_never_stopped() {
+        let now = Instant::now();
+        let limits = Limits::default();
+        let long_ago = now - limits.idle - Duration::from_secs(60);
+        let mut slots = vec![slot("a", long_ago), slot("b", long_ago)];
+        slots[0].remote = true;
+        assert_eq!(to_stop(&slots, &limits, now), ["b"]);
     }
 
     #[test]

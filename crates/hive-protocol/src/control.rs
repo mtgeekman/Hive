@@ -35,6 +35,14 @@ pub enum Request {
     GetSettings,
     GetContextUsage,
     McpStatus,
+    /// Turns Remote Control on or off for the process (probe p35, 2.1.305): the CLI connects the
+    /// session to claude.ai through its bridge, so the user can go on with it from the browser or
+    /// the phone, where a message starts a turn this process runs. `name` is what claude.ai lists
+    /// it as.
+    RemoteControl {
+        enabled: bool,
+        name: Option<String>,
+    },
 }
 
 impl Request {
@@ -48,6 +56,7 @@ impl Request {
             Self::GetSettings => "get_settings",
             Self::GetContextUsage => "get_context_usage",
             Self::McpStatus => "mcp_status",
+            Self::RemoteControl { .. } => "remote_control",
         }
     }
 
@@ -62,6 +71,13 @@ impl Request {
                 "subtype": "apply_flag_settings",
                 "settings": {"effortLevel": level},
             }),
+            Self::RemoteControl { enabled, name } => {
+                let mut body = json!({"subtype": "remote_control", "enabled": enabled});
+                if let Some(name) = name {
+                    body["name"] = json!(name);
+                }
+                body
+            }
             other => json!({"subtype": other.subtype()}),
         }
     }
@@ -97,6 +113,11 @@ impl Request {
             Self::GetSettings => typed(&payload, Reply::Settings),
             Self::GetContextUsage => typed(&payload, Reply::ContextUsage),
             Self::McpStatus => typed(&payload, |m: Mcp| Reply::McpStatus(m.servers)),
+            // Turned off, the reply carries nothing.
+            Self::RemoteControl { .. } if payload.is_null() => {
+                Ok(Reply::RemoteControl(RemoteControl::default()))
+            }
+            Self::RemoteControl { .. } => typed(&payload, Reply::RemoteControl),
         };
         decoded.unwrap_or_else(|error| Reply::BadShape {
             error,
@@ -121,11 +142,28 @@ pub enum Reply {
     Settings(Settings),
     ContextUsage(ContextUsage),
     McpStatus(Vec<McpServer>),
+    RemoteControl(RemoteControl),
     /// The reply did not have the shape this request's replies had on the tested version.
     BadShape {
         error: String,
         raw: Value,
     },
+}
+
+/// What turning Remote Control on returns (probe p35, 2.1.305): the session's link on claude.ai,
+/// and the bridge it runs through. Turned off, nothing.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct RemoteControl {
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub session_url: Option<String>,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub connect_url: Option<String>,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub environment_id: Option<String>,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub bridge_epoch: Option<u64>,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub bridge_session_id: Option<String>,
 }
 
 /// What `initialize` returns: what the composer lists and what the session runs as.
@@ -1026,5 +1064,51 @@ mod tests {
             error.result.unwrap_err().message,
             "Unsupported control request subtype: x"
         );
+    }
+
+    #[test]
+    fn remote_control_is_asked_with_its_name_and_answers_its_link_or_nothing() {
+        let on = Request::RemoteControl {
+            enabled: true,
+            name: Some("atlas: the rail".into()),
+        };
+        assert_eq!(
+            on.body(),
+            json!({"subtype": "remote_control", "enabled": true, "name": "atlas: the rail"})
+        );
+        let off = Request::RemoteControl {
+            enabled: false,
+            name: None,
+        };
+        assert_eq!(
+            off.body(),
+            json!({"subtype": "remote_control", "enabled": false})
+        );
+        // As p35 recorded them (the link and the bridge's id sanitized).
+        assert_eq!(
+            on.reply(
+                json!({"session_url": "https://example.invalid/remote-control",
+                            "connect_url": "https://example.invalid/remote-control",
+                            "environment_id": "", "bridge_epoch": 1,
+                            "bridge_session_id": "remote-control-REDACTED"})
+            ),
+            Reply::RemoteControl(RemoteControl {
+                session_url: Some("https://example.invalid/remote-control".into()),
+                connect_url: Some("https://example.invalid/remote-control".into()),
+                environment_id: Some(String::new()),
+                bridge_epoch: Some(1),
+                bridge_session_id: Some("remote-control-REDACTED".into()),
+            })
+        );
+        assert_eq!(
+            off.reply(Value::Null),
+            Reply::RemoteControl(RemoteControl::default())
+        );
+        // A field of another shape reads as none; the rest still read.
+        let Reply::RemoteControl(odd) = on.reply(json!({"session_url": 7, "bridge_epoch": 2}))
+        else {
+            panic!("a remote control reply")
+        };
+        assert_eq!((odd.session_url, odd.bridge_epoch), (None, Some(2)));
     }
 }

@@ -89,6 +89,10 @@ pub fn request_from(msg: &Value) -> Option<Request> {
         "get_settings" => Request::GetSettings,
         "get_context_usage" => Request::GetContextUsage,
         "mcp_status" => Request::McpStatus,
+        "remote_control" => Request::RemoteControl {
+            enabled: msg["request"]["enabled"].as_bool().unwrap(),
+            name: msg["request"]["name"].as_str().map(str::to_owned),
+        },
         "no_such_subtype" => return None,
         other => panic!("unrecorded request {other}"),
     })

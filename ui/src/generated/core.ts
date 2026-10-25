@@ -707,11 +707,28 @@ info: SessionInfo | null,
  * Why the last context read came to nothing (Phase 7b.3 review RV3): the CLI refused it,
  * its answer did not read, or it did not answer in time; cleared by the next read.
  */
-contextFailed?: string, };
+contextFailed?: string, 
+/**
+ * Remote Control on the session's process (Phase 7b.4), while it is on or being turned on:
+ * the CLI connects the session to claude.ai, where the user can go on with it from the
+ * browser or the phone. It ends with the process.
+ */
+remote?: Remote, };
 
 export type Process = { "kind": "asleep" } | { "kind": "starting" } | { "kind": "live", pid: number, };
 
 export type Refusal = { "kind": "elsewhere" } | { "kind": "unknown" } | { "kind": "failed" };
+
+export type Remote = { 
+/**
+ * `starting` (asked, no word yet), then the CLI's bridge state: `ready` (the link works, no
+ * device has it open) or `connected`, or another word a later CLI uses.
+ */
+state: string, 
+/**
+ * The session's link on claude.ai, once the CLI gives it.
+ */
+url: string | null, };
 
 export type Turn = { "kind": "idle" } | { "kind": "working", sinceMs: number, };
 

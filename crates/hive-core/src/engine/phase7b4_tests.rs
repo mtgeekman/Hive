@@ -1,0 +1,180 @@
+//! Phase 7b.4 in the engine: Remote Control on a live session (probe p35, 2.1.305). Turned on, it
+//! shows as starting, then as the CLI's bridge says (ready, connected) with the session's link;
+//! a failed or unanswered turn-on leaves it off; turned off, it goes once the CLI agrees, and it
+//! ends with the process. The warm pool never stops a process with it on. A turn started from the
+//! other device runs as any turn does.
+
+use std::time::{Duration, Instant};
+
+use hive_protocol::parse;
+use serde_json::{Value, json};
+
+use super::Turn;
+use super::session::{Effect, LiveSession};
+
+/// Asks for Remote Control on or off and returns the request's id and body.
+fn asked(s: &mut LiveSession, enabled: bool, now: Instant) -> (String, Value) {
+    let name = enabled.then(|| "atlas: the rail".to_owned());
+    match s.set_remote(enabled, name, now).as_slice() {
+        [Effect::Send(sent @ hive_protocol::Outbound::Request { request_id, .. })] => {
+            (request_id.clone(), sent.to_value()["request"].clone())
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn reply(id: &str, response: Value) -> hive_protocol::Event {
+    let mut response = response;
+    response["request_id"] = json!(id);
+    parse(&json!({"type": "control_response", "response": response}).to_string())
+}
+
+fn bridge(state: &str) -> hive_protocol::Event {
+    parse(
+        &json!({"type": "system", "subtype": "bridge_state", "state": state, "bridge_epoch": 1,
+                  "uuid": "u", "session_id": "s"})
+        .to_string(),
+    )
+}
+
+/// The reply p35 recorded to turning it on, sanitized.
+fn linked(id: &str) -> hive_protocol::Event {
+    reply(
+        id,
+        json!({"subtype": "success", "response": {
+            "session_url": "https://example.invalid/remote-control", "connect_url": "https://example.invalid/remote-control",
+            "environment_id": "", "bridge_epoch": 1, "bridge_session_id": "remote-control-REDACTED"}}),
+    )
+}
+
+fn state(s: &LiveSession) -> Option<(String, Option<String>)> {
+    s.state
+        .remote
+        .as_ref()
+        .map(|r| (r.state.clone(), r.url.clone()))
+}
+
+const LINK: &str = "https://example.invalid/remote-control";
+
+#[test]
+fn turned_on_it_starts_then_says_what_the_bridge_says_with_the_link() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    assert_eq!(state(&s), Some(("starting".into(), None)));
+    // As p35 has it: the bridge is ready before the reply comes.
+    s.on_event(bridge("ready"), now);
+    assert_eq!(state(&s), Some(("ready".into(), None)));
+    s.on_event(linked(&id), now);
+    assert_eq!(state(&s), Some(("ready".into(), Some(LINK.into()))));
+    s.on_event(bridge("connected"), now);
+    assert_eq!(state(&s), Some(("connected".into(), Some(LINK.into()))));
+    assert!(s.slot().remote, "the warm pool keeps it");
+}
+
+#[test]
+fn a_reply_before_any_bridge_word_is_ready() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    assert_eq!(state(&s), Some(("ready".into(), Some(LINK.into()))));
+}
+
+#[test]
+fn a_turn_on_refused_or_unanswered_leaves_it_off_and_says_why() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(
+        reply(
+            &id,
+            json!({"subtype": "error", "error": "Remote Control initialization failed"}),
+        ),
+        now,
+    );
+    assert_eq!(state(&s), None);
+    assert!(
+        s.state
+            .notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("initialization failed")
+    );
+    assert!(!s.slot().remote);
+    asked(&mut s, true, now);
+    s.tick(now + Duration::from_secs(61), Duration::from_secs(60));
+    assert_eq!(state(&s), None);
+}
+
+#[test]
+fn turned_off_it_goes_once_the_cli_agrees_and_a_refusal_keeps_it() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (on, _) = asked(&mut s, true, now);
+    s.on_event(linked(&on), now);
+    let (off, body) = asked(&mut s, false, now);
+    assert_eq!(body["enabled"], json!(false));
+    assert!(body.get("name").is_none(), "{body}");
+    assert!(state(&s).is_some(), "on until the CLI agrees");
+    s.on_event(
+        reply(&off, json!({"subtype": "error", "error": "busy"})),
+        now,
+    );
+    assert_eq!(
+        state(&s),
+        Some(("ready".into(), Some(LINK.into()))),
+        "a refused turn-off leaves it on"
+    );
+    let (off, _) = asked(&mut s, false, now);
+    // As p35 recorded it: success, nothing in it.
+    s.on_event(reply(&off, json!({"subtype": "success"})), now);
+    assert_eq!(state(&s), None);
+}
+
+#[test]
+fn it_ends_with_the_process() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    s.exited(None, now);
+    assert_eq!(state(&s), None);
+}
+
+#[test]
+fn the_request_names_the_session_as_claude_ai_lists_it() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (_, body) = asked(&mut s, true, now);
+    assert_eq!(
+        body,
+        json!({"subtype": "remote_control", "enabled": true, "name": "atlas: the rail"})
+    );
+}
+
+#[test]
+fn a_turn_started_on_the_other_device_runs_and_ends_as_any_turn() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    // p35's lines for the turn: the message is never on stdout.
+    let lines = [
+        json!({"type": "command_lifecycle", "command_uuid": "c1", "state": "queued", "uuid": "a", "session_id": "s"}),
+        json!({"type": "command_lifecycle", "command_uuid": "c1", "state": "started", "uuid": "b", "session_id": "s"}),
+        json!({"type": "system", "subtype": "init", "session_id": "s", "model": "claude-haiku-5-5", "permissionMode": "default"}),
+    ];
+    for line in lines {
+        s.on_event(parse(&line.to_string()), now);
+    }
+    assert!(matches!(s.state.turn, Turn::Working { .. }));
+    s.on_event(
+        parse(
+            &json!({"type": "result", "subtype": "success", "is_error": false, "session_id": "s",
+                      "result": "Got it.", "total_cost_usd": 0.01})
+            .to_string(),
+        ),
+        now,
+    );
+    assert_eq!(s.state.turn, Turn::Idle);
+    assert_eq!(s.state.turns, 1);
+}

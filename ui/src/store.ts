@@ -90,6 +90,9 @@ export type Fetched<T> =
   | { state: "failed"; error: string };
 
 /** Settings before any are read, as a missing file reads. */
+/** The longest name a session goes by on claude.ai's list when Remote Control is on. */
+const REMOTE_NAME_CHARS = 80;
+
 const NO_SETTINGS: Settings = { version: 0, timelineZoom: null, planUsage: null, railOpen: false };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
@@ -178,6 +181,8 @@ export type HiveStore = {
   contexts: Record<string, ContextBreakdown>;
   /** Asks the session's running process what fills its context; rejects with why it cannot. */
   readContext(session: string): Promise<void>;
+  /** Turns Remote Control on or off for a session's running process; listed on claude.ai by its project and name. */
+  setRemoteControl(session: string, enabled: boolean): Promise<void>;
   versionDismissed: boolean;
   /** The last command that failed, until dismissed. */
   error: string | null;
@@ -892,6 +897,17 @@ export const useHive = create<HiveStore>()((set, get) => {
       const items = [...before, ...view.items];
       set({ sessions: { ...get().sessions, [id]: opened({ session: id, items, more: false, complete: true }) } });
       return { kind: "turn", id, instructions: view.instructions, ended: view.ended, last: items.at(-1)?.pos ?? null };
+    },
+    async setRemoteControl(session, enabled) {
+      const tile = get().overview?.tiles.find((t) => t.sessions.some((s) => s.id === session));
+      const summary = tile?.sessions.find((s) => s.id === session);
+      const title = summary?.title ?? summary?.lastPrompt ?? session;
+      const name = enabled ? `${tile?.name ?? "Hive"}: ${title}`.slice(0, REMOTE_NAME_CHARS) : null;
+      try {
+        await ipc().setRemoteControl(session, enabled, name);
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
     },
     readContext(session) {
       return ipc().readContext(session);

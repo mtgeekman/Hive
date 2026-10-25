@@ -12,6 +12,7 @@ import { relativePath } from "./format";
 import { dollars, MODES } from "./live";
 import { sessionName } from "./Tabs";
 import { ContextFact } from "./Context";
+import { RemoteFact } from "./Remote";
 
 /**
  * Entries each list draws before "Show all": a long session can hold hundreds of side jobs and
@@ -127,6 +128,7 @@ export function RightPanel({ session, summary, root }: { session: string; summar
               <dd className="mono">{facts.branch}</dd>
             </>
           )}
+          <RemoteFact session={session} live={live} />
         </dl>
       </section>
       <section>

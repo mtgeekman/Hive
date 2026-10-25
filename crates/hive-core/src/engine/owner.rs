@@ -157,6 +157,11 @@ impl Owner {
                 self.apply(&session, effects);
                 Ok(())
             }
+            Command::SetRemote(session, enabled, name) => {
+                let effects = self.running(&session)?.set_remote(enabled, name, now);
+                self.apply(&session, effects);
+                Ok(())
+            }
             Command::SetMode(session, mode) => {
                 if let Ok(live) = self.running(&session) {
                     let effects = live.set_mode(&mode, now);

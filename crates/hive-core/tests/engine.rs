@@ -633,6 +633,63 @@ async fn the_context_is_read_as_p34_recorded_and_never_starts_a_process() {
     );
 }
 
+/// p35's order (Phase 7b.4): Remote Control turned on for a live process, a turn started from the
+/// other device (its message never on stdout, read from the transcript), and turned off. A
+/// session with no process is refused and none is started for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_control_runs_as_p35_recorded_and_never_starts_a_process() {
+    let session = "1cfc4138-a94a-41cc-90ae-0aa10869a9be";
+    let mut rig = Rig::new(vec![replay_305("p35-remote-control", session)], Some("[]"));
+    let refused = rig
+        .engine
+        .set_remote_control(session, true, None)
+        .await
+        .unwrap_err();
+    assert!(refused.to_lowercase().contains("no process"), "{refused}");
+    assert!(
+        rig.engine.pids().is_empty(),
+        "turning it on started nothing"
+    );
+
+    let target = rig.target(session, Start::New);
+    rig.engine.warm(target).await.unwrap();
+    rig.until("the process", |r| {
+        r.states.get(session).is_some_and(|s| s.info.is_some())
+    })
+    .await;
+    rig.engine
+        .set_remote_control(session, true, Some("work: the probe".into()))
+        .await
+        .unwrap();
+    rig.until("the remote turn", |r| {
+        r.turns(session) == 1 && r.prompts(session).iter().any(|p| p.text == "Ok")
+    })
+    .await;
+    let remote = rig.state(session).remote.expect("on");
+    assert_eq!(
+        remote.url.as_deref(),
+        Some("https://example.invalid/remote-control")
+    );
+    assert_eq!(remote.state, "connected");
+    assert!(rig.engine.remote(), "a quit would end it");
+    assert!(rig.says(session, "Nothing in your message asks for a change"));
+
+    rig.engine
+        .set_remote_control(session, false, None)
+        .await
+        .unwrap();
+    rig.until("Remote Control off", |r| {
+        r.states.get(session).is_some_and(|s| s.remote.is_none())
+    })
+    .await;
+    assert!(!rig.engine.remote());
+    assert_eq!(
+        rig.state(session).notice,
+        None,
+        "fake-claude saw the recorded order"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn deny_tells_the_model() {
     let session = "7f14d6e2-d9ac-45bd-b05c-70398dce9d8c";

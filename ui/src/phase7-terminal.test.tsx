@@ -287,7 +287,7 @@ describe("the terminal dock", () => {
     render(<App />);
     await tile("cinder");
 
-    act(() => fake.live.askClose({ sessions: false, terminals: [key("cinder")] }));
+    act(() => fake.live.askClose({ sessions: false, remote: false, terminals: [key("cinder")] }));
 
     const dialog = await screen.findByRole("alertdialog", { name: "Close Hive?" });
     expect(
@@ -296,7 +296,7 @@ describe("the terminal dock", () => {
       ),
     ).toBeDefined();
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep Hive open" }));
-    act(() => fake.live.askClose({ sessions: true, terminals: [key("cinder"), key("beacon")] }));
+    act(() => fake.live.askClose({ sessions: true, remote: false, terminals: [key("cinder"), key("beacon")] }));
     expect(
       await screen.findByText(
         "A session is working or waiting on you, and a command is running in the terminals of cinder, beacon. Closing Hive stops the session and ends the console programs running there.",

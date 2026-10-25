@@ -26,12 +26,15 @@ function closeText(asked: CloseAsked, state: HiveStore): string {
   const terminals =
     names.length === 1 ? `the terminal of ${names[0]}` : `the terminals of ${names.join(", ")}`;
   // Closing ends a terminal's console programs; a window started from it (an editor, a browser)
-  // stays open, though it counts as running there (review R6).
+  // stays open, though it counts as running there (review R6). Remote Control runs in a
+  // session's process, so its remote session ends with it (Phase 7b.4).
+  const remote = asked.remote ? " Remote Control is on for a session: its remote session ends too." : "";
   if (asked.sessions && names.length > 0) {
-    return `A session is working or waiting on you, and a command is running in ${terminals}. Closing Hive stops the session and ends the console programs running there.`;
+    return `A session is working or waiting on you, and a command is running in ${terminals}. Closing Hive stops the session and ends the console programs running there.${remote}`;
   }
-  if (names.length > 0) return `A command is running in ${terminals}. Closing Hive ends the console programs running there.`;
-  return "A session is working or waiting on you. Closing Hive stops every session it runs.";
+  if (names.length > 0) return `A command is running in ${terminals}. Closing Hive ends the console programs running there.${remote}`;
+  if (asked.sessions) return `A session is working or waiting on you. Closing Hive stops every session it runs.${remote}`;
+  return "Remote Control is on for a session. Closing Hive ends its remote session.";
 }
 
 /**

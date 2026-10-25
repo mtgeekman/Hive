@@ -70,6 +70,12 @@ pub enum System {
     ThinkingTokens(ThinkingTokens),
     /// A subagent's step, as it starts each tool (2.1.305; p27).
     TaskProgress(TaskProgress),
+    /// Where Remote Control's connection to claude.ai stands: `ready`, then `connected` once a
+    /// device has the session open (2.1.305; p35).
+    BridgeState(BridgeState),
+    /// The CLI's own one-line summary of a turn just ended: where the work stands and what it
+    /// needs (2.1.305; seen first in p35, after a turn started remotely).
+    PostTurnSummary(PostTurnSummary),
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -169,6 +175,24 @@ pub struct BackgroundTask {
     pub description: Option<String>,
     #[serde(default)]
     pub subagent_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PostTurnSummary {
+    /// `blocked`, ...
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub status_category: Option<String>,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub status_detail: Option<String>,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub needs_action: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BridgeState {
+    pub state: String,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub bridge_epoch: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -430,6 +454,8 @@ fn system(value: Value) -> Event {
         Some("background_tasks_changed") => typed(&value, System::BackgroundTasksChanged),
         Some("thinking_tokens") => typed(&value, System::ThinkingTokens),
         Some("task_progress") => typed(&value, System::TaskProgress),
+        Some("bridge_state") => typed(&value, System::BridgeState),
+        Some("post_turn_summary") => typed(&value, System::PostTurnSummary),
         _ => return new_type(value),
     };
     match parsed {
@@ -563,6 +589,8 @@ impl Event {
             Self::System(System::BackgroundTasksChanged(_)) => "system/background_tasks_changed",
             Self::System(System::ThinkingTokens(_)) => "system/thinking_tokens",
             Self::System(System::TaskProgress(_)) => "system/task_progress",
+            Self::System(System::BridgeState(_)) => "system/bridge_state",
+            Self::System(System::PostTurnSummary(_)) => "system/post_turn_summary",
             Self::Assistant(_) => "assistant",
             Self::User(_) => "user",
             Self::Stream(_) => "stream_event",

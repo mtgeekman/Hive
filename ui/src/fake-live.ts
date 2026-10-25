@@ -39,6 +39,7 @@ export type FakeLive = {
   onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
   onContext(handler: (breakdown: ContextBreakdown) => void): Promise<Unsubscribe>;
   readContext(session: string): Promise<void>;
+  setRemoteControl(session: string, enabled: boolean, name: string | null): Promise<void>;
   /** The live state as the engine holds it. */
   liveState(session: string): LiveState | undefined;
   /** Streams `text` as the session's reply, lands the prompt and the reply, and ends the turn. */
@@ -343,6 +344,24 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     onContext: (handler) => listener(contextHandlers, handler),
 
     // As the engine does: a session with no process is refused, and none is started for it.
+    async setRemoteControl(session, enabled, name) {
+      calls.push(`setRemoteControl ${session} ${enabled} ${name ?? "-"}`);
+      if (states.get(session)?.process.kind !== "live") throw "The session has no process running.";
+      const current = state(session);
+      if (!enabled) {
+        delete current.remote;
+        emit(session);
+        return;
+      }
+      // As p35: starting, then the bridge ready with the link, then a device connected.
+      current.remote = { state: "starting", url: null };
+      emit(session);
+      queueMicrotask(() => {
+        if (!current.remote) return;
+        current.remote = { state: "ready", url: "https://example.invalid/remote-control" };
+        emit(session);
+      });
+    },
     async readContext(session) {
       calls.push(`readContext ${session}`);
       if (states.get(session)?.process.kind !== "live") throw "The session has no process running.";
@@ -461,7 +480,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       return card;
     },
 
-    askClose(asked = { sessions: true, terminals: [] }) {
+    askClose(asked = { sessions: true, remote: false, terminals: [] }) {
       closeHandlers.forEach((h) => h(asked));
     },
 

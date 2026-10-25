@@ -531,6 +531,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     onPlanUsage: live.onPlanUsage,
     onContext: live.onContext,
     readContext: live.readContext,
+    setRemoteControl: live.setRemoteControl,
     terminal,
     terminalStart: terminal.terminalStart,
     terminalAttach: terminal.terminalAttach,

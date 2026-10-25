@@ -61,6 +61,7 @@ fn main() {
             commands::set_model,
             commands::set_effort,
             commands::read_context,
+            commands::set_remote_control,
             commands::file_edits,
             commands::settings,
             commands::set_timeline_zoom,

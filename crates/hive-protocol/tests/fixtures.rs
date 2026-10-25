@@ -42,7 +42,8 @@ fn every_recorded_cli_line_parses_to_a_known_event() {
         }
     }
     // Every type recorded is modeled and was exercised here: Phase 0's on 2.1.296, and
-    // system/task_progress (p27) and command_lifecycle (p28), first recorded on 2.1.305.
+    // system/task_progress (p27), command_lifecycle (p28), system/bridge_state and
+    // system/post_turn_summary (p35), first recorded on 2.1.305.
     let kinds: Vec<&str> = seen.keys().map(String::as_str).collect();
     assert_eq!(
         kinds,
@@ -55,7 +56,9 @@ fn every_recorded_cli_line_parses_to_a_known_event() {
             "result",
             "stream_event",
             "system/background_tasks_changed",
+            "system/bridge_state",
             "system/init",
+            "system/post_turn_summary",
             "system/status",
             "system/task_notification",
             "system/task_progress",

@@ -365,6 +365,20 @@ pub async fn read_context(hive: Hold<'_>, session: String) -> Result<(), String>
     hive.engine().read_context(&session).await
 }
 
+/// Turns Remote Control on (listed on claude.ai as `name`) or off for the session's running
+/// process. Refused when no process runs: it never starts one.
+#[tauri::command]
+pub async fn set_remote_control(
+    hive: Hold<'_>,
+    session: String,
+    enabled: bool,
+    name: Option<String>,
+) -> Result<(), String> {
+    hive.engine()
+        .set_remote_control(&session, enabled, name)
+        .await
+}
+
 #[tauri::command]
 pub async fn set_mode(hive: Hold<'_>, session: String, mode: String) -> Result<(), String> {
     hive.engine().set_mode(&session, &mode).await

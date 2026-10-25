@@ -189,12 +189,14 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Why closing Hive waits for the user's say (the `close-asked` event): a turn runs or a card
-/// waits in a session Hive runs, or a command runs in a project's terminal (decided at the Phase 7
-/// open; a terminal at its prompt closes unasked).
+/// waits in a session Hive runs, Remote Control is on for one (Phase 7b.4: closing ends the
+/// remote session), or a command runs in a project's terminal (decided at the Phase 7 open; a
+/// terminal at its prompt closes unasked).
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloseAsked {
     pub sessions: bool,
+    pub remote: bool,
     /// The projects whose terminal runs a command.
     pub terminals: Vec<String>,
 }
@@ -204,9 +206,10 @@ pub fn close_asked(app: &AppHandle) -> Option<CloseAsked> {
     let hive = app.try_state::<Arc<Hive>>()?;
     let asked = CloseAsked {
         sessions: hive.engine.busy(),
+        remote: hive.engine.remote(),
         terminals: hive.terminals.running_commands(),
     };
-    (asked.sessions || !asked.terminals.is_empty()).then_some(asked)
+    (asked.sessions || asked.remote || !asked.terminals.is_empty()).then_some(asked)
 }
 
 /// Tells the tick the window gained or lost focus.

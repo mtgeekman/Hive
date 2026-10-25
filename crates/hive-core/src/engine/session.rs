@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::pool::Slot;
 use super::{
     Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process, Question,
-    Refusal, SentPrompt, SessionInfo, TextDelta, Turn,
+    Refusal, Remote, SentPrompt, SessionInfo, TextDelta, Turn,
 };
 use crate::render::PREVIEW_BYTES;
 
@@ -108,6 +108,8 @@ impl LiveSession {
             jobs: self.state.jobs.iter().any(|j| {
                 j.state == "started" && (j.kind == "shell" || self.background.contains(&j.task_id))
             }),
+            // Stopping it would end the remote session the user may be on (Phase 7b.4).
+            remote: self.state.remote.is_some(),
         }
     }
 
@@ -287,6 +289,27 @@ impl LiveSession {
         vec![self.ask(Request::GetContextUsage, now)]
     }
 
+    /// Turns Remote Control on or off. On, it shows as starting until the CLI says more; off, it
+    /// stays as it is until the CLI agrees.
+    pub fn set_remote(&mut self, enabled: bool, name: Option<String>, now: Instant) -> Vec<Effect> {
+        self.last_used = now;
+        if enabled && self.state.remote.is_none() {
+            self.state.remote = Some(Remote {
+                state: "starting".into(),
+                url: None,
+            });
+            self.changed = true;
+        }
+        vec![self.ask(Request::RemoteControl { enabled, name }, now)]
+    }
+
+    /// A request to turn Remote Control on that failed or got no answer leaves it off.
+    fn remote_failed(&mut self, request: &Request) {
+        if matches!(request, Request::RemoteControl { enabled: true, .. }) {
+            self.state.remote = None;
+        }
+    }
+
     /// Says why a context read came to nothing, for the panel that asked (review RV3).
     fn context_failed(&mut self, request: &Request, why: &str) {
         if *request == Request::GetContextUsage {
@@ -387,6 +410,7 @@ impl LiveSession {
             Err(e) => {
                 let why = format!("{} failed: {}", request.subtype(), e.message);
                 self.context_failed(&request, &why);
+                self.remote_failed(&request);
                 self.state.notice = Some(why);
                 return Vec::new();
             }
@@ -455,6 +479,21 @@ impl LiveSession {
                 self.context_failed(&request, &why);
                 self.state.notice = Some(why);
             }
+            Reply::RemoteControl(info) => match request {
+                Request::RemoteControl { enabled: true, .. } => {
+                    let remote = self.state.remote.get_or_insert_with(|| Remote {
+                        state: "starting".into(),
+                        url: None,
+                    });
+                    remote.url = info.session_url.filter(|url| !url.is_empty());
+                    // The bridge says ready before the reply comes (p35); without it, the link
+                    // in hand is ready.
+                    if remote.state == "starting" {
+                        remote.state = "ready".into();
+                    }
+                }
+                _ => self.state.remote = None,
+            },
             Reply::ContextUsage(usage) => return vec![Effect::Context(Box::new(usage))],
             Reply::Interrupt { .. } | Reply::McpStatus(_) => {}
         }
@@ -562,9 +601,19 @@ impl LiveSession {
                 self.set_job(&task_id, job_state(status.as_deref().unwrap_or("")));
                 self.follow(now);
             }
+            System::BridgeState(bridge) => {
+                // The CLI's word for where the connection stands; it may come before the reply to
+                // Hive's request does (p35).
+                let remote = self.state.remote.get_or_insert_with(|| Remote {
+                    state: String::new(),
+                    url: None,
+                });
+                remote.state = bridge.state;
+            }
             System::BackgroundTasksChanged(_)
             | System::ThinkingTokens(_)
-            | System::TaskProgress(_) => return,
+            | System::TaskProgress(_)
+            | System::PostTurnSummary(_) => return,
         }
         self.changed = true;
     }
@@ -713,6 +762,7 @@ impl LiveSession {
             if let Some(request) = self.requests.forget(&id) {
                 // Timed out, it no longer holds what waited on it (review RV1).
                 self.settled(&request);
+                self.remote_failed(&request);
                 let why = format!(
                     "The CLI did not answer Hive's {} request within {} s.",
                     request.subtype(),
@@ -750,6 +800,8 @@ impl LiveSession {
         self.reading_effort = false;
         self.reading_context = false;
         self.effort_typed = false;
+        // Remote Control ran in the process: its remote session ended with it.
+        self.state.remote = None;
         // Its side jobs ran in its process tree, which is gone now (review R3).
         for job in &mut self.state.jobs {
             if job.state == "started" {

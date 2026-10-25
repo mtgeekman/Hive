@@ -32,6 +32,8 @@ mod phase7b3_review_tests;
 #[cfg(test)]
 mod phase7b3_tests;
 #[cfg(test)]
+mod phase7b4_tests;
+#[cfg(test)]
 mod phase7b_tests;
 pub mod pool;
 #[cfg(test)]
@@ -286,6 +288,23 @@ pub struct LiveState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub context_failed: Option<String>,
+    /// Remote Control on the session's process (Phase 7b.4), while it is on or being turned on:
+    /// the CLI connects the session to claude.ai, where the user can go on with it from the
+    /// browser or the phone. It ends with the process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remote: Option<Remote>,
+}
+
+/// Where Remote Control stands for a session (probe p35, 2.1.305).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Remote {
+    /// `starting` (asked, no word yet), then the CLI's bridge state: `ready` (the link works, no
+    /// device has it open) or `connected`, or another word a later CLI uses.
+    pub state: String,
+    /// The session's link on claude.ai, once the CLI gives it.
+    pub url: Option<String>,
 }
 
 impl LiveState {
@@ -310,6 +329,7 @@ impl LiveState {
             refused: None,
             info: None,
             context_failed: None,
+            remote: None,
         }
     }
 
@@ -671,6 +691,8 @@ enum Command {
     SetEffort(String, String),
     ReadEffort(String),
     ReadContext(String),
+    /// Turns Remote Control on (with the name claude.ai lists the session as) or off.
+    SetRemote(String, bool, Option<String>),
     SetMode(String, String),
     Stop(String),
 }
@@ -759,6 +781,19 @@ impl Engine {
         self.call(Command::ReadContext(session.to_owned())).await
     }
 
+    /// Turns Remote Control on or off for the session's running process; `name` is what claude.ai
+    /// lists it as. A session with no process running is refused: Remote Control runs in the
+    /// process, and never starts one.
+    pub async fn set_remote_control(
+        &self,
+        session: &str,
+        enabled: bool,
+        name: Option<String>,
+    ) -> Result<(), String> {
+        self.call(Command::SetRemote(session.to_owned(), enabled, name))
+            .await
+    }
+
     pub async fn set_model(&self, session: &str, model: &str) -> Result<(), String> {
         self.call(Command::SetModel(session.to_owned(), model.to_owned()))
             .await
@@ -799,6 +834,15 @@ impl Engine {
             .values()
             .filter(|s| s.needs_you())
             .count() as u32
+    }
+
+    /// Whether Remote Control is on for any session: closing Hive ends its remote session.
+    pub fn remote(&self) -> bool {
+        self.shared
+            .states
+            .lock()
+            .values()
+            .any(|s| s.remote.is_some())
     }
 
     /// Whether a turn is running or a card waits in any session: closing Hive would stop it.

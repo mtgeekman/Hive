@@ -39,7 +39,7 @@ import type {
  * The `close-asked` event: what closing Hive now would stop that the user should agree to. A turn
  * running or a card waiting in a session, and the projects whose terminal runs a command.
  */
-export type CloseAsked = { sessions: boolean; terminals: string[] };
+export type CloseAsked = { sessions: boolean; remote: boolean; terminals: string[] };
 
 /** Takes a terminal's output, in order, as it is read. */
 export type TerminalOutput = (bytes: Uint8Array) => void;
@@ -130,6 +130,8 @@ export interface Ipc {
    * `onContext`. Refused when no process runs: reading never starts one.
    */
   readContext(session: string): Promise<void>;
+  /** Turns Remote Control on (listed on claude.ai as `name`) or off; refused with no process running. */
+  setRemoteControl(session: string, enabled: boolean, name: string | null): Promise<void>;
   setMode(session: string, mode: string): Promise<void>;
   stopSession(session: string): Promise<void>;
   /** Where the session is live: one live elsewhere opens read-only, with Fork. */
@@ -239,6 +241,7 @@ export const tauriIpc: Ipc = {
   setModel: (session, model) => invoke("set_model", { session, model }),
   setEffort: (session, level) => invoke("set_effort", { session, level }),
   readContext: (session) => invoke("read_context", { session }),
+  setRemoteControl: (session, enabled, name) => invoke("set_remote_control", { session, enabled, name }),
   setMode: (session, mode) => invoke("set_mode", { session, mode }),
   stopSession: (session) => invoke("stop_session", { session }),
   whereabouts: (session) => invoke("whereabouts", { session }),
