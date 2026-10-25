@@ -1,0 +1,94 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "Phase 7b.4: Remote Control turned on for a live session, as Hive's switch asks it"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "rc1",
+        "request": {
+          "subtype": "remote_control",
+          "enabled": true,
+          "name": "Hive probe"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "rc1"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "the user opens the session's link (claude.ai or the phone) and sends one message: Reply with the word: ok. The turn it starts is one Hive did not start"
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 300000,
+      "as": "remote"
+    },
+    {
+      "note": "and turned off again"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "rc2",
+        "request": {
+          "subtype": "remote_control",
+          "enabled": false
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "rc2"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

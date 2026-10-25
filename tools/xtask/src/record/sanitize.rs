@@ -12,7 +12,8 @@
 //!
 //! Sanitizing: identity strings and the home folder are replaced, attachment payloads that
 //! carry the system prompt, credentials or environment are blanked leaf by leaf (keys and
-//! `type` kept), and the run fails if anything personal survives anywhere in the output.
+//! `type` kept), a Remote Control session's link, ids and secret are replaced wherever they
+//! appear, and the run fails if anything personal survives anywhere in the output.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -29,6 +30,19 @@ const REDACT_ATTACHMENTS: &[&str] = &[
     "session_context",
 ];
 const ZERO_UUID: &str = "00000000-0000-4000-8000-000000000000";
+/// Keys whose values name a Remote Control session (Phase 7b.4): its link, the bridge and the
+/// environment it runs on, and its secret. Each value found in a recording is replaced wherever
+/// it appears, in the stream and in the transcripts, and the leak scan refuses it.
+const REMOTE_KEYS: &[&str] = &[
+    "session_url",
+    "connect_url",
+    "environment_id",
+    "bridge_session_id",
+    "work_secret",
+    "reattach_session_id",
+];
+const REMOTE_URL: &str = "https://example.invalid/remote-control";
+const REMOTE_ID: &str = "remote-control-REDACTED";
 /// Addresses allowed to survive: the placeholder and the commit-attribution address.
 const ALLOWED_EMAILS: &[&str] = &["user@example.com", "noreply@anthropic.com"];
 /// Lines of the user's global CLAUDE.md at least this long are canaries for a leaked prompt.
@@ -129,6 +143,54 @@ pub fn identity(src: &IdentitySources) -> Result<Identity, String> {
         user,
         canaries,
     })
+}
+
+/// `id` with every Remote Control value in `timelines` (each a probe's `timeline.jsonl`) added to
+/// what is replaced and refused.
+pub fn with_remote_values(id: &Identity, timelines: &[String]) -> Identity {
+    fn walk(v: &Value, found: &mut BTreeSet<String>) {
+        match v {
+            Value::Object(m) => {
+                for (k, x) in m {
+                    match x {
+                        Value::String(s) if REMOTE_KEYS.contains(&k.as_str()) && !s.is_empty() => {
+                            found.insert(s.clone());
+                        }
+                        _ => walk(x, found),
+                    }
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, found)),
+            _ => {}
+        }
+    }
+    let mut found = BTreeSet::new();
+    for text in timelines {
+        for raw in text.lines() {
+            let Ok(entry) = serde_json::from_str::<Value>(raw) else {
+                continue;
+            };
+            if let Some(Ok(msg)) = entry["line"].as_str().map(serde_json::from_str::<Value>) {
+                walk(&msg, &mut found);
+            }
+        }
+    }
+    let mut values = id.values.clone();
+    for value in found {
+        let placeholder = if value.starts_with("http") {
+            REMOTE_URL
+        } else {
+            REMOTE_ID
+        };
+        values.push((value, placeholder.to_string()));
+    }
+    values.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    Identity {
+        values,
+        home: id.home.clone(),
+        user: id.user.clone(),
+        canaries: id.canaries.clone(),
+    }
 }
 
 fn word(user: &str) -> Regex {
@@ -251,6 +313,14 @@ pub fn run(inputs: &Inputs, dest: &Path, id: &Identity) -> Result<usize, String>
             "no recording for {missing:?}; existing fixtures left untouched"
         ));
     }
+    let mut timelines = Vec::new();
+    for probe in inputs.probes {
+        let timeline = inputs.recordings.join(probe).join("timeline.jsonl");
+        timelines.push(
+            fs::read_to_string(&timeline).map_err(|e| format!("{}: {e}", timeline.display()))?,
+        );
+    }
+    let id = &with_remote_values(id, &timelines);
     let staging = sibling(dest, "staging");
     if staging.exists() {
         fs::remove_dir_all(&staging)
@@ -647,6 +717,42 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_control_sessions_link_ids_and_secret_are_replaced_wherever_they_appear() {
+        let id = ident();
+        let reply = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "rc1",
+            "response": {"session_url": "https://claude.ai/code/session_abc123", "connect_url": "https://claude.ai/connect?secret=s3cr3t",
+                         "environment_id": "env_77", "bridge_session_id": "session_abc123", "bridge_epoch": 4}}});
+        let timeline =
+            json!({"t_ms": 1, "proc": "main", "dir": "out", "line": reply.to_string()}).to_string();
+        let with = with_remote_values(&id, &[timeline]);
+        // In the reply, and anywhere else the same values turn up (a transcript, a message).
+        let text = format!("{reply} then env_77 and session_abc123 in a transcript line");
+        let scrubbed = scrub_text(&text, &with);
+        for secret in [
+            "session_abc123",
+            "s3cr3t",
+            "env_77",
+            "claude.ai/code/session",
+        ] {
+            assert!(!scrubbed.contains(secret), "{secret} survived: {scrubbed}");
+        }
+        assert!(
+            scrubbed.contains(REMOTE_URL) && scrubbed.contains(REMOTE_ID),
+            "{scrubbed}"
+        );
+        assert!(
+            scrubbed.contains("\"bridge_epoch\":4"),
+            "a number is no secret"
+        );
+        // The leak scan refuses any of them left.
+        assert!(!leaks_in("env_77", &with).is_empty());
+        assert!(
+            leaks_in("env_77", &id).is_empty(),
+            "only once found in a recording"
+        );
+    }
+
+    #[test]
     fn redacted_attachment_keeps_type_and_keys() {
         let rec = json!({ "type": "attachment", "attachment": { "type": "prompt_snapshot", "text": "secret", "n": 3 } });
         assert_eq!(
@@ -695,6 +801,20 @@ mod tests {
             recorded_on: "2026-10-18",
         };
         run(&inputs, &d.join("fixtures").join("cli-9.9.9"), &ident())
+    }
+
+    #[test]
+    fn a_recorded_remote_control_reply_leaves_no_link_or_id_in_the_fixtures() {
+        let reply = r#"{"type":"control_response","response":{"subtype":"success","request_id":"rc1","response":{"session_url":"https://claude.ai/code/session_zz9","environment_id":"env_q1"}},"session_id":"s1"}"#;
+        let (d, probes) = setup(Some(reply), None);
+        sanitize(d.path(), &probes).unwrap();
+        let stream =
+            fs::read_to_string(d.path().join("fixtures/cli-9.9.9/stream/p10.jsonl")).unwrap();
+        assert!(
+            !stream.contains("session_zz9") && !stream.contains("env_q1"),
+            "{stream}"
+        );
+        assert!(stream.contains(REMOTE_URL), "{stream}");
     }
 
     #[test]
