@@ -96,11 +96,6 @@ function opened(page: SessionPage): SessionState {
 }
 
 /** A settings object's fields that are set, so a later read does not undo a change made since. */
-function nonNull(settings: Settings | null): Partial<Settings> {
-  if (!settings) return {};
-  return Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== null)) as Partial<Settings>;
-}
-
 /** The key a payload or patch is kept under: its session and where it is on disk. */
 export function sourceKey(session: string, source: PayloadRef): string {
   const part = source.part === undefined ? "" : `|${source.part}`;
@@ -130,6 +125,11 @@ export type HiveStore = {
   cli: CliStatus;
   /** What Hive remembers across restarts (Phase 7b.3); `null` until read. */
   settings: Settings | null;
+  /**
+   * The settings changed this run (a zoom picked, the rail opened, a usage report): newer than
+   * the file's when its read comes back after them.
+   */
+  picked: Partial<Settings>;
   /** A process Hive runs reported the plan's usage this run; until then it is the last run's. */
   usageFresh: boolean;
   /** What fills each session's context, as its process last said (Phase 7b.3). */
@@ -294,6 +294,11 @@ export function projectName(state: HiveStore, project: string): string {
 const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "checking" } };
 
 export const useHive = create<HiveStore>()((set, get) => {
+  /** Changes the settings shown, and keeps the change over the file's read. */
+  function pick(change: Partial<Settings>) {
+    set({ picked: { ...get().picked, ...change }, settings: { ...(get().settings ?? NO_SETTINGS), ...change } });
+  }
+
   /**
    * Takes an overview unless a newer one is already shown: command answers and the shell's
    * events travel separately and can arrive out of order.
@@ -361,7 +366,8 @@ export const useHive = create<HiveStore>()((set, get) => {
 
   /** Takes the plan's usage a process reported: newer than any kept, and kept for the next run by core. */
   function takeUsage(usage: PlanUsage) {
-    set({ settings: { ...(get().settings ?? NO_SETTINGS), planUsage: usage }, usageFresh: true });
+    pick({ planUsage: usage });
+    set({ usageFresh: true });
   }
 
   /** Takes a live state unless a newer one is shown; its overlay is the reply as of then. */
@@ -596,6 +602,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     loadError: null,
     cli: CHECKING,
     settings: null,
+    picked: {},
     versionDismissed: false,
     error: null,
     view: { kind: "hive" },
@@ -669,8 +676,8 @@ export const useHive = create<HiveStore>()((set, get) => {
           .catch((e) => set({ error: errorText(e) }));
         ipc()
           .settings()
-          // A zoom picked before the read came back is newer.
-          .then((settings) => set({ settings: { ...settings, ...nonNull(get().settings) } }))
+          // A setting changed before the read came back is newer.
+          .then((settings) => set({ settings: { ...settings, ...get().picked } }))
           .catch((e) => set({ error: errorText(e) }));
         ipc()
           .liveStates()
@@ -780,14 +787,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ sheet });
     },
     setTimelineZoom(px) {
-      set({ settings: { ...(get().settings ?? NO_SETTINGS), timelineZoom: px } });
+      pick({ timelineZoom: px });
       // The zoom holds for this run even when it cannot be saved; the reason is not worth a notice.
       ipc()
         .setTimelineZoom(px)
         .catch(() => undefined);
     },
     setRailOpen(open) {
-      set({ settings: { ...(get().settings ?? NO_SETTINGS), railOpen: open } });
+      pick({ railOpen: open });
       // As the zoom: it holds for this run even when it cannot be saved.
       ipc()
         .setRailOpen(open)

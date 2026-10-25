@@ -128,6 +128,25 @@ describe("the open rail", () => {
     expect(fake.calls).toContain("setRailOpen false");
   });
 
+  test("stays open as left when a zoom is picked before the settings are read", async () => {
+    fake.settingsState = { ...fake.settingsState, version: 2, railOpen: true };
+    let release!: () => void;
+    const read = new Promise<void>((r) => (release = r));
+    const settle = fake.settings.bind(fake);
+    // The answer is the file as it was when asked, before the zoom reached it.
+    fake.settings = async () => {
+      const answer = await settle();
+      await read;
+      return answer;
+    };
+    render(<App />);
+    await tile("atlas");
+    act(() => useHive.getState().setTimelineZoom(50));
+    await act(async () => release());
+    await waitFor(() => expect(useHive.getState().settings?.railOpen).toBe(true));
+    expect(useHive.getState().settings?.timelineZoom).toBe(50);
+  });
+
   test("opens open when it was left open", async () => {
     fake.settingsState = { ...fake.settingsState, version: 2, railOpen: true };
     const rail = await openAtlas();
