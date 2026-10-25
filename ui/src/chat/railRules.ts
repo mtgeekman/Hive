@@ -1,0 +1,112 @@
+// The project rail's rules (Phase 7b.4): its sections (the pinned projects in the order pinned,
+// then the live ones, then the rest, each by activity), the places it keeps while the user points
+// at it, and each project's code on the closed rail, unique among the projects shown.
+
+import type { Tile } from "../generated/core";
+
+/** The most letters a code on the closed rail has: what a rail hex holds. */
+export const CODE_MAX = 4;
+
+export type Sections = { pinned: Tile[]; live: Tile[]; rest: Tile[] };
+
+/**
+ * Splits the shown projects: pinned (in `pinned`'s order; a pin whose project is not shown is
+ * skipped), live (a process runs one of its sessions, or one needs the user), the rest. A project
+ * shows once, a pinned one in the pinned section whatever it is doing. The live and the rest are
+ * each most recently active first.
+ */
+export function railSections(tiles: Tile[], pinned: string[], waiting: Set<string>): Sections {
+  const byKey = new Map(tiles.map((t) => [t.key, t]));
+  const pins = new Set(pinned);
+  const others = tiles.filter((t) => !pins.has(t.key)).sort((a, b) => b.lastActiveMs - a.lastActiveMs);
+  const live = (t: Tile) => t.live > 0 || waiting.has(t.key);
+  return {
+    pinned: pinned.flatMap((key) => byKey.get(key) ?? []),
+    live: others.filter(live),
+    rest: others.filter((t) => !live(t)),
+  };
+}
+
+/**
+ * The sections with each project where `held` had it, so the rail does not move under the
+ * pointer: a project that went live stays in its place (with its new marks); one that went away
+ * goes; a new one joins the end of its own section. `null` holds nothing.
+ */
+export function keepPlaces(now: Sections, held: Sections | null): Sections {
+  if (held === null) return now;
+  const current = new Map([...now.pinned, ...now.live, ...now.rest].map((t) => [t.key, t]));
+  const placed = new Set([...held.pinned, ...held.live, ...held.rest].map((t) => t.key));
+  const keep = (was: Tile[], section: Tile[]) => [
+    ...was.flatMap((t) => current.get(t.key) ?? []),
+    ...section.filter((t) => !placed.has(t.key)),
+  ];
+  return { pinned: keep(held.pinned, now.pinned), live: keep(held.live, now.live), rest: keep(held.rest, now.rest) };
+}
+
+/** A name's words: camelCase, spaces, `-`, `_` and `.` split them. */
+function words(name: string): string[] {
+  return name
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .split(/[\s\-_.]+/)
+    .filter((w) => w.length > 0);
+}
+
+/**
+ * The letters a name's code is cut from, in capitals, and how many the code starts with: every
+ * word's initial, then the rest of its last word; a one-word name's first two letters, then the
+ * rest of it.
+ */
+function letters(name: string): { all: string; start: number } {
+  const w = words(name);
+  if (w.length >= 2) {
+    const initials = w.map((x) => x[0]!).join("");
+    return { all: (initials + w[w.length - 1]!.slice(1)).toUpperCase(), start: Math.min(CODE_MAX, initials.length) };
+  }
+  const all = (w[0] ?? name).toUpperCase();
+  return { all, start: Math.min(2, all.length) };
+}
+
+/**
+ * Each name's code on the closed rail, in `names`' order: its start, lengthened a letter at a
+ * time while it is the same as another's, up to `CODE_MAX` letters. Two still the same at the
+ * most letters end in the first letter where their names differ; the same name twice is
+ * numbered.
+ */
+export function railCodes(names: string[]): string[] {
+  const cut = names.map(letters);
+  const length = cut.map((c) => c.start);
+  const codes = () => cut.map((c, i) => c.all.slice(0, length[i]));
+  const groups = (list: string[]) => {
+    const by = new Map<string, number[]>();
+    list.forEach((code, i) => by.set(code, [...(by.get(code) ?? []), i]));
+    return [...by.values()].filter((g) => g.length > 1);
+  };
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const group of groups(codes())) {
+      for (const i of group) {
+        if (length[i]! < Math.min(CODE_MAX, cut[i]!.all.length)) {
+          length[i]!++;
+          grew = true;
+        }
+      }
+    }
+  }
+  const result = codes();
+  for (const group of groups(result)) {
+    for (const i of group) {
+      const own = cut[i]!.all;
+      const others = group.filter((j) => j !== i).map((j) => cut[j]!.all);
+      let differs = -1;
+      for (let at = CODE_MAX - 1; at < own.length && differs < 0; at++) if (others.every((o) => o[at] !== own[at])) differs = at;
+      if (differs >= 0) result[i] = own.slice(0, CODE_MAX - 1) + own[differs];
+    }
+  }
+  for (const group of groups(result)) {
+    group.forEach((i, n) => {
+      const number = String(n + 1);
+      result[i] = result[i]!.slice(0, CODE_MAX - number.length) + number;
+    });
+  }
+  return result;
+}

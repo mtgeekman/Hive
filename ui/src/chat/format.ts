@@ -43,16 +43,6 @@ export function relativePath(path: string, root: string | null): string {
   return path;
 }
 
-/** Two letters for a project's hex on the rail: the initials of its first two words, else its first two letters. */
-export function shortName(name: string): string {
-  const words = name
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .split(/[\s\-_.]+/)
-    .filter((w) => w.length > 0);
-  if (words.length >= 2) return words[0]![0]! + words[1]![0]!;
-  return (words[0] ?? name).slice(0, 2);
-}
-
 /** What a tool row says after its subject, from the result's detail. */
 export function toolMeta(call: ToolCall): string | null {
   const result = call.result;

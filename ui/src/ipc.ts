@@ -66,6 +66,7 @@ export interface Ipc {
   /** Moves a region by `offset` with the tiles on it; refused when it would land on another region or a tile off it. */
   moveRegion(id: string, offset: Cell): Promise<Overview>;
   setHidden(key: string, hidden: boolean): Promise<Overview>;
+  setPinned(key: string, pinned: boolean): Promise<Overview>;
   createRegion(name: string, cells: Cell[]): Promise<Overview>;
   updateRegion(id: string, name: string | null, cells: Cell[] | null): Promise<Overview>;
   deleteRegion(id: string): Promise<Overview>;
@@ -94,6 +95,7 @@ export interface Ipc {
   settings(): Promise<Settings>;
   /** Remembers the tool calls timeline's zoom, in pixels a second. */
   setTimelineZoom(px: number): Promise<Settings>;
+  setRailOpen(open: boolean): Promise<Settings>;
   /** An open session's tool calls, slim: its table and timeline. */
   toolCalls(session: string): Promise<CallRecord[]>;
   /** One tool call of an open session, whole: the inspector's. */
@@ -193,6 +195,7 @@ export const tauriIpc: Ipc = {
   place: (key, cell) => invoke("place", { key, cell }),
   moveRegion: (id, offset) => invoke("move_region", { id, offset }),
   setHidden: (key, hidden) => invoke("set_hidden", { key, hidden }),
+  setPinned: (key, pinned) => invoke("set_pinned", { key, pinned }),
   createRegion: (name, cells) => invoke("create_region", { name, cells }),
   updateRegion: (id, name, cells) => invoke("update_region", { id, name, cells }),
   deleteRegion: (id) => invoke("delete_region", { id }),
@@ -209,6 +212,7 @@ export const tauriIpc: Ipc = {
   taskOutput: (session, task, from) => invoke("task_output", { session, task, from }),
   settings: () => invoke("settings"),
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),
+  setRailOpen: (open) => invoke("set_rail_open", { open }),
   toolCalls: (session) => invoke("tool_calls", { session }),
   toolCall: (session, call) => invoke("tool_call", { session, call }),
   shellStreams: (session, source) => invoke("shell_streams", { session, source }),

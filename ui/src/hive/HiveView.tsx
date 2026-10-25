@@ -122,6 +122,9 @@ export function HiveView({ active }: { active: boolean }) {
   const byCell = useMemo(() => regionByCell(regions), [regions]);
   const waitingProjects = useMemo(() => new Set(waiting.map((w) => w.project)), [waiting]);
   const waitingSessions = useMemo(() => new Set(waiting.map((w) => w.session)), [waiting]);
+  const pinnedList = useHive((s) => s.overview?.pinned);
+  const pinnedProjects = useMemo(() => new Set(pinnedList ?? []), [pinnedList]);
+  const setPinned = useHive((s) => s.setPinned);
   const everyCell = useMemo(
     () => [...tiles.map((t) => t.cell), ...regions.flatMap((r) => r.cells)],
     [tiles, regions],
@@ -656,6 +659,7 @@ export function HiveView({ active }: { active: boolean }) {
               now={now}
               lifted={hover === tile.key && !dragging}
               waiting={waitingProjects.has(tile.key)}
+              pinned={pinnedProjects.has(tile.key)}
               flash={flash === tile.key}
               dragging={dragging === tile.key || settling.has(tile.key)}
               handlers={handlers}
@@ -726,6 +730,16 @@ export function HiveView({ active }: { active: boolean }) {
               }}
             >
               Focus project <kbd>F</kbd>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                void setPinned(menuTile.key, !pinnedProjects.has(menuTile.key));
+              }}
+            >
+              {pinnedProjects.has(menuTile.key) ? "Unpin from the rail" : "Pin to the top of the rail"}
             </button>
             <button
               type="button"

@@ -172,6 +172,35 @@ kbd {
   }
 }
 
+/* A right-click menu: a tile's in the Hive view, a project's on the chat's rail. */
+.menu {
+  position: absolute;
+  z-index: 40;
+  min-width: 180px;
+  padding: 6px;
+  background: var(--card);
+  border: 1px solid var(--card-edge);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+}
+
+.menu button {
+  text-align: left;
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--hover-ground);
+  outline: none;
+}
+
 .button {
   display: inline-flex;
   align-items: center;

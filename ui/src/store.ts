@@ -88,7 +88,7 @@ export type Fetched<T> =
   | { state: "failed"; error: string };
 
 /** Settings before any are read, as a missing file reads. */
-const NO_SETTINGS: Settings = { version: 0, timelineZoom: null, planUsage: null };
+const NO_SETTINGS: Settings = { version: 0, timelineZoom: null, planUsage: null, railOpen: false };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
 function opened(page: SessionPage): SessionState {
@@ -196,6 +196,8 @@ export type HiveStore = {
   start(): Unsubscribe;
   place(key: string, cell: Cell): Promise<void>;
   setHidden(key: string, hidden: boolean): Promise<void>;
+  /** Pins a project to the top of the chat's rail, or unpins it. */
+  setPinned(key: string, pinned: boolean): Promise<void>;
   createRegion(name: string, cells: Cell[]): Promise<boolean>;
   updateRegion(id: string, name: string | null, cells: Cell[] | null): Promise<boolean>;
   deleteRegion(id: string): Promise<void>;
@@ -215,6 +217,8 @@ export type HiveStore = {
   openSheet(sheet: Sheet): void;
   /** Remembers the tool calls timeline's zoom: at once for this run, and in the settings file. */
   setTimelineZoom(px: number): void;
+  /** Opens the chat's rail to show each project's name, or closes it; remembered across restarts. */
+  setRailOpen(open: boolean): void;
   closeSheet(): void;
   /**
    * Opens the transcript of the subagent the session's call `job` started, for the sheet to show
@@ -690,6 +694,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     setHidden: async (key, hidden) => {
       await overviewCommand(() => ipc().setHidden(key, hidden));
     },
+    setPinned: async (key, pinned) => {
+      await overviewCommand(() => ipc().setPinned(key, pinned));
+    },
     createRegion: (name, cells) => overviewCommand(() => ipc().createRegion(name, cells)),
     updateRegion: (id, name, cells) => overviewCommand(() => ipc().updateRegion(id, name, cells)),
     moveRegion: (id, offset) => overviewCommand(() => ipc().moveRegion(id, offset)),
@@ -777,6 +784,13 @@ export const useHive = create<HiveStore>()((set, get) => {
       // The zoom holds for this run even when it cannot be saved; the reason is not worth a notice.
       ipc()
         .setTimelineZoom(px)
+        .catch(() => undefined);
+    },
+    setRailOpen(open) {
+      set({ settings: { ...(get().settings ?? NO_SETTINGS), railOpen: open } });
+      // As the zoom: it holds for this run even when it cannot be saved.
+      ipc()
+        .setRailOpen(open)
         .catch(() => undefined);
     },
     closeSheet() {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ToolCall } from "../generated/core";
-import { duration, headLines, relativePath, shortName, span, tokens, toolMeta } from "./format";
+import { duration, headLines, relativePath, span, tokens, toolMeta } from "./format";
 
 const at = (s: number) => new Date(Date.UTC(2026, 9, 19, 10, 0, 0) + s * 1000).toISOString();
 
@@ -40,13 +40,6 @@ describe("format", () => {
     expect(relativePath("e:/DEV/atlas/src/a.rs", "E:\\dev\\atlas\\")).toBe("src/a.rs");
     expect(relativePath("E:\\dev\\atlas-two\\a.rs", "E:\\dev\\atlas")).toBe("E:\\dev\\atlas-two\\a.rs");
     expect(relativePath("C:\\x.rs", null)).toBe("C:\\x.rs");
-  });
-
-  test("short names take two initials, else two letters", () => {
-    expect(shortName("GitMeteor")).toBe("GM");
-    expect(shortName("votv-vr")).toBe("vv");
-    expect(shortName("hermes_agent")).toBe("ha");
-    expect(shortName("hive")).toBe("hi");
   });
 
   test("a tool row's meta comes from its result's detail", () => {

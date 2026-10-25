@@ -10,7 +10,7 @@ use hive_core::settings::SettingsStore;
 #[test]
 fn rv1_a_newer_hives_settings_are_never_set_aside_whatever_their_shape() {
     let dir = tempfile::tempdir().unwrap();
-    let newer = r#"{"version": 2, "timelineZoom": {"px": 25}, "planUsage": [1, 2]}"#;
+    let newer = r#"{"version": 99, "timelineZoom": {"px": 25}, "planUsage": [1, 2]}"#;
     fs::write(dir.path().join("settings.json"), newer).unwrap();
     let (mut store, notice) = SettingsStore::load(dir.path());
     assert!(notice.unwrap().contains("newer Hive"));

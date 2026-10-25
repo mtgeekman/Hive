@@ -19,7 +19,7 @@ use crate::engine::PlanUsage;
 use crate::layout::{set_aside, write_whole};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 1;
+pub const SETTINGS_VERSION: u32 = 2;
 const FILE: &str = "settings.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -34,6 +34,9 @@ pub struct Settings {
     /// reports them again.
     #[serde(default)]
     pub plan_usage: Option<PlanUsage>,
+    /// Since version 2: whether the chat's rail is open, showing each project's name.
+    #[serde(default)]
+    pub rail_open: bool,
 }
 
 pub struct SettingsStore {

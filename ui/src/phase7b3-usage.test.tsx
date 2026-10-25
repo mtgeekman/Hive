@@ -31,9 +31,9 @@ function usage(five: number, seven: number, seenMs: number, fiveResets = NOW + 2
   };
 }
 
-async function start(settings: Settings, read?: Promise<void>) {
+async function start(settings: Omit<Settings, "railOpen">, read?: Promise<void>) {
   fake = createFake({ now: NOW });
-  fake.settingsState = settings;
+  fake.settingsState = { ...settings, railOpen: false };
   if (read) {
     const settle = fake.settings.bind(fake);
     fake.settings = async () => {

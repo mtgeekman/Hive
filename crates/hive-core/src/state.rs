@@ -155,6 +155,15 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Remembers whether the chat's rail is open (showing each project's name) or closed. The
+    /// change holds for this run even when the file cannot be written, which the error says.
+    pub fn set_rail_open(&mut self, open: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.rail_open = open);
+        saved
+            .map_err(|e| format!("the rail stays so until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Keeps the plan's usage limits a process reported, newest only, for the next run.
     pub fn set_plan_usage(&mut self, usage: PlanUsage) -> Result<(), String> {
         let saved = self.settings.change(|s| s.plan_usage = Some(usage));
@@ -189,6 +198,16 @@ impl State {
             shown
         };
         if changed {
+            self.save();
+        }
+        self.overview()
+    }
+
+    /// Pins a project to the top of the chat's rail, after the others, or unpins it. A key that
+    /// names no project here changes nothing.
+    pub fn set_pinned(&mut self, key: &str, pinned: bool) -> Overview {
+        let known = self.present().iter().any(|p| p == key);
+        if known && self.layout.set_pinned(key, pinned) {
             self.save();
         }
         self.overview()

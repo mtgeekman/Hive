@@ -6,18 +6,105 @@
   display: flex;
 }
 
-/* The project rail. */
+/* The project rail: closed, a column of hexes; open, a row per project with its name. */
 
 .rail {
   flex: 0 0 76px;
-  padding: 14px 0;
+  padding: 10px 0 14px;
   border-right: 1px solid var(--hairline);
   background: #0f1318;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  overflow-x: hidden;
   overflow-y: auto;
+}
+
+.rail.open {
+  flex-basis: 240px;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.rail-toggle {
+  width: 32px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.rail.open .rail-toggle {
+  align-self: flex-end;
+  margin-right: 12px;
+}
+
+.rail-toggle:hover,
+.rail-toggle:focus-visible {
+  background: var(--hover-ground);
+  color: var(--text);
+  outline: none;
+}
+
+.rail-group {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.rail.open .rail-group {
+  align-items: stretch;
+  gap: 2px;
+}
+
+.rail-divider {
+  width: 36px;
+  height: 1px;
+  margin: 2px 0;
+  background: var(--edge-strong);
+}
+
+.rail-heading {
+  padding: 10px 18px 4px;
+  font-family: var(--font-label);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.rail-item {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.rail.open .rail-item {
+  margin: 0 6px;
+  padding: 4px 12px;
+  border-radius: 8px;
+}
+
+.rail.open .rail-item:hover,
+.rail.open .rail-item:focus-visible {
+  background: var(--hover-ground);
+  outline: none;
 }
 
 .rail-hex {
@@ -25,8 +112,6 @@
   width: 42px;
   height: 48px;
   flex: none;
-  border: 0;
-  padding: 0;
 }
 
 .rail-fill {
@@ -40,12 +125,82 @@
   color: var(--text);
 }
 
-.rail-hex.current .rail-fill {
+/* A code of three or four letters, smaller to fit the hex. */
+.rail-fill.long {
+  font-size: 11px;
+  letter-spacing: -0.02em;
+}
+
+.rail-item.current .rail-fill {
   inset: 3px;
 }
 
-.rail-hex:hover .rail-fill {
+.rail-item:hover .rail-fill {
   filter: brightness(1.25);
+}
+
+/* A live project's dot at its hex's corner: blue, pulsing while busy; honey when it needs you. */
+.rail-mark {
+  position: absolute;
+  left: 32px;
+  top: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 2px #0f1318;
+}
+
+.rail.open .rail-mark {
+  left: 44px;
+  top: 6px;
+}
+
+.rail-mark.waiting {
+  background: var(--honey);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rail-mark.pulse {
+    animation: hive-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+.rail-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rail-name {
+  overflow: hidden;
+  font-family: var(--font-label);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.rail-meta.live {
+  color: var(--blue-text);
+}
+
+.rail-meta.waiting {
+  color: var(--honey-text);
+}
+
+/* Under the rail's menu: a press anywhere else closes it. */
+.rail-menu-catch {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
 }
 
 /* The middle column: project header, tabs, conversation. */

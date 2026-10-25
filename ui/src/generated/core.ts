@@ -363,7 +363,11 @@ timelineZoom: number | null,
  * The plan's usage limits as last reported, for the top bar until a process Hive runs
  * reports them again.
  */
-planUsage: PlanUsage | null, };
+planUsage: PlanUsage | null, 
+/**
+ * Since version 2: whether the chat's rail is open, showing each project's name.
+ */
+railOpen: boolean, };
 
 export type PlanUsage = { fiveHour: UsageWindow | null, sevenDay: UsageWindow | null, 
 /**
@@ -501,7 +505,11 @@ tiles: Array<Tile>, regions: Array<Region>,
 /**
  * Hidden projects that still exist, most recently active first.
  */
-hidden: Array<HiddenProject>, live: LiveCount, 
+hidden: Array<HiddenProject>, 
+/**
+ * The shown projects pinned to the top of the chat's rail, by key, in the order pinned.
+ */
+pinned: Array<string>, live: LiveCount, 
 /**
  * What the user should know about the layout file (moved aside, newer, or not saved) or,
  * failing that, about how the settings file loaded.

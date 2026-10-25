@@ -46,6 +46,13 @@ pub async fn set_hidden(hive: Hold<'_>, key: String, hidden: bool) -> Result<Ove
         .await
 }
 
+/// Pins a project to the top of the chat's rail, or unpins it.
+#[tauri::command]
+pub async fn set_pinned(hive: Hold<'_>, key: String, pinned: bool) -> Result<Overview, String> {
+    hive.with_state(move |state| state.set_pinned(&key, pinned))
+        .await
+}
+
 #[tauri::command]
 pub async fn create_region(
     hive: Hold<'_>,
@@ -203,6 +210,13 @@ pub async fn settings(hive: Hold<'_>) -> Result<Settings, String> {
 #[tauri::command]
 pub async fn set_timeline_zoom(hive: Hold<'_>, px: u32) -> Result<Settings, String> {
     hive.with_state(move |state| state.set_timeline_zoom(px))
+        .await?
+}
+
+/// Remembers whether the chat's rail is open.
+#[tauri::command]
+pub async fn set_rail_open(hive: Hold<'_>, open: bool) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_rail_open(open))
         .await?
 }
 

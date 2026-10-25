@@ -133,6 +133,7 @@ export function sampleOverview(now: number, count: number): Overview {
     tiles,
     regions,
     hidden: [],
+    pinned: [],
     live: { sessions: count >= 2 ? 2 : 0, busy: count >= 1 ? 1 : 0, unavailable: null },
     layoutNotice: null,
   };
@@ -420,8 +421,12 @@ export function createFake(options: FakeOptions = {}): Fake {
   /** The overview as the shell would answer: stamped with the next revision. */
   function served(): Overview {
     fake.state.revision = ++revision;
+    // As core lists them: the shown ones only, in the order pinned.
+    fake.state.pinned = pins.filter((key) => fake.state.tiles.some((t) => t.key === key));
     return structuredClone(fake.state);
   }
+  /** Pinned projects, hidden ones too, in the order pinned. */
+  const pins: string[] = [];
 
   /** Registers a listener once the gate (if any) opens, as Tauri's take a round trip. */
   async function listener<T>(handlers: Set<(value: T) => void>, handler: (value: T) => void) {
@@ -440,7 +445,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     calls,
     live,
     state: sampleOverview(now, options.projects ?? 20),
-    settingsState: { version: 0, timelineZoom: null, planUsage: null },
+    settingsState: { version: 0, timelineZoom: null, planUsage: null, railOpen: false },
     liveStates: live.liveStates,
     warm: live.warm,
     send: live.send,
@@ -490,6 +495,13 @@ export function createFake(options: FakeOptions = {}): Fake {
         if (other) other.cell = tile.cell;
         tile.cell = cell;
       }
+      return served();
+    },
+    async setPinned(key, pinned) {
+      fake.calls.push(`setPinned ${key} ${pinned}`);
+      const at = pins.indexOf(key);
+      if (pinned && at < 0 && (fake.state.tiles.some((t) => t.key === key) || hiddenTiles.has(key))) pins.push(key);
+      if (!pinned && at >= 0) pins.splice(at, 1);
       return served();
     },
     async setHidden(key, hidden) {
@@ -650,7 +662,12 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async setTimelineZoom(px) {
       fake.calls.push(`setTimelineZoom ${px}`);
-      fake.settingsState = { ...fake.settingsState, version: 1, timelineZoom: px };
+      fake.settingsState = { ...fake.settingsState, version: 2, timelineZoom: px };
+      return structuredClone(fake.settingsState);
+    },
+    async setRailOpen(open) {
+      fake.calls.push(`setRailOpen ${open}`);
+      fake.settingsState = { ...fake.settingsState, version: 2, railOpen: open };
       return structuredClone(fake.settingsState);
     },
     async toolCalls(session) {

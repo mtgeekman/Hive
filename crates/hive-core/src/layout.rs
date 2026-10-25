@@ -1,5 +1,6 @@
 //! The layout file: where each project's tile sits on the honeycomb, which projects are hidden,
-//! the named regions painted on the floor, and where each session sits in a project's Focus view. One versioned JSON file per machine (spec D13), in
+//! the named regions painted on the floor, where each session sits in a project's Focus view, and
+//! the projects pinned to the top of the chat's rail. One versioned JSON file per machine (spec D13), in
 //! the directory the shell passes (`%APPDATA%\Hive`); core never works that directory out
 //! itself. The rules for moving tiles live in [`crate::grid`].
 //!
@@ -21,7 +22,7 @@ use ts_rs::TS;
 use crate::claude_paths::ClaudeRoot;
 
 /// The schema written today. Each older version gets a step in `migrate`.
-pub const LAYOUT_VERSION: u32 = 3;
+pub const LAYOUT_VERSION: u32 = 4;
 /// The longest region name, in characters; the region's tag is one line on the floor.
 pub const REGION_NAME_MAX: usize = 40;
 const FILE: &str = "layout.json";
@@ -37,6 +38,10 @@ pub struct Layout {
     /// Since version 2. No two regions share a cell.
     #[serde(default)]
     pub regions: Vec<Region>,
+    /// Since version 4: the projects pinned to the top of the chat's rail, by key, in the order
+    /// pinned (decided 2026-10-25). A hidden or missing project keeps its pin.
+    #[serde(default)]
+    pub pinned: Vec<String>,
 }
 
 impl Default for Layout {
@@ -45,6 +50,7 @@ impl Default for Layout {
             version: LAYOUT_VERSION,
             projects: BTreeMap::new(),
             regions: Vec::new(),
+            pinned: Vec::new(),
         }
     }
 }
@@ -220,6 +226,25 @@ impl LayoutStore {
 
     pub fn set_hidden(&mut self, project: &str, hidden: bool) {
         self.edit(project, |p| p.hidden = hidden);
+    }
+
+    /// The projects pinned to the rail, in the order pinned.
+    pub fn pinned(&self) -> &[String] {
+        &self.layout.pinned
+    }
+
+    /// Pins a project after the others, or unpins it; whether that changed anything (a pinned
+    /// project keeps its spot when pinned again).
+    pub fn set_pinned(&mut self, project: &str, pinned: bool) -> bool {
+        let at = self.layout.pinned.iter().position(|p| p == project);
+        match (pinned, at) {
+            (true, None) => self.layout.pinned.push(project.to_owned()),
+            (false, Some(at)) => {
+                self.layout.pinned.remove(at);
+            }
+            _ => return false,
+        }
+        true
     }
 
     pub fn set_cell(&mut self, project: &str, cell: Option<Cell>) {
@@ -465,23 +490,26 @@ fn migrate(text: &str) -> Result<Layout, Unreadable> {
     let read =
         |value: &Value| Layout::deserialize(value).map_err(|e| Unreadable::Bad(e.to_string()));
     match version {
-        // Version 2 added `regions` and version 3 the sessions' cells; an older file holds
-        // neither, whatever it has under those names.
-        1 | 2 => {
+        // Version 2 added `regions`, version 3 the sessions' cells and version 4 the pins; an
+        // older file holds none of the later ones, whatever it has under those names.
+        1..=3 => {
             let mut layout = read(&value)?;
             if version == 1 {
                 layout.regions.clear();
             }
-            for project in layout.projects.values_mut() {
-                project.sessions.clear();
+            if version <= 2 {
+                for project in layout.projects.values_mut() {
+                    project.sessions.clear();
+                }
+                layout
+                    .projects
+                    .retain(|_, p| *p != ProjectLayout::default());
             }
-            layout
-                .projects
-                .retain(|_, p| *p != ProjectLayout::default());
+            layout.pinned.clear();
             layout.version = LAYOUT_VERSION;
             Ok(layout)
         }
-        3 => read(&value),
+        4 => read(&value),
         newer if newer > u64::from(LAYOUT_VERSION) => {
             let mut layout = Layout::deserialize(&value).unwrap_or_default();
             layout.version = LAYOUT_VERSION;
@@ -549,7 +577,7 @@ mod tests {
         store.set_cell("E:\\b", cell(2, -1));
         store.save().unwrap();
         let text = fs::read_to_string(dir.join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 3"), "{text}");
+        assert!(text.contains("\"version\": 4"), "{text}");
         let again = LayoutStore::load(&dir);
         assert_eq!(again.notice, None);
         assert_eq!(again.store.layout(), store.layout());
@@ -654,7 +682,7 @@ mod tests {
         );
         store.save().unwrap();
         let text = fs::read_to_string(tmp.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 3"), "{text}");
+        assert!(text.contains("\"version\": 4"), "{text}");
         assert!(text.contains("\"regions\": []"), "{text}");
         assert_eq!(LayoutStore::load(tmp.path()).store.layout(), store.layout());
     }
@@ -671,16 +699,48 @@ mod tests {
     /// Version 3 added the sessions' cells in the Focus view; a version 2 file has none, so
     /// anything under that name is not one, and a project left at the default goes.
     #[test]
-    fn a_version_2_file_migrates_to_version_3_with_no_session_cells() {
+    fn a_version_2_file_migrates_with_no_session_cells() {
         let tmp = tempfile::tempdir().unwrap();
         let v2 = r#"{"version": 2, "projects": {"E:\\a": {"cell": {"q": 0, "r": 1}, "sessions": {"s1": {"q": 0, "r": 0}}}, "E:\\b": {"sessions": {"s2": {"q": 1, "r": 0}}}}, "regions": []}"#;
         fs::write(tmp.path().join(FILE), v2).unwrap();
         let Loaded { store, notice } = LayoutStore::load(tmp.path());
         assert_eq!(notice, None);
-        assert_eq!(store.layout().version, 3);
+        assert_eq!(store.layout().version, LAYOUT_VERSION);
         assert_eq!(store.layout().projects["E:\\a"].cell, cell(0, 1));
         assert!(store.session_cells("E:\\a").is_empty());
         assert!(!store.layout().projects.contains_key("E:\\b"));
+    }
+
+    /// Version 4 added the pins; a version 3 file has none, so anything under that name is not
+    /// one, and its sessions' cells stay.
+    #[test]
+    fn a_version_3_file_migrates_with_no_pins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v3 = r#"{"version": 3, "projects": {"E:\\a": {"cell": {"q": 0, "r": 1}, "sessions": {"s1": {"q": 0, "r": 0}}}}, "regions": [], "pinned": ["E:\\a"]}"#;
+        fs::write(tmp.path().join(FILE), v3).unwrap();
+        let Loaded { store, notice } = LayoutStore::load(tmp.path());
+        assert_eq!(notice, None);
+        assert_eq!(store.layout().version, LAYOUT_VERSION);
+        assert!(store.pinned().is_empty());
+        assert_eq!(store.session_cells("E:\\a").len(), 1);
+    }
+
+    #[test]
+    fn pins_keep_their_order_and_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = LayoutStore::load(tmp.path()).store;
+        assert!(store.set_pinned("E:\\b", true));
+        assert!(store.set_pinned("E:\\a", true));
+        assert!(
+            !store.set_pinned("E:\\b", true),
+            "pinned again keeps its spot"
+        );
+        assert!(!store.set_pinned("E:\\c", false), "not pinned");
+        store.save().unwrap();
+        let mut again = LayoutStore::load(tmp.path()).store;
+        assert_eq!(again.pinned(), ["E:\\b", "E:\\a"]);
+        assert!(again.set_pinned("E:\\b", false));
+        assert_eq!(again.pinned(), ["E:\\a"]);
     }
 
     #[test]

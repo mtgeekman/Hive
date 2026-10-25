@@ -3,7 +3,7 @@
 //! CLI's version and login for the banners. Built from the index, the layout and live status,
 //! and sent whole whenever it changes (about 60 projects and 300 session summaries).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 
 use hive_protocol::auth::Login;
@@ -26,6 +26,8 @@ pub struct Overview {
     pub regions: Vec<Region>,
     /// Hidden projects that still exist, most recently active first.
     pub hidden: Vec<HiddenProject>,
+    /// The shown projects pinned to the top of the chat's rail, by key, in the order pinned.
+    pub pinned: Vec<String>,
     pub live: LiveCount,
     /// What the user should know about the layout file (moved aside, newer, or not saved) or,
     /// failing that, about how the settings file loaded.
@@ -282,10 +284,16 @@ pub fn build(
             busy,
         });
     }
+    let shown: HashSet<&str> = tiles.iter().map(|t| t.key.as_str()).collect();
+    let pinned = layout
+        .pinned()
+        .iter()
+        .filter(|key| shown.contains(key.as_str()));
     Overview {
         revision: 0,
-        tiles,
         regions: layout.regions().to_vec(),
+        pinned: pinned.cloned().collect(),
+        tiles,
         hidden,
         live: listing.count,
         layout_notice: layout_notice.map(str::to_owned),

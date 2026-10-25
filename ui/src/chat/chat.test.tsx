@@ -247,9 +247,9 @@ describe("around the conversation", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
     const rail = await screen.findByRole("navigation", { name: "Projects" });
-    expect(within(rail).getByRole("button", { name: "atlas (current project)" })).toBeDefined();
-    act(() => fireEvent.click(within(rail).getByRole("button", { name: "beacon" })));
-    expect(await within(rail).findByRole("button", { name: "beacon (current project)" })).toBeDefined();
+    expect(within(rail).getByRole("button", { name: "atlas (current project), 1 live" })).toBeDefined();
+    act(() => fireEvent.click(within(rail).getByRole("button", { name: "beacon, 1 live" })));
+    expect(await within(rail).findByRole("button", { name: "beacon (current project), 1 live" })).toBeDefined();
     expect(useHive.getState().view).toEqual({ kind: "session", project: "E:\\dev\\beacon", session: "beacon-s0" });
   });
 });
