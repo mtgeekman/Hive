@@ -72,6 +72,30 @@
   background: var(--edge-strong);
 }
 
+/* The open rail's filter (Phase 7b.5), and what it says when nothing matches. */
+.rail-filter {
+  flex: none;
+  margin: 2px 12px 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.rail-filter:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -1px;
+}
+
+.rail-none {
+  margin: 8px 18px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
 .rail-heading {
   padding: 10px 18px 4px;
   font-family: var(--font-label);

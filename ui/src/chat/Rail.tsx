@@ -14,7 +14,7 @@ import { useNow } from "../clock";
 import type { Tile } from "../generated/core";
 import { ago, freshness, tint } from "../hive/fade";
 import { useHive } from "../store";
-import { keepPlaces, railCodes, railSections, type Sections } from "./railRules";
+import { filterSections, keepPlaces, railCodes, railSections, type Sections } from "./railRules";
 import "./chat.css";
 
 /** The menu open on a project, where it opened, and the hex that opened it (focus goes back there). */
@@ -48,7 +48,28 @@ export function Rail({ current = null, home = false }: { current?: string | null
   const release = (still: boolean) => {
     if (!still) setHeld(null);
   };
-  const shown = keepPlaces(sections, holding ? held : null);
+  // The open rail's filter (Phase 7b.5): it narrows what shows, so it applies after the places
+  // kept; the closed rail has none, and closing the rail clears it.
+  const [filter, setFilter] = useState("");
+  const shown = filterSections(keepPlaces(sections, holding ? held : null), filter);
+  const toggle = () => {
+    if (open) setFilter("");
+    setRailOpen(!open);
+  };
+  const onFilterKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape" && filter !== "") {
+      // Before the window's Esc, which would leave the session.
+      e.preventDefault();
+      setFilter("");
+    } else if (e.key === "Enter") {
+      const first = [...shown.pinned, ...shown.live, ...shown.rest][0];
+      if (first) {
+        e.preventDefault();
+        setFilter("");
+        openProject(first.key);
+      }
+    }
+  };
 
   const closeMenu = (m: Menu) => {
     setMenu(null);
@@ -142,12 +163,25 @@ export function Rail({ current = null, home = false }: { current?: string | null
         aria-expanded={open}
         aria-label={open ? "Hide project names" : "Show project names"}
         title={open ? "Hide project names" : "Show project names"}
-        onClick={() => setRailOpen(!open)}
+        onClick={toggle}
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           {open ? <path d="M15 6l-6 6 6 6" /> : <path d="M9 6l6 6-6 6" />}
         </svg>
       </button>
+      {open && (
+        <input
+          className="rail-filter"
+          type="search"
+          aria-label="Filter projects"
+          placeholder="Filter projects"
+          spellCheck={false}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={onFilterKey}
+        />
+      )}
+      {open && filter.trim() !== "" && groups.length === 0 && <p className="rail-none">No project matches</p>}
       {groups.map((g, i) => (
         <div key={g.name} className="rail-group" role="group" aria-label={g.name}>
           {i > 0 && !open && <span className="rail-divider" aria-hidden="true" />}

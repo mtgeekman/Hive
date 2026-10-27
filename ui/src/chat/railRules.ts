@@ -3,6 +3,7 @@
 // at it, and each project's code on the closed rail, unique among the projects shown.
 
 import type { Tile } from "../generated/core";
+import { score } from "../palette/match";
 
 /** The most letters a code on the closed rail has: what a rail hex holds. */
 export const CODE_MAX = 4;
@@ -41,6 +42,16 @@ export function keepPlaces(now: Sections, held: Sections | null): Sections {
     ...section.filter((t) => !placed.has(t.key)),
   ];
   return { pinned: keep(held.pinned, now.pinned), live: keep(held.live, now.live), rest: keep(held.rest, now.rest) };
+}
+
+/**
+ * The sections with only the projects whose names match `query` as Ctrl K matches them (its
+ * letters in order), each section keeping its order (Phase 7b.5). A blank query keeps them all.
+ */
+export function filterSections(sections: Sections, query: string): Sections {
+  if (query.trim() === "") return sections;
+  const keep = (list: Tile[]) => list.filter((t) => score(query, t.name) !== null);
+  return { pinned: keep(sections.pinned), live: keep(sections.live), rest: keep(sections.rest) };
 }
 
 /** A name's words: camelCase, spaces, `-`, `_` and `.` split them. */
