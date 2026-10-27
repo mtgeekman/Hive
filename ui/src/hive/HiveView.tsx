@@ -18,6 +18,7 @@ import {
   cellsIn,
   center,
   type Direction,
+  DRAG_THRESHOLD,
   FLOOR_H,
   FLOOR_W,
   nearestInDirection,
@@ -36,8 +37,6 @@ import { landsBlocked, movedCells, regionByCell, regionOffset, regionTint, tagPo
 import { Tile, TileGlow, type TileHandlers } from "./Tile";
 import "./hive.css";
 
-/** Pixels a pointer moves before a press on a tile becomes a drag. */
-const DRAG_THRESHOLD = 5;
 /** Dragging within this many pixels of the field's edge pans towards it. */
 const EDGE = 40;
 const EDGE_SPEED = 14;
@@ -361,6 +360,14 @@ export function HiveView({ active }: { active: boolean }) {
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, [setCamera]);
+
+  // A menu does not outlive the view showing: leaving through the home rail is a press outside the
+  // field, which would otherwise leave it open for the return (review RV6).
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) {
+    setWasActive(active);
+    if (!active) setMenu(null);
+  }
 
   // Keys for the whole view: Ctrl + 0 fits, Ctrl + = and Ctrl + - zoom, Escape closes the menu
   // or stops painting, and Space held while painting pans.

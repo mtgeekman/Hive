@@ -60,6 +60,12 @@ export function App() {
 
   useEffect(() => start(), [start]);
 
+  // The settings page belongs to the view it opened over: a view changed under it (a session
+  // picked with Ctrl K, a link to a session) closes it (review RV7).
+  useEffect(() => {
+    useHive.getState().setSettingsOpen(false);
+  }, [view]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.code === "Backquote") {

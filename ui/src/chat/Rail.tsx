@@ -13,6 +13,7 @@ import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useM
 import { useNow } from "../clock";
 import type { Tile } from "../generated/core";
 import { ago, freshness, tint } from "../hive/fade";
+import { DRAG_THRESHOLD } from "../hive/geometry";
 import { useHive } from "../store";
 import { filterSections, keepPlaces, movedPins, pinDrop, railCodes, railSections, type Sections } from "./railRules";
 import "./chat.css";
@@ -25,8 +26,6 @@ type Menu = { key: string; x: number; y: number; opener: HTMLElement };
  */
 type PinDrag = { key: string; pointerId: number; startY: number; moved: boolean; before: string | null | undefined };
 
-/** Pixels a press on a pinned hex moves before it becomes a drag (as a tile's in the Hive view). */
-const DRAG_THRESHOLD = 5;
 
 /** `current` is the project showing (none in the Hive view); `home` marks the Hive view's rail. */
 export function Rail({ current = null, home = false }: { current?: string | null; home?: boolean }) {

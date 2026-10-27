@@ -4,6 +4,12 @@
 
 import type { Cell } from "../generated/core";
 
+/**
+ * Pixels a press moves before it is a drag, not a click: a tile, a region's tag, a Focus view
+ * session and a pinned rail hex all use it (review RV10: one value, not copies that could drift).
+ */
+export const DRAG_THRESHOLD = 5;
+
 export const TILE_W = 148;
 export const TILE_H = 171;
 export const PITCH_X = 160;

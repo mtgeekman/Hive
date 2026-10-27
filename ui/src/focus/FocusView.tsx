@@ -9,7 +9,7 @@ import { sessionName } from "../chat/Tabs";
 import { useNow } from "../clock";
 import type { Cell, FocusFacts, SessionSummary } from "../generated/core";
 import { ago, freshness, tint } from "../hive/fade";
-import { type Direction, nearestInDirection, step } from "../hive/geometry";
+import { type Direction, DRAG_THRESHOLD, nearestInDirection, step } from "../hive/geometry";
 import { useHive } from "../store";
 import { Cluster, type ClusterHandlers } from "./Cluster";
 import { Details } from "./Details";
@@ -28,9 +28,6 @@ const ARROWS: Record<string, Direction> = {
 
 /** How often a session busy in another window is read for growth while the view shows. */
 export const FOLLOW_EVERY_MS = 5_000;
-/** A press that moves less than this is a click, not a drag. */
-const DRAG_SLOP = 5;
-
 type Drag = { session: string; ox: number; oy: number; sx: number; sy: number; moved: boolean };
 
 export function FocusView({ project }: { project: string }) {
@@ -126,7 +123,7 @@ export function FocusView({ project }: { project: string }) {
     onPointerMove(e: PointerEvent<HTMLButtonElement>) {
       const d = drag.current;
       if (!d) return;
-      if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < DRAG_SLOP) return;
+      if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < DRAG_THRESHOLD) return;
       d.moved = true;
       const p = local(e);
       setDragging({ session: d.session, x: p.x - d.ox, y: p.y - d.oy });

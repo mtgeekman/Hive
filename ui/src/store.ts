@@ -383,6 +383,27 @@ export const useHive = create<HiveStore>()((set, get) => {
   const noteSaves = new Map<string, { sent: number; taken: number }>();
 
   /** Changes the settings shown, and keeps the change over the file's read. */
+  /**
+   * Sends a choice already shown (`pick`) to the shell; when the shell answers with an error,
+   * shows it and puts the settings back to what core holds (review RV5): a refused choice was not
+   * kept and must not show as chosen, while one core kept for the run but could not save stays.
+   */
+  async function kept(keys: (keyof Settings)[], send: () => Promise<Settings>) {
+    try {
+      await send();
+    } catch (e) {
+      set({ error: errorText(e) });
+      try {
+        const held = await ipc().settings();
+        const picked = { ...get().picked };
+        for (const k of keys) delete picked[k];
+        set({ picked, settings: { ...held, ...picked } });
+      } catch (again) {
+        set({ error: `${errorText(e)}; and the settings could not be read back: ${errorText(again)}` });
+      }
+    }
+  }
+
   function pick(change: Partial<Settings>) {
     set({ picked: { ...get().picked, ...change }, settings: { ...(get().settings ?? NO_SETTINGS), ...change } });
   }
@@ -937,9 +958,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (trimmed) previews[project] = trimmed;
       else delete previews[project];
       pick({ previews });
-      await ipc()
-        .setPreviewAddress(project, trimmed)
-        .catch((e: unknown) => set({ error: errorText(e) }));
+      await kept(["previews"], () => ipc().setPreviewAddress(project, trimmed));
     },
     setSettingsOpen(settingsOpen) {
       set({ settingsOpen });
@@ -956,21 +975,15 @@ export const useHive = create<HiveStore>()((set, get) => {
     // The settings page's choices show at once; one core refuses, or cannot save, says why.
     async setChatFont(family, size) {
       pick({ chatFont: family, chatFontSize: size });
-      await ipc()
-        .setChatFont(family, size)
-        .catch((e: unknown) => set({ error: errorText(e) }));
+      await kept(["chatFont", "chatFontSize"], () => ipc().setChatFont(family, size));
     },
     async setChatGround(colour) {
       pick({ chatGround: colour });
-      await ipc()
-        .setChatGround(colour)
-        .catch((e: unknown) => set({ error: errorText(e) }));
+      await kept(["chatGround"], () => ipc().setChatGround(colour));
     },
     async setProjectFolder(folder) {
       pick({ projectFolder: folder });
-      await ipc()
-        .setProjectFolder(folder)
-        .catch((e: unknown) => set({ error: errorText(e) }));
+      await kept(["projectFolder"], () => ipc().setProjectFolder(folder));
     },
     async chooseProjectFolder() {
       try {
