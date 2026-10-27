@@ -50,14 +50,20 @@ async fn f11_the_first_rescan_waits_a_whole_interval() {
 }
 
 /// Found by the real-app bench while fixing F3: with no capability, Tauri refused the window's
-/// `listen`, so no overview, CLI status or history event ever reached the UI. The main window
-/// may listen and unlisten, and nothing more.
+/// `listen`, so no overview, CLI status or history event ever reached the UI. Hive's own page may
+/// listen and unlisten, and nothing more. Since Phase 7b.5 (review RV1) the grant names the main
+/// webview, not the window: a window's grant also reaches its child webviews, and the preview
+/// pane is one.
 #[test]
 fn the_main_window_may_listen_for_hives_events() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities/default.json");
     let text = std::fs::read_to_string(path).expect("the capability file");
     let capability: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    assert_eq!(capability["webviews"], serde_json::json!(["main"]));
+    assert!(
+        capability.get("windows").is_none(),
+        "a window's grant reaches the preview pane"
+    );
     assert_eq!(
         capability["permissions"],
         serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"])

@@ -14,6 +14,15 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webv
 
 /// The pane's webview label: unlike `main`, no capability names it.
 pub const PREVIEW: &str = "preview";
+/// Hive's own page: the one webview whose calls the shell takes.
+pub const MAIN: &str = "main";
+
+/// Whether a call from the webview `label` reaches Hive's commands: only Hive's own page's
+/// (review RV1). The pane shows pages the user opens, so its calls are refused whatever Tauri's
+/// rule for remote origins would allow.
+pub fn may_invoke(label: &str) -> bool {
+    label == MAIN
+}
 /// The event that says the address the pane is loading, to the main webview only.
 pub const URL_EVENT: &str = "preview-url";
 
@@ -135,6 +144,14 @@ pub async fn preview_go(app: AppHandle, to: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rv1_only_hives_own_page_may_call_its_commands() {
+        assert!(may_invoke("main"));
+        for refused in [PREVIEW, "", "Main", "main2", "devtools"] {
+            assert!(!may_invoke(refused), "{refused}");
+        }
+    }
 
     #[test]
     fn only_an_http_or_https_address_the_user_gave_loads() {
