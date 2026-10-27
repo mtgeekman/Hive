@@ -32,9 +32,10 @@ function usage(five: number, seven: number, seenMs: number, fiveResets = NOW + 2
   };
 }
 
-async function start(settings: Omit<Settings, "railOpen">, read?: Promise<void>) {
+async function start(settings: Pick<Settings, "version" | "timelineZoom" | "planUsage">, read?: Promise<void>) {
   fake = createFake({ now: NOW });
-  fake.settingsState = { ...settings, railOpen: false };
+  // The fields added since 7b.3 (the rail, the settings page) at their defaults.
+  fake.settingsState = { ...settings, railOpen: false, chatFont: null, chatFontSize: null, chatGround: null, projectFolder: null };
   if (read) {
     const settle = fake.settings.bind(fake);
     fake.settings = async () => {

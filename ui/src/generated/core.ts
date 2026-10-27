@@ -368,7 +368,25 @@ planUsage: PlanUsage | null,
 /**
  * Since version 2: whether the chat's rail is open, showing each project's name.
  */
-railOpen: boolean, };
+railOpen: boolean, 
+/**
+ * Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
+ * face or one installed on the machine, by family name; `None` is Hive's own default.
+ */
+chatFont: string | null, 
+/**
+ * Since version 3: the conversation's text size in pixels ([`CHAT_FONT_SIZES`]).
+ */
+chatFontSize: number | null, 
+/**
+ * Since version 3: the conversation's background, `#rrggbb` (decided 2026-10-27: the
+ * conversation only; the rail, panels and Hive view keep the app's ground).
+ */
+chatGround: string | null, 
+/**
+ * Since version 3: the folder Add project's picker opens in (decided 2026-10-27).
+ */
+projectFolder: string | null, };
 
 export type ProjectNotes = { 
 /**

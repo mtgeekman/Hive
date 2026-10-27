@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { working } from "./chat/live";
 import { Banners } from "./chrome/Banners";
 import { Header } from "./chrome/Header";
+import { SettingsPage } from "./chrome/Settings";
 import { FocusView } from "./focus/FocusView";
 import { HiveView } from "./hive/HiveView";
 import type { CloseAsked } from "./ipc";
@@ -55,6 +56,7 @@ export function App() {
   const answerClose = useHive((s) => s.answerClose);
   const reason = useHive((s) => (s.closeAsked ? closeText(s.closeAsked, s) : ""));
   const toggleDock = useHive((s) => s.toggleDock);
+  const settingsOpen = useHive((s) => s.settingsOpen);
 
   useEffect(() => start(), [start]);
 
@@ -72,6 +74,10 @@ export function App() {
         useHive.getState().answerClose(false);
       } else if (e.key === "Escape" && useHive.getState().image) {
         useHive.getState().closeImage();
+      } else if (e.key === "Escape" && useHive.getState().settingsOpen && !paletteOpen) {
+        // The settings page covers the window, the terminal under it too (Phase 7b.5); the Hive
+        // view's own keys are off while it shows.
+        useHive.getState().setSettingsOpen(false);
       } else if (fromTerminal(e)) {
         // The terminal takes Ctrl+K, Esc and the rest (PSReadLine uses both).
       } else if (e.ctrlKey && (e.key === "k" || e.key === "K")) {
@@ -113,7 +119,7 @@ export function App() {
         <div className="hive-home">
           {view.kind === "hive" && <Rail home />}
           <div className="hive-main">
-            <HiveView active={view.kind === "hive"} />
+            <HiveView active={view.kind === "hive" && !settingsOpen} />
           </div>
         </div>
       </div>
@@ -129,6 +135,7 @@ export function App() {
       )}
       {view.kind !== "hive" && <TerminalDock key={view.project} project={view.project} />}
       {paletteOpen && <Palette />}
+      {settingsOpen && <SettingsPage />}
       <ImageViewer />
       {closeAsked && (
         <div className="dialog-backdrop">

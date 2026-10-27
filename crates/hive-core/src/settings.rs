@@ -17,7 +17,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 2;
+pub const SETTINGS_VERSION: u32 = 3;
 const FILE: &str = "settings.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -35,6 +35,47 @@ pub struct Settings {
     /// Since version 2: whether the chat's rail is open, showing each project's name.
     #[serde(default)]
     pub rail_open: bool,
+    /// Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
+    /// face or one installed on the machine, by family name; `None` is Hive's own default.
+    #[serde(default)]
+    pub chat_font: Option<String>,
+    /// Since version 3: the conversation's text size in pixels ([`CHAT_FONT_SIZES`]).
+    #[serde(default)]
+    pub chat_font_size: Option<u32>,
+    /// Since version 3: the conversation's background, `#rrggbb` (decided 2026-10-27: the
+    /// conversation only; the rail, panels and Hive view keep the app's ground).
+    #[serde(default)]
+    pub chat_ground: Option<String>,
+    /// Since version 3: the folder Add project's picker opens in (decided 2026-10-27).
+    #[serde(default)]
+    pub project_folder: Option<String>,
+}
+
+/// The conversation's text sizes the settings page offers, in pixels.
+pub const CHAT_FONT_SIZES: std::ops::RangeInclusive<u32> = 11..=24;
+
+/// Why a font family name cannot be kept: empty, too long, or holding a quote, a backslash or a
+/// control character (the name goes into a CSS `font-family` in quotes). `None` when it can.
+pub fn font_problem(name: &str) -> Option<&'static str> {
+    if name.trim().is_empty() {
+        Some("a font needs a name")
+    } else if name.chars().count() > 200 {
+        Some("that font name is too long")
+    } else if name
+        .chars()
+        .any(|c| c == '"' || c == '\\' || c.is_control())
+    {
+        Some("a font name cannot hold quotes, backslashes or control characters")
+    } else {
+        None
+    }
+}
+
+/// Whether `colour` is `#` and six hexadecimal digits.
+pub fn is_colour(colour: &str) -> bool {
+    colour.len() == 7
+        && colour.starts_with('#')
+        && colour[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 pub struct SettingsStore {

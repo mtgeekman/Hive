@@ -1,0 +1,170 @@
+// The settings page (Phase 7b.5, enhancement settings-page), opened from the top bar over whatever
+// view shows; Esc or Close puts the view back as it was. It starts with the conversation's font
+// and size, the conversation's background (decided 2026-10-27: the conversation only) and the
+// folder Add project opens in, in sections more settings can join. Each choice shows at once and
+// is kept in Hive's settings file; the fonts offered are the bundled faces and those installed on
+// the machine, listed by the shell, never fetched.
+
+import { useEffect, useRef } from "react";
+import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
+import { useHive } from "../store";
+import "./settings.css";
+
+/** Grounds offered beside a colour of the user's own; the first is Hive's own. */
+export const GROUNDS = [
+  { name: "Hive", colour: READ_GROUND },
+  { name: "Slate", colour: "#141a21" },
+  { name: "Charcoal", colour: "#171717" },
+  { name: "Night blue", colour: "#0c1626" },
+  { name: "Warm", colour: "#18140f" },
+];
+
+/** The text sizes offered, in pixels: as core's `CHAT_FONT_SIZES`. */
+const SIZES = Array.from({ length: 14 }, (_, i) => 11 + i);
+
+export function SettingsPage() {
+  const settings = useHive((s) => s.settings);
+  const fonts = useHive((s) => s.fonts);
+  const fontsError = useHive((s) => s.fontsError);
+  const close = () => useHive.getState().setSettingsOpen(false);
+  const setChatFont = useHive((s) => s.setChatFont);
+  const setChatGround = useHive((s) => s.setChatGround);
+  const setProjectFolder = useHive((s) => s.setProjectFolder);
+  const chooseProjectFolder = useHive((s) => s.chooseProjectFolder);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+
+  const font = settings?.chatFont ?? null;
+  const size = settings?.chatFontSize ?? null;
+  const ground = settings?.chatGround ?? null;
+  const folder = settings?.projectFolder ?? null;
+  const installed = (fonts ?? []).filter((f) => !BUNDLED_FONTS.includes(f));
+  // A font kept from before that is no longer installed still shows as chosen.
+  const missing = font !== null && !BUNDLED_FONTS.includes(font) && fonts !== null && !fonts.includes(font);
+  const readable = contrast(REPLY_TEXT, ground ?? READ_GROUND) >= READABLE;
+
+  return (
+    <div className="settings-page" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div className="settings-bar">
+        <h1 id="settings-title" ref={heading} tabIndex={-1}>
+          Settings
+        </h1>
+        <button type="button" className="button" onClick={close} title="Esc">
+          Close
+        </button>
+      </div>
+      <div className="settings-body">
+        <section className="settings-section" aria-labelledby="settings-sessions">
+          <h2 id="settings-sessions">Sessions</h2>
+          <p className="settings-note">How a session's conversation reads. The rail, the panels and the Hive view keep their own look.</p>
+
+          <label className="settings-row">
+            <span>Font</span>
+            <select
+              value={font ?? ""}
+              onChange={(e) => void setChatFont(e.target.value === "" ? null : e.target.value, size)}
+            >
+              <option value="">{`Hive's own (${READ_FONT})`}</option>
+              <optgroup label="Bundled with Hive">
+                {BUNDLED_FONTS.filter((f) => f !== READ_FONT).map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </optgroup>
+              {missing && (
+                <optgroup label="Chosen before">
+                  <option value={font}>{`${font} (not installed)`}</option>
+                </optgroup>
+              )}
+              {installed.length > 0 && (
+                <optgroup label="Installed on this computer">
+                  {installed.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </label>
+          {fonts === null && <p className="settings-note">Reading the installed fonts…</p>}
+          {fontsError !== null && <p className="settings-note warn">{`The installed fonts could not be read: ${fontsError}`}</p>}
+
+          <label className="settings-row">
+            <span>Text size</span>
+            <select
+              value={size === null ? "" : String(size)}
+              onChange={(e) => void setChatFont(font, e.target.value === "" ? null : Number(e.target.value))}
+            >
+              <option value="">{`Hive's own (${READ_SIZE} px)`}</option>
+              {SIZES.map((px) => (
+                <option key={px} value={String(px)}>
+                  {`${px} px`}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="settings-row" role="radiogroup" aria-label="Background">
+            <span>Background</span>
+            <div className="settings-grounds">
+              {GROUNDS.map((g) => {
+                const chosen = (ground ?? READ_GROUND) === g.colour;
+                return (
+                  <button
+                    key={g.name}
+                    type="button"
+                    role="radio"
+                    aria-checked={chosen}
+                    className={`settings-swatch${chosen ? " chosen" : ""}`}
+                    title={g.name}
+                    aria-label={g.name}
+                    style={{ background: g.colour }}
+                    onClick={() => void setChatGround(g.colour === READ_GROUND ? null : g.colour)}
+                  />
+                );
+              })}
+              <label className="settings-own">
+                <input
+                  type="color"
+                  aria-label="A colour of your own"
+                  value={ground ?? READ_GROUND}
+                  onChange={(e) => void setChatGround(e.target.value === READ_GROUND ? null : e.target.value)}
+                />
+                <span>Your own</span>
+              </label>
+            </div>
+          </div>
+          {!readable && <p className="settings-note warn">Text may be hard to read on this background.</p>}
+
+          <div className="settings-preview" style={chatLook(settings)} aria-label="Preview">
+            <div className="settings-preview-ground">
+              <div className="prompt-bubble">How does the rail decide its order?</div>
+              <div className="reply-body">
+                <p>Pinned projects come first, in the order you put them, then the live ones, then the rest by when they were last active.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="settings-section" aria-labelledby="settings-projects">
+          <h2 id="settings-projects">Projects</h2>
+          <div className="settings-row">
+            <span>Add project opens in</span>
+            <span className="settings-folder mono">{folder ?? "Wherever Windows opens it"}</span>
+            <button type="button" className="button" onClick={() => void chooseProjectFolder()}>
+              Choose…
+            </button>
+            {folder !== null && (
+              <button type="button" className="button" onClick={() => void setProjectFolder(null)}>
+                Reset
+              </button>
+            )}
+          </div>
+          {folder !== null && <p className="settings-note">A folder that is gone by then is passed over: the picker opens where Windows would.</p>}
+        </section>
+      </div>
+    </div>
+  );
+}

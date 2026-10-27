@@ -244,6 +244,43 @@ pub async fn set_notes(
         .await?
 }
 
+/// Sets the conversation's typeface and size; `None` for Hive's default.
+#[tauri::command]
+pub async fn set_chat_font(
+    hive: Hold<'_>,
+    family: Option<String>,
+    size: Option<u32>,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_chat_font(family, size))
+        .await?
+}
+
+/// Sets the conversation's background, `#rrggbb`; `None` for Hive's default.
+#[tauri::command]
+pub async fn set_chat_ground(hive: Hold<'_>, colour: Option<String>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_chat_ground(colour))
+        .await?
+}
+
+/// Sets the folder Add project opens in; `None` for wherever Windows opens it.
+#[tauri::command]
+pub async fn set_project_folder(
+    hive: Hold<'_>,
+    folder: Option<String>,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_project_folder(folder))
+        .await?
+}
+
+/// The font families installed on the machine, for the settings page.
+#[tauri::command]
+pub async fn installed_fonts() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(hive_platform::installed_fonts)
+        .await
+        .map_err(|e| format!("reading the fonts stopped: {e}"))?
+        .map_err(|e| format!("the installed fonts could not be read: {e}"))
+}
+
 /// Remembers whether the chat's rail is open.
 #[tauri::command]
 pub async fn set_rail_open(hive: Hold<'_>, open: bool) -> Result<Settings, String> {
@@ -410,11 +447,25 @@ pub async fn whereabouts(hive: Hold<'_>, session: String) -> Result<Whereabouts,
         .await
 }
 
-/// Asks for a project folder (Add project); `None` when the user cancelled.
+/// Asks for a folder; `None` when the user cancelled. For Add project (the default), or with
+/// `purpose` "default" for the settings page's choice of where Add project opens. Either opens in
+/// that remembered folder while it still exists (Phase 7b.5).
 #[tauri::command]
-pub async fn pick_folder(window: WebviewWindow) -> Result<Option<String>, String> {
+pub async fn pick_folder(
+    window: WebviewWindow,
+    hive: Hold<'_>,
+    purpose: Option<String>,
+) -> Result<Option<String>, String> {
+    let start = hive
+        .with_state(|state| state.settings().project_folder)
+        .await?;
+    let title = match purpose.as_deref() {
+        Some("default") => "Choose the folder Add project opens in",
+        _ => "Add a project folder",
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        hive_platform::pick_folder(&window, "Add a project folder")
+        let start = start.map(std::path::PathBuf::from);
+        hive_platform::pick_folder(&window, title, start.as_deref())
     })
     .await
     .map_err(|e| format!("the folder picker stopped: {e}"))?

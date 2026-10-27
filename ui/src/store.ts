@@ -93,7 +93,16 @@ export type Fetched<T> =
 /** The longest name a session goes by on claude.ai's list when Remote Control is on. */
 const REMOTE_NAME_CHARS = 80;
 
-const NO_SETTINGS: Settings = { version: 0, timelineZoom: null, planUsage: null, railOpen: false };
+const NO_SETTINGS: Settings = {
+  version: 0,
+  timelineZoom: null,
+  planUsage: null,
+  railOpen: false,
+  chatFont: null,
+  chatFontSize: null,
+  chatGround: null,
+  projectFolder: null,
+};
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
 function opened(page: SessionPage): SessionState {
@@ -191,6 +200,11 @@ export type HiveStore = {
   view: View;
   sessions: Record<string, SessionState>;
   paletteOpen: boolean;
+  /** Whether the settings page is open, over whatever view is showing (Phase 7b.5). */
+  settingsOpen: boolean;
+  /** The fonts installed on the machine, once the settings page has asked; the error if it could not. */
+  fonts: string[] | null;
+  fontsError: string | null;
   /** The project whose rail hex the pointer is on, in the Hive view: its tile is lifted. */
   railHover: string | null;
   reveal: Reveal | null;
@@ -272,6 +286,14 @@ export type HiveStore = {
   setTimelineZoom(px: number): void;
   /** Opens the chat's rail to show each project's name, or closes it; remembered across restarts. */
   setRailOpen(open: boolean): void;
+  setSettingsOpen(open: boolean): void;
+  loadFonts(): void;
+  /** The settings page's choices; `null` puts one back to Hive's default. */
+  setChatFont(family: string | null, size: number | null): Promise<void>;
+  setChatGround(colour: string | null): Promise<void>;
+  setProjectFolder(folder: string | null): Promise<void>;
+  /** Asks for the folder Add project opens in, and keeps it. */
+  chooseProjectFolder(): Promise<void>;
   closeSheet(): void;
   /**
    * Opens the transcript of the subagent the session's call `job` started, for the sheet to show
@@ -686,6 +708,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     view: { kind: "hive" },
     sessions: {},
     paletteOpen: false,
+    settingsOpen: false,
+    fonts: null,
+    fontsError: null,
     railHover: null,
     reveal: null,
     sideJobs: 0,
@@ -895,6 +920,45 @@ export const useHive = create<HiveStore>()((set, get) => {
       ipc()
         .setRailOpen(open)
         .catch(() => undefined);
+    },
+    setSettingsOpen(settingsOpen) {
+      set({ settingsOpen });
+      if (settingsOpen) get().loadFonts();
+    },
+    loadFonts() {
+      // Read once a run: installing a font while Hive runs shows after a restart.
+      if (get().fonts !== null) return;
+      ipc()
+        .installedFonts()
+        .then((fonts) => set({ fonts, fontsError: null }))
+        .catch((e: unknown) => set({ fonts: [], fontsError: errorText(e) }));
+    },
+    // The settings page's choices show at once; one core refuses, or cannot save, says why.
+    async setChatFont(family, size) {
+      pick({ chatFont: family, chatFontSize: size });
+      await ipc()
+        .setChatFont(family, size)
+        .catch((e: unknown) => set({ error: errorText(e) }));
+    },
+    async setChatGround(colour) {
+      pick({ chatGround: colour });
+      await ipc()
+        .setChatGround(colour)
+        .catch((e: unknown) => set({ error: errorText(e) }));
+    },
+    async setProjectFolder(folder) {
+      pick({ projectFolder: folder });
+      await ipc()
+        .setProjectFolder(folder)
+        .catch((e: unknown) => set({ error: errorText(e) }));
+    },
+    async chooseProjectFolder() {
+      try {
+        const folder = await ipc().pickFolder("default");
+        if (folder !== null) await get().setProjectFolder(folder);
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
     },
     closeSheet() {
       set({ sheet: null });

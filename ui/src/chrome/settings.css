@@ -1,0 +1,156 @@
+/* The settings page (Phase 7b.5): over the whole window, a bar with Close, then its sections. */
+
+.settings-page {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.settings-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 28px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.settings-bar h1 {
+  margin: 0;
+  font-family: var(--font-label);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.settings-bar h1:focus {
+  outline: none;
+}
+
+.settings-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 8px 28px 40px;
+}
+
+.settings-section {
+  max-width: 760px;
+  padding: 18px 0 22px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.settings-section h2 {
+  margin: 0 0 6px;
+  font-family: var(--font-label);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.settings-note {
+  margin: 4px 0 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.settings-note.warn {
+  color: var(--honey);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.settings-row > span:first-child {
+  flex: 0 0 160px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.settings-row select {
+  min-width: 280px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--panel-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.settings-grounds {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-swatch {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 2px solid var(--hairline);
+  border-radius: 8px;
+}
+
+.settings-swatch.chosen {
+  border-color: var(--honey);
+}
+
+.settings-own {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.settings-own input {
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: transparent;
+}
+
+.settings-folder {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+/* The preview draws a prompt and a reply as the conversation does, on its ground. */
+.settings-preview {
+  margin-top: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.settings-preview-ground {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px 22px;
+  background: var(--chat-ground, var(--ground));
+}
+
+.settings-preview .prompt-bubble {
+  align-self: flex-end;
+}
+
+.settings-preview .reply-body p {
+  margin: 0;
+}

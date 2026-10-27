@@ -932,6 +932,8 @@
   min-height: 0;
   overflow-y: auto;
   overflow-anchor: none;
+  /* The settings page's background for the conversation (Phase 7b.5), else the app's. */
+  background: var(--chat-ground, var(--ground));
 }
 
 .chat-list {
@@ -978,7 +980,7 @@
   border-radius: 14px 14px 4px 14px;
   padding: 12px 16px;
   font-family: var(--font-read);
-  font-size: 15.5px;
+  font-size: var(--chat-size, 15.5px);
   line-height: 1.55;
   color: var(--text);
 }
@@ -1122,7 +1124,7 @@
   flex-direction: column;
   gap: 10px;
   font-family: var(--font-read);
-  font-size: 15.5px;
+  font-size: var(--chat-size, 15.5px);
   line-height: 1.6;
   color: #cdd3da;
 }

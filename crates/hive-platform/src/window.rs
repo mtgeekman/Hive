@@ -6,7 +6,7 @@
 //! Both take the window as a raw window handle, so the shell names no Windows type.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -15,10 +15,16 @@ pub const HONEY: [u8; 3] = [0xF2, 0xB3, 0x3D];
 /// The badge's size in pixels; Windows draws taskbar overlays at 16 by 16.
 pub const BADGE_SIZE: u32 = 16;
 
-/// Asks the user for a folder, with `owner` disabled while the dialog is open. `None` when the
-/// user cancelled.
-pub fn pick_folder(owner: &impl HasWindowHandle, title: &str) -> io::Result<Option<PathBuf>> {
-    imp::pick_folder(handle(owner)?, title)
+/// Asks the user for a folder, with `owner` disabled while the dialog is open, opening in `start`
+/// when given (Phase 7b.5: Add project's folder from the settings page). A `start` the shell
+/// cannot open (gone, or not a folder) is passed over: the dialog opens where Windows would.
+/// `None` when the user cancelled.
+pub fn pick_folder(
+    owner: &impl HasWindowHandle,
+    title: &str,
+    start: Option<&Path>,
+) -> io::Result<Option<PathBuf>> {
+    imp::pick_folder(handle(owner)?, title, start.filter(|p| p.is_dir()))
 }
 
 /// Shows the badge on `window`'s taskbar button while `waiting` sessions need the user, with
@@ -76,7 +82,7 @@ pub fn badge_pixels(size: u32) -> Vec<u8> {
 #[cfg(windows)]
 mod imp {
     use std::io;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
     use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
@@ -86,7 +92,8 @@ mod imp {
     };
     use windows::Win32::UI::Shell::{
         FILEOPENDIALOGOPTIONS, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog,
-        IFileOpenDialog, ITaskbarList3, SIGDN_FILESYSPATH, TaskbarList,
+        IFileOpenDialog, IShellItem, ITaskbarList3, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+        TaskbarList,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateIconIndirect, DestroyIcon, HICON, ICONINFO,
@@ -118,7 +125,11 @@ mod imp {
         io::Error::other(format!("{context}: {e}"))
     }
 
-    pub fn pick_folder(owner: isize, title: &str) -> io::Result<Option<PathBuf>> {
+    pub fn pick_folder(
+        owner: isize,
+        title: &str,
+        start: Option<&Path>,
+    ) -> io::Result<Option<PathBuf>> {
         with_com(|| {
             // SAFETY: COM is initialized on this thread; the dialog is used and released here;
             // the owner is a window handle the caller holds; the path the dialog allocates is
@@ -139,6 +150,15 @@ mod imp {
                 dialog
                     .SetTitle(&HSTRING::from(title))
                     .map_err(|e| io_error("folder picker", e))?;
+                // The start folder is a wish: one the shell cannot name opens where Windows would.
+                if let Some(start) = start
+                    && let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                        &HSTRING::from(start.as_os_str()),
+                        None,
+                    )
+                {
+                    let _ = dialog.SetFolder(&folder);
+                }
                 if let Err(e) = dialog.Show(Some(HWND(owner as *mut _))) {
                     if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
                         return Ok(None);
@@ -217,7 +237,7 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use std::io;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn unsupported() -> io::Error {
         io::Error::new(
@@ -226,7 +246,7 @@ mod imp {
         )
     }
 
-    pub fn pick_folder(_: isize, _: &str) -> io::Result<Option<PathBuf>> {
+    pub fn pick_folder(_: isize, _: &str, _: Option<&Path>) -> io::Result<Option<PathBuf>> {
         Err(unsupported())
     }
 
@@ -285,6 +305,6 @@ mod tests {
             }
         }
         assert!(set_badge(&NoHandle, 1, "1 session needs you").is_err());
-        assert!(pick_folder(&NoHandle, "Add project").is_err());
+        assert!(pick_folder(&NoHandle, "Add project", None).is_err());
     }
 }

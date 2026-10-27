@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::render::{ItemBody, SEARCH_HITS_MAX};
+use hive_core::settings::SETTINGS_VERSION;
 use hive_core::state::{State, Window, read_history};
 use serde_json::{Value, json};
 
@@ -122,7 +123,11 @@ fn the_rail_is_open_or_closed_as_last_left() {
     let mut again = r.open();
     assert!(again.settings().rail_open);
     let text = fs::read_to_string(r.dir().join("settings.json")).unwrap();
-    assert!(text.contains("\"version\": 2"), "{text}");
+    // Written at the version of the day (2 when the rail's state came in; 3 since Phase 7b.5).
+    assert!(
+        text.contains(&format!("\"version\": {SETTINGS_VERSION}")),
+        "{text}"
+    );
     assert!(!again.set_rail_open(false).unwrap().rail_open);
     assert!(!r.open().settings().rail_open);
 }

@@ -11,6 +11,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { type Place, rowKey, useHive } from "../store";
 import { ItemRow } from "./ItemRow";
+import { chatLook } from "./look";
 import { CardRow, SentRow, StreamingRow } from "./LiveRows";
 import { liveRows, type Row, rows } from "./rows";
 
@@ -135,6 +136,9 @@ export function Transcript({
   // A row opened or closed shows more text or less: the highlights are drawn again (re-review RR2).
   const expanded = useHive((s) => s.expanded);
   const live = useHive((s) => s.live[session]);
+  // The settings page's font, size and background (Phase 7b.5), for this conversation alone.
+  const settings = useHive((s) => s.settings);
+  const look = useMemo(() => chatLook(settings), [settings]);
   const overlay = useHive((s) => s.overlays[session]);
   const earlier = useHive((s) => s.earlier);
   const scroller = useRef<HTMLDivElement>(null);
@@ -273,7 +277,7 @@ export function Transcript({
   };
 
   return (
-    <div ref={scroller} className="chat-scroll" onScroll={onScroll} aria-label="Conversation" role="region">
+    <div ref={scroller} className="chat-scroll" style={look} onScroll={onScroll} aria-label="Conversation" role="region">
       <Head session={session} start={start} />
       <div className="chat-list" data-count={lines.length} style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((v) => {

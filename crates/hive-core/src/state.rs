@@ -28,7 +28,7 @@ use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::render::{
     CallRecord, Change, Item, PayloadRef, Search, SessionFacts, Skill, SkillTurn, ToolCall,
 };
-use crate::settings::{Settings, SettingsStore};
+use crate::settings::{CHAT_FONT_SIZES, Settings, SettingsStore, font_problem, is_colour};
 use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
 
@@ -172,6 +172,64 @@ impl State {
         let saved = self.settings.change(|s| s.rail_open = open);
         saved
             .map_err(|e| format!("the rail stays so until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Sets the conversation's typeface and text size (Phase 7b.5's settings page); `None` puts
+    /// either back to Hive's default. Refused for a name that cannot be a font family's or a size
+    /// outside [`CHAT_FONT_SIZES`]. The change holds for this run even when the file cannot be
+    /// written, which the error says.
+    pub fn set_chat_font(
+        &mut self,
+        family: Option<String>,
+        size: Option<u32>,
+    ) -> Result<Settings, String> {
+        if let Some(problem) = family.as_deref().and_then(font_problem) {
+            return Err(problem.to_owned());
+        }
+        if let Some(px) = size
+            && !CHAT_FONT_SIZES.contains(&px)
+        {
+            return Err(format!(
+                "{px} pixels is not a size the conversation offers ({} to {})",
+                CHAT_FONT_SIZES.start(),
+                CHAT_FONT_SIZES.end()
+            ));
+        }
+        let family = family.map(|f| f.trim().to_owned());
+        let saved = self.settings.change(|s| {
+            s.chat_font = family;
+            s.chat_font_size = size;
+        });
+        saved.map_err(|e| format!("the font holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Sets the conversation's background, `#rrggbb`, or `None` for Hive's default. The change
+    /// holds for this run even when the file cannot be written, which the error says.
+    pub fn set_chat_ground(&mut self, colour: Option<String>) -> Result<Settings, String> {
+        if let Some(c) = colour.as_deref()
+            && !is_colour(c)
+        {
+            return Err(format!("{c} is not a colour written as #rrggbb"));
+        }
+        let colour = colour.map(|c| c.to_ascii_lowercase());
+        let saved = self.settings.change(|s| s.chat_ground = colour);
+        saved.map_err(|e| {
+            format!("the background holds until Hive closes, but was not saved: {e}")
+        })?;
+        Ok(self.settings())
+    }
+
+    /// Sets the folder Add project's picker opens in, or `None` for wherever Windows opens it.
+    /// A folder that is gone by the time the picker opens is passed over there, not refused here.
+    pub fn set_project_folder(&mut self, folder: Option<String>) -> Result<Settings, String> {
+        let folder = folder.map(|f| f.trim().to_owned());
+        if folder.as_deref() == Some("") {
+            return Err("a folder needs a path".to_owned());
+        }
+        let saved = self.settings.change(|s| s.project_folder = folder);
+        saved.map_err(|e| format!("the folder holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 

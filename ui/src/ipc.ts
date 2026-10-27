@@ -152,7 +152,12 @@ export interface Ipc {
   /** Moves a session in its project's Focus view; one on `cell` takes its place. */
   placeSession(project: string, session: string, cell: Cell): Promise<Placement>;
   /** Asks the user for a project folder; `null` when cancelled. */
-  pickFolder(): Promise<string | null>;
+  /** A folder from the picker: for Add project, or ("default") the folder Add project opens in. */
+  pickFolder(purpose?: "default"): Promise<string | null>;
+  setChatFont(family: string | null, size: number | null): Promise<Settings>;
+  setChatGround(colour: string | null): Promise<Settings>;
+  setProjectFolder(folder: string | null): Promise<Settings>;
+  installedFonts(): Promise<string[]>;
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
   /**
@@ -252,7 +257,11 @@ export const tauriIpc: Ipc = {
   followSession: (session) => invoke("follow_session", { session }),
   focus: (project) => invoke("focus", { project }),
   placeSession: (project, session, cell) => invoke("place_session", { project, session, cell }),
-  pickFolder: () => invoke("pick_folder"),
+  pickFolder: (purpose) => invoke("pick_folder", { purpose: purpose ?? null }),
+  setChatFont: (family, size) => invoke("set_chat_font", { family, size }),
+  setChatGround: (colour) => invoke("set_chat_ground", { colour }),
+  setProjectFolder: (folder) => invoke("set_project_folder", { folder }),
+  installedFonts: () => invoke("installed_fonts"),
   quit: () => invoke("quit"),
   terminalStart: (project, cwd, cols, rows, output) =>
     invoke("terminal_start", { project, cwd, cols, rows, output: outputChannel(output) }),

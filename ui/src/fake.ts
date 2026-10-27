@@ -81,6 +81,8 @@ export type Fake = Ipc & {
   state: Overview;
   /** Hive's settings as the shell would have them on disk. */
   settingsState: Settings;
+  /** The fonts the machine has installed, as the settings page lists them. */
+  fonts: string[];
   /** The notes file, by project key. */
   notesState: Record<string, ProjectNotes>;
   emitOverview(overview: Overview): void;
@@ -509,7 +511,17 @@ export function createFake(options: FakeOptions = {}): Fake {
     calls,
     live,
     state: sampleOverview(now, options.projects ?? 20),
-    settingsState: { version: 0, timelineZoom: null, planUsage: null, railOpen: false },
+    settingsState: {
+      version: 0,
+      timelineZoom: null,
+      planUsage: null,
+      railOpen: false,
+      chatFont: null,
+      chatFontSize: null,
+      chatGround: null,
+      projectFolder: null,
+    },
+    fonts: ["Arial", "Cascadia Code", "Segoe UI"],
     notesState: {},
     liveStates: live.liveStates,
     warm: live.warm,
@@ -779,6 +791,30 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setRailOpen ${open}`);
       fake.settingsState = { ...fake.settingsState, version: 2, railOpen: open };
       return structuredClone(fake.settingsState);
+    },
+    // The settings page (Phase 7b.5), refused as core refuses.
+    async setChatFont(family, size) {
+      fake.calls.push(`setChatFont ${family} ${size}`);
+      if (family !== null && (family.trim() === "" || /["\\\p{Cc}]/u.test(family) || [...family].length > 200)) throw "a font name cannot be kept";
+      if (size !== null && (size < 11 || size > 24)) throw `${size} pixels is not a size the conversation offers`;
+      fake.settingsState = { ...fake.settingsState, version: 3, chatFont: family?.trim() ?? null, chatFontSize: size };
+      return structuredClone(fake.settingsState);
+    },
+    async setChatGround(colour) {
+      fake.calls.push(`setChatGround ${colour}`);
+      if (colour !== null && !/^#[0-9a-f]{6}$/i.test(colour)) throw `${colour} is not a colour written as #rrggbb`;
+      fake.settingsState = { ...fake.settingsState, version: 3, chatGround: colour?.toLowerCase() ?? null };
+      return structuredClone(fake.settingsState);
+    },
+    async setProjectFolder(folder) {
+      fake.calls.push(`setProjectFolder ${folder}`);
+      if (folder !== null && folder.trim() === "") throw "a folder needs a path";
+      fake.settingsState = { ...fake.settingsState, version: 3, projectFolder: folder?.trim() ?? null };
+      return structuredClone(fake.settingsState);
+    },
+    async installedFonts() {
+      fake.calls.push("installedFonts");
+      return [...fake.fonts];
     },
     async toolCalls(session) {
       fake.calls.push(`toolCalls ${session}`);
