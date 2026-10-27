@@ -21,7 +21,9 @@ use crate::transcript::tool_result::{Lenient, ToolUseResult, Usage};
 
 /// Metadata line types Hive knows and does not read. The `api-request` three are 2.1.305's
 /// copies of what each API request sent (up to 65 KB a line in its fixtures); 2.1.305 also writes
-/// `isolation-latch` (one session in the user's data, 2026-10-21).
+/// `isolation-latch` (one session in the user's data, 2026-10-21). `tools-used` (the names of the
+/// tools a session has used, beside `cost-state`) came with 2.1.311 (two sessions in the user's
+/// data, 2026-10-27).
 const IGNORED: &[&str] = &[
     "api-request",
     "api-request-blob",
@@ -40,6 +42,7 @@ const IGNORED: &[&str] = &[
     "permission-mode",
     "queue-operation",
     "relocated",
+    "tools-used",
 ];
 
 /// A line and how many lone-surrogate escapes were replaced to read it.
@@ -868,6 +871,11 @@ mod tests {
         assert_eq!(
             line(json!({"type": "isolation-latch", "side": "connectors", "sessionId": "s"})),
             Line::Ignored("isolation-latch".into())
+        );
+        // Seen in the user's data on 2.1.311 (2026-10-27's no-write corpus check).
+        assert_eq!(
+            line(json!({"type": "tools-used", "tools": ["Bash", "Edit"], "sessionId": "s"})),
+            Line::Ignored("tools-used".into())
         );
     }
 
