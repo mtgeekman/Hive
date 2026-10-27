@@ -28,7 +28,7 @@ import { SEARCH_HITS_MAX } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
-import type { HistoryEvent, Ipc } from "./ipc";
+import type { HistoryEvent, Ipc, PreviewRect } from "./ipc";
 
 const DIRECTIONS: Cell[] = [
   { q: 1, r: 0 },
@@ -83,6 +83,10 @@ export type Fake = Ipc & {
   settingsState: Settings;
   /** The fonts the machine has installed, as the settings page lists them. */
   fonts: string[];
+  /** The preview pane as the shell would have it: shown or not, its address and where it sits. */
+  preview: { shown: boolean; url: string | null; at: PreviewRect | null };
+  /** A page in the preview pane starting to load `url` (a link followed, or the pane's own load). */
+  emitPreviewUrl(url: string): void;
   /** The notes file, by project key. */
   notesState: Record<string, ProjectNotes>;
   emitOverview(overview: Overview): void;
@@ -449,6 +453,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     login: { kind: "loggedIn", method: "claude.ai", keySource: null, plan: "max" },
   };
   const overviewHandlers = new Set<(o: Overview) => void>();
+  const previewHandlers = new Set<(url: string) => void>();
   const cliHandlers = new Set<(s: CliStatus) => void>();
   const historyHandlers = new Set<(e: HistoryEvent) => void>();
   const open = new Map<string, Item[]>();
@@ -520,8 +525,10 @@ export function createFake(options: FakeOptions = {}): Fake {
       chatFontSize: null,
       chatGround: null,
       projectFolder: null,
+      previews: {},
     },
     fonts: ["Arial", "Cascadia Code", "Segoe UI"],
+    preview: { shown: false, url: null, at: null },
     notesState: {},
     liveStates: live.liveStates,
     warm: live.warm,
@@ -815,6 +822,42 @@ export function createFake(options: FakeOptions = {}): Fake {
     async installedFonts() {
       fake.calls.push("installedFonts");
       return [...fake.fonts];
+    },
+    // The preview pane (Phase 7b.5), as the shell keeps it.
+    async setPreviewAddress(key, address) {
+      fake.calls.push(`setPreviewAddress ${key} ${address}`);
+      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+      const trimmed = address.trim();
+      if (trimmed && !/^https?:\/\/\S+$/i.test(trimmed)) throw `${trimmed} is not an http or https address`;
+      const previews = { ...fake.settingsState.previews };
+      if (trimmed) previews[key] = trimmed;
+      else delete previews[key];
+      fake.settingsState = { ...fake.settingsState, version: 3, previews };
+      return structuredClone(fake.settingsState);
+    },
+    async previewShow(url, at) {
+      fake.calls.push(`previewShow ${url}`);
+      if (!/^https?:\/\/\S+$/i.test(url.trim())) throw `${url} is not an http or https address`;
+      const navigated = fake.preview.url !== url;
+      fake.preview = { shown: true, url, at };
+      // As the shell: a new address starts loading, and says so.
+      if (navigated) queueMicrotask(() => previewHandlers.forEach((h) => h(url)));
+    },
+    async previewPlace(at) {
+      fake.calls.push(`previewPlace ${at.x},${at.y},${at.width},${at.height}`);
+      if (fake.preview.url !== null) fake.preview = { ...fake.preview, at };
+    },
+    async previewHide() {
+      fake.calls.push("previewHide");
+      fake.preview = { ...fake.preview, shown: false };
+    },
+    async previewGo(to) {
+      fake.calls.push(`previewGo ${to}`);
+    },
+    onPreviewUrl: (handler) => listener(previewHandlers, handler),
+    emitPreviewUrl(url) {
+      fake.preview = { ...fake.preview, url };
+      previewHandlers.forEach((h) => h(url));
     },
     async toolCalls(session) {
       fake.calls.push(`toolCalls ${session}`);

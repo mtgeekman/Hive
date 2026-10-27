@@ -102,6 +102,7 @@ const NO_SETTINGS: Settings = {
   chatFontSize: null,
   chatGround: null,
   projectFolder: null,
+  previews: {},
 };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
@@ -202,6 +203,8 @@ export type HiveStore = {
   paletteOpen: boolean;
   /** Whether the settings page is open, over whatever view is showing (Phase 7b.5). */
   settingsOpen: boolean;
+  /** Whether the preview pane is open beside a session (Phase 7b.5); one pane, any project. */
+  previewOpen: boolean;
   /** The fonts installed on the machine, once the settings page has asked; the error if it could not. */
   fonts: string[] | null;
   fontsError: string | null;
@@ -287,6 +290,9 @@ export type HiveStore = {
   /** Opens the chat's rail to show each project's name, or closes it; remembered across restarts. */
   setRailOpen(open: boolean): void;
   setSettingsOpen(open: boolean): void;
+  setPreviewOpen(open: boolean): void;
+  /** Keeps the preview pane's address in a project, the one it opens at next time. */
+  setPreviewAddress(project: string, address: string): Promise<void>;
   loadFonts(): void;
   /** The settings page's choices; `null` puts one back to Hive's default. */
   setChatFont(family: string | null, size: number | null): Promise<void>;
@@ -709,6 +715,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     sessions: {},
     paletteOpen: false,
     settingsOpen: false,
+    previewOpen: false,
     fonts: null,
     fontsError: null,
     railHover: null,
@@ -920,6 +927,19 @@ export const useHive = create<HiveStore>()((set, get) => {
       ipc()
         .setRailOpen(open)
         .catch(() => undefined);
+    },
+    setPreviewOpen(previewOpen) {
+      set({ previewOpen });
+    },
+    async setPreviewAddress(project, address) {
+      const trimmed = address.trim();
+      const previews = { ...(get().settings?.previews ?? {}) };
+      if (trimmed) previews[project] = trimmed;
+      else delete previews[project];
+      pick({ previews });
+      await ipc()
+        .setPreviewAddress(project, trimmed)
+        .catch((e: unknown) => set({ error: errorText(e) }));
     },
     setSettingsOpen(settingsOpen) {
       set({ settingsOpen });

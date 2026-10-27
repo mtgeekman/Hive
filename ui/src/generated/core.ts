@@ -386,7 +386,12 @@ chatGround: string | null,
 /**
  * Since version 3: the folder Add project's picker opens in (decided 2026-10-27).
  */
-projectFolder: string | null, };
+projectFolder: string | null, 
+/**
+ * Since version 3: the preview pane's last address in each project, by project key (Phase
+ * 7b.5, enhancement preview-pane); an http or https address the user gave.
+ */
+previews: { [key in string]: string }, };
 
 export type ProjectNotes = { 
 /**

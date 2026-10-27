@@ -11,6 +11,7 @@ mod hive;
 mod phase4_rereview;
 #[cfg(test)]
 mod phase4_review;
+mod preview;
 mod ready;
 mod terminal;
 
@@ -73,6 +74,11 @@ fn main() {
             commands::set_chat_ground,
             commands::set_project_folder,
             commands::installed_fonts,
+            commands::set_preview_address,
+            preview::preview_show,
+            preview::preview_place,
+            preview::preview_hide,
+            preview::preview_go,
             commands::notes,
             commands::set_notes,
             commands::search,

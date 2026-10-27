@@ -6,6 +6,7 @@
 //! be read is moved aside, a newer Hive's file is read and never overwritten). Writes replace
 //! the file through a temporary one (`layout::write_whole`).
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -49,6 +50,10 @@ pub struct Settings {
     /// Since version 3: the folder Add project's picker opens in (decided 2026-10-27).
     #[serde(default)]
     pub project_folder: Option<String>,
+    /// Since version 3: the preview pane's last address in each project, by project key (Phase
+    /// 7b.5, enhancement preview-pane); an http or https address the user gave.
+    #[serde(default)]
+    pub previews: BTreeMap<String, String>,
 }
 
 /// The conversation's text sizes the settings page offers, in pixels.

@@ -40,6 +40,9 @@ import type {
  * running or a card waiting in a session, Remote Control on for one (closing ends its remote
  * session), and the projects whose terminal runs a command.
  */
+/** Where the preview pane goes, in the window's CSS pixels. */
+export type PreviewRect = { x: number; y: number; width: number; height: number };
+
 export type CloseAsked = { sessions: boolean; remote: boolean; terminals: string[] };
 
 /** Takes a terminal's output, in order, as it is read. */
@@ -158,6 +161,15 @@ export interface Ipc {
   setChatGround(colour: string | null): Promise<Settings>;
   setProjectFolder(folder: string | null): Promise<Settings>;
   installedFonts(): Promise<string[]>;
+  /** Keeps the preview pane's address in a project; empty forgets it. */
+  setPreviewAddress(key: string, address: string): Promise<Settings>;
+  /** Shows the preview pane over `at` (the window's CSS pixels) with `url` loaded. */
+  previewShow(url: string, at: PreviewRect): Promise<void>;
+  previewPlace(at: PreviewRect): Promise<void>;
+  previewHide(): Promise<void>;
+  previewGo(to: "back" | "forward" | "reload"): Promise<void>;
+  /** The address the preview pane starts loading, each time it does. */
+  onPreviewUrl(handler: (url: string) => void): Promise<Unsubscribe>;
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
   /**
@@ -262,6 +274,12 @@ export const tauriIpc: Ipc = {
   setChatGround: (colour) => invoke("set_chat_ground", { colour }),
   setProjectFolder: (folder) => invoke("set_project_folder", { folder }),
   installedFonts: () => invoke("installed_fonts"),
+  setPreviewAddress: (key, address) => invoke("set_preview_address", { key, address }),
+  previewShow: (url, at) => invoke("preview_show", { url, at }),
+  previewPlace: (at) => invoke("preview_place", { at }),
+  previewHide: () => invoke("preview_hide"),
+  previewGo: (to) => invoke("preview_go", { to }),
+  onPreviewUrl: (handler) => subscribe<{ url: string }>("preview-url", (e) => handler(e.url)),
   quit: () => invoke("quit"),
   terminalStart: (project, cwd, cols, rows, output) =>
     invoke("terminal_start", { project, cwd, cols, rows, output: outputChannel(output) }),

@@ -272,6 +272,17 @@ pub async fn set_project_folder(
         .await?
 }
 
+/// Keeps the preview pane's address in a project; empty forgets it.
+#[tauri::command]
+pub async fn set_preview_address(
+    hive: Hold<'_>,
+    key: String,
+    address: String,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_preview_address(&key, &address))
+        .await?
+}
+
 /// The font families installed on the machine, for the settings page.
 #[tauri::command]
 pub async fn installed_fonts() -> Result<Vec<String>, String> {

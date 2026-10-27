@@ -12,6 +12,7 @@ import { Composer } from "./Composer";
 import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
+import { PreviewPane } from "./Preview";
 import { Rail } from "./Rail";
 import { SearchBar } from "./Search";
 import { Sheet } from "./Sheet";
@@ -113,6 +114,8 @@ export function ChatView() {
   const back = useHive((s) => s.back);
   const backTo = useHive((s) => s.backTo);
   const openFocus = useHive((s) => s.openFocus);
+  const previewOpen = useHive((s) => s.previewOpen);
+  const setPreviewOpen = useHive((s) => s.setPreviewOpen);
   const newSession = useHive((s) => s.newSession);
   const checkWhereabouts = useHive((s) => s.checkWhereabouts);
   const sheet = useHive((s) => s.sheet);
@@ -159,6 +162,9 @@ export function ChatView() {
           </div>
           <div className="project-actions">
             <NotesButtons project={view.project} />
+            <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
+              Preview
+            </button>
             {root && (
               <button type="button" className="button" onClick={() => newSession(view.project, root)}>
                 New session
@@ -186,6 +192,7 @@ export function ChatView() {
         <SearchBar session={view.session} />
         <Composer key={`composer:${view.session}`} session={view.session} />
       </section>
+      {previewOpen && <PreviewPane project={view.project} />}
       <RightPanel key={view.session} session={view.session} summary={summary} root={root} />
     </div>
   );

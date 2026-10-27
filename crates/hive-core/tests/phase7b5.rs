@@ -241,3 +241,68 @@ fn a_version_2_settings_file_reads_with_the_new_choices_at_their_defaults() {
     assert_eq!(file["timelineZoom"], 40);
     assert_eq!(file["railOpen"], true);
 }
+
+// The preview pane (item 33, decided 2026-10-27): each project's last address, http or https.
+
+#[test]
+fn each_projects_preview_address_is_kept_across_a_restart() {
+    let r = Root::three();
+    let mut state = r.open();
+    state
+        .set_preview_address(r"E:\new", " http://localhost:5173/ ")
+        .unwrap();
+    state
+        .set_preview_address(r"E:\old", "https://docs.example.org/guide")
+        .unwrap();
+    drop(state);
+    let s = r.open().settings();
+    assert_eq!(s.previews[r"E:\new"], "http://localhost:5173/");
+    assert_eq!(s.previews[r"E:\old"], "https://docs.example.org/guide");
+    assert_eq!(s.previews.len(), 2);
+    let file = settings_file(&r);
+    assert_eq!(file["previews"][r"E:\new"], "http://localhost:5173/");
+}
+
+#[test]
+fn an_empty_address_forgets_the_projects_and_no_other() {
+    let r = Root::three();
+    let mut state = r.open();
+    state
+        .set_preview_address(r"E:\new", "http://localhost:3000")
+        .unwrap();
+    state
+        .set_preview_address(r"E:\mid", "http://localhost:4000")
+        .unwrap();
+    let s = state.set_preview_address(r"E:\new", "  ").unwrap();
+    assert!(!s.previews.contains_key(r"E:\new"));
+    assert_eq!(s.previews[r"E:\mid"], "http://localhost:4000");
+}
+
+#[test]
+fn a_preview_address_that_cannot_be_kept_is_refused_and_changes_nothing() {
+    let r = Root::three();
+    let mut state = r.open();
+    state
+        .set_preview_address(r"E:\new", "http://localhost:3000")
+        .unwrap();
+    let before = state.settings();
+    for address in [
+        "file:///C:/Windows/win.ini",
+        "javascript:alert(1)",
+        "localhost:3000",
+        "http://",
+        "http://local host",
+        "ftp://example.org",
+    ] {
+        assert!(
+            state.set_preview_address(r"E:\new", address).is_err(),
+            "{address}"
+        );
+    }
+    assert!(
+        state
+            .set_preview_address(r"E:\nowhere", "http://localhost:1")
+            .is_err()
+    );
+    assert_eq!(state.settings(), before);
+}
