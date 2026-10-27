@@ -7,6 +7,7 @@ import { createFake, type Fake, type FakeOptions } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { loaded } from "./test-items";
+import { findTile, getTile } from "./testTiles";
 
 const initial = useHive.getState();
 const realResizeObserver = globalThis.ResizeObserver;
@@ -38,7 +39,7 @@ afterEach(() => {
   globalThis.ResizeObserver = realResizeObserver;
 });
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
 
 async function pageToStart() {
@@ -97,7 +98,7 @@ describe("Phase 4 review", () => {
     act(() => fake.emitOverview(newer));
     act(() => fake.emitOverview(older));
     expect(screen.queryByRole("button", { name: /^atlas,/ })).toBeNull();
-    expect(screen.getByRole("button", { name: /^beacon,/ })).toBeDefined();
+    expect(getTile("beacon")).toBeDefined();
   });
 
   test("F3: an overview sent while the listener is still registering is not lost", async () => {

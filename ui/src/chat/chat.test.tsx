@@ -8,6 +8,7 @@ import { createFake, type Fake } from "../fake";
 import type { Item, ReplyBlock, SessionPage, ToolCall } from "../generated/core";
 import { setIpc } from "../ipc";
 import { useHive } from "../store";
+import { findTile } from "../testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -54,7 +55,7 @@ async function openWith(items: Item[]) {
     return page;
   };
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+  fireEvent.click(await findTile("atlas"));
   await screen.findByRole("region", { name: "Conversation" });
 }
 
@@ -148,7 +149,7 @@ describe("tool rows", () => {
     await openWith([reply("reply:b", 0, [tool("t1", "Bash", { subject: "ls", result: result("file.txt") })])]);
     fireEvent.click(await screen.findByRole("button", { name: /^Bash ls/ }));
     fireEvent.keyDown(window, { key: "Escape" });
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     expect((await screen.findByRole("button", { name: /^Bash ls/ })).getAttribute("aria-expanded")).toBe("true");
   });
 });
@@ -213,7 +214,7 @@ describe("notices", () => {
 describe("around the conversation", () => {
   test("the right panel shows the session's facts", async () => {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     const panel = await screen.findByRole("complementary", { name: "This session" });
     await waitFor(() => expect(within(panel).getByText("41k tokens")).toBeDefined());
     expect(within(panel).getByText("claude-opus-5-5")).toBeDefined();
@@ -233,7 +234,7 @@ describe("around the conversation", () => {
       live: "notLive" as const,
     }));
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     const tabs = await screen.findByRole("tablist", { name: "Sessions in this project" });
     expect(within(tabs).getAllByRole("tab")).toHaveLength(6);
     fireEvent.click(screen.getByRole("button", { name: "+3 older" }));
@@ -245,7 +246,7 @@ describe("around the conversation", () => {
 
   test("the rail opens another project's latest session", async () => {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     const rail = await screen.findByRole("navigation", { name: "Projects" });
     expect(within(rail).getByRole("button", { name: "atlas (current project), 1 live" })).toBeDefined();
     act(() => fireEvent.click(within(rail).getByRole("button", { name: "beacon, 1 live" })));

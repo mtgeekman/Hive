@@ -9,6 +9,7 @@ import { center } from "./focus/field";
 import type { Focus, LiveState, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -24,7 +25,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 
 const core = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
 

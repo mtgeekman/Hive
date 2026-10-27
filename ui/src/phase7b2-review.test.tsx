@@ -12,6 +12,7 @@ import { createFake, type Fake } from "./fake";
 import type { CallRecord, Item, SessionPage, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -108,7 +109,7 @@ async function openWith(calls: (ToolCall & { kind: "tool" })[]) {
   fake.toolCalls = async () =>
     calls.map((c) => ({ ...record(c.id, "reply:x", 0, null), name: c.name, started: c.time, ended: c.result?.time ?? null }));
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+  fireEvent.click(await findTile("atlas"));
   return screen.findByRole("region", { name: "Conversation" });
 }
 

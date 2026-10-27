@@ -11,6 +11,7 @@ import { createFake, type Fake } from "./fake";
 import type { TaskOutput } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -27,7 +28,7 @@ async function openCinder(prepare?: (fake: Fake) => void) {
   prepare?.(fake);
   setIpc(fake);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
+  fireEvent.click(await findTile("cinder"));
   await screen.findByText("Reply 119");
   return "cinder-s0";
 }
@@ -102,7 +103,7 @@ describe("RV9: a sheet belongs to its session in view", () => {
     fireEvent.click(await screen.findByRole("button", { name: /: see its edits$/ }));
     await screen.findByRole("region", { name: /^Edits to / });
     fireEvent.click(screen.getByRole("button", { name: /Back to the hive/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
+    fireEvent.click(await findTile("cinder"));
     await screen.findByText("Reply 119");
     expect(screen.queryByRole("region", { name: /^Edits to / })).toBeNull();
     expect(useHive.getState().sheet).toBeNull();

@@ -11,6 +11,7 @@ import { noteLines } from "./chrome/Notes";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -24,7 +25,7 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 const key = (name: string) => `E:\\dev\\${name}`;
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const saves = () => fake.calls.filter((c) => c.startsWith("setNotes"));
 const head = () => screen.getByRole("heading", { level: 1 }).closest(".project-head") as HTMLElement;
 

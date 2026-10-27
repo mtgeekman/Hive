@@ -7,6 +7,7 @@ import { createFake, type Fake } from "./fake";
 import type { LiveState } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -17,7 +18,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const message = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
 
 async function openCinder() {

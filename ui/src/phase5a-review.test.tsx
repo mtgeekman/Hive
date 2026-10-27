@@ -10,6 +10,7 @@ import type { Item, ReplyBlock, SessionPage, ToolCall } from "./generated/core";
 import { freshness, tint } from "./hive/fade";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -64,7 +65,7 @@ async function openWith(blocks: ReplyBlock[]) {
     return page;
   };
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+  fireEvent.click(await findTile("atlas"));
   return screen.findByRole("region", { name: "Conversation" });
 }
 
@@ -101,7 +102,7 @@ describe("Phase 5a review", () => {
 
   test("R10: where the reader was in each session lives in the store, so a fresh store forgets it", async () => {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     await screen.findByText("Reply 119");
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(useHive.getState().places["atlas-s0"]).toBeDefined());
@@ -119,7 +120,7 @@ describe("Phase 5a review", () => {
       live: "notLive" as const,
     }));
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     const older = await screen.findByRole("button", { name: "+2 older" });
     fireEvent.click(older);
     expect(screen.getByRole("menu", { name: "Older sessions" })).toBeDefined();

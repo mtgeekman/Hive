@@ -9,6 +9,7 @@ import { App } from "./App";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 const realObserver = globalThis.ResizeObserver;
@@ -37,7 +38,7 @@ afterEach(() => {
   globalThis.ResizeObserver = realObserver;
 });
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const field = () => screen.getByLabelText("Projects", { selector: ".field" });
 const fieldMenu = () => screen.queryByRole("menu", { name: "Projects view" });
 

@@ -11,6 +11,7 @@ import { PREVIEW_QUESTIONS, SAMPLE_QUESTIONS } from "./fake-live";
 import type { Question } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -26,7 +27,7 @@ async function questionCard(questions: Question[]) {
   fake = createFake({ now: Date.now() });
   setIpc(fake);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
+  fireEvent.click(await findTile("cinder"));
   await screen.findByText("Reply 119");
   act(() => void fake.live.askQuestions("cinder-s0", questions));
   return screen.findByRole("region", { name: "Claude asks you" });

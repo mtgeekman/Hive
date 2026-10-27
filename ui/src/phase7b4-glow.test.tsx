@@ -11,6 +11,7 @@ import { center } from "./hive/geometry";
 import { tilesIn } from "./hive/regions";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -23,7 +24,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const key = (name: string) => `E:\\dev\\${name}`;
 const glow = (name: string) => [...document.querySelectorAll<HTMLElement>(".glow")].find((g) => g.dataset.glow === key(name)) ?? null;
 

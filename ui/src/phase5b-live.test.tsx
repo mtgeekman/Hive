@@ -21,6 +21,7 @@ import type { Item, LiveState } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { loaded } from "./test-items";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -37,7 +38,7 @@ function start() {
   render(<App />);
 }
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
 const message = () => screen.getByRole("textbox", { name: "Message" });
 

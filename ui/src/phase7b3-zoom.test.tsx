@@ -8,6 +8,7 @@ import { App } from "./App";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -23,7 +24,7 @@ async function timeline(saved: number | null = null) {
   fake.settingsState.timelineZoom = saved;
   setIpc(fake);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
+  fireEvent.click(await findTile("cinder"));
   await screen.findByText("Reply 119");
   fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
   await screen.findByRole("group", { name: "Timeline" });
@@ -67,7 +68,7 @@ describe("the timeline's zoom", () => {
     };
     setIpc(fake);
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
+    fireEvent.click(await findTile("cinder"));
     await screen.findByText("Reply 119");
     fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
     await screen.findByRole("group", { name: "Timeline" });

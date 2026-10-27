@@ -11,6 +11,7 @@ import { createFake, type Fake } from "./fake";
 import type { Item, SessionPage, SkillView, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -76,7 +77,7 @@ async function cinder(view: (from: number | null) => SkillView) {
   };
   setIpc(fake);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
+  fireEvent.click(await findTile("cinder"));
   await screen.findByText("Reply 119");
 }
 
@@ -192,7 +193,7 @@ describe("the chat's Skill row", () => {
     };
     setIpc(fake);
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     const conversation = await screen.findByRole("region", { name: "Conversation" });
     fireEvent.click(within(conversation).getByRole("button", { name: "See what doc-reconcile did" }));
     const sheet = await screen.findByRole("region", { name: "skill doc-reconcile" });

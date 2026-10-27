@@ -10,6 +10,7 @@ import { createFake, type Fake } from "./fake";
 import type { Item, ReplyBlock, SessionPage, Tile, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -54,7 +55,7 @@ async function openWith(blocks: ReplyBlock[]) {
     return page;
   };
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+  fireEvent.click(await findTile("atlas"));
   return screen.findByRole("region", { name: "Conversation" });
 }
 
@@ -86,7 +87,7 @@ describe("Phase 5a re-review", () => {
       live: "notLive" as const,
     }));
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     fireEvent.click(await screen.findByRole("button", { name: "+2 older" }));
     const menu = screen.getByRole("menu", { name: "Older sessions" });
     const last = within(menu).getAllByRole("menuitem").at(-1)!;
@@ -149,7 +150,7 @@ describe("Phase 5a re-review", () => {
       live: "notLive" as const,
     }));
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     fireEvent.click(await screen.findByRole("button", { name: "+2 older" }));
     const items = within(screen.getByRole("menu", { name: "Older sessions" })).getAllByRole("menuitem");
     fireEvent.blur(items[0]!, { relatedTarget: items[1]! });

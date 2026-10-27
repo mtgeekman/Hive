@@ -7,6 +7,7 @@ import { createFake, type Fake, type FakeOptions } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { loaded } from "./test-items";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -30,7 +31,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
 const session = () => useHive.getState().sessions["atlas-s0"]!;
 

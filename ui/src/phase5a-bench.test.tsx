@@ -9,6 +9,7 @@ import { createFake, type Fake } from "./fake";
 import type { SessionFacts, Tile } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -35,7 +36,7 @@ describe("Phase 5a bench", () => {
     };
     fake.facts = async () => facts;
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     const panel = await screen.findByRole("complementary", { name: "This session" });
     await within(panel).findByText("f0.rs");
     expect(within(panel).getAllByRole("listitem")).toHaveLength(10 + 15);

@@ -10,6 +10,7 @@ import { createFake, type Fake } from "./fake";
 import type { CallRecord } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -50,7 +51,7 @@ async function table() {
   fake.toolCalls = async () => structuredClone(RECORDS);
   setIpc(fake);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
+  fireEvent.click(await findTile("cinder"));
   await screen.findByText("Reply 119");
   fireEvent.click(screen.getByRole("button", { name: "Tool calls as a table" }));
   return screen.findByRole("table", { name: "Calls" });

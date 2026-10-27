@@ -10,6 +10,7 @@ import { createFake, type Fake } from "./fake";
 import type { Item, ReplyBlock, Report, SessionPage, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -76,7 +77,7 @@ async function openWith(items: Item[]) {
     return page;
   };
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+  fireEvent.click(await findTile("atlas"));
   return screen.findByRole("region", { name: "Conversation" });
 }
 
@@ -190,7 +191,7 @@ describe("a side job's row", () => {
     const conversation = await openWith([reply("reply:j", 0, [explore({ result: result("x"), reports: [report("Found **23** callers.")] })])]);
     fireEvent.click(within(rowOf(conversation, "map callers")).getByRole("button", { name: "Expand" }));
     fireEvent.keyDown(window, { key: "Escape" });
-    fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+    fireEvent.click(await findTile("atlas"));
     const again = await screen.findByRole("region", { name: "Conversation" });
     expect((await within(again).findByText("23")).tagName).toBe("STRONG");
   });

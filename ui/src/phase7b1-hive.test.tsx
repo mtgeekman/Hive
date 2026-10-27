@@ -11,6 +11,7 @@ import { center } from "./hive/geometry";
 import { landsBlocked, regionOffset, tilesIn } from "./hive/regions";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -27,7 +28,7 @@ function start() {
   render(<App />);
 }
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 
 describe("a live project's rim", () => {
   test("pulses for a live session, and only then", async () => {

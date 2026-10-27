@@ -11,6 +11,7 @@ import { createFake, type Fake } from "./fake";
 import type { ContextBreakdown } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -56,7 +57,7 @@ async function open(live: boolean) {
   };
   setIpc(fake);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+  fireEvent.click(await findTile("atlas"));
   await screen.findByRole("region", { name: "Conversation" });
   if (live) {
     act(() => void fake.live.warm({ session: "atlas-s0", cwd: "E:\\dev\\atlas", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));

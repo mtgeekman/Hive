@@ -12,6 +12,7 @@ import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { forgetScreens, type Screen, setScreenMaker } from "./terminal/terminals";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -54,7 +55,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const ctrlF = (target: Element | Window = window) => fireEvent.keyDown(target, { key: "f", ctrlKey: true });
 
 async function openAtlas() {

@@ -9,6 +9,7 @@ import { createFake } from "./fake";
 import type { LoginState } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 
@@ -18,7 +19,7 @@ afterEach(() => cleanup());
 async function header(login: LoginState) {
   setIpc(createFake({ cli: { version: { kind: "tested", version: "2.1.296" }, login } }));
   render(<App />);
-  await screen.findByRole("button", { name: /^cinder,/ });
+  await findTile("cinder");
   return screen.getByRole("banner");
 }
 

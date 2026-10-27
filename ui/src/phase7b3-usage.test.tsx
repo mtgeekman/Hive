@@ -10,6 +10,7 @@ import { createFake, type Fake } from "./fake";
 import type { PlanUsage, Settings } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -43,7 +44,7 @@ async function start(settings: Omit<Settings, "railOpen">, read?: Promise<void>)
   }
   setIpc(fake);
   render(<App />);
-  await screen.findByRole("button", { name: /^cinder,/ });
+  await findTile("cinder");
 }
 
 const meter = (name: string) => screen.getByRole("meter", { name });

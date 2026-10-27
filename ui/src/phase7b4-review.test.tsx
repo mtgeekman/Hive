@@ -14,6 +14,7 @@ import { createFake, type Fake } from "./fake";
 import type { Item, ProjectNotes } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -78,7 +79,7 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 const key = (name: string) => `E:\\dev\\${name}`;
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 
 async function openAtlas() {
   render(<App />);

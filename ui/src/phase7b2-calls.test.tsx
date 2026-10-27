@@ -10,6 +10,7 @@ import { createFake, type Fake } from "./fake";
 import type { CallRecord, Item, ReplyBlock, SessionPage, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -85,7 +86,7 @@ async function openWith(calls: ToolCall[]) {
       }),
     );
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^atlas,/ }));
+  fireEvent.click(await findTile("atlas"));
   return screen.findByRole("region", { name: "Conversation" });
 }
 

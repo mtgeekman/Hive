@@ -10,6 +10,7 @@ import { App } from "./App";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -25,7 +26,7 @@ async function openEdits() {
   fake = createFake({ now: Date.now() });
   setIpc(fake);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
+  fireEvent.click(await findTile("cinder"));
   await screen.findByText("Reply 119");
   const file = await screen.findByRole("button", { name: /: see its edits$/ });
   fireEvent.click(file);
@@ -71,7 +72,7 @@ async function openCinder() {
   fake = createFake({ now: Date.now() });
   setIpc(fake);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: /^cinder,/ }));
+  fireEvent.click(await findTile("cinder"));
   await screen.findByText("Reply 119");
 }
 
@@ -108,7 +109,7 @@ describe("a side job", () => {
     setIpc(fake);
     render(<App />);
     // F on a tile opens its Focus view, with its newest session selected.
-    fireEvent.keyDown(await screen.findByRole("button", { name: /^cinder,/ }), { key: "f" });
+    fireEvent.keyDown(await findTile("cinder"), { key: "f" });
     const panel = await screen.findByRole("complementary", { name: "Selected session" });
     const row = await within(panel).findByRole("button", { name: /^Explore: see what it is doing$/ });
     fireEvent.click(row);

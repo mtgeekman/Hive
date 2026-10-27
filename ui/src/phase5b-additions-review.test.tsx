@@ -11,6 +11,7 @@ import { createFake, type Fake } from "./fake";
 import type { CommandChoice } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -26,7 +27,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
 const pause = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
 const message = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;

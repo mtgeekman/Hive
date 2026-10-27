@@ -5,6 +5,7 @@ import { createFake, type Fake, type FakeOptions } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { loaded } from "./test-items";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -21,7 +22,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
 
 describe("the Hive view", () => {
@@ -88,7 +89,7 @@ describe("the Hive view", () => {
     await tile("atlas");
     fireEvent.click(screen.getByRole("button", { name: "New region" }));
     fireEvent.change(screen.getByLabelText("Region name"), { target: { value: "Mods" } });
-    const field = screen.getByLabelText("Projects");
+    const field = screen.getByLabelText("Projects", { selector: ".field" });
     fireEvent.pointerDown(field, { button: 0, pointerId: 2, clientX: 800, clientY: 0 });
     fireEvent.pointerMove(field, { pointerId: 2, clientX: 960, clientY: 0 });
     fireEvent.pointerMove(field, { pointerId: 2, clientX: 965, clientY: 3 });
@@ -108,7 +109,7 @@ describe("the Hive view", () => {
     start();
     await tile("atlas");
     fireEvent.click(screen.getByRole("button", { name: "New region" }));
-    const field = screen.getByLabelText("Projects");
+    const field = screen.getByLabelText("Projects", { selector: ".field" });
     fireEvent.pointerDown(field, { button: 0, pointerId: 3, clientX: 800, clientY: 0 });
     fireEvent.pointerUp(field, { pointerId: 3 });
     fireEvent.pointerDown(field, { button: 0, pointerId: 4, clientX: 800, clientY: 0, shiftKey: true });

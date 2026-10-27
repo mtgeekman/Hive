@@ -13,6 +13,7 @@ import type { AttachmentRef, ContextBreakdown, Item, ToolCall } from "./generate
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { forgetScreens, type Screen, setScreenMaker } from "./terminal/terminals";
+import { findTile, getTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -35,7 +36,7 @@ async function start(setup?: (fake: Fake) => void) {
   setup?.(fake);
   setIpc(fake);
   render(<App />);
-  await screen.findByRole("button", { name: /^atlas,/ });
+  await findTile("atlas");
 }
 
 async function openAtlas(setup?: (fake: Fake) => void, items?: Item[]) {
@@ -49,7 +50,7 @@ async function openAtlas(setup?: (fake: Fake) => void, items?: Item[]) {
       };
     }
   });
-  fireEvent.click(screen.getByRole("button", { name: /^atlas,/ }));
+  fireEvent.click(getTile("atlas"));
   return screen.findByRole("region", { name: "Conversation" });
 }
 

@@ -11,6 +11,7 @@ import type { TerminalOutput } from "./ipc";
 import { useHive } from "./store";
 import { setIpc } from "./ipc";
 import { forgetScreens, type Screen, setScreenMaker } from "./terminal/terminals";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -76,7 +77,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const tile = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name},`) });
+const tile = findTile;
 const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
 const key = (name: string) => `E:\\dev\\${name}`;
 const dock = () => screen.getByRole("region", { name: "Terminal" });
