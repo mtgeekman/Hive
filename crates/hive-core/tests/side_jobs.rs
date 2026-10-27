@@ -62,10 +62,10 @@ fn a_background_shell_ends_with_its_notification() {
             "{version}: {job:?}"
         );
         // Its task, whose output file its sheet reads (Phase 7b.1).
-        let task = if version == "2.1.296" {
-            "b8wp1bh2d"
-        } else {
-            "bg7sovfgs"
+        let task = match version {
+            "2.1.296" => "b8wp1bh2d",
+            "2.1.305" => "bg7sovfgs",
+            _ => "btbt4k25w",
         };
         assert_eq!(job.task.as_deref(), Some(task), "{version}");
     });
@@ -89,10 +89,10 @@ fn a_monitor_is_a_background_shell() {
             job.started.is_some() && job.started < job.ended,
             "{version}: {job:?}"
         );
-        let task = if version == "2.1.296" {
-            "binbkzugr"
-        } else {
-            "bfq2so03m"
+        let task = match version {
+            "2.1.296" => "binbkzugr",
+            "2.1.305" => "bfq2so03m",
+            _ => "bt3qlt3js",
         };
         assert_eq!(job.task.as_deref(), Some(task), "{version}");
     });

@@ -11,7 +11,11 @@ use crate::driver::run_cli;
 
 /// The versions Hive was tested on. Each has its recorded fixtures in
 /// `fixtures/cli-<version>`, and a test keeps the two lists equal.
-pub const TESTED: &[Version] = &[Version::new(2, 1, 296), Version::new(2, 1, 305)];
+pub const TESTED: &[Version] = &[
+    Version::new(2, 1, 296),
+    Version::new(2, 1, 305),
+    Version::new(2, 1, 311),
+];
 
 /// How long `claude --version` may take before Hive gives up on it.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(10);
