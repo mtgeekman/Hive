@@ -38,7 +38,7 @@ impl ClaudeRoot {
 
 /// Where a session's subagents' transcripts are: `<session>.jsonl`'s `<session>/subagents/`,
 /// each `agent-<id>.jsonl` beside an `agent-<id>.meta.json` that names the tool call that
-/// started it (`toolUseId`; 2.1.296 and 2.1.305).
+/// started it (`toolUseId`; 2.1.296, 2.1.305 and 2.1.311).
 pub fn subagents_of(transcript: &Path) -> PathBuf {
     transcript.with_extension("").join("subagents")
 }

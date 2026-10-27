@@ -39,7 +39,8 @@ pub struct Layout {
     #[serde(default)]
     pub regions: Vec<Region>,
     /// Since version 4: the projects pinned to the top of the chat's rail, by key, in the order
-    /// pinned (decided 2026-10-25). A hidden or missing project keeps its pin.
+    /// pinned, or as moved by hand (decided 2026-10-25; moving, 2026-10-27). A hidden or missing
+    /// project keeps its pin.
     #[serde(default)]
     pub pinned: Vec<String>,
 }
@@ -228,7 +229,7 @@ impl LayoutStore {
         self.edit(project, |p| p.hidden = hidden);
     }
 
-    /// The projects pinned to the rail, in the order pinned.
+    /// The projects pinned to the rail, in the order pinned or moved.
     pub fn pinned(&self) -> &[String] {
         &self.layout.pinned
     }

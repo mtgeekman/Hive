@@ -1,11 +1,12 @@
-// The project rail beside the chat (Phase 5a; sections, pins and opening in Phase 7b.4): every
-// visible project as a small hex in its activity fade, the pinned ones first in the order pinned,
-// then the live ones, then the rest by activity, the one showing ringed in honey. Closed, each hex
-// carries a code unique among the projects shown; open (the toggle at the top, remembered across
-// restarts), each row also has the project's name and what it is doing. The rail keeps its places
-// while the pointer is on it or its menu is open, so nothing moves under a click (focus left on a
-// clicked hex does not hold it: review RV14). A click opens the
-// project's latest session, as a tile click does in the Hive view; the right-click menu pins it.
+// The project rail beside the chat (Phase 5a; sections, pins and opening in Phase 7b.4; the filter
+// box and dragging pins in Phase 7b.5): every visible project as a small hex in its activity fade,
+// the pinned ones first in the order pinned or moved, then the live ones, then the rest by
+// activity, the one showing ringed in honey. Closed, each hex carries a code unique among the
+// projects shown; open (the toggle at the top, remembered across restarts), each row also has the
+// project's name and what it is doing. The rail keeps its places while the pointer is on it or its
+// menu is open, so nothing moves under a click (focus left on a clicked hex does not hold it:
+// review RV14). A click opens the project's latest session, as a tile click does in the Hive
+// view; the right-click menu pins it and moves a pin up or down.
 // Since Phase 7b.5 it also stands beside the Hive view (no project is current there), where the
 // pointer on a hex lifts that project's tile.
 

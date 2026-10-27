@@ -26,7 +26,8 @@ pub struct Overview {
     pub regions: Vec<Region>,
     /// Hidden projects that still exist, most recently active first.
     pub hidden: Vec<HiddenProject>,
-    /// The shown projects pinned to the top of the chat's rail, by key, in the order pinned.
+    /// The shown projects pinned to the top of the chat's rail, by key, in the order pinned or
+    /// moved.
     pub pinned: Vec<String>,
     pub live: LiveCount,
     /// What the user should know about the layout file (moved aside, newer, or not saved) or,

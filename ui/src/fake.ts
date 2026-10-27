@@ -492,11 +492,11 @@ export function createFake(options: FakeOptions = {}): Fake {
   /** The overview as the shell would answer: stamped with the next revision. */
   function served(): Overview {
     fake.state.revision = ++revision;
-    // As core lists them: the shown ones only, in the order pinned.
+    // As core lists them: the shown ones only, in the order pinned or moved.
     fake.state.pinned = pins.filter((key) => fake.state.tiles.some((t) => t.key === key));
     return structuredClone(fake.state);
   }
-  /** Pinned projects, hidden ones too, in the order pinned. */
+  /** Pinned projects, hidden ones too, in the order pinned or moved. */
   const pins: string[] = [];
 
   /** Registers a listener once the gate (if any) opens, as Tauri's take a round trip. */

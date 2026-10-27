@@ -561,7 +561,8 @@ tiles: Array<Tile>, regions: Array<Region>,
  */
 hidden: Array<HiddenProject>, 
 /**
- * The shown projects pinned to the top of the chat's rail, by key, in the order pinned.
+ * The shown projects pinned to the top of the chat's rail, by key, in the order pinned or
+ * moved.
  */
 pinned: Array<string>, live: LiveCount, 
 /**

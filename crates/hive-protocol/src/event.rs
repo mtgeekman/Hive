@@ -7,7 +7,7 @@
 //! not JSON becomes [`Event::NotJson`]. Fields Hive does not read are ignored, and every field
 //! it reads is optional unless the event means nothing without it.
 //!
-//! Shapes are from Claude Code 2.1.296 and 2.1.305, the tested versions
+//! Shapes are from Claude Code 2.1.296, 2.1.305 and 2.1.311, the tested versions
 //! (`reference/protocol-findings` in the wiki; `system/task_progress`, a subagent's own tasks, a
 //! permission request's `agent_id` and `command_lifecycle` first appear on 2.1.305).
 
@@ -371,7 +371,7 @@ pub struct RateLimitInfo {
     pub resets_at: Option<i64>,
     #[serde(default, rename = "rateLimitType")]
     pub rate_limit_type: Option<String>,
-    /// How much of the plan's usage windows is used (`unifiedWindows`; 2.1.296 and 2.1.305).
+    /// How much of the plan's usage windows is used (`unifiedWindows`; 2.1.296, 2.1.305 and 2.1.311).
     /// One that does not read leaves the rest of the line as read.
     #[serde(
         default,

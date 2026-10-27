@@ -2,8 +2,9 @@
 //! window, laid over the rectangle the chat view keeps free beside the conversation. It loads only
 //! an http or https address the user gave (the spec's pillar 3 amendment of 2026-10-27), refuses
 //! any other scheme a page navigates to, and says each address it loads to the main webview as
-//! `preview-url`. A page in it has no access to Hive's commands: no capability names a remote
-//! address, and Tauri gives a remote origin none otherwise.
+//! `preview-url`. A page in it cannot call Hive's commands: the shell's invoke handler refuses a
+//! call from any webview but `main` ([`may_invoke`], review RV1), and the capability names the
+//! main webview, not the window, so the pane gets no grant either.
 //!
 //! The pane is a native surface over the page, so nothing the UI draws can cover it; the UI hides
 //! it instead whenever something should (another view, a dialog, the settings page).

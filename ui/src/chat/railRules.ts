@@ -1,4 +1,4 @@
-// The project rail's rules (Phase 7b.4): its sections (the pinned projects in the order pinned,
+// The project rail's rules (Phase 7b.4): its sections (the pinned projects in the order pinned or moved,
 // then the live ones, then the rest, each by activity), the places it keeps while the user points
 // at it, and each project's code on the closed rail, unique among the projects shown.
 
