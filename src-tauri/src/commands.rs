@@ -55,6 +55,17 @@ pub async fn set_pinned(hive: Hold<'_>, key: String, pinned: bool) -> Result<Ove
         .await
 }
 
+/// Moves a pinned project just before another pinned one, or after the others.
+#[tauri::command]
+pub async fn move_pin(
+    hive: Hold<'_>,
+    key: String,
+    before: Option<String>,
+) -> Result<Overview, String> {
+    hive.with_state(move |state| state.move_pin(&key, before.as_deref()))
+        .await
+}
+
 #[tauri::command]
 pub async fn create_region(
     hive: Hold<'_>,

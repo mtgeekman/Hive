@@ -247,6 +247,34 @@ impl LayoutStore {
         true
     }
 
+    /// Moves a pinned project to just before the pinned project `before`, or to the end with
+    /// `None` (Phase 7b.5: pins are reordered by hand). Places are named by project, not by index,
+    /// because the list also keeps the pins of projects not shown. Whether that changed anything:
+    /// a project not pinned, a `before` not pinned or the project itself, or a move to where it
+    /// already is changes nothing.
+    pub fn move_pin(&mut self, project: &str, before: Option<&str>) -> bool {
+        let pins = &mut self.layout.pinned;
+        let Some(from) = pins.iter().position(|p| p == project) else {
+            return false;
+        };
+        // A `before` of the project itself is not found once it is taken out, so it is no move.
+        let mut next = pins.clone();
+        let moved = next.remove(from);
+        let to = match before {
+            None => next.len(),
+            Some(b) => match next.iter().position(|p| p == b) {
+                Some(at) => at,
+                None => return false,
+            },
+        };
+        next.insert(to, moved);
+        if next == *pins {
+            return false;
+        }
+        *pins = next;
+        true
+    }
+
     pub fn set_cell(&mut self, project: &str, cell: Option<Cell>) {
         self.edit(project, |p| p.cell = cell);
     }
@@ -741,6 +769,44 @@ mod tests {
         assert_eq!(again.pinned(), ["E:\\b", "E:\\a"]);
         assert!(again.set_pinned("E:\\b", false));
         assert_eq!(again.pinned(), ["E:\\a"]);
+    }
+
+    #[test]
+    fn a_pin_moves_before_another_or_to_the_end_and_the_order_round_trips() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = LayoutStore::load(tmp.path()).store;
+        for p in ["E:\\a", "E:\\b", "E:\\c", "E:\\d"] {
+            store.set_pinned(p, true);
+        }
+        assert!(store.move_pin("E:\\d", Some("E:\\b")));
+        assert_eq!(store.pinned(), ["E:\\a", "E:\\d", "E:\\b", "E:\\c"]);
+        assert!(store.move_pin("E:\\a", None));
+        assert_eq!(store.pinned(), ["E:\\d", "E:\\b", "E:\\c", "E:\\a"]);
+        // Down: before the one after its new place.
+        assert!(store.move_pin("E:\\d", Some("E:\\c")));
+        assert_eq!(store.pinned(), ["E:\\b", "E:\\d", "E:\\c", "E:\\a"]);
+        store.save().unwrap();
+        assert_eq!(
+            LayoutStore::load(tmp.path()).store.pinned(),
+            ["E:\\b", "E:\\d", "E:\\c", "E:\\a"]
+        );
+    }
+
+    #[test]
+    fn a_pin_move_that_names_nothing_pinned_or_goes_nowhere_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = LayoutStore::load(tmp.path()).store;
+        store.set_pinned("E:\\a", true);
+        store.set_pinned("E:\\b", true);
+        assert!(!store.move_pin("E:\\z", None), "not pinned");
+        assert!(
+            !store.move_pin("E:\\a", Some("E:\\z")),
+            "before is not pinned"
+        );
+        assert!(!store.move_pin("E:\\a", Some("E:\\a")), "before itself");
+        assert!(!store.move_pin("E:\\a", Some("E:\\b")), "already there");
+        assert!(!store.move_pin("E:\\b", None), "already last");
+        assert_eq!(store.pinned(), ["E:\\a", "E:\\b"]);
     }
 
     #[test]

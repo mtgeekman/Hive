@@ -570,6 +570,18 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (!pinned && at >= 0) pins.splice(at, 1);
       return served();
     },
+    async movePin(key, before) {
+      fake.calls.push(`movePin ${key} ${before}`);
+      // As core does: named by project, before another pin or to the end; anything else is no move.
+      const from = pins.indexOf(key);
+      if (from < 0 || before === key) return served();
+      const next = pins.filter((p) => p !== key);
+      const to = before === null ? next.length : next.indexOf(before);
+      if (to < 0) return served();
+      next.splice(to, 0, key);
+      pins.splice(0, pins.length, ...next);
+      return served();
+    },
     async setHidden(key, hidden) {
       fake.calls.push(`setHidden ${key} ${hidden}`);
       if (hidden) {

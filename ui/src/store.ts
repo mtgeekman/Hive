@@ -249,6 +249,7 @@ export type HiveStore = {
   setHidden(key: string, hidden: boolean): Promise<void>;
   /** Pins a project to the top of the chat's rail, or unpins it. */
   setPinned(key: string, pinned: boolean): Promise<void>;
+  movePin(key: string, before: string | null): Promise<void>;
   createRegion(name: string, cells: Cell[]): Promise<boolean>;
   updateRegion(id: string, name: string | null, cells: Cell[] | null): Promise<boolean>;
   deleteRegion(id: string): Promise<void>;
@@ -794,6 +795,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     setPinned: async (key, pinned) => {
       await overviewCommand(() => ipc().setPinned(key, pinned));
+    },
+    movePin: async (key, before) => {
+      await overviewCommand(() => ipc().movePin(key, before));
     },
     createRegion: (name, cells) => overviewCommand(() => ipc().createRegion(name, cells)),
     updateRegion: (id, name, cells) => overviewCommand(() => ipc().updateRegion(id, name, cells)),

@@ -70,6 +70,8 @@ export interface Ipc {
   moveRegion(id: string, offset: Cell): Promise<Overview>;
   setHidden(key: string, hidden: boolean): Promise<Overview>;
   setPinned(key: string, pinned: boolean): Promise<Overview>;
+  /** Moves a pinned project before another pinned one, or after the others with `null`. */
+  movePin(key: string, before: string | null): Promise<Overview>;
   createRegion(name: string, cells: Cell[]): Promise<Overview>;
   updateRegion(id: string, name: string | null, cells: Cell[] | null): Promise<Overview>;
   deleteRegion(id: string): Promise<Overview>;
@@ -209,6 +211,7 @@ export const tauriIpc: Ipc = {
   moveRegion: (id, offset) => invoke("move_region", { id, offset }),
   setHidden: (key, hidden) => invoke("set_hidden", { key, hidden }),
   setPinned: (key, pinned) => invoke("set_pinned", { key, pinned }),
+  movePin: (key, before) => invoke("move_pin", { key, before }),
   createRegion: (name, cells) => invoke("create_region", { name, cells }),
   updateRegion: (id, name, cells) => invoke("update_region", { id, name, cells }),
   deleteRegion: (id) => invoke("delete_region", { id }),

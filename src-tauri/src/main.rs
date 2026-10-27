@@ -43,6 +43,7 @@ fn main() {
             commands::place,
             commands::set_hidden,
             commands::set_pinned,
+            commands::move_pin,
             commands::create_region,
             commands::update_region,
             commands::move_region,

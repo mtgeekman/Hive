@@ -9,16 +9,24 @@
 // Since Phase 7b.5 it also stands beside the Hive view (no project is current there), where the
 // pointer on a hex lifts that project's tile.
 
-import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useNow } from "../clock";
 import type { Tile } from "../generated/core";
 import { ago, freshness, tint } from "../hive/fade";
 import { useHive } from "../store";
-import { filterSections, keepPlaces, railCodes, railSections, type Sections } from "./railRules";
+import { filterSections, keepPlaces, movedPins, pinDrop, railCodes, railSections, type Sections } from "./railRules";
 import "./chat.css";
 
 /** The menu open on a project, where it opened, and the hex that opened it (focus goes back there). */
 type Menu = { key: string; x: number; y: number; opener: HTMLElement };
+/**
+ * A pinned hex being dragged: where the press started, whether it has moved past the threshold,
+ * and where it would land (before that pin, at the end with `null`, nowhere yet with undefined).
+ */
+type PinDrag = { key: string; pointerId: number; startY: number; moved: boolean; before: string | null | undefined };
+
+/** Pixels a press on a pinned hex moves before it becomes a drag (as a tile's in the Hive view). */
+const DRAG_THRESHOLD = 5;
 
 /** `current` is the project showing (none in the Hive view); `home` marks the Hive view's rail. */
 export function Rail({ current = null, home = false }: { current?: string | null; home?: boolean }) {
@@ -31,6 +39,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
   const open = useHive((s) => s.settings?.railOpen ?? false);
   const setRailOpen = useHive((s) => s.setRailOpen);
   const setPinned = useHive((s) => s.setPinned);
+  const movePin = useHive((s) => s.movePin);
   const openProject = useHive((s) => s.openProject);
   const now = useNow();
   const waiting = useMemo(() => new Set(waitingList.map((w) => w.project)), [waitingList]);
@@ -77,12 +86,56 @@ export function Rail({ current = null, home = false }: { current?: string | null
     if (!pointerIn) setHeld(null);
     m.opener.focus();
   };
+  // A pin the user asked for, or moved, goes to its place now, held or not.
+  const settleHeld = () => {
+    const s = useHive.getState();
+    setHeld((h) => h && railSections(s.overview?.tiles ?? [], s.overview?.pinned ?? [], new Set(s.waiting.map((w) => w.project))));
+  };
   const pin = async (m: Menu, pin: boolean) => {
     closeMenu(m);
     await setPinned(m.key, pin);
-    // A pin the user asked for moves now, held or not.
-    const s = useHive.getState();
-    setHeld((h) => h && railSections(s.overview?.tiles ?? [], s.overview?.pinned ?? [], new Set(s.waiting.map((w) => w.project))));
+    settleHeld();
+  };
+  const move = async (key: string, before: string | null) => {
+    const order = shown.pinned.map((t) => t.key);
+    const next = movedPins(order, key, before);
+    if (next.every((k, i) => k === order[i])) return;
+    await movePin(key, before);
+    settleHeld();
+  };
+
+  // Dragging a pinned hex within the Pinned section reorders it (Phase 7b.5, decision D4: a drag
+  // only reorders; pinning stays in the menu). A press that does not move past the threshold is
+  // still a click, which opens the project.
+  const [drag, setDrag] = useState<PinDrag | null>(null);
+  const suppressClick = useRef(false);
+  const pinnedItems = (nav: HTMLElement | null) =>
+    [...(nav?.querySelectorAll<HTMLElement>('[role="group"][aria-label="Pinned"] .rail-item') ?? [])].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { key: el.dataset.key!, mid: r.top + r.height / 2 };
+    });
+  const onItemPointerDown = (tile: Tile, e: PointerEvent<HTMLButtonElement>) => {
+    suppressClick.current = false;
+    if (e.button !== 0 || !shown.pinned.some((t) => t.key === tile.key)) return;
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // A synthetic pointer cannot be captured; the drag still follows its events.
+    }
+    setDrag({ key: tile.key, pointerId: e.pointerId, startY: e.clientY, moved: false, before: undefined });
+  };
+  const onItemPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (!drag.moved && Math.abs(e.clientY - drag.startY) < DRAG_THRESHOLD) return;
+    const before = pinDrop(pinnedItems(e.currentTarget.closest("nav")), e.clientY);
+    if (!drag.moved || before !== drag.before) setDrag({ ...drag, moved: true, before });
+  };
+  const onItemPointerUp = (e: PointerEvent<HTMLButtonElement>, dropped: boolean) => {
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    setDrag(null);
+    if (!drag.moved) return;
+    suppressClick.current = true;
+    if (dropped && drag.before !== undefined) void move(drag.key, drag.before);
   };
 
   const onContextMenu = (tile: Tile, e: MouseEvent<HTMLButtonElement>) => {
@@ -110,11 +163,24 @@ export function Rail({ current = null, home = false }: { current?: string | null
       <button
         key={tile.key}
         type="button"
-        className={`rail-item${here ? " current" : ""}`}
+        className={`rail-item${here ? " current" : ""}${drag?.moved && drag.key === tile.key ? " dragging" : ""}${drag?.moved && drag.before === tile.key ? " drop-before" : ""}`}
         aria-label={label}
         aria-current={here ? "true" : undefined}
         title={open ? undefined : tile.name}
-        onClick={() => openProject(tile.key)}
+        data-key={tile.key}
+        onClick={(e) => {
+          if (suppressClick.current) {
+            // A drag's own click comes right after its release; it opens nothing.
+            suppressClick.current = false;
+            e.preventDefault();
+            return;
+          }
+          openProject(tile.key);
+        }}
+        onPointerDown={(e) => onItemPointerDown(tile, e)}
+        onPointerMove={onItemPointerMove}
+        onPointerUp={(e) => onItemPointerUp(e, true)}
+        onPointerCancel={(e) => onItemPointerUp(e, false)}
         onPointerEnter={home ? () => setRailHover(tile.key) : undefined}
         onPointerLeave={home ? () => setRailHover(null) : undefined}
         onContextMenu={(e) => onContextMenu(tile, e)}
@@ -187,6 +253,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
           {i > 0 && !open && <span className="rail-divider" aria-hidden="true" />}
           {open && <span className="rail-heading" aria-hidden="true">{g.name}</span>}
           {g.tiles.map(row)}
+          {g.name === "Pinned" && drag?.moved && drag.before === null && <span className="rail-drop-end" aria-hidden="true" />}
         </div>
       ))}
       {menu && (
@@ -194,6 +261,11 @@ export function Rail({ current = null, home = false }: { current?: string | null
           menu={menu}
           pinned={(pinned ?? []).includes(menu.key)}
           onPin={(p) => void pin(menu, p)}
+          moves={pinMoves(shown.pinned.map((t) => t.key), menu.key)}
+          onMove={(before) => {
+            closeMenu(menu);
+            void move(menu.key, before);
+          }}
           onClose={() => closeMenu(menu)}
         />
       )}
@@ -201,8 +273,40 @@ export function Rail({ current = null, home = false }: { current?: string | null
   );
 }
 
-/** The rail hex's menu: pin or unpin. Esc, a choice or a press elsewhere closes it. */
-function RailMenu({ menu, pinned, onPin, onClose }: { menu: Menu; pinned: boolean; onPin: (pin: boolean) => void; onClose: () => void }) {
+/**
+ * Where Move up and Move down would put a pinned project, as `move_pin`'s `before` (a pin, or
+ * `null` for the end); `undefined` where it cannot go (the first cannot go up, the last down).
+ */
+function pinMoves(order: string[], key: string): { up: string | null | undefined; down: string | null | undefined } {
+  const at = order.indexOf(key);
+  if (at < 0) return { up: undefined, down: undefined };
+  return {
+    up: at > 0 ? order[at - 1] : undefined,
+    down: at < order.length - 1 ? (order[at + 2] ?? null) : undefined,
+  };
+}
+
+type Moves = ReturnType<typeof pinMoves>;
+
+/**
+ * The rail hex's menu: pin or unpin, and a pinned one moves up or down. Esc, a choice or a press
+ * elsewhere closes it.
+ */
+function RailMenu({
+  menu,
+  pinned,
+  onPin,
+  moves,
+  onMove,
+  onClose,
+}: {
+  menu: Menu;
+  pinned: boolean;
+  onPin: (pin: boolean) => void;
+  moves: Moves;
+  onMove: (before: string | null) => void;
+  onClose: () => void;
+}) {
   return (
     <>
       <div className="rail-menu-catch" onPointerDown={onClose} onContextMenu={(e) => e.preventDefault()} />
@@ -221,6 +325,16 @@ function RailMenu({ menu, pinned, onPin, onClose }: { menu: Menu; pinned: boolea
         <button type="button" role="menuitem" autoFocus onClick={() => onPin(!pinned)}>
           {pinned ? "Unpin from the rail" : "Pin to the top of the rail"}
         </button>
+        {moves.up !== undefined && (
+          <button type="button" role="menuitem" onClick={() => onMove(moves.up!)}>
+            Move up
+          </button>
+        )}
+        {moves.down !== undefined && (
+          <button type="button" role="menuitem" onClick={() => onMove(moves.down!)}>
+            Move down
+          </button>
+        )}
       </div>
     </>
   );

@@ -72,6 +72,22 @@
   background: var(--edge-strong);
 }
 
+/* A pinned hex dragged to a new place (Phase 7b.5): it dims, and a line marks where it lands. */
+.rail-item.dragging {
+  opacity: 0.45;
+}
+
+.rail-item.drop-before {
+  box-shadow: 0 -2px 0 var(--blue);
+}
+
+.rail-drop-end {
+  display: block;
+  height: 2px;
+  margin: 2px 12px 0;
+  background: var(--blue);
+}
+
 /* The open rail's filter (Phase 7b.5), and what it says when nothing matches. */
 .rail-filter {
   flex: none;

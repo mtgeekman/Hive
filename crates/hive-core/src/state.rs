@@ -254,6 +254,16 @@ impl State {
         self.overview()
     }
 
+    /// Moves a pinned project just before the pinned project `before`, or after the others with
+    /// `None` (Phase 7b.5). A move that names nothing pinned, or leaves the order as it is,
+    /// changes nothing and writes nothing.
+    pub fn move_pin(&mut self, key: &str, before: Option<&str>) -> Overview {
+        if self.layout.move_pin(key, before) {
+            self.save();
+        }
+        self.overview()
+    }
+
     pub fn create_region(&mut self, name: &str, cells: &[Cell]) -> Result<Overview, RegionError> {
         self.layout.create_region(name, cells)?;
         self.save();

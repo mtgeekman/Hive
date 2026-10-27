@@ -54,6 +54,24 @@ export function filterSections(sections: Sections, query: string): Sections {
   return { pinned: keep(sections.pinned), live: keep(sections.live), rest: keep(sections.rest) };
 }
 
+/**
+ * Where a pin dragged to `y` would go (Phase 7b.5): before the first pinned hex whose middle is
+ * below `y`, or at the end (`null`). `items` are the Pinned section's hexes, top to bottom.
+ */
+export function pinDrop(items: { key: string; mid: number }[], y: number): string | null {
+  return items.find((i) => i.mid > y)?.key ?? null;
+}
+
+/** `order` with `key` moved just before `before`, or to the end; core's `move_pin`, for the rail. */
+export function movedPins(order: string[], key: string, before: string | null): string[] {
+  if (!order.includes(key)) return order;
+  const next = order.filter((k) => k !== key);
+  const to = before === null ? next.length : next.indexOf(before);
+  if (to < 0) return order;
+  next.splice(to, 0, key);
+  return next;
+}
+
 /** A name's words: camelCase, spaces, `-`, `_` and `.` split them. */
 function words(name: string): string[] {
   return name
