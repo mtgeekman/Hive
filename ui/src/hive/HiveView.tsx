@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
   type PointerEvent,
 } from "react";
 import type { Cell, Region, Tile as TileData } from "../generated/core";
@@ -73,7 +74,8 @@ type RegionDrag = {
 };
 type Pan = { pointerId: number; start: Point; camera: Camera };
 type Stroke = { pointerId: number; erase: boolean; last: string | null };
-type Menu = { key: string; x: number; y: number };
+/** A tile's menu, or the field's (a right click on empty space: the footer's actions). */
+type Menu = { key: string; x: number; y: number } | { key: null; x: number; y: number };
 type Size = { width: number; height: number };
 
 function plural(n: number, one: string, many: string): string {
@@ -385,6 +387,13 @@ export function HiveView({ active }: { active: boolean }) {
       } else if (e.key === "Escape") {
         setMenu(null);
         if (!typing) setPaint(null);
+      } else if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && !e.defaultPrevented && !typing) {
+        // A tile's own handler takes the key while a tile has the focus; otherwise it opens the
+        // field's menu in the middle of the view. Not while painting, where clicks paint.
+        if (latest.current.paint) return;
+        e.preventDefault();
+        const { width, height } = latest.current.size;
+        setMenu({ key: null, x: width / 2, y: height / 2 });
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -454,6 +463,14 @@ export function HiveView({ active }: { active: boolean }) {
     }
   }
 
+  /** A right click away from any tile opens the field's menu; a tile's own menu handles its own. */
+  function onFieldContextMenu(e: MouseEvent<HTMLDivElement>) {
+    e.preventDefault();
+    if (paint || (e.target as Element).closest(".tile, .region-tag, .paint-bar, .menu")) return;
+    const p = local(e);
+    setMenu({ key: null, x: p.x, y: p.y });
+  }
+
   function onFieldPointerMove(e: PointerEvent<HTMLDivElement>) {
     const p = local(e);
     const moving = pan.current;
@@ -498,7 +515,7 @@ export function HiveView({ active }: { active: boolean }) {
   const gridCells = showGrid && size.width > 0 ? cellsIn(visible(cam, size.width, size.height)) : [];
   const hotRegion = target ? byCell.get(cellKey(target))?.id : undefined;
   const hovered = hover && !dragging && !paint ? tiles.find((t) => t.key === hover) : undefined;
-  const menuTile: TileData | undefined = menu ? tiles.find((t) => t.key === menu.key) : undefined;
+  const menuTile: TileData | undefined = menu?.key ? tiles.find((t) => t.key === menu.key) : undefined;
   const outside = tiles.filter((t) => !byCell.has(cellKey(t.cell))).length;
 
   let card = null;
@@ -594,6 +611,7 @@ export function HiveView({ active }: { active: boolean }) {
         onPointerMove={onFieldPointerMove}
         onPointerUp={onFieldPointerUp}
         onPointerCancel={onFieldPointerUp}
+        onContextMenu={onFieldContextMenu}
         aria-label="Projects"
       >
         <div className="world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})` }}>
@@ -753,6 +771,51 @@ export function HiveView({ active }: { active: boolean }) {
               }}
             >
               Hide project
+            </button>
+          </div>
+        )}
+        {menu && menu.key === null && (
+          <div className="menu" role="menu" aria-label="Projects view" style={{ left: menu.x, top: menu.y }}>
+            <button
+              type="button"
+              role="menuitem"
+              autoFocus
+              onClick={() => {
+                setMenu(null);
+                setCamera(fitCamera());
+              }}
+            >
+              Fit <kbd>Ctrl 0</kbd>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                void useHive.getState().addProject();
+              }}
+            >
+              Add project
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                setPaint(newPaint());
+              }}
+            >
+              New region
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                void tidy();
+              }}
+            >
+              Tidy by activity
             </button>
           </div>
         )}
