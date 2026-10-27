@@ -1,7 +1,6 @@
 // Phase 7b.5's code review (2026-10-27): each test names the finding it pins. Written before the
 // fixes, and seen failing on the code as it was.
 
-import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
@@ -10,6 +9,9 @@ import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
+// Through Vite, as text: the project has no Node types (a node:fs import passed only where a
+// stray @types/node sat in a folder above the repository, and failed in CI).
+import theme from "./theme.css?raw";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -174,10 +176,9 @@ describe("RV7: the settings page closes when the view changes under it", () => {
   });
 });
 
-// A guard, not a red test: the two agree today, and this keeps them so (the tests run from ui/).
+// A guard, not a red test: the two agree today, and this keeps them so.
 describe("RV9: Hive's own conversation ground is the app's ground", () => {
   test("READ_GROUND is theme.css's --ground", () => {
-    const theme = readFileSync("src/theme.css", "utf8");
     const ground = /--ground:\s*(#[0-9a-fA-F]{6})/.exec(theme)?.[1];
     expect(ground?.toLowerCase()).toBe(READ_GROUND);
   });

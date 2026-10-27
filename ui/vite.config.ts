@@ -12,5 +12,8 @@ export default defineConfig({
   // A test that opens a session in the whole app takes about a second alone and up to 5 s with
   // the full suite running in parallel, vitest's default limit: 15 s keeps the margin (decided
   // 2026-10-25, when one flaked about one run in three). A test that hangs still fails.
-  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], testTimeout: 15_000 },
+  // Vitest gives a test an empty string for a stylesheet unless it is listed here; theme.css is
+  // read as text by the guard that keeps the conversation's default ground equal to the app's
+  // (review RV9), and no test imports it otherwise.
+  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], testTimeout: 15_000, css: { include: [/theme\.css/] } },
 });
