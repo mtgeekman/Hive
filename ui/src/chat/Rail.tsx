@@ -6,18 +6,25 @@
 // while the pointer is on it or its menu is open, so nothing moves under a click (focus left on a
 // clicked hex does not hold it: review RV14). A click opens the
 // project's latest session, as a tile click does in the Hive view; the right-click menu pins it.
+// Since Phase 7b.5 it also stands beside the Hive view (no project is current there), where the
+// pointer on a hex lifts that project's tile.
 
-import { type KeyboardEvent, type MouseEvent, useMemo, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useState } from "react";
 import { useNow } from "../clock";
 import type { Tile } from "../generated/core";
 import { ago, freshness, tint } from "../hive/fade";
 import { useHive } from "../store";
 import { keepPlaces, railCodes, railSections, type Sections } from "./railRules";
+import "./chat.css";
 
 /** The menu open on a project, where it opened, and the hex that opened it (focus goes back there). */
 type Menu = { key: string; x: number; y: number; opener: HTMLElement };
 
-export function Rail({ current }: { current: string }) {
+/** `current` is the project showing (none in the Hive view); `home` marks the Hive view's rail. */
+export function Rail({ current = null, home = false }: { current?: string | null; home?: boolean }) {
+  const setRailHover = useHive((s) => s.setRailHover);
+  // A tile lifted from the rail never outlives the rail.
+  useEffect(() => (home ? () => setRailHover(null) : undefined), [home, setRailHover]);
   const tiles = useHive((s) => s.overview?.tiles);
   const pinned = useHive((s) => s.overview?.pinned);
   const waitingList = useHive((s) => s.waiting);
@@ -87,6 +94,8 @@ export function Rail({ current }: { current: string }) {
         aria-current={here ? "true" : undefined}
         title={open ? undefined : tile.name}
         onClick={() => openProject(tile.key)}
+        onPointerEnter={home ? () => setRailHover(tile.key) : undefined}
+        onPointerLeave={home ? () => setRailHover(null) : undefined}
         onContextMenu={(e) => onContextMenu(tile, e)}
         onKeyDown={(e) => onKeyDown(tile, e)}
       >

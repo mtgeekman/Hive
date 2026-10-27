@@ -8,6 +8,7 @@ import type { CloseAsked } from "./ipc";
 import { Palette } from "./palette/Palette";
 import { ChatView } from "./chat/ChatView";
 import { ImageViewer } from "./chat/Images";
+import { Rail } from "./chat/Rail";
 import { type HiveStore, projectName, useHive } from "./store";
 import { TerminalDock } from "./terminal/TerminalDock";
 import "./shell.css";
@@ -109,7 +110,12 @@ export function App() {
       <Header />
       <Banners />
       <div className="view" hidden={view.kind !== "hive"}>
-        <HiveView active={view.kind === "hive"} />
+        <div className="hive-home">
+          {view.kind === "hive" && <Rail home />}
+          <div className="hive-main">
+            <HiveView active={view.kind === "hive"} />
+          </div>
+        </div>
       </div>
       {view.kind === "focus" && (
         <div className="view">

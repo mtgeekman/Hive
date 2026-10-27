@@ -128,6 +128,7 @@ export function HiveView({ active }: { active: boolean }) {
   const pinnedList = useHive((s) => s.overview?.pinned);
   const pinnedProjects = useMemo(() => new Set(pinnedList ?? []), [pinnedList]);
   const setPinned = useHive((s) => s.setPinned);
+  const railHover = useHive((s) => s.railHover);
   const everyCell = useMemo(
     () => [...tiles.map((t) => t.cell), ...regions.flatMap((r) => r.cells)],
     [tiles, regions],
@@ -677,7 +678,7 @@ export function HiveView({ active }: { active: boolean }) {
               key={tile.key}
               tile={tile}
               now={now}
-              lifted={hover === tile.key && !dragging}
+              lifted={(hover === tile.key || railHover === tile.key) && !dragging}
               waiting={waitingProjects.has(tile.key)}
               pinned={pinnedProjects.has(tile.key)}
               flash={flash === tile.key}

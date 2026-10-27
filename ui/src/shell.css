@@ -202,6 +202,20 @@
   flex-direction: column;
 }
 
+/* The Hive view with the project rail beside it (Phase 7b.5): the field and its footer take the rest. */
+.hive-home {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.hive-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .footer {
   display: flex;
   flex-wrap: wrap;

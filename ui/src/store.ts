@@ -191,6 +191,8 @@ export type HiveStore = {
   view: View;
   sessions: Record<string, SessionState>;
   paletteOpen: boolean;
+  /** The project whose rail hex the pointer is on, in the Hive view: its tile is lifted. */
+  railHover: string | null;
   reveal: Reveal | null;
   /**
    * Side jobs running in Hive's sessions, and sessions waiting on the user (a permission card),
@@ -259,6 +261,7 @@ export type HiveStore = {
   back(): void;
   revealProject(key: string): void;
   setPaletteOpen(open: boolean): void;
+  setRailHover(key: string | null): void;
   dismissVersion(): void;
   dismissError(): void;
   loadPayload(session: string, source: PayloadRef): void;
@@ -682,6 +685,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     view: { kind: "hive" },
     sessions: {},
     paletteOpen: false,
+    railHover: null,
     reveal: null,
     sideJobs: 0,
     waiting: [],
@@ -859,6 +863,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
 
     setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
+    setRailHover: (railHover) => set({ railHover }),
     dismissVersion: () => set({ versionDismissed: true }),
     dismissError: () => set({ error: null }),
 
