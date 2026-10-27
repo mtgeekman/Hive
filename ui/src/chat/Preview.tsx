@@ -34,6 +34,32 @@ function inOrder<T>(call: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/**
+ * Where the page goes next, while a placement waits in the queue: a newer one replaces it, so a
+ * resize drag sends the newest spot once the shell answers, not every frame's (re-review RR2: a
+ * hide no longer waits behind a row of stale placements).
+ */
+let placeWaiting: PreviewRect | null = null;
+function placeLatest(at: PreviewRect) {
+  const queued = placeWaiting !== null;
+  placeWaiting = at;
+  if (queued) return;
+  void inOrder(() => {
+    const newest = placeWaiting ?? at;
+    placeWaiting = null;
+    return ipc().previewPlace(newest);
+  });
+}
+
+/** An address as the page reports it (`http://localhost:3000` loads as `.../`), or null. */
+function href(address: string): string | null {
+  try {
+    return new URL(address).href;
+  } catch {
+    return null;
+  }
+}
+
 export function PreviewPane({ project }: { project: string }) {
   const kept = useHive((s) => s.settings?.previews?.[project] ?? null);
   const covered = useHive((s) => s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null);
@@ -41,6 +67,11 @@ export function PreviewPane({ project }: { project: string }) {
   const setPreviewAddress = useHive((s) => s.setPreviewAddress);
   const openLink = useHive((s) => s.openLink);
   const surface = useRef<HTMLDivElement>(null);
+  // The address the page has, as it reported it, and the one a navigation Hive started is going
+  // to: a late event from the page before a switch (a redirect under way) is not the new
+  // project's, even when that project keeps an address of its own (re-review RR1).
+  const loaded = useRef<string | null>(null);
+  const awaiting = useRef<string | null>(null);
   const [typed, setTyped] = useState(kept ?? "");
   const [refused, setRefused] = useState<string | null>(null);
   const showing = kept !== null && !covered;
@@ -59,6 +90,9 @@ export function PreviewPane({ project }: { project: string }) {
     if (!el) return;
     if (showing && kept !== null) {
       const at = rectOf(el);
+      // A new address starts a navigation: events until it are the page before (re-review RR1).
+      const target = href(kept);
+      if (target !== loaded.current) awaiting.current = target;
       void inOrder(() => ipc().previewShow(kept, at)).catch((e: unknown) => setRefused(String(e)));
     } else void inOrder(() => ipc().previewHide());
   }, [showing, kept]);
@@ -76,7 +110,7 @@ export function PreviewPane({ project }: { project: string }) {
       const at = rectOf(el);
       if (!sameRect(at, placed)) {
         placed = at;
-        void inOrder(() => ipc().previewPlace(at));
+        placeLatest(at);
       }
       frame = requestAnimationFrame(follow);
     });
@@ -97,6 +131,12 @@ export function PreviewPane({ project }: { project: string }) {
     void ipc()
       .onPreviewUrl((url) => {
         if (!showingNow.current) return;
+        const at = href(url);
+        if (awaiting.current !== null) {
+          if (at !== awaiting.current) return;
+          awaiting.current = null;
+        }
+        loaded.current = at;
         setTyped(url);
         const s = useHive.getState();
         if (previewable(url) && s.settings?.previews?.[projectNow.current] !== url) void s.setPreviewAddress(projectNow.current, url);

@@ -382,17 +382,27 @@ export const useHive = create<HiveStore>()((set, get) => {
    */
   const noteSaves = new Map<string, { sent: number; taken: number }>();
 
-  /** Changes the settings shown, and keeps the change over the file's read. */
+  /** Each setting's choices sent so far, so an older answer knows a newer choice was made. */
+  const choices = new Map<keyof Settings, number>();
+
   /**
    * Sends a choice already shown (`pick`) to the shell; when the shell answers with an error,
    * shows it and puts the settings back to what core holds (review RV5): a refused choice was not
    * kept and must not show as chosen, while one core kept for the run but could not save stays.
+   * When a newer choice of the same setting has been sent since, its own answer decides, so an
+   * older failure reads nothing back over it (re-review RR3).
    */
   async function kept(keys: (keyof Settings)[], send: () => Promise<Settings>) {
+    const mine = keys.map((k) => {
+      const n = (choices.get(k) ?? 0) + 1;
+      choices.set(k, n);
+      return n;
+    });
     try {
       await send();
     } catch (e) {
       set({ error: errorText(e) });
+      if (keys.some((k, i) => choices.get(k) !== mine[i])) return;
       try {
         const held = await ipc().settings();
         const picked = { ...get().picked };
@@ -404,6 +414,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     }
   }
 
+  /** Changes the settings shown, and keeps the change over the file's read. */
   function pick(change: Partial<Settings>) {
     set({ picked: { ...get().picked, ...change }, settings: { ...(get().settings ?? NO_SETTINGS), ...change } });
   }
