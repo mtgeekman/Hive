@@ -706,31 +706,20 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// What a screenshot says with its picture (7b.6 review finding 10): the page's size in CSS
-/// pixels, which click and type take from the top left of what shows, and the picture's own size
-/// when it differs (a scaled display), with how to turn a point read off the picture into one.
+/// pixels, which click and type take from the top left of what shows, and the picture's own. A
+/// point read off the picture is given as a share of its width and height, since the model may see
+/// the picture at another size than WebView2 drew it (re-review RR5: a large one is scaled down).
 fn drawn(here: &Value, picture: Option<(u32, u32)>) -> String {
-    let page = format!(
-        "The page at {}, as drawn: {} x {} CSS pixels",
+    let (width, height) = (&here["width"], &here["height"]);
+    let size = picture
+        .map(|(wide, high)| format!(", in a {wide} x {high} picture"))
+        .unwrap_or_default();
+    format!(
+        "The page at {}, as drawn: {width} x {height} CSS pixels{size}. click and type take CSS \
+         pixels from the top left of what shows: for a point seen in the picture, take where it \
+         sits as a share of the picture's width and height and multiply by {width} and {height}.",
         here["url"].as_str().unwrap_or("its address"),
-        here["width"],
-        here["height"]
-    );
-    match (picture, here["width"].as_f64()) {
-        (Some((wide, high)), Some(width))
-            if width > 0.0 && (f64::from(wide) - width).abs() >= 1.0 =>
-        {
-            format!(
-                "{page}, in a {wide} x {high} picture. click and type take CSS pixels from the top \
-                 left of what shows: multiply by {:.3} a point read off the picture.",
-                width / f64::from(wide)
-            )
-        }
-        (Some(_), _) => format!(
-            "{page}, one CSS pixel each in the picture; click and type take them from the top left \
-             of what shows."
-        ),
-        (None, _) => format!("{page}."),
-    }
+    )
 }
 
 /// WebView2's own picture of the page, through its controller: the one `cfg(windows)` site in
@@ -827,21 +816,25 @@ mod tests {
         );
     }
 
-    /// Review finding 10: the picture is WebView2's, in its own pixels, while click and type take
-    /// CSS pixels from the top left of the page's visible part. The screenshot says both sizes and
-    /// how to turn one into the other when they differ.
+    /// Review finding 10, as re-review RR5 corrected it: the picture is WebView2's, in its own
+    /// pixels, and the model may see it smaller still (a large picture is scaled down before it
+    /// reads it), while click and type take CSS pixels from the top left of what shows. So the
+    /// screenshot gives a point as a share of the picture's width and height, which holds at any
+    /// size, and both sizes.
     #[test]
     fn rv10_a_screenshot_says_how_its_pixels_meet_the_pages() {
         let here = json!({"url": "http://localhost:3000/", "width": 800, "height": 600});
-        let scaled = drawn(&here, Some((1200, 900)));
-        assert!(scaled.contains("800 x 600 CSS pixels"), "{scaled}");
-        assert!(scaled.contains("1200 x 900"), "{scaled}");
-        assert!(scaled.contains("multiply by 0.667"), "{scaled}");
-        let plain = drawn(&here, Some((800, 600)));
-        assert!(plain.contains("one CSS pixel each"), "{plain}");
-        assert!(!plain.contains("multiply"), "{plain}");
-        // A picture whose size cannot be read says the page's alone.
-        assert!(drawn(&here, None).contains("800 x 600 CSS pixels"));
+        for picture in [Some((1200, 900)), Some((800, 600)), None] {
+            let said = drawn(&here, picture);
+            assert!(said.contains("800 x 600 CSS pixels"), "{said}");
+            assert!(
+                said.contains("as a share of the picture's width and height"),
+                "{said}"
+            );
+            assert!(said.contains("multiply by 800 and 600"), "{said}");
+            assert!(!said.contains("0.667"), "no factor of pixels: {said}");
+        }
+        assert!(drawn(&here, Some((1200, 900))).contains("a 1200 x 900 picture"));
     }
 
     #[test]
