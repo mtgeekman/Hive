@@ -209,15 +209,6 @@ export function SettingsPage() {
           </div>
           {!readable && <p className="settings-note warn">Text may be hard to read on this background.</p>}
 
-          <label className="settings-row">
-            <span>A link clicked opens in</span>
-            <select value={linkClick} onChange={(e) => void setLinkClick(e.target.value === "preview" ? "preview" : "browser")}>
-              <option value="browser">Your browser</option>
-              <option value="preview">The preview beside the session</option>
-            </select>
-          </label>
-          <p className="settings-note">A right click on a link offers both. Links that are not web addresses, and links outside a session, open in the browser.</p>
-
           <div className="settings-preview" style={chatLook(settings)} aria-label="Preview">
             <div className="settings-preview-ground">
               <div className="prompt-bubble">How does the rail decide its order?</div>
@@ -226,6 +217,15 @@ export function SettingsPage() {
               </div>
             </div>
           </div>
+
+          <label className="settings-row">
+            <span>A link clicked opens in</span>
+            <select value={linkClick} onChange={(e) => void setLinkClick(e.target.value === "preview" ? "preview" : "browser")}>
+              <option value="browser">Your browser</option>
+              <option value="preview">The preview beside the session</option>
+            </select>
+          </label>
+          <p className="settings-note">A right click on a link offers both. Links that are not web addresses, and links outside a session, open in the browser.</p>
         </section>
 
         <section className="settings-section" aria-labelledby="settings-terminal">

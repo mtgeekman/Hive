@@ -838,8 +838,8 @@ export function createFake(options: FakeOptions = {}): Fake {
     // (`settings::key_problem` holds them all), with core's words.
     async setTerminalKey(combo) {
       fake.calls.push(`setTerminalKey ${combo}`);
-      if (combo !== null && /^Ctrl\+Key[A-Z]$/.test(combo)) throw "Ctrl with a letter alone is a control character the terminal's shell reads";
       if (combo !== null && /^(Ctrl\+(Shift\+|Alt\+)?)KeyK$/.test(combo)) throw "Ctrl+K opens Hive's search";
+      if (combo !== null && /^Ctrl\+Key[A-Z]$/.test(combo)) throw "Ctrl with a letter alone is a control character the terminal's shell reads";
       if (combo !== null && /^(Shift\+)?Key[A-Z]$/.test(combo)) throw "a key that types text needs Ctrl or Alt";
       fake.settingsState = { ...fake.settingsState, version: 4, terminalKey: combo === "Ctrl+Backquote" ? null : combo };
       return structuredClone(fake.settingsState);
