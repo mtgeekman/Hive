@@ -124,6 +124,17 @@
   opacity: 0.55;
 }
 
+/* Wide enough for 100% so the chip keeps its width as the numbers change. */
+.usage-percent {
+  min-width: 4ch;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chip.usage.stale .usage-percent {
+  color: var(--text-faint);
+}
+
 .chip .side-job {
   width: 9px;
   height: 10px;

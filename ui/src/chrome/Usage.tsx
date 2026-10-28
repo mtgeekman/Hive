@@ -72,6 +72,8 @@ function Window({ name, long, window, seenMs, current, now }: { name: string; lo
       >
         <span style={{ width: `${percent}%` }} />
       </span>
+      {/* The share used beside the bar (Phase 7b.6, item 37); the meter already says it aloud. */}
+      <span className="usage-percent" aria-hidden="true">{`${percent}%`}</span>
     </span>
   );
 }
