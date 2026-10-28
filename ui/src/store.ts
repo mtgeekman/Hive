@@ -1290,8 +1290,12 @@ export const useHive = create<HiveStore>()((set, get) => {
       engineCommand(() => ipc().answer(session, requestId, choice));
     },
     answerSite(session, requestId, answer) {
-      engineCommand(() => ipc().answerSite(session, requestId, answer));
-      if (answer === "always") void get().setOpenSite(session, true);
+      // Always allow is kept only once the engine took the answer: a card it withdrew (the turn
+      // ended as the user clicked) keeps nothing (7b.6 re-review RR6).
+      engineCommand(async () => {
+        await ipc().answerSite(session, requestId, answer);
+        if (answer === "always") await get().setOpenSite(session, true);
+      });
     },
     async setOpenSite(session, open) {
       const others = (get().settings?.openSites ?? []).filter((s) => s !== session);

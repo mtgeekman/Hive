@@ -131,6 +131,23 @@ describe("review finding 2: Always allow on a site card, kept by session, taken 
     expect(fake.settingsState.openSites).toEqual([]);
   });
 
+  test("re-review RR6: Always allow on a card the engine no longer holds keeps nothing", async () => {
+    const session = await atlas();
+    act(() => void fake.live.askSite(session, "https://docs.hive.localhost/guide"));
+    const card = await screen.findByRole("region", { name: "Open docs.hive.localhost in the preview?" });
+    // The turn ends as the user clicks: the engine has withdrawn the card.
+    const answer = fake.answerSite.bind(fake);
+    fake.answerSite = async () => {
+      throw "That site card was already answered or withdrawn.";
+    };
+    fireEvent.click(within(card).getByRole("button", { name: "Always allow" }));
+    await waitFor(() => expect(useHive.getState().error).toBe("That site card was already answered or withdrawn."));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(fake.calls.filter((c) => c.startsWith("setOpenSite"))).toEqual([]);
+    expect(fake.settingsState.openSites).toEqual([]);
+    fake.answerSite = answer;
+  });
+
   test("another session's leave shows nothing on this one", async () => {
     fake.settingsState = { ...fake.settingsState, openSites: ["some-other-session"] };
     await atlas();
