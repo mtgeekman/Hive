@@ -84,6 +84,13 @@ impl Nav {
         }
     }
 
+    /// Whether a load the shell asked for another address than `to` is under way: the pane asked
+    /// for `to` while the page is there must then ask again, or the load would take the page
+    /// away from it (third round T3).
+    pub fn bound_elsewhere(&self, to: &Url) -> bool {
+        self.pending.as_ref().is_some_and(|p| &p.to != to)
+    }
+
     /// Whether the page is already on its way to `to`: WebView2 says the page's old address until
     /// the new document starts, so the pane showing it there must not send it again (review
     /// finding 3).
@@ -238,6 +245,24 @@ mod tests {
         nav.started();
         assert_eq!(told(&mut nav, slow), 1);
         assert_eq!(second.try_recv().unwrap(), slow);
+    }
+
+    /// Third round T3: the user gives X, then W, where the page is, before X loads: X's load is
+    /// under way, so W is asked again, or the page would end on X.
+    #[test]
+    fn t3_a_load_to_another_address_under_way_is_seen() {
+        let mut nav = Nav::default();
+        let (w, x) = (
+            url("http://localhost:3000/w"),
+            url("http://localhost:3000/x"),
+        );
+        assert!(!nav.bound_elsewhere(&w));
+        nav.ask(x.clone(), Some(w.clone()), None);
+        assert!(nav.bound_elsewhere(&w));
+        assert!(!nav.bound_elsewhere(&x), "on its way there is heading_to's");
+        nav.started();
+        nav.finished("http://localhost:3000/x");
+        assert!(!nav.bound_elsewhere(&w));
     }
 
     /// Review finding 6: an address that differs from the page's only in its fragment is a move

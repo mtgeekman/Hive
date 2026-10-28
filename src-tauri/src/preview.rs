@@ -304,12 +304,16 @@ pub async fn preview_show(
         return make(&app, &project, &label, url, at, true).map(|_| true);
     };
     let here = webview.url().ok();
-    let heading = pages(&app)
+    let (heading, elsewhere) = pages(&app)
         .navs
         .get(webview.label())
-        .is_some_and(|nav| nav.heading_to(&url));
-    let coming = go && (heading || here.as_ref() != Some(&url));
-    if go && !heading && here.as_ref() != Some(&url) {
+        .map_or((false, false), |nav| {
+            (nav.heading_to(&url), nav.bound_elsewhere(&url))
+        });
+    // At the address with a load to another under way (third round T3), it is asked again.
+    let ask = go && !heading && (here.as_ref() != Some(&url) || elsewhere);
+    let coming = ask || (go && heading);
+    if ask {
         pages(&app)
             .navs
             .entry(webview.label().to_owned())
