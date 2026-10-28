@@ -276,6 +276,21 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Lets a session's preview tools open any host, or takes it back (7b.6 review finding 2,
+    /// decided 2026-10-28: a site card's Always allow, kept across restarts by session id). The
+    /// change holds for this run even when the file cannot be written, which the error says.
+    pub fn set_open_site(&mut self, session: &str, open: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| {
+            if open {
+                s.open_sites.insert(session.to_owned());
+            } else {
+                s.open_sites.remove(session);
+            }
+        });
+        saved.map_err(|e| format!("the choice holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Keeps the preview pane's address in a project (Phase 7b.5): the pane opens there next
     /// time. Refused for a key that names no project, or an address that is not http or https
     /// (decided 2026-10-27); an empty address forgets it. The change holds for this run even when

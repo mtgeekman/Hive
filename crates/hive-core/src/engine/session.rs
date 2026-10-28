@@ -15,9 +15,9 @@ use serde_json::Value;
 use super::pool::Slot;
 use super::{
     Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process, Question,
-    Refusal, Remote, SentPrompt, SessionInfo, SiteCard, TextDelta, Turn,
+    Refusal, Remote, SentPrompt, SessionInfo, SiteAnswer, SiteCard, TextDelta, Turn,
 };
-use crate::preview_tools::{self, Handled, Outcome, PreviewTool};
+use crate::preview_tools::{self, Handled, Hosts, Outcome, PreviewTool};
 use crate::render::PREVIEW_BYTES;
 
 /// The bridge states that end Remote Control (the 2.1.305 CLI's): an organization's policy turning
@@ -44,10 +44,11 @@ pub(super) enum Effect {
     Usage(hive_protocol::event::UsageWindows),
     /// What fills the context, as `get_context_usage` answered.
     Context(Box<hive_protocol::control::ContextUsage>),
-    /// A preview tool call for the shell to run (Phase 7b.6).
+    /// A preview tool call for the shell to run (Phase 7b.6), on a page on one of `hosts` only.
     Preview {
         request_id: String,
         tool: PreviewTool,
+        hosts: Hosts,
     },
 }
 
@@ -84,6 +85,10 @@ pub(super) struct LiveSession {
     /// Hosts the user allowed this process's preview calls to open (decided 2026-10-28: for the
     /// rest of the run).
     allowed_hosts: HashSet<String>,
+    /// The user chose Always allow for this session (7b.6 review finding 2): its preview opens
+    /// any host. The session's, kept in Hive's settings and set by the owner, so a process's end
+    /// leaves it.
+    pub any_host: bool,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -111,6 +116,7 @@ impl LiveSession {
             previewing: HashMap::new(),
             site_waiting: HashMap::new(),
             allowed_hosts: HashSet::new(),
+            any_host: false,
         }
     }
 
@@ -622,9 +628,8 @@ impl LiveSession {
             }
             Handled::Call { id, tool } => {
                 if let PreviewTool::Navigate { url } = &tool
-                    && !preview_tools::is_local(url)
+                    && !self.hosts().allows(url)
                     && let Some(host) = preview_tools::host(url)
-                    && !self.allowed_hosts.contains(&host)
                 {
                     self.state.sites.push(SiteCard {
                         request_id: request_id.to_owned(),
@@ -640,9 +645,25 @@ impl LiveSession {
                 vec![Effect::Preview {
                     request_id: request_id.to_owned(),
                     tool,
+                    hosts: self.hosts(),
                 }]
             }
         }
+    }
+
+    /// The hosts this session's preview calls may act on (review finding 2).
+    fn hosts(&self) -> Hosts {
+        if self.any_host {
+            Hosts::Any
+        } else {
+            Hosts::Only(self.allowed_hosts.iter().cloned().collect())
+        }
+    }
+
+    /// Always allow turned on or off for this session, as Hive's settings hold it (review
+    /// finding 2): from the owner at a start, and when the user changes it.
+    pub fn set_any_host(&mut self, on: bool) {
+        self.any_host = on;
     }
 
     /// What a preview call the shell ran came to: the call's result, to the process.
@@ -659,10 +680,15 @@ impl LiveSession {
         Ok(vec![Effect::Send(Outbound::Answer(answer))])
     }
 
-    /// The user's word on a site card: allowed, the host is allowed for the rest of this run and
-    /// its page opens, with every other page waiting on that host (review finding 7); refused,
+    /// The user's word on a site card. Allowed, the host is allowed for the rest of this run;
+    /// always allowed, any host is, for the session (review finding 2). Either way the card's page
+    /// opens, with every other page waiting on a host now allowed (review finding 7). Refused,
     /// the session is told so, and only that card is answered.
-    pub fn answer_site(&mut self, request_id: &str, allow: bool) -> Result<Vec<Effect>, String> {
+    pub fn answer_site(
+        &mut self,
+        request_id: &str,
+        answer: SiteAnswer,
+    ) -> Result<Vec<Effect>, String> {
         let (id, tool) = self
             .site_waiting
             .remove(request_id)
@@ -675,31 +701,42 @@ impl LiveSession {
             .map(|i| self.state.sites.remove(i));
         self.changed = true;
         let host = card.map(|c| c.host).unwrap_or_default();
-        if !allow {
-            let why = format!("The user did not allow the preview to open {host}.");
-            let answer = Answer::mcp(request_id, preview_tools::result(&id, &Outcome::Error(why)));
-            return Ok(vec![Effect::Send(Outbound::Answer(answer))]);
+        match answer {
+            SiteAnswer::Deny => {
+                let why = format!("The user did not allow the preview to open {host}.");
+                let answer =
+                    Answer::mcp(request_id, preview_tools::result(&id, &Outcome::Error(why)));
+                return Ok(vec![Effect::Send(Outbound::Answer(answer))]);
+            }
+            SiteAnswer::Allow => {
+                self.allowed_hosts.insert(host);
+            }
+            SiteAnswer::Always => self.any_host = true,
         }
+        let hosts = self.hosts();
         let mut opened = vec![(request_id.to_owned(), id, tool)];
-        let same: Vec<String> = self
+        let now_allowed: Vec<String> = self
             .state
             .sites
             .iter()
-            .filter(|c| c.host == host)
+            .filter(|c| hosts.allows(&c.url))
             .map(|c| c.request_id.clone())
             .collect();
-        self.state.sites.retain(|c| c.host != host);
-        for other in same {
+        self.state.sites.retain(|c| !hosts.allows(&c.url));
+        for other in now_allowed {
             if let Some((id, tool)) = self.site_waiting.remove(&other) {
                 opened.push((other, id, tool));
             }
         }
-        self.allowed_hosts.insert(host);
         Ok(opened
             .into_iter()
             .map(|(request_id, id, tool)| {
                 self.previewing.insert(request_id.clone(), id);
-                Effect::Preview { request_id, tool }
+                Effect::Preview {
+                    request_id,
+                    tool,
+                    hosts: hosts.clone(),
+                }
             })
             .collect())
     }

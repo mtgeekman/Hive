@@ -1,9 +1,31 @@
 // What the preview tools run in a project's page (Phase 7b.6, item 34): the shell evaluates this
 // object and calls one of its functions with the call's arguments, and the function answers a
 // value WebView2 hands back as JSON. A failure is answered as { error }, since WebView2 drops a
-// script's exceptions. Only the session's own run_script code runs as given, and only on a local
-// page (the shell checks); everything else here is Hive's.
+// script's exceptions. Every call first asks `gate` in the same script, so the page cannot change
+// between the check and the act (7b.6 review findings 2 and 8). Only the session's own run_script
+// code runs as given, and only on a local page (`start` checks); everything else here is Hive's.
 ({
+  /** Whether a document is on this machine: localhost, a name under .localhost, 127.0.0.1 or
+   * [::1], as core's `preview_tools::is_local` reads an address. */
+  isLocal(protocol, hostname) {
+    const h = hostname.replace(/\.+$/, "");
+    return /^https?:$/.test(protocol) && (h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" || h === "[::1]");
+  },
+
+  /** Whether a session may act on a document at `protocol` and `hostname`: one on this machine,
+   * one on a host the user allowed it (`hosts`, null for any host), or one that is no site's (a
+   * blank page, the browser's own error page). */
+  allows(protocol, hostname, hosts) {
+    if (!/^https?:$/.test(protocol) || hosts === null || this.isLocal(protocol, hostname)) return true;
+    const h = hostname.replace(/\.+$/, "");
+    return hosts.some((a) => a.replace(/\.+$/, "") === h);
+  },
+
+  /** `null` when the session may act on this page, else the host it may not (review finding 2). */
+  gate(hosts) {
+    return this.allows(location.protocol, location.hostname, hosts) ? null : { blocked: location.host };
+  },
+
   /** The element a click or a typing names: a ref from read, a CSS selector, or a point. */
   find(t) {
     if (t.ref != null) {
@@ -162,8 +184,12 @@
   },
 
   /** Starts the session's script as job `id`: its last expression's value, a promise waited
-   * for. */
+   * for. Only on a local page (decided 2026-10-28), checked here, in the document the script
+   * would run in (review finding 8). */
   start(id, code) {
+    if (!this.isLocal(location.protocol, location.hostname)) {
+      return { error: "run_script runs only on a local page (localhost and the like); this page is on " + location.host + "." };
+    }
     const jobs = (window.__hiveJobs = window.__hiveJobs || {});
     const settle = (out) => {
       jobs[id] = Object.assign({ done: true }, out);
@@ -186,7 +212,7 @@
     } catch (e) {
       settle({ error: String((e && e.stack) || e) });
     }
-    return true;
+    return { ok: true };
   },
 
   /** Job `id` once it has settled, taken; `null` while it runs. */

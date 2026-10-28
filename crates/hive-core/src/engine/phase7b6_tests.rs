@@ -10,6 +10,7 @@ use std::time::Instant;
 use hive_protocol::{Answer, AnswerBody, Event, Outbound, PermissionAnswer, parse};
 use serde_json::{Value, json};
 
+use super::SiteAnswer;
 use super::session::{Effect, LiveSession};
 use crate::preview_tools::{Outcome, PreviewTool, SERVER};
 
@@ -63,7 +64,11 @@ pub(super) fn replied(effects: &[Effect], request_id: &str) -> Value {
 
 pub(super) fn preview(effects: &[Effect]) -> (String, PreviewTool) {
     match effects {
-        [Effect::Preview { request_id, tool }] => (request_id.clone(), tool.clone()),
+        [
+            Effect::Preview {
+                request_id, tool, ..
+            },
+        ] => (request_id.clone(), tool.clone()),
         other => panic!("one preview call: {other:?}"),
     }
 }
@@ -229,7 +234,7 @@ fn another_host_waits_on_a_site_card_once_for_the_run() {
     assert!(s.state.needs_you(), "the taskbar and the tile say so");
     assert!(s.slot().blocked, "the warm pool keeps it");
 
-    let opened = s.answer_site("c1", true).unwrap();
+    let opened = s.answer_site("c1", SiteAnswer::Allow).unwrap();
     assert_eq!(preview(&opened).0, "c1");
     assert!(s.state.sites.is_empty() && !s.state.needs_you());
     s.preview_done("c1", &Outcome::Text("Loaded".into()))
@@ -257,7 +262,10 @@ fn another_host_waits_on_a_site_card_once_for_the_run() {
         now,
     );
     assert_eq!(preview(&local).0, "c3");
-    assert!(s.answer_site("c1", true).is_err(), "answered already");
+    assert!(
+        s.answer_site("c1", SiteAnswer::Allow).is_err(),
+        "answered already"
+    );
 }
 
 #[test]
@@ -268,7 +276,7 @@ fn a_refused_site_tells_the_session_and_allows_nothing() {
         call("c1", 2, "navigate", json!({"url": "https://example.com/"})),
         now,
     );
-    let refused = s.answer_site("c1", false).unwrap();
+    let refused = s.answer_site("c1", SiteAnswer::Deny).unwrap();
     let reply = replied(&refused, "c1");
     assert_eq!(reply["result"]["isError"], true);
     assert_eq!(
@@ -309,7 +317,7 @@ fn a_cancel_drops_the_card_or_the_call_it_names() {
         json!({"jsonrpc": "2.0", "result": {}})
     );
     assert!(s.state.sites.is_empty(), "the card is gone");
-    assert!(s.answer_site("c1", true).is_err());
+    assert!(s.answer_site("c1", SiteAnswer::Allow).is_err());
     s.on_event(cancel(3), now);
     assert!(
         s.preview_done("c2", &Outcome::Text("late".into())).is_err(),
@@ -325,7 +333,7 @@ fn the_process_ending_clears_the_cards_the_calls_and_the_hosts_allowed() {
         call("c1", 2, "navigate", json!({"url": "https://a.example/"})),
         now,
     );
-    s.answer_site("c1", true).unwrap();
+    s.answer_site("c1", SiteAnswer::Allow).unwrap();
     s.on_event(
         call("c2", 3, "navigate", json!({"url": "https://b.example/"})),
         now,

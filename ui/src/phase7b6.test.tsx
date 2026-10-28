@@ -322,11 +322,11 @@ describe("item 34: the preview as a session's tools, in the UI", () => {
     // The session waits on the user, as with any card.
     expect(screen.getAllByText("Needs you").length).toBeGreaterThan(0);
     fireEvent.click(within(card).getByRole("button", { name: "Allow docs.hive.localhost" }));
-    await waitFor(() => expect(fake.calls).toContain(`answerSite ${session} site-1 true`));
+    await waitFor(() => expect(fake.calls).toContain(`answerSite ${session} site-1 allow`));
     await waitFor(() => expect(screen.queryByRole("region", { name: /in the preview\?$/ })).toBeNull());
     act(() => void fake.live.askSite(session, "https://other.hive.localhost/"));
     fireEvent.click(within(await screen.findByRole("region", { name: "Open other.hive.localhost in the preview?" })).getByRole("button", { name: "Don't allow" }));
-    await waitFor(() => expect(fake.calls).toContain(`answerSite ${session} site-2 false`));
+    await waitFor(() => expect(fake.calls).toContain(`answerSite ${session} site-2 deny`));
   });
 
   test("a session's call in the project in view keeps the address and opens the pane there", async () => {

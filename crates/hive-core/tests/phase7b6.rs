@@ -125,3 +125,22 @@ fn a_choice_that_cannot_be_kept_is_refused_and_changes_nothing() {
     state.set_composer_height(Some(52)).unwrap();
     state.set_composer_height(Some(2000)).unwrap();
 }
+
+/// 7b.6 review finding 2: a session's Always allow (its preview may open any host) is kept by the
+/// session's id across a restart (decided 2026-10-28), and the right panel's Stop takes it back.
+#[test]
+fn rv2_a_sessions_always_allow_is_kept_across_a_restart() {
+    let r = Root::new();
+    let mut state = r.open();
+    let shown = state.set_open_site("s1", true).unwrap();
+    assert!(shown.open_sites.contains("s1"));
+    state.set_open_site("s2", true).unwrap();
+    state.set_open_site("s2", true).unwrap();
+    assert_eq!(r.file()["openSites"], serde_json::json!(["s1", "s2"]));
+    drop(state);
+    let mut again = r.open();
+    assert_eq!(again.settings().open_sites.len(), 2);
+    let off = again.set_open_site("s1", false).unwrap();
+    assert_eq!(off.open_sites.iter().collect::<Vec<_>>(), ["s2"]);
+    assert_eq!(r.file()["openSites"], serde_json::json!(["s2"]));
+}

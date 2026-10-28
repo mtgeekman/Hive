@@ -12,6 +12,7 @@ import type {
   PlanUsage,
   Question,
   SessionPage,
+  SiteAnswer,
   SiteCard,
   Target,
   TextDelta,
@@ -25,7 +26,7 @@ export type FakeLive = {
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
   /** The user's word on a preview site card, as the engine takes it (Phase 7b.6). */
-  answerSite(session: string, requestId: string, allow: boolean): void;
+  answerSite(session: string, requestId: string, answer: SiteAnswer): void;
   interrupt(session: string): Promise<void>;
   setModel(session: string, model: string): Promise<void>;
   setEffort(session: string, level: string): Promise<void>;
@@ -293,11 +294,15 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         setTimeout(() => live.reply(session, `You answered. ${said.join("; ")}`), 400);
       }
     },
-    answerSite(session, requestId, allow) {
+    answerSite(session, requestId, answer) {
       const current = state(session);
-      if (!current.sites.some((s) => s.requestId === requestId)) throw "That site card was already answered or withdrawn.";
-      current.sites = current.sites.filter((s) => s.requestId !== requestId);
-      calls.push(`site ${allow ? "allowed" : "refused"}`);
+      const card = current.sites.find((s) => s.requestId === requestId);
+      if (!card) throw "That site card was already answered or withdrawn.";
+      // As the engine: an allow opens every page waiting on the host, always every page waiting.
+      current.sites = current.sites.filter(
+        (s) => s.requestId !== requestId && (answer === "deny" || (answer === "allow" && s.host !== card.host)),
+      );
+      calls.push(`site ${answer === "deny" ? "refused" : answer === "always" ? "always allowed" : "allowed"}`);
       emit(session);
     },
     async interrupt(session) {

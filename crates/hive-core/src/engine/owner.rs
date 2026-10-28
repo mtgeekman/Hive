@@ -1,7 +1,7 @@
 //! The owner task: the process driver, every child, the check before a resume, and the timers
 //! (Hive's request timeouts, transcript follow-ups, the warm pool).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use super::pool::{self, Slot};
 use super::session::{Effect, LiveSession, now_ms};
 use super::{
     Call, Command, ContextBreakdown, EngineConfig, PlanUsage, PreviewCall, Process, Refusal,
-    Shared, Start, Target, Update, spawn_options,
+    Shared, SiteAnswer, Start, Target, Update, spawn_options,
 };
 use crate::live::{self, Live, Whereabouts};
 
@@ -50,6 +50,9 @@ struct Owner {
     internal: mpsc::UnboundedSender<Internal>,
     revision: u64,
     last_pool: Instant,
+    /// The sessions whose preview may open any host (a site card's Always allow), as Hive's
+    /// settings hold them (7b.6 review finding 2): set on each session's state as it is made.
+    open_sites: BTreeSet<String>,
 }
 
 pub(super) async fn run(
@@ -71,6 +74,7 @@ pub(super) async fn run(
         internal,
         revision: 0,
         last_pool: Instant::now(),
+        open_sites: BTreeSet::new(),
     };
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -134,10 +138,20 @@ impl Owner {
             Command::AnswerSite {
                 session,
                 request_id,
-                allow,
+                answer,
             } => {
-                let effects = self.running(&session)?.answer_site(&request_id, allow)?;
+                let effects = self.running(&session)?.answer_site(&request_id, answer)?;
+                if answer == SiteAnswer::Always {
+                    self.open_sites.insert(session.clone());
+                }
                 self.apply(&session, effects);
+                Ok(())
+            }
+            Command::OpenSites(sessions) => {
+                for (session, entry) in &mut self.entries {
+                    entry.live.set_any_host(sessions.contains(session));
+                }
+                self.open_sites = sessions;
                 Ok(())
             }
             Command::Interrupt(session) => {
@@ -224,15 +238,17 @@ impl Owner {
     /// Starts the session's process unless one runs or is starting.
     fn ensure(&mut self, target: Target, now: Instant) -> Result<(), String> {
         let session = target.session.clone();
-        let entry = self
-            .entries
-            .entry(session.clone())
-            .or_insert_with(|| Entry {
-                live: LiveSession::new(&session, now),
+        let open = self.open_sites.contains(&session);
+        let entry = self.entries.entry(session.clone()).or_insert_with(|| {
+            let mut live = LiveSession::new(&session, now);
+            live.set_any_host(open);
+            Entry {
+                live,
                 child: None,
                 target: target.clone(),
                 held: Vec::new(),
-            });
+            }
+        });
         entry.live.last_used = now;
         if entry.child.is_some() || entry.live.state.process == Process::Starting {
             return Ok(());
@@ -347,12 +363,17 @@ impl Owner {
                         .updates
                         .send(Update::Usage(PlanUsage::read(&windows, seen)));
                 }
-                Effect::Preview { request_id, tool } => {
+                Effect::Preview {
+                    request_id,
+                    tool,
+                    hosts,
+                } => {
                     let call = PreviewCall {
                         session: session.to_owned(),
                         cwd: entry.target.cwd.clone(),
                         request_id,
                         tool,
+                        hosts,
                     };
                     let _ = self.updates.send(Update::Preview(Box::new(call)));
                 }

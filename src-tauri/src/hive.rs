@@ -3,7 +3,7 @@
 //! rescans the session files every few seconds while the window is focused, and at once when
 //! it regains focus (decided at the Phase 4 open). What changes reaches the UI as events.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -171,9 +171,20 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
 
     let scanned = hive.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        scanned
-            .state
-            .fill(|| Ok(Window::new(State::open(root, &layout_dir))));
+        // The sessions whose preview may open any host, as the settings file keeps them (7b.6
+        // review finding 2), go to the engine before any session the UI starts can call a tool.
+        let mut open = BTreeSet::new();
+        scanned.state.fill(|| {
+            let state = State::open(root, &layout_dir);
+            open = state.settings().open_sites;
+            Ok(Window::new(state))
+        });
+        let engine = scanned.engine.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = engine.open_sites(open).await {
+                eprintln!("hive: the sessions allowed any site were not given to the engine: {e}");
+            }
+        });
     });
 
     let (checked, emitter) = (hive.clone(), app.clone());

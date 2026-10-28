@@ -408,7 +408,13 @@ composerHeight: number | null,
 /**
  * Since version 4 (item 38): where a plain click on a link in the chat opens it.
  */
-linkClick: LinkClick, };
+linkClick: LinkClick, 
+/**
+ * Since version 4 (7b.6 review finding 2, decided 2026-10-28): the sessions whose preview
+ * tools may open any host, by session id: a site card's Always allow, kept until the right
+ * panel's Stop takes it back.
+ */
+openSites: Array<string>, };
 
 export type LinkClick = "preview" | "browser";
 
@@ -814,6 +820,8 @@ export type SiteCard = {
  * The `mcp_message` request the call came in, which the answer goes to.
  */
 requestId: string, host: string, url: string, sinceMs: number, };
+
+export type SiteAnswer = "deny" | "allow" | "always";
 
 export type Question = { 
 /**

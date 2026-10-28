@@ -1,0 +1,113 @@
+// Phase 7b.6 code review: the preview tools' findings in the UI and in the page script each call
+// runs (`preview_page.js`, the shell's, read here as text and evaluated in the test's page).
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import pageScript from "../../src-tauri/src/preview_page.js?raw";
+import { App } from "./App";
+import { createFake, type Fake } from "./fake";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+import { findTile } from "./testTiles";
+
+const initial = useHive.getState();
+let fake: Fake;
+const NOW = Date.now();
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+  fake = createFake({ now: NOW });
+  setIpc(fake);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+type PageScript = {
+  isLocal(protocol: string, hostname: string): boolean;
+  allows(protocol: string, hostname: string, hosts: string[] | null): boolean;
+  gate(hosts: string[] | null): { blocked: string } | null;
+  start(id: number, code: string): { ok?: boolean; error?: string };
+  poll(id: number): { done: boolean; value?: unknown; error?: string } | null;
+};
+
+/** The page script as the shell evaluates it: one object. */
+function page(): PageScript {
+  return (0, eval)(pageScript) as PageScript;
+}
+
+describe("review finding 2: every tool acts only on a page on a host the session may open", () => {
+  test("this machine's pages, the hosts allowed, any host once always allowed", () => {
+    const p = page();
+    expect(p.allows("http:", "localhost", [])).toBe(true);
+    expect(p.allows("http:", "app.localhost.", [])).toBe(true);
+    expect(p.allows("http:", "127.0.0.1", [])).toBe(true);
+    expect(p.allows("http:", "[::1]", [])).toBe(true);
+    expect(p.allows("https:", "docs.example", ["docs.example"])).toBe(true);
+    expect(p.allows("https:", "docs.example.", ["docs.example"])).toBe(true);
+    expect(p.allows("https:", "evil.example", ["docs.example"])).toBe(false);
+    expect(p.allows("https:", "localhost.evil.example", [])).toBe(false);
+    expect(p.allows("https:", "evil.example", null)).toBe(true);
+    // A page that is no site's: a blank page, the browser's own error page.
+    expect(p.allows("about:", "", [])).toBe(true);
+    expect(p.allows("chrome-error:", "chromewebdata", [])).toBe(true);
+  });
+
+  test("the gate names the page's host when it refuses, and nothing when it allows", () => {
+    const p = page();
+    // The test's page is on this machine.
+    expect(p.gate([])).toBeNull();
+    p.allows = () => false;
+    expect(p.gate([])).toEqual({ blocked: location.host });
+  });
+});
+
+describe("review finding 8: run_script checks the page in the document it would run in", () => {
+  test("a script starts on a local page and is refused elsewhere", async () => {
+    const p = page();
+    expect(p.start(1, "6 * 7")).toEqual({ ok: true });
+    await waitFor(() => expect(p.poll(1)).toEqual({ done: true, value: 42 }));
+    p.isLocal = () => false;
+    const refused = p.start(2, "globalThis.__ran = true");
+    expect(refused.error).toMatch(/^run_script runs only on a local page/);
+    expect((globalThis as { __ran?: boolean }).__ran).toBeUndefined();
+  });
+});
+
+describe("review finding 2: Always allow on a site card, kept by session, taken back in the right panel", () => {
+  async function atlas() {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    const view = useHive.getState().view;
+    return view.kind === "session" ? view.session : "";
+  }
+
+  test("Always allow answers the card and keeps the session's leave; Stop takes it back", async () => {
+    const session = await atlas();
+    expect(screen.queryByText("Preview sites")).toBeNull();
+    act(() => void fake.live.askSite(session, "https://docs.hive.localhost/guide"));
+    const card = await screen.findByRole("region", { name: "Open docs.hive.localhost in the preview?" });
+    fireEvent.click(within(card).getByRole("button", { name: "Always allow" }));
+    await waitFor(() => expect(fake.calls).toContain(`answerSite ${session} site-1 always`));
+    await waitFor(() => expect(fake.calls).toContain(`setOpenSite ${session} true`));
+    expect(fake.settingsState.openSites).toEqual([session]);
+    await waitFor(() => expect(screen.queryByRole("region", { name: /in the preview\?$/ })).toBeNull());
+
+    const row = (await screen.findByText("Preview sites")).nextElementSibling as HTMLElement;
+    expect(within(row).getByText("Any site, always")).toBeDefined();
+    fireEvent.click(within(row).getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(fake.calls).toContain(`setOpenSite ${session} false`));
+    await waitFor(() => expect(screen.queryByText("Preview sites")).toBeNull());
+    expect(fake.settingsState.openSites).toEqual([]);
+  });
+
+  test("another session's leave shows nothing on this one", async () => {
+    fake.settingsState = { ...fake.settingsState, openSites: ["some-other-session"] };
+    await atlas();
+    await screen.findByRole("complementary", { name: "This session" });
+    expect(screen.queryByText("Preview sites")).toBeNull();
+  });
+});

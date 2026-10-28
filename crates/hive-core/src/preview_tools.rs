@@ -6,10 +6,13 @@
 //! The engine routes the calls ([`crate::engine`]); the shell runs them on the project's page.
 //!
 //! Where a session may go (decided 2026-10-28): any http or https address; a local one opens at
-//! once, the first visit to any other host asks the user (the engine's site card). Hosts are read
-//! as a browser reads them (WHATWG, the `url` crate), so an address cannot look local here and
-//! open elsewhere. A script of the session's own (`run_script`) runs on a local page only: on
+//! once, the first visit to any other host asks the user (the engine's site card), and Always
+//! allow on a card lets the session go anywhere. Every tool acts only on a page on a host the
+//! session may open ([`Hosts`], review finding 2). Hosts are read as a browser reads them
+//! (WHATWG, the `url` crate), so an address cannot look local here and open elsewhere. A script of the session's own (`run_script`) runs on a local page only: on
 //! another host it could send the page's data anywhere, past the host rule.
+
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
@@ -25,7 +28,9 @@ pub const READ_CHARS_MAX: u32 = 100_000;
 /// What the server tells the model about itself (MCP's `instructions`).
 const INSTRUCTIONS: &str = "These tools drive the preview pane beside this session in Hive, \
     which the user can see. Each project has its own page. Use read_page to see a page and get \
-    refs for click and type; screenshot to see it drawn.";
+    refs for click and type; screenshot to see it drawn. They act on a page on this machine, or \
+    on a host the user allowed this session: on any other host they are refused, and navigate \
+    with the page's address asks the user.";
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
@@ -273,6 +278,36 @@ pub fn is_local(address: &str) -> bool {
         let h = h.trim_end_matches('.');
         h == "localhost" || h.ends_with(".localhost") || h == "127.0.0.1" || h == "[::1]"
     })
+}
+
+/// The hosts a session's preview tools may act on (7b.6 review finding 2, decided 2026-10-28):
+/// a page on this machine always; elsewhere a host the user allowed on a site card, or any host
+/// once the user chose Always allow for the session. Each call carries them, and the shell checks
+/// the page against them in the page itself, so a click, a form or a script that took the page
+/// elsewhere gives the session nothing there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hosts {
+    Any,
+    Only(BTreeSet<String>),
+}
+
+impl Hosts {
+    /// Whether the session may open or act on a page at `address`.
+    pub fn allows(&self, address: &str) -> bool {
+        is_local(address)
+            || match self {
+                Self::Any => true,
+                Self::Only(hosts) => host(address).is_some_and(|h| hosts.contains(&h)),
+            }
+    }
+
+    /// The hosts as the page script takes them: `None` for any.
+    pub fn listed(&self) -> Option<Vec<&str>> {
+        match self {
+            Self::Any => None,
+            Self::Only(hosts) => Some(hosts.iter().map(String::as_str).collect()),
+        }
+    }
 }
 
 /// The tools, as `tools/list` answers them.

@@ -6,7 +6,7 @@
 //! be read is moved aside, a newer Hive's file is read and never overwritten). Writes replace
 //! the file through a temporary one (`layout::write_whole`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -65,6 +65,11 @@ pub struct Settings {
     /// Since version 4 (item 38): where a plain click on a link in the chat opens it.
     #[serde(default)]
     pub link_click: LinkClick,
+    /// Since version 4 (7b.6 review finding 2, decided 2026-10-28): the sessions whose preview
+    /// tools may open any host, by session id: a site card's Always allow, kept until the right
+    /// panel's Stop takes it back.
+    #[serde(default)]
+    pub open_sites: BTreeSet<String>,
 }
 
 /// Where a plain click on a link in the chat opens it (Phase 7b.6, item 38; decided 2026-10-28:

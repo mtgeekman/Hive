@@ -27,6 +27,7 @@ import {
   type SessionFacts,
   type SessionPage,
   type LinkClick,
+  type SiteAnswer,
   type Settings,
   type SideJob,
   type TerminalInfo,
@@ -107,6 +108,7 @@ const NO_SETTINGS: Settings = {
   terminalKey: null,
   composerHeight: null,
   linkClick: "browser",
+  openSites: [],
 };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
@@ -347,8 +349,13 @@ export type HiveStore = {
   /** Sends a message; false when it could not be sent (the reason is shown). */
   send(session: string, text: string, attachments: OutgoingAttachment[], resumeUnknown?: boolean): Promise<boolean>;
   answer(session: string, requestId: string, choice: Choice): void;
-  /** The user's word on a preview site card (Phase 7b.6). */
-  answerSite(session: string, requestId: string, allow: boolean): void;
+  /**
+   * The user's word on a preview site card (Phase 7b.6). Always allow is also kept for the session
+   * across restarts (7b.6 review finding 2).
+   */
+  answerSite(session: string, requestId: string, answer: SiteAnswer): void;
+  /** Lets a session's preview open any host, or takes it back (the right panel's Stop). */
+  setOpenSite(session: string, open: boolean): Promise<void>;
   /**
    * The preview pane is taking `project`'s page to `url` (an address the user gave): until the
    * page says it is loading `url`, its word of an earlier page is not kept (re-review RR1).
@@ -1277,8 +1284,14 @@ export const useHive = create<HiveStore>()((set, get) => {
     answer(session, requestId, choice) {
       engineCommand(() => ipc().answer(session, requestId, choice));
     },
-    answerSite(session, requestId, allow) {
-      engineCommand(() => ipc().answerSite(session, requestId, allow));
+    answerSite(session, requestId, answer) {
+      engineCommand(() => ipc().answerSite(session, requestId, answer));
+      if (answer === "always") void get().setOpenSite(session, true);
+    },
+    async setOpenSite(session, open) {
+      const others = (get().settings?.openSites ?? []).filter((s) => s !== session);
+      pick({ openSites: open ? [...others, session].sort() : others });
+      await kept(["openSites"], () => ipc().setOpenSite(session, open));
     },
     expectPreview(project, url) {
       const target = href(url);

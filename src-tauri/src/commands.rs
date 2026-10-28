@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use hive_core::engine::{Choice, LiveState, Outgoing, Target};
+use hive_core::engine::{Choice, LiveState, Outgoing, SiteAnswer, Target};
 use hive_core::focus::{Focus, Placement};
 use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
@@ -423,17 +423,37 @@ pub async fn answer(
 }
 
 /// The user's word on a preview site card (Phase 7b.6): allowed, the page opens and its host is
-/// allowed for the rest of the process's run.
+/// allowed for the rest of the process's run; always allowed, any host is, for the session, which
+/// the UI then keeps with `set_open_site` (7b.6 review finding 2).
 #[tauri::command]
 pub async fn answer_site(
     hive: Hold<'_>,
     session: String,
     request_id: String,
-    allow: bool,
+    answer: SiteAnswer,
 ) -> Result<(), String> {
     hive.engine()
-        .answer_site(&session, &request_id, allow)
+        .answer_site(&session, &request_id, answer)
         .await
+}
+
+/// Lets a session's preview open any host, kept across restarts, or takes it back (the right
+/// panel's Stop); the engine holds the same set at once. The change holds for this run even when
+/// the file cannot be written, which the error says.
+#[tauri::command]
+pub async fn set_open_site(
+    hive: Hold<'_>,
+    session: String,
+    open: bool,
+) -> Result<Settings, String> {
+    let (saved, sessions) = hive
+        .with_state(move |state| {
+            let saved = state.set_open_site(&session, open);
+            (saved, state.settings().open_sites)
+        })
+        .await?;
+    hive.engine().open_sites(sessions).await?;
+    saved
 }
 
 /// Stops the running turn (Stop, or Esc while the session in view works).

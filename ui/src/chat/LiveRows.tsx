@@ -182,7 +182,8 @@ export function CardRow({ session, card }: { session: string; card: PermissionCa
 /**
  * A session asked the preview to open a page on a host that is not this computer's (Phase 7b.6,
  * decided 2026-10-28): the first visit to each host waits for the user, and an allowed host stays
- * allowed until the session's process ends.
+ * allowed until the session's process ends. Always allow lets the session open any site, kept
+ * across restarts until the right panel's Stop (7b.6 review finding 2).
  */
 export function SiteRow({ session, card }: { session: string; card: SiteCard }) {
   const answerSite = useHive((s) => s.answerSite);
@@ -196,13 +197,22 @@ export function SiteRow({ session, card }: { session: string; card: SiteCard }) 
       </div>
       <pre className="card-subject mono">{card.url}</pre>
       <div className="card-why mono">
-        The session asked to open a page that is not on this computer. Allowed, it may open {card.host} until its process ends.
+        The session asked to open a page that is not on this computer. Allowed, it may open {card.host} until its process ends;
+        always allowed, any site, for this session, until you stop it in the right panel.
       </div>
       <div className="card-actions">
-        <button type="button" className="button" onClick={() => answerSite(session, card.requestId, false)}>
+        <button type="button" className="button" onClick={() => answerSite(session, card.requestId, "deny")}>
           Don't allow
         </button>
-        <button type="button" className="button accent" onClick={() => answerSite(session, card.requestId, true)}>
+        <button
+          type="button"
+          className="button"
+          title="Any site, for this session, kept when Hive restarts"
+          onClick={() => answerSite(session, card.requestId, "always")}
+        >
+          Always allow
+        </button>
+        <button type="button" className="button accent" onClick={() => answerSite(session, card.requestId, "allow")}>
           Allow {card.host}
         </button>
       </div>

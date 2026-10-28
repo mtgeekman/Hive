@@ -11,7 +11,8 @@
 //!
 //! The tools ([`run`]) act on the calling session's project's page, shown or hidden: navigate,
 //! read the page, click, type, the console, a script on a local page, and a screenshot. Each runs
-//! Hive's own script in the page (`preview_page.js`) through Tauri's `eval_with_callback`; the
+//! Hive's own script in the page (`preview_page.js`) through Tauri's `eval_with_callback`, which
+//! first checks the page is on a host the session may open (7b.6 review finding 2); the
 //! screenshot is WebView2's own, in `hive-platform`, reached from the one `cfg(windows)` site the
 //! spec allows outside it (decided 2026-10-28).
 //!
@@ -25,7 +26,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use hive_core::engine::PreviewCall;
-use hive_core::preview_tools::{self, Outcome, PreviewTool, Target};
+use hive_core::preview_tools::{Hosts, Outcome, PreviewTool, Target};
 use hive_platform::Captured;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -327,7 +328,7 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
         .with_state(move |state| state.project_key_at(&cwd))
         .await
         .unwrap_or_else(|_| call.cwd.clone());
-    let outcome = tool(&app, &project, call.tool)
+    let outcome = tool(&app, &project, call.tool, &call.hosts)
         .await
         .unwrap_or_else(Outcome::Error);
     if let Err(e) = hive
@@ -339,17 +340,22 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
     }
 }
 
-async fn tool(app: &AppHandle, project: &str, tool: PreviewTool) -> Result<Outcome, String> {
+async fn tool(
+    app: &AppHandle,
+    project: &str,
+    tool: PreviewTool,
+    hosts: &Hosts,
+) -> Result<Outcome, String> {
     let existing = || {
         page(app, project).ok_or_else(|| {
             "This project's preview has no page yet: navigate to one first.".to_owned()
         })
     };
     match tool {
-        PreviewTool::Navigate { url } => navigate(app, project, &url).await,
-        PreviewTool::ReadPage { max_chars } => read_page(&existing()?, max_chars).await,
+        PreviewTool::Navigate { url } => navigate(app, project, &url, hosts).await,
+        PreviewTool::ReadPage { max_chars } => read_page(&existing()?, hosts, max_chars).await,
         PreviewTool::Click { target } => {
-            said(call(&existing()?, "click", &[target_of(&target)]).await?)
+            said(call(&existing()?, hosts, "click", &[target_of(&target)]).await?)
         }
         PreviewTool::Type {
             target,
@@ -358,14 +364,15 @@ async fn tool(app: &AppHandle, project: &str, tool: PreviewTool) -> Result<Outco
         } => said(
             call(
                 &existing()?,
+                hosts,
                 "type",
                 &[target_of(&target), json!(text), json!(submit)],
             )
             .await?,
         ),
-        PreviewTool::Console { errors_only } => console(&existing()?, errors_only).await,
-        PreviewTool::RunScript { code } => run_script(&existing()?, &code).await,
-        PreviewTool::Screenshot => screenshot(&existing()?).await,
+        PreviewTool::Console { errors_only } => console(&existing()?, hosts, errors_only).await,
+        PreviewTool::RunScript { code } => run_script(&existing()?, hosts, &code).await,
+        PreviewTool::Screenshot => screenshot(&existing()?, hosts).await,
     }
 }
 
@@ -378,14 +385,37 @@ fn target_of(target: &Target) -> Value {
     }
 }
 
-/// Runs one of the page script's functions with `args` and answers its value.
-async fn call(webview: &Webview, function: &str, args: &[Value]) -> Result<Value, String> {
+/// Runs one of the page script's functions with `args` and answers its value, after the script's
+/// `gate` in the same evaluation: on a page on a host `hosts` does not allow, nothing of the call
+/// runs and the session is told to ask with navigate (7b.6 review finding 2).
+async fn call(
+    webview: &Webview,
+    hosts: &Hosts,
+    function: &str,
+    args: &[Value],
+) -> Result<Value, String> {
     let args: Vec<String> = args.iter().map(Value::to_string).collect();
-    eval(
+    let listed = json!(hosts.listed());
+    let answer = eval(
         webview,
-        format!("({PAGE_SCRIPT}).{function}({})", args.join(", ")),
+        format!(
+            "(() => {{ const hive = ({PAGE_SCRIPT}); return hive.gate({listed}) || hive.{function}({}); }})()",
+            args.join(", ")
+        ),
     )
-    .await
+    .await?;
+    match answer.get("blocked").and_then(Value::as_str) {
+        Some(host) => Err(blocked(host)),
+        None => Ok(answer),
+    }
+}
+
+/// What a call on a page the session may not act on answers.
+fn blocked(host: &str) -> String {
+    format!(
+        "The preview's page is on {host}, which this session may not open without the user's \
+         leave: call navigate with the page's address, and the user is asked."
+    )
 }
 
 /// Runs `script` in the page and answers its value, as WebView2 gives it back as JSON.
@@ -421,7 +451,14 @@ fn said(answer: Value) -> Result<Outcome, String> {
 }
 
 /// Takes the project's page to `url`, making it hidden if it has none, and waits for it to load.
-async fn navigate(app: &AppHandle, project: &str, url: &str) -> Result<Outcome, String> {
+/// Where it ended is read through the gate, so a page that went on to a host the session may not
+/// open says so and nothing of it.
+async fn navigate(
+    app: &AppHandle,
+    project: &str,
+    url: &str,
+    hosts: &Hosts,
+) -> Result<Outcome, String> {
     let target = address(url)?;
     let (tx, rx) = oneshot::channel();
     match page(app, project) {
@@ -454,7 +491,7 @@ async fn navigate(app: &AppHandle, project: &str, url: &str) -> Result<Outcome, 
         ));
     }
     let webview = page(app, project).ok_or("the preview was closed while it loaded")?;
-    let here = call(&webview, "where", &[]).await?;
+    let here = call(&webview, hosts, "where", &[]).await?;
     Ok(Outcome::Text(format!(
         "Loaded {} (title: {})",
         here["url"].as_str().unwrap_or(target.as_str()),
@@ -462,8 +499,8 @@ async fn navigate(app: &AppHandle, project: &str, url: &str) -> Result<Outcome, 
     )))
 }
 
-async fn read_page(webview: &Webview, max_chars: u32) -> Result<Outcome, String> {
-    let read = call(webview, "read", &[json!(max_chars)]).await?;
+async fn read_page(webview: &Webview, hosts: &Hosts, max_chars: u32) -> Result<Outcome, String> {
+    let read = call(webview, hosts, "read", &[json!(max_chars)]).await?;
     let text = |key: &str| read[key].as_str().unwrap_or_default().to_owned();
     let mut out = format!(
         "Address: {}\nTitle: {}\n\n{}",
@@ -487,8 +524,8 @@ async fn read_page(webview: &Webview, max_chars: u32) -> Result<Outcome, String>
     Ok(Outcome::Text(out))
 }
 
-async fn console(webview: &Webview, errors_only: bool) -> Result<Outcome, String> {
-    let answer = call(webview, "console", &[json!(errors_only)]).await?;
+async fn console(webview: &Webview, hosts: &Hosts, errors_only: bool) -> Result<Outcome, String> {
+    let answer = call(webview, hosts, "console", &[json!(errors_only)]).await?;
     Ok(Outcome::Text(match answer["ok"].as_array() {
         None => "The page has kept no console lines (it loaded before Hive watched it).".into(),
         Some(lines) if lines.is_empty() => "Nothing in the console since the page loaded.".into(),
@@ -501,23 +538,18 @@ async fn console(webview: &Webview, errors_only: bool) -> Result<Outcome, String
 }
 
 /// Runs the session's own script, on a local page only (decided 2026-10-28: elsewhere it could
-/// send the page's data anywhere, past the host rule), waiting for a promise it gives.
-async fn run_script(webview: &Webview, code: &str) -> Result<Outcome, String> {
+/// send the page's data anywhere, past the host rule), waiting for a promise it gives. The page
+/// script's `start` checks the page in the document the script would run in (review finding 8).
+async fn run_script(webview: &Webview, hosts: &Hosts, code: &str) -> Result<Outcome, String> {
     static JOBS: AtomicU64 = AtomicU64::new(0);
-    let here = webview
-        .url()
-        .map_err(|e| format!("the page's address could not be read: {e}"))?;
-    if !preview_tools::is_local(here.as_str()) {
-        return Ok(Outcome::Error(format!(
-            "run_script runs only on a local page (localhost and the like); this page is on {}.",
-            here.host_str().unwrap_or("another host")
-        )));
-    }
     let id = JOBS.fetch_add(1, Ordering::Relaxed);
-    call(webview, "start", &[json!(id), json!(code)]).await?;
+    let started = call(webview, hosts, "start", &[json!(id), json!(code)]).await?;
+    if let Some(error) = started.get("error").and_then(Value::as_str) {
+        return Ok(Outcome::Error(error.to_owned()));
+    }
     let deadline = tokio::time::Instant::now() + SCRIPT_WAIT;
     loop {
-        let job = call(webview, "poll", &[json!(id)]).await?;
+        let job = call(webview, hosts, "poll", &[json!(id)]).await?;
         if !job.is_null() {
             if let Some(error) = job.get("error").and_then(Value::as_str) {
                 return Ok(Outcome::Error(error.to_owned()));
@@ -537,14 +569,17 @@ async fn run_script(webview: &Webview, code: &str) -> Result<Outcome, String> {
     }
 }
 
-async fn screenshot(webview: &Webview) -> Result<Outcome, String> {
+/// The page as drawn, read through the gate before and after: a page that is, or went, on a host
+/// the session may not open gives no picture.
+async fn screenshot(webview: &Webview, hosts: &Hosts) -> Result<Outcome, String> {
+    call(webview, hosts, "where", &[]).await?;
     let (tx, rx) = oneshot::channel::<Captured>();
     capture(webview, tx)?;
     let png = tokio::time::timeout(CAPTURE_WAIT, rx)
         .await
         .map_err(|_| "WebView2 did not draw the picture in 10 s".to_owned())?
         .map_err(|_| "the page went away before it was drawn".to_owned())??;
-    let here = call(webview, "where", &[]).await?;
+    let here = call(webview, hosts, "where", &[]).await?;
     Ok(Outcome::Image {
         png_base64: base64::engine::general_purpose::STANDARD.encode(png),
         text: format!(

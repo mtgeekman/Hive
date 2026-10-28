@@ -14,6 +14,7 @@ import type {
   Counters,
   Focus,
   LinkClick,
+  SiteAnswer,
   LiveState,
   Outgoing,
   Overview,
@@ -186,7 +187,9 @@ export interface Ipc {
   /** A session's preview call took its project's page to `url` (Phase 7b.6). */
   onPreviewDriven(handler: (project: string, url: string) => void): Promise<Unsubscribe>;
   /** The user's word on a preview site card. */
-  answerSite(session: string, requestId: string, allow: boolean): Promise<void>;
+  answerSite(session: string, requestId: string, answer: SiteAnswer): Promise<void>;
+  /** Lets a session's preview open any host, kept across restarts, or takes it back (7b.6 review). */
+  setOpenSite(session: string, open: boolean): Promise<Settings>;
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
   /**
@@ -302,7 +305,8 @@ export const tauriIpc: Ipc = {
   previewGo: (project, to) => invoke("preview_go", { project, to }),
   onPreviewUrl: (handler) => subscribe<{ project: string; url: string }>("preview-url", (e) => handler(e.project, e.url)),
   onPreviewDriven: (handler) => subscribe<{ project: string; url: string }>("preview-driven", (e) => handler(e.project, e.url)),
-  answerSite: (session, requestId, allow) => invoke("answer_site", { session, requestId, allow }),
+  answerSite: (session, requestId, answer) => invoke("answer_site", { session, requestId, answer }),
+  setOpenSite: (session, open) => invoke("set_open_site", { session, open }),
   quit: () => invoke("quit"),
   terminalStart: (project, cwd, cols, rows, output) =>
     invoke("terminal_start", { project, cwd, cols, rows, output: outputChannel(output) }),

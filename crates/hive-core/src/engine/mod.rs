@@ -47,7 +47,7 @@ pub mod pool;
 mod review_tests;
 mod session;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -323,6 +323,18 @@ pub struct SiteCard {
     pub since_ms: u64,
 }
 
+/// The user's word on a site card (Phase 7b.6; Always allow from the 7b.6 review, decided
+/// 2026-10-28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SiteAnswer {
+    Deny,
+    /// The card's host, for the rest of the process's run.
+    Allow,
+    /// Any host, for the session, kept across restarts in Hive's settings.
+    Always,
+}
+
 /// A preview tool call for the shell to run on the session's project's page (Phase 7b.6), and
 /// answer with [`Engine::preview_done`].
 #[derive(Debug, Clone, PartialEq)]
@@ -332,6 +344,8 @@ pub struct PreviewCall {
     pub cwd: String,
     pub request_id: String,
     pub tool: crate::preview_tools::PreviewTool,
+    /// The hosts the call may act on: the shell refuses a page elsewhere (review finding 2).
+    pub hosts: crate::preview_tools::Hosts,
 }
 
 /// Where Remote Control stands for a session (probe p35, 2.1.305).
@@ -751,8 +765,10 @@ enum Command {
     AnswerSite {
         session: String,
         request_id: String,
-        allow: bool,
+        answer: SiteAnswer,
     },
+    /// The sessions whose preview may open any host, as Hive's settings hold them.
+    OpenSites(BTreeSet<String>),
 }
 
 /// The handle the shell holds. Cloning it is cheap; the engine runs until every handle is gone.
@@ -869,19 +885,26 @@ impl Engine {
     }
 
     /// The user's word on a site card: allowed, the page opens and the host is allowed for the
-    /// rest of the process's run; refused, the session is told so.
+    /// rest of the process's run; always allowed, any host is, for the session (the shell keeps it
+    /// in Hive's settings); refused, the session is told so.
     pub async fn answer_site(
         &self,
         session: &str,
         request_id: &str,
-        allow: bool,
+        answer: SiteAnswer,
     ) -> Result<(), String> {
         self.call(Command::AnswerSite {
             session: session.to_owned(),
             request_id: request_id.to_owned(),
-            allow,
+            answer,
         })
         .await
+    }
+
+    /// The sessions whose preview may open any host (their site card's Always allow), as Hive's
+    /// settings hold them: given at the start and whenever the user changes one.
+    pub async fn open_sites(&self, sessions: BTreeSet<String>) -> Result<(), String> {
+        self.call(Command::OpenSites(sessions)).await
     }
 
     pub async fn set_model(&self, session: &str, model: &str) -> Result<(), String> {

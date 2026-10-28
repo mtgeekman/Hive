@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from "vite";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 import react from "@vitejs/plugin-react";
 
 // The dev server serves `tauri dev` and the plain-browser preview (`npm run dev`, against the
@@ -7,7 +7,15 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
-  server: { host: "127.0.0.1", port: 1420, strictPort: true },
+  // Under test only, the shell's source folder may be read too: the tests evaluate its preview page
+  // script as the shell does (7b.6 review findings 2 and 8). Vite matches a single allowed file
+  // without its `?raw`, so the folder is named; the dev server reads `ui/` only.
+  server: {
+    host: "127.0.0.1",
+    port: 1420,
+    strictPort: true,
+    fs: process.env.VITEST ? { allow: [searchForWorkspaceRoot(process.cwd()), "../src-tauri/src"] } : undefined,
+  },
   build: { target: "es2022" },
   // A test that opens a session in the whole app takes about a second alone and up to 5 s with
   // the full suite running in parallel, vitest's default limit: 15 s keeps the margin (decided

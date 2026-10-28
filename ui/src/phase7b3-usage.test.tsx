@@ -46,6 +46,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     terminalKey: null,
     composerHeight: null,
     linkClick: "browser",
+    openSites: [],
   };
   if (read) {
     const settle = fake.settings.bind(fake);

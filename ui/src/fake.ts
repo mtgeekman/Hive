@@ -540,6 +540,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       terminalKey: null,
       composerHeight: null,
       linkClick: "browser",
+      openSites: [],
     },
     fonts: ["Arial", "Cascadia Code", "Segoe UI"],
     preview: { shown: false, project: null, url: null, at: null },
@@ -850,9 +851,15 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.settingsState = { ...fake.settingsState, version: 4, composerHeight: px };
       return structuredClone(fake.settingsState);
     },
-    async answerSite(session, requestId, allow) {
-      fake.calls.push(`answerSite ${session} ${requestId} ${allow}`);
-      fake.live.answerSite(session, requestId, allow);
+    async answerSite(session, requestId, answer) {
+      fake.calls.push(`answerSite ${session} ${requestId} ${answer}`);
+      fake.live.answerSite(session, requestId, answer);
+    },
+    async setOpenSite(session, open) {
+      fake.calls.push(`setOpenSite ${session} ${open}`);
+      const others = fake.settingsState.openSites.filter((s) => s !== session);
+      fake.settingsState = { ...fake.settingsState, version: 4, openSites: open ? [...others, session].sort() : others };
+      return structuredClone(fake.settingsState);
     },
     async setLinkClick(click) {
       fake.calls.push(`setLinkClick ${click}`);
