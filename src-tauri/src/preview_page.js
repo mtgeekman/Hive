@@ -5,20 +5,44 @@
 // between the check and the act (7b.6 review findings 2 and 8). Only the session's own run_script
 // code runs as given, and only on a local page (`start` checks); everything else here is Hive's.
 ({
+  // The gate and run_script's local check run in the page's own world, after its scripts: a
+  // hostile page can replace any built-in method (RegExp's test, String's replace, Array's some).
+  // So they use only what a page cannot reach: `===`, a string's length and its characters by
+  // index, an array literal's own items, and `location`, which no page can replace (7b.6
+  // re-review RR1).
+
+  /** `s` without its trailing dots. */
+  undotted(s) {
+    let end = s.length;
+    while (end > 0 && s[end - 1] === ".") end--;
+    let out = "";
+    for (let i = 0; i < end; i++) out += s[i];
+    return out;
+  },
+
+  /** Whether `s` ends with `tail`. */
+  endsIn(s, tail) {
+    if (s.length < tail.length) return false;
+    for (let i = 1; i <= tail.length; i++) if (s[s.length - i] !== tail[tail.length - i]) return false;
+    return true;
+  },
+
   /** Whether a document is on this machine: localhost, a name under .localhost, 127.0.0.1 or
    * [::1], as core's `preview_tools::is_local` reads an address. */
   isLocal(protocol, hostname) {
-    const h = hostname.replace(/\.+$/, "");
-    return /^https?:$/.test(protocol) && (h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" || h === "[::1]");
+    const h = this.undotted(hostname);
+    const web = protocol === "http:" || protocol === "https:";
+    return web && (h === "localhost" || this.endsIn(h, ".localhost") || h === "127.0.0.1" || h === "[::1]");
   },
 
   /** Whether a session may act on a document at `protocol` and `hostname`: one on this machine,
    * one on a host the user allowed it (`hosts`, null for any host), or one that is no site's (a
    * blank page, the browser's own error page). */
   allows(protocol, hostname, hosts) {
-    if (!/^https?:$/.test(protocol) || hosts === null || this.isLocal(protocol, hostname)) return true;
-    const h = hostname.replace(/\.+$/, "");
-    return hosts.some((a) => a.replace(/\.+$/, "") === h);
+    if ((protocol !== "http:" && protocol !== "https:") || hosts === null || this.isLocal(protocol, hostname)) return true;
+    const h = this.undotted(hostname);
+    for (let i = 0; i < hosts.length; i++) if (this.undotted(hosts[i]) === h) return true;
+    return false;
   },
 
   /** `null` when the session may act on this page, else the host it may not (review finding 2). */

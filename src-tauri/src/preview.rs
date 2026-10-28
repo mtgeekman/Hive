@@ -437,13 +437,17 @@ fn target_of(target: &Target) -> Value {
 
 /// Runs one of the page script's functions with `args` and answers its value, after the script's
 /// `gate` in the same evaluation: on a page on a host `hosts` does not allow, nothing of the call
-/// runs and the session is told to ask with navigate (7b.6 review finding 2).
+/// runs and the session is told to ask with navigate (7b.6 review finding 2). The shell checks the
+/// page's address too, before and after (re-review RR1).
 async fn call(
     webview: &Webview,
     hosts: &Hosts,
     function: &str,
     args: &[Value],
 ) -> Result<Value, String> {
+    if let Some(host) = refused_at(webview.url().ok().as_ref(), hosts) {
+        return Err(blocked(&host));
+    }
     let args: Vec<String> = args.iter().map(Value::to_string).collect();
     let listed = json!(hosts.listed());
     let answer = eval(
@@ -456,8 +460,19 @@ async fn call(
     .await?;
     match answer.get("blocked").and_then(Value::as_str) {
         Some(host) => Err(blocked(host)),
-        None => Ok(answer),
+        // A page the call took elsewhere, or that went elsewhere meanwhile: what it answered is
+        // not given (re-review RR1).
+        None => match refused_at(webview.url().ok().as_ref(), hosts) {
+            Some(host) => Err(blocked(&host)),
+            None => Ok(answer),
+        },
     }
+}
+
+/// The host a page is on, by WebView2's own address for it, when the session may not act there
+/// (`Hosts::refuses`, 7b.6 re-review RR1).
+fn refused_at(here: Option<&Url>, hosts: &Hosts) -> Option<String> {
+    hosts.refuses(here?.as_str())
 }
 
 /// What a call on a page the session may not act on answers.

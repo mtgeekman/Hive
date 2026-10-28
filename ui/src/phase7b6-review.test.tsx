@@ -55,6 +55,33 @@ describe("review finding 2: every tool acts only on a page on a host the session
     expect(p.allows("chrome-error:", "chromewebdata", [])).toBe(true);
   });
 
+  test("re-review RR1: a page that overrides the built-ins cannot turn the gate off", () => {
+    const p = page();
+    const own = {
+      test: RegExp.prototype.test,
+      some: Array.prototype.some,
+      replace: String.prototype.replace,
+      endsWith: String.prototype.endsWith,
+    };
+    try {
+      // What a hostile page's own script can do before Hive's runs.
+      RegExp.prototype.test = () => false;
+      Array.prototype.some = () => true;
+      String.prototype.replace = (() => "localhost") as typeof String.prototype.replace;
+      String.prototype.endsWith = () => true;
+      expect(p.allows("https:", "evil.example", ["docs.example"])).toBe(false);
+      expect(p.isLocal("https:", "evil.example")).toBe(false);
+      expect(p.isLocal("https:", "evil.notlocalhost")).toBe(false);
+      expect(p.allows("https:", "docs.example.", ["docs.example"])).toBe(true);
+      expect(p.allows("http:", "app.localhost", [])).toBe(true);
+    } finally {
+      RegExp.prototype.test = own.test;
+      Array.prototype.some = own.some;
+      String.prototype.replace = own.replace;
+      String.prototype.endsWith = own.endsWith;
+    }
+  });
+
   test("the gate names the page's host when it refuses, and nothing when it allows", () => {
     const p = page();
     // The test's page is on this machine.

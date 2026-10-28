@@ -233,3 +233,19 @@ fn rv2_hosts_allow_this_machine_and_what_the_user_allowed() {
     assert_eq!(docs.listed(), Some(vec!["docs.example"]));
     assert_eq!(Hosts::Any.listed(), None);
 }
+
+/// Re-review RR1: the shell checks the page's address as WebView2 holds it, before and after each
+/// call, which no script of the page can reach: the host refused, or none.
+#[test]
+fn rr1_the_shell_refuses_a_page_on_a_host_the_session_may_not_open() {
+    let docs = only(&["docs.example"]);
+    assert_eq!(
+        docs.refuses("https://evil.example/x").as_deref(),
+        Some("evil.example")
+    );
+    assert_eq!(docs.refuses("https://docs.example/x"), None);
+    assert_eq!(docs.refuses("http://localhost:3000/"), None);
+    assert_eq!(Hosts::Any.refuses("https://evil.example/"), None);
+    // The browser's own error page is no site's.
+    assert_eq!(docs.refuses("chrome-error://chromewebdata/"), None);
+}

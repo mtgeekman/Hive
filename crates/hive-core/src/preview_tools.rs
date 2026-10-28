@@ -302,6 +302,15 @@ impl Hosts {
             }
     }
 
+    /// The host of a page at `address` the session may not act on, or `None` when it may, or when
+    /// the page is no site's (the browser's own error page): the shell's check of the page's
+    /// address as WebView2 holds it, before and after each call, which no script of the page can
+    /// reach (7b.6 re-review RR1).
+    pub fn refuses(&self, address: &str) -> Option<String> {
+        let host = host(address)?;
+        (!self.allows(address)).then_some(host)
+    }
+
     /// The hosts as the page script takes them: `None` for any.
     pub fn listed(&self) -> Option<Vec<&str>> {
         match self {
