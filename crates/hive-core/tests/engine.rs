@@ -15,8 +15,9 @@ use base64::Engine as _;
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::engine::{
     Choice, ContextBreakdown, Engine, EngineConfig, LiveState, Outgoing, OutgoingAttachment,
-    PlanUsage, Process, Start, Target, TextDelta, Turn, Update,
+    PlanUsage, PreviewCall, Process, Start, Target, TextDelta, Turn, Update,
 };
+use hive_core::preview_tools::{Outcome, PreviewTool};
 use hive_core::render::{Change, Item, ItemBody, Prompt, ReplyBlock, ToolCall, ToolDetail};
 use hive_core::state::{State, Window};
 use parking_lot::Mutex;
@@ -78,6 +79,16 @@ fn replay_305(probe: &'static str, transcript: &'static str) -> Replay {
     }
 }
 
+/// A probe recorded on 2.1.311 only.
+fn replay_311(probe: &'static str, transcript: &'static str) -> Replay {
+    Replay {
+        version: "cli-2.1.311",
+        probe,
+        proc_name: "main",
+        transcript,
+    }
+}
+
 struct Rig {
     _tmp: tempfile::TempDir,
     project: PathBuf,
@@ -94,12 +105,23 @@ struct Rig {
     usage: Vec<PlanUsage>,
     /// Each context breakdown a process answered with (Phase 7b.3).
     contexts: Vec<ContextBreakdown>,
+    /// Each preview tool call a process made (Phase 7b.6), for the test to answer.
+    previews: Vec<PreviewCall>,
 }
 
 impl Rig {
     /// An engine whose processes replay `plan` in the order they start. `agents` is what
     /// `claude agents --json` lists; `None` makes the command fail (live status unknown).
     fn new(plan: Vec<Replay>, agents: Option<&str>) -> Self {
+        Self::build(plan, agents, false)
+    }
+
+    /// As [`Rig::new`], with the preview tools served to each process (Phase 7b.6).
+    fn hosted(plan: Vec<Replay>) -> Self {
+        Self::build(plan, Some("[]"), true)
+    }
+
+    fn build(plan: Vec<Replay>, agents: Option<&str>, host_tools: bool) -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let root = ClaudeRoot::at(tmp.path().join("claude"));
         let project = root.projects().join(FOLDER);
@@ -115,6 +137,7 @@ impl Rig {
         let plan = Arc::new(Mutex::new(VecDeque::from(plan)));
         let dest = project.clone();
         let mut config = EngineConfig::new(fake_claude().into());
+        config.host_tools = host_tools;
         config.env = vec![(
             OsString::from("FAKE_CLAUDE_AGENTS"),
             agents_file.clone().into_os_string(),
@@ -150,6 +173,7 @@ impl Rig {
             texts: Vec::new(),
             usage: Vec::new(),
             contexts: Vec::new(),
+            previews: Vec::new(),
         }
     }
 
@@ -183,6 +207,7 @@ impl Rig {
                 Update::Text(delta) => self.texts.push(delta),
                 Update::Usage(usage) => self.usage.push(usage),
                 Update::Context(breakdown) => self.contexts.push(*breakdown),
+                Update::Preview(call) => self.previews.push(*call),
                 Update::Grew { session } => {
                     let window = self.window.clone();
                     let id = session.clone();
@@ -688,6 +713,82 @@ async fn remote_control_runs_as_p35_recorded_and_never_starts_a_process() {
         None,
         "fake-claude saw the recorded order"
     );
+}
+
+/// p36's order (Phase 7b.6, item 34): Hive's preview tools' server. Its handshake is answered as
+/// the process starts, the CLI's asks for its tools are allowed with no card, and each call
+/// reaches the shell's side here, where its outcome is given back and reaches the model.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_preview_tools_run_as_p36_recorded() {
+    let session = "fdd932e6-902a-47a5-a7e9-e6f16b912e97";
+    let mut rig = Rig::hosted(vec![replay_311("p36-host-mcp", session)]);
+    let target = rig.target(session, Start::New);
+    rig.engine.warm(target.clone()).await.unwrap();
+    rig.until("the process", |r| {
+        r.states.get(session).is_some_and(|s| s.info.is_some())
+    })
+    .await;
+    // fake-claude takes stdin in the recorded order, where the handshake (two more round trips
+    // after initialize's reply, a few milliseconds) ended before the message was sent. The real
+    // CLI waits for its host servers itself.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    rig.engine
+        .send(
+            target,
+            message("Use the hive-preview server's tools: navigate, then screenshot."),
+        )
+        .await
+        .unwrap();
+    rig.until("navigate", |r| r.previews.len() == 1).await;
+    let navigate = rig.previews[0].clone();
+    assert_eq!(navigate.session, session);
+    assert_eq!(navigate.cwd, rig.cwd.to_string_lossy());
+    assert_eq!(
+        navigate.tool,
+        PreviewTool::Navigate {
+            url: "http://localhost:5173/".into()
+        }
+    );
+    rig.engine
+        .preview_done(
+            session,
+            &navigate.request_id,
+            Outcome::Text("Loaded http://localhost:5173/ (title: Marigold)".into()),
+        )
+        .await
+        .unwrap();
+    rig.until("screenshot", |r| r.previews.len() == 2).await;
+    let shot = rig.previews[1].clone();
+    assert_eq!(shot.tool, PreviewTool::Screenshot);
+    let png = base64::engine::general_purpose::STANDARD
+        .encode(fs::read(repo().join("tools/probes/assets/red-16.png")).unwrap());
+    rig.engine
+        .preview_done(
+            session,
+            &shot.request_id,
+            Outcome::Image {
+                png_base64: png,
+                text: "The page at http://localhost:5173/, 16 x 16.".into(),
+            },
+        )
+        .await
+        .unwrap();
+    rig.until("the reply", |r| {
+        r.turns(session) == 1 && r.says(session, "Marigold")
+    })
+    .await;
+    let state = rig.state(session);
+    assert!(
+        state.cards.is_empty() && state.decisions.is_empty(),
+        "no card asked"
+    );
+    assert_eq!(state.notice, None, "fake-claude saw the recorded order");
+    let refused = rig
+        .engine
+        .preview_done(session, &shot.request_id, Outcome::Text("again".into()))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("no longer waited on"), "{refused}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

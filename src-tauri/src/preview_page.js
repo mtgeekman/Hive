@@ -1,0 +1,205 @@
+// What the preview tools run in a project's page (Phase 7b.6, item 34): the shell evaluates this
+// object and calls one of its functions with the call's arguments, and the function answers a
+// value WebView2 hands back as JSON. A failure is answered as { error }, since WebView2 drops a
+// script's exceptions. Only the session's own run_script code runs as given, and only on a local
+// page (the shell checks); everything else here is Hive's.
+({
+  /** The element a click or a typing names: a ref from read, a CSS selector, or a point. */
+  find(t) {
+    if (t.ref != null) {
+      const el = (window.__hiveRefs || [])[t.ref - 1];
+      if (!el || !el.isConnected) throw new Error("ref " + t.ref + " is gone: read the page again");
+      return el;
+    }
+    if (t.selector != null) {
+      let el;
+      try {
+        el = document.querySelector(t.selector);
+      } catch (e) {
+        throw new Error("not a CSS selector: " + t.selector);
+      }
+      if (!el) throw new Error("nothing matches " + t.selector);
+      return el;
+    }
+    const el = document.elementFromPoint(t.x, t.y);
+    if (!el) throw new Error("nothing is at " + t.x + ", " + t.y);
+    return el;
+  },
+
+  /** An element's name as read lists it; never a field's value. */
+  name(el) {
+    const tag = el.tagName;
+    const field = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    const button = tag === "INPUT" && /^(button|submit|reset)$/i.test(el.type);
+    const picks = [
+      el.getAttribute("aria-label"),
+      el.labels && el.labels[0] && el.labels[0].innerText,
+      button ? el.value : null,
+      field ? null : el.innerText,
+      el.getAttribute("placeholder"),
+      el.getAttribute("title"),
+      el.getAttribute("alt"),
+      el.getAttribute("name"),
+    ];
+    for (const p of picks) if (p && p.trim()) return p.replace(/\s+/g, " ").trim().slice(0, 80);
+    return "";
+  },
+
+  describe(el) {
+    return el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + ' "' + this.name(el) + '"';
+  },
+
+  /** The page's address, title and text, and its links, buttons and fields with a ref each. */
+  read(max) {
+    const shown = (el) => {
+      if (!el.getClientRects().length) return false;
+      const style = getComputedStyle(el);
+      return style.visibility !== "hidden" && style.display !== "none";
+    };
+    const refs = [];
+    const items = [];
+    const all = document.querySelectorAll(
+      'a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=""], [contenteditable=true]',
+    );
+    for (const el of all) {
+      if (items.length >= 300) break;
+      if (!shown(el)) continue;
+      refs.push(el);
+      const tag = el.tagName.toLowerCase();
+      const type = (el.type || "").toLowerCase();
+      let kind = el.getAttribute("role") || { a: "link", textarea: "field", select: "select" }[tag] || tag;
+      if (tag === "input") {
+        kind = /^(checkbox|radio)$/.test(type) ? type : /^(button|submit|reset)$/.test(type) ? "button" : "field " + (type || "text");
+      }
+      let line = "[" + refs.length + "] " + kind + ' "' + this.name(el) + '"';
+      if (tag === "a") line += " -> " + el.getAttribute("href");
+      if (tag === "select" && el.selectedOptions[0]) line += ' = "' + el.selectedOptions[0].text.slice(0, 80) + '"';
+      else if ((tag === "input" || tag === "textarea") && !/^(button|submit|reset|checkbox|radio)$/.test(type)) {
+        if (type === "password") line += " (password)";
+        else if (el.value) line += ' = "' + String(el.value).slice(0, 80) + '"';
+      }
+      if (type === "checkbox" || type === "radio") line += el.checked ? " (checked)" : " (not checked)";
+      if (el.disabled) line += " (disabled)";
+      items.push(line);
+    }
+    window.__hiveRefs = refs;
+    let text = (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
+    const cut = text.length > max;
+    if (cut) text = text.slice(0, max);
+    return { url: location.href, title: document.title, text, cut, items };
+  },
+
+  /** A click, as a pointer's: down, up, then the element's own click. */
+  click(t) {
+    try {
+      const el = this.find(t);
+      if (t.x == null) el.scrollIntoView({ block: "center", inline: "center" });
+      const r = el.getBoundingClientRect();
+      const x = t.x != null ? t.x : r.left + r.width / 2;
+      const y = t.y != null ? t.y : r.top + r.height / 2;
+      const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, view: window };
+      el.dispatchEvent(new PointerEvent("pointerdown", { ...init, pointerId: 1, isPrimary: true }));
+      el.dispatchEvent(new MouseEvent("mousedown", init));
+      if (typeof el.focus === "function") el.focus();
+      el.dispatchEvent(new PointerEvent("pointerup", { ...init, pointerId: 1, isPrimary: true }));
+      el.dispatchEvent(new MouseEvent("mouseup", init));
+      el.click();
+      return { ok: "Clicked " + this.describe(el) };
+    } catch (e) {
+      return { error: String((e && e.message) || e) };
+    }
+  },
+
+  /** Text put into a field as typing would, through the value's own setter so a framework's
+   * listeners see it; then, asked, its form submitted, or Enter pressed where it has none. */
+  type(t, text, submit) {
+    try {
+      const el = this.find(t);
+      el.scrollIntoView({ block: "center" });
+      if (typeof el.focus === "function") el.focus();
+      const tag = el.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") {
+        const proto = tag === "INPUT" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, "value").set.call(el, text);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      } else if (tag === "SELECT") {
+        el.value = text;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      } else if (el.isContentEditable) {
+        el.textContent = text;
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, data: text, inputType: "insertText" }));
+      } else {
+        throw new Error(this.describe(el) + " is not a field");
+      }
+      let said = "Typed into " + this.describe(el);
+      if (submit) {
+        const form = el.form || el.closest("form");
+        if (form) {
+          if (form.requestSubmit) form.requestSubmit();
+          else form.submit();
+          said += ", and submitted its form";
+        } else {
+          for (const type of ["keydown", "keypress", "keyup"]) {
+            el.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+          }
+          said += ", and pressed Enter (it has no form)";
+        }
+      }
+      return { ok: said };
+    } catch (e) {
+      return { error: String((e && e.message) || e) };
+    }
+  },
+
+  /** What the page wrote to its console since it loaded, as the keeper Hive adds at its start
+   * holds it. */
+  console(errorsOnly) {
+    const kept = window.__hiveConsole;
+    if (!kept) return { ok: null };
+    return { ok: kept.filter((r) => !errorsOnly || r.level === "error").map((r) => r.level + ": " + r.text) };
+  },
+
+  /** Starts the session's script as job `id`: its last expression's value, a promise waited
+   * for. */
+  start(id, code) {
+    const jobs = (window.__hiveJobs = window.__hiveJobs || {});
+    const settle = (out) => {
+      jobs[id] = Object.assign({ done: true }, out);
+    };
+    const value = (v) => {
+      if (v === undefined) return null;
+      try {
+        return JSON.parse(JSON.stringify(v));
+      } catch (e) {
+        return String(v);
+      }
+    };
+    jobs[id] = { done: false };
+    try {
+      const result = (0, eval)(code);
+      Promise.resolve(result).then(
+        (v) => settle({ value: value(v) }),
+        (e) => settle({ error: String((e && e.stack) || e) }),
+      );
+    } catch (e) {
+      settle({ error: String((e && e.stack) || e) });
+    }
+    return true;
+  },
+
+  /** Job `id` once it has settled, taken; `null` while it runs. */
+  poll(id) {
+    const jobs = window.__hiveJobs || {};
+    const job = jobs[id];
+    if (!job || !job.done) return null;
+    delete jobs[id];
+    return job;
+  },
+
+  /** The page's address, title and size. */
+  where() {
+    return { url: location.href, title: document.title, width: innerWidth, height: innerHeight };
+  },
+})

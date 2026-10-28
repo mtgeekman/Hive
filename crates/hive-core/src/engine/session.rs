@@ -7,16 +7,17 @@ use std::time::{Duration, Instant};
 use hive_protocol::event::{StreamEvent, System, TaskNotification, TaskStarted, TaskUpdated};
 use hive_protocol::message::ContentBlock;
 use hive_protocol::{
-    Annotation, Answer, CliRequest, CliRequestKind, Event, Exit, Outbound, PermissionAnswer,
-    PermissionRequest, Reply, Request, Requests,
+    Annotation, Answer, AnswerBody, CliRequest, CliRequestKind, Event, Exit, Outbound,
+    PermissionAnswer, PermissionRequest, Reply, Request, Requests,
 };
 use serde_json::Value;
 
 use super::pool::Slot;
 use super::{
     Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process, Question,
-    Refusal, Remote, SentPrompt, SessionInfo, TextDelta, Turn,
+    Refusal, Remote, SentPrompt, SessionInfo, SiteCard, TextDelta, Turn,
 };
+use crate::preview_tools::{self, Handled, Outcome, PreviewTool};
 use crate::render::PREVIEW_BYTES;
 
 /// The bridge states that end Remote Control (the 2.1.305 CLI's): an organization's policy turning
@@ -43,6 +44,11 @@ pub(super) enum Effect {
     Usage(hive_protocol::event::UsageWindows),
     /// What fills the context, as `get_context_usage` answered.
     Context(Box<hive_protocol::control::ContextUsage>),
+    /// A preview tool call for the shell to run (Phase 7b.6).
+    Preview {
+        request_id: String,
+        tool: PreviewTool,
+    },
 }
 
 pub(super) struct LiveSession {
@@ -70,6 +76,14 @@ pub(super) struct LiveSession {
     reading_context: bool,
     /// A message of this turn typed `/effort`: the level is read once the turn ends.
     effort_typed: bool,
+    /// Preview tool calls the shell is running, by request id: the JSON-RPC id their result
+    /// goes back under.
+    previewing: HashMap<String, Value>,
+    /// Navigations waiting on a site card, by request id: the JSON-RPC id and the call.
+    site_waiting: HashMap<String, (Value, PreviewTool)>,
+    /// Hosts the user allowed this process's preview calls to open (decided 2026-10-28: for the
+    /// rest of the run).
+    allowed_hosts: HashSet<String>,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -94,6 +108,9 @@ impl LiveSession {
             reading_effort: false,
             reading_context: false,
             effort_typed: false,
+            previewing: HashMap::new(),
+            site_waiting: HashMap::new(),
+            allowed_hosts: HashSet::new(),
         }
     }
 
@@ -136,11 +153,16 @@ impl LiveSession {
         self.changed = true;
     }
 
-    /// The process is up: initialize it.
-    pub fn spawned(&mut self, pid: u32, now: Instant) -> Vec<Effect> {
+    /// The process is up: initialize it, naming the preview tools' server when Hive serves it.
+    pub fn spawned(&mut self, pid: u32, hosted: bool, now: Instant) -> Vec<Effect> {
         self.state.process = Process::Live { pid };
         self.changed = true;
-        vec![self.ask(Request::Initialize, now)]
+        let host_servers = if hosted {
+            vec![preview_tools::SERVER.to_owned()]
+        } else {
+            Vec::new()
+        };
+        vec![self.ask(Request::Initialize { host_servers }, now)]
     }
 
     /// A resume was refused, or the process could not be started: `refusal` says which.
@@ -344,7 +366,7 @@ impl LiveSession {
                     effects.extend(self.resolved(resolved.request, resolved.reply, now));
                 }
             }
-            Event::ControlRequest(request) => self.asked_by_cli(request),
+            Event::ControlRequest(request) => effects.extend(self.asked_by_cli(request)),
             Event::System(system) => self.system(system, now),
             Event::Stream(line) if line.parent_tool_use_id.is_none() => {
                 effects.extend(self.stream(line.event).map(Effect::Text));
@@ -507,8 +529,19 @@ impl LiveSession {
         Vec::new()
     }
 
-    fn asked_by_cli(&mut self, request: CliRequest) {
+    fn asked_by_cli(&mut self, request: CliRequest) -> Vec<Effect> {
         match &request.kind {
+            // Hive's own preview tools ask no card (decided 2026-10-28): the CLI asks for them
+            // whatever their permission policy says (p36), and the site card is their question.
+            CliRequestKind::CanUseTool(permission)
+                if permission.from_host_server(preview_tools::SERVER) =>
+            {
+                let answer = Answer::permission(&request, PermissionAnswer::allow(permission));
+                return vec![Effect::Send(Outbound::Answer(answer))];
+            }
+            CliRequestKind::McpMessage { server, message } => {
+                return self.preview_message(&request.request_id, server, message);
+            }
             CliRequestKind::CanUseTool(permission) => {
                 let questions = self.questions(permission);
                 let mut input = serde_json::to_string(&permission.input).unwrap_or_default();
@@ -546,6 +579,101 @@ impl LiveSession {
             }
         }
         self.changed = true;
+        Vec::new()
+    }
+
+    /// A message for a tool server Hive serves (Phase 7b.6): the handshake and the tool list are
+    /// answered here; a call goes to the shell, or, to open a host that is not this machine's and
+    /// not yet allowed, waits on a site card first.
+    fn preview_message(&mut self, request_id: &str, server: &str, message: &Value) -> Vec<Effect> {
+        let reply = |value: Value| Effect::Send(Outbound::Answer(Answer::mcp(request_id, value)));
+        if server != preview_tools::SERVER {
+            let error = Answer {
+                request_id: request_id.to_owned(),
+                body: AnswerBody::Error(format!("Hive serves no tool server named {server}")),
+            };
+            return vec![Effect::Send(Outbound::Answer(error))];
+        }
+        match preview_tools::handle(message) {
+            Handled::Reply(value) => vec![reply(value)],
+            Handled::Cancelled { reply: value, id } => {
+                self.previewing.retain(|_, waiting| *waiting != id);
+                let before = self.site_waiting.len();
+                self.site_waiting.retain(|_, (waiting, _)| *waiting != id);
+                if self.site_waiting.len() != before {
+                    let waiting = &self.site_waiting;
+                    self.state
+                        .sites
+                        .retain(|card| waiting.contains_key(&card.request_id));
+                    self.changed = true;
+                }
+                vec![reply(value)]
+            }
+            Handled::Call { id, tool } => {
+                if let PreviewTool::Navigate { url } = &tool
+                    && !preview_tools::is_local(url)
+                    && let Some(host) = preview_tools::host(url)
+                    && !self.allowed_hosts.contains(&host)
+                {
+                    self.state.sites.push(SiteCard {
+                        request_id: request_id.to_owned(),
+                        host,
+                        url: url.clone(),
+                        since_ms: now_ms(),
+                    });
+                    self.site_waiting.insert(request_id.to_owned(), (id, tool));
+                    self.changed = true;
+                    return Vec::new();
+                }
+                self.previewing.insert(request_id.to_owned(), id);
+                vec![Effect::Preview {
+                    request_id: request_id.to_owned(),
+                    tool,
+                }]
+            }
+        }
+    }
+
+    /// What a preview call the shell ran came to: the call's result, to the process.
+    pub fn preview_done(
+        &mut self,
+        request_id: &str,
+        outcome: &Outcome,
+    ) -> Result<Vec<Effect>, String> {
+        let id = self
+            .previewing
+            .remove(request_id)
+            .ok_or("That preview call is no longer waited on.")?;
+        let answer = Answer::mcp(request_id, preview_tools::result(&id, outcome));
+        Ok(vec![Effect::Send(Outbound::Answer(answer))])
+    }
+
+    /// The user's word on a site card: allowed, the host is allowed for the rest of this run and
+    /// the page opens; refused, the session is told so.
+    pub fn answer_site(&mut self, request_id: &str, allow: bool) -> Result<Vec<Effect>, String> {
+        let (id, tool) = self
+            .site_waiting
+            .remove(request_id)
+            .ok_or("That site card was already answered or withdrawn.")?;
+        let card = self
+            .state
+            .sites
+            .iter()
+            .position(|c| c.request_id == request_id)
+            .map(|i| self.state.sites.remove(i));
+        self.changed = true;
+        let host = card.map(|c| c.host).unwrap_or_default();
+        if !allow {
+            let why = format!("The user did not allow the preview to open {host}.");
+            let answer = Answer::mcp(request_id, preview_tools::result(&id, &Outcome::Error(why)));
+            return Ok(vec![Effect::Send(Outbound::Answer(answer))]);
+        }
+        self.allowed_hosts.insert(host);
+        self.previewing.insert(request_id.to_owned(), id);
+        Ok(vec![Effect::Preview {
+            request_id: request_id.to_owned(),
+            tool,
+        }])
     }
 
     /// What a request asks the user, when it is AskUserQuestion's (or carries questions and
@@ -818,6 +946,11 @@ impl LiveSession {
         self.state.cards.clear();
         self.state.overlay = None;
         self.waiting.clear();
+        // The preview calls and site cards were the process's; the hosts allowed were for its run.
+        self.state.sites.clear();
+        self.previewing.clear();
+        self.site_waiting.clear();
+        self.allowed_hosts.clear();
         self.background.clear();
         self.requests.drain();
         self.asked.clear();
@@ -971,7 +1104,7 @@ mod tests {
     fn a_late_request_fails_with_a_notice_and_its_reply_is_then_ignored() {
         let start = Instant::now();
         let mut s = LiveSession::new("s", start);
-        let effects = s.spawned(7, start);
+        let effects = s.spawned(7, false, start);
         let Effect::Send(Outbound::Request { request_id, .. }) = &effects[0] else {
             panic!("{effects:?}")
         };

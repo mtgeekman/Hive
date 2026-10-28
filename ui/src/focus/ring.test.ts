@@ -19,7 +19,7 @@ const job = (id: string, state: string, kind = "agent", started: string | null =
 const summary = (live: SessionSummary["live"]): SessionSummary => ({ id: "s", title: null, lastPrompt: null, modifiedMs: 0, live });
 
 const liveState = (patch: Partial<LiveState>): LiveState =>
-  ({ cards: [], turn: { kind: "idle" }, process: { kind: "asleep" }, ...patch }) as unknown as LiveState;
+  ({ cards: [], sites: [], turn: { kind: "idle" }, process: { kind: "asleep" }, ...patch }) as unknown as LiveState;
 
 describe("the field", () => {
   test("rows of four and three, as core's", () => {
@@ -59,6 +59,8 @@ describe("the field", () => {
 describe("a session's state", () => {
   test("needs you, running, idle or asleep, in Hive or elsewhere", () => {
     expect(sessionState(summary("notLive"), liveState({ cards: [{}] as LiveState["cards"] })).tone).toBe("waiting");
+    // A preview site card waits on the user as a permission card does (Phase 7b.6).
+    expect(sessionState(summary("notLive"), liveState({ sites: [{}] as LiveState["sites"] })).tone).toBe("waiting");
     expect(sessionState(summary("notLive"), liveState({ turn: { kind: "working", sinceMs: 0 } })).tone).toBe("running");
     expect(sessionState(summary("busy"), undefined)).toEqual({ tone: "running", label: "Running elsewhere" });
     expect(sessionState(summary("notLive"), liveState({ process: { kind: "live", pid: 1 } })).tone).toBe("idle");

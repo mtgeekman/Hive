@@ -756,7 +756,12 @@ contextFailed?: string,
  * the CLI connects the session to claude.ai, where the user can go on with it from the
  * browser or the phone. It ends with the process.
  */
-remote?: Remote, };
+remote?: Remote, 
+/**
+ * The preview's site cards (Phase 7b.6, item 34): a page the session asked to open on a host
+ * that is not this machine's, waiting for the user's leave.
+ */
+sites: Array<SiteCard>, };
 
 export type Process = { "kind": "asleep" } | { "kind": "starting" } | { "kind": "live", pid: number, };
 
@@ -803,6 +808,12 @@ agentId: string | null,
  * [`Choice::Answers`] or skipped with a deny; empty on a permission card.
  */
 questions: Array<Question>, };
+
+export type SiteCard = { 
+/**
+ * The `mcp_message` request the call came in, which the answer goes to.
+ */
+requestId: string, host: string, url: string, sinceMs: number, };
 
 export type Question = { 
 /**

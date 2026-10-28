@@ -72,7 +72,14 @@ pub fn rows(dir: &Path) -> Vec<Row> {
 pub fn request_from(msg: &Value) -> Option<Request> {
     let field = |name: &str| msg["request"][name].as_str().unwrap().to_owned();
     Some(match msg["request"]["subtype"].as_str().unwrap() {
-        "initialize" => Request::Initialize,
+        "initialize" => Request::Initialize {
+            host_servers: msg["request"]["sdkMcpServers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| s.as_str().unwrap().to_owned())
+                .collect(),
+        },
         "interrupt" => Request::Interrupt,
         "set_permission_mode" => Request::SetPermissionMode {
             mode: field("mode"),

@@ -3,6 +3,12 @@
 //! other product Rust file, on a `windows`/`windows-sys`/`windows-core`/`winapi` dependency or a
 //! Windows-only target table in any other product `Cargo.toml`, and on a `tauri*` dependency in
 //! `crates/*`.
+//!
+//! One exception, by the spec's decision of 2026-10-28 (Phase 7b.6): the shell's
+//! `src-tauri/src/preview.rs` may hold one `cfg(windows)` and one `cfg(not(windows))`, the split
+//! that hands a preview page's WebView2 controller (which Tauri gives only on Windows) to
+//! `hive-platform` for a screenshot. Any other predicate there, or a second of either, fails; no
+//! other file has an exception, and no dependency does.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -15,6 +21,8 @@ use crate::walk::code_part;
 pub const GATE: &str = "headless-core";
 const PLATFORM: &str = "crates/hive-platform";
 const WINDOWS_CRATES: &[&str] = &["windows", "windows-sys", "windows-core", "winapi"];
+/// The one shell file a Windows cfg may stand in, and the predicates it may hold, once each.
+const SHELL_EXCEPTION: (&str, &[&str]) = ("src-tauri/src/preview.rs", &["windows", "not(windows)"]);
 const DEP_TABLES: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
 
 /// The start of a cfg predicate: `cfg(`, `cfg!(` or `cfg_attr(`.
@@ -29,7 +37,13 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
             if file.starts_with(&platform) {
                 continue;
             }
+            let excepted = rel(root, &file) == SHELL_EXCEPTION.0;
+            let mut allowed: Vec<&str> = SHELL_EXCEPTION.1.to_vec();
             for (line, predicate) in windows_predicates(&read(&file)?) {
+                if excepted && let Some(i) = allowed.iter().position(|p| *p == predicate) {
+                    allowed.remove(i);
+                    continue;
+                }
                 found.push(violation(
                     root,
                     &file,
@@ -223,6 +237,29 @@ mod tests {
     fn cfg_windows_in_the_shell_fails() {
         let found = run(&[("src-tauri/src/glue.rs", "if cfg!(windows) { spawn() }\n")]);
         assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    const SPLIT: &str = "#[cfg(windows)]\nfn capture() {}\n#[cfg(not(windows))]\nfn capture() {}\n";
+
+    #[test]
+    fn the_preview_screenshots_split_passes_in_its_one_file() {
+        assert_eq!(run(&[("src-tauri/src/preview.rs", SPLIT)]), []);
+    }
+
+    #[test]
+    fn the_split_anywhere_else_fails() {
+        let found = run(&[("src-tauri/src/engine.rs", SPLIT)]);
+        assert_eq!(found.len(), 2, "{found:?}");
+    }
+
+    #[test]
+    fn a_second_or_another_windows_cfg_in_the_preview_file_fails() {
+        let found = run(&[(
+            "src-tauri/src/preview.rs",
+            "#[cfg(windows)]\nfn a() {}\n#[cfg(not(windows))]\nfn a() {}\n#[cfg(windows)]\nfn b() {}\n#[cfg(all(windows, test))]\nfn c() {}\n",
+        )]);
+        let lines: Vec<_> = found.iter().map(|v| v.line).collect();
+        assert_eq!(lines, [Some(5), Some(7)], "{found:?}");
     }
 
     #[test]

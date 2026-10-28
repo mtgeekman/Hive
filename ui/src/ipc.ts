@@ -170,13 +170,23 @@ export interface Ipc {
   installedFonts(): Promise<string[]>;
   /** Keeps the preview pane's address in a project; empty forgets it. */
   setPreviewAddress(key: string, address: string): Promise<Settings>;
-  /** Shows the preview pane over `at` (the window's CSS pixels) with `url` loaded. */
-  previewShow(url: string, at: PreviewRect): Promise<void>;
-  previewPlace(at: PreviewRect): Promise<void>;
-  previewHide(): Promise<void>;
-  previewGo(to: "back" | "forward" | "reload"): Promise<void>;
-  /** The address the preview pane starts loading, each time it does. */
-  onPreviewUrl(handler: (url: string) => void): Promise<Unsubscribe>;
+  /**
+   * Shows `project`'s preview page over `at` (the window's CSS pixels) with `url` loaded, and
+   * hides any other project's (Phase 7b.6: a page per project).
+   */
+  previewShow(project: string, url: string, at: PreviewRect): Promise<void>;
+  previewPlace(project: string, at: PreviewRect): Promise<void>;
+  /** Hides `project`'s page, keeping it: a session's calls still reach it. */
+  previewHide(project: string): Promise<void>;
+  /** Closes `project`'s page (the pane's close button). */
+  previewClose(project: string): Promise<void>;
+  previewGo(project: string, to: "back" | "forward" | "reload"): Promise<void>;
+  /** The address a project's page starts loading, each time it does. */
+  onPreviewUrl(handler: (project: string, url: string) => void): Promise<Unsubscribe>;
+  /** A session's preview call took its project's page to `url` (Phase 7b.6). */
+  onPreviewDriven(handler: (project: string, url: string) => void): Promise<Unsubscribe>;
+  /** The user's word on a preview site card. */
+  answerSite(session: string, requestId: string, allow: boolean): Promise<void>;
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
   /**
@@ -285,11 +295,14 @@ export const tauriIpc: Ipc = {
   setLinkClick: (click) => invoke("set_link_click", { click }),
   installedFonts: () => invoke("installed_fonts"),
   setPreviewAddress: (key, address) => invoke("set_preview_address", { key, address }),
-  previewShow: (url, at) => invoke("preview_show", { url, at }),
-  previewPlace: (at) => invoke("preview_place", { at }),
-  previewHide: () => invoke("preview_hide"),
-  previewGo: (to) => invoke("preview_go", { to }),
-  onPreviewUrl: (handler) => subscribe<{ url: string }>("preview-url", (e) => handler(e.url)),
+  previewShow: (project, url, at) => invoke("preview_show", { project, url, at }),
+  previewPlace: (project, at) => invoke("preview_place", { project, at }),
+  previewHide: (project) => invoke("preview_hide", { project }),
+  previewClose: (project) => invoke("preview_close", { project }),
+  previewGo: (project, to) => invoke("preview_go", { project, to }),
+  onPreviewUrl: (handler) => subscribe<{ project: string; url: string }>("preview-url", (e) => handler(e.project, e.url)),
+  onPreviewDriven: (handler) => subscribe<{ project: string; url: string }>("preview-driven", (e) => handler(e.project, e.url)),
+  answerSite: (session, requestId, allow) => invoke("answer_site", { session, requestId, allow }),
   quit: () => invoke("quit"),
   terminalStart: (project, cwd, cols, rows, output) =>
     invoke("terminal_start", { project, cwd, cols, rows, output: outputChannel(output) }),

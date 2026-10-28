@@ -652,7 +652,7 @@ impl Session {
             unknown: Vec::new(),
             streamed: Vec::new(),
         };
-        match s.request(Request::Initialize).await? {
+        match s.request(Request::initialize()).await? {
             Reply::Initialize(_) => Ok(s),
             other => Err(format!("initialize replied {other:?}")),
         }

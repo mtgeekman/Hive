@@ -12,6 +12,7 @@ import type {
   PlanUsage,
   Question,
   SessionPage,
+  SiteCard,
   Target,
   TextDelta,
   Whereabouts,
@@ -23,6 +24,8 @@ export type FakeLive = {
   warm(target: Target): Promise<void>;
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
+  /** The user's word on a preview site card, as the engine takes it (Phase 7b.6). */
+  answerSite(session: string, requestId: string, allow: boolean): void;
   interrupt(session: string): Promise<void>;
   setModel(session: string, model: string): Promise<void>;
   setEffort(session: string, level: string): Promise<void>;
@@ -50,6 +53,8 @@ export type FakeLive = {
   ask(session: string, command: string, rule?: string): PermissionCard;
   /** Opens AskUserQuestion's question card. */
   askQuestions(session: string, questions: Question[]): PermissionCard;
+  /** Opens a preview site card: the session asked to open `url` on a host not this computer's. */
+  askSite(session: string, url: string): SiteCard;
   /** Sessions live in another window, by id. */
   elsewhere: Set<string>;
   /** Whether live status is unknown. */
@@ -160,6 +165,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       notice: null,
       refused: null,
       info: null,
+      sites: [],
     };
   }
 
@@ -286,6 +292,13 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         const said = Object.entries(choice.answers).map(([q, a]) => `${q}: ${a}`);
         setTimeout(() => live.reply(session, `You answered. ${said.join("; ")}`), 400);
       }
+    },
+    answerSite(session, requestId, allow) {
+      const current = state(session);
+      if (!current.sites.some((s) => s.requestId === requestId)) throw "That site card was already answered or withdrawn.";
+      current.sites = current.sites.filter((s) => s.requestId !== requestId);
+      calls.push(`site ${allow ? "allowed" : "refused"}`);
+      emit(session);
     },
     async interrupt(session) {
       calls.push(`interrupt ${session}`);
@@ -480,6 +493,15 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         questions,
       };
       current.cards.push(card);
+      if (current.turn.kind !== "working") current.turn = { kind: "working", sinceMs: options.now };
+      emit(session);
+      return card;
+    },
+
+    askSite(session, url) {
+      const current = state(session);
+      const card: SiteCard = { requestId: `site-${++serial}`, host: new URL(url).hostname, url, sinceMs: options.now - 5_000 };
+      current.sites.push(card);
       if (current.turn.kind !== "working") current.turn = { kind: "working", sinceMs: options.now };
       emit(session);
       return card;

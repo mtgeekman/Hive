@@ -12,8 +12,8 @@ use tokio::time::MissedTickBehavior;
 use super::pool::{self, Slot};
 use super::session::{Effect, LiveSession, now_ms};
 use super::{
-    Call, Command, ContextBreakdown, EngineConfig, PlanUsage, Process, Refusal, Shared, Start,
-    Target, Update, spawn_options,
+    Call, Command, ContextBreakdown, EngineConfig, PlanUsage, PreviewCall, Process, Refusal,
+    Shared, Start, Target, Update, spawn_options,
 };
 use crate::live::{self, Live, Whereabouts};
 
@@ -117,6 +117,26 @@ impl Owner {
                 choice,
             } => {
                 let effects = self.running(&session)?.answer(&request_id, choice, now)?;
+                self.apply(&session, effects);
+                Ok(())
+            }
+            Command::PreviewDone {
+                session,
+                request_id,
+                outcome,
+            } => {
+                let effects = self
+                    .running(&session)?
+                    .preview_done(&request_id, &outcome)?;
+                self.apply(&session, effects);
+                Ok(())
+            }
+            Command::AnswerSite {
+                session,
+                request_id,
+                allow,
+            } => {
+                let effects = self.running(&session)?.answer_site(&request_id, allow)?;
                 self.apply(&session, effects);
                 Ok(())
             }
@@ -286,7 +306,7 @@ impl Owner {
         // Started with `--effort`, the process runs at that level (p30); otherwise it is unknown
         // until read.
         entry.live.state.effort = entry.target.effort.clone();
-        let mut effects = entry.live.spawned(pid, now);
+        let mut effects = entry.live.spawned(pid, self.config.host_tools, now);
         effects.extend(
             std::mem::take(&mut entry.held)
                 .into_iter()
@@ -326,6 +346,15 @@ impl Owner {
                     let _ = self
                         .updates
                         .send(Update::Usage(PlanUsage::read(&windows, seen)));
+                }
+                Effect::Preview { request_id, tool } => {
+                    let call = PreviewCall {
+                        session: session.to_owned(),
+                        cwd: entry.target.cwd.clone(),
+                        request_id,
+                        tool,
+                    };
+                    let _ = self.updates.send(Update::Preview(Box::new(call)));
                 }
             }
         }

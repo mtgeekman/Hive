@@ -1,6 +1,6 @@
 [package]
 name = "hive-core"
-description = "Session index, transcript reader and parser, render model, transcript cache, layout store, the honeycomb's placement rules, Hive's settings, the projects' notes, live-elsewhere detection, the files a side job leaves, the Hive view's and the Focus view's models, the window state, the session engine that runs Hive's own `claude` processes, and the projects' terminals."
+description = "Session index, transcript reader and parser, render model, transcript cache, layout store, the honeycomb's placement rules, Hive's settings, the projects' notes, live-elsewhere detection, the files a side job leaves, the Hive view's and the Focus view's models, the window state, the session engine that runs Hive's own `claude` processes, the preview pane's tools for them, and the projects' terminals."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,8 @@ portable-pty = "0.9.0"
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 ts-rs = { version = "12.0.1", default-features = false, features = ["serde-compat"] }
+# Reads a web address's host as a browser does, for the preview tools' host rule (Phase 7b.6).
+url = "2.5.8"
 
 [dev-dependencies]
 base64 = "0.23"

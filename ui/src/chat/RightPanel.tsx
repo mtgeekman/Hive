@@ -9,7 +9,7 @@ import type { LiveState, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
 import { relativePath } from "./format";
-import { dollars, MODES } from "./live";
+import { dollars, MODES, needsYou } from "./live";
 import { sessionName } from "./Tabs";
 import { ContextFact } from "./Context";
 import { RemoteFact } from "./Remote";
@@ -23,7 +23,7 @@ export const JOBS_SHOWN = 10;
 export const FILES_SHOWN = 15;
 
 function status(s: SessionSummary, live: LiveState | undefined, now: number): { label: string; tone: string } {
-  if (live && live.cards.length > 0) return { label: "Needs you", tone: "waiting" };
+  if (needsYou(live)) return { label: "Needs you", tone: "waiting" };
   if (live?.turn.kind === "working") return { label: "Working", tone: "running" };
   if (live?.process.kind === "live") return { label: "Live", tone: "live" };
   if (s.live === "busy") return { label: "Busy elsewhere", tone: "running" };

@@ -6,7 +6,7 @@
 // project's Focus view as last read; from Phase 7, each project's terminal and the dock.
 
 import { create } from "zustand";
-import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, targetFor } from "./chat/live";
+import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, needsYou, targetFor } from "./chat/live";
 import {
   type AttachmentRef,
   type Cell,
@@ -347,6 +347,13 @@ export type HiveStore = {
   /** Sends a message; false when it could not be sent (the reason is shown). */
   send(session: string, text: string, attachments: OutgoingAttachment[], resumeUnknown?: boolean): Promise<boolean>;
   answer(session: string, requestId: string, choice: Choice): void;
+  /** The user's word on a preview site card (Phase 7b.6). */
+  answerSite(session: string, requestId: string, allow: boolean): void;
+  /**
+   * The preview pane is taking `project`'s page to `url` (an address the user gave): until the
+   * page says it is loading `url`, its word of an earlier page is not kept (re-review RR1).
+   */
+  expectPreview(project: string, url: string): void;
   interrupt(session: string): void;
   setModel(session: string, model: string): void;
   /** Sets the effort level: on the running process, or for the next start. */
@@ -393,6 +400,20 @@ export function projectFolder(state: HiveStore, project: string): string | null 
 export function previewable(address: string): boolean {
   return /^https?:\/\/\S+$/i.test(address.trim());
 }
+
+/** An address as a page reports it (`http://localhost:3000` loads as `.../`), or null. */
+export function href(address: string): string | null {
+  try {
+    return new URL(address).href;
+  } catch {
+    return null;
+  }
+}
+
+/** Each project's page's address as it last said it was loading. */
+const previewLoaded = new Map<string, string | null>();
+/** The address each project's page is being taken to, until it says it is loading it. */
+const previewAwaiting = new Map<string, string | null>();
 
 /** A project's name: its tile's, else its key's last folder. */
 export function projectName(state: HiveStore, project: string): string {
@@ -504,12 +525,41 @@ export const useHive = create<HiveStore>()((set, get) => {
     return tile?.path ?? null;
   }
 
+  /**
+   * A project's page says it is loading `url` (a link followed, a redirect, a session's call):
+   * the project keeps the address, so its pane opens there next, unless the pane is taking the
+   * page elsewhere and this is the page before (re-review RR1). Each page names its project
+   * (Phase 7b.6), so the address goes to that project, shown or not (7b.5 review RV4).
+   */
+  function previewLoading(project: string, url: string) {
+    const at = href(url);
+    const waiting = previewAwaiting.get(project);
+    if (waiting !== undefined) {
+      if (at !== waiting) return;
+      previewAwaiting.delete(project);
+    }
+    previewLoaded.set(project, at);
+    if (previewable(url) && get().settings?.previews?.[project] !== url) void get().setPreviewAddress(project, url);
+  }
+
+  /**
+   * A session's call took `project`'s page to `url` (Phase 7b.6): the project keeps the address
+   * at once, so a pane opening now shows the page where the session took it, and the pane opens
+   * when the session's project is the one in view.
+   */
+  function previewDriven(project: string, url: string) {
+    previewAwaiting.set(project, href(url));
+    if (get().settings?.previews?.[project] !== url) void get().setPreviewAddress(project, url);
+    const view = get().view;
+    if (view.kind === "session" && view.project === project && !get().previewOpen) set({ previewOpen: true });
+  }
+
   /** The chips' counts, from every live state. */
   function counts(live: Record<string, LiveState>) {
     const waiting: Waiting[] = [];
     let sideJobs = 0;
     for (const state of Object.values(live)) {
-      if (state.cards.length > 0) waiting.push({ project: projectOf(state.session) ?? "", session: state.session });
+      if (needsYou(state)) waiting.push({ project: projectOf(state.session) ?? "", session: state.session });
       sideJobs += state.jobs.filter((job) => job.state === "started").length;
     }
     return { waiting, sideJobs };
@@ -814,6 +864,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     start() {
       let stopped = false;
       const offs: Unsubscribe[] = [];
+      // What the preview pages said belongs to the run that heard it: a start has no pages yet.
+      previewLoaded.clear();
+      previewAwaiting.clear();
       // Listen first, then take the snapshots: an event sent before a listener is registered is
       // lost, and the shell sends each change once.
       void Promise.allSettled([
@@ -827,6 +880,8 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onTerminalState(takeTerminal),
         ipc().onPlanUsage(takeUsage),
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
+        ipc().onPreviewUrl(previewLoading),
+        ipc().onPreviewDriven(previewDriven),
       ]).then((settled) => {
         for (const result of settled) {
           if (result.status === "fulfilled") offs.push(result.value);
@@ -1221,6 +1276,13 @@ export const useHive = create<HiveStore>()((set, get) => {
 
     answer(session, requestId, choice) {
       engineCommand(() => ipc().answer(session, requestId, choice));
+    },
+    answerSite(session, requestId, allow) {
+      engineCommand(() => ipc().answerSite(session, requestId, allow));
+    },
+    expectPreview(project, url) {
+      const target = href(url);
+      if (target !== previewLoaded.get(project)) previewAwaiting.set(project, target);
     },
     interrupt(session) {
       engineCommand(() => ipc().interrupt(session));

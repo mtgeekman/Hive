@@ -1,0 +1,302 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "note": "Phase 7b.6, item 34: a tool server Hive serves over the control channel, named in initialize (sdkMcpServers), as hive-preview: a user's own server named preview would lose its place to it, since the CLI keeps servers by name. A first run (2026-10-28) gave navigate the permission policy always_allow through sdkMcpServerConfigs; the CLI asked for it all the same, so Hive answers the asks for its own tools."
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null,
+          "sdkMcpServers": [
+            "hive-preview"
+          ]
+        }
+      }
+    },
+    {
+      "note": "The handshake's first request can come before initialize's reply (2.1.311: 5 ms before it in the first run), so the script waits for the handshake alone; the reply is in the recording either way."
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.message.method": "initialize"
+      },
+      "timeout_ms": 60000,
+      "as": "m1"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${m1.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${m1.request.message.id}",
+              "result": {
+                "protocolVersion": "${m1.request.message.params.protocolVersion}",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "hive-preview",
+                  "version": "0.1.0"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.message.method": "notifications/initialized"
+      },
+      "timeout_ms": 30000,
+      "as": "m2"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${m2.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "result": {}
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.message.method": "tools/list"
+      },
+      "timeout_ms": 30000,
+      "as": "m3"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${m3.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${m3.request.message.id}",
+              "result": {
+                "tools": [
+                  {
+                    "name": "navigate",
+                    "description": "Open an http or https address in the project's preview page.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "description": "The address to open."
+                        }
+                      },
+                      "required": [
+                        "url"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "screenshot",
+                    "description": "A picture of the preview page as it is drawn.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {}
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the hive-preview server's tools: first call navigate with url http://localhost:5173/, then call screenshot. Then reply with only the page title navigate reported and the one color the screenshot shows."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool",
+        "request.tool_name": "mcp__hive-preview__navigate"
+      },
+      "timeout_ms": 120000,
+      "as": "p_navigate"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${p_navigate.request_id}",
+          "response": {
+            "behavior": "allow",
+            "updatedInput": "${p_navigate.request.input}"
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.message.method": "tools/call"
+      },
+      "timeout_ms": 120000,
+      "as": "c1"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${c1.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${c1.request.message.id}",
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Loaded http://localhost:5173/ (title: Marigold)"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool",
+        "request.tool_name": "mcp__hive-preview__screenshot"
+      },
+      "timeout_ms": 120000,
+      "as": "p_screenshot"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${p_screenshot.request_id}",
+          "response": {
+            "behavior": "allow",
+            "updatedInput": "${p_screenshot.request.input}"
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.message.method": "tools/call"
+      },
+      "timeout_ms": 120000,
+      "as": "c2"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${c2.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${c2.request.message.id}",
+              "result": {
+                "content": [
+                  {
+                    "type": "image",
+                    "data": "${file_base64:assets/red-16.png}",
+                    "mimeType": "image/png"
+                  },
+                  {
+                    "type": "text",
+                    "text": "The page at http://localhost:5173/, 16 x 16."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "mcp1",
+        "request": {
+          "subtype": "mcp_status"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "mcp1"
+      },
+      "timeout_ms": 30000,
+      "as": "status"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

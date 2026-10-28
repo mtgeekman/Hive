@@ -422,6 +422,20 @@ pub async fn answer(
     hive.engine().answer(&session, &request_id, choice).await
 }
 
+/// The user's word on a preview site card (Phase 7b.6): allowed, the page opens and its host is
+/// allowed for the rest of the process's run.
+#[tauri::command]
+pub async fn answer_site(
+    hive: Hold<'_>,
+    session: String,
+    request_id: String,
+    allow: bool,
+) -> Result<(), String> {
+    hive.engine()
+        .answer_site(&session, &request_id, allow)
+        .await
+}
+
 /// Stops the running turn (Stop, or Esc while the session in view works).
 #[tauri::command]
 pub async fn interrupt(hive: Hold<'_>, session: String) -> Result<(), String> {

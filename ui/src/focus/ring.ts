@@ -1,6 +1,7 @@
 // What a session's hex and its ring of side jobs show (Phase 6): the session's state, each
 // side job's state as it stands now, which jobs take the six slots, and how long each ran.
 
+import { needsYou } from "../chat/live";
 import type { LiveState, SessionSummary, SideJob } from "../generated/core";
 
 /** Slots around a session, clockwise from the top right (the canvas's angles). */
@@ -13,7 +14,7 @@ export type SessionTone = "waiting" | "running" | "idle" | "asleep";
 
 /** Where a session stands, from its live state in Hive or its listing elsewhere. */
 export function sessionState(summary: SessionSummary, live: LiveState | undefined): { tone: SessionTone; label: string } {
-  if (live && live.cards.length > 0) return { tone: "waiting", label: "Needs you" };
+  if (needsYou(live)) return { tone: "waiting", label: "Needs you" };
   if (live?.turn.kind === "working") return { tone: "running", label: "Running" };
   if (summary.live === "busy") return { tone: "running", label: "Running elsewhere" };
   if (live?.process.kind === "live" || live?.process.kind === "starting") return { tone: "idle", label: "Idle" };

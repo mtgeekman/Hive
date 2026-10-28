@@ -78,27 +78,67 @@ fn recorded_permission_requests_are_read_whole() {
             let Event::ControlRequest(request) = parse(&row.msg.to_string()) else {
                 continue;
             };
-            let CliRequestKind::CanUseTool(permission) = &request.kind else {
-                panic!("{}: {:?}", row.probe, request.kind)
+            let permission = match &request.kind {
+                CliRequestKind::CanUseTool(permission) => permission,
+                // p36's host tool server, read in mcp_messages_are_read_whole.
+                CliRequestKind::McpMessage { .. } => continue,
+                other => panic!("{}: {other:?}", row.probe),
             };
             assert!(permission.tool_use_id.is_some(), "{}", row.probe);
             // The Bash requests suggested rules; p19b's Monitor request suggested none, so it
             // gets no "Always allow"; p29's AskUserQuestion requests ask the user, and only they
-            // say so.
+            // say so. p36's tools are its host server's, and say so.
             let (rules, asks) = match permission.tool_name.as_str() {
                 "Bash" => (true, false),
                 "Monitor" => (false, false),
                 "AskUserQuestion" => (false, true),
+                "mcp__hive-preview__navigate" | "mcp__hive-preview__screenshot" => (true, false),
                 other => panic!("{}: {other}", row.probe),
             };
+            let hosted = permission.tool_name.starts_with("mcp__hive-preview__");
+            assert_eq!(
+                permission.from_host_server("hive-preview"),
+                hosted,
+                "{}",
+                row.probe
+            );
             assert_eq!(permission.can_allow_always(), rules, "{}", row.probe);
             assert_eq!(permission.requires_user_interaction, asks, "{}", row.probe);
             requests += 1;
         }
     }
     assert!(
-        requests >= 6,
-        "p11, p12, p13 and p19b each recorded one, p29 two"
+        requests >= 8,
+        "p11, p12, p13 and p19b each recorded one, p29 and p36 two"
+    );
+}
+
+#[test]
+fn mcp_messages_are_read_whole() {
+    let mut methods: Vec<String> = Vec::new();
+    for dir in fixture_dirs() {
+        for row in rows(&dir).iter().filter(|r| r.dir == "out") {
+            let Event::ControlRequest(request) = parse(&row.msg.to_string()) else {
+                continue;
+            };
+            if let CliRequestKind::McpMessage { server, message } = &request.kind {
+                assert_eq!(server, "hive-preview", "{}", row.probe);
+                assert!(request.automatic_answer().is_none(), "{}", row.probe);
+                methods.push(message["method"].as_str().unwrap().to_owned());
+            }
+        }
+    }
+    // p36 on 2.1.311: the handshake (whose notification the CLI also waits on), the tools, and a
+    // call to each of the two tools.
+    assert_eq!(
+        methods,
+        [
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "tools/call",
+            "tools/call"
+        ]
     );
 }
 
@@ -113,10 +153,17 @@ fn rebuild(row: &Row, permission: Option<&CliRequest>) -> Option<Outbound> {
         },
         "control_response" => {
             let cli_request = permission.expect("an answer follows a permission request");
-            Outbound::Answer(Answer::permission(
-                cli_request,
-                answer_from(msg, cli_request),
-            ))
+            match &cli_request.kind {
+                // A host tool server's reply goes back as it was given (p36).
+                CliRequestKind::McpMessage { .. } => Outbound::Answer(Answer::mcp(
+                    &cli_request.request_id,
+                    msg["response"]["response"]["mcp_response"].clone(),
+                )),
+                _ => Outbound::Answer(Answer::permission(
+                    cli_request,
+                    answer_from(msg, cli_request),
+                )),
+            }
         }
         "user" => Outbound::User(user_input_from(msg)),
         other => panic!("{}: unrecorded in line {other}", row.probe),

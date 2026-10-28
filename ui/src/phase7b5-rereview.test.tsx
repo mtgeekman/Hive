@@ -52,22 +52,24 @@ describe("RR1: a load event from the page before a switch is not the next projec
     await paneOn({ [key("atlas")]: "http://localhost:3000/", [key("beacon")]: "http://localhost:4000/" });
     const held = gate();
     const show = fake.previewShow.bind(fake);
-    fake.previewShow = async (url, at) => {
+    fake.previewShow = async (project, url, at) => {
       await held.closed;
-      return show(url, at);
+      return show(project, url, at);
     };
     act(() => useHive.getState().openProject(key("beacon")));
     await tick();
     // atlas's page, still loading as the switch happens, starts its redirect.
-    act(() => fake.emitPreviewUrl("http://localhost:3000/login"));
+    act(() => fake.emitPreviewUrl("http://localhost:3000/login", key("atlas")));
     await tick();
     expect(fake.settingsState.previews[key("beacon")]).toBe("http://localhost:4000/");
     held.open();
     await waitFor(() => expect(fake.preview.url).toBe("http://localhost:4000/"));
     // Once beacon's own page loads, a link followed there is kept for beacon.
-    act(() => fake.emitPreviewUrl("http://localhost:4000/docs"));
+    act(() => fake.emitPreviewUrl("http://localhost:4000/docs", key("beacon")));
     await waitFor(() => expect(fake.settingsState.previews[key("beacon")]).toBe("http://localhost:4000/docs"));
-    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/");
+    // Since Phase 7b.6 each project has its own page, whose events name it: the redirect was
+    // atlas's own, and atlas keeps it.
+    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/login");
   });
 });
 
@@ -84,9 +86,9 @@ describe("RR2: placements waiting behind a slow one merge into the newest", () =
     await tick(60);
     const held = gate();
     const place = fake.previewPlace.bind(fake);
-    fake.previewPlace = async (at) => {
+    fake.previewPlace = async (project, at) => {
       await held.closed;
-      return place(at);
+      return place(project, at);
     };
     const before = fake.calls.filter((c) => c.startsWith("previewPlace")).length;
     for (const left of [580, 560, 540]) {

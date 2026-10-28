@@ -42,7 +42,7 @@ fn t1_spend_is_the_sessions_total_as_the_cli_reports_it() {
     let mut r = LiveSession::new("r", now);
     r.on_event(result(0.0010045400000000002), now);
     r.exited(None, now);
-    r.spawned(2, now);
+    r.spawned(2, false, now);
     r.on_event(result(0.0019280100000000002), now);
     assert!(
         close(r.state.spend_usd, 0.0019280100000000002),

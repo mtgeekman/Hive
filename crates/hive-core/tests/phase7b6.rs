@@ -83,6 +83,26 @@ fn none_and_the_default_key_put_each_back() {
 }
 
 #[test]
+fn a_sessions_folder_names_its_projects_key() {
+    let r = Root::new();
+    let folder = r
+        .tmp
+        .path()
+        .join("claude")
+        .join("projects")
+        .join("E--work-atlas");
+    fs::create_dir_all(&folder).unwrap();
+    let line = serde_json::json!({"type": "user", "uuid": "u0", "parentUuid": null,
+        "isSidechain": false, "cwd": "E:\\work\\atlas", "timestamp": "2026-10-28T10:00:00.000Z",
+        "message": {"role": "user", "content": "hello"}});
+    fs::write(folder.join("s1.jsonl"), format!("{line}\n")).unwrap();
+    let state = r.open();
+    assert_eq!(state.project_key_at("E:\\work\\atlas"), "E:\\work\\atlas");
+    // A folder no project has yet is its own key, as a new project's tile is.
+    assert_eq!(state.project_key_at("E:\\work\\new"), "E:\\work\\new");
+}
+
+#[test]
 fn a_choice_that_cannot_be_kept_is_refused_and_changes_nothing() {
     let r = Root::new();
     let mut state = r.open();

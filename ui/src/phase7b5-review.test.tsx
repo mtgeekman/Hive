@@ -44,9 +44,9 @@ describe("RV2: the pane's show and hide land in the order sent", () => {
     let release!: () => void;
     const slow = new Promise<void>((resolve) => (release = resolve));
     const show = fake.previewShow.bind(fake);
-    fake.previewShow = async (url, at) => {
+    fake.previewShow = async (project, url, at) => {
       await slow;
-      return show(url, at);
+      return show(project, url, at);
     };
     await paneOn();
     // Closed before the first show (which makes the page) has answered.

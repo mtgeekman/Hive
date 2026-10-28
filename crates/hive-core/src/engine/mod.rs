@@ -37,6 +37,8 @@ mod phase7b4_review_tests;
 #[cfg(test)]
 mod phase7b4_tests;
 #[cfg(test)]
+mod phase7b6_tests;
+#[cfg(test)]
 mod phase7b_tests;
 pub mod pool;
 #[cfg(test)]
@@ -82,6 +84,9 @@ pub struct EngineConfig {
     pub check_before_resume: bool,
     /// Last say over a child's options, for tests (which fixture fake-claude replays).
     pub customize: Option<Customize>,
+    /// Serves the preview tools to each process (Phase 7b.6): the shell, which runs them, says
+    /// so; with it off, `initialize` names no server, as before.
+    pub host_tools: bool,
 }
 
 /// Changes a child's options just before it starts.
@@ -96,6 +101,7 @@ impl EngineConfig {
             request_timeout: REQUEST_TIMEOUT,
             check_before_resume: true,
             customize: None,
+            host_tools: false,
         }
     }
 }
@@ -297,6 +303,33 @@ pub struct LiveState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub remote: Option<Remote>,
+    /// The preview's site cards (Phase 7b.6, item 34): a page the session asked to open on a host
+    /// that is not this machine's, waiting for the user's leave.
+    pub sites: Vec<SiteCard>,
+}
+
+/// A session asked the preview pane to open a page on a host that is not this machine's: the
+/// first visit to each host waits for the user (decided 2026-10-28), then the host is allowed for
+/// the rest of the process's run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteCard {
+    /// The `mcp_message` request the call came in, which the answer goes to.
+    pub request_id: String,
+    pub host: String,
+    pub url: String,
+    pub since_ms: u64,
+}
+
+/// A preview tool call for the shell to run on the session's project's page (Phase 7b.6), and
+/// answer with [`Engine::preview_done`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewCall {
+    pub session: String,
+    /// The project's folder, as the session's process runs in it.
+    pub cwd: String,
+    pub request_id: String,
+    pub tool: crate::preview_tools::PreviewTool,
 }
 
 /// Where Remote Control stands for a session (probe p35, 2.1.305).
@@ -338,12 +371,13 @@ impl LiveState {
             info: None,
             context_failed: None,
             remote: None,
+            sites: Vec::new(),
         }
     }
 
-    /// Waiting on the user: a permission card is open.
+    /// Waiting on the user: a permission card or a site card is open.
     pub fn needs_you(&self) -> bool {
-        !self.cards.is_empty()
+        !self.cards.is_empty() || !self.sites.is_empty()
     }
 }
 
@@ -546,6 +580,8 @@ pub enum Update {
     Usage(PlanUsage),
     /// A session's process said what fills its context, as the UI asked.
     Context(Box<ContextBreakdown>),
+    /// A session called a preview tool: the shell runs it and answers.
+    Preview(Box<PreviewCall>),
 }
 
 /// What fills a session's context, as its process reported it (Phase 7b.3): the CLI's
@@ -703,6 +739,18 @@ enum Command {
     SetRemote(String, bool, Option<String>),
     SetMode(String, String),
     Stop(String),
+    /// What a preview tool call came to, from the shell.
+    PreviewDone {
+        session: String,
+        request_id: String,
+        outcome: crate::preview_tools::Outcome,
+    },
+    /// The user's word on a site card.
+    AnswerSite {
+        session: String,
+        request_id: String,
+        allow: bool,
+    },
 }
 
 /// The handle the shell holds. Cloning it is cheap; the engine runs until every handle is gone.
@@ -800,6 +848,38 @@ impl Engine {
     ) -> Result<(), String> {
         self.call(Command::SetRemote(session.to_owned(), enabled, name))
             .await
+    }
+
+    /// What a preview tool call came to: the session's process gets it as the call's result.
+    /// Refused when the call is no longer waited on (the process ended, or Stop dropped it).
+    pub async fn preview_done(
+        &self,
+        session: &str,
+        request_id: &str,
+        outcome: crate::preview_tools::Outcome,
+    ) -> Result<(), String> {
+        self.call(Command::PreviewDone {
+            session: session.to_owned(),
+            request_id: request_id.to_owned(),
+            outcome,
+        })
+        .await
+    }
+
+    /// The user's word on a site card: allowed, the page opens and the host is allowed for the
+    /// rest of the process's run; refused, the session is told so.
+    pub async fn answer_site(
+        &self,
+        session: &str,
+        request_id: &str,
+        allow: bool,
+    ) -> Result<(), String> {
+        self.call(Command::AnswerSite {
+            session: session.to_owned(),
+            request_id: request_id.to_owned(),
+            allow,
+        })
+        .await
     }
 
     pub async fn set_model(&self, session: &str, model: &str) -> Result<(), String> {

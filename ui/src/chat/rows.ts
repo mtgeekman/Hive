@@ -1,9 +1,9 @@
 // How the chat groups items: a run of abandoned items (a rewind, an edited prompt, a retried
 // reply) folds into one "earlier attempt" row, as the user decided for the render model in
 // Phase 3. After the items read from the transcript come the live rows (Phase 5b): messages on
-// their way, the reply being written, and permission cards.
+// their way, the reply being written, permission cards and preview site cards (Phase 7b.6).
 
-import type { Item, LiveState, Overlay, OverlayBlock, PermissionCard, SentPrompt } from "../generated/core";
+import type { Item, LiveState, Overlay, OverlayBlock, PermissionCard, SentPrompt, SiteCard } from "../generated/core";
 import { onTheirWay, unlanded } from "./live";
 
 export type Row =
@@ -11,7 +11,8 @@ export type Row =
   | { kind: "abandoned"; id: string; items: Item[] }
   | { kind: "sent"; id: string; prompt: SentPrompt }
   | { kind: "streaming"; id: string; blocks: OverlayBlock[] }
-  | { kind: "card"; id: string; card: PermissionCard };
+  | { kind: "card"; id: string; card: PermissionCard }
+  | { kind: "site"; id: string; card: SiteCard };
 
 /** The rows a live session adds below its transcript's, each gone once its line is read. */
 export function liveRows(live: LiveState | undefined, overlay: Overlay | null | undefined, items: Item[]): Row[] {
@@ -19,6 +20,7 @@ export function liveRows(live: LiveState | undefined, overlay: Overlay | null | 
   const blocks = unlanded(overlay, items);
   if (blocks.length > 0) out.push({ kind: "streaming", id: `streaming:${overlay?.messageId ?? ""}`, blocks });
   for (const card of live?.cards ?? []) out.push({ kind: "card", id: `card:${card.requestId}`, card });
+  for (const card of live?.sites ?? []) out.push({ kind: "site", id: `site:${card.requestId}`, card });
   return out;
 }
 

@@ -30,6 +30,8 @@ pub const CLOSE_EVENT: &str = "close-asked";
 pub fn start() -> (Engine, mpsc::UnboundedReceiver<Update>) {
     let mut config = EngineConfig::new(program());
     config.customize = crate::bench::replays();
+    // Each process gets the preview pane's tools (Phase 7b.6), which `preview::run` carries out.
+    config.host_tools = true;
     // The engine's owner task runs on Tauri's runtime.
     tauri::async_runtime::block_on(async move { Engine::start(config) })
 }
@@ -69,6 +71,10 @@ pub async fn forward(
             Update::Grew { session } => follow(&app, &hive, session).await,
             Update::Context(breakdown) => {
                 let _ = app.emit(CONTEXT_EVENT, &*breakdown);
+            }
+            // A call can wait on a page's load for 30 s: it runs on its own.
+            Update::Preview(call) => {
+                tauri::async_runtime::spawn(crate::preview::run(app.clone(), hive.clone(), *call));
             }
             Update::Usage(usage) => {
                 let _ = app.emit(USAGE_EVENT, &usage);

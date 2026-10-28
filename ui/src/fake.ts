@@ -83,10 +83,20 @@ export type Fake = Ipc & {
   settingsState: Settings;
   /** The fonts the machine has installed, as the settings page lists them. */
   fonts: string[];
-  /** The preview pane as the shell would have it: shown or not, its address and where it sits. */
-  preview: { shown: boolean; url: string | null; at: PreviewRect | null };
-  /** A page in the preview pane starting to load `url` (a link followed, or the pane's own load). */
-  emitPreviewUrl(url: string): void;
+  /**
+   * The preview page that shows or last showed, as the shell would have it: shown or not, its
+   * project, its address and where it sits. Each project's page is in `pages` (Phase 7b.6).
+   */
+  preview: { shown: boolean; project: string | null; url: string | null; at: PreviewRect | null };
+  /** Each project's preview page: its address, and whether it shows. */
+  pages: Record<string, { url: string; shown: boolean }>;
+  /**
+   * A page starting to load `url` (a link followed, or the pane's own load): `project`'s, or else
+   * the one that last showed.
+   */
+  emitPreviewUrl(url: string, project?: string): void;
+  /** A session's preview call taking `project`'s page to `url` (Phase 7b.6). */
+  emitPreviewDriven(project: string, url: string): void;
   /** The notes file, by project key. */
   notesState: Record<string, ProjectNotes>;
   emitOverview(overview: Overview): void;
@@ -453,7 +463,8 @@ export function createFake(options: FakeOptions = {}): Fake {
     login: { kind: "loggedIn", method: "claude.ai", keySource: null, plan: "max" },
   };
   const overviewHandlers = new Set<(o: Overview) => void>();
-  const previewHandlers = new Set<(url: string) => void>();
+  const previewHandlers = new Set<(e: { project: string; url: string }) => void>();
+  const drivenHandlers = new Set<(e: { project: string; url: string }) => void>();
   const cliHandlers = new Set<(s: CliStatus) => void>();
   const historyHandlers = new Set<(e: HistoryEvent) => void>();
   const open = new Map<string, Item[]>();
@@ -531,7 +542,8 @@ export function createFake(options: FakeOptions = {}): Fake {
       linkClick: "browser",
     },
     fonts: ["Arial", "Cascadia Code", "Segoe UI"],
-    preview: { shown: false, url: null, at: null },
+    preview: { shown: false, project: null, url: null, at: null },
+    pages: {},
     notesState: {},
     liveStates: live.liveStates,
     warm: live.warm,
@@ -838,6 +850,10 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.settingsState = { ...fake.settingsState, version: 4, composerHeight: px };
       return structuredClone(fake.settingsState);
     },
+    async answerSite(session, requestId, allow) {
+      fake.calls.push(`answerSite ${session} ${requestId} ${allow}`);
+      fake.live.answerSite(session, requestId, allow);
+    },
     async setLinkClick(click) {
       fake.calls.push(`setLinkClick ${click}`);
       fake.settingsState = { ...fake.settingsState, version: 4, linkClick: click };
@@ -859,29 +875,52 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.settingsState = { ...fake.settingsState, version: 3, previews };
       return structuredClone(fake.settingsState);
     },
-    async previewShow(url, at) {
+    async previewShow(project, url, at) {
       fake.calls.push(`previewShow ${url}`);
       if (!/^https?:\/\/\S+$/i.test(url.trim())) throw `${url} is not an http or https address`;
-      const navigated = fake.preview.url !== url;
-      fake.preview = { shown: true, url, at };
+      const navigated = fake.pages[project]?.url !== url;
+      // As the shell: one page shows at a time.
+      const pages: Fake["pages"] = {};
+      for (const [p, page] of Object.entries(fake.pages)) pages[p] = { ...page, shown: false };
+      pages[project] = { url, shown: true };
+      fake.pages = pages;
+      fake.preview = { shown: true, project, url, at };
       // As the shell: a new address starts loading, and says so.
-      if (navigated) queueMicrotask(() => previewHandlers.forEach((h) => h(url)));
+      if (navigated) queueMicrotask(() => previewHandlers.forEach((h) => h({ project, url })));
     },
-    async previewPlace(at) {
+    async previewPlace(project, at) {
       fake.calls.push(`previewPlace ${at.x},${at.y},${at.width},${at.height}`);
-      if (fake.preview.url !== null) fake.preview = { ...fake.preview, at };
+      if (fake.pages[project] && fake.preview.project === project) fake.preview = { ...fake.preview, at };
     },
-    async previewHide() {
+    async previewHide(project) {
       fake.calls.push("previewHide");
-      fake.preview = { ...fake.preview, shown: false };
+      const page = fake.pages[project];
+      if (page) fake.pages = { ...fake.pages, [project]: { ...page, shown: false } };
+      if (fake.preview.project === project) fake.preview = { ...fake.preview, shown: false };
     },
-    async previewGo(to) {
+    async previewClose(project) {
+      fake.calls.push(`previewClose ${project}`);
+      const pages = { ...fake.pages };
+      delete pages[project];
+      fake.pages = pages;
+      if (fake.preview.project === project) fake.preview = { shown: false, project: null, url: null, at: null };
+    },
+    async previewGo(_project, to) {
       fake.calls.push(`previewGo ${to}`);
     },
-    onPreviewUrl: (handler) => listener(previewHandlers, handler),
-    emitPreviewUrl(url) {
-      fake.preview = { ...fake.preview, url };
-      previewHandlers.forEach((h) => h(url));
+    onPreviewUrl: (handler) => listener(previewHandlers, (e) => handler(e.project, e.url)),
+    onPreviewDriven: (handler) => listener(drivenHandlers, (e) => handler(e.project, e.url)),
+    emitPreviewUrl(url, project) {
+      const owner = project ?? fake.preview.project ?? "";
+      const page = fake.pages[owner];
+      fake.pages = { ...fake.pages, [owner]: { url, shown: page?.shown ?? false } };
+      if (fake.preview.project === owner) fake.preview = { ...fake.preview, url };
+      previewHandlers.forEach((h) => h({ project: owner, url }));
+    },
+    emitPreviewDriven(project, url) {
+      const page = fake.pages[project];
+      fake.pages = { ...fake.pages, [project]: { url, shown: page?.shown ?? false } };
+      drivenHandlers.forEach((h) => h({ project, url }));
     },
     async toolCalls(session) {
       fake.calls.push(`toolCalls ${session}`);

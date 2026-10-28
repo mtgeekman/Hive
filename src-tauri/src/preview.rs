@@ -1,33 +1,95 @@
-//! The preview pane (Phase 7b.5, enhancement preview-pane): a second WebView2 inside Hive's
-//! window, laid over the rectangle the chat view keeps free beside the conversation. It loads only
-//! an http or https address the user gave (the spec's pillar 3 amendment of 2026-10-27), refuses
-//! any other scheme a page navigates to, and says each address it loads to the main webview as
-//! `preview-url`. A page in it cannot call Hive's commands: the shell's invoke handler refuses a
-//! call from any webview but `main` ([`may_invoke`], review RV1), and the capability names the
-//! main webview, not the window, so the pane gets no grant either.
+//! The preview pane (Phase 7b.5, enhancement preview-pane) and its tools for Hive's own sessions
+//! (Phase 7b.6, item 34). Each project has its own page, a WebView2 inside Hive's window laid over
+//! the rectangle the chat view keeps free beside the conversation: made when the user opens the
+//! pane or a session first calls a tool, hidden while another project shows, closed when the user
+//! closes the pane (decided 2026-10-28). A page loads only http and https (the spec's pillar 3
+//! amendments of 2026-10-27 and 2026-10-28), refuses any other scheme it navigates to, and says
+//! each address it loads to the main webview as `preview-url`, with its project. A page cannot
+//! call Hive's commands: the shell's invoke handler refuses a call from any webview but `main`
+//! ([`may_invoke`], review RV1), and the capability names the main webview, not the window, so a
+//! page gets no grant either.
 //!
-//! The pane is a native surface over the page, so nothing the UI draws can cover it; the UI hides
-//! it instead whenever something should (another view, a dialog, the settings page).
+//! The tools ([`run`]) act on the calling session's project's page, shown or hidden: navigate,
+//! read the page, click, type, the console, a script on a local page, and a screenshot. Each runs
+//! Hive's own script in the page (`preview_page.js`) through Tauri's `eval_with_callback`; the
+//! screenshot is WebView2's own, in `hive-platform`, reached from the one `cfg(windows)` site the
+//! spec allows outside it (decided 2026-10-28).
+//!
+//! A page is a native surface over Hive's, so nothing the UI draws can cover it; the UI hides it
+//! instead whenever something should (another view, a dialog, the settings page).
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use base64::Engine as _;
+use hive_core::engine::PreviewCall;
+use hive_core::preview_tools::{self, Outcome, PreviewTool, Target};
+use hive_platform::Captured;
 use serde::Serialize;
+use serde_json::{Value, json};
 use tauri::webview::{PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewUrl};
+use tokio::sync::oneshot;
 
-/// The pane's webview label: unlike `main`, no capability names it.
-pub const PREVIEW: &str = "preview";
+use crate::hive::Hive;
+
 /// Hive's own page: the one webview whose calls the shell takes.
 pub const MAIN: &str = "main";
+/// A project's page is `preview-<n>`: unlike `main`, no capability names it.
+const PAGE: &str = "preview-";
 
 /// Whether a call from the webview `label` reaches Hive's commands: only Hive's own page's
-/// (review RV1). The pane shows pages the user opens, so its calls are refused whatever Tauri's
-/// rule for remote origins would allow.
+/// (review RV1). The preview pages show pages the user or a session opens, so their calls are
+/// refused whatever Tauri's rule for remote origins would allow.
 pub fn may_invoke(label: &str) -> bool {
     label == MAIN
 }
-/// The event that says the address the pane is loading, to the main webview only.
-pub const URL_EVENT: &str = "preview-url";
 
-/// Where the pane goes, in the window's logical pixels (CSS pixels at 100% zoom).
+/// The event that says the address a project's page is loading, to the main webview only.
+pub const URL_EVENT: &str = "preview-url";
+/// A session's call took its project's page somewhere (Phase 7b.6): the UI keeps the address and
+/// opens the pane if that project shows.
+pub const DRIVEN_EVENT: &str = "preview-driven";
+
+/// How long `navigate` waits for the page to load.
+const LOAD_WAIT: Duration = Duration::from_secs(30);
+/// How long a script in the page, a session's own included, may take to answer.
+const SCRIPT_WAIT: Duration = Duration::from_secs(10);
+/// How long WebView2 may take to draw a screenshot.
+const CAPTURE_WAIT: Duration = Duration::from_secs(10);
+/// How often a session's script is asked whether it has settled.
+const POLL: Duration = Duration::from_millis(50);
+/// The most of a script's value `run_script` answers.
+const VALUE_CHARS: usize = 20_000;
+
+/// Hive's scripts for a page, as one object (see the file).
+const PAGE_SCRIPT: &str = include_str!("preview_page.js");
+
+/// Added at the start of every page load: keeps what the page writes to its console (the last
+/// 200 lines) and its uncaught errors, for the `console` tool. The page's own console still gets
+/// every line.
+const CONSOLE_KEEPER: &str = r#"(() => {
+  if (window.__hiveConsole) return;
+  const kept = [];
+  window.__hiveConsole = kept;
+  const keep = (level, args) => {
+    try {
+      const text = args.map((a) => { try { return typeof a === "string" ? a : JSON.stringify(a); } catch (e) { return String(a); } }).join(" ");
+      kept.push({ level, text: text.slice(0, 2000) });
+      if (kept.length > 200) kept.shift();
+    } catch (e) {}
+  };
+  for (const level of ["log", "info", "warn", "error", "debug"]) {
+    const own = console[level];
+    console[level] = function (...args) { keep(level, args); return own.apply(this, args); };
+  }
+  addEventListener("error", (e) => keep("error", [e.message + (e.filename ? " (" + e.filename + ":" + e.lineno + ")" : "")]));
+  addEventListener("unhandledrejection", (e) => keep("error", ["Unhandled rejection: " + ((e.reason && e.reason.stack) || e.reason)]));
+})();"#;
+
+/// Where a page goes, in the window's logical pixels (CSS pixels at 100% zoom).
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
 pub struct Rect {
     pub x: f64,
@@ -36,26 +98,68 @@ pub struct Rect {
     pub height: f64,
 }
 
+/// Where a page a session opened is drawn, hidden, before the pane has been placed this run.
+const HIDDEN_AT: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    width: 1024.0,
+    height: 768.0,
+};
+
+/// The projects' pages, kept in Tauri's state.
+#[derive(Default)]
+pub struct Pages(Mutex<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    /// Each project's page's label.
+    labels: HashMap<String, String>,
+    next: u64,
+    /// Where the pane was last placed: a hidden page is drawn the same size.
+    placed: Option<Rect>,
+    /// `navigate` calls waiting for a page to finish loading, by its label.
+    loads: HashMap<String, Vec<oneshot::Sender<String>>>,
+}
+
+fn pages(app: &AppHandle) -> MutexGuard<'_, Inner> {
+    // A panic while it was held left nothing half-done that matters more than going on.
+    app.state::<Pages>()
+        .inner()
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct Loading {
+    project: String,
     url: String,
 }
 
-/// The address the user gave, if it may load: http or https with something after the scheme.
+#[derive(Debug, Clone, Serialize)]
+struct Driven {
+    project: String,
+    url: String,
+}
+
+/// The address the user or a session gave, if it may load: http or https with something after
+/// the scheme.
 fn address(url: &str) -> Result<Url, String> {
     let kept = hive_core::notes::check_link(url)?
         .ok_or_else(|| "the preview needs an address".to_owned())?;
     Url::parse(&kept).map_err(|e| format!("{kept} is not an address the preview can open: {e}"))
 }
 
-/// Whether a page in the pane may go to `url`: only http and https, so a page cannot take the
-/// pane to a file, a script or another app's scheme.
+/// Whether a page may go to `url`: only http and https, so a page cannot take the pane to a file,
+/// a script or another app's scheme.
 pub fn may_go(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }
 
-fn pane(app: &AppHandle) -> Option<Webview> {
-    app.get_webview(PREVIEW)
+/// The project's page, if it has one.
+fn page(app: &AppHandle, project: &str) -> Option<Webview> {
+    let label = pages(app).labels.get(project).cloned()?;
+    app.get_webview(&label)
 }
 
 fn place(webview: &Webview, at: Rect) -> Result<(), String> {
@@ -65,59 +169,120 @@ fn place(webview: &Webview, at: Rect) -> Result<(), String> {
         .map_err(|e| format!("the preview could not be placed: {e}"))
 }
 
-/// Shows the pane at `at` with `url` loaded: made on first use, then navigated only when the
-/// address differs from the one it shows (showing it again does not reload the page).
-#[tauri::command]
-pub async fn preview_show(app: AppHandle, url: String, at: Rect) -> Result<(), String> {
-    let url = address(&url)?;
-    if let Some(webview) = pane(&app) {
-        if webview.url().ok().as_ref() != Some(&url) {
-            webview
-                .navigate(url)
-                .map_err(|e| format!("the preview could not go there: {e}"))?;
-        }
-        place(&webview, at)?;
-        return webview
-            .show()
-            .map_err(|e| format!("the preview could not be shown: {e}"));
-    }
+/// A label for a new page.
+fn new_label(app: &AppHandle) -> String {
+    let mut inner = pages(app);
+    inner.next += 1;
+    format!("{PAGE}{}", inner.next)
+}
+
+/// Makes `project`'s page as `label` at `url`, shown at `at` or hidden.
+fn make(
+    app: &AppHandle,
+    project: &str,
+    label: &str,
+    url: Url,
+    at: Rect,
+    shown: bool,
+) -> Result<Webview, String> {
     let window = app
-        .get_window("main")
+        .get_window(MAIN)
         .ok_or_else(|| "Hive's window is gone".to_owned())?;
     let events = app.clone();
-    let builder = WebviewBuilder::new(PREVIEW, WebviewUrl::External(url))
+    let owner = project.to_owned();
+    let loaded = label.to_owned();
+    let builder = WebviewBuilder::new(label, WebviewUrl::External(url))
         .on_navigation(may_go)
-        .on_page_load(move |_, payload| {
-            if payload.event() == PageLoadEvent::Started {
+        .initialization_script(CONSOLE_KEEPER)
+        .on_page_load(move |_, payload| match payload.event() {
+            PageLoadEvent::Started => {
                 let loading = Loading {
+                    project: owner.clone(),
                     url: payload.url().to_string(),
                 };
-                let _ = events.emit_to("main", URL_EVENT, loading);
+                let _ = events.emit_to(MAIN, URL_EVENT, loading);
+            }
+            PageLoadEvent::Finished => {
+                let waiting = pages(&events).loads.remove(&loaded).unwrap_or_default();
+                for waiter in waiting {
+                    let _ = waiter.send(payload.url().to_string());
+                }
             }
         });
-    window
+    let webview = window
         .add_child(
             builder,
             LogicalPosition::new(at.x, at.y),
             LogicalSize::new(at.width.max(1.0), at.height.max(1.0)),
         )
-        .map(|_| ())
-        .map_err(|e| format!("the preview could not be opened: {e}"))
+        .map_err(|e| format!("the preview could not be opened: {e}"))?;
+    pages(app)
+        .labels
+        .insert(project.to_owned(), label.to_owned());
+    if !shown {
+        webview
+            .hide()
+            .map_err(|e| format!("the preview could not be hidden: {e}"))?;
+    }
+    Ok(webview)
 }
 
-/// Moves the pane as the chat's layout changes; nothing when it has not been opened.
+/// Hides every project's page but `project`'s: one shows at a time.
+fn hide_others(app: &AppHandle, project: &str) {
+    let others: Vec<String> = pages(app)
+        .labels
+        .iter()
+        .filter(|(p, _)| p.as_str() != project)
+        .map(|(_, label)| label.clone())
+        .collect();
+    for label in others {
+        if let Some(webview) = app.get_webview(&label) {
+            let _ = webview.hide();
+        }
+    }
+}
+
+/// Shows `project`'s page at `at` with `url` loaded: made on first use, then navigated only when
+/// the address differs from the one it shows (showing it again does not reload the page).
 #[tauri::command]
-pub async fn preview_place(app: AppHandle, at: Rect) -> Result<(), String> {
-    match pane(&app) {
+pub async fn preview_show(
+    app: AppHandle,
+    project: String,
+    url: String,
+    at: Rect,
+) -> Result<(), String> {
+    let url = address(&url)?;
+    pages(&app).placed = Some(at);
+    hide_others(&app, &project);
+    let Some(webview) = page(&app, &project) else {
+        let label = new_label(&app);
+        return make(&app, &project, &label, url, at, true).map(|_| ());
+    };
+    if webview.url().ok().as_ref() != Some(&url) {
+        webview
+            .navigate(url)
+            .map_err(|e| format!("the preview could not go there: {e}"))?;
+    }
+    place(&webview, at)?;
+    webview
+        .show()
+        .map_err(|e| format!("the preview could not be shown: {e}"))
+}
+
+/// Moves `project`'s page as the chat's layout changes; nothing when it has none.
+#[tauri::command]
+pub async fn preview_place(app: AppHandle, project: String, at: Rect) -> Result<(), String> {
+    pages(&app).placed = Some(at);
+    match page(&app, &project) {
         Some(webview) => place(&webview, at),
         None => Ok(()),
     }
 }
 
-/// Hides the pane, keeping its page for when it shows again.
+/// Hides `project`'s page, keeping it for when it shows again; a session's calls still reach it.
 #[tauri::command]
-pub async fn preview_hide(app: AppHandle) -> Result<(), String> {
-    match pane(&app) {
+pub async fn preview_hide(app: AppHandle, project: String) -> Result<(), String> {
+    match page(&app, &project) {
         Some(webview) => webview
             .hide()
             .map_err(|e| format!("the preview could not be hidden: {e}")),
@@ -125,21 +290,292 @@ pub async fn preview_hide(app: AppHandle) -> Result<(), String> {
     }
 }
 
-/// Back, forward or reload in the pane's own history.
+/// Closes `project`'s page (the pane's close button): the next show or call makes a new one.
 #[tauri::command]
-pub async fn preview_go(app: AppHandle, to: String) -> Result<(), String> {
+pub async fn preview_close(app: AppHandle, project: String) -> Result<(), String> {
+    let label = pages(&app).labels.remove(&project);
+    match label.and_then(|l| app.get_webview(&l)) {
+        Some(webview) => webview
+            .close()
+            .map_err(|e| format!("the preview could not be closed: {e}")),
+        None => Ok(()),
+    }
+}
+
+/// Back, forward or reload in `project`'s page's own history.
+#[tauri::command]
+pub async fn preview_go(app: AppHandle, project: String, to: String) -> Result<(), String> {
     let script = match to.as_str() {
         "back" => "history.back()",
         "forward" => "history.forward()",
         "reload" => "location.reload()",
         other => return Err(format!("the preview cannot go {other}")),
     };
-    match pane(&app) {
+    match page(&app, &project) {
         Some(webview) => webview
             .eval(script)
             .map_err(|e| format!("the preview could not go {to}: {e}")),
         None => Ok(()),
     }
+}
+
+/// Runs a session's preview tool call on its project's page and gives the engine what it came
+/// to: the call's result, which the session's model reads.
+pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
+    let cwd = call.cwd.clone();
+    let project = hive
+        .with_state(move |state| state.project_key_at(&cwd))
+        .await
+        .unwrap_or_else(|_| call.cwd.clone());
+    let outcome = tool(&app, &project, call.tool)
+        .await
+        .unwrap_or_else(Outcome::Error);
+    if let Err(e) = hive
+        .engine()
+        .preview_done(&call.session, &call.request_id, outcome)
+        .await
+    {
+        eprintln!("hive: a preview call's outcome was not taken: {e}");
+    }
+}
+
+async fn tool(app: &AppHandle, project: &str, tool: PreviewTool) -> Result<Outcome, String> {
+    let existing = || {
+        page(app, project).ok_or_else(|| {
+            "This project's preview has no page yet: navigate to one first.".to_owned()
+        })
+    };
+    match tool {
+        PreviewTool::Navigate { url } => navigate(app, project, &url).await,
+        PreviewTool::ReadPage { max_chars } => read_page(&existing()?, max_chars).await,
+        PreviewTool::Click { target } => {
+            said(call(&existing()?, "click", &[target_of(&target)]).await?)
+        }
+        PreviewTool::Type {
+            target,
+            text,
+            submit,
+        } => said(
+            call(
+                &existing()?,
+                "type",
+                &[target_of(&target), json!(text), json!(submit)],
+            )
+            .await?,
+        ),
+        PreviewTool::Console { errors_only } => console(&existing()?, errors_only).await,
+        PreviewTool::RunScript { code } => run_script(&existing()?, &code).await,
+        PreviewTool::Screenshot => screenshot(&existing()?).await,
+    }
+}
+
+/// A target as the page's `find` reads it.
+fn target_of(target: &Target) -> Value {
+    match target {
+        Target::Ref(r) => json!({ "ref": r }),
+        Target::Selector(s) => json!({ "selector": s }),
+        Target::Point { x, y } => json!({ "x": x, "y": y }),
+    }
+}
+
+/// Runs one of the page script's functions with `args` and answers its value.
+async fn call(webview: &Webview, function: &str, args: &[Value]) -> Result<Value, String> {
+    let args: Vec<String> = args.iter().map(Value::to_string).collect();
+    eval(
+        webview,
+        format!("({PAGE_SCRIPT}).{function}({})", args.join(", ")),
+    )
+    .await
+}
+
+/// Runs `script` in the page and answers its value, as WebView2 gives it back as JSON.
+async fn eval(webview: &Webview, script: String) -> Result<Value, String> {
+    let (tx, rx) = oneshot::channel();
+    let tx = Mutex::new(Some(tx));
+    webview
+        .eval_with_callback(script, move |json| {
+            let taken = tx.lock().ok().and_then(|mut t| t.take());
+            if let Some(tx) = taken {
+                let _ = tx.send(json);
+            }
+        })
+        .map_err(|e| format!("the page could not run Hive's script: {e}"))?;
+    let json = tokio::time::timeout(SCRIPT_WAIT, rx)
+        .await
+        .map_err(|_| "the page did not answer in 10 s".to_owned())?
+        .map_err(|_| "the page went away before it answered".to_owned())?;
+    serde_json::from_str(&json).map_err(|e| format!("the page's answer did not read: {e}"))
+}
+
+/// A `{ ok }` or `{ error }` answer as the call's outcome.
+fn said(answer: Value) -> Result<Outcome, String> {
+    if let Some(error) = answer.get("error").and_then(Value::as_str) {
+        return Ok(Outcome::Error(error.to_owned()));
+    }
+    match answer.get("ok").and_then(Value::as_str) {
+        Some(ok) => Ok(Outcome::Text(ok.to_owned())),
+        None => Err(format!(
+            "the page answered something Hive did not ask for: {answer}"
+        )),
+    }
+}
+
+/// Takes the project's page to `url`, making it hidden if it has none, and waits for it to load.
+async fn navigate(app: &AppHandle, project: &str, url: &str) -> Result<Outcome, String> {
+    let target = address(url)?;
+    let (tx, rx) = oneshot::channel();
+    match page(app, project) {
+        Some(webview) => {
+            pages(app)
+                .loads
+                .entry(webview.label().to_owned())
+                .or_default()
+                .push(tx);
+            webview
+                .navigate(target.clone())
+                .map_err(|e| format!("the preview could not go there: {e}"))?;
+        }
+        None => {
+            let label = new_label(app);
+            pages(app).loads.entry(label.clone()).or_default().push(tx);
+            let at = pages(app).placed.unwrap_or(HIDDEN_AT);
+            make(app, project, &label, target.clone(), at, false)?;
+        }
+    }
+    let driven = Driven {
+        project: project.to_owned(),
+        url: target.to_string(),
+    };
+    let _ = app.emit_to(MAIN, DRIVEN_EVENT, driven);
+    if !matches!(tokio::time::timeout(LOAD_WAIT, rx).await, Ok(Ok(_))) {
+        return Ok(Outcome::Error(
+            "The page did not finish loading in 30 s; read_page or screenshot shows where it is."
+                .into(),
+        ));
+    }
+    let webview = page(app, project).ok_or("the preview was closed while it loaded")?;
+    let here = call(&webview, "where", &[]).await?;
+    Ok(Outcome::Text(format!(
+        "Loaded {} (title: {})",
+        here["url"].as_str().unwrap_or(target.as_str()),
+        here["title"]
+    )))
+}
+
+async fn read_page(webview: &Webview, max_chars: u32) -> Result<Outcome, String> {
+    let read = call(webview, "read", &[json!(max_chars)]).await?;
+    let text = |key: &str| read[key].as_str().unwrap_or_default().to_owned();
+    let mut out = format!(
+        "Address: {}\nTitle: {}\n\n{}",
+        text("url"),
+        text("title"),
+        text("text")
+    );
+    if read["cut"] == true {
+        out += &format!("\n[cut at {max_chars} characters]");
+    }
+    let items: Vec<&str> = read["items"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if items.is_empty() {
+        out += "\n\nNo links, buttons or fields.";
+    } else {
+        out += "\n\nLinks, buttons and fields (ref, kind, name):\n";
+        out += &items.join("\n");
+    }
+    Ok(Outcome::Text(out))
+}
+
+async fn console(webview: &Webview, errors_only: bool) -> Result<Outcome, String> {
+    let answer = call(webview, "console", &[json!(errors_only)]).await?;
+    Ok(Outcome::Text(match answer["ok"].as_array() {
+        None => "The page has kept no console lines (it loaded before Hive watched it).".into(),
+        Some(lines) if lines.is_empty() => "Nothing in the console since the page loaded.".into(),
+        Some(lines) => lines
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }))
+}
+
+/// Runs the session's own script, on a local page only (decided 2026-10-28: elsewhere it could
+/// send the page's data anywhere, past the host rule), waiting for a promise it gives.
+async fn run_script(webview: &Webview, code: &str) -> Result<Outcome, String> {
+    static JOBS: AtomicU64 = AtomicU64::new(0);
+    let here = webview
+        .url()
+        .map_err(|e| format!("the page's address could not be read: {e}"))?;
+    if !preview_tools::is_local(here.as_str()) {
+        return Ok(Outcome::Error(format!(
+            "run_script runs only on a local page (localhost and the like); this page is on {}.",
+            here.host_str().unwrap_or("another host")
+        )));
+    }
+    let id = JOBS.fetch_add(1, Ordering::Relaxed);
+    call(webview, "start", &[json!(id), json!(code)]).await?;
+    let deadline = tokio::time::Instant::now() + SCRIPT_WAIT;
+    loop {
+        let job = call(webview, "poll", &[json!(id)]).await?;
+        if !job.is_null() {
+            if let Some(error) = job.get("error").and_then(Value::as_str) {
+                return Ok(Outcome::Error(error.to_owned()));
+            }
+            let mut value =
+                serde_json::to_string_pretty(&job["value"]).unwrap_or_else(|_| "null".into());
+            if value.chars().count() > VALUE_CHARS {
+                value = value.chars().take(VALUE_CHARS).collect::<String>()
+                    + &format!("\n[cut at {VALUE_CHARS} characters]");
+            }
+            return Ok(Outcome::Text(value));
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(Outcome::Error("The script did not finish in 10 s.".into()));
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+async fn screenshot(webview: &Webview) -> Result<Outcome, String> {
+    let (tx, rx) = oneshot::channel::<Captured>();
+    capture(webview, tx)?;
+    let png = tokio::time::timeout(CAPTURE_WAIT, rx)
+        .await
+        .map_err(|_| "WebView2 did not draw the picture in 10 s".to_owned())?
+        .map_err(|_| "the page went away before it was drawn".to_owned())??;
+    let here = call(webview, "where", &[]).await?;
+    Ok(Outcome::Image {
+        png_base64: base64::engine::general_purpose::STANDARD.encode(png),
+        text: format!(
+            "The page at {}, as drawn ({} x {} CSS pixels).",
+            here["url"].as_str().unwrap_or("its address"),
+            here["width"],
+            here["height"]
+        ),
+    })
+}
+
+/// WebView2's own picture of the page, through its controller: the one `cfg(windows)` site in
+/// the shell (spec decision 2026-10-28).
+#[cfg(windows)]
+fn capture(webview: &Webview, done: oneshot::Sender<Captured>) -> Result<(), String> {
+    webview
+        .with_webview(move |platform| {
+            let controller = platform.controller();
+            hive_platform::capture_preview(
+                &controller,
+                Box::new(move |captured| {
+                    let _ = done.send(captured);
+                }),
+            );
+        })
+        .map_err(|e| format!("the page could not be captured: {e}"))
+}
+
+#[cfg(not(windows))]
+fn capture(_: &Webview, _: oneshot::Sender<Captured>) -> Result<(), String> {
+    Err("a screenshot needs WebView2, on Windows".into())
 }
 
 #[cfg(test)]
@@ -149,13 +585,13 @@ mod tests {
     #[test]
     fn rv1_only_hives_own_page_may_call_its_commands() {
         assert!(may_invoke("main"));
-        for refused in [PREVIEW, "", "Main", "main2", "devtools"] {
+        for refused in ["preview-1", "preview", "", "Main", "main2", "devtools"] {
             assert!(!may_invoke(refused), "{refused}");
         }
     }
 
     #[test]
-    fn only_an_http_or_https_address_the_user_gave_loads() {
+    fn only_an_http_or_https_address_loads() {
         assert_eq!(
             address(" http://localhost:5173/ ").unwrap().as_str(),
             "http://localhost:5173/"
@@ -173,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_in_the_pane_may_go_only_to_http_or_https() {
+    fn a_page_may_go_only_to_http_or_https() {
         let to = |u: &str| Url::parse(u).unwrap();
         assert!(may_go(&to("http://localhost:3000/next")));
         assert!(may_go(&to("https://localhost/other")));
@@ -186,5 +622,31 @@ mod tests {
         ] {
             assert!(!may_go(&to(refused)), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_page_scripts_answer_is_the_calls_outcome() {
+        assert_eq!(
+            said(json!({"ok": "Clicked button \"Save\""})),
+            Ok(Outcome::Text("Clicked button \"Save\"".into()))
+        );
+        assert_eq!(
+            said(json!({"error": "ref 3 is gone: read the page again"})),
+            Ok(Outcome::Error("ref 3 is gone: read the page again".into()))
+        );
+        assert!(said(json!(null)).is_err());
+    }
+
+    #[test]
+    fn targets_reach_the_page_as_its_find_reads_them() {
+        assert_eq!(target_of(&Target::Ref(4)), json!({"ref": 4}));
+        assert_eq!(
+            target_of(&Target::Selector("#go".into())),
+            json!({"selector": "#go"})
+        );
+        assert_eq!(
+            target_of(&Target::Point { x: 1.5, y: 2.0 }),
+            json!({"x": 1.5, "y": 2.0})
+        );
     }
 }

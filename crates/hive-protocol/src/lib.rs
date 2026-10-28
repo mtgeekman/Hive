@@ -17,8 +17,9 @@ pub mod outbound;
 pub mod version;
 
 pub use control::{
-    Annotation, Answer, Applied, CliRequest, CliRequestKind, ControlResponse, PermissionAnswer,
-    PermissionRequest, Reply, Request, Requests, Resolved, Settings,
+    Annotation, Answer, AnswerBody, Applied, CliRequest, CliRequestKind, ControlResponse,
+    McpServerRef, PermissionAnswer, PermissionRequest, Reply, Request, Requests, Resolved,
+    Settings,
 };
 pub use driver::{
     Child, ChildEvent, ChildEventKind, ChildId, Closed, Driver, Exit, SessionStart, SpawnOptions,

@@ -299,6 +299,17 @@ impl State {
         Ok(self.settings())
     }
 
+    /// The key of the project whose folder is `path` (a session's folder), or `path` itself when
+    /// no project read so far has it (a new project's first session): what the preview pages are
+    /// kept by (Phase 7b.6).
+    pub fn project_key_at(&self, path: &str) -> String {
+        self.index
+            .projects
+            .iter()
+            .find(|p| p.path.as_deref() == Some(path))
+            .map_or_else(|| path.to_owned(), |p| p.key().to_owned())
+    }
+
     /// The user's notes on every project, by key (Phase 7b.4).
     pub fn notes(&self) -> BTreeMap<String, ProjectNotes> {
         self.notes.all().clone()

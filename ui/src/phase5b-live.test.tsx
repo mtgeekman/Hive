@@ -73,6 +73,7 @@ function liveState(patch: Partial<LiveState>): LiveState {
     notice: null,
     refused: null,
     info: null,
+    sites: [],
     ...patch,
   };
 }

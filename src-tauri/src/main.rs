@@ -20,6 +20,7 @@ fn main() {
     let mut context = tauri::generate_context!();
     bench::open_unfocused(&mut context);
     tauri::Builder::default()
+        .manage(preview::Pages::default())
         .setup(|app| {
             bench::shape_window(app.handle());
             Ok(hive::start(app.handle())?)
@@ -37,8 +38,9 @@ fn main() {
             }
             _ => {}
         })
-        // Only Hive's own page may call its commands: the preview pane (a child webview of this
-        // window, showing any page the user opens) never can (review RV1, Phase 7b.5).
+        // Only Hive's own page may call its commands: a preview page (a child webview of this
+        // window, showing any page the user or a session opens) never can (review RV1, Phase
+        // 7b.5).
         .invoke_handler({
             let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
                 commands::overview,
@@ -64,6 +66,7 @@ fn main() {
                 commands::warm,
                 commands::send,
                 commands::answer,
+                commands::answer_site,
                 commands::interrupt,
                 commands::set_model,
                 commands::set_effort,
@@ -85,6 +88,7 @@ fn main() {
                 preview::preview_place,
                 preview::preview_hide,
                 preview::preview_go,
+                preview::preview_close,
                 commands::notes,
                 commands::set_notes,
                 commands::search,

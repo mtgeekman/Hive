@@ -12,7 +12,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { type Place, rowKey, useHive } from "../store";
 import { ItemRow } from "./ItemRow";
 import { chatLook } from "./look";
-import { CardRow, SentRow, StreamingRow } from "./LiveRows";
+import { CardRow, SentRow, SiteRow, StreamingRow } from "./LiveRows";
 import { liveRows, type Row, rows } from "./rows";
 
 /** Pixels from the top at which scrolling up asks for the earlier page. */
@@ -92,6 +92,8 @@ const LineView = memo(function LineView({ session, line, root }: { session: stri
       return <StreamingRow blocks={line.blocks} />;
     case "card":
       return <CardRow session={session} card={line.card} />;
+    case "site":
+      return <SiteRow session={session} card={line.card} />;
   }
 });
 

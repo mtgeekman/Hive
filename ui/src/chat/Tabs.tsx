@@ -6,6 +6,7 @@ import { useNow } from "../clock";
 import type { LiveState, SessionSummary } from "../generated/core";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
+import { needsYou } from "./live";
 
 export const TAB_COUNT = 6;
 
@@ -27,7 +28,7 @@ export function sessionName(s: SessionSummary): string {
 /** A tab's dot: waiting on the user, working, live, or idle, from Hive's own process if it runs
  * one, else from the live listing. */
 export function tabState(s: SessionSummary, live: LiveState | undefined): "waiting" | "running" | "live" | "idle" {
-  if (live && live.cards.length > 0) return "waiting";
+  if (needsYou(live)) return "waiting";
   if (live?.turn.kind === "working") return "running";
   if (live?.process.kind === "live") return "live";
   return s.live === "busy" ? "running" : s.live === "idle" ? "live" : "idle";

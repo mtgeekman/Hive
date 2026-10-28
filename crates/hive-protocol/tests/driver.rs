@@ -101,7 +101,7 @@ struct Outcome {
     exit: Exit,
     events: Vec<Event>,
     resolved: Vec<Resolved>,
-    /// "allow", "always" or "deny", per permission answer sent.
+    /// "allow", "always" or "deny", per permission answer sent; "mcp" per host server reply.
     answers: Vec<&'static str>,
 }
 
@@ -123,6 +123,16 @@ async fn replay(options: &SpawnOptions, mut script: VecDeque<Value>) -> Outcome 
                     let Some(request) = asked.pop_front() else {
                         break;
                     };
+                    // A host tool server's reply goes back as it was given (p36).
+                    if let CliRequestKind::McpMessage { .. } = request.kind {
+                        answers.push("mcp");
+                        let reply = msg["response"]["response"]["mcp_response"].clone();
+                        child
+                            .send(&Outbound::Answer(Answer::mcp(&request.request_id, reply)))
+                            .unwrap();
+                        script.pop_front();
+                        continue;
+                    }
                     let answer = answer_from(msg, &request);
                     answers.push(match answer {
                         PermissionAnswer::Allow { .. } => "allow",
@@ -147,7 +157,10 @@ async fn replay(options: &SpawnOptions, mut script: VecDeque<Value>) -> Outcome 
         assert_eq!(event.child, child.id());
         match event.kind {
             ChildEventKind::Event(Event::ControlRequest(request)) => {
-                assert!(matches!(request.kind, CliRequestKind::CanUseTool(_)));
+                assert!(matches!(
+                    request.kind,
+                    CliRequestKind::CanUseTool(_) | CliRequestKind::McpMessage { .. }
+                ));
                 asked.push_back(request);
             }
             ChildEventKind::Event(Event::ControlResponse(response)) => {

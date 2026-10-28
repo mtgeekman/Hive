@@ -5,7 +5,7 @@
 
 import { type KeyboardEvent, memo, useState } from "react";
 import { useNow } from "../clock";
-import type { OverlayBlock, PermissionCard, Question, SentPrompt } from "../generated/core";
+import type { OverlayBlock, PermissionCard, Question, SentPrompt, SiteCard } from "../generated/core";
 import { useHive } from "../store";
 import { answerText, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
@@ -177,6 +177,37 @@ function QuestionCard({ session, card }: { session: string; card: PermissionCard
 export function CardRow({ session, card }: { session: string; card: PermissionCard }) {
   if (card.questions.length > 0) return <QuestionCard session={session} card={card} />;
   return <PermissionRow session={session} card={card} />;
+}
+
+/**
+ * A session asked the preview to open a page on a host that is not this computer's (Phase 7b.6,
+ * decided 2026-10-28): the first visit to each host waits for the user, and an allowed host stays
+ * allowed until the session's process ends.
+ */
+export function SiteRow({ session, card }: { session: string; card: SiteCard }) {
+  const answerSite = useHive((s) => s.answerSite);
+  const now = useNow();
+  const title = `Open ${card.host} in the preview?`;
+  return (
+    <section className="permission-card" aria-label={title}>
+      <div className="card-head">
+        <span className="card-title">{title}</span>
+        <span className="card-waited mono">{waited(card.sinceMs, now)}</span>
+      </div>
+      <pre className="card-subject mono">{card.url}</pre>
+      <div className="card-why mono">
+        The session asked to open a page that is not on this computer. Allowed, it may open {card.host} until its process ends.
+      </div>
+      <div className="card-actions">
+        <button type="button" className="button" onClick={() => answerSite(session, card.requestId, false)}>
+          Don't allow
+        </button>
+        <button type="button" className="button accent" onClick={() => answerSite(session, card.requestId, true)}>
+          Allow {card.host}
+        </button>
+      </div>
+    </section>
+  );
 }
 
 function PermissionRow({ session, card }: { session: string; card: PermissionCard }) {

@@ -183,6 +183,11 @@ export function working(live: LiveState | undefined): boolean {
   return live?.turn.kind === "working";
 }
 
+/** Waiting on the user: a permission or question card, or a preview site card (Phase 7b.6). */
+export function needsYou(live: LiveState | undefined): boolean {
+  return live !== undefined && (live.cards.length > 0 || live.sites.length > 0);
+}
+
 /** The command name being typed while the message is a slash and one word, else `null`. */
 export function slashQuery(text: string): string | null {
   const typed = /^\/(\S*)$/.exec(text);
@@ -196,7 +201,7 @@ export function canSend(whereabouts: Whereabouts | undefined): boolean {
 
 /** The composer's placeholder, from what the session is doing (the canvas's wording). */
 export function placeholder(live: LiveState | undefined, draft: Draft | undefined): string {
-  if (live && live.cards.length > 0) return "Reply, or answer the request above";
+  if (needsYou(live)) return "Reply, or answer the request above";
   // A message sent mid-turn joins the turn at the CLI's next step (probe p23).
   if (working(live)) return "Send a message into this turn";
   if (live?.process.kind === "live" || live?.process.kind === "starting") return "Reply to Claude";

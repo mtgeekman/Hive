@@ -17,7 +17,12 @@ use crate::outbound::Outbound;
 /// setting p30 recorded on 2.1.305.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    Initialize,
+    /// Starts the session's control channel. `host_servers` names the tool servers Hive serves
+    /// itself over this channel (`sdkMcpServers`, probe p36 on 2.1.311): the CLI then asks Hive
+    /// for their tools with `mcp_message` requests. None leaves the field out, as Phase 0 sent it.
+    Initialize {
+        host_servers: Vec<String>,
+    },
     /// Stop: ends the current turn, killing a running tool.
     Interrupt,
     SetPermissionMode {
@@ -46,9 +51,16 @@ pub enum Request {
 }
 
 impl Request {
+    /// `initialize` with no tool server of Hive's.
+    pub fn initialize() -> Self {
+        Self::Initialize {
+            host_servers: Vec::new(),
+        }
+    }
+
     pub fn subtype(&self) -> &'static str {
         match self {
-            Self::Initialize => "initialize",
+            Self::Initialize { .. } => "initialize",
             Self::Interrupt => "interrupt",
             Self::SetPermissionMode { .. } => "set_permission_mode",
             Self::SetModel { .. } => "set_model",
@@ -62,7 +74,14 @@ impl Request {
 
     pub(crate) fn body(&self) -> Value {
         match self {
-            Self::Initialize => json!({"subtype": "initialize", "hooks": null}),
+            Self::Initialize { host_servers } if host_servers.is_empty() => {
+                json!({"subtype": "initialize", "hooks": null})
+            }
+            Self::Initialize { host_servers } => json!({
+                "subtype": "initialize",
+                "hooks": null,
+                "sdkMcpServers": host_servers,
+            }),
             Self::SetPermissionMode { mode } => {
                 json!({"subtype": "set_permission_mode", "mode": mode})
             }
@@ -101,7 +120,9 @@ impl Request {
         }
 
         let decoded = match self {
-            Self::Initialize => typed(&payload, |i: InitializeInfo| Reply::Initialize(Box::new(i))),
+            Self::Initialize { .. } => {
+                typed(&payload, |i: InitializeInfo| Reply::Initialize(Box::new(i)))
+            }
             Self::Interrupt => typed(&payload, |i: Interrupt| Reply::Interrupt {
                 still_queued: i.still_queued,
             }),
@@ -385,6 +406,10 @@ pub enum CliRequestKind {
     /// May the model use this tool? Answered with a [`PermissionAnswer`]. Boxed: it is the
     /// largest event by far and the rarest.
     CanUseTool(Box<PermissionRequest>),
+    /// A JSON-RPC message for a tool server Hive serves over this channel (named in
+    /// `initialize`; probe p36, 2.1.311): the MCP handshake, `tools/list`, `tools/call`. Answered
+    /// with [`AnswerBody::Mcp`], a notification too: the CLI waits for every answer.
+    McpMessage { server: String, message: Value },
     /// A subtype Hive does not handle. The driver answers it with an error itself, as the
     /// CLI does for subtypes it does not know.
     Unsupported { subtype: String, raw: Value },
@@ -411,6 +436,20 @@ impl CliRequest {
                     raw: value.clone(),
                 },
             },
+            "mcp_message" => match (
+                request.get("server_name").and_then(Value::as_str),
+                request.get("message").filter(|m| m.is_object()),
+            ) {
+                (Some(server), Some(message)) => CliRequestKind::McpMessage {
+                    server: server.to_owned(),
+                    message: message.clone(),
+                },
+                _ => CliRequestKind::Malformed {
+                    subtype,
+                    error: "an mcp_message needs a server_name and a message object".to_owned(),
+                    raw: value.clone(),
+                },
+            },
             _ => CliRequestKind::Unsupported {
                 subtype,
                 raw: value.clone(),
@@ -423,7 +462,7 @@ impl CliRequest {
     /// itself); `None` for a request the owner answers.
     pub fn automatic_answer(&self) -> Option<Answer> {
         let message = match &self.kind {
-            CliRequestKind::CanUseTool(_) => return None,
+            CliRequestKind::CanUseTool(_) | CliRequestKind::McpMessage { .. } => return None,
             CliRequestKind::Unsupported { subtype, .. } => {
                 format!("Unsupported control request subtype: {subtype} (Hive)")
             }
@@ -438,7 +477,10 @@ impl CliRequest {
     }
 
     pub(crate) fn is_known(&self) -> bool {
-        matches!(self.kind, CliRequestKind::CanUseTool(_))
+        matches!(
+            self.kind,
+            CliRequestKind::CanUseTool(_) | CliRequestKind::McpMessage { .. }
+        )
     }
 }
 
@@ -474,6 +516,27 @@ pub struct PermissionRequest {
     /// the protocol's other flags do (review RV6).
     #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub requires_user_interaction: bool,
+    /// The tool server the tool is from, for an MCP tool (probe p36, 2.1.311).
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub mcp_server: Option<McpServerRef>,
+}
+
+/// Which tool server an MCP tool's permission request is for: its name, and where it runs
+/// (`sdk` for a server its host serves over the control channel).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct McpServerRef {
+    pub name: String,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+impl PermissionRequest {
+    /// Whether the tool is one of the host's own server `server`'s (served over this channel).
+    pub fn from_host_server(&self, server: &str) -> bool {
+        self.mcp_server
+            .as_ref()
+            .is_some_and(|s| s.name == server && s.source.as_deref() == Some("sdk"))
+    }
 }
 
 impl PermissionRequest {
@@ -605,6 +668,8 @@ pub struct Answer {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnswerBody {
     Permission(PermissionAnswer),
+    /// A host tool server's JSON-RPC reply to an `mcp_message`, sent as `mcp_response`.
+    Mcp(Value),
     Error(String),
 }
 
@@ -616,12 +681,25 @@ impl Answer {
         }
     }
 
+    /// A host tool server's reply to the `mcp_message` request `request_id`.
+    pub fn mcp(request_id: &str, reply: Value) -> Self {
+        Self {
+            request_id: request_id.to_owned(),
+            body: AnswerBody::Mcp(reply),
+        }
+    }
+
     pub(crate) fn to_value(&self) -> Value {
         let response = match &self.body {
             AnswerBody::Permission(answer) => json!({
                 "subtype": "success",
                 "request_id": self.request_id,
                 "response": answer.body(),
+            }),
+            AnswerBody::Mcp(reply) => json!({
+                "subtype": "success",
+                "request_id": self.request_id,
+                "response": {"mcp_response": reply},
             }),
             AnswerBody::Error(message) => json!({
                 "subtype": "error",
@@ -835,7 +913,7 @@ mod tests {
     #[test]
     fn requests_get_counter_ids_and_resolve_by_id() {
         let mut requests = Requests::default();
-        let (init_id, init) = requests.send(Request::Initialize);
+        let (init_id, init) = requests.send(Request::initialize());
         let (mode_id, _) = requests.send(Request::SetPermissionMode {
             mode: "plan".into(),
         });
@@ -872,7 +950,7 @@ mod tests {
         );
         assert_eq!(
             requests.drain(),
-            vec![("hive-1".into(), Request::Initialize)]
+            vec![("hive-1".into(), Request::initialize())]
         );
         assert_eq!(requests.pending(), 0);
     }
@@ -1033,7 +1111,7 @@ mod tests {
             Request::GetSettings.reply(json!({"effective": {}, "sources": []})),
             Reply::Settings(Settings::default())
         );
-        let bad = Request::Initialize.reply(json!({"commands": "not a list"}));
+        let bad = Request::initialize().reply(json!({"commands": "not a list"}));
         assert!(matches!(bad, Reply::BadShape { .. }));
     }
 
@@ -1110,5 +1188,70 @@ mod tests {
             panic!("a remote control reply")
         };
         assert_eq!((odd.session_url, odd.bridge_epoch), (None, Some(2)));
+    }
+
+    #[test]
+    fn initialize_names_the_host_servers_only_when_there_are_some() {
+        assert_eq!(
+            Request::initialize().body(),
+            json!({"subtype": "initialize", "hooks": null})
+        );
+        let hosted = Request::Initialize {
+            host_servers: vec!["hive-preview".into()],
+        };
+        assert_eq!(
+            hosted.body(),
+            json!({"subtype": "initialize", "hooks": null, "sdkMcpServers": ["hive-preview"]})
+        );
+        assert_eq!(hosted.subtype(), "initialize");
+    }
+
+    #[test]
+    fn an_mcp_message_without_its_server_or_message_is_malformed_and_answered_with_an_error() {
+        for request in [
+            json!({"subtype": "mcp_message", "message": {"method": "tools/list"}}),
+            json!({"subtype": "mcp_message", "server_name": "hive-preview"}),
+            json!({"subtype": "mcp_message", "server_name": "hive-preview", "message": "tools/list"}),
+        ] {
+            let line = json!({"type": "control_request", "request_id": "r1", "request": request});
+            let Event::ControlRequest(cli) = parse(&line.to_string()) else {
+                panic!("a control request")
+            };
+            assert!(
+                matches!(cli.kind, CliRequestKind::Malformed { ref subtype, .. } if subtype == "mcp_message"),
+                "{cli:?}"
+            );
+            assert!(cli.automatic_answer().is_some());
+        }
+    }
+
+    #[test]
+    fn a_host_servers_reply_goes_as_its_mcp_response() {
+        let reply = json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}});
+        assert_eq!(
+            Answer::mcp("r9", reply.clone()).to_value(),
+            json!({"type": "control_response", "response": {
+                "subtype": "success", "request_id": "r9", "response": {"mcp_response": reply}}})
+        );
+    }
+
+    #[test]
+    fn only_the_hosts_own_server_is_from_the_host() {
+        let permission = |server: Value| -> PermissionRequest {
+            serde_json::from_value(json!({"tool_name": "mcp__x__y", "mcp_server": server})).unwrap()
+        };
+        let ours = permission(json!({"name": "hive-preview", "source": "sdk"}));
+        assert!(ours.from_host_server("hive-preview"));
+        // A server of the same name the user configured runs elsewhere, not over this channel.
+        assert!(
+            !permission(json!({"name": "hive-preview", "source": "stdio"}))
+                .from_host_server("hive-preview")
+        );
+        assert!(
+            !permission(json!({"name": "other", "source": "sdk"})).from_host_server("hive-preview")
+        );
+        // A field of another shape reads as none, and the request still reads.
+        assert!(!permission(json!("hive-preview")).from_host_server("hive-preview"));
+        assert!(!permission(Value::Null).from_host_server("hive-preview"));
     }
 }

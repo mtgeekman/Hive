@@ -20,6 +20,7 @@ pub mod layout;
 pub mod live;
 pub mod notes;
 pub mod overview;
+pub mod preview_tools;
 pub mod render;
 pub mod settings;
 pub mod side_job;

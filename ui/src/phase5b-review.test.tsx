@@ -49,6 +49,7 @@ function refusedState(session: string, patch: Partial<LiveState>): LiveState {
     notice: null,
     info: null,
     refused: null,
+    sites: [],
     ...patch,
   };
 }
