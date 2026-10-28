@@ -660,7 +660,8 @@ impl LiveSession {
     }
 
     /// The user's word on a site card: allowed, the host is allowed for the rest of this run and
-    /// the page opens; refused, the session is told so.
+    /// its page opens, with every other page waiting on that host (review finding 7); refused,
+    /// the session is told so, and only that card is answered.
     pub fn answer_site(&mut self, request_id: &str, allow: bool) -> Result<Vec<Effect>, String> {
         let (id, tool) = self
             .site_waiting
@@ -679,12 +680,28 @@ impl LiveSession {
             let answer = Answer::mcp(request_id, preview_tools::result(&id, &Outcome::Error(why)));
             return Ok(vec![Effect::Send(Outbound::Answer(answer))]);
         }
+        let mut opened = vec![(request_id.to_owned(), id, tool)];
+        let same: Vec<String> = self
+            .state
+            .sites
+            .iter()
+            .filter(|c| c.host == host)
+            .map(|c| c.request_id.clone())
+            .collect();
+        self.state.sites.retain(|c| c.host != host);
+        for other in same {
+            if let Some((id, tool)) = self.site_waiting.remove(&other) {
+                opened.push((other, id, tool));
+            }
+        }
         self.allowed_hosts.insert(host);
-        self.previewing.insert(request_id.to_owned(), id);
-        Ok(vec![Effect::Preview {
-            request_id: request_id.to_owned(),
-            tool,
-        }])
+        Ok(opened
+            .into_iter()
+            .map(|(request_id, id, tool)| {
+                self.previewing.insert(request_id.clone(), id);
+                Effect::Preview { request_id, tool }
+            })
+            .collect())
     }
 
     /// What a request asks the user, when it is AskUserQuestion's (or carries questions and

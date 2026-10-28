@@ -6,6 +6,7 @@ use hive_protocol::parse;
 use serde_json::json;
 
 use super::phase7b6_tests::{call, live, preview};
+use super::session::Effect;
 
 fn turn_ends() -> hive_protocol::Event {
     parse(r#"{"type":"result","subtype":"success","session_id":"s"}"#)
@@ -55,4 +56,34 @@ fn rv1_a_site_card_stays_while_a_background_agent_runs() {
     s.on_event(turn_ends(), now);
     assert_eq!(s.state.sites.len(), 1);
     assert_eq!(preview(&s.answer_site("c1", true).unwrap()).0, "c1");
+}
+
+/// Review finding 7: allowing a host opens every page waiting on it, not only the card answered.
+#[test]
+fn rv7_allowing_a_host_opens_every_page_waiting_on_it() {
+    let now = Instant::now();
+    let (mut s, _) = live(true, now);
+    for (request, id, url) in [
+        ("c1", 2, "https://docs.example/a"),
+        ("c2", 3, "https://other.example/"),
+        ("c3", 4, "https://docs.example/b"),
+    ] {
+        s.on_event(call(request, id, "navigate", json!({ "url": url })), now);
+    }
+    assert_eq!(s.state.sites.len(), 3);
+    let opened = s.answer_site("c1", true).unwrap();
+    let requests: Vec<&str> = opened
+        .iter()
+        .map(|e| match e {
+            Effect::Preview { request_id, .. } => request_id.as_str(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(requests, ["c1", "c3"]);
+    let hosts: Vec<&str> = s.state.sites.iter().map(|c| c.host.as_str()).collect();
+    assert_eq!(hosts, ["other.example"], "another host still asks");
+    assert!(s.answer_site("c3", true).is_err(), "answered with c1");
+    // A refusal is the one card's: the next page on that host asks again.
+    let refused = s.answer_site("c2", false).unwrap();
+    assert_eq!(refused.len(), 1);
 }
