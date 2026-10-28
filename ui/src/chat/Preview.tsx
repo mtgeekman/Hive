@@ -4,8 +4,8 @@
 // (Phase 7b.6), a WebView2 the shell lays over `.preview-surface`; this draws the bar above it and
 // tells the shell where the surface is. A session's preview tools drive the same page, shown or
 // hidden. The page is a native surface over Hive's, so nothing Hive draws can cover it: while the
-// settings page, Ctrl K, the close dialog or an image covers the window, the pane is hidden, and
-// shown again after. The store keeps each project's address as its page says it loads.
+// settings page, Ctrl K, the close dialog, an image or a link's menu covers the window, the pane is
+// hidden, and shown again after. The store keeps each project's address as its page says it loads.
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ipc, type PreviewRect } from "../ipc";
@@ -49,7 +49,10 @@ function placeLatest(project: string, at: PreviewRect) {
 
 export function PreviewPane({ project }: { project: string }) {
   const kept = useHive((s) => s.settings?.previews?.[project] ?? null);
-  const covered = useHive((s) => s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null);
+  // A link's menu too (7b.6 review finding 9): it opens where the pointer is, often by the pane.
+  const covered = useHive(
+    (s) => s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null,
+  );
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
   const setPreviewAddress = useHive((s) => s.setPreviewAddress);
   const openLink = useHive((s) => s.openLink);

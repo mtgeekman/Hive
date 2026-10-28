@@ -112,6 +112,21 @@ describe("review finding 2: Always allow on a site card, kept by session, taken 
   });
 });
 
+describe("review finding 9: the link menu is not drawn under the preview's page", () => {
+  test("the page hides while a link's menu is open and shows again after", async () => {
+    const atlas = "E:\\dev\\atlas";
+    fake.settingsState = { ...fake.settingsState, previews: { [atlas]: "http://localhost:3000/" } };
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(true));
+    act(() => useHive.getState().openLinkMenu("http://localhost:3000/docs", 700, 300));
+    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(false));
+    fireEvent.keyDown(screen.getByRole("menu", { name: "Link" }), { key: "Escape" });
+    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(true));
+  });
+});
+
 describe("review finding 5: the bar follows the page after a redirect", () => {
   const key = (name: string) => `E:\\dev\\${name}`;
   const pane = () => screen.queryByRole("region", { name: "Preview" });
