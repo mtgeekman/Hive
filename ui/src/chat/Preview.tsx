@@ -8,12 +8,7 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ipc, type PreviewRect } from "../ipc";
-import { useHive } from "../store";
-
-/** Whether an address can be kept: http or https with something after the scheme, no spaces. */
-export function previewable(address: string): boolean {
-  return /^https?:\/\/\S+$/i.test(address.trim());
-}
+import { previewable, useHive } from "../store";
 
 function rectOf(el: HTMLElement): PreviewRect {
   const r = el.getBoundingClientRect();

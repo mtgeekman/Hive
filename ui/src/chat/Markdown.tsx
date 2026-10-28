@@ -1,9 +1,10 @@
 // Reply text as markdown (P2: react-markdown with remark-gfm, decided at the Phase 5 open). It
 // renders React elements, never raw HTML: HTML inside a transcript shows as text. Links open in
-// the user's browser through the shell, and an image is shown as a link, never fetched (pillar 3).
+// the user's browser through the shell, or in the preview pane when the settings page says so,
+// and a right click offers both (Phase 7b.6); an image is shown as a link, never fetched (pillar 3).
 
 import type { Element, ElementContent } from "hast";
-import { memo, useState } from "react";
+import { memo, type MouseEvent, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useHive } from "../store";
@@ -47,8 +48,16 @@ export function CodeBlock({ code, language }: { code: string; language: string |
   );
 }
 
+/** A plain click: the browser, or the preview pane when the settings page says so (Phase 7b.6). */
 function open(href: string | undefined) {
-  if (href) useHive.getState().openLink(href);
+  if (href) useHive.getState().followLink(href);
+}
+
+/** A right click: the link's menu, where the pointer is, in place of WebView2's own. */
+function menu(href: string | undefined, e: MouseEvent) {
+  if (!href) return;
+  e.preventDefault();
+  useHive.getState().openLinkMenu(href, e.clientX, e.clientY);
 }
 
 const components: Components = {
@@ -69,6 +78,7 @@ const components: Components = {
           e.preventDefault();
           open(href);
         }}
+        onContextMenu={(e) => menu(href, e)}
       >
         {children}
       </a>
@@ -84,6 +94,7 @@ const components: Components = {
           e.preventDefault();
           open(href);
         }}
+        onContextMenu={(e) => menu(href, e)}
       >
         {alt || href || "image"}
       </a>

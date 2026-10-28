@@ -243,6 +243,27 @@
   z-index: 39;
 }
 
+/* A link's menu (Phase 7b.6): over the notes panel and the sheet, under the image and dialogs. */
+.link-menu-catch {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+}
+
+.menu.link-menu {
+  position: fixed;
+  z-index: 45;
+}
+
+.menu button:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.menu button:disabled:hover {
+  background: transparent;
+}
+
 /* The middle column: project header, tabs, conversation. */
 
 .chat-main {

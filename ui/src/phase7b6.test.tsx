@@ -201,3 +201,103 @@ describe("item 35: the terminal's key on the settings page", () => {
     expect(keyCalls()).toEqual([]);
   });
 });
+
+describe("item 38: a chat link opens in the preview pane", () => {
+  const key = (name: string) => `E:\\dev\\${name}`;
+  const head = () => screen.getByRole("heading", { level: 1 }).closest(".project-head") as HTMLElement;
+
+  /** atlas's session, with its notes open on two links: a web address and a mail one. */
+  async function linkInNotes() {
+    fake.notesState = {
+      [key("atlas")]: { text: "See [the app](http://localhost:5173/app) or [mail](mailto:dev@hive.localhost).", link: "" },
+    };
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await screen.findByRole("navigation", { name: "Projects" });
+    fireEvent.click(within(head()).getByRole("button", { name: "Notes" }));
+    const panel = await screen.findByRole("region", { name: "Notes for atlas" });
+    const app = await within(panel).findByRole("link", { name: "the app" });
+    return { app, mail: within(panel).getByRole("link", { name: "mail" }) };
+  }
+  const linkMenu = () => screen.queryByRole("menu", { name: "Link" });
+  const pane = () => screen.queryByRole("region", { name: "Preview" });
+
+  test("a right click offers the preview, the browser and a copy; the preview opens beside the session", async () => {
+    const { app } = await linkInNotes();
+    fireEvent.contextMenu(app, { clientX: 200, clientY: 150 });
+    const menu = linkMenu()!;
+    expect(within(menu).getAllByRole("menuitem").map((b) => b.textContent)).toEqual(["Open in the preview", "Open in browser", "Copy link"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Open in the preview" }));
+    expect(linkMenu()).toBeNull();
+    await waitFor(() => expect(pane()).not.toBeNull());
+    await waitFor(() => expect(fake.preview.url).toBe("http://localhost:5173/app"));
+    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:5173/app");
+    expect(fake.calls.filter((c) => c.startsWith("openLink"))).toEqual([]);
+  });
+
+  test("Open in browser and Copy link do as they say", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { app } = await linkInNotes();
+    fireEvent.contextMenu(app, { clientX: 200, clientY: 150 });
+    fireEvent.click(within(linkMenu()!).getByRole("menuitem", { name: "Open in browser" }));
+    expect(fake.calls).toContain("openLink http://localhost:5173/app");
+    fireEvent.contextMenu(app, { clientX: 200, clientY: 150 });
+    fireEvent.click(within(linkMenu()!).getByRole("menuitem", { name: "Copy link" }));
+    expect(writeText).toHaveBeenCalledWith("http://localhost:5173/app");
+    expect(pane()).toBeNull();
+  });
+
+  test("a link that is not a web address offers the browser only", async () => {
+    const { mail } = await linkInNotes();
+    fireEvent.contextMenu(mail, { clientX: 200, clientY: 150 });
+    expect((within(linkMenu()!).getByRole("menuitem", { name: "Open in the preview" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test("Esc and a press elsewhere close the menu, and Esc does nothing else", async () => {
+    const { app } = await linkInNotes();
+    fireEvent.contextMenu(app, { clientX: 200, clientY: 150 });
+    fireEvent.keyDown(within(linkMenu()!).getByRole("menuitem", { name: "Open in the preview" }), { key: "Escape" });
+    expect(linkMenu()).toBeNull();
+    expect(screen.queryByRole("region", { name: "Notes for atlas" })).not.toBeNull();
+    fireEvent.contextMenu(app, { clientX: 200, clientY: 150 });
+    fireEvent.pointerDown(document.querySelector(".link-menu-catch")!);
+    expect(linkMenu()).toBeNull();
+  });
+
+  test("a plain click opens the browser unless the settings say the preview", async () => {
+    const { app, mail } = await linkInNotes();
+    fireEvent.click(app);
+    expect(fake.calls).toContain("openLink http://localhost:5173/app");
+    expect(pane()).toBeNull();
+    await act(() => useHive.getState().setLinkClick("preview"));
+    expect(fake.settingsState.linkClick).toBe("preview");
+    fireEvent.click(app);
+    await waitFor(() => expect(pane()).not.toBeNull());
+    expect(fake.calls.filter((c) => c === "openLink http://localhost:5173/app")).toHaveLength(1);
+    // A mail link still goes to the browser.
+    fireEvent.click(mail);
+    expect(fake.calls).toContain("openLink mailto:dev@hive.localhost");
+  });
+
+  test("the settings page sets where a click opens", async () => {
+    render(<App />);
+    await findTile("atlas");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const select = (await screen.findByRole("combobox", { name: "A link clicked opens in" })) as HTMLSelectElement;
+    expect(select.value).toBe("browser");
+    fireEvent.change(select, { target: { value: "preview" } });
+    await waitFor(() => expect(fake.settingsState.linkClick).toBe("preview"));
+  });
+
+  test("outside a session a link's preview choice is off, and the menu closes when the view changes", async () => {
+    const { app } = await linkInNotes();
+    fireEvent.contextMenu(app, { clientX: 200, clientY: 150 });
+    expect(linkMenu()).not.toBeNull();
+    act(() => useHive.getState().back());
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("hive"));
+    expect(linkMenu()).toBeNull();
+    act(() => useHive.getState().openLinkMenu("http://localhost:5173/app", 10, 10));
+    expect((within(linkMenu()!).getByRole("menuitem", { name: "Open in the preview" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});

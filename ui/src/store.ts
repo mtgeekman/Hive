@@ -329,6 +329,19 @@ export type HiveStore = {
   setExpanded(key: string, open: boolean): void;
   setPlace(session: string, place: Place): void;
   openLink(url: string): void;
+  /**
+   * A link's right-click menu (Phase 7b.6, item 38), where the pointer was; one for the window,
+   * since every link Markdown draws opens it.
+   */
+  linkMenu: { url: string; x: number; y: number } | null;
+  openLinkMenu(url: string, x: number, y: number): void;
+  closeLinkMenu(): void;
+  /** Whether `url` can open in the preview pane now: a session shows and it is http or https. */
+  canPreview(url: string): boolean;
+  /** Opens `url` in the preview pane beside the session in view, else in the browser. */
+  openInPreview(url: string): void;
+  /** A plain click on a chat link: the browser, or the preview when the settings page says so. */
+  followLink(url: string): void;
   /** Starts the session's process unless one runs or the session is live elsewhere. */
   warm(session: string): void;
   /** Sends a message; false when it could not be sent (the reason is shown). */
@@ -374,6 +387,11 @@ export function projectFolder(state: HiveStore, project: string): string | null 
   const tile = state.overview?.tiles.find((t) => t.key === project);
   if (tile) return tile.path;
   return Object.values(state.drafts).find((d) => d.project === project)?.cwd ?? null;
+}
+
+/** Whether an address can be kept: http or https with something after the scheme, no spaces. */
+export function previewable(address: string): boolean {
+  return /^https?:\/\/\S+$/i.test(address.trim());
 }
 
 /** A project's name: its tile's, else its key's last folder. */
@@ -761,6 +779,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     paletteOpen: false,
     settingsOpen: false,
     previewOpen: false,
+    linkMenu: null,
     fonts: null,
     fontsError: null,
     railHover: null,
@@ -1148,6 +1167,28 @@ export const useHive = create<HiveStore>()((set, get) => {
       ipc()
         .openLink(url)
         .catch((e: unknown) => set({ error: errorText(e) }));
+    },
+    openLinkMenu(url, x, y) {
+      set({ linkMenu: { url, x, y } });
+    },
+    closeLinkMenu() {
+      set({ linkMenu: null });
+    },
+    canPreview(url) {
+      return get().view.kind === "session" && previewable(url);
+    },
+    openInPreview(url) {
+      const view = get().view;
+      if (view.kind !== "session" || !previewable(url)) {
+        get().openLink(url);
+        return;
+      }
+      set({ previewOpen: true });
+      if (get().settings?.previews?.[view.project] !== url.trim()) void get().setPreviewAddress(view.project, url);
+    },
+    followLink(url) {
+      if (get().settings?.linkClick === "preview" && get().canPreview(url)) get().openInPreview(url);
+      else get().openLink(url);
     },
 
     warm(session) {

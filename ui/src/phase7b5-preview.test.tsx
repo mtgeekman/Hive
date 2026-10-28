@@ -6,10 +6,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
-import { previewable } from "./chat/Preview";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { previewable, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();

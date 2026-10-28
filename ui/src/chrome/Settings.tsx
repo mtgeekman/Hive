@@ -1,9 +1,9 @@
 // The settings page (Phase 7b.5, enhancement settings-page), opened from the top bar over whatever
 // view shows; Esc or Close puts the view back as it was. It holds the conversation's font and
-// size, the conversation's background (decided 2026-10-27: the conversation only), the terminal
-// dock's key (Phase 7b.6) and the folder Add project opens in. Each choice shows at once and
-// is kept in Hive's settings file; the fonts offered are the bundled faces and those installed on
-// the machine, listed by the shell, never fetched.
+// size, the conversation's background (decided 2026-10-27: the conversation only), where a link
+// clicked opens and the terminal dock's key (Phase 7b.6), and the folder Add project opens in.
+// Each choice shows at once and is kept in Hive's settings file; the fonts offered are the bundled
+// faces and those installed on the machine, listed by the shell, never fetched.
 
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
@@ -99,6 +99,7 @@ export function SettingsPage() {
   const setChatFont = useHive((s) => s.setChatFont);
   const setChatGround = useHive((s) => s.setChatGround);
   const setProjectFolder = useHive((s) => s.setProjectFolder);
+  const setLinkClick = useHive((s) => s.setLinkClick);
   const chooseProjectFolder = useHive((s) => s.chooseProjectFolder);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -107,6 +108,7 @@ export function SettingsPage() {
   const size = settings?.chatFontSize ?? null;
   const ground = settings?.chatGround ?? null;
   const folder = settings?.projectFolder ?? null;
+  const linkClick = settings?.linkClick ?? "browser";
   const installed = (fonts ?? []).filter((f) => !BUNDLED_FONTS.includes(f));
   // A font kept from before that is no longer installed still shows as chosen.
   const missing = font !== null && !BUNDLED_FONTS.includes(font) && fonts !== null && !fonts.includes(font);
@@ -206,6 +208,15 @@ export function SettingsPage() {
             </div>
           </div>
           {!readable && <p className="settings-note warn">Text may be hard to read on this background.</p>}
+
+          <label className="settings-row">
+            <span>A link clicked opens in</span>
+            <select value={linkClick} onChange={(e) => void setLinkClick(e.target.value === "preview" ? "preview" : "browser")}>
+              <option value="browser">Your browser</option>
+              <option value="preview">The preview beside the session</option>
+            </select>
+          </label>
+          <p className="settings-note">A right click on a link offers both. Links that are not web addresses, and links outside a session, open in the browser.</p>
 
           <div className="settings-preview" style={chatLook(settings)} aria-label="Preview">
             <div className="settings-preview-ground">

@@ -9,6 +9,7 @@ import type { CloseAsked } from "./ipc";
 import { Palette } from "./palette/Palette";
 import { ChatView } from "./chat/ChatView";
 import { ImageViewer } from "./chat/Images";
+import { LinkMenu } from "./chat/LinkMenu";
 import { Rail } from "./chat/Rail";
 import { type HiveStore, projectName, useHive } from "./store";
 import { matches, terminalKey } from "./terminal/shortcut";
@@ -65,6 +66,8 @@ export function App() {
   // picked with Ctrl K, a link to a session) closes it (review RV7).
   useEffect(() => {
     useHive.getState().setSettingsOpen(false);
+    // So is a link's menu: what it offers depends on the view (Phase 7b.6).
+    useHive.getState().closeLinkMenu();
   }, [view]);
 
   useEffect(() => {
@@ -142,6 +145,7 @@ export function App() {
         </div>
       )}
       {view.kind !== "hive" && <TerminalDock key={view.project} project={view.project} />}
+      <LinkMenu />
       {paletteOpen && <Palette />}
       {settingsOpen && <SettingsPage />}
       <ImageViewer />
