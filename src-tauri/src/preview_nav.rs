@@ -1,6 +1,7 @@
 //! A preview page's loads as the shell asks for them (Phase 7b.6): who waits for a load to end,
 //! kept apart from Tauri's webview so it can be tested. The shell records each navigation it asks
-//! for ([`Nav::ask`]), and the page's load events ([`Nav::started`], [`Nav::finished`]).
+//! for ([`Nav::ask`]), and the page's load events ([`Nav::started`], [`Nav::finished`]): WebView2's
+//! `ContentLoading` and `NavigationCompleted`, as wry raises them.
 
 use tauri::Url;
 use tokio::sync::oneshot;
@@ -8,29 +9,198 @@ use tokio::sync::oneshot;
 /// One page's loads.
 #[derive(Default)]
 pub struct Nav {
-    /// `navigate` calls waiting for the page to finish loading.
+    /// The load the shell asked for, until it ends.
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    to: Url,
+    /// Where the page was when the shell asked, if known.
+    from: Option<Url>,
+    /// The page started loading a document since the ask.
+    started: bool,
+    /// `navigate` calls waiting for the load to end.
     waiters: Vec<oneshot::Sender<String>>,
 }
 
 impl Nav {
     /// The shell asks the page to load `to` from `from` (where it is now, if known); `waiter`,
-    /// when a call waits, hears where the load ended.
-    pub fn ask(&mut self, _to: Url, _from: Option<Url>, waiter: Option<oneshot::Sender<String>>) {
-        self.waiters.extend(waiter);
+    /// when a call waits, hears where the load ended. A load still under way is overtaken by the
+    /// new one, and whoever waited for it hears where the new one ends.
+    pub fn ask(&mut self, to: Url, from: Option<Url>, waiter: Option<oneshot::Sender<String>>) {
+        let mut waiters = self.pending.take().map(|p| p.waiters).unwrap_or_default();
+        waiters.extend(waiter);
+        self.pending = Some(Pending {
+            to,
+            from,
+            started: false,
+            waiters,
+        });
     }
 
     /// The page started loading a document.
     pub fn started(&mut self) -> Option<String> {
+        if let Some(pending) = &mut self.pending {
+            pending.started = true;
+        }
         None
     }
 
-    /// The page finished a load at `at`: the waiters to tell.
-    pub fn finished(&mut self, _at: &str) -> Vec<oneshot::Sender<String>> {
-        std::mem::take(&mut self.waiters)
+    /// The page finished a load at `at`: the waiters to tell. A load that ends where the page was
+    /// when the shell asked, having started no document, is the one before, which the ask
+    /// cancelled: it answers nobody (7b.6 review finding 4). A redirect or a failure still ends
+    /// the asked load.
+    pub fn finished(&mut self, at: &str) -> Vec<oneshot::Sender<String>> {
+        let asked = self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.started || p.from.as_ref().map(Url::as_str) != Some(at));
+        if !asked {
+            return Vec::new();
+        }
+        self.pending.take().map(|p| p.waiters).unwrap_or_default()
     }
 
-    /// Whether the page is already on its way to `to`.
-    pub fn heading_to(&self, _to: &Url) -> bool {
-        false
+    /// Whether the page is already on its way to `to`: WebView2 says the page's old address until
+    /// the new document starts, so the pane showing it there must not send it again (review
+    /// finding 3).
+    pub fn heading_to(&self, to: &Url) -> bool {
+        self.pending.as_ref().is_some_and(|p| &p.to == to)
+    }
+}
+
+/// Whether loading `to` on a page at `here` is a move within the same document: `to` names a
+/// fragment and differs from `here` in nothing else. WebView2 raises no load for one, so a
+/// navigate there waits for none (review finding 6).
+pub fn same_document(here: Option<&Url>, to: &Url) -> bool {
+    let without = |u: &Url| {
+        let mut u = u.clone();
+        u.set_fragment(None);
+        u
+    };
+    to.fragment().is_some() && here.is_some_and(|here| without(here) == without(to))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    /// A navigate call's wait on `nav` for `to`, asked from `from`.
+    fn waiter(nav: &mut Nav, to: &str, from: Option<&str>) -> oneshot::Receiver<String> {
+        let (tx, rx) = oneshot::channel();
+        nav.ask(url(to), from.map(url), Some(tx));
+        rx
+    }
+
+    /// How many waiters a load's end at `at` told.
+    fn told(nav: &mut Nav, at: &str) -> usize {
+        nav.finished(at)
+            .into_iter()
+            .map(|w| w.send(at.to_owned()))
+            .filter(Result::is_ok)
+            .count()
+    }
+
+    /// Review finding 4: the load before, which the asked one cancels, ends where the page was
+    /// and never started a document: its end does not answer the navigate.
+    #[test]
+    fn rv4_the_end_of_the_load_before_does_not_answer_a_navigate() {
+        let mut nav = Nav::default();
+        let mut rx = waiter(
+            &mut nav,
+            "http://localhost:3000/b",
+            Some("http://localhost:3000/a"),
+        );
+        assert_eq!(told(&mut nav, "http://localhost:3000/a"), 0);
+        assert!(rx.try_recv().is_err());
+        nav.started();
+        assert_eq!(told(&mut nav, "http://localhost:3000/b"), 1);
+        assert_eq!(rx.try_recv().unwrap(), "http://localhost:3000/b");
+    }
+
+    /// Review finding 4, the loads that still end a navigate: one redirected elsewhere, one that
+    /// failed without a document (a pin: it passed before the fix too); after them, a load the
+    /// user starts finds no waiter.
+    #[test]
+    fn rv4_the_asked_load_ends_after_a_redirect_or_a_failure() {
+        let mut nav = Nav::default();
+        let _redirected = waiter(
+            &mut nav,
+            "http://localhost:3000/",
+            Some("http://localhost:3000/x"),
+        );
+        nav.started();
+        assert_eq!(told(&mut nav, "http://localhost:3000/login"), 1);
+        let _failed = waiter(
+            &mut nav,
+            "http://localhost:9/",
+            Some("http://localhost:3000/login"),
+        );
+        assert_eq!(told(&mut nav, "http://localhost:9/"), 1);
+        assert_eq!(told(&mut nav, "http://localhost:3000/other"), 0);
+    }
+
+    /// Review finding 4's limit: a reload ends where it began, as the load before does, but it
+    /// started a document, so it answers its navigate. A pin on the started flag (it passed before
+    /// the fix, when every end answered).
+    #[test]
+    fn rv4_a_reload_answers_its_navigate_once_it_started_a_document() {
+        let mut nav = Nav::default();
+        let page = "http://localhost:3000/a";
+        let mut rx = waiter(&mut nav, page, Some(page));
+        nav.started();
+        assert_eq!(told(&mut nav, page), 1);
+        assert_eq!(rx.try_recv().unwrap(), page);
+    }
+
+    /// Review finding 3: while the page is on its way to an address, showing the pane there does
+    /// not send it again; once the load has ended, the page's own address answers.
+    #[test]
+    fn rv3_a_page_on_its_way_is_not_sent_again() {
+        let mut nav = Nav::default();
+        nav.ask(
+            url("https://docs.example/a"),
+            Some(url("http://localhost:3000/")),
+            None,
+        );
+        assert!(nav.heading_to(&url("https://docs.example/a")));
+        assert!(!nav.heading_to(&url("https://docs.example/b")));
+        nav.started();
+        nav.finished("https://docs.example/a");
+        assert!(!nav.heading_to(&url("https://docs.example/a")));
+    }
+
+    /// Review finding 6: an address that differs from the page's only in its fragment is a move
+    /// within the page, which raises no load to wait for.
+    #[test]
+    fn rv6_a_fragment_is_a_move_within_the_page() {
+        let same = |a: &str, b: &str| same_document(Some(&url(a)), &url(b));
+        assert!(same(
+            "http://localhost:5173/",
+            "http://localhost:5173/#/settings"
+        ));
+        assert!(same(
+            "http://localhost:5173/#/a",
+            "http://localhost:5173/#/b"
+        ));
+        assert!(same(
+            "http://localhost:5173/#/a",
+            "http://localhost:5173/#/a"
+        ));
+        // A reload, another path or another query loads a document.
+        assert!(!same("http://localhost:5173/", "http://localhost:5173/"));
+        assert!(!same(
+            "http://localhost:5173/a#x",
+            "http://localhost:5173/b#x"
+        ));
+        assert!(!same(
+            "http://localhost:5173/?q=1",
+            "http://localhost:5173/?q=2#x"
+        ));
+        assert!(!same_document(None, &url("http://localhost:5173/#x")));
     }
 }

@@ -35,7 +35,7 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webv
 use tokio::sync::oneshot;
 
 use crate::hive::Hive;
-use crate::preview_nav::Nav;
+use crate::preview_nav::{Nav, same_document};
 
 /// Hive's own page: the one webview whose calls the shell takes.
 pub const MAIN: &str = "main";
@@ -61,8 +61,10 @@ const LOAD_WAIT: Duration = Duration::from_secs(30);
 const SCRIPT_WAIT: Duration = Duration::from_secs(10);
 /// How long WebView2 may take to draw a screenshot.
 const CAPTURE_WAIT: Duration = Duration::from_secs(10);
-/// How often a session's script is asked whether it has settled.
+/// How often a session's script is asked whether it has settled, or a page where it is.
 const POLL: Duration = Duration::from_millis(50);
+/// How long a move within the page may take to show in its address.
+const WITHIN_WAIT: Duration = Duration::from_secs(2);
 /// The most of a script's value `run_script` answers.
 const VALUE_CHARS: usize = 20_000;
 
@@ -476,9 +478,10 @@ fn said(answer: Value) -> Result<Outcome, String> {
     }
 }
 
-/// Takes the project's page to `url`, making it hidden if it has none, and waits for it to load.
-/// Where it ended is read through the gate, so a page that went on to a host the session may not
-/// open says so and nothing of it.
+/// Takes the project's page to `url`, making it hidden if it has none, and waits for it to load,
+/// or, for a move within the page (a fragment), for the page to say it is there. Where it ended is
+/// read through the gate, so a page that went on to a host the session may not open says so and
+/// nothing of it.
 async fn navigate(
     app: &AppHandle,
     project: &str,
@@ -489,11 +492,24 @@ async fn navigate(
     let (tx, rx) = oneshot::channel();
     match page(app, project) {
         Some(webview) => {
+            let here = webview.url().ok();
+            if same_document(here.as_ref(), &target) {
+                pages(app)
+                    .navs
+                    .entry(webview.label().to_owned())
+                    .or_default()
+                    .ask(target.clone(), here, None);
+                webview
+                    .navigate(target.clone())
+                    .map_err(|e| format!("the preview could not go there: {e}"))?;
+                drove(app, project, &target);
+                return within(&webview, hosts, &target).await;
+            }
             pages(app)
                 .navs
                 .entry(webview.label().to_owned())
                 .or_default()
-                .ask(target.clone(), webview.url().ok(), Some(tx));
+                .ask(target.clone(), here, Some(tx));
             webview
                 .navigate(target.clone())
                 .map_err(|e| format!("the preview could not go there: {e}"))?;
@@ -509,11 +525,7 @@ async fn navigate(
             make(app, project, &label, target.clone(), at, false)?;
         }
     }
-    let driven = Driven {
-        project: project.to_owned(),
-        url: target.to_string(),
-    };
-    let _ = app.emit_to(MAIN, DRIVEN_EVENT, driven);
+    drove(app, project, &target);
     if !matches!(tokio::time::timeout(LOAD_WAIT, rx).await, Ok(Ok(_))) {
         return Ok(Outcome::Error(
             "The page did not finish loading in 30 s; read_page or screenshot shows where it is."
@@ -527,6 +539,32 @@ async fn navigate(
         here["url"].as_str().unwrap_or(target.as_str()),
         here["title"]
     )))
+}
+
+/// Tells the UI a session's call took `project`'s page to `to`.
+fn drove(app: &AppHandle, project: &str, to: &Url) {
+    let driven = Driven {
+        project: project.to_owned(),
+        url: to.to_string(),
+    };
+    let _ = app.emit_to(MAIN, DRIVEN_EVENT, driven);
+}
+
+/// A move within the page raises no load: the page is asked where it is until it says `to`, for
+/// up to `WITHIN_WAIT`, and the call answers where it is then.
+async fn within(webview: &Webview, hosts: &Hosts, to: &Url) -> Result<Outcome, String> {
+    let deadline = tokio::time::Instant::now() + WITHIN_WAIT;
+    loop {
+        let here = call(webview, hosts, "where", &[]).await?;
+        let at = here["url"].as_str().unwrap_or_default();
+        if at == to.as_str() || tokio::time::Instant::now() >= deadline {
+            return Ok(Outcome::Text(format!(
+                "Moved within the page to {at} (title: {})",
+                here["title"]
+            )));
+        }
+        tokio::time::sleep(POLL).await;
+    }
 }
 
 async fn read_page(webview: &Webview, hosts: &Hosts, max_chars: u32) -> Result<Outcome, String> {
