@@ -75,7 +75,13 @@ export function PreviewPane({ project }: { project: string }) {
       const at = rectOf(el);
       // A new address starts a navigation: the page's word of the one before is not kept.
       useHive.getState().expectPreview(project, kept);
-      void inOrder(() => ipc().previewShow(project, kept, at)).catch((e: unknown) => setRefused(String(e)));
+      // A show still queued when the project has come to keep another address is dropped: the
+      // newer address's own show follows, and this one would take the page back to where it was,
+      // whose load would ask for the newer again (7b.6 review finding 5).
+      const current = () => (useHive.getState().settings?.previews?.[project] ?? null) === kept;
+      void inOrder(() => (current() ? ipc().previewShow(project, kept, at) : Promise.resolve())).catch((e: unknown) =>
+        setRefused(String(e)),
+      );
     } else void inOrder(() => ipc().previewHide(project));
   }, [showing, kept, project]);
   // The page is hidden when the pane goes or another project's takes its place; a session's

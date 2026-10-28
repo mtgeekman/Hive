@@ -538,11 +538,14 @@ export const useHive = create<HiveStore>()((set, get) => {
    * page elsewhere and this is the page before (re-review RR1). Each page names its project
    * (Phase 7b.6), so the address goes to that project, shown or not (7b.5 review RV4).
    */
-  function previewLoading(project: string, url: string) {
+  function previewLoading(project: string, url: string, asked: string | null) {
     const at = href(url);
     const waiting = previewAwaiting.get(project);
     if (waiting !== undefined) {
-      if (at !== waiting) return;
+      // The start says the address its load was asked for, and names itself by where the load
+      // went: one asked before is dropped, and the first of the address awaited ends the wait,
+      // a redirect's included (7b.6 review finding 5).
+      if ((asked === null ? null : href(asked)) !== waiting) return;
       previewAwaiting.delete(project);
     }
     previewLoaded.set(project, at);

@@ -11,6 +11,9 @@ use tokio::sync::oneshot;
 pub struct Nav {
     /// The load the shell asked for, until it ends.
     pending: Option<Pending>,
+    /// The address the shell last asked the page to load, kept after the load: each start says
+    /// it (7b.6 review finding 5).
+    asked: Option<Url>,
 }
 
 struct Pending {
@@ -30,6 +33,7 @@ impl Nav {
     pub fn ask(&mut self, to: Url, from: Option<Url>, waiter: Option<oneshot::Sender<String>>) {
         let mut waiters = self.pending.take().map(|p| p.waiters).unwrap_or_default();
         waiters.extend(waiter);
+        self.asked = Some(to.clone());
         self.pending = Some(Pending {
             to,
             from,
@@ -38,12 +42,14 @@ impl Nav {
         });
     }
 
-    /// The page started loading a document.
+    /// The page started loading a document: the address the shell last asked, which the start
+    /// says to the UI. WebView2 names a start by where the load went, a redirect's end included,
+    /// so the UI tells by this which ask a start came of (review finding 5).
     pub fn started(&mut self) -> Option<String> {
         if let Some(pending) = &mut self.pending {
             pending.started = true;
         }
-        None
+        self.asked.as_ref().map(Url::to_string)
     }
 
     /// The page finished a load at `at`: the waiters to tell. A load that ends where the page was
@@ -155,6 +161,19 @@ mod tests {
         nav.started();
         assert_eq!(told(&mut nav, page), 1);
         assert_eq!(rx.try_recv().unwrap(), page);
+    }
+
+    /// Review finding 5: each start says the address last asked, so the UI tells a load that came
+    /// of an ask, redirected or not, from a load before it.
+    #[test]
+    fn rv5_each_start_says_the_address_last_asked() {
+        let mut nav = Nav::default();
+        assert_eq!(nav.started(), None, "a page nothing was asked of");
+        nav.ask(url("http://localhost:3000/"), None, None);
+        assert_eq!(nav.started().as_deref(), Some("http://localhost:3000/"));
+        nav.finished("http://localhost:3000/login");
+        // A link followed later: the last ask is still the one said.
+        assert_eq!(nav.started().as_deref(), Some("http://localhost:3000/"));
     }
 
     /// Review finding 3: while the page is on its way to an address, showing the pane there does

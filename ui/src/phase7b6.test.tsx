@@ -366,7 +366,7 @@ describe("item 34: the preview as a session's tools, in the UI", () => {
     await waitFor(() => expect(fake.pages[key("atlas")]?.shown).toBe(true));
     act(() => useHive.getState().openProject(key("cinder")));
     await waitFor(() => expect(fake.pages[key("cinder")]?.shown).toBe(true));
-    expect(fake.pages[key("atlas")]).toEqual({ url: "http://localhost:3000/", shown: false });
+    expect(fake.pages[key("atlas")]).toEqual({ url: "http://localhost:3000/", shown: false, asked: "http://localhost:3000/" });
     fireEvent.click(within(pane()!).getByRole("button", { name: "Close the preview" }));
     await waitFor(() => expect(fake.calls).toContain(`previewClose ${key("cinder")}`));
     expect(fake.pages[key("cinder")]).toBeUndefined();

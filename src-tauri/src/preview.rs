@@ -138,6 +138,8 @@ fn pages(app: &AppHandle) -> MutexGuard<'_, Inner> {
 struct Loading {
     project: String,
     url: String,
+    /// The address the shell last asked the page to load (7b.6 review finding 5).
+    asked: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -200,7 +202,7 @@ fn make(
         .initialization_script(CONSOLE_KEEPER)
         .on_page_load(move |_, payload| match payload.event() {
             PageLoadEvent::Started => {
-                pages(&events)
+                let asked = pages(&events)
                     .navs
                     .entry(loaded.clone())
                     .or_default()
@@ -208,6 +210,7 @@ fn make(
                 let loading = Loading {
                     project: owner.clone(),
                     url: payload.url().to_string(),
+                    asked,
                 };
                 let _ = events.emit_to(MAIN, URL_EVENT, loading);
             }

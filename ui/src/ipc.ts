@@ -182,8 +182,12 @@ export interface Ipc {
   /** Closes `project`'s page (the pane's close button). */
   previewClose(project: string): Promise<void>;
   previewGo(project: string, to: "back" | "forward" | "reload"): Promise<void>;
-  /** The address a project's page starts loading, each time it does. */
-  onPreviewUrl(handler: (project: string, url: string) => void): Promise<Unsubscribe>;
+  /**
+   * The address a project's page starts loading, each time it does, with the address the shell
+   * last asked that page to load (7b.6 review finding 5): a load that came of an earlier ask, or
+   * of none, says so.
+   */
+  onPreviewUrl(handler: (project: string, url: string, asked: string | null) => void): Promise<Unsubscribe>;
   /** A session's preview call took its project's page to `url` (Phase 7b.6). */
   onPreviewDriven(handler: (project: string, url: string) => void): Promise<Unsubscribe>;
   /** The user's word on a preview site card. */
@@ -303,7 +307,8 @@ export const tauriIpc: Ipc = {
   previewHide: (project) => invoke("preview_hide", { project }),
   previewClose: (project) => invoke("preview_close", { project }),
   previewGo: (project, to) => invoke("preview_go", { project, to }),
-  onPreviewUrl: (handler) => subscribe<{ project: string; url: string }>("preview-url", (e) => handler(e.project, e.url)),
+  onPreviewUrl: (handler) =>
+    subscribe<{ project: string; url: string; asked: string | null }>("preview-url", (e) => handler(e.project, e.url, e.asked)),
   onPreviewDriven: (handler) => subscribe<{ project: string; url: string }>("preview-driven", (e) => handler(e.project, e.url)),
   answerSite: (session, requestId, answer) => invoke("answer_site", { session, requestId, answer }),
   setOpenSite: (session, open) => invoke("set_open_site", { session, open }),

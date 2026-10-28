@@ -111,3 +111,55 @@ describe("review finding 2: Always allow on a site card, kept by session, taken 
     expect(screen.queryByText("Preview sites")).toBeNull();
   });
 });
+
+describe("review finding 5: the bar follows the page after a redirect", () => {
+  const key = (name: string) => `E:\\dev\\${name}`;
+  const pane = () => screen.queryByRole("region", { name: "Preview" });
+  const address = () => within(pane()!).getByRole("textbox", { name: "Address" }) as HTMLInputElement;
+
+  async function paneOpen() {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(pane()).not.toBeNull());
+  }
+
+  test("an address the user gave that redirects: the bar takes where it went, then each link", async () => {
+    await paneOpen();
+    // As WebView2 says a load's start: once, with the address it ended at.
+    fake.redirects = { "http://localhost:3000/": "http://localhost:3000/login" };
+    fireEvent.change(address(), { target: { value: "http://localhost:3000/" } });
+    fireEvent.click(within(pane()!).getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(address().value).toBe("http://localhost:3000/login"));
+    act(() => fake.emitPreviewUrl("http://localhost:3000/dashboard", key("atlas")));
+    await waitFor(() => expect(address().value).toBe("http://localhost:3000/dashboard"));
+    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/dashboard");
+  });
+
+  test("a session's navigate that redirects: the same", async () => {
+    await paneOpen();
+    act(() => fake.emitPreviewDriven(key("atlas"), "http://localhost:3000/"));
+    act(() => fake.emitPreviewUrl("http://localhost:3000/login", key("atlas")));
+    await waitFor(() => expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/login"));
+    act(() => fake.emitPreviewUrl("http://localhost:3000/dashboard", key("atlas")));
+    await waitFor(() => expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/dashboard"));
+  });
+
+  test("a load from before the address asked is still not kept (7b.5 re-review RR1)", async () => {
+    await paneOpen();
+    fake.redirects = { "http://localhost:3000/b": "http://localhost:3000/b" };
+    const held: Array<() => void> = [];
+    const show = fake.previewShow.bind(fake);
+    fake.previewShow = (project, url, at) => new Promise((done) => held.push(() => void show(project, url, at).then(done)));
+    fireEvent.change(address(), { target: { value: "http://localhost:3000/b" } });
+    fireEvent.click(within(pane()!).getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    // The page before, still loading, says where it went: its ask was the address before.
+    act(() => fake.emitPreviewUrl("http://localhost:3000/a-redirected", key("atlas"), "http://localhost:3000/a"));
+    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/b");
+    act(() => held.forEach((go) => go()));
+    await waitFor(() => expect(fake.pages[key("atlas")]?.url).toBe("http://localhost:3000/b"));
+    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/b");
+  });
+});
