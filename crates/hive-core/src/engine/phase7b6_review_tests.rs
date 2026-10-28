@@ -246,6 +246,6 @@ fn rr1_the_shell_refuses_a_page_on_a_host_the_session_may_not_open() {
     assert_eq!(docs.refuses("https://docs.example/x"), None);
     assert_eq!(docs.refuses("http://localhost:3000/"), None);
     assert_eq!(Hosts::Any.refuses("https://evil.example/"), None);
-    // The browser's own error page is no site's.
+    // An address that is not http or https names no site.
     assert_eq!(docs.refuses("chrome-error://chromewebdata/"), None);
 }
