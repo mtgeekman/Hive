@@ -1,5 +1,6 @@
 //! The SDK control channel on the CLI's stdin and stdout: Hive's requests and the CLI's
-//! replies, the CLI's permission requests and Hive's answers.
+//! replies, the CLI's permission requests and the messages for a tool server Hive serves, and
+//! Hive's answers.
 //!
 //! Correlation is sans-IO: the owner of a child keeps one [`Requests`] for it, sends what
 //! [`Requests::send`] returns, and hands every [`ControlResponse`] to [`Requests::resolve`],
@@ -13,8 +14,9 @@ use serde_json::{Map, Value, json};
 use crate::event::typed;
 use crate::outbound::Outbound;
 
-/// A control request Hive sends. The set Phase 0 saw answered on 2.1.296, and the effort
-/// setting p30 recorded on 2.1.305.
+/// A control request Hive sends. The set Phase 0 saw answered on 2.1.296, the effort setting
+/// (p30), the context read (p34) and Remote Control (p35) recorded on 2.1.305, and `initialize`
+/// naming a tool server (p36) recorded on 2.1.311.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// Starts the session's control channel. `host_servers` names the tool servers Hive serves

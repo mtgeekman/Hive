@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Hive's own page (the main webview, not the window: the preview pane is a child webview of that window and gets nothing): its own commands (allowed without a permission) and listening for the events the shell sends (overview, cli-status, session-history, live-state, live-text, session-grew, plan-usage, context-usage, preview-url, terminal-state, close-asked).",
+  "description": "Hive's own page (the main webview, not the window: the preview pane is a child webview of that window and gets nothing): its own commands (allowed without a permission) and listening for the events the shell sends (overview, cli-status, session-history, live-state, live-text, session-grew, plan-usage, context-usage, preview-url, preview-driven, terminal-state, close-asked).",
   "webviews": ["main"],
   "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

@@ -273,7 +273,7 @@ pub fn host(address: &str) -> Option<String> {
 }
 
 /// Whether an address is on this machine, where a session may go without asking: localhost, a
-/// name under `.localhost`, 127.0.0.1 or [::1].
+/// name under `.localhost`, 127.0.0.1 or `[::1]`.
 pub fn is_local(address: &str) -> bool {
     host(address).is_some_and(|h| {
         let h = h.trim_end_matches('.');

@@ -69,7 +69,7 @@ export function TerminalDock({ project }: { project: string }) {
     if (cwd !== null && el) void launch(project, cwd, el).then(setProblem);
   }, [project, cwd]);
 
-  // Ctrl+` opened the dock: start the project's terminal if none runs, and give it the keys.
+  // The dock's key opened the dock: start the project's terminal if none runs, and give it the keys.
   const handled = useRef(asked);
   useEffect(() => {
     if (asked === handled.current) return;

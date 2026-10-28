@@ -1,5 +1,7 @@
-//! The only crate in Hive allowed to hold `cfg(windows)` code or depend on the `windows` or
-//! `windows-sys` crates; `cargo xtask gates` fails on either anywhere else.
+//! The only crate in Hive allowed to depend on the `windows` or `windows-sys` crates, and the only
+//! one allowed to hold `cfg(windows)` code, bar one split in the shell: `src-tauri/src/preview.rs`
+//! hands a preview page's WebView2 controller to `capture_preview` under one `cfg(windows)` and
+//! one `cfg(not(windows))`. `cargo xtask gates` fails on either anywhere else.
 
 mod capture;
 mod fonts;

@@ -3,8 +3,9 @@
 //! ([`settings`]), the user's notes on each project ([`notes`]), live-elsewhere detection, the files a side job leaves ([`side_job`]), the
 //! Hive view's model ([`overview`]),
 //! the Focus view's ([`focus`]) and the window state the shell holds ([`state`]), the session
-//! engine that runs Hive's own `claude` processes ([`engine`], with the warm pool's policy), and
-//! the projects' terminals ([`terminal`]).
+//! engine that runs Hive's own `claude` processes ([`engine`], with the warm pool's policy), the
+//! preview pane's tools for those processes ([`preview_tools`]) and the projects' terminals
+//! ([`terminal`]).
 //!
 //! No Tauri dependency, and nothing here assumes Windows; Windows-only code belongs in
 //! `hive-platform`. Only the [`claude_paths`] module names the Claude data directory, and

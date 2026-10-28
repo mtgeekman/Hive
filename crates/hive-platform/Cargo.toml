@@ -1,6 +1,6 @@
 [package]
 name = "hive-platform"
-description = "The only home of Windows-only code in Hive."
+description = "The home of Windows-only code in Hive, bar one cfg split in the shell that hands it a preview page's controller."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
