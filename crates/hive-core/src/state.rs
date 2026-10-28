@@ -28,7 +28,10 @@ use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::render::{
     CallRecord, Change, Item, PayloadRef, Search, SessionFacts, Skill, SkillTurn, ToolCall,
 };
-use crate::settings::{CHAT_FONT_SIZES, Settings, SettingsStore, font_problem, is_colour};
+use crate::settings::{
+    CHAT_FONT_SIZES, COMPOSER_HEIGHTS, LinkClick, Settings, SettingsStore, TERMINAL_KEY,
+    font_problem, is_colour, key_problem,
+};
 use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
 
@@ -230,6 +233,46 @@ impl State {
         }
         let saved = self.settings.change(|s| s.project_folder = folder);
         saved.map_err(|e| format!("the folder holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Sets the combination that opens and closes the terminal dock (Phase 7b.6, item 35), or
+    /// `None` for Ctrl+`. Refused for one [`key_problem`] names. The change holds for this run
+    /// even when the file cannot be written, which the error says.
+    pub fn set_terminal_key(&mut self, combo: Option<String>) -> Result<Settings, String> {
+        if let Some(problem) = combo.as_deref().and_then(key_problem) {
+            return Err(problem);
+        }
+        // Ctrl+` chosen again is the default, kept as none.
+        let combo = combo.filter(|c| c != TERMINAL_KEY);
+        let saved = self.settings.change(|s| s.terminal_key = combo);
+        saved.map_err(|e| format!("the key holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Keeps the composer's height as dragged (item 36), or `None` for its default. Refused
+    /// outside [`COMPOSER_HEIGHTS`]. The change holds for this run even when the file cannot be
+    /// written, which the error says.
+    pub fn set_composer_height(&mut self, px: Option<u32>) -> Result<Settings, String> {
+        if let Some(px) = px
+            && !COMPOSER_HEIGHTS.contains(&px)
+        {
+            return Err(format!(
+                "{px} pixels is not a height the composer keeps ({} to {})",
+                COMPOSER_HEIGHTS.start(),
+                COMPOSER_HEIGHTS.end()
+            ));
+        }
+        let saved = self.settings.change(|s| s.composer_height = px);
+        saved.map_err(|e| format!("the height holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Sets where a plain click on a chat link opens it (item 38). The change holds for this run
+    /// even when the file cannot be written, which the error says.
+    pub fn set_link_click(&mut self, click: LinkClick) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.link_click = click);
+        saved.map_err(|e| format!("the choice holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 

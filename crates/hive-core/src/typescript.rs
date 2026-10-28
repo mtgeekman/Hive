@@ -25,7 +25,7 @@ use crate::render::{
     ReplyBlock, Report, SEARCH_HITS_MAX, Search, SearchHit, SessionFacts, SideJob, SkillTurn,
     ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
-use crate::settings::Settings;
+use crate::settings::{COMPOSER_HEIGHTS, LinkClick, Settings, TERMINAL_KEY};
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
 use crate::terminal::{TerminalInfo, TerminalState};
@@ -67,6 +67,7 @@ pub fn typescript() -> String {
         Payload::decl(&cfg),
         Streams::decl(&cfg),
         Settings::decl(&cfg),
+        LinkClick::decl(&cfg),
         ProjectNotes::decl(&cfg),
         Search::decl(&cfg),
         SearchHit::decl(&cfg),
@@ -139,6 +140,13 @@ pub fn typescript() -> String {
     out += &format!(
         "export const IMAGE_TYPES: string[] = {};\n",
         serde_json::to_string(&IMAGE_TYPES).expect("strings serialize")
+    );
+    // The settings' defaults and limits core keeps, so the UI draws the same (Phase 7b.6).
+    out += &format!("export const TERMINAL_KEY = {TERMINAL_KEY:?};\n");
+    out += &format!(
+        "export const COMPOSER_MIN = {};\nexport const COMPOSER_MAX = {};\n",
+        COMPOSER_HEIGHTS.start(),
+        COMPOSER_HEIGHTS.end()
     );
     for decl in decls {
         out += "\nexport ";

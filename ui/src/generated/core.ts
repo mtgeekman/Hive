@@ -8,6 +8,9 @@ export const IMAGE_MAX_BYTES = 5242880;
 export const PDF_MAX_BYTES = 33554432;
 export const TEXT_MAX_BYTES = 1048576;
 export const IMAGE_TYPES: string[] = ["image/png","image/jpeg","image/gif","image/webp"];
+export const TERMINAL_KEY = "Ctrl+Backquote";
+export const COMPOSER_MIN = 52;
+export const COMPOSER_MAX = 2000;
 
 export type Item = { 
 /**
@@ -391,7 +394,23 @@ projectFolder: string | null,
  * Since version 3: the preview pane's last address in each project, by project key (Phase
  * 7b.5, enhancement preview-pane); an http or https address the user gave.
  */
-previews: { [key in string]: string }, };
+previews: { [key in string]: string }, 
+/**
+ * Since version 4 (Phase 7b.6, item 35): the combination that opens and closes the terminal
+ * dock, as [`key_problem`] reads it; `None` is [`TERMINAL_KEY`].
+ */
+terminalKey: string | null, 
+/**
+ * Since version 4 (item 36): the composer's height in pixels as last dragged
+ * ([`COMPOSER_HEIGHTS`]); `None` is its own default.
+ */
+composerHeight: number | null, 
+/**
+ * Since version 4 (item 38): where a plain click on a link in the chat opens it.
+ */
+linkClick: LinkClick, };
+
+export type LinkClick = "preview" | "browser";
 
 export type ProjectNotes = { 
 /**

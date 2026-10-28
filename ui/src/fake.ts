@@ -526,6 +526,9 @@ export function createFake(options: FakeOptions = {}): Fake {
       chatGround: null,
       projectFolder: null,
       previews: {},
+      terminalKey: null,
+      composerHeight: null,
+      linkClick: "browser",
     },
     fonts: ["Arial", "Cascadia Code", "Segoe UI"],
     preview: { shown: false, url: null, at: null },
@@ -817,6 +820,27 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setProjectFolder ${folder}`);
       if (folder !== null && folder.trim() === "") throw "a folder needs a path";
       fake.settingsState = { ...fake.settingsState, version: 3, projectFolder: folder?.trim() ?? null };
+      return structuredClone(fake.settingsState);
+    },
+    // Phase 7b.6's settings. The terminal's key is refused for a few of core's reasons only
+    // (`settings::key_problem` holds them all), with core's words.
+    async setTerminalKey(combo) {
+      fake.calls.push(`setTerminalKey ${combo}`);
+      if (combo !== null && /^Ctrl\+Key[A-Z]$/.test(combo)) throw "Ctrl with a letter alone is a control character the terminal's shell reads";
+      if (combo !== null && /^(Ctrl\+(Shift\+|Alt\+)?)KeyK$/.test(combo)) throw "Ctrl+K opens Hive's search";
+      if (combo !== null && /^(Shift\+)?Key[A-Z]$/.test(combo)) throw "a key that types text needs Ctrl or Alt";
+      fake.settingsState = { ...fake.settingsState, version: 4, terminalKey: combo === "Ctrl+Backquote" ? null : combo };
+      return structuredClone(fake.settingsState);
+    },
+    async setComposerHeight(px) {
+      fake.calls.push(`setComposerHeight ${px}`);
+      if (px !== null && (px < 52 || px > 2000)) throw `${px} pixels is not a height the composer keeps (52 to 2000)`;
+      fake.settingsState = { ...fake.settingsState, version: 4, composerHeight: px };
+      return structuredClone(fake.settingsState);
+    },
+    async setLinkClick(click) {
+      fake.calls.push(`setLinkClick ${click}`);
+      fake.settingsState = { ...fake.settingsState, version: 4, linkClick: click };
       return structuredClone(fake.settingsState);
     },
     async installedFonts() {

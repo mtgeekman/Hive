@@ -13,6 +13,7 @@ import type {
   ContextBreakdown,
   Counters,
   Focus,
+  LinkClick,
   LiveState,
   Outgoing,
   Overview,
@@ -160,6 +161,12 @@ export interface Ipc {
   setChatFont(family: string | null, size: number | null): Promise<Settings>;
   setChatGround(colour: string | null): Promise<Settings>;
   setProjectFolder(folder: string | null): Promise<Settings>;
+  /** The terminal dock's combination (Phase 7b.6); `null` for Ctrl+`. */
+  setTerminalKey(combo: string | null): Promise<Settings>;
+  /** The composer's height as dragged, in pixels; `null` for its default. */
+  setComposerHeight(px: number | null): Promise<Settings>;
+  /** Where a plain click on a chat link opens it. */
+  setLinkClick(click: LinkClick): Promise<Settings>;
   installedFonts(): Promise<string[]>;
   /** Keeps the preview pane's address in a project; empty forgets it. */
   setPreviewAddress(key: string, address: string): Promise<Settings>;
@@ -273,6 +280,9 @@ export const tauriIpc: Ipc = {
   setChatFont: (family, size) => invoke("set_chat_font", { family, size }),
   setChatGround: (colour) => invoke("set_chat_ground", { colour }),
   setProjectFolder: (folder) => invoke("set_project_folder", { folder }),
+  setTerminalKey: (combo) => invoke("set_terminal_key", { combo }),
+  setComposerHeight: (px) => invoke("set_composer_height", { px }),
+  setLinkClick: (click) => invoke("set_link_click", { click }),
   installedFonts: () => invoke("installed_fonts"),
   setPreviewAddress: (key, address) => invoke("set_preview_address", { key, address }),
   previewShow: (url, at) => invoke("preview_show", { url, at }),

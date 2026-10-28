@@ -12,7 +12,7 @@ use hive_core::live::Whereabouts;
 use hive_core::notes::ProjectNotes;
 use hive_core::overview::{CliStatus, Overview};
 use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall};
-use hive_core::settings::Settings;
+use hive_core::settings::{LinkClick, Settings};
 use hive_core::side_job::TaskOutput;
 use hive_core::state::{Counters, SessionPage, SkillView};
 use hive_core::transcript::open::{Payload, Streams};
@@ -269,6 +269,27 @@ pub async fn set_project_folder(
     folder: Option<String>,
 ) -> Result<Settings, String> {
     hive.with_state(move |state| state.set_project_folder(folder))
+        .await?
+}
+
+/// Sets the combination that opens and closes the terminal dock; `None` for Ctrl+`.
+#[tauri::command]
+pub async fn set_terminal_key(hive: Hold<'_>, combo: Option<String>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_terminal_key(combo))
+        .await?
+}
+
+/// Keeps the composer's height as dragged; `None` for its default.
+#[tauri::command]
+pub async fn set_composer_height(hive: Hold<'_>, px: Option<u32>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_composer_height(px))
+        .await?
+}
+
+/// Sets where a plain click on a chat link opens it.
+#[tauri::command]
+pub async fn set_link_click(hive: Hold<'_>, click: LinkClick) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_link_click(click))
         .await?
 }
 

@@ -26,6 +26,7 @@ import {
   type Preview,
   type SessionFacts,
   type SessionPage,
+  type LinkClick,
   type Settings,
   type SideJob,
   type TerminalInfo,
@@ -103,6 +104,9 @@ const NO_SETTINGS: Settings = {
   chatGround: null,
   projectFolder: null,
   previews: {},
+  terminalKey: null,
+  composerHeight: null,
+  linkClick: "browser",
 };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
@@ -298,6 +302,12 @@ export type HiveStore = {
   setChatFont(family: string | null, size: number | null): Promise<void>;
   setChatGround(colour: string | null): Promise<void>;
   setProjectFolder(folder: string | null): Promise<void>;
+  /** The terminal dock's combination (Phase 7b.6): core's reason when it refuses one, else `null`. */
+  setTerminalKey(combo: string | null): Promise<string | null>;
+  /** The composer's height as dragged; `null` for its default. */
+  setComposerHeight(px: number | null): Promise<void>;
+  /** Where a plain click on a chat link opens it. */
+  setLinkClick(click: LinkClick): Promise<void>;
   /** Asks for the folder Add project opens in, and keeps it. */
   chooseProjectFolder(): Promise<void>;
   closeSheet(): void;
@@ -390,9 +400,10 @@ export const useHive = create<HiveStore>()((set, get) => {
    * shows it and puts the settings back to what core holds (review RV5): a refused choice was not
    * kept and must not show as chosen, while one core kept for the run but could not save stays.
    * When a newer choice of the same setting has been sent since, its own answer decides, so an
-   * older failure reads nothing back over it (re-review RR3).
+   * older failure reads nothing back over it (re-review RR3). Answers the error's text, or
+   * `null` when the shell kept the choice.
    */
-  async function kept(keys: (keyof Settings)[], send: () => Promise<Settings>) {
+  async function kept(keys: (keyof Settings)[], send: () => Promise<Settings>): Promise<string | null> {
     const mine = keys.map((k) => {
       const n = (choices.get(k) ?? 0) + 1;
       choices.set(k, n);
@@ -400,9 +411,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     });
     try {
       await send();
+      return null;
     } catch (e) {
       set({ error: errorText(e) });
-      if (keys.some((k, i) => choices.get(k) !== mine[i])) return;
+      if (keys.some((k, i) => choices.get(k) !== mine[i])) return errorText(e);
       try {
         const held = await ipc().settings();
         const picked = { ...get().picked };
@@ -411,6 +423,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       } catch (again) {
         set({ error: `${errorText(e)}; and the settings could not be read back: ${errorText(again)}` });
       }
+      return errorText(e);
     }
   }
 
@@ -995,6 +1008,18 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setProjectFolder(folder) {
       pick({ projectFolder: folder });
       await kept(["projectFolder"], () => ipc().setProjectFolder(folder));
+    },
+    async setTerminalKey(combo) {
+      pick({ terminalKey: combo });
+      return kept(["terminalKey"], () => ipc().setTerminalKey(combo));
+    },
+    async setComposerHeight(px) {
+      pick({ composerHeight: px });
+      await kept(["composerHeight"], () => ipc().setComposerHeight(px));
+    },
+    async setLinkClick(click) {
+      pick({ linkClick: click });
+      await kept(["linkClick"], () => ipc().setLinkClick(click));
     },
     async chooseProjectFolder() {
       try {

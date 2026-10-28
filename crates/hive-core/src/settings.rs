@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 3;
+pub const SETTINGS_VERSION: u32 = 4;
 const FILE: &str = "settings.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -54,10 +54,131 @@ pub struct Settings {
     /// 7b.5, enhancement preview-pane); an http or https address the user gave.
     #[serde(default)]
     pub previews: BTreeMap<String, String>,
+    /// Since version 4 (Phase 7b.6, item 35): the combination that opens and closes the terminal
+    /// dock, as [`key_problem`] reads it; `None` is [`TERMINAL_KEY`].
+    #[serde(default)]
+    pub terminal_key: Option<String>,
+    /// Since version 4 (item 36): the composer's height in pixels as last dragged
+    /// ([`COMPOSER_HEIGHTS`]); `None` is its own default.
+    #[serde(default)]
+    pub composer_height: Option<u32>,
+    /// Since version 4 (item 38): where a plain click on a link in the chat opens it.
+    #[serde(default)]
+    pub link_click: LinkClick,
+}
+
+/// Where a plain click on a link in the chat opens it (Phase 7b.6, item 38; decided 2026-10-28:
+/// the browser unless the settings page says otherwise). The link's menu offers both either way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LinkClick {
+    /// The project's preview pane, where the chat has one; elsewhere the browser.
+    Preview,
+    /// The user's browser.
+    #[default]
+    Browser,
+}
+
+// By hand rather than `#[serde(other)]`, which ts-rs cannot read: a value a newer Hive wrote
+// reads as the browser instead of setting the whole file aside.
+impl<'de> Deserialize<'de> for LinkClick {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(d)?.as_str() {
+            "preview" => Self::Preview,
+            _ => Self::Browser,
+        })
+    }
 }
 
 /// The conversation's text sizes the settings page offers, in pixels.
 pub const CHAT_FONT_SIZES: std::ops::RangeInclusive<u32> = 11..=24;
+
+/// The composer heights the chat keeps, in pixels: its smallest drawn height up to a tall screen.
+pub const COMPOSER_HEIGHTS: std::ops::RangeInclusive<u32> = 52..=2000;
+
+/// The terminal dock's combination when none is chosen: Ctrl+`.
+pub const TERMINAL_KEY: &str = "Ctrl+Backquote";
+
+/// Punctuation keys a combination may use, by `KeyboardEvent.code`.
+const PUNCTUATION: &[&str] = &[
+    "Backquote",
+    "Minus",
+    "Equal",
+    "BracketLeft",
+    "BracketRight",
+    "Backslash",
+    "Semicolon",
+    "Quote",
+    "Comma",
+    "Period",
+    "Slash",
+];
+
+/// Why `combo` cannot open the terminal dock (Phase 7b.6, item 35, decided 2026-10-28: any
+/// combination the user presses, less the keys already taken). `None` when it can.
+///
+/// A combination is written `Ctrl+Alt+Shift+<code>`: the modifiers held, each once and in that
+/// order, then the key as the browser's `KeyboardEvent.code` names it (`Ctrl+Backquote`,
+/// `Alt+KeyT`, `F9`). The key is a letter, a digit, a punctuation key or F1 to F12, and needs
+/// Ctrl or Alt unless it is a function key. Refused: what Hive's own window keys take (Ctrl+K,
+/// Ctrl+F), WebView2's (its zoom, F3, F5, F7, F12), Windows' Alt+F4, and what the terminal's
+/// shell reads (Ctrl with a letter alone, a control character; Ctrl+[ and Ctrl+\, Esc and the
+/// quit signal; Ctrl+Shift+V, the terminal's paste). Another program's system-wide hotkey cannot
+/// be seen from here.
+pub fn key_problem(combo: &str) -> Option<String> {
+    let parts: Vec<&str> = combo.split('+').collect();
+    let (&code, modifiers) = parts.split_last()?;
+    let (mut ctrl, mut alt, mut shift, mut last) = (false, false, false, 0);
+    for &m in modifiers {
+        let rank = match m {
+            "Ctrl" => 1,
+            "Alt" => 2,
+            "Shift" => 3,
+            _ => return Some(format!("{m:?} is not a modifier (Ctrl, Alt or Shift)")),
+        };
+        if rank <= last {
+            return Some("write each modifier once, in the order Ctrl, Alt, Shift".to_owned());
+        }
+        last = rank;
+        (ctrl, alt, shift) = (ctrl || rank == 1, alt || rank == 2, shift || rank == 3);
+    }
+    let letter =
+        code.len() == 4 && code.starts_with("Key") && code.as_bytes()[3].is_ascii_uppercase();
+    let digit = code.len() == 6 && code.starts_with("Digit") && code.as_bytes()[5].is_ascii_digit();
+    let function = code
+        .strip_prefix('F')
+        .and_then(|n| n.parse::<u8>().ok())
+        .is_some_and(|n| (1..=12).contains(&n))
+        && !code[1..].starts_with('0');
+    if !(letter || digit || function || PUNCTUATION.contains(&code)) {
+        return Some(format!(
+            "{code:?} is not a key the terminal's shortcut can use: a letter, a digit, a \
+             punctuation key or F1 to F12"
+        ));
+    }
+    let why = if !function && !ctrl && !alt {
+        "a key that types text needs Ctrl or Alt"
+    } else if ctrl && code == "KeyK" {
+        "Ctrl+K opens Hive's search"
+    } else if ctrl && !alt && code == "KeyF" {
+        "Ctrl+F searches the session"
+    } else if ctrl && !alt && ["Digit0", "Equal", "Minus"].contains(&code) {
+        "Ctrl with 0, = or - zooms the window"
+    } else if (!ctrl && !alt && ["F3", "F5", "F7", "F12"].contains(&code)) || code == "F5" {
+        "WebView2 uses that key (find, reload, caret browsing or developer tools)"
+    } else if alt && !ctrl && code == "F4" {
+        "Alt+F4 closes the window"
+    } else if ctrl && !alt && !shift && letter {
+        "Ctrl with a letter alone is a control character the terminal's shell reads"
+    } else if ctrl && !alt && !shift && ["BracketLeft", "Backslash"].contains(&code) {
+        "Ctrl+[ and Ctrl+\\ are Esc and the quit signal in the terminal"
+    } else if ctrl && !alt && shift && code == "KeyV" {
+        "Ctrl+Shift+V pastes in the terminal"
+    } else {
+        return None;
+    };
+    Some(why.to_owned())
+}
 
 /// Why a font family name cannot be kept: empty, too long, or holding a quote, a backslash or a
 /// control character (the name goes into a CSS `font-family` in quotes). `None` when it can.
@@ -186,6 +307,98 @@ mod tests {
             "this run keeps the change"
         );
         assert_eq!(fs::read_to_string(dir.path().join(FILE)).unwrap(), newer);
+    }
+
+    #[test]
+    fn a_version_3_file_reads_with_the_new_fields_at_their_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(FILE),
+            r##"{"version": 3, "chatGround": "#141a21"}"##,
+        )
+        .unwrap();
+        let (store, notice) = SettingsStore::load(dir.path());
+        assert_eq!(notice, None);
+        assert_eq!(store.settings().chat_ground.as_deref(), Some("#141a21"));
+        assert_eq!(store.settings().terminal_key, None);
+        assert_eq!(store.settings().composer_height, None);
+        assert_eq!(store.settings().link_click, LinkClick::Browser);
+    }
+
+    #[test]
+    fn a_link_click_a_newer_hive_wrote_reads_as_the_browser() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(FILE),
+            r#"{"version": 9, "linkClick": "newTab", "composerHeight": 120}"#,
+        )
+        .unwrap();
+        let (store, _) = SettingsStore::load(dir.path());
+        assert_eq!(store.settings().link_click, LinkClick::Browser);
+        assert_eq!(store.settings().composer_height, Some(120));
+        let preview: Settings = serde_json::from_str(r#"{"linkClick": "preview"}"#).unwrap();
+        assert_eq!(preview.link_click, LinkClick::Preview);
+    }
+
+    #[test]
+    fn combinations_the_terminal_can_take() {
+        for ok in [
+            TERMINAL_KEY,
+            "Ctrl+Shift+Backquote",
+            "Alt+Backquote",
+            "Ctrl+Alt+KeyT",
+            "Ctrl+Shift+KeyJ",
+            "Alt+KeyJ",
+            "Ctrl+Digit1",
+            "F9",
+            "Shift+F2",
+            "Ctrl+F12",
+            "Ctrl+Alt+F10",
+            "Ctrl+Period",
+        ] {
+            assert_eq!(key_problem(ok), None, "{ok}");
+        }
+    }
+
+    #[test]
+    fn combinations_refused_and_why() {
+        for (combo, why) in [
+            ("", "not a key"),
+            ("Ctrl+", "not a key"),
+            ("Ctrl+Enter", "not a key"),
+            ("Ctrl+ArrowUp", "not a key"),
+            ("Ctrl+F13", "not a key"),
+            ("Ctrl+F0", "not a key"),
+            ("F05", "not a key"),
+            ("Meta+KeyT", "not a modifier"),
+            ("Shift+Ctrl+KeyT", "in the order"),
+            ("Ctrl+Ctrl+KeyT", "in the order"),
+            ("Backquote", "needs Ctrl or Alt"),
+            ("Shift+KeyT", "needs Ctrl or Alt"),
+            ("Ctrl+Shift+KeyK", "Hive's search"),
+            ("Ctrl+Alt+KeyK", "Hive's search"),
+            ("Ctrl+Shift+KeyF", "searches the session"),
+            ("Ctrl+Digit0", "zooms"),
+            ("Ctrl+Shift+Equal", "zooms"),
+            ("Ctrl+Minus", "zooms"),
+            ("F5", "WebView2"),
+            ("Ctrl+F5", "WebView2"),
+            ("Shift+F3", "WebView2"),
+            ("F7", "WebView2"),
+            ("F12", "WebView2"),
+            ("Alt+F4", "closes the window"),
+            ("Ctrl+KeyC", "control character"),
+            ("Ctrl+KeyJ", "control character"),
+            ("Ctrl+BracketLeft", "Esc"),
+            ("Ctrl+Backslash", "quit signal"),
+            ("Ctrl+Shift+KeyV", "pastes"),
+        ] {
+            let problem = key_problem(combo);
+            assert!(
+                problem.as_deref().is_some_and(|p| p.contains(why)),
+                "{combo}: {problem:?}"
+            );
+        }
     }
 
     #[test]
