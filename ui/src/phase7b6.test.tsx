@@ -1,7 +1,7 @@
 // Phase 7b.6's smaller fixes (decided 2026-10-28): each describe names its item.
 
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { createFake, type Fake } from "./fake";
 import type { PlanUsage } from "./generated/core";
@@ -20,7 +20,10 @@ beforeEach(() => {
   setIpc(fake);
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("item 37: each usage bar shows its percentage used", () => {
   function usage(five: number, fiveResets: number): PlanUsage {
@@ -47,5 +50,92 @@ describe("item 37: each usage bar shows its percentage used", () => {
     await findTile("cinder");
     await screen.findByRole("meter", { name: "5-hour limit" });
     expect(shown("5-hour limit")).toBe("0%");
+  });
+});
+
+describe("item 36: the composer resizes from its top edge", () => {
+  /** The message box as drawn: `drawn` pixels tall unless its style says otherwise. */
+  let drawn = 60;
+  beforeEach(() => {
+    drawn = 60;
+    const real = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (!this.classList.contains("composer-input")) return real.call(this);
+      const height = this.style.height ? parseFloat(this.style.height) : drawn;
+      return { left: 0, top: 0, width: 600, height, x: 0, y: 0, right: 600, bottom: height, toJSON: () => ({}) } as DOMRect;
+    });
+  });
+
+  async function session() {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    return screen.findByLabelText("Message");
+  }
+  const grip = () => screen.getByRole("separator", { name: "Message box height" });
+  const heights = () => fake.calls.filter((c) => c.startsWith("setComposerHeight"));
+
+  test("dragging the edge up makes the box taller as it moves, and keeps the height", async () => {
+    const message = await session();
+    fireEvent.pointerDown(grip(), { button: 0, pointerId: 1, clientY: 500 });
+    fireEvent.pointerMove(grip(), { pointerId: 1, clientY: 450 });
+    expect(message.style.height).toBe("110px");
+    expect(heights()).toEqual([]);
+    fireEvent.pointerMove(grip(), { pointerId: 1, clientY: 400 });
+    fireEvent.pointerUp(grip(), { pointerId: 1, clientY: 400 });
+    expect(heights()).toEqual(["setComposerHeight 160"]);
+    expect(message.style.height).toBe("160px");
+    await waitFor(() => expect(fake.settingsState.composerHeight).toBe(160));
+  });
+
+  test("dragging down makes it shorter, never below the smallest height", async () => {
+    drawn = 200;
+    await session();
+    fireEvent.pointerDown(grip(), { button: 0, pointerId: 1, clientY: 300 });
+    fireEvent.pointerUp(grip(), { pointerId: 1, clientY: 700 });
+    expect(heights()).toEqual(["setComposerHeight 52"]);
+  });
+
+  test("never above six tenths of the window", async () => {
+    await session();
+    fireEvent.pointerDown(grip(), { button: 0, pointerId: 1, clientY: 700 });
+    fireEvent.pointerUp(grip(), { pointerId: 1, clientY: -2000 });
+    expect(heights()).toEqual([`setComposerHeight ${Math.floor(window.innerHeight * 0.6)}`]);
+  });
+
+  test("a kept height is drawn from the start, and a double click puts the default back", async () => {
+    fake.settingsState = { ...fake.settingsState, composerHeight: 140 };
+    const message = await session();
+    await waitFor(() => expect(message.style.height).toBe("140px"));
+    // Each half of the double click moves nothing and keeps nothing.
+    for (let i = 0; i < 2; i++) {
+      fireEvent.pointerDown(grip(), { button: 0, pointerId: 1, clientY: 300 });
+      fireEvent.pointerUp(grip(), { pointerId: 1, clientY: 300 });
+    }
+    expect(heights()).toEqual([]);
+    fireEvent.doubleClick(grip());
+    expect(heights()).toEqual(["setComposerHeight null"]);
+    expect(message.style.height).toBe("");
+  });
+
+  test("Up and Down move the edge from the keyboard", async () => {
+    const message = await session();
+    fireEvent.keyDown(grip(), { key: "ArrowUp" });
+    await waitFor(() => expect(message.style.height).toBe("80px"));
+    fireEvent.keyDown(grip(), { key: "ArrowDown" });
+    fireEvent.keyDown(grip(), { key: "ArrowDown" });
+    expect(heights()).toEqual(["setComposerHeight 80", "setComposerHeight 60", "setComposerHeight 52"]);
+  });
+
+  test("a height the shell refuses goes back to the one kept", async () => {
+    fake.settingsState = { ...fake.settingsState, composerHeight: 140 };
+    const message = await session();
+    fake.setComposerHeight = async () => {
+      throw "the height could not be kept";
+    };
+    fireEvent.pointerDown(grip(), { button: 0, pointerId: 1, clientY: 300 });
+    fireEvent.pointerUp(grip(), { pointerId: 1, clientY: 250 });
+    await waitFor(() => expect(useHive.getState().error).toContain("could not be kept"));
+    await act(async () => {});
+    expect(message.style.height).toBe("140px");
   });
 });

@@ -55,13 +55,51 @@
   opacity: 0.6;
 }
 
+/* The top edge drags the message box taller or shorter (Phase 7b.6, item 36). It reaches a
+   little above the border so it is easy to catch; its mark shows on hover, focus and drag. */
+.composer-grip {
+  position: absolute;
+  top: -5px;
+  left: 12px;
+  right: 12px;
+  z-index: 2;
+  height: 10px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.composer-grip::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 40px;
+  height: 3px;
+  margin-left: -20px;
+  border-radius: 2px;
+  background: var(--honey-edge);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.composer-grip:hover::after,
+.composer-grip:focus-visible::after,
+.composer-grip.dragging::after {
+  opacity: 1;
+}
+
+.composer-grip:focus-visible {
+  outline: none;
+}
+
 .composer-input {
   display: block;
   width: 100%;
   min-height: 52px;
-  max-height: 240px;
+  /* As the grip's own limit (ComposerGrip's fit), so a height kept on a taller window fits. */
+  max-height: 60vh;
   padding: 12px 14px 6px;
-  resize: vertical;
+  resize: none;
   border: 0;
   outline: none;
   background: transparent;

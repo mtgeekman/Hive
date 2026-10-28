@@ -29,6 +29,7 @@ import {
 } from "../generated/core";
 import { rank } from "../palette/match";
 import { useHive } from "../store";
+import { ComposerGrip } from "./ComposerGrip";
 import { tokens } from "./format";
 import {
   canSend,
@@ -100,6 +101,11 @@ export function Composer({ session }: { session: string }) {
   const [sending, setSending] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const last = useRef<string | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  // The message box's height: as its grip is being dragged, else as kept (item 36), else its own.
+  const [dragged, setDragged] = useState<number | null>(null);
+  const keptHeight = useHive((s) => s.settings?.composerHeight ?? null);
+  const height = dragged ?? keptHeight;
   const [focused, setFocused] = useState(false);
   // Esc closed the command list; it opens again once the text changes (review A1).
   const [closed, setClosed] = useState(false);
@@ -313,6 +319,7 @@ export function Composer({ session }: { session: string }) {
       )}
       {refused && <div className="composer-notice" role="alert">{refused}</div>}
       <div className={`composer${allowed ? "" : " disabled"}`}>
+        <ComposerGrip input={input} onDrag={setDragged} />
         {matches.length > 0 && (
           <ul id={listId} className="slash-list" role="listbox" aria-label="Slash commands">
             {matches.map((command, i) => (
@@ -357,9 +364,11 @@ export function Composer({ session }: { session: string }) {
           </ul>
         )}
         <textarea
+          ref={input}
           className="composer-input"
           aria-label="Message"
           rows={2}
+          style={height === null ? undefined : { height }}
           value={text}
           disabled={!allowed}
           placeholder={allowed ? placeholder(live, draft) : "This session is live in another window"}
