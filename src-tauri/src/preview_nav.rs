@@ -67,12 +67,20 @@ impl Nav {
         self.pending.take().map(|p| p.waiters).unwrap_or_default()
     }
 
-    /// Gives up the ask for `to`, when its navigate ran out of time: a load that commits no
+    /// Gives up the ask for `to`, when a navigate's wait for it ran out (its receiver dropped): a load that commits no
     /// document (a download, a 204, a redirect the page may not follow) never ends as asked, and
     /// would leave the page "on its way" for good (7b.6 re-review RR2).
+    /// Only the waits whose calls have run out are dropped: another navigate on the same load
+    /// still waits for it, and it stays on its way (third round T2).
     pub fn give_up(&mut self, to: &Url) {
-        if self.heading_to(to) {
-            self.pending = None;
+        if !self.heading_to(to) {
+            return;
+        }
+        if let Some(pending) = &mut self.pending {
+            pending.waiters.retain(|w| !w.is_closed());
+            if pending.waiters.is_empty() {
+                self.pending = None;
+            }
         }
     }
 
@@ -214,6 +222,22 @@ mod tests {
         assert!(nav.heading_to(&to), "another address's give-up leaves it");
         nav.give_up(&to);
         assert!(!nav.heading_to(&to));
+    }
+
+    /// Third round T2: two navigates on one load (two sessions, or a retry): the first running
+    /// out of time gives up only its own wait; the load is still on its way and answers the other.
+    #[test]
+    fn t2_a_give_up_leaves_the_other_waits_on_the_load() {
+        let mut nav = Nav::default();
+        let slow = "http://localhost:3000/slow";
+        let first = waiter(&mut nav, slow, Some("http://localhost:3000/"));
+        let mut second = waiter(&mut nav, slow, Some("http://localhost:3000/"));
+        drop(first);
+        nav.give_up(&url(slow));
+        assert!(nav.heading_to(&url(slow)), "the second still waits");
+        nav.started();
+        assert_eq!(told(&mut nav, slow), 1);
+        assert_eq!(second.try_recv().unwrap(), slow);
     }
 
     /// Review finding 6: an address that differs from the page's only in its fragment is a move
