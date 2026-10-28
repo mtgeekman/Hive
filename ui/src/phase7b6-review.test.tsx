@@ -198,6 +198,18 @@ describe("re-review RR4: showing the pane again does not take the page back", ()
     expect(fake.pages[atlas]?.url).toBe("http://localhost:3000/#/orders");
   });
 
+  test("third round T1: a page a session moved, then its routes, stays where it is when its project shows", async () => {
+    const beacon = "E:\\dev\\beacon";
+    await paneAt("http://localhost:3000/");
+    // A session in beacon opens its page while atlas shows, and its app routes on with no load.
+    act(() => fake.emitPreviewDriven(beacon, "http://localhost:4000/"));
+    await waitFor(() => expect(fake.settingsState.previews[beacon]).toBe("http://localhost:4000/"));
+    fake.pages = { ...fake.pages, [beacon]: { ...fake.pages[beacon]!, url: "http://localhost:4000/orders" } };
+    act(() => useHive.getState().openProject(beacon));
+    await waitFor(() => expect(fake.pages[beacon]?.shown).toBe(true));
+    expect(fake.pages[beacon]?.url).toBe("http://localhost:4000/orders");
+  });
+
   test("the address the page already shows, typed in, waits for no load", async () => {
     await paneAt("http://localhost:3000/");
     routes("http://localhost:3000/orders");

@@ -85,8 +85,8 @@ export function PreviewPane({ project }: { project: string }) {
       // whose load would ask for the newer again (7b.6 review finding 5).
       const current = () => (useHive.getState().settings?.previews?.[project] ?? null) === kept;
       void inOrder(() => (current() ? ipc().previewShow(project, kept, at, go) : Promise.resolve(true)))
-        // The page is there already: no load comes to end the wait, so it ends here.
-        .then((coming) => coming || useHive.getState().previewArrived(project, kept))
+        // A new address the page is at already: no load comes to end the wait, so it ends here.
+        .then((coming) => go && !coming && useHive.getState().previewArrived(project, kept))
         .catch((e: unknown) => setRefused(String(e)));
     } else void inOrder(() => ipc().previewHide(project));
   }, [showing, kept, project]);

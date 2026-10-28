@@ -425,7 +425,10 @@ export function href(address: string): string | null {
 const previewLoaded = new Map<string, string | null>();
 /** The address each project's page is being taken to, until it says it is loading it. */
 const previewAwaiting = new Map<string, string | null>();
-/** The address the pane last showed each project's page at (7b.6 re-review RR4). */
+/**
+ * The address each project's page was last shown at or reached by itself (a load, a session's
+ * call): a show at it again only shows the page (7b.6 re-review RR4, third round T1).
+ */
 const previewShown = new Map<string, string>();
 
 /** A project's name: its tile's, else its key's last folder. */
@@ -556,6 +559,8 @@ export const useHive = create<HiveStore>()((set, get) => {
       previewAwaiting.delete(project);
     }
     previewLoaded.set(project, at);
+    // The page is there by itself: showing the pane at it later takes it nowhere (third round T1).
+    previewShown.set(project, url);
     if (previewable(url) && get().settings?.previews?.[project] !== url) void get().setPreviewAddress(project, url);
   }
 
@@ -566,6 +571,9 @@ export const useHive = create<HiveStore>()((set, get) => {
    */
   function previewDriven(project: string, url: string) {
     previewAwaiting.set(project, href(url));
+    // The session took the page there: the pane showing it later takes it nowhere, where the
+    // page's own routes may have moved it since (third round T1).
+    previewShown.set(project, url);
     if (get().settings?.previews?.[project] !== url) void get().setPreviewAddress(project, url);
     const view = get().view;
     if (view.kind === "session" && view.project === project && !get().previewOpen) set({ previewOpen: true });
