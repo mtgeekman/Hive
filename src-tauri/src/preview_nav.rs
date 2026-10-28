@@ -182,15 +182,15 @@ mod tests {
     fn rv3_a_page_on_its_way_is_not_sent_again() {
         let mut nav = Nav::default();
         nav.ask(
-            url("https://docs.example/a"),
+            url("http://localhost:4000/a"),
             Some(url("http://localhost:3000/")),
             None,
         );
-        assert!(nav.heading_to(&url("https://docs.example/a")));
-        assert!(!nav.heading_to(&url("https://docs.example/b")));
+        assert!(nav.heading_to(&url("http://localhost:4000/a")));
+        assert!(!nav.heading_to(&url("http://localhost:4000/b")));
         nav.started();
-        nav.finished("https://docs.example/a");
-        assert!(!nav.heading_to(&url("https://docs.example/a")));
+        nav.finished("http://localhost:4000/a");
+        assert!(!nav.heading_to(&url("http://localhost:4000/a")));
     }
 
     /// Review finding 6: an address that differs from the page's only in its fragment is a move
