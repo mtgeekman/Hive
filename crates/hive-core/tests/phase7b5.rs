@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use hive_core::claude_paths::ClaudeRoot;
+use hive_core::settings::SETTINGS_VERSION;
 use hive_core::state::State;
 use serde_json::json;
 
@@ -160,7 +161,7 @@ fn the_settings_pages_choices_are_kept_across_a_restart() {
     assert_eq!(s.chat_ground.as_deref(), Some("#1a2b3c"));
     assert_eq!(s.project_folder.as_deref(), Some(r"E:\Development"));
     let file = settings_file(&r);
-    assert_eq!(file["version"], 3);
+    assert_eq!(file["version"], SETTINGS_VERSION);
     assert_eq!(file["chatFont"], "IBM Plex Sans");
     assert_eq!(file["chatGround"], "#1a2b3c");
 }
@@ -234,10 +235,10 @@ fn a_version_2_settings_file_reads_with_the_new_choices_at_their_defaults() {
     let s = state.settings();
     assert_eq!((s.timeline_zoom, s.rail_open), (Some(40), true));
     assert_eq!(s.chat_font, None);
-    // The next change writes version 3 and keeps what version 2 held.
+    // The next change writes today's version and keeps what version 2 held.
     state.set_chat_ground(Some("#202020".into())).unwrap();
     let file = settings_file(&r);
-    assert_eq!(file["version"], 3);
+    assert_eq!(file["version"], SETTINGS_VERSION);
     assert_eq!(file["timelineZoom"], 40);
     assert_eq!(file["railOpen"], true);
 }
