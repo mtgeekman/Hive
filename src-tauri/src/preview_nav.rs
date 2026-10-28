@@ -67,6 +67,15 @@ impl Nav {
         self.pending.take().map(|p| p.waiters).unwrap_or_default()
     }
 
+    /// Gives up the ask for `to`, when its navigate ran out of time: a load that commits no
+    /// document (a download, a 204, a redirect the page may not follow) never ends as asked, and
+    /// would leave the page "on its way" for good (7b.6 re-review RR2).
+    pub fn give_up(&mut self, to: &Url) {
+        if self.heading_to(to) {
+            self.pending = None;
+        }
+    }
+
     /// Whether the page is already on its way to `to`: WebView2 says the page's old address until
     /// the new document starts, so the pane showing it there must not send it again (review
     /// finding 3).
@@ -191,6 +200,20 @@ mod tests {
         nav.started();
         nav.finished("http://localhost:4000/a");
         assert!(!nav.heading_to(&url("http://localhost:4000/a")));
+    }
+
+    /// Re-review RR2: a load that never ends as asked (a download, a 204, a redirect the page may
+    /// not follow) runs its navigate out of time; the ask is then given up, so the pane may send
+    /// the page there again.
+    #[test]
+    fn rr2_a_load_given_up_is_no_longer_on_its_way() {
+        let mut nav = Nav::default();
+        let to = url("http://localhost:3000/file.zip");
+        nav.ask(to.clone(), Some(url("http://localhost:3000/")), None);
+        nav.give_up(&url("http://localhost:3000/other"));
+        assert!(nav.heading_to(&to), "another address's give-up leaves it");
+        nav.give_up(&to);
+        assert!(!nav.heading_to(&to));
     }
 
     /// Review finding 6: an address that differs from the page's only in its fragment is a move

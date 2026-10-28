@@ -564,6 +564,12 @@ async fn navigate(
     }
     drove(app, project, &target);
     if !matches!(tokio::time::timeout(LOAD_WAIT, rx).await, Ok(Ok(_))) {
+        if let Some(webview) = page(app, project) {
+            let label = webview.label().to_owned();
+            if let Some(nav) = pages(app).navs.get_mut(&label) {
+                nav.give_up(&target);
+            }
+        }
         return Ok(Outcome::Error(
             "The page did not finish loading in 30 s; read_page or screenshot shows where it is."
                 .into(),
