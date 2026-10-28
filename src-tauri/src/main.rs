@@ -12,6 +12,7 @@ mod phase4_rereview;
 #[cfg(test)]
 mod phase4_review;
 mod preview;
+mod preview_nav;
 mod ready;
 mod terminal;
 

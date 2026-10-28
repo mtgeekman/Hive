@@ -35,6 +35,7 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webv
 use tokio::sync::oneshot;
 
 use crate::hive::Hive;
+use crate::preview_nav::Nav;
 
 /// Hive's own page: the one webview whose calls the shell takes.
 pub const MAIN: &str = "main";
@@ -118,8 +119,8 @@ struct Inner {
     next: u64,
     /// Where the pane was last placed: a hidden page is drawn the same size.
     placed: Option<Rect>,
-    /// `navigate` calls waiting for a page to finish loading, by its label.
-    loads: HashMap<String, Vec<oneshot::Sender<String>>>,
+    /// Each page's loads as the shell asked them, by its label.
+    navs: HashMap<String, Nav>,
 }
 
 fn pages(app: &AppHandle) -> MutexGuard<'_, Inner> {
@@ -197,6 +198,11 @@ fn make(
         .initialization_script(CONSOLE_KEEPER)
         .on_page_load(move |_, payload| match payload.event() {
             PageLoadEvent::Started => {
+                pages(&events)
+                    .navs
+                    .entry(loaded.clone())
+                    .or_default()
+                    .started();
                 let loading = Loading {
                     project: owner.clone(),
                     url: payload.url().to_string(),
@@ -204,7 +210,12 @@ fn make(
                 let _ = events.emit_to(MAIN, URL_EVENT, loading);
             }
             PageLoadEvent::Finished => {
-                let waiting = pages(&events).loads.remove(&loaded).unwrap_or_default();
+                let at = payload.url().to_string();
+                let waiting = pages(&events)
+                    .navs
+                    .entry(loaded.clone())
+                    .or_default()
+                    .finished(&at);
                 for waiter in waiting {
                     let _ = waiter.send(payload.url().to_string());
                 }
@@ -257,9 +268,24 @@ pub async fn preview_show(
     hide_others(&app, &project);
     let Some(webview) = page(&app, &project) else {
         let label = new_label(&app);
+        pages(&app)
+            .navs
+            .entry(label.clone())
+            .or_default()
+            .ask(url.clone(), None, None);
         return make(&app, &project, &label, url, at, true).map(|_| ());
     };
-    if webview.url().ok().as_ref() != Some(&url) {
+    let here = webview.url().ok();
+    let heading = pages(&app)
+        .navs
+        .get(webview.label())
+        .is_some_and(|nav| nav.heading_to(&url));
+    if here.as_ref() != Some(&url) && !heading {
+        pages(&app)
+            .navs
+            .entry(webview.label().to_owned())
+            .or_default()
+            .ask(url.clone(), here, None);
         webview
             .navigate(url)
             .map_err(|e| format!("the preview could not go there: {e}"))?;
@@ -464,17 +490,21 @@ async fn navigate(
     match page(app, project) {
         Some(webview) => {
             pages(app)
-                .loads
+                .navs
                 .entry(webview.label().to_owned())
                 .or_default()
-                .push(tx);
+                .ask(target.clone(), webview.url().ok(), Some(tx));
             webview
                 .navigate(target.clone())
                 .map_err(|e| format!("the preview could not go there: {e}"))?;
         }
         None => {
             let label = new_label(app);
-            pages(app).loads.entry(label.clone()).or_default().push(tx);
+            pages(app)
+                .navs
+                .entry(label.clone())
+                .or_default()
+                .ask(target.clone(), None, Some(tx));
             let at = pages(app).placed.unwrap_or(HIDDEN_AT);
             make(app, project, &label, target.clone(), at, false)?;
         }
