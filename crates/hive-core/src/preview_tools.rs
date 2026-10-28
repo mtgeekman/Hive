@@ -64,7 +64,8 @@ pub enum Target {
     /// A ref `read_page` gave.
     Ref(u32),
     Selector(String),
-    /// CSS pixels from the page's top left.
+    /// CSS pixels from the top left of what the page shows (as scrolled), as `elementFromPoint`
+    /// reads them.
     Point {
         x: f64,
         y: f64,
@@ -315,8 +316,8 @@ fn tools() -> Value {
     let element = json!({
         "ref": {"type": "integer", "description": "The element's ref, from read_page."},
         "selector": {"type": "string", "description": "A CSS selector; its first match."},
-        "x": {"type": "number", "description": "CSS pixels from the page's left edge."},
-        "y": {"type": "number", "description": "CSS pixels from the page's top edge."},
+        "x": {"type": "number", "description": "CSS pixels from the left edge of what the page shows (as scrolled); the screenshot says how its picture's pixels meet them."},
+        "y": {"type": "number", "description": "CSS pixels from the top edge of what the page shows (as scrolled)."},
     });
     let with = |extra: Value| {
         let mut props = element.clone();

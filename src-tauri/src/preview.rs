@@ -651,15 +651,52 @@ async fn screenshot(webview: &Webview, hosts: &Hosts) -> Result<Outcome, String>
         .map_err(|_| "WebView2 did not draw the picture in 10 s".to_owned())?
         .map_err(|_| "the page went away before it was drawn".to_owned())??;
     let here = call(webview, hosts, "where", &[]).await?;
+    let text = drawn(&here, png_size(&png));
     Ok(Outcome::Image {
         png_base64: base64::engine::general_purpose::STANDARD.encode(png),
-        text: format!(
-            "The page at {}, as drawn ({} x {} CSS pixels).",
-            here["url"].as_str().unwrap_or("its address"),
-            here["width"],
-            here["height"]
-        ),
+        text,
     })
+}
+
+/// A PNG's width and height, from its header (the IHDR chunk, first after the signature).
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    if !png.starts_with(SIGNATURE) || png.get(12..16) != Some(b"IHDR".as_slice()) {
+        return None;
+    }
+    let word = |at: usize| {
+        png.get(at..at + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    Some((word(16)?, word(20)?))
+}
+
+/// What a screenshot says with its picture (7b.6 review finding 10): the page's size in CSS
+/// pixels, which click and type take from the top left of what shows, and the picture's own size
+/// when it differs (a scaled display), with how to turn a point read off the picture into one.
+fn drawn(here: &Value, picture: Option<(u32, u32)>) -> String {
+    let page = format!(
+        "The page at {}, as drawn: {} x {} CSS pixels",
+        here["url"].as_str().unwrap_or("its address"),
+        here["width"],
+        here["height"]
+    );
+    match (picture, here["width"].as_f64()) {
+        (Some((wide, high)), Some(width))
+            if width > 0.0 && (f64::from(wide) - width).abs() >= 1.0 =>
+        {
+            format!(
+                "{page}, in a {wide} x {high} picture. click and type take CSS pixels from the top \
+                 left of what shows: multiply by {:.3} a point read off the picture.",
+                width / f64::from(wide)
+            )
+        }
+        (Some(_), _) => format!(
+            "{page}, one CSS pixel each in the picture; click and type take them from the top left \
+             of what shows."
+        ),
+        (None, _) => format!("{page}."),
+    }
 }
 
 /// WebView2's own picture of the page, through its controller: the one `cfg(windows)` site in
@@ -754,5 +791,41 @@ mod tests {
             target_of(&Target::Point { x: 1.5, y: 2.0 }),
             json!({"x": 1.5, "y": 2.0})
         );
+    }
+
+    /// Review finding 10: the picture is WebView2's, in its own pixels, while click and type take
+    /// CSS pixels from the top left of the page's visible part. The screenshot says both sizes and
+    /// how to turn one into the other when they differ.
+    #[test]
+    fn rv10_a_screenshot_says_how_its_pixels_meet_the_pages() {
+        let here = json!({"url": "http://localhost:3000/", "width": 800, "height": 600});
+        let scaled = drawn(&here, Some((1200, 900)));
+        assert!(scaled.contains("800 x 600 CSS pixels"), "{scaled}");
+        assert!(scaled.contains("1200 x 900"), "{scaled}");
+        assert!(scaled.contains("multiply by 0.667"), "{scaled}");
+        let plain = drawn(&here, Some((800, 600)));
+        assert!(plain.contains("one CSS pixel each"), "{plain}");
+        assert!(!plain.contains("multiply"), "{plain}");
+        // A picture whose size cannot be read says the page's alone.
+        assert!(drawn(&here, None).contains("800 x 600 CSS pixels"));
+    }
+
+    #[test]
+    fn rv10_a_pngs_size_is_read_from_its_header() {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&1200u32.to_be_bytes());
+        png.extend_from_slice(&900u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        assert_eq!(png_size(&png), Some((1200, 900)));
+        assert_eq!(png_size(&png[..20]), None, "cut short");
+        let mut unsigned = png.clone();
+        unsigned[1] = b'X';
+        assert_eq!(
+            png_size(&unsigned),
+            None,
+            "a header without PNG's signature"
+        );
+        assert_eq!(png_size(b"GIF89a, not a png at all"), None);
     }
 }
