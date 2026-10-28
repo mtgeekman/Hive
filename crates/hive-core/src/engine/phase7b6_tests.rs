@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::session::{Effect, LiveSession};
 use crate::preview_tools::{Outcome, PreviewTool, SERVER};
 
-fn mcp(request_id: &str, message: Value) -> Event {
+pub(super) fn mcp(request_id: &str, message: Value) -> Event {
     parse(
         &json!({"type": "control_request", "request_id": request_id,
                 "request": {"subtype": "mcp_message", "server_name": SERVER, "message": message}})
@@ -21,7 +21,7 @@ fn mcp(request_id: &str, message: Value) -> Event {
     )
 }
 
-fn call(request_id: &str, id: u64, name: &str, arguments: Value) -> Event {
+pub(super) fn call(request_id: &str, id: u64, name: &str, arguments: Value) -> Event {
     mcp(
         request_id,
         json!({"method": "tools/call", "jsonrpc": "2.0", "id": id,
@@ -44,7 +44,7 @@ fn ask(request_id: &str, tool: &str, source: &str) -> Event {
 }
 
 /// The one answer a step sent: its request id and body.
-fn answered(effects: &[Effect]) -> (String, AnswerBody) {
+pub(super) fn answered(effects: &[Effect]) -> (String, AnswerBody) {
     match effects {
         [Effect::Send(Outbound::Answer(Answer { request_id, body }))] => {
             (request_id.clone(), body.clone())
@@ -54,21 +54,21 @@ fn answered(effects: &[Effect]) -> (String, AnswerBody) {
 }
 
 /// The one JSON-RPC reply a step sent, under the request id it answered.
-fn replied(effects: &[Effect], request_id: &str) -> Value {
+pub(super) fn replied(effects: &[Effect], request_id: &str) -> Value {
     match answered(effects) {
         (id, AnswerBody::Mcp(reply)) if id == request_id => reply,
         other => panic!("an mcp reply to {request_id}: {other:?}"),
     }
 }
 
-fn preview(effects: &[Effect]) -> (String, PreviewTool) {
+pub(super) fn preview(effects: &[Effect]) -> (String, PreviewTool) {
     match effects {
         [Effect::Preview { request_id, tool }] => (request_id.clone(), tool.clone()),
         other => panic!("one preview call: {other:?}"),
     }
 }
 
-fn live(hosted: bool, now: Instant) -> (LiveSession, Value) {
+pub(super) fn live(hosted: bool, now: Instant) -> (LiveSession, Value) {
     let mut s = LiveSession::new("s", now);
     let sent = match s.spawned(7, hosted, now).as_slice() {
         [Effect::Send(request @ Outbound::Request { .. })] => request.to_value(),

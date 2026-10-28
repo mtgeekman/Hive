@@ -415,6 +415,17 @@ impl LiveSession {
         let cards = &self.state.cards;
         self.waiting
             .retain(|id, _| cards.iter().any(|card| &card.request_id == id));
+        // A site card names no agent: while a subagent runs on in the background it may be that
+        // subagent's, still waited on; otherwise it was the turn's (Phase 7b.6 review finding 1).
+        let agents_run = self
+            .state
+            .jobs
+            .iter()
+            .any(|j| j.state == "started" && self.background.contains(&j.task_id));
+        if !agents_run {
+            self.state.sites.clear();
+            self.site_waiting.clear();
+        }
         for sent in &self.state.sent {
             self.sent_until
                 .entry(sent.uuid.clone())
