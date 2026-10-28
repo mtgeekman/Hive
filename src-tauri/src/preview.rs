@@ -102,7 +102,8 @@ pub struct Rect {
     pub height: f64,
 }
 
-/// Where a page a session opened is drawn, hidden, before the pane has been placed this run.
+/// The size a page a session opened is drawn at, hidden, before the pane has been placed this run
+/// (where: outside the window, `made_at`).
 const HIDDEN_AT: Rect = Rect {
     x: 0.0,
     y: 0.0,
@@ -226,6 +227,7 @@ fn make(
                 }
             }
         });
+    let at = made_at(at, shown);
     let webview = window
         .add_child(
             builder,
@@ -243,6 +245,23 @@ fn make(
     }
     Ok(webview)
 }
+
+/// Where a page is made: at `at` when it shows; when it is made hidden, outside the window at the
+/// same size, so it is never drawn over Hive's UI in the moment before it hides (7b.6 review
+/// finding 11). `preview_show` places it before it shows.
+fn made_at(at: Rect, shown: bool) -> Rect {
+    if shown {
+        at
+    } else {
+        Rect {
+            x: -(at.width.max(1.0) + OFF_WINDOW),
+            ..at
+        }
+    }
+}
+
+/// How far outside the window's left edge a page made hidden sits.
+const OFF_WINDOW: f64 = 64.0;
 
 /// Hides every project's page but `project`'s: one shows at a time.
 fn hide_others(app: &AppHandle, project: &str) {
@@ -827,5 +846,26 @@ mod tests {
             "a header without PNG's signature"
         );
         assert_eq!(png_size(b"GIF89a, not a png at all"), None);
+    }
+
+    /// Review finding 11: a page made hidden (a session's first call, another project in view) is
+    /// made outside the window, at its size, so it is never drawn over Hive's UI before it hides.
+    #[test]
+    fn rv11_a_page_made_hidden_is_made_outside_the_window() {
+        let at = Rect {
+            x: 600.0,
+            y: 80.0,
+            width: 400.0,
+            height: 500.0,
+        };
+        let hidden = made_at(at, false);
+        assert!(hidden.x + hidden.width <= 0.0, "{hidden:?}");
+        assert_eq!(
+            (hidden.width, hidden.height),
+            (400.0, 500.0),
+            "drawn at its size, for a screenshot"
+        );
+        let shown = made_at(at, true);
+        assert_eq!((shown.x, shown.y, shown.width), (600.0, 80.0, 400.0));
     }
 }
