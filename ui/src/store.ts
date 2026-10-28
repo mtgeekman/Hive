@@ -447,9 +447,10 @@ export const useHive = create<HiveStore>()((set, get) => {
    * kept and must not show as chosen, while one core kept for the run but could not save stays.
    * When a newer choice of the same setting has been sent since, its own answer decides, so an
    * older failure reads nothing back over it (re-review RR3). Answers the error's text, or
-   * `null` when the shell kept the choice.
+   * `null` when the shell kept the choice. A caller that shows the error where the choice was made
+   * says `inPlace`, and the window's banner does not say it again (7b.6 review finding 13).
    */
-  async function kept(keys: (keyof Settings)[], send: () => Promise<Settings>): Promise<string | null> {
+  async function kept(keys: (keyof Settings)[], send: () => Promise<Settings>, inPlace = false): Promise<string | null> {
     const mine = keys.map((k) => {
       const n = (choices.get(k) ?? 0) + 1;
       choices.set(k, n);
@@ -459,7 +460,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       await send();
       return null;
     } catch (e) {
-      set({ error: errorText(e) });
+      if (!inPlace) set({ error: errorText(e) });
       if (keys.some((k, i) => choices.get(k) !== mine[i])) return errorText(e);
       try {
         const held = await ipc().settings();
@@ -1095,7 +1096,8 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     async setTerminalKey(combo) {
       pick({ terminalKey: combo });
-      return kept(["terminalKey"], () => ipc().setTerminalKey(combo));
+      // The settings page shows the reason under the row.
+      return kept(["terminalKey"], () => ipc().setTerminalKey(combo), true);
     },
     async setComposerHeight(px) {
       pick({ composerHeight: px });

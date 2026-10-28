@@ -127,6 +127,21 @@ describe("review finding 9: the link menu is not drawn under the preview's page"
   });
 });
 
+describe("review finding 13: a refused terminal key says why once, on the settings page", () => {
+  test("the reason shows under the row, not again in the window's banner", async () => {
+    render(<App />);
+    await findTile("atlas");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const page = await screen.findByRole("dialog", { name: "Settings" });
+    const button = within(page).getByRole("button", { name: /^Terminal key/ });
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "k", code: "KeyK", ctrlKey: true });
+    expect((await within(page).findByRole("alert")).textContent).toBe("Ctrl+K: Ctrl+K opens Hive's search");
+    await waitFor(() => expect(fake.calls).toContain("settings"));
+    expect(useHive.getState().error).toBeNull();
+  });
+});
+
 describe("review finding 5: the bar follows the page after a redirect", () => {
   const key = (name: string) => `E:\\dev\\${name}`;
   const pane = () => screen.queryByRole("region", { name: "Preview" });
