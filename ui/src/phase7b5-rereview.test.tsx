@@ -52,9 +52,9 @@ describe("RR1: a load event from the page before a switch is not the next projec
     await paneOn({ [key("atlas")]: "http://localhost:3000/", [key("beacon")]: "http://localhost:4000/" });
     const held = gate();
     const show = fake.previewShow.bind(fake);
-    fake.previewShow = async (project, url, at) => {
+    fake.previewShow = async (project, url, at, go) => {
       await held.closed;
-      return show(project, url, at);
+      return show(project, url, at, go);
     };
     act(() => useHive.getState().openProject(key("beacon")));
     await tick();

@@ -888,21 +888,23 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.settingsState = { ...fake.settingsState, version: 3, previews };
       return structuredClone(fake.settingsState);
     },
-    async previewShow(project, url, at) {
+    async previewShow(project, url, at, go) {
       fake.calls.push(`previewShow ${url}`);
       if (!/^https?:\/\/\S+$/i.test(url.trim())) throw `${url} is not an http or https address`;
       const before = fake.pages[project];
-      const navigated = before?.url !== url;
+      // As the shell: a page is made at the address; one there goes to it only when asked to go.
+      const navigated = before === undefined || (go !== false && before.url !== url);
       // As the shell: one page shows at a time.
       const pages: Fake["pages"] = {};
       for (const [p, page] of Object.entries(fake.pages)) pages[p] = { ...page, shown: false };
       // As WebView2: a redirect's start says only where the load went.
-      const went = navigated ? (fake.redirects[url] ?? url) : url;
+      const went = navigated ? (fake.redirects[url] ?? url) : (before?.url ?? url);
       pages[project] = { url: went, shown: true, asked: navigated ? url : (before?.asked ?? null) };
       fake.pages = pages;
       fake.preview = { shown: true, project, url: went, at };
       // As the shell: a new address starts loading, and says so with the address asked.
       if (navigated) queueMicrotask(() => previewHandlers.forEach((h) => h({ project, url: went, asked: url })));
+      return navigated;
     },
     async previewPlace(project, at) {
       fake.calls.push(`previewPlace ${at.x},${at.y},${at.width},${at.height}`);

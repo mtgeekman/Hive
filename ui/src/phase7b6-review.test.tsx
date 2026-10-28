@@ -171,6 +171,46 @@ describe("review finding 9: the link menu is not drawn under the preview's page"
   });
 });
 
+describe("re-review RR4: showing the pane again does not take the page back", () => {
+  const atlas = "E:\\dev\\atlas";
+  const address = () => within(screen.getByRole("region", { name: "Preview" })).getByRole("textbox", { name: "Address" }) as HTMLInputElement;
+
+  async function paneAt(url: string) {
+    fake.settingsState = { ...fake.settingsState, previews: { [atlas]: url } };
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(true));
+  }
+
+  /** An app's own route change: the page's address moves with no load. */
+  function routes(to: string) {
+    fake.pages = { ...fake.pages, [atlas]: { ...fake.pages[atlas]!, url: to } };
+  }
+
+  test("a page that moved on by itself stays where it is when the link menu closes", async () => {
+    await paneAt("http://localhost:3000/");
+    routes("http://localhost:3000/#/orders");
+    act(() => useHive.getState().openLinkMenu("http://localhost:3000/docs", 700, 300));
+    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(false));
+    fireEvent.keyDown(screen.getByRole("menu", { name: "Link" }), { key: "Escape" });
+    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(true));
+    expect(fake.pages[atlas]?.url).toBe("http://localhost:3000/#/orders");
+  });
+
+  test("the address the page already shows, typed in, waits for no load", async () => {
+    await paneAt("http://localhost:3000/");
+    routes("http://localhost:3000/orders");
+    fireEvent.change(address(), { target: { value: "http://localhost:3000/orders" } });
+    fireEvent.click(within(screen.getByRole("region", { name: "Preview" })).getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(fake.settingsState.previews[atlas]).toBe("http://localhost:3000/orders"));
+    await new Promise((done) => setTimeout(done, 50));
+    // A link followed next is the page's word, and the bar takes it.
+    act(() => fake.emitPreviewUrl("http://localhost:3000/orders/7", atlas));
+    await waitFor(() => expect(address().value).toBe("http://localhost:3000/orders/7"));
+  });
+});
+
 describe("review finding 13: a refused terminal key says why once, on the settings page", () => {
   test("the reason shows under the row, not again in the window's banner", async () => {
     render(<App />);
@@ -225,7 +265,7 @@ describe("review finding 5: the bar follows the page after a redirect", () => {
     fake.redirects = { "http://localhost:3000/b": "http://localhost:3000/b" };
     const held: Array<() => void> = [];
     const show = fake.previewShow.bind(fake);
-    fake.previewShow = (project, url, at) => new Promise((done) => held.push(() => void show(project, url, at).then(done)));
+    fake.previewShow = (project, url, at, go) => new Promise((done) => held.push(() => void show(project, url, at, go).then(done)));
     fireEvent.change(address(), { target: { value: "http://localhost:3000/b" } });
     fireEvent.click(within(pane()!).getByRole("button", { name: "Go" }));
     await waitFor(() => expect(held.length).toBeGreaterThan(0));

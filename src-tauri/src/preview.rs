@@ -278,15 +278,19 @@ fn hide_others(app: &AppHandle, project: &str) {
     }
 }
 
-/// Shows `project`'s page at `at` with `url` loaded: made on first use, then navigated only when
-/// the address differs from the one it shows (showing it again does not reload the page).
+/// Shows `project`'s page at `at`, made at `url` on first use. With `go` (a new address for the
+/// pane), the page is taken to `url` unless it is there or on its way; without, it only shows,
+/// where it is: an app's own routes may have moved it with no load, and showing it again after a
+/// cover or another project must not take it back (7b.6 re-review RR4). Answers whether a load of
+/// `url` is to come, so the UI waits for one only then.
 #[tauri::command]
 pub async fn preview_show(
     app: AppHandle,
     project: String,
     url: String,
     at: Rect,
-) -> Result<(), String> {
+    go: bool,
+) -> Result<bool, String> {
     let url = address(&url)?;
     pages(&app).placed = Some(at);
     hide_others(&app, &project);
@@ -297,14 +301,15 @@ pub async fn preview_show(
             .entry(label.clone())
             .or_default()
             .ask(url.clone(), None, None);
-        return make(&app, &project, &label, url, at, true).map(|_| ());
+        return make(&app, &project, &label, url, at, true).map(|_| true);
     };
     let here = webview.url().ok();
     let heading = pages(&app)
         .navs
         .get(webview.label())
         .is_some_and(|nav| nav.heading_to(&url));
-    if here.as_ref() != Some(&url) && !heading {
+    let coming = go && (heading || here.as_ref() != Some(&url));
+    if go && !heading && here.as_ref() != Some(&url) {
         pages(&app)
             .navs
             .entry(webview.label().to_owned())
@@ -317,7 +322,8 @@ pub async fn preview_show(
     place(&webview, at)?;
     webview
         .show()
-        .map_err(|e| format!("the preview could not be shown: {e}"))
+        .map_err(|e| format!("the preview could not be shown: {e}"))?;
+    Ok(coming)
 }
 
 /// Moves `project`'s page as the chat's layout changes; nothing when it has none.

@@ -357,10 +357,14 @@ export type HiveStore = {
   /** Lets a session's preview open any host, or takes it back (the right panel's Stop). */
   setOpenSite(session: string, open: boolean): Promise<void>;
   /**
-   * The preview pane is taking `project`'s page to `url` (an address the user gave): until the
-   * page says it is loading `url`, its word of an earlier page is not kept (re-review RR1).
+   * The preview pane shows `project`'s page at `url`: answers whether `url` is a new address for
+   * it, which the page is to be taken to, rather than the one shown before (7b.6 re-review RR4).
+   * For a new one, until the page says a load of `url` starts, its word of an earlier page is not
+   * kept (7b.5 re-review RR1).
    */
-  expectPreview(project: string, url: string): void;
+  expectPreview(project: string, url: string): boolean;
+  /** The shell found `project`'s page at `url` already: no load comes, and the wait for one ends. */
+  previewArrived(project: string, url: string): void;
   interrupt(session: string): void;
   setModel(session: string, model: string): void;
   /** Sets the effort level: on the running process, or for the next start. */
@@ -421,6 +425,8 @@ export function href(address: string): string | null {
 const previewLoaded = new Map<string, string | null>();
 /** The address each project's page is being taken to, until it says it is loading it. */
 const previewAwaiting = new Map<string, string | null>();
+/** The address the pane last showed each project's page at (7b.6 re-review RR4). */
+const previewShown = new Map<string, string>();
 
 /** A project's name: its tile's, else its key's last folder. */
 export function projectName(state: HiveStore, project: string): string {
@@ -878,6 +884,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       // What the preview pages said belongs to the run that heard it: a start has no pages yet.
       previewLoaded.clear();
       previewAwaiting.clear();
+      previewShown.clear();
       // Listen first, then take the snapshots: an event sent before a listener is registered is
       // lost, and the shell sends each change once.
       void Promise.allSettled([
@@ -1303,8 +1310,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       await kept(["openSites"], () => ipc().setOpenSite(session, open));
     },
     expectPreview(project, url) {
+      if (previewShown.get(project) === url) return false;
+      previewShown.set(project, url);
       const target = href(url);
       if (target !== previewLoaded.get(project)) previewAwaiting.set(project, target);
+      return true;
+    },
+    previewArrived(project, url) {
+      if (previewAwaiting.get(project) === href(url)) previewAwaiting.delete(project);
     },
     interrupt(session) {
       engineCommand(() => ipc().interrupt(session));

@@ -175,7 +175,12 @@ export interface Ipc {
    * Shows `project`'s preview page over `at` (the window's CSS pixels) with `url` loaded, and
    * hides any other project's (Phase 7b.6: a page per project).
    */
-  previewShow(project: string, url: string, at: PreviewRect): Promise<void>;
+  /**
+   * Shows `project`'s page; with `go`, takes it to `url` unless it is there or on its way, and
+   * otherwise only shows it, where it is (7b.6 re-review RR4). Answers whether a load of `url` is
+   * to come.
+   */
+  previewShow(project: string, url: string, at: PreviewRect, go: boolean): Promise<boolean>;
   previewPlace(project: string, at: PreviewRect): Promise<void>;
   /** Hides `project`'s page, keeping it: a session's calls still reach it. */
   previewHide(project: string): Promise<void>;
@@ -302,7 +307,7 @@ export const tauriIpc: Ipc = {
   setLinkClick: (click) => invoke("set_link_click", { click }),
   installedFonts: () => invoke("installed_fonts"),
   setPreviewAddress: (key, address) => invoke("set_preview_address", { key, address }),
-  previewShow: (project, url, at) => invoke("preview_show", { project, url, at }),
+  previewShow: (project, url, at, go) => invoke("preview_show", { project, url, at, go }),
   previewPlace: (project, at) => invoke("preview_place", { project, at }),
   previewHide: (project) => invoke("preview_hide", { project }),
   previewClose: (project) => invoke("preview_close", { project }),
