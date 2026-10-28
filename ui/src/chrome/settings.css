@@ -154,3 +154,13 @@
 .settings-preview .reply-body p {
   margin: 0;
 }
+
+/* The terminal's key (Phase 7b.6): the combination as a button that listens when clicked. */
+.settings-key {
+  min-width: 140px;
+}
+
+.settings-key.listening {
+  border-color: var(--honey-edge);
+  color: var(--honey);
+}

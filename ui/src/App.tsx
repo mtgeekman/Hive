@@ -11,6 +11,7 @@ import { ChatView } from "./chat/ChatView";
 import { ImageViewer } from "./chat/Images";
 import { Rail } from "./chat/Rail";
 import { type HiveStore, projectName, useHive } from "./store";
+import { matches, terminalKey } from "./terminal/shortcut";
 import { TerminalDock } from "./terminal/TerminalDock";
 import "./shell.css";
 
@@ -68,8 +69,9 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.code === "Backquote") {
-        // The dock is under the chat and the Focus view only.
+      if (matches(e, terminalKey(useHive.getState().settings))) {
+        // The dock is under the chat and the Focus view only. Its key is a setting (Phase 7b.6,
+        // item 35): another program's system-wide hotkey can take Ctrl+`.
         if (view.kind !== "hive") {
           e.preventDefault();
           toggleDock();

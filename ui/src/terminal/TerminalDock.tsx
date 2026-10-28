@@ -1,12 +1,13 @@
 // The terminal dock under the chat and the Focus view (decided at the Phase 7 open): the terminal
 // of the project in view. Closed, it is a bar; open, a resizable panel. Switching view or project
 // moves the screen out and starts nothing (pillar 2): a terminal starts only on Start, Restart,
-// or Ctrl+` when the project has none.
+// or the dock's key (Ctrl+` unless the settings page chose another) when the project has none.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TerminalInfo } from "../generated/core";
 import { errorText } from "../ipc";
 import { DOCK_MIN, projectFolder, projectName, useHive } from "../store";
+import { keyLabel, terminalKey } from "./shortcut";
 import { attach, fit, focus, hide, NO_WEBGL, show, start } from "./terminals";
 import "./terminal.css";
 
@@ -38,6 +39,7 @@ export function TerminalDock({ project }: { project: string }) {
   const setDockOpen = useHive((s) => s.setDockOpen);
   const setDockHeight = useHive((s) => s.setDockHeight);
   const endTerminal = useHive((s) => s.endTerminal);
+  const dockKey = useHive((s) => terminalKey(s.settings));
   const host = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const exists = info !== undefined;
@@ -137,7 +139,7 @@ export function TerminalDock({ project }: { project: string }) {
           className="terminal-toggle"
           aria-expanded={open}
           onClick={() => setDockOpen(!open)}
-          title="Ctrl+`"
+          title={keyLabel(dockKey)}
         >
           <span className={`terminal-dot ${running ? "running" : exists ? "ended" : "none"}`} aria-hidden="true" />
           Terminal

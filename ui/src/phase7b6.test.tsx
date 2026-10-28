@@ -1,6 +1,6 @@
 // Phase 7b.6's smaller fixes (decided 2026-10-28): each describe names its item.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { createFake, type Fake } from "./fake";
@@ -137,5 +137,67 @@ describe("item 36: the composer resizes from its top edge", () => {
     await waitFor(() => expect(useHive.getState().error).toContain("could not be kept"));
     await act(async () => {});
     expect(message.style.height).toBe("140px");
+  });
+});
+
+describe("item 35: the terminal's key on the settings page", () => {
+  async function settingsPage() {
+    render(<App />);
+    await findTile("atlas");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("dialog", { name: "Settings" });
+    return screen.getByRole("button", { name: /^Terminal key/ });
+  }
+  const keyCalls = () => fake.calls.filter((c) => c.startsWith("setTerminalKey"));
+
+  test("shows Ctrl+` until another is chosen by pressing it", async () => {
+    const button = await settingsPage();
+    expect(button.textContent).toBe("Ctrl+`");
+    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+    fireEvent.click(button);
+    expect(button.textContent).toBe("Press the keys…");
+    // A modifier alone waits for the key.
+    fireEvent.keyDown(button, { key: "Alt", code: "AltLeft", altKey: true });
+    expect(keyCalls()).toEqual([]);
+    fireEvent.keyDown(button, { key: "j", code: "KeyJ", altKey: true });
+    expect(keyCalls()).toEqual(["setTerminalKey Alt+KeyJ"]);
+    expect(button.textContent).toBe("Alt+J");
+    await waitFor(() => expect(fake.settingsState.terminalKey).toBe("Alt+KeyJ"));
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(fake.settingsState.terminalKey).toBeNull());
+    expect(button.textContent).toBe("Ctrl+`");
+  });
+
+  test("a refused combination says why and leaves the key as it was", async () => {
+    fake.settingsState = { ...fake.settingsState, terminalKey: "Alt+KeyJ" };
+    const button = await settingsPage();
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "c", code: "KeyC", ctrlKey: true });
+    const page = screen.getByRole("dialog", { name: "Settings" });
+    expect((await within(page).findByRole("alert")).textContent).toBe(
+      "Ctrl+C: Ctrl with a letter alone is a control character the terminal's shell reads",
+    );
+    await waitFor(() => expect(button.textContent).toBe("Alt+J"));
+    expect(fake.settingsState.terminalKey).toBe("Alt+KeyJ");
+  });
+
+  test("while it listens, the window's keys wait: Ctrl+K opens no search, Esc cancels and the page stays", async () => {
+    const button = await settingsPage();
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "k", code: "KeyK", ctrlKey: true });
+    expect(useHive.getState().paletteOpen).toBe(false);
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "Escape", code: "Escape" });
+    expect(button.textContent).not.toBe("Press the keys…");
+    expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeNull();
+    expect(keyCalls()).toEqual(["setTerminalKey Ctrl+KeyK"]);
+  });
+
+  test("leaving the button stops it listening", async () => {
+    const button = await settingsPage();
+    fireEvent.click(button);
+    fireEvent.blur(button);
+    fireEvent.keyDown(button, { key: "j", code: "KeyJ", altKey: true });
+    expect(keyCalls()).toEqual([]);
   });
 });

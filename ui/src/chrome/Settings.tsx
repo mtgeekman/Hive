@@ -1,13 +1,14 @@
 // The settings page (Phase 7b.5, enhancement settings-page), opened from the top bar over whatever
-// view shows; Esc or Close puts the view back as it was. It starts with the conversation's font
-// and size, the conversation's background (decided 2026-10-27: the conversation only) and the
-// folder Add project opens in, in sections more settings can join. Each choice shows at once and
+// view shows; Esc or Close puts the view back as it was. It holds the conversation's font and
+// size, the conversation's background (decided 2026-10-27: the conversation only), the terminal
+// dock's key (Phase 7b.6) and the folder Add project opens in. Each choice shows at once and
 // is kept in Hive's settings file; the fonts offered are the bundled faces and those installed on
 // the machine, listed by the shell, never fetched.
 
-import { useEffect, useRef } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
 import { useHive } from "../store";
+import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
 import "./settings.css";
 
 /** Grounds offered beside a colour of the user's own; the first is Hive's own. */
@@ -21,6 +22,74 @@ export const GROUNDS = [
 
 /** The text sizes offered, in pixels: as core's `CHAT_FONT_SIZES`. */
 const SIZES = Array.from({ length: 14 }, (_, i) => 11 + i);
+
+/**
+ * The key that opens and closes the terminal dock (Phase 7b.6, item 35, decided 2026-10-28):
+ * click it, then press the combination. Core refuses one Hive, WebView2, Windows or the shell
+ * already uses, and the reason shows under the row. While it listens, every key stops here (Esc
+ * cancels; Tab leaves), so none reaches the window's own keys.
+ */
+function TerminalKeyRow() {
+  const combo = useHive((s) => terminalKey(s.settings));
+  const chosen = useHive((s) => s.settings?.terminalKey ?? null);
+  const setTerminalKey = useHive((s) => s.setTerminalKey);
+  const [listening, setListening] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+
+  const choose = (next: string | null) => {
+    setRefused(null);
+    void setTerminalKey(next).then((why) => setRefused(why && next ? `${keyLabel(next)}: ${why}` : why));
+  };
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (!listening || e.key === "Tab") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      setListening(false);
+      return;
+    }
+    const pressed = comboOf(e.nativeEvent);
+    // A modifier alone waits for the key; the Windows key's combinations are Windows'.
+    if (pressed === null || e.metaKey) return;
+    setListening(false);
+    choose(pressed);
+  };
+
+  return (
+    <>
+      <div className="settings-row">
+        <span>Open and close the terminal</span>
+        <button
+          type="button"
+          className={`button settings-key mono${listening ? " listening" : ""}`}
+          aria-label={`Terminal key, ${listening ? "press the keys" : keyLabel(combo)}`}
+          onClick={() => {
+            setRefused(null);
+            setListening(true);
+          }}
+          onKeyDown={onKeyDown}
+          onBlur={() => setListening(false)}
+        >
+          {listening ? "Press the keys…" : keyLabel(combo)}
+        </button>
+        {chosen !== null && (
+          <button type="button" className="button" onClick={() => choose(null)}>
+            Reset
+          </button>
+        )}
+      </div>
+      {refused !== null && (
+        <p className="settings-note warn" role="alert">
+          {refused}
+        </p>
+      )}
+      <p className="settings-note">
+        Click the key, then press the combination you want. A program with a system-wide shortcut on the same keys takes them before Hive sees them.
+      </p>
+    </>
+  );
+}
 
 export function SettingsPage() {
   const settings = useHive((s) => s.settings);
@@ -146,6 +215,11 @@ export function SettingsPage() {
               </div>
             </div>
           </div>
+        </section>
+
+        <section className="settings-section" aria-labelledby="settings-terminal">
+          <h2 id="settings-terminal">Terminal</h2>
+          <TerminalKeyRow />
         </section>
 
         <section className="settings-section" aria-labelledby="settings-projects">

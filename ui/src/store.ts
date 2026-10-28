@@ -260,7 +260,7 @@ export type HiveStore = {
   dockOpen: boolean;
   dockHeight: number;
   /**
-   * Counts the times Ctrl+` opened the dock: each asks the dock to start the project's terminal
+   * Counts the times the dock's key opened the dock: each asks it to start the project's terminal
    * if none runs, and to give it the keyboard.
    */
   terminalAsked: number;
@@ -360,7 +360,7 @@ export type HiveStore = {
   setGlossaryOpen(open: boolean): void;
   setDockOpen(open: boolean): void;
   setDockHeight(height: number): void;
-  /** Ctrl+`: opens the dock and asks for its terminal, or hides the dock. */
+  /** The dock's key (Ctrl+` unless chosen otherwise): opens the dock and asks for its terminal, or hides it. */
   toggleDock(): void;
   /** Ends a project's terminal and the console programs running in it. */
   endTerminal(project: string): void;

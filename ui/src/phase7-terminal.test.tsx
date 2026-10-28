@@ -305,3 +305,45 @@ describe("the terminal dock", () => {
     ).toBeDefined();
   });
 });
+
+// Phase 7b.6, item 35 (decided 2026-10-28): the dock's key is a setting, for when another
+// program's system-wide hotkey takes Ctrl+`.
+describe("the dock's key as a setting", () => {
+  const altJ = (target: Window | Element = window) => fireEvent.keyDown(target, { key: "j", code: "KeyJ", altKey: true });
+
+  test("a chosen key toggles the dock from the window and from the terminal; Ctrl+` no longer does", async () => {
+    fake.settingsState = { ...fake.settingsState, terminalKey: "Alt+KeyJ" };
+    const shown = await started("cinder");
+    expect(useHive.getState().dockOpen).toBe(true);
+    altJ(shown.input);
+    expect(useHive.getState().dockOpen).toBe(false);
+    altJ();
+    expect(useHive.getState().dockOpen).toBe(true);
+    ctrlBackquote();
+    expect(useHive.getState().dockOpen).toBe(true);
+    // The same key with another modifier held is not it.
+    fireEvent.keyDown(window, { key: "J", code: "KeyJ", altKey: true, shiftKey: true });
+    expect(useHive.getState().dockOpen).toBe(true);
+    expect(within(dock()).getByRole("button", { name: /Terminal/ }).getAttribute("title")).toBe("Alt+J");
+  });
+
+  test("the terminal hands the chosen key to Hive and keeps Ctrl+` for the shell", async () => {
+    fake.settingsState = { ...fake.settingsState, terminalKey: "Ctrl+Shift+KeyY" };
+    const shown = await started("cinder");
+    const press = (init: KeyboardEventInit) => shown.key!(new KeyboardEvent("keydown", init));
+
+    expect(press({ key: "Y", code: "KeyY", ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(press({ key: "`", code: "Backquote", ctrlKey: true })).toBe(true);
+    expect(press({ key: "y", code: "KeyY", ctrlKey: true })).toBe(true);
+    // The rest of what the terminal keeps is unchanged.
+    expect(press({ key: "v", code: "KeyV", ctrlKey: true })).toBe(false);
+  });
+
+  test("a function key alone can be the dock's key", async () => {
+    fake.settingsState = { ...fake.settingsState, terminalKey: "F9" };
+    const shown = await started("cinder");
+    expect(shown.key!(new KeyboardEvent("keydown", { key: "F9", code: "F9" }))).toBe(false);
+    fireEvent.keyDown(window, { key: "F9", code: "F9" });
+    expect(useHive.getState().dockOpen).toBe(false);
+  });
+});
