@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { noteLines } from "./chrome/Notes";
-import { createFake, type Fake } from "./fake";
+import { createFake, type Fake, projectNotes } from "./fake";
 import type { ProjectNotes } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -116,7 +116,7 @@ describe("RR4: the glance's double marks", () => {
 
 describe("RR5: the kept link put back", () => {
   test("clears the refusal", async () => {
-    fake.notesState = { [key("atlas")]: { text: "x", link: "https://wiki.localhost/a" } };
+    fake.notesState = { [key("atlas")]: projectNotes("x", "https://wiki.localhost/a") };
     await openAtlas();
     const panel = await notesPanel();
     const field = within(panel).getByRole("textbox", { name: "Wiki page" });

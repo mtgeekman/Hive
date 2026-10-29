@@ -33,6 +33,7 @@ import {
   type TerminalInfo,
   type TextDelta,
   type Whereabouts,
+  type ProjectCommand,
   type ProjectNotes,
   type SearchHit,
 } from "./generated/core";
@@ -182,6 +183,8 @@ export type HiveStore = {
   closeNotes(): void;
   /** Saves a project's notes and wiki link; what went wrong, or null. */
   saveNotes(project: string, text: string, link: string): Promise<string | null>;
+  /** Saves a project's commands and whether Run in terminal presses Enter (Phase 7b.7); what went wrong, or null. */
+  saveCommands(project: string, commands: ProjectCommand[], pressEnter: boolean): Promise<string | null>;
   /** The search of the session in view, while its bar is open; it closes on a move to another. */
   search: SessionSearch | null;
   /** Opens the search bar on a session, or takes it the focus again. */
@@ -266,6 +269,12 @@ export type HiveStore = {
    * if none runs, and to give it the keyboard.
    */
   terminalAsked: number;
+  /**
+   * A command to type into a project's terminal (Phase 7b.7, item 44), until it is typed: the dock
+   * opens, starts the terminal if none runs (`started`), and types it once the shell runs. Kept
+   * here, not in the dock, so a dock shown again neither starts a second shell nor types it twice.
+   */
+  terminalRun: { project: string; data: string; serial: number; started: boolean } | null;
 
   start(): Unsubscribe;
   place(key: string, cell: Cell): Promise<void>;
@@ -397,6 +406,15 @@ export type HiveStore = {
   toggleDock(): void;
   /** Ends a project's terminal and the console programs running in it. */
   endTerminal(project: string): void;
+  /**
+   * Run in terminal (Phase 7b.7): types `line` into the project's terminal as the keyboard would,
+   * then Enter when `pressEnter`, or leaves it for the user to run.
+   */
+  runCommand(project: string, line: string, pressEnter: boolean): void;
+  /** The dock started the terminal for run `serial`. */
+  runStarted(serial: number): void;
+  /** The dock typed run `serial`: it is done. */
+  runDone(serial: number): void;
 };
 
 /**
@@ -448,6 +466,28 @@ export const useHive = create<HiveStore>()((set, get) => {
    * later one failed (re-review RR7).
    */
   const noteSaves = new Map<string, { sent: number; taken: number }>();
+  /** Run in terminal's runs, counted, so each is told from the next (Phase 7b.7). */
+  let runs = 0;
+
+  /**
+   * Saves a project's notes or its commands, either answering with the whole of what is kept: in
+   * one count per project, so a late answer never replaces a later save's (review RV13).
+   */
+  async function saveNotesWith(project: string, save: () => Promise<ProjectNotes>): Promise<string | null> {
+    const saves = noteSaves.get(project) ?? { sent: 0, taken: 0 };
+    noteSaves.set(project, saves);
+    const serial = ++saves.sent;
+    try {
+      const kept = await save();
+      if (serial > saves.taken) {
+        saves.taken = serial;
+        set({ notes: { ...get().notes, [project]: kept } });
+      }
+      return null;
+    } catch (e) {
+      return errorText(e);
+    }
+  }
 
   /** Each setting's choices sent so far, so an older answer knows a newer choice was made. */
   const choices = new Map<keyof Settings, number>();
@@ -887,6 +927,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     dockOpen: false,
     dockHeight: DOCK_HEIGHT,
     terminalAsked: 0,
+    terminalRun: null,
 
     start() {
       let stopped = false;
@@ -1220,20 +1261,11 @@ export const useHive = create<HiveStore>()((set, get) => {
     async reach(session, pos) {
       await queued(session, () => prepend(session, (first) => (pos < first ? ipc().backTo(session, pos, first) : null)));
     },
-    async saveNotes(project, text, link) {
-      const saves = noteSaves.get(project) ?? { sent: 0, taken: 0 };
-      noteSaves.set(project, saves);
-      const serial = ++saves.sent;
-      try {
-        const kept = await ipc().setNotes(project, text, link);
-        if (serial > saves.taken) {
-          saves.taken = serial;
-          set({ notes: { ...get().notes, [project]: kept } });
-        }
-        return null;
-      } catch (e) {
-        return errorText(e);
-      }
+    saveNotes(project, text, link) {
+      return saveNotesWith(project, () => ipc().setNotes(project, text, link));
+    },
+    saveCommands(project, commands, pressEnter) {
+      return saveNotesWith(project, () => ipc().setCommands(project, commands, pressEnter));
     },
     loadPatch(session, source) {
       fetchOnce(
@@ -1435,6 +1467,17 @@ export const useHive = create<HiveStore>()((set, get) => {
       ipc()
         .terminalEnd(project)
         .catch((e: unknown) => set({ error: errorText(e) }));
+    },
+    runCommand(project, line, pressEnter) {
+      const data = pressEnter ? `${line}\r` : line;
+      set({ dockOpen: true, terminalRun: { project, data, serial: ++runs, started: false } });
+    },
+    runStarted(serial) {
+      const run = get().terminalRun;
+      if (run?.serial === serial) set({ terminalRun: { ...run, started: true } });
+    },
+    runDone(serial) {
+      if (get().terminalRun?.serial === serial) set({ terminalRun: null });
     },
   };
 });

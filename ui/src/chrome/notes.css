@@ -24,11 +24,28 @@
   gap: 8px;
 }
 
-.notes-head h2 {
-  margin: 0;
+/* Notes and Commands (Phase 7b.7). */
+.notes-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.notes-tab {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
   font-family: var(--font-label);
   font-size: 14px;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.notes-tab.on {
+  border-color: var(--edge);
+  background: var(--ground);
+  color: var(--text);
 }
 
 .notes-status {
@@ -89,6 +106,87 @@
   margin: 0;
   color: var(--text-faint);
   font-size: 13px;
+}
+
+/* The Commands tab (Phase 7b.7, item 44). */
+.commands {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.commands-enter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.commands-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.commands-name {
+  padding: 4px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--text-soft);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.commands-name.on {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.command-description {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.commands-add {
+  align-self: flex-start;
+}
+
+.command-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.command-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.command-form input,
+.command-form textarea {
+  padding: 6px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.command-form textarea {
+  min-height: 60px;
+  resize: vertical;
+  font-family: var(--font-read);
 }
 
 /* The first lines of a project's notes in its hover card in the Hive view. */

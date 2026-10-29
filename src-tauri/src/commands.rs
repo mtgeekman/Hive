@@ -9,7 +9,7 @@ use hive_core::engine::{Choice, LiveState, Outgoing, SiteAnswer, Target};
 use hive_core::focus::{Focus, Placement};
 use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
-use hive_core::notes::ProjectNotes;
+use hive_core::notes::{ProjectCommand, ProjectNotes};
 use hive_core::overview::{CliStatus, Overview};
 use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall};
 use hive_core::settings::{LinkClick, Settings};
@@ -241,6 +241,18 @@ pub async fn set_notes(
     link: String,
 ) -> Result<ProjectNotes, String> {
     hive.with_state(move |state| state.set_notes(&key, text, &link))
+        .await?
+}
+
+/// Replaces a project's commands and whether Run in terminal presses Enter (Phase 7b.7).
+#[tauri::command]
+pub async fn set_commands(
+    hive: Hold<'_>,
+    key: String,
+    commands: Vec<ProjectCommand>,
+    press_enter: bool,
+) -> Result<ProjectNotes, String> {
+    hive.with_state(move |state| state.set_commands(&key, commands, press_enter))
         .await?
 }
 

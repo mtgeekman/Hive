@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { App } from "./App";
 import { railCodes } from "./chat/railRules";
 import { noteLines } from "./chrome/Notes";
-import { createFake, type Fake } from "./fake";
+import { createFake, type Fake, projectNotes } from "./fake";
 import type { Item, ProjectNotes } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -161,7 +161,7 @@ describe("RV6: the search box reopened", () => {
 
 describe("RV3: the notes panel opened before the notes are read", () => {
   test("waits for them, so typing never replaces them", async () => {
-    fake.notesState = { [key("atlas")]: { text: "Kept from before.", link: "https://wiki.localhost/atlas" } };
+    fake.notesState = { [key("atlas")]: projectNotes("Kept from before.", "https://wiki.localhost/atlas") };
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const read = fake.notes.bind(fake);

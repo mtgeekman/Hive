@@ -119,6 +119,14 @@ export type Fake = Ipc & {
   terminal: FakeTerminals;
 };
 
+/** A project's notes, as core keeps them: no commands and Enter on unless said otherwise. */
+export function projectNotes(text: string, link: string | null = null, more: Partial<ProjectNotes> = {}): ProjectNotes {
+  return { text, link, commands: [], pressEnter: true, ...more };
+}
+
+/** What core says when a proposal is accepted after what it replaces changed. */
+const STALE = "The project's notes changed after the session proposed this, so nothing was written; the session was told.";
+
 function hue(name: string): number {
   let hash = 0x811c9dc5;
   for (let i = 0; i < name.length; i++) {
@@ -471,6 +479,13 @@ export function createFake(options: FakeOptions = {}): Fake {
   const previewHandlers = new Set<(e: { project: string; url: string; asked: string | null }) => void>();
   const drivenHandlers = new Set<(e: { project: string; url: string }) => void>();
   const notesHandlers = new Set<(e: NotesChanged) => void>();
+
+  /** Keeps a project's notes as core does, none kept when nothing is in them; what was kept. */
+  function keepNotes(key: string, kept: ProjectNotes): ProjectNotes {
+    if (!kept.text && !kept.link && kept.commands.length === 0 && kept.pressEnter) delete fake.notesState[key];
+    else fake.notesState[key] = kept;
+    return structuredClone(kept);
+  }
   const cliHandlers = new Set<(s: CliStatus) => void>();
   const historyHandlers = new Set<(e: HistoryEvent) => void>();
   const open = new Map<string, Item[]>();
@@ -795,10 +810,21 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
       const trimmed = link.trim();
       if (trimmed && !/^https?:\/\/\S+$/i.test(trimmed)) throw `${trimmed} is not an http or https address`;
-      const kept: ProjectNotes = { text, link: trimmed || null };
-      if (!text && !kept.link) delete fake.notesState[key];
-      else fake.notesState[key] = kept;
-      return structuredClone(kept);
+      return keepNotes(key, { ...(fake.notesState[key] ?? projectNotes("")), text, link: trimmed || null });
+    },
+    async setCommands(key, commands, pressEnter) {
+      fake.calls.push(`setCommands ${key} ${JSON.stringify(commands)} ${pressEnter}`);
+      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+      // As core checks them: a name and one command line each, each name once.
+      const kept = commands.map((c) => ({ name: c.name.trim(), command: c.command.trim(), description: c.description.trim() }));
+      for (const c of kept) {
+        if (!c.name) throw "a command needs a name";
+        if (!c.command) throw `the command ${c.name} needs a command line`;
+        if (/[\r\n]/.test(c.command)) throw `the command ${c.name} must be one line`;
+      }
+      const twice = kept.find((c, i) => kept.findIndex((o) => o.name === c.name) !== i);
+      if (twice) throw `there are two commands named ${twice.name}`;
+      return keepNotes(key, { ...(fake.notesState[key] ?? projectNotes("")), commands: kept, pressEnter });
     },
     async search(session, query) {
       fake.calls.push(`search ${session} ${query}`);
@@ -863,15 +889,24 @@ export function createFake(options: FakeOptions = {}): Fake {
       const card = fake.live.takeProposal(session, requestId);
       if (!accept) return;
       // As core: nothing is written when what the change replaces changed since.
-      const now = fake.notesState[card.project] ?? { text: "", link: null };
+      const now = fake.notesState[card.project] ?? projectNotes("");
       const change = card.change;
-      const stale = change.kind === "notes" ? now.text !== change.before : now.link !== change.before;
-      if (stale) throw "The notes changed after the session proposed this, so nothing was written; the session was told.";
-      const kept: ProjectNotes =
-        change.kind === "notes" ? { text: change.after, link: now.link } : { text: now.text, link: change.after };
-      if (!kept.text && !kept.link) delete fake.notesState[card.project];
-      else fake.notesState[card.project] = kept;
-      notesHandlers.forEach((h) => h({ project: card.project, notes: structuredClone(kept) }));
+      let kept: ProjectNotes;
+      if (change.kind === "command") {
+        const at = now.commands.findIndex((c) => c.name === change.name);
+        const was = at >= 0 ? now.commands[at] : null;
+        if (JSON.stringify(was) !== JSON.stringify(change.before)) throw STALE;
+        const commands = now.commands.filter((c) => c.name !== change.name);
+        if (change.after) commands.splice(at >= 0 ? at : commands.length, 0, change.after);
+        kept = { ...now, commands };
+      } else if (change.kind === "notes") {
+        if (now.text !== change.before) throw STALE;
+        kept = { ...now, text: change.after };
+      } else {
+        if (now.link !== change.before) throw STALE;
+        kept = { ...now, link: change.after };
+      }
+      notesHandlers.forEach((h) => h({ project: card.project, notes: keepNotes(card.project, kept) }));
     },
     onNotes: (handler) => listener(notesHandlers, handler),
     async answerSite(session, requestId, answer) {

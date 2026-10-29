@@ -23,7 +23,7 @@ use crate::focus::{self, Focus, FocusFacts, FocusSession, Placement};
 use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
-use crate::notes::{self, NotesStore, ProjectNotes};
+use crate::notes::{self, NotesStore, ProjectCommand, ProjectNotes};
 use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::render::{
     CallRecord, Change, Item, PayloadRef, Search, SessionFacts, Skill, SkillTurn, ToolCall,
@@ -350,6 +350,21 @@ impl State {
             return Err(format!("there is no project {key}"));
         }
         self.notes.lock().keep(key, text, link)
+    }
+
+    /// Replaces a project's commands and whether Run in terminal presses Enter after typing one
+    /// (Phase 7b.7, item 44). Refused for a key that names no project, or commands the store
+    /// refuses ([`NotesStore::keep_commands`]); its notes and link stay as they are.
+    pub fn set_commands(
+        &mut self,
+        key: &str,
+        commands: Vec<ProjectCommand>,
+        press_enter: bool,
+    ) -> Result<ProjectNotes, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        self.notes.lock().keep_commands(key, commands, press_enter)
     }
 
     /// Keeps the plan's usage limits a process reported, newest only, for the next run.

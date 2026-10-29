@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { noteLines } from "./chrome/Notes";
-import { createFake, type Fake } from "./fake";
+import { createFake, type Fake, projectNotes } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -117,7 +117,7 @@ describe("a project's notes", () => {
   });
 
   test("kept notes show rendered, their links open in the browser, and Edit edits them", async () => {
-    fake.notesState = { [key("atlas")]: { text: "See [the plan](https://wiki.localhost/plan).", link: "https://wiki.localhost/hive" } };
+    fake.notesState = { [key("atlas")]: projectNotes("See [the plan](https://wiki.localhost/plan).", "https://wiki.localhost/hive") };
     await openAtlas();
     const panel = await openNotes();
     expect(within(panel).queryByRole("textbox", { name: "Notes" })).toBeNull();
@@ -153,7 +153,7 @@ describe("a project's notes", () => {
   });
 
   test("the Focus view's bar opens them too", async () => {
-    fake.notesState = { [key("cinder")]: { text: "", link: "https://wiki.localhost/cinder" } };
+    fake.notesState = { [key("cinder")]: projectNotes("", "https://wiki.localhost/cinder") };
     render(<App />);
     fireEvent.keyDown(await tile("cinder"), { key: "f" });
     const bar = (await screen.findByRole("heading", { name: "cinder", level: 1 })).closest(".focus-bar") as HTMLElement;

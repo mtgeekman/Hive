@@ -716,6 +716,30 @@ impl LiveSession {
                 before: now.link,
                 after: link,
             },
+            ProjectTool::ListCommands => {
+                let text = project_tools::commands_text(&now);
+                return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
+            }
+            ProjectTool::ProposeCommand { command } => Proposed::Command {
+                name: command.name.clone(),
+                before: now
+                    .commands
+                    .iter()
+                    .find(|c| c.name == command.name)
+                    .cloned(),
+                after: Some(command),
+            },
+            ProjectTool::ProposeRemoveCommand { name } => {
+                let Some(before) = now.commands.iter().find(|c| c.name == name).cloned() else {
+                    let none = Outcome::Error(format!("There is no command named {name}."));
+                    return vec![reply(host_server::result(&id, &none))];
+                };
+                Proposed::Command {
+                    name,
+                    before: Some(before),
+                    after: None,
+                }
+            }
         };
         if change.changes_nothing() {
             let unchanged = Outcome::Text(project_tools::UNCHANGED.to_owned());

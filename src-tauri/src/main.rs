@@ -94,6 +94,7 @@ fn main() {
                 preview::preview_close,
                 commands::notes,
                 commands::set_notes,
+                commands::set_commands,
                 commands::search,
                 commands::back_to,
                 commands::tool_calls,

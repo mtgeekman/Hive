@@ -1,14 +1,15 @@
 // The terminal dock under the chat and the Focus view (decided at the Phase 7 open): the terminal
 // of the project in view. Closed, it is a bar; open, a resizable panel. Switching view or project
 // moves the screen out and starts nothing (pillar 2): a terminal starts only on Start, Restart,
-// or the dock's key (Ctrl+` unless the settings page chose another) when the project has none.
+// the dock's key (Ctrl+` unless the settings page chose another) when the project has none, or a
+// command's Run in terminal (Phase 7b.7) when none runs.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TerminalInfo } from "../generated/core";
 import { errorText } from "../ipc";
 import { DOCK_MIN, projectFolder, projectName, useHive } from "../store";
 import { keyLabel, terminalKey } from "./shortcut";
-import { attach, fit, focus, hide, NO_WEBGL, show, start } from "./terminals";
+import { attach, fit, focus, hide, input, NO_WEBGL, show, start } from "./terminals";
 import "./terminal.css";
 
 function stateLabel(info: TerminalInfo | undefined): string {
@@ -78,6 +79,27 @@ export function TerminalDock({ project }: { project: string }) {
     if (running) void focus(project);
     else if (!exists && cwd !== null) begin();
   }, [asked, open, running, exists, cwd, project, begin]);
+
+  // Run in terminal (Phase 7b.7, item 44): the dock is open; the project's terminal starts if none
+  // runs, once per run, and the command is typed once the shell runs, as the keyboard types. The
+  // run is read from the store as it is now, not as this render saw it: strict mode runs an effect
+  // twice on the same render, and a dock shown again must not start or type the run again.
+  const run = useHive((s) => (s.terminalRun?.project === project ? s.terminalRun : null));
+  const runStarted = useHive((s) => s.runStarted);
+  const runDone = useHive((s) => s.runDone);
+  useEffect(() => {
+    const now = useHive.getState().terminalRun;
+    if (run === null || now === null || now.project !== project || !open) return;
+    if (!running) {
+      if (!now.started && cwd !== null) {
+        runStarted(now.serial);
+        begin();
+      }
+      return;
+    }
+    runDone(now.serial);
+    void input(project, now.data).then(() => focus(project));
+  }, [run, open, running, cwd, project, begin, runStarted, runDone]);
 
   // The shell's size follows the dock's.
   useEffect(() => {

@@ -5,9 +5,15 @@
 // place, and the link's field. Typing is saved a moment after it stops; the link when its field
 // is left or Enter is pressed, since a link half typed is not one. Esc closes the panel, after
 // anything over the window and before the sheet.
+//
+// The panel has two tabs (Phase 7b.7, item 44): Notes, the default, and Commands, the commands
+// that matter for the project, each a name that shows its command line and what it is for, with
+// Run in terminal, which types the line into the project's terminal and presses Enter or not, as
+// the tab's switch says for the project.
 
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
+import type { ProjectCommand } from "../generated/core";
 import { useHive } from "../store";
 import "./notes.css";
 
@@ -95,6 +101,7 @@ function Panel({ project, name }: { project: string; name: string }) {
   const [link, setLink] = useState(kept?.link ?? "");
   const [editing, setEditing] = useState(!kept?.text);
   const [status, setStatus] = useState<Status | null>(null);
+  const [tab, setTab] = useState<"notes" | "commands">("notes");
   /** Why the link in the field was refused, until one is kept (review RV7). */
   const [linkProblem, setLinkProblem] = useState<string | null>(null);
   /** The save waiting for typing to stop, and the text it will save. */
@@ -167,24 +174,71 @@ function Panel({ project, name }: { project: string; name: string }) {
   return (
     <section className="notes-panel" aria-label={`Notes for ${name}`}>
       <div className="notes-head">
-        <h2>Notes</h2>
+        <div className="notes-tabs" role="tablist" aria-label="Notes and commands">
+          {(["notes", "commands"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              className={`notes-tab${tab === t ? " on" : ""}`}
+              onClick={() => setTab(t)}
+            >
+              {t === "notes" ? "Notes" : "Commands"}
+            </button>
+          ))}
+        </div>
         <span className="notes-status" role="status">
           {status?.kind === "saving" ? "Saving…" : status?.kind === "saved" ? "Saved" : ""}
         </span>
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            if (editing) flush();
-            setEditing(!editing);
-          }}
-        >
-          {editing ? "Done" : "Edit"}
-        </button>
+        {tab === "notes" && (
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              if (editing) flush();
+              setEditing(!editing);
+            }}
+          >
+            {editing ? "Done" : "Edit"}
+          </button>
+        )}
         <button type="button" className="button" onClick={closeNotes}>
           Close <kbd>Esc</kbd>
         </button>
       </div>
+      {tab === "notes" ? (
+        <NotesTab
+          link={link}
+          setLink={setLink}
+          commitLink={commitLink}
+          linkProblem={linkProblem}
+          problem={status?.kind === "problem" ? status.text : null}
+          editing={editing}
+          text={text}
+          type={type}
+        />
+      ) : (
+        <Commands project={project} />
+      )}
+    </section>
+  );
+}
+
+/** The Notes tab: the wiki link's field, then the notes, rendered or in their editor. */
+function NotesTab(props: {
+  link: string;
+  setLink: (link: string) => void;
+  commitLink: () => Promise<void>;
+  linkProblem: string | null;
+  problem: string | null;
+  editing: boolean;
+  text: string;
+  type: (text: string) => void;
+}) {
+  const { link, setLink, commitLink, linkProblem, problem, editing, text, type } = props;
+  return (
+    <>
       <label className="notes-link">
         <span>Wiki page</span>
         <input
@@ -200,7 +254,7 @@ function Panel({ project, name }: { project: string; name: string }) {
         />
       </label>
       {linkProblem !== null && <p className="notes-problem">{linkProblem}</p>}
-      {status?.kind === "problem" && <p className="notes-problem">{status.text}</p>}
+      {problem !== null && <p className="notes-problem">{problem}</p>}
       {editing ? (
         <textarea
           className="notes-text"
@@ -217,6 +271,156 @@ function Panel({ project, name }: { project: string; name: string }) {
       ) : (
         <p className="notes-empty">No notes yet.</p>
       )}
-    </section>
+    </>
+  );
+}
+
+type Draft = { was: string | null; name: string; command: string; description: string };
+
+/**
+ * The Commands tab (Phase 7b.7, item 44): the project's commands by name, one shown at a time
+ * with its command line, exactly as Run in terminal types it, and what it is for. The user adds,
+ * changes and removes them here; a session proposes the same through Hive's project tools.
+ */
+function Commands({ project }: { project: string }) {
+  const commands = useHive((s) => s.notes?.[project]?.commands) ?? NO_COMMANDS;
+  const pressEnter = useHive((s) => s.notes?.[project]?.pressEnter ?? true);
+  const saveCommands = useHive((s) => s.saveCommands);
+  const runCommand = useHive((s) => s.runCommand);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const shown = commands.find((c) => c.name === chosen) ?? null;
+
+  const save = async (next: ProjectCommand[], enter: boolean) => {
+    const refused = await saveCommands(project, next, enter);
+    setProblem(refused);
+    return refused === null;
+  };
+  const commit = async (d: Draft) => {
+    const made = { name: d.name.trim(), command: d.command.trim(), description: d.description.trim() };
+    const at = d.was === null ? -1 : commands.findIndex((c) => c.name === d.was);
+    const next = at < 0 ? [...commands, made] : commands.map((c, i) => (i === at ? made : c));
+    if (await save(next, pressEnter)) {
+      setDraft(null);
+      setChosen(made.name);
+    }
+  };
+
+  return (
+    <div className="commands">
+      <label className="commands-enter" title="Run in terminal types the command; with this on it also presses Enter">
+        <input type="checkbox" checked={pressEnter} onChange={(e) => void save(commands, e.target.checked)} />
+        Run presses Enter
+      </label>
+      {problem !== null && <p className="notes-problem">{problem}</p>}
+      {draft !== null ? (
+        <CommandForm draft={draft} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
+      ) : (
+        <>
+          {commands.length === 0 ? (
+            <p className="notes-empty">No commands yet.</p>
+          ) : (
+            <ul className="commands-list" aria-label="Commands">
+              {commands.map((c) => (
+                <li key={c.name}>
+                  <button
+                    type="button"
+                    className={`commands-name mono${c.name === chosen ? " on" : ""}`}
+                    aria-pressed={c.name === chosen}
+                    onClick={() => setChosen(c.name === chosen ? null : c.name)}
+                  >
+                    {c.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {shown !== null && (
+            <div className="command-shown" aria-label={`Command ${shown.name}`} role="group">
+              <pre className="card-subject mono" aria-label="Command line">
+                {shown.command}
+              </pre>
+              {shown.description && <p className="command-description">{shown.description}</p>}
+              <div className="card-actions">
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    setChosen(null);
+                    void save(
+                      commands.filter((c) => c.name !== shown.name),
+                      pressEnter,
+                    );
+                  }}
+                >
+                  Remove
+                </button>
+                <button type="button" className="button" onClick={() => setDraft({ was: shown.name, ...shown })}>
+                  Edit
+                </button>
+                <button type="button" className="button accent" onClick={() => runCommand(project, shown.command, pressEnter)}>
+                  Run in terminal
+                </button>
+              </div>
+            </div>
+          )}
+          <button type="button" className="button commands-add" onClick={() => setDraft({ was: null, name: "", command: "", description: "" })}>
+            Add command
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+const NO_COMMANDS: ProjectCommand[] = [];
+
+function CommandForm({
+  draft,
+  onChange,
+  onSave,
+  onCancel,
+}: {
+  draft: Draft;
+  onChange: (draft: Draft) => void;
+  onSave: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <form
+      className="command-form"
+      aria-label={draft.was === null ? "New command" : `Edit ${draft.was}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave();
+      }}
+    >
+      <label>
+        <span>Name</span>
+        <input autoFocus value={draft.name} onChange={(e) => onChange({ ...draft, name: e.target.value })} />
+      </label>
+      <label>
+        <span>Command line</span>
+        <input
+          className="mono"
+          spellCheck={false}
+          value={draft.command}
+          onChange={(e) => onChange({ ...draft, command: e.target.value })}
+        />
+      </label>
+      <label>
+        <span>What it is for</span>
+        <textarea value={draft.description} onChange={(e) => onChange({ ...draft, description: e.target.value })} />
+      </label>
+      <div className="card-actions">
+        <button type="button" className="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="button accent">
+          Save
+        </button>
+      </div>
+    </form>
   );
 }

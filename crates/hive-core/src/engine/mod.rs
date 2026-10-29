@@ -359,6 +359,12 @@ pub enum Proposed {
         before: Option<String>,
         after: Option<String>,
     },
+    /// The command of this name (item 44): none before is a new one, none after removes it.
+    Command {
+        name: String,
+        before: Option<crate::notes::ProjectCommand>,
+        after: Option<crate::notes::ProjectCommand>,
+    },
 }
 
 impl Proposed {
@@ -367,6 +373,7 @@ impl Proposed {
         match self {
             Proposed::Notes { before, after } => before == after,
             Proposed::Link { before, after } => before == after,
+            Proposed::Command { before, after, .. } => before == after,
         }
     }
 }

@@ -5,7 +5,16 @@
 
 import { type KeyboardEvent, memo, useState } from "react";
 import { useNow } from "../clock";
-import type { OverlayBlock, PermissionCard, ProposalCard, Question, SentPrompt, SiteCard } from "../generated/core";
+import type {
+  OverlayBlock,
+  PermissionCard,
+  ProjectCommand,
+  ProposalCard,
+  Proposed,
+  Question,
+  SentPrompt,
+  SiteCard,
+} from "../generated/core";
 import { useHive } from "../store";
 import { answerText, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
@@ -230,13 +239,11 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
   const answerProposal = useHive((s) => s.answerProposal);
   const now = useNow();
   const change = card.change;
-  const notes = change.kind === "notes";
-  const title = notes
-    ? "Change the project's notes?"
-    : change.after === null
-      ? "Remove the project's wiki link?"
-      : "Change the project's wiki link?";
-  const none = notes ? "No notes" : "No link";
+  const title = proposalTitle(change);
+  const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : "No such command";
+  // A command shows as the line Run in terminal would type, then what it is for.
+  const shown = (side: ProjectCommand | string | null) =>
+    side === null || typeof side === "string" ? side : side.description ? `${side.command}\n\n${side.description}` : side.command;
   const side = (label: string, text: string | null) => (
     <figure className="proposal-side">
       <figcaption>{label}</figcaption>
@@ -252,8 +259,8 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
         <span className="card-waited mono">{waited(card.sinceMs, now)}</span>
       </div>
       <div className="proposal-sides">
-        {side("Now", change.before)}
-        {side("Proposed", change.after)}
+        {side("Now", shown(change.before))}
+        {side("Proposed", shown(change.after))}
       </div>
       <div className="card-why mono">
         The session proposed this through Hive's project tools. Nothing changes until you accept.
@@ -268,6 +275,18 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
       </div>
     </section>
   );
+}
+
+function proposalTitle(change: Proposed): string {
+  switch (change.kind) {
+    case "notes":
+      return "Change the project's notes?";
+    case "link":
+      return change.after === null ? "Remove the project's wiki link?" : "Change the project's wiki link?";
+    case "command":
+      if (change.before === null) return `Add the command ${change.name}?`;
+      return change.after === null ? `Remove the command ${change.name}?` : `Change the command ${change.name}?`;
+  }
 }
 
 function PermissionRow({ session, card }: { session: string; card: PermissionCard }) {

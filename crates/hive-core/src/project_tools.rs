@@ -1,9 +1,10 @@
 //! The project's notes as tools for Hive's own `claude` processes (Phase 7b.7, item 43, decided
 //! 2026-10-28): a second tool server beside the preview's, named `hive-project` so a user's own
 //! server called `notes` or `project` cannot take its place (probe p37 on 2.1.311: the CLI takes
-//! both in one `initialize`). Reading the notes and the wiki link needs nothing; a change to either
-//! is a proposal, which the user accepts or declines on a card in the chat (the engine's
-//! [`crate::engine::ProposalCard`]), and nothing is written before Accept. This module is the
+//! both in one `initialize`). Reading the notes, the wiki link and the project's commands (item
+//! 44) needs nothing; a change to any is a proposal, which the user accepts or declines on a card
+//! in the chat (the engine's [`crate::engine::ProposalCard`]), and nothing is written before
+//! Accept. This module is the
 //! server's words: its tools, each call's arguments read into a [`ProjectTool`], and what each
 //! answer tells the model; the engine runs the calls on the notes store it shares with the window
 //! state.
@@ -12,17 +13,20 @@ use serde_json::{Value, json};
 
 use crate::engine::Proposed;
 use crate::host_server::{self, Outcome, Server};
-use crate::notes::{NOTE_MAX_CHARS, NotesStore, ProjectNotes, check_link};
+use crate::notes::{
+    NOTE_MAX_CHARS, NotesStore, ProjectCommand, ProjectNotes, check_command, check_link,
+};
 
 /// The server's name: its tools are `mcp__hive-project__<tool>`.
 pub const SERVER: &str = "hive-project";
 
 /// What the server tells the model about itself (MCP's `instructions`).
 const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps on this \
-    project in Hive: Markdown about where the project stands, and a link to the project's main \
-    wiki page. Reading needs nothing. A change is a proposal: the user sees it beside what it \
-    replaces on a card in Hive, and the call answers once they accept or decline it. Propose the \
-    whole new text, built on what read_notes gave.";
+    project in Hive: Markdown about where the project stands, a link to the project's main wiki \
+    page, and the commands that matter for the project, which the user runs in the project's \
+    terminal (PowerShell) from Hive. Reading needs nothing. A change is a proposal: the user sees \
+    it beside what it replaces on a card in Hive, and the call answers once they accept or decline \
+    it. Propose the whole new text of the notes, built on what read_notes gave.";
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +39,15 @@ pub enum ProjectTool {
     /// A new wiki link, or none to remove it.
     ProposeLink {
         link: Option<String>,
+    },
+    ListCommands,
+    /// A command to add, or to change the one of its name.
+    ProposeCommand {
+        command: ProjectCommand,
+    },
+    /// The name of a command to remove.
+    ProposeRemoveCommand {
+        name: String,
     },
 }
 
@@ -79,6 +92,16 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
         "propose_wiki_link" => ProjectTool::ProposeLink {
             link: check_link(text("link")?)?,
         },
+        "list_commands" => ProjectTool::ListCommands,
+        "propose_command" => {
+            let description = args.get("description").and_then(Value::as_str);
+            ProjectTool::ProposeCommand {
+                command: check_command(text("name")?, text("command")?, description.unwrap_or(""))?,
+            }
+        }
+        "propose_remove_command" => ProjectTool::ProposeRemoveCommand {
+            name: text("name")?.trim().to_owned(),
+        },
         other => return Err(format!("Hive's project server has no tool {other}")),
     })
 }
@@ -93,12 +116,33 @@ pub fn notes_text(notes: &ProjectNotes) -> String {
     }
 }
 
+/// What `list_commands` answers: whether Run in terminal presses Enter, then each command.
+pub fn commands_text(notes: &ProjectNotes) -> String {
+    let run = if notes.press_enter {
+        "Run in terminal types a command and presses Enter."
+    } else {
+        "Run in terminal types a command and leaves it for the user to run."
+    };
+    let mut out = match notes.commands.len() {
+        0 => return format!("No commands yet. {run}"),
+        1 => format!("1 command. {run}"),
+        n => format!("{n} commands. {run}"),
+    };
+    for c in &notes.commands {
+        out.push_str(&format!("\n\n{}\n  {}", c.name, c.command));
+        if !c.description.is_empty() {
+            out.push_str(&format!("\n  {}", c.description));
+        }
+    }
+    out
+}
+
 /// What the model is told when a proposal changes nothing.
 pub const UNCHANGED: &str = "The notes already read so: there is nothing to propose.";
 
-/// The answer to a proposal accepted after the notes changed under it: nothing is written.
-const STALE: &str = "The notes changed after this proposal (the user edited them), so nothing \
-    was written. Read them again before proposing a change.";
+/// The answer to a proposal accepted after what it changes was edited: nothing is written.
+const STALE: &str = "The project's notes changed after this proposal (the user edited them), so \
+    nothing was written. Read them again (read_notes, list_commands) before proposing a change.";
 
 /// How a proposal the user answered came out.
 #[derive(Debug, Clone, PartialEq)]
@@ -113,12 +157,14 @@ pub struct Settled {
 }
 
 /// Settles a proposal on the store (Phase 7b.7). Declined, nothing changes. Accepted, the change
-/// is written through [`NotesStore::keep`], as the notes panel writes, unless what it replaces
-/// changed since it was proposed: then nothing is, and both the model and the user are told.
+/// is written through [`NotesStore::keep`] or [`NotesStore::keep_commands`], as the notes panel
+/// writes, unless what it replaces changed since it was proposed: then nothing is, and both the
+/// model and the user are told.
 pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: bool) -> Settled {
     let what = match change {
         Proposed::Notes { .. } => "notes are",
         Proposed::Link { .. } => "wiki link is",
+        Proposed::Command { .. } => "commands are",
     };
     let told = |text: String| Settled {
         outcome: Outcome::Text(text),
@@ -131,25 +177,42 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
         ));
     }
     let now = store.get(project);
-    let (text, link) = match change {
+    let link = |link: &Option<String>| link.as_deref().unwrap_or("").to_owned();
+    let written = match change {
         Proposed::Notes { before, after } if *before == now.text => {
-            (after.clone(), now.link.clone())
+            store.keep(project, after.clone(), &link(&now.link))
         }
         Proposed::Link { before, after } if *before == now.link => {
-            (now.text.clone(), after.clone())
+            store.keep(project, now.text.clone(), &link(after))
+        }
+        Proposed::Command {
+            name,
+            before,
+            after,
+        } if now.commands.iter().find(|c| &c.name == name) == before.as_ref() => {
+            let mut commands = now.commands.clone();
+            match (commands.iter().position(|c| &c.name == name), after) {
+                (Some(at), Some(changed)) => commands[at] = changed.clone(),
+                (Some(at), None) => {
+                    commands.remove(at);
+                }
+                (None, Some(added)) => commands.push(added.clone()),
+                (None, None) => {}
+            }
+            store.keep_commands(project, commands, now.press_enter)
         }
         _ => {
             return Settled {
                 problem: Some(
-                    "The notes changed after the session proposed this, so nothing was written; \
-                     the session was told."
+                    "The project's notes changed after the session proposed this, so nothing was \
+                     written; the session was told."
                         .into(),
                 ),
                 ..told(STALE.into())
             };
         }
     };
-    match store.keep(project, text, link.as_deref().unwrap_or("")) {
+    match written {
         Ok(kept) => Settled {
             saved: Some(kept),
             ..told(format!("The user accepted: the {what} saved."))
@@ -211,6 +274,39 @@ fn tools() -> Value {
                 "required": ["link"],
             },
         },
+        {
+            "name": "list_commands",
+            "description": "The commands that matter for this project, each with its name, its \
+                command line and what it is for, and whether Run in terminal presses Enter after \
+                typing one.",
+            "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "propose_command",
+            "description": "Propose a command for the project's list: a new one, or a change to \
+                the one of the same name. The command line is one line, as it would be typed in \
+                the project's terminal (PowerShell), run from the project's folder. The user \
+                accepts or declines it on a card in Hive; the call answers which.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "A short name for the command."},
+                    "command": {"type": "string", "description": "The command line, one line."},
+                    "description": {"type": "string", "description": "What it is for, and when to run it."},
+                },
+                "required": ["name", "command"],
+            },
+        },
+        {
+            "name": "propose_remove_command",
+            "description": "Propose removing a command from the project's list, by name. The \
+                user accepts or declines it on a card in Hive; the call answers which.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "The command's name."}},
+                "required": ["name"],
+            },
+        },
     ])
 }
 
@@ -235,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn the_handshake_names_the_project_server_and_lists_three_tools() {
+    fn the_handshake_names_the_project_server_and_lists_six_tools() {
         let Handled::Reply(init) =
             handle(&json!({"method": "initialize", "jsonrpc": "2.0", "id": 0,
             "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}))
@@ -255,7 +351,17 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["read_notes", "propose_notes", "propose_wiki_link"]);
+        assert_eq!(
+            names,
+            [
+                "read_notes",
+                "propose_notes",
+                "propose_wiki_link",
+                "list_commands",
+                "propose_command",
+                "propose_remove_command"
+            ]
+        );
     }
 
     #[test]
@@ -373,7 +479,7 @@ mod tests {
             after: "# New".into(),
         };
         let stale = settle(&mut store, "E:\\m", &notes, true);
-        assert!(told(&stale).starts_with("The notes changed after this proposal"));
+        assert!(told(&stale).starts_with("The project's notes changed after this proposal"));
         assert_eq!(stale.saved, None);
         assert!(stale.problem.unwrap().contains("nothing was written"));
         assert_eq!(store.get("E:\\m").text, "# Edited by the user");
@@ -386,6 +492,127 @@ mod tests {
         assert_eq!(store.get("E:\\m").link, None);
     }
 
+    fn cmd(name: &str, line: &str, description: &str) -> ProjectCommand {
+        ProjectCommand {
+            name: name.into(),
+            command: line.into(),
+            description: description.into(),
+        }
+    }
+
+    #[test]
+    fn command_calls_read_their_arguments_as_the_store_checks_them() {
+        assert_eq!(
+            call(
+                "propose_command",
+                json!({"name": " test ", "command": " cargo test --workspace ", "description": "All but the UI."})
+            ),
+            Handled::Call {
+                id: json!(9),
+                tool: ProjectTool::ProposeCommand {
+                    command: cmd("test", "cargo test --workspace", "All but the UI.")
+                }
+            }
+        );
+        assert_eq!(
+            call("propose_command", json!({"name": "t", "command": "x"})),
+            Handled::Call {
+                id: json!(9),
+                tool: ProjectTool::ProposeCommand {
+                    command: cmd("t", "x", "")
+                }
+            }
+        );
+        assert!(
+            refused(call(
+                "propose_command",
+                json!({"name": "t", "command": "a\nb"})
+            ))
+            .contains("one line")
+        );
+        assert!(refused(call("propose_command", json!({"name": "t"}))).contains("needs command"));
+        assert_eq!(
+            call("propose_remove_command", json!({"name": " t "})),
+            Handled::Call {
+                id: json!(9),
+                tool: ProjectTool::ProposeRemoveCommand { name: "t".into() }
+            }
+        );
+        assert_eq!(
+            call("list_commands", json!({})),
+            Handled::Call {
+                id: json!(9),
+                tool: ProjectTool::ListCommands
+            }
+        );
+    }
+
+    #[test]
+    fn list_commands_says_whether_enter_is_pressed_then_each_command() {
+        let mut notes = ProjectNotes::default();
+        assert_eq!(
+            commands_text(&notes),
+            "No commands yet. Run in terminal types a command and presses Enter."
+        );
+        notes.commands = vec![
+            cmd("build", "cargo build", ""),
+            cmd("test", "cargo test", "All but the UI."),
+        ];
+        notes.press_enter = false;
+        assert_eq!(
+            commands_text(&notes),
+            "2 commands. Run in terminal types a command and leaves it for the user to run.\n\n\
+             build\n  cargo build\n\ntest\n  cargo test\n  All but the UI."
+        );
+    }
+
+    #[test]
+    fn an_accepted_command_is_added_changed_or_removed_and_nothing_when_it_changed_since() {
+        let (dir, mut store) = store_with("# Notes", None);
+        store
+            .keep_commands("E:\\m", vec![cmd("build", "cargo build", "")], false)
+            .unwrap();
+        let add = Proposed::Command {
+            name: "test".into(),
+            before: None,
+            after: Some(cmd("test", "cargo test", "")),
+        };
+        let added = settle(&mut store, "E:\\m", &add, true);
+        assert_eq!(told(&added), "The user accepted: the commands are saved.");
+        let change = Proposed::Command {
+            name: "build".into(),
+            before: Some(cmd("build", "cargo build", "")),
+            after: Some(cmd("build", "cargo build --release", "")),
+        };
+        settle(&mut store, "E:\\m", &change, true);
+        assert_eq!(
+            store.get("E:\\m").commands,
+            [
+                cmd("build", "cargo build --release", ""),
+                cmd("test", "cargo test", "")
+            ],
+            "changed in place, added at the end"
+        );
+        let saved = NotesStore::load(dir.path()).0.get("E:\\m");
+        assert_eq!((saved.text.as_str(), saved.press_enter), ("# Notes", false));
+
+        // The proposal saw the old build; the user has changed it since.
+        let stale = settle(&mut store, "E:\\m", &change, true);
+        assert!(stale.problem.is_some() && stale.saved.is_none());
+        let remove = Proposed::Command {
+            name: "test".into(),
+            before: Some(cmd("test", "cargo test", "")),
+            after: None,
+        };
+        assert!(!told(&settle(&mut store, "E:\\m", &remove, false)).contains("accepted"));
+        assert_eq!(store.get("E:\\m").commands.len(), 2, "declined");
+        settle(&mut store, "E:\\m", &remove, true);
+        assert_eq!(
+            store.get("E:\\m").commands,
+            [cmd("build", "cargo build --release", "")]
+        );
+    }
+
     #[test]
     fn read_notes_answers_the_link_then_the_notes() {
         let none = notes_text(&ProjectNotes::default());
@@ -393,6 +620,7 @@ mod tests {
         let some = notes_text(&ProjectNotes {
             text: "# Marigold".into(),
             link: Some("https://wiki.example/m".into()),
+            ..ProjectNotes::default()
         });
         assert_eq!(
             some,

@@ -109,7 +109,7 @@ fn the_notes_are_read_at_once_from_the_store() {
             .as_array()
             .unwrap()
             .len(),
-        3
+        6
     );
     let read = s.on_event(project_call("c1", 2, "read_notes", json!({})), now);
     assert_eq!(
@@ -230,4 +230,83 @@ fn the_project_server_is_refused_to_a_session_with_no_notes() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+fn cmd(name: &str, line: &str) -> crate::notes::ProjectCommand {
+    crate::notes::ProjectCommand {
+        name: name.into(),
+        command: line.into(),
+        description: String::new(),
+    }
+}
+
+#[test]
+fn the_commands_are_listed_at_once_and_a_command_proposal_waits_on_a_card() {
+    let (_dir, mut s, _, store) = with_notes("# Marigold");
+    store
+        .lock()
+        .keep_commands(PROJECT, vec![cmd("build", "cargo build")], true)
+        .unwrap();
+    let now = Instant::now();
+    let listed = s.on_event(project_call("c1", 2, "list_commands", json!({})), now);
+    assert_eq!(
+        text_of(&replied(&listed, "c1")),
+        "1 command. Run in terminal types a command and presses Enter.\n\nbuild\n  cargo build"
+    );
+    s.on_event(
+        project_call(
+            "c2",
+            3,
+            "propose_command",
+            json!({"name": "build", "command": "cargo build --release"}),
+        ),
+        now,
+    );
+    s.on_event(
+        project_call(
+            "c3",
+            4,
+            "propose_command",
+            json!({"name": "test", "command": "cargo test"}),
+        ),
+        now,
+    );
+    s.on_event(
+        project_call("c4", 5, "propose_remove_command", json!({"name": "build"})),
+        now,
+    );
+    let changes: Vec<&Proposed> = s.state.proposals.iter().map(|c| &c.change).collect();
+    assert_eq!(
+        changes,
+        [
+            &Proposed::Command {
+                name: "build".into(),
+                before: Some(cmd("build", "cargo build")),
+                after: Some(cmd("build", "cargo build --release"))
+            },
+            &Proposed::Command {
+                name: "test".into(),
+                before: None,
+                after: Some(cmd("test", "cargo test"))
+            },
+            &Proposed::Command {
+                name: "build".into(),
+                before: Some(cmd("build", "cargo build")),
+                after: None
+            },
+        ]
+    );
+}
+
+#[test]
+fn removing_a_command_the_project_lacks_is_told_so_with_no_card() {
+    let (_dir, mut s, _, _) = with_notes("# Marigold");
+    let none = s.on_event(
+        project_call("c1", 2, "propose_remove_command", json!({"name": "deploy"})),
+        Instant::now(),
+    );
+    let reply = replied(&none, "c1");
+    assert_eq!(reply["result"]["isError"], true);
+    assert_eq!(text_of(&reply), "There is no command named deploy.");
+    assert!(s.state.proposals.is_empty());
 }

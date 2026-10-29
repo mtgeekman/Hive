@@ -426,7 +426,18 @@ text: string,
 /**
  * The project's main wiki page: an http or https address.
  */
-link: string | null, };
+link: string | null, 
+/**
+ * The commands that matter for the project, in the order kept (version 2).
+ */
+commands: Array<ProjectCommand>, 
+/**
+ * Run in terminal presses Enter after typing a command (the default), or leaves it for the
+ * user to run (version 2).
+ */
+pressEnter: boolean, };
+
+export type ProjectCommand = { name: string, command: string, description: string, };
 
 export type Search = { hits: Array<SearchHit>, total: number, 
 /**
@@ -838,7 +849,7 @@ requestId: string,
  */
 project: string, change: Proposed, sinceMs: number, };
 
-export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, };
+export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, };
 
 export type Question = { 
 /**

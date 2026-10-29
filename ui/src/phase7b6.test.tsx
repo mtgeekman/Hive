@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
-import { createFake, type Fake } from "./fake";
+import { createFake, type Fake, projectNotes } from "./fake";
 import type { PlanUsage } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -209,7 +209,7 @@ describe("item 38: a chat link opens in the preview pane", () => {
   /** atlas's session, with its notes open on two links: a web address and a mail one. */
   async function linkInNotes() {
     fake.notesState = {
-      [key("atlas")]: { text: "See [the app](http://localhost:5173/app) or [mail](mailto:dev@hive.localhost).", link: "" },
+      [key("atlas")]: projectNotes("See [the app](http://localhost:5173/app) or [mail](mailto:dev@hive.localhost).", ""),
     };
     render(<App />);
     fireEvent.click(await findTile("atlas"));

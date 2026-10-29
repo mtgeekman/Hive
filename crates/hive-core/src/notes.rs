@@ -9,7 +9,12 @@
 //!
 //! One store serves the window state (the notes panel) and the session engine (the project's
 //! tools, Phase 7b.7 item 43, decided 2026-10-29), shared as [`Shared`]: a change either makes is
-//! the other's at once, and both save through [`NotesStore::keep`].
+//! the other's at once, and both save through [`NotesStore::keep`] and
+//! [`NotesStore::keep_commands`].
+//!
+//! Version 2 (Phase 7b.7, item 44) adds each project's commands, the ones that matter for it,
+//! and whether Run in terminal presses Enter after typing one; a version 1 file reads with no
+//! commands and Enter on.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -24,13 +29,18 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const NOTES_VERSION: u32 = 1;
+pub const NOTES_VERSION: u32 = 2;
 const FILE: &str = "notes.json";
 /// The longest note kept, in characters: far past a page of notes, short of a pasted log.
 pub const NOTE_MAX_CHARS: usize = 100_000;
+/// The most commands a project keeps, and the longest name, command line and description.
+pub const COMMANDS_MAX: usize = 200;
+pub const COMMAND_NAME_MAX_CHARS: usize = 80;
+pub const COMMAND_MAX_CHARS: usize = 4_000;
+pub const COMMAND_DESCRIPTION_MAX_CHARS: usize = 2_000;
 
 /// One project's notes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectNotes {
     /// Markdown, as typed.
@@ -39,6 +49,74 @@ pub struct ProjectNotes {
     /// The project's main wiki page: an http or https address.
     #[serde(default)]
     pub link: Option<String>,
+    /// The commands that matter for the project, in the order kept (version 2).
+    #[serde(default)]
+    pub commands: Vec<ProjectCommand>,
+    /// Run in terminal presses Enter after typing a command (the default), or leaves it for the
+    /// user to run (version 2).
+    #[serde(default = "enter_on")]
+    pub press_enter: bool,
+}
+
+fn enter_on() -> bool {
+    true
+}
+
+impl Default for ProjectNotes {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            link: None,
+            commands: Vec::new(),
+            press_enter: true,
+        }
+    }
+}
+
+/// A command that matters for a project (Phase 7b.7, item 44): a short name, the command line Run
+/// in terminal types as it is shown, and what it is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCommand {
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// A command as kept: its name and command line trimmed, each within its length, the command line
+/// one line (Run in terminal types it and may press Enter, so a line break would run what comes
+/// before it at once).
+pub fn check_command(
+    name: &str,
+    command: &str,
+    description: &str,
+) -> Result<ProjectCommand, String> {
+    let (name, command, description) = (name.trim(), command.trim(), description.trim());
+    let longer = |what: &str, text: &str, most: usize| {
+        (text.chars().count() > most)
+            .then(|| format!("a command's {what} is at most {most} characters"))
+    };
+    if name.is_empty() {
+        return Err("a command needs a name".into());
+    }
+    if command.is_empty() {
+        return Err(format!("the command {name} needs a command line"));
+    }
+    if command.contains(['\r', '\n']) {
+        return Err(format!("the command {name} must be one line"));
+    }
+    if let Some(why) = longer("name", name, COMMAND_NAME_MAX_CHARS)
+        .or_else(|| longer("command line", command, COMMAND_MAX_CHARS))
+        .or_else(|| longer("description", description, COMMAND_DESCRIPTION_MAX_CHARS))
+    {
+        return Err(why);
+    }
+    Ok(ProjectCommand {
+        name: name.to_owned(),
+        command: command.to_owned(),
+        description: description.to_owned(),
+    })
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -88,8 +166,8 @@ impl NotesStore {
 
     /// Replaces a project's notes with `text` and `link` (an http or https address, or empty for
     /// none), checked as the notes panel's are: refused for a link that is not such an address or
-    /// notes past [`NOTE_MAX_CHARS`]. A change holds for this run even when the file cannot be
-    /// written, which the error says.
+    /// notes past [`NOTE_MAX_CHARS`]. Its commands stay as they are. A change holds for this run
+    /// even when the file cannot be written, which the error says.
     pub fn keep(
         &mut self,
         project: &str,
@@ -102,7 +180,44 @@ impl NotesStore {
             ));
         }
         let link = check_link(link)?;
-        let kept = ProjectNotes { text, link };
+        let kept = ProjectNotes {
+            text,
+            link,
+            ..self.get(project)
+        };
+        self.save(project, kept)
+    }
+
+    /// Replaces a project's commands and whether Run in terminal presses Enter (Phase 7b.7):
+    /// each command checked by [`check_command`], each name kept once, at most [`COMMANDS_MAX`].
+    /// Its notes and link stay as they are. A change holds for this run even when the file cannot
+    /// be written, which the error says.
+    pub fn keep_commands(
+        &mut self,
+        project: &str,
+        commands: Vec<ProjectCommand>,
+        press_enter: bool,
+    ) -> Result<ProjectNotes, String> {
+        if commands.len() > COMMANDS_MAX {
+            return Err(format!("a project keeps at most {COMMANDS_MAX} commands"));
+        }
+        let mut checked: Vec<ProjectCommand> = Vec::with_capacity(commands.len());
+        for c in &commands {
+            let c = check_command(&c.name, &c.command, &c.description)?;
+            if checked.iter().any(|kept| kept.name == c.name) {
+                return Err(format!("there are two commands named {}", c.name));
+            }
+            checked.push(c);
+        }
+        let kept = ProjectNotes {
+            commands: checked,
+            press_enter,
+            ..self.get(project)
+        };
+        self.save(project, kept)
+    }
+
+    fn save(&mut self, project: &str, kept: ProjectNotes) -> Result<ProjectNotes, String> {
         let saved = self.set(project, kept.clone());
         saved.map_err(|e| format!("the notes hold until Hive closes, but were not saved: {e}"))?;
         Ok(kept)
@@ -153,7 +268,88 @@ mod tests {
         ProjectNotes {
             text: text.to_owned(),
             link: link.map(str::to_owned),
+            ..ProjectNotes::default()
         }
+    }
+
+    fn command(name: &str, line: &str) -> ProjectCommand {
+        ProjectCommand {
+            name: name.into(),
+            command: line.into(),
+            description: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_version_1_file_reads_with_no_commands_and_enter_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let v1 = r#"{"version": 1, "projects": {"E:\\a": {"text": "hi", "link": null}}}"#;
+        fs::write(dir.path().join(FILE), v1).unwrap();
+        let (mut store, notice) = NotesStore::load(dir.path());
+        assert_eq!(notice, None);
+        assert_eq!(store.get("E:\\a"), notes("hi", None));
+        assert!(store.get("E:\\a").press_enter && store.get("E:\\a").commands.is_empty());
+        store
+            .keep_commands("E:\\a", vec![command("test", "cargo test")], false)
+            .unwrap();
+        let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(text.contains("\"version\": 2"), "{text}");
+    }
+
+    #[test]
+    fn commands_and_notes_are_kept_apart_and_each_keeps_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = NotesStore::load(dir.path());
+        store
+            .keep_commands(
+                "E:\\a",
+                vec![command(" build ", " cargo build --release ")],
+                false,
+            )
+            .unwrap();
+        let kept = store
+            .keep("E:\\a", "# Now".into(), "https://wiki.example/a")
+            .unwrap();
+        assert_eq!(kept.commands, [command("build", "cargo build --release")]);
+        assert!(!kept.press_enter);
+        let again = store.keep_commands("E:\\a", Vec::new(), true).unwrap();
+        assert_eq!(again.text, "# Now");
+        assert_eq!(again.link.as_deref(), Some("https://wiki.example/a"));
+        assert_eq!(NotesStore::load(dir.path()).0.get("E:\\a"), again);
+        // No notes, no link, no commands and Enter on: nothing to keep.
+        store.keep("E:\\a", String::new(), "").unwrap();
+        assert!(NotesStore::load(dir.path()).0.all().is_empty());
+    }
+
+    #[test]
+    fn a_command_is_one_named_line_within_its_lengths() {
+        assert_eq!(
+            check_command(" t ", " cargo test ", " Runs the tests. "),
+            Ok(ProjectCommand {
+                name: "t".into(),
+                command: "cargo test".into(),
+                description: "Runs the tests.".into()
+            })
+        );
+        assert!(check_command("", "x", "").is_err());
+        assert!(check_command("t", "  ", "").is_err());
+        assert!(check_command("t", "cargo test\nrm -rf x", "").is_err());
+        assert!(
+            check_command("t", "cargo test\r", "").is_ok(),
+            "trimmed away"
+        );
+        assert!(check_command(&"n".repeat(COMMAND_NAME_MAX_CHARS + 1), "x", "").is_err());
+        assert!(check_command("t", &"c".repeat(COMMAND_MAX_CHARS + 1), "").is_err());
+        assert!(check_command("t", "x", &"d".repeat(COMMAND_DESCRIPTION_MAX_CHARS + 1)).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = NotesStore::load(dir.path());
+        let twice = vec![command("t", "a"), command("t", "b")];
+        assert!(store.keep_commands("E:\\a", twice, true).is_err());
+        let many = (0..=COMMANDS_MAX)
+            .map(|i| command(&format!("c{i}"), "x"))
+            .collect();
+        assert!(store.keep_commands("E:\\a", many, true).is_err());
+        assert!(store.all().is_empty(), "a refused change keeps nothing");
     }
 
     #[test]
@@ -171,7 +367,7 @@ mod tests {
         assert_eq!(again.all()["E:\\a"], wiki);
         assert_eq!(notice, None);
         let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 1"), "{text}");
+        assert!(text.contains("\"version\": 2"), "{text}");
     }
 
     #[test]

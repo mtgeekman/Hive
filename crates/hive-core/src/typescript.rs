@@ -15,7 +15,7 @@ use crate::focus::{Focus, FocusFacts, FocusSession, NEWEST, Placement, SessionCe
 use crate::index::{Index, Project, Session, TitleFrom};
 use crate::layout::{Cell, Region};
 use crate::live::{Agent, Whereabouts};
-use crate::notes::ProjectNotes;
+use crate::notes::{ProjectCommand, ProjectNotes};
 use crate::overview::{
     CliStatus, HiddenProject, LiveCount, LoginState, Overview, SessionLive, SessionSummary, Tile,
     VersionState,
@@ -70,6 +70,7 @@ pub fn typescript() -> String {
         Settings::decl(&cfg),
         LinkClick::decl(&cfg),
         ProjectNotes::decl(&cfg),
+        ProjectCommand::decl(&cfg),
         Search::decl(&cfg),
         SearchHit::decl(&cfg),
         PlanUsage::decl(&cfg),

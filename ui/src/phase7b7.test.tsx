@@ -1,11 +1,14 @@
 // Phase 7b.7's items (decided 2026-10-28 and 2026-10-29): each describe names its item.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
-import { createFake, type Fake } from "./fake";
+import { createFake, type Fake, projectNotes } from "./fake";
+import type { ProjectNotes } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { forgetScreens, type Screen, setScreenMaker } from "./terminal/terminals";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -28,7 +31,7 @@ describe("item 43: a session's proposal to change the project's notes, on a card
   const head = () => screen.getByRole("heading", { level: 1 }).closest(".project-head") as HTMLElement;
 
   async function atlas() {
-    fake.notesState[key("atlas")] = { text: "# Old", link: "https://wiki.hive.localhost/atlas" };
+    fake.notesState[key("atlas")] = projectNotes("# Old", "https://wiki.hive.localhost/atlas");
     render(<App />);
     fireEvent.click(await findTile("atlas"));
     await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
@@ -46,10 +49,9 @@ describe("item 43: a session's proposal to change the project's notes, on a card
     fireEvent.click(within(card).getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(fake.calls).toContain(`answerProposal ${session} proposal-1 true`));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Change the project's notes?" })).toBeNull());
-    expect(useHive.getState().notes?.[key("atlas")]).toEqual({
-      text: "# New\n- probe done",
-      link: "https://wiki.hive.localhost/atlas",
-    });
+    expect(useHive.getState().notes?.[key("atlas")]).toEqual(
+      projectNotes("# New\n- probe done", "https://wiki.hive.localhost/atlas"),
+    );
   });
 
   test("Decline writes nothing, and Accept after the notes changed says nothing was written", async () => {
@@ -62,7 +64,7 @@ describe("item 43: a session's proposal to change the project's notes, on a card
     act(() => void fake.live.propose(session, key("atlas"), { kind: "notes", before: "# Old", after: "# New" }));
     const card = await screen.findByRole("region", { name: "Change the project's notes?" });
     // The user's own edit lands between the proposal and the Accept.
-    fake.notesState[key("atlas")] = { text: "# Mine", link: null };
+    fake.notesState[key("atlas")] = projectNotes("# Mine", null);
     fireEvent.click(within(card).getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(useHive.getState().error ?? "").toContain("nothing was written"));
     expect(fake.notesState[key("atlas")]?.text).toBe("# Mine");
@@ -75,7 +77,7 @@ describe("item 43: a session's proposal to change the project's notes, on a card
     expect(within(card).getByLabelText("Now").textContent).toBe("https://wiki.hive.localhost/atlas");
     expect(within(card).getByLabelText("Proposed").textContent).toBe("No link");
     fireEvent.click(within(card).getByRole("button", { name: "Accept" }));
-    await waitFor(() => expect(useHive.getState().notes?.[key("atlas")]).toEqual({ text: "# Old", link: null }));
+    await waitFor(() => expect(useHive.getState().notes?.[key("atlas")]).toEqual(projectNotes("# Old", null)));
   });
 
   test("an open notes panel shows an accepted change, unless typing waits to be saved", async () => {
@@ -98,5 +100,139 @@ describe("item 43: a session's proposal to change the project's notes, on a card
     await waitFor(() => expect(useHive.getState().notes?.[key("atlas")]?.link).toBe("https://wiki.hive.localhost/new"));
     expect((within(panel).getByRole("textbox", { name: "Notes" }) as HTMLTextAreaElement).value).toBe("# Typing");
     expect((within(panel).getByRole("textbox", { name: "Wiki page" }) as HTMLInputElement).value).toBe("https://wiki.hive.localhost/new");
+  });
+});
+
+describe("item 44: the project's commands", () => {
+  const key = (name: string) => `E:\\dev\\${name}`;
+  const head = () => screen.getByRole("heading", { level: 1 }).closest(".project-head") as HTMLElement;
+  const test1 = { name: "test", command: "cargo test --workspace", description: "All but the UI." };
+  const starts = () => fake.calls.filter((c) => c.startsWith(`terminalStart ${key("atlas")}`));
+
+  /** A screen in place of xterm's, which needs WebGL (as the Phase 7 terminal tests do). */
+  class FakeScreen implements Screen {
+    readonly element = document.createElement("div");
+    readonly cols = 100;
+    readonly rows = 20;
+    show() {
+      return true;
+    }
+    fit() {
+      return false;
+    }
+    write(_data: Uint8Array | string, done?: () => void) {
+      done?.();
+    }
+    onData() {}
+    onKey() {}
+    selection() {
+      return "";
+    }
+    clearSelection() {}
+    focus() {}
+    refresh() {}
+  }
+
+  async function commandsOf(more: Partial<ProjectNotes> = {}) {
+    forgetScreens();
+    setScreenMaker(async () => new FakeScreen());
+    fake.notesState[key("atlas")] = projectNotes("# Atlas", null, { commands: [test1], ...more });
+    // In strict mode, as the app runs: its effects run twice, and a run starts one terminal.
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    fireEvent.click(within(head()).getByRole("button", { name: "Notes" }));
+    const panel = await screen.findByRole("region", { name: "Notes for atlas" });
+    expect(within(panel).getByRole("tab", { name: "Notes" }).getAttribute("aria-selected")).toBe("true");
+    expect(within(panel).getByRole("heading", { name: "Atlas" })).toBeDefined();
+    fireEvent.click(within(panel).getByRole("tab", { name: "Commands" }));
+    return panel;
+  }
+
+  test("Notes is the first tab; Commands lists names, and a name shows its line and what it is for", async () => {
+    const panel = await commandsOf();
+    expect(within(panel).queryByRole("group", { name: "Command test" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
+    const shown = within(panel).getByRole("group", { name: "Command test" });
+    expect(within(shown).getByLabelText("Command line").textContent).toBe("cargo test --workspace");
+    expect(within(shown).getByText("All but the UI.")).toBeDefined();
+    expect((within(panel).getByRole("checkbox", { name: "Run presses Enter" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  test("the user adds, changes and removes a command, and a refused one says why", async () => {
+    const panel = await commandsOf();
+    fireEvent.click(within(panel).getByRole("button", { name: "Add command" }));
+    let form = within(panel).getByRole("form", { name: "New command" });
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: " build " } });
+    fireEvent.change(within(form).getByLabelText("Command line"), { target: { value: "cargo build --release" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.notesState[key("atlas")]?.commands.map((c) => c.name)).toEqual(["test", "build"]));
+    expect(within(panel).getByRole("group", { name: "Command build" })).toBeDefined();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
+    form = within(panel).getByRole("form", { name: "Edit build" });
+    fireEvent.change(within(form).getByLabelText("Command line"), { target: { value: "cargo build" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.notesState[key("atlas")]?.commands[1]?.command).toBe("cargo build"));
+
+    // A second command named test is refused, and the form stays to fix it.
+    fireEvent.click(within(panel).getByRole("button", { name: "Add command" }));
+    form = within(panel).getByRole("form", { name: "New command" });
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "test" } });
+    fireEvent.change(within(form).getByLabelText("Command line"), { target: { value: "x" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(await within(panel).findByText("there are two commands named test")).toBeDefined();
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
+    fireEvent.click(within(within(panel).getByRole("group", { name: "Command test" })).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(fake.notesState[key("atlas")]?.commands.map((c) => c.name)).toEqual(["build"]));
+    expect(fake.notesState[key("atlas")]?.text).toBe("# Atlas");
+  });
+
+  test("Run in terminal opens the dock, starts the terminal once, and types the line with Enter or not", async () => {
+    const panel = await commandsOf();
+    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Run in terminal" }));
+    await waitFor(() => expect(fake.calls).toContain(`terminalWrite ${key("atlas")} "cargo test --workspace\\r"`));
+    expect(useHive.getState().dockOpen).toBe(true);
+    expect(starts()).toHaveLength(1);
+
+    // Enter off for the project: the line is typed and left for the user to run.
+    fireEvent.click(within(panel).getByRole("checkbox", { name: "Run presses Enter" }));
+    await waitFor(() => expect(fake.notesState[key("atlas")]?.pressEnter).toBe(false));
+    fireEvent.click(within(panel).getByRole("button", { name: "Run in terminal" }));
+    await waitFor(() => expect(fake.calls).toContain(`terminalWrite ${key("atlas")} "cargo test --workspace"`));
+    expect(starts()).toHaveLength(1);
+
+    // The dock shown again (to the hive and back) neither starts the shell nor types the run again.
+    const writes = () => fake.calls.filter((c) => c.startsWith(`terminalWrite ${key("atlas")}`)).length;
+    const typed = writes();
+    act(() => useHive.getState().back());
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("hive"));
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(writes()).toBe(typed);
+    expect(starts()).toHaveLength(1);
+  });
+
+  test("a session's command proposal shows the line and what it is for, and Accept keeps it", async () => {
+    await commandsOf();
+    const view = useHive.getState().view;
+    const session = view.kind === "session" ? view.session : "";
+    const build = { name: "build", command: "cargo build --release", description: "The release app." };
+    act(() => void fake.live.propose(session, key("atlas"), { kind: "command", name: "build", before: null, after: build }));
+    const card = await screen.findByRole("region", { name: "Add the command build?" });
+    expect(within(card).getByLabelText("Now").textContent).toBe("No such command");
+    expect(within(card).getByLabelText("Proposed").textContent).toBe("cargo build --release\n\nThe release app.");
+    fireEvent.click(within(card).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(useHive.getState().notes?.[key("atlas")]?.commands).toEqual([test1, build]));
+    act(() => void fake.live.propose(session, key("atlas"), { kind: "command", name: "test", before: test1, after: null }));
+    expect(await screen.findByRole("region", { name: "Remove the command test?" })).toBeDefined();
   });
 });
