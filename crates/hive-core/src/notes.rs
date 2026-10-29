@@ -87,13 +87,30 @@ pub struct ProjectCommand {
 /// Whether a character in a command line is one the user cannot see as the shell will get it:
 /// a control character (Cc: Run in terminal types each as a key, and Esc, Ctrl+U or Tab edit the
 /// line), a format character (Cf, Unicode 17: the soft hyphen, zero-width characters, bidi marks,
-/// embeddings, overrides and isolates, and the tag characters that spell hidden text), or a line
-/// or paragraph separator (Zl, Zp). Review F2, the whole category at re-review RR3.
+/// embeddings, overrides and isolates, and the tag characters that spell hidden text), a line
+/// or paragraph separator (Zl, Zp), or any other default-ignorable character (the variation
+/// selectors, whose supplement carries a hidden byte each, the grapheme joiner, the Hangul
+/// fillers and the unassigned ignorables). Review F2, the whole category at re-review RR3, the
+/// default ignorables at the third round's T1. An emoji's presentation selector is left to
+/// [`first_unseen`].
 fn unseen(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
             '\u{AD}'
+                | '\u{34F}'
+                | '\u{115F}'..='\u{1160}'
+                | '\u{17B4}'..='\u{17B5}'
+                | '\u{180B}'..='\u{180D}'
+                | '\u{180F}'
+                | '\u{2065}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0D}'
+                | '\u{FFA0}'
+                | '\u{FFF0}'..='\u{FFF8}'
+                | '\u{E0000}'
+                | '\u{E0002}'..='\u{E001F}'
+                | '\u{E0080}'..='\u{E0FFF}'
                 | '\u{600}'..='\u{605}'
                 | '\u{61C}'
                 | '\u{6DD}'
@@ -117,9 +134,25 @@ fn unseen(c: char) -> bool {
         )
 }
 
+/// The first character of a line the card does not show: one [`unseen`], or an emoji's
+/// presentation selector (U+FE0E, U+FE0F) that does not follow a character the card shows. One
+/// after an emoji is how the emoji is drawn; a run of them, or one at the start, is hidden bits
+/// (third round T1).
+fn first_unseen(line: &str) -> Option<char> {
+    let selector = |c: char| matches!(c, '\u{FE0E}' | '\u{FE0F}');
+    let mut before: Option<char> = None;
+    for c in line.chars() {
+        if unseen(c) || selector(c) && before.is_none_or(selector) {
+            return Some(c);
+        }
+        before = Some(c);
+    }
+    None
+}
+
 /// A command as kept: its name and command line trimmed, each within its length, the command line
 /// one line (Run in terminal types it and may press Enter, so a line break would run what comes
-/// before it at once) holding no character the card does not show ([`unseen`]).
+/// before it at once) holding no character the card does not show ([`first_unseen`]).
 pub fn check_command(
     name: &str,
     command: &str,
@@ -139,7 +172,7 @@ pub fn check_command(
     if command.contains(['\r', '\n']) {
         return Err(format!("the command {name} must be one line"));
     }
-    if let Some(c) = command.chars().find(|&c| unseen(c)) {
+    if let Some(c) = first_unseen(command) {
         return Err(format!(
             "the command {name} holds a character a card cannot show, U+{:04X}",
             c as u32
@@ -381,6 +414,25 @@ mod tests {
                 "{code:x}"
             );
         }
+        // Every other default-ignorable character: the variation selectors, whose supplement
+        // carries a hidden byte each, the grapheme joiner and the Hangul fillers (third round T1).
+        for code in [
+            0xE0100, 0xE01EF, 0xFE00, 0xFE0D, 0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x17B4,
+            0x180B, 0x2065, 0xFFF0, 0xE0000, 0xE0FFF,
+        ] {
+            let c = char::from_u32(code).unwrap();
+            assert!(
+                check_command("t", &format!("cargo te{c}st"), "").is_err(),
+                "{code:x}"
+            );
+        }
+        // An emoji's presentation selector follows a character the card shows; a run of them,
+        // or one alone at the start, is hidden bits.
+        let (heart, emoji, text) = ('\u{2764}', '\u{FE0F}', '\u{FE0E}');
+        assert!(check_command("t", &format!("echo {heart}{emoji}"), "").is_ok());
+        assert!(check_command("t", &format!("echo {heart}{text} ok"), "").is_ok());
+        assert!(check_command("t", &format!("echo {heart}{emoji}{text}"), "").is_err());
+        assert!(check_command("t", &format!("{emoji}echo"), "").is_err());
         // A line as before still is, letters beyond ASCII among it.
         assert!(check_command("t", "cargo test -- --nocapture 'é ü' | Out-Host", "").is_ok());
     }
