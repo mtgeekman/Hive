@@ -98,6 +98,52 @@ describe("Phase 7b.7 review", () => {
     expect(fake.calls.filter((c) => c.startsWith(`terminalWrite ${key("atlas")}`))).toEqual([]);
   });
 
+  test("RR1: a second Run whose start lost to the first is still typed once the shell runs", async () => {
+    forgetScreens();
+    // A slow screen load, as xterm's first, and the running state arriving after the refusal.
+    setScreenMaker(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      return new FakeScreen();
+    });
+    fake.notesState[key("atlas")] = projectNotes("# Atlas", null, {
+      commands: [{ name: "test", command: "cargo test", description: "" }],
+    });
+    const listen = fake.onTerminalState.bind(fake);
+    vi.spyOn(fake, "onTerminalState").mockImplementation((h) => listen((info) => void setTimeout(() => h(info), 20)));
+    await atlas();
+    fireEvent.click(within(head()).getByRole("button", { name: "Notes" }));
+    const panel = await screen.findByRole("region", { name: "Notes for atlas" });
+    fireEvent.click(within(panel).getByRole("tab", { name: "Commands" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
+    const run = within(panel).getByRole("button", { name: "Run in terminal" });
+    fireEvent.click(run);
+    await act(() => new Promise((r) => setTimeout(r, 5)));
+    fireEvent.click(run);
+    await waitFor(() => expect(useHive.getState().terminals[key("atlas")]?.state.kind).toBe("running"));
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith(`terminalWrite ${key("atlas")}`))).toHaveLength(1));
+    expect(fake.calls.filter((c) => c.startsWith(`terminalStart ${key("atlas")}`))).toHaveLength(2);
+  });
+
+  test("RR4: a jump whose page was still loading when the view moved is not kept for a later visit", async () => {
+    await atlas();
+    await waitFor(() => expect(useHive.getState().messages["atlas-s0"]?.length ?? 0).toBeGreaterThan(2));
+    const oldest = useHive.getState().messages["atlas-s0"]![0]!;
+    const backTo = fake.backTo.bind(fake);
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(fake, "backTo").mockImplementation(async (...args) => {
+      await held;
+      return backTo(...args);
+    });
+    const jumped = useHive.getState().jumpTo("atlas-s0", oldest);
+    await waitFor(() => expect(fake.backTo).toHaveBeenCalled());
+    act(() => useHive.getState().back());
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("hive"));
+    release();
+    await act(() => jumped);
+    expect(useHive.getState().jump).toBeNull();
+  });
+
   test("F5: a line typed for Run in terminal is not dropped while a reload's replay is drawn", async () => {
     forgetScreens();
     setScreenMaker(async () => new FakeScreen(false));

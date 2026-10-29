@@ -1524,6 +1524,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     async jumpTo(session, message) {
       set({ messagesOpen: null });
       await get().reach(session, message.pos);
+      // Left while its page loaded: no transcript is there to take it, and a later visit must
+      // not jump (re-review RR4).
+      const view = get().view;
+      if (view.kind !== "session" || view.session !== session) return;
       set({ jump: { session, item: message.item, serial: ++jumps } });
     },
     jumpDone(serial) {
