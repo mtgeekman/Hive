@@ -65,11 +65,23 @@ export function TerminalDock({ project }: { project: string }) {
     };
   }, [open, exists, project]);
 
-  /** Starts the project's terminal; what went wrong, or null. */
+  /**
+   * Starts the project's terminal; what went wrong, or null. A start refused because another
+   * start of this terminal won is no problem: core says whether one runs (re-review RR1), and
+   * nothing is said over the shell that won (third round T3). A screen that cannot be drawn is a
+   * problem whatever runs.
+   */
   const begin = useCallback(async () => {
     const el = host.current;
     if (cwd === null || !el) return null;
-    const problem = await launch(project, cwd, el);
+    let problem = await launch(project, cwd, el);
+    if (problem !== null && problem !== NO_WEBGL) {
+      const runs = await ipc()
+        .terminals()
+        .then((all) => all.some((t) => t.project === project && t.state.kind === "running"))
+        .catch(() => false);
+      if (runs) problem = null;
+    }
     setProblem(problem);
     return problem;
   }, [project, cwd]);
@@ -98,17 +110,10 @@ export function TerminalDock({ project }: { project: string }) {
       if (!now.started && cwd !== null) {
         runStarted(now.serial);
         // A shell that did not start drops the run: one started later is not typed it (review F4).
-        // A start refused because another start of this terminal won is not that: core says
-        // whether one runs, and the run waits for it (re-review RR1).
+        // One that lost to another start of this terminal is no problem, and the run waits for
+        // the shell that won (begin).
         const serial = now.serial;
-        void begin().then(async (problem) => {
-          if (problem === null) return;
-          const runs = await ipc()
-            .terminals()
-            .then((all) => all.some((t) => t.project === project && t.state.kind === "running"))
-            .catch(() => false);
-          if (!runs) runDone(serial);
-        });
+        void begin().then((problem) => problem !== null && runDone(serial));
       }
       return;
     }
