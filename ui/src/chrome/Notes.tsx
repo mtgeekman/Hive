@@ -158,18 +158,37 @@ function Panel({ project, name }: { project: string; name: string }) {
     setStatus(problem === null ? { kind: "saved" } : null);
   };
 
-  // Notes changed elsewhere (a session's proposal the user accepted, Phase 7b.7) show here,
-  // unless typing waits to be saved or is on its way, which is the user's newer word: an older
-  // save answering while a newer one is on its way would put back older text (review F6). A link
-  // being typed in its field stays too.
+  // A proposal the user accepted (Phase 7b.7) wins over what is typed here for the part it
+  // changed (decided 2026-10-29): changed notes replace the text, and typing still waiting to be
+  // saved is dropped; a changed link replaces the field. A part it did not change keeps what is
+  // typed. Any other change of the kept notes, the answer to this panel's own save among them,
+  // shows only while nothing is typed or on its way: an older save answering while a newer one is
+  // on its way would put back older text (review F6), and a link being typed stays.
+  const accepted = useHive((s) => s.notesAccepted[project] ?? 0);
   const shown = useRef(kept);
+  const taken = useRef(accepted);
   useEffect(() => {
     const before = shown.current;
     shown.current = kept;
+    const proposal = accepted !== taken.current;
+    taken.current = accepted;
     if (kept === before) return;
-    if (pending.current === null && saving.current === 0) setText(kept?.text ?? "");
-    setLink((field) => (field.trim() === (before?.link ?? "") ? (kept?.link ?? "") : field));
-  }, [kept]);
+    const newText = kept?.text ?? "";
+    const newLink = kept?.link ?? "";
+    if (proposal && newText !== (before?.text ?? "")) {
+      if (pending.current) clearTimeout(pending.current.timer);
+      pending.current = null;
+      setText(newText);
+    } else if (pending.current === null && saving.current === 0) {
+      setText(newText);
+    }
+    if (proposal && newLink !== (before?.link ?? "")) {
+      setLink(newLink);
+      setLinkProblem(null);
+    } else {
+      setLink((field) => (field.trim() === (before?.link ?? "") ? newLink : field));
+    }
+  }, [kept, accepted]);
 
   // Closed or moved away from with typing not yet saved: saved now.
   useEffect(

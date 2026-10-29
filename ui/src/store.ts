@@ -178,6 +178,12 @@ export type HiveStore = {
   picked: Partial<Settings>;
   /** The user's notes on each project, by key (Phase 7b.4); null until read. */
   notes: Record<string, ProjectNotes> | null;
+  /**
+   * Each project's proposals accepted this run, counted (Phase 7b.7): an open notes panel tells
+   * a change the user accepted from the answer to its own save, and the accepted one wins over
+   * what is typed there (decided 2026-10-29).
+   */
+  notesAccepted: Record<string, number>;
   /** Why the notes could not be read, if they could not; the panel says so and edits nothing. */
   notesFailed: string | null;
   /** The project whose notes panel is open, if one is; it closes on a move to another project. */
@@ -921,6 +927,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     settings: null,
     picked: {},
     notes: null,
+    notesAccepted: {},
     notesFailed: null,
     notesOpen: null,
     search: null,
@@ -989,7 +996,12 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onPlanUsage(takeUsage),
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
         // An accepted proposal changed a project's notes (Phase 7b.7).
-        ipc().onNotes(({ project, notes }) => set({ notes: { ...get().notes, [project]: notes } })),
+        ipc().onNotes(({ project, notes }) =>
+          set({
+            notes: { ...get().notes, [project]: notes },
+            notesAccepted: { ...get().notesAccepted, [project]: (get().notesAccepted[project] ?? 0) + 1 },
+          }),
+        ),
         ipc().onPreviewUrl(previewLoading),
         ipc().onPreviewDriven(previewDriven),
       ]).then((settled) => {

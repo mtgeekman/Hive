@@ -212,6 +212,51 @@ describe("Phase 7b.7 review", () => {
     expect(box().value).toBe("abcd");
   });
 
+  /** Opens atlas's notes panel to edit, with its session in view; the session's id. */
+  async function notesOpen(text: string, link: string | null) {
+    fake.notesState[key("atlas")] = projectNotes(text, link);
+    await atlas();
+    const view = useHive.getState().view;
+    const session = view.kind === "session" ? view.session : "";
+    fireEvent.click(within(head()).getByRole("button", { name: "Notes" }));
+    const panel = await screen.findByRole("region", { name: "Notes for atlas" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
+    return { session, panel };
+  }
+
+  test("Deferred 1: an accepted notes proposal wins over typing not yet saved", async () => {
+    const { session, panel } = await notesOpen("# Old", "https://wiki.hive.localhost/atlas");
+    const box = () => within(panel).getByRole("textbox", { name: "Notes" }) as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: "# Typing" } });
+    act(() => void fake.live.propose(session, key("atlas"), { kind: "notes", before: "# Old", after: "# Accepted" }));
+    fireEvent.click(within(await screen.findByRole("region", { name: "Change the project's notes?" })).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(box().value).toBe("# Accepted"));
+    // The typing is dropped, not saved over the proposal once its wait ends.
+    await new Promise((r) => setTimeout(r, 800));
+    expect(fake.notesState[key("atlas")]?.text).toBe("# Accepted");
+    expect(box().value).toBe("# Accepted");
+  });
+
+  test("Deferred 1: an accepted link proposal wins over a link being typed, and leaves the notes' typing", async () => {
+    const { session, panel } = await notesOpen("# Old", "https://wiki.hive.localhost/atlas");
+    const field = () => within(panel).getByRole("textbox", { name: "Wiki page" }) as HTMLInputElement;
+    const box = () => within(panel).getByRole("textbox", { name: "Notes" }) as HTMLTextAreaElement;
+    fireEvent.change(field(), { target: { value: "https://wiki.hive.localhost/half" } });
+    fireEvent.change(box(), { target: { value: "# Typing" } });
+    act(() =>
+      void fake.live.propose(session, key("atlas"), {
+        kind: "link",
+        before: "https://wiki.hive.localhost/atlas",
+        after: "https://wiki.hive.localhost/new",
+      }),
+    );
+    fireEvent.click(within(await screen.findByRole("region", { name: "Change the project's wiki link?" })).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(field().value).toBe("https://wiki.hive.localhost/new"));
+    expect(box().value).toBe("# Typing");
+    await waitFor(() => expect(fake.notesState[key("atlas")]?.text).toBe("# Typing"));
+    expect(fake.notesState[key("atlas")]?.link).toBe("https://wiki.hive.localhost/new");
+  });
+
   test("F7: the list of your messages closes when the view moves, so Esc there is not taken", async () => {
     await atlas();
     await waitFor(() => expect(useHive.getState().messages["atlas-s0"]?.length ?? 0).toBeGreaterThan(0));
