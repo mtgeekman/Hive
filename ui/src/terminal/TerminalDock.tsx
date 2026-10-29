@@ -65,9 +65,13 @@ export function TerminalDock({ project }: { project: string }) {
     };
   }, [open, exists, project]);
 
-  const begin = useCallback(() => {
+  /** Starts the project's terminal; what went wrong, or null. */
+  const begin = useCallback(async () => {
     const el = host.current;
-    if (cwd !== null && el) void launch(project, cwd, el).then(setProblem);
+    if (cwd === null || !el) return null;
+    const problem = await launch(project, cwd, el);
+    setProblem(problem);
+    return problem;
   }, [project, cwd]);
 
   // The dock's key opened the dock: start the project's terminal if none runs, and give it the keys.
@@ -77,7 +81,7 @@ export function TerminalDock({ project }: { project: string }) {
     handled.current = asked;
     if (!open) return;
     if (running) void focus(project);
-    else if (!exists && cwd !== null) begin();
+    else if (!exists && cwd !== null) void begin();
   }, [asked, open, running, exists, cwd, project, begin]);
 
   // Run in terminal (Phase 7b.7, item 44): the dock is open; the project's terminal starts if none
@@ -93,7 +97,9 @@ export function TerminalDock({ project }: { project: string }) {
     if (!running) {
       if (!now.started && cwd !== null) {
         runStarted(now.serial);
-        begin();
+        // A shell that did not start drops the run: one started later is not typed it (review F4).
+        const serial = now.serial;
+        void begin().then((problem) => problem !== null && runDone(serial));
       }
       return;
     }
@@ -173,7 +179,7 @@ export function TerminalDock({ project }: { project: string }) {
         </span>
         <span className="terminal-actions">
           {open && exists && !running && cwd !== null && (
-            <button type="button" className="button" onClick={begin}>
+            <button type="button" className="button" onClick={() => void begin()}>
               Restart
             </button>
           )}
