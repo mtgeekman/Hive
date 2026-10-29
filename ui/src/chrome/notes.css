@@ -149,6 +149,28 @@
   color: var(--text);
 }
 
+/* The command line with Copy at its right edge, the line wrapping short of it. */
+.command-line {
+  position: relative;
+}
+
+.command-line .card-subject {
+  padding-right: 72px;
+}
+
+.command-copy {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+
+.command-copy:hover {
+  border-color: var(--edge-strong);
+  color: var(--text);
+}
+
 .command-description {
   margin: 0;
   font-size: 13px;

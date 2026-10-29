@@ -338,9 +338,12 @@ function Commands({ project }: { project: string }) {
           )}
           {shown !== null && (
             <div className="command-shown" aria-label={`Command ${shown.name}`} role="group">
-              <pre className="card-subject mono" aria-label="Command line">
-                {shown.command}
-              </pre>
+              <div className="command-line">
+                <pre className="card-subject mono" aria-label="Command line">
+                  {shown.command}
+                </pre>
+                <CopyCommand key={shown.name} command={shown.command} />
+              </div>
               {shown.description && <p className="command-description">{shown.description}</p>}
               <div className="card-actions">
                 <button
@@ -375,6 +378,26 @@ function Commands({ project }: { project: string }) {
 }
 
 const NO_COMMANDS: ProjectCommand[] = [];
+
+/** Copies a command's line to the clipboard, saying so for a moment after. */
+function CopyCommand({ command }: { command: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+  return (
+    <button
+      type="button"
+      className="code-copy command-copy"
+      aria-label="Copy the command line"
+      onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}
+    >
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
 
 function CommandForm({
   draft,

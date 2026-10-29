@@ -163,6 +163,18 @@ describe("item 44: the project's commands", () => {
     expect((within(panel).getByRole("checkbox", { name: "Run presses Enter" }) as HTMLInputElement).checked).toBe(true);
   });
 
+  test("Copy puts the shown command's line on the clipboard and says so", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const panel = await commandsOf();
+    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
+    const copy = within(panel).getByRole("button", { name: "Copy the command line" });
+    expect(copy.textContent).toBe("Copy");
+    fireEvent.click(copy);
+    expect(writeText).toHaveBeenCalledWith("cargo test --workspace");
+    await waitFor(() => expect(copy.textContent).toBe("Copied"));
+  });
+
   test("the user adds, changes and removes a command, and a refused one says why", async () => {
     const panel = await commandsOf();
     fireEvent.click(within(panel).getByRole("button", { name: "Add command" }));
