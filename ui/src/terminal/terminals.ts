@@ -54,8 +54,9 @@ type Instance = {
   /** The size the shell was last told, `colsxrows`; `null` when not known (after an attach). */
   told: string | null;
   /**
-   * Input is dropped while a replay is taken in: what the terminal answers to the queries in old
-   * output (the shell's start-up cursor query) must not reach the shell (review R3).
+   * The screen's input is dropped while a replay is taken in: what the terminal answers to the
+   * queries in old output (the shell's start-up cursor query) must not reach the shell (review
+   * R3). What `input` types for the user is not.
    */
   muted: boolean;
 };
@@ -108,13 +109,22 @@ function keep(screen: Screen, e: KeyboardEvent): boolean {
   return key !== "v";
 }
 
-/** Types `data` into the project's terminal as its screen would: in order with what it typed. */
+/**
+ * Types `data` into the project's terminal for the user (Run in terminal): in order with what the
+ * screen typed. It is not the screen's answer to old output, so a replay being taken in does not
+ * drop it (review F5).
+ */
 export async function input(project: string, data: string): Promise<void> {
-  type(await instance(project), data);
+  queue(await instance(project), data);
 }
 
+/** What the screen typed: dropped while muted. */
 function type(inst: Instance, data: string) {
   if (inst.muted) return;
+  queue(inst, data);
+}
+
+function queue(inst: Instance, data: string) {
   inst.pending += data;
   if (!inst.sending) void send(inst);
 }
