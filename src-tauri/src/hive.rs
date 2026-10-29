@@ -3,7 +3,7 @@
 //! rescans the session files every few seconds while the window is focused, and at once when
 //! it regains focus (decided at the Phase 4 open). What changes reaches the UI as events.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -173,25 +173,27 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         // The sessions whose preview may open any host, as the settings file keeps them (7b.6
         // review finding 2), and the notes store the project's tools work on (Phase 7b.7) go to
-        // the engine before any session the UI starts can call a tool.
-        let mut open = BTreeSet::new();
-        let mut notes = None;
+        // the engine before any session the UI starts can call a tool: before the state is
+        // filled, since a warm or a send waits on the fill and would otherwise reach the engine
+        // first, starting a process with no project tools for its life (7b.7 review F8).
+        let engine = scanned.engine.clone();
         scanned.state.fill(|| {
             let state = State::open(root, &layout_dir);
-            open = state.settings().open_sites;
-            notes = Some(state.notes_store());
+            let open = state.settings().open_sites;
+            let notes = state.notes_store();
+            tauri::async_runtime::block_on(async {
+                if let Err(e) = engine.open_sites(open).await {
+                    eprintln!(
+                        "hive: the sessions allowed any site were not given to the engine: {e}"
+                    );
+                }
+                if let Err(e) = engine.serve_notes(notes).await {
+                    eprintln!(
+                        "hive: the notes were not given to the engine, so no project tools: {e}"
+                    );
+                }
+            });
             Ok(Window::new(state))
-        });
-        let engine = scanned.engine.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = engine.open_sites(open).await {
-                eprintln!("hive: the sessions allowed any site were not given to the engine: {e}");
-            }
-            if let Some(notes) = notes
-                && let Err(e) = engine.serve_notes(notes).await
-            {
-                eprintln!("hive: the notes were not given to the engine, so no project tools: {e}");
-            }
         });
     });
 
