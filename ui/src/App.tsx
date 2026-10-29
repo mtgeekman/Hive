@@ -68,6 +68,9 @@ export function App() {
     useHive.getState().setSettingsOpen(false);
     // So is a link's menu: what it offers depends on the view (Phase 7b.6).
     useHive.getState().closeLinkMenu();
+    // And the list of the user's messages: left open, it would take the next Esc in another view
+    // (Phase 7b.7 review F7).
+    useHive.getState().closeMessages();
   }, [view]);
 
   useEffect(() => {
