@@ -2,7 +2,7 @@
 //! restarts. One versioned JSON file beside the layout (`settings.json` in the directory the
 //! shell passes, `%APPDATA%\Hive`).
 //!
-//! Loading never fails ([`crate::versioned`]: a missing file is the defaults, a file that cannot
+//! Loading never fails (`crate::versioned`: a missing file is the defaults, a file that cannot
 //! be read is moved aside, a newer Hive's file is read and never overwritten). Writes replace
 //! the file through a temporary one (`layout::write_whole`).
 

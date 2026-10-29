@@ -4,7 +4,7 @@
 //! (`notes.json` in the directory the shell passes, `%APPDATA%\Hive`), apart from it because notes
 //! can be long and the layout is written on every drag.
 //!
-//! Loading never fails ([`crate::versioned`]). Writes replace the file through a temporary one
+//! Loading never fails (`crate::versioned`). Writes replace the file through a temporary one
 //! (`layout::write_whole`).
 //!
 //! One store serves the window state (the notes panel) and the session engine (the project's
