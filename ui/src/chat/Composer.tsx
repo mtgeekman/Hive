@@ -30,6 +30,7 @@ import {
 import { rank } from "../palette/match";
 import { useHive } from "../store";
 import { ComposerGrip } from "./ComposerGrip";
+import { MessageJumps } from "./Jumps";
 import { tokens } from "./format";
 import {
   canSend,
@@ -318,147 +319,150 @@ export function Composer({ session }: { session: string }) {
         </div>
       )}
       {refused && <div className="composer-notice" role="alert">{refused}</div>}
-      <div className={`composer${allowed ? "" : " disabled"}`}>
-        <ComposerGrip input={input} onDrag={setDragged} />
-        {matches.length > 0 && (
-          <ul id={listId} className="slash-list" role="listbox" aria-label="Slash commands">
-            {matches.map((command, i) => (
-              <li
-                key={command.name}
-                id={optionId(i)}
-                role="option"
-                aria-selected={i === active}
-                className={i === active ? "active" : ""}
-                onPointerEnter={() => {
-                  setSelected(i);
-                  setMoved(true);
-                }}
-                // Keeps the focus in the message, so the list does not close before the click.
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => complete(command)}
-              >
-                <span className="slash-name mono">
-                  /{command.name}
-                  {command.hint && <span className="slash-hint"> {command.hint}</span>}
-                </span>
-                {command.description && <span className="slash-detail">{command.description}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-        {attached.length > 0 && (
-          <ul className="composer-attachments" aria-label="Attachments">
-            {attached.map((a, i) => (
-              <li key={`${a.name}-${i}`} className="attachment">
-                {a.name}
-                <button
-                  type="button"
-                  className="attachment-remove"
-                  aria-label={`Remove ${a.name}`}
-                  onClick={() => setAttached((now) => now.filter((_, j) => j !== i))}
+      <div className="composer-row">
+        <div className={`composer${allowed ? "" : " disabled"}`}>
+          <ComposerGrip input={input} onDrag={setDragged} />
+          {matches.length > 0 && (
+            <ul id={listId} className="slash-list" role="listbox" aria-label="Slash commands">
+              {matches.map((command, i) => (
+                <li
+                  key={command.name}
+                  id={optionId(i)}
+                  role="option"
+                  aria-selected={i === active}
+                  className={i === active ? "active" : ""}
+                  onPointerEnter={() => {
+                    setSelected(i);
+                    setMoved(true);
+                  }}
+                  // Keeps the focus in the message, so the list does not close before the click.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => complete(command)}
                 >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <textarea
-          ref={input}
-          className="composer-input"
-          aria-label="Message"
-          rows={2}
-          style={height === null ? undefined : { height }}
-          value={text}
-          disabled={!allowed}
-          placeholder={allowed ? placeholder(live, draft) : "This session is live in another window"}
-          aria-autocomplete="list"
-          aria-controls={matches.length > 0 ? listId : undefined}
-          aria-activedescendant={activeId}
-          onChange={(e) => {
-            setText(e.target.value);
-          }}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          onFocus={() => {
-            setFocused(true);
-            warm(session);
-          }}
-          onBlur={() => setFocused(false)}
-        />
-        <div className="composer-bar">
-          <button type="button" className="button bare" disabled={!allowed} onClick={() => picker.current?.click()}>
-            Attach
-          </button>
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            hidden
-            aria-label="Attach files"
+                  <span className="slash-name mono">
+                    /{command.name}
+                    {command.hint && <span className="slash-hint"> {command.hint}</span>}
+                  </span>
+                  {command.description && <span className="slash-detail">{command.description}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {attached.length > 0 && (
+            <ul className="composer-attachments" aria-label="Attachments">
+              {attached.map((a, i) => (
+                <li key={`${a.name}-${i}`} className="attachment">
+                  {a.name}
+                  <button
+                    type="button"
+                    className="attachment-remove"
+                    aria-label={`Remove ${a.name}`}
+                    onClick={() => setAttached((now) => now.filter((_, j) => j !== i))}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <textarea
+            ref={input}
+            className="composer-input"
+            aria-label="Message"
+            rows={2}
+            style={height === null ? undefined : { height }}
+            value={text}
+            disabled={!allowed}
+            placeholder={allowed ? placeholder(live, draft) : "This session is live in another window"}
+            aria-autocomplete="list"
+            aria-controls={matches.length > 0 ? listId : undefined}
+            aria-activedescendant={activeId}
             onChange={(e) => {
-              if (e.target.files) void add(e.target.files);
-              e.target.value = "";
+              setText(e.target.value);
             }}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+            onFocus={() => {
+              setFocused(true);
+              warm(session);
+            }}
+            onBlur={() => setFocused(false)}
           />
-          <select
-            aria-label="Model"
-            className="composer-select"
-            value={model}
-            disabled={!allowed}
-            onChange={(e) => setModel(session, e.target.value)}
-          >
-            <option value="">{live?.model ?? facts?.model ?? "Model"}</option>
-            {models.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Effort"
-            className="composer-select"
-            value={effort}
-            disabled={!allowed || efforts.length === 0}
-            onChange={(e) => setEffort(session, e.target.value)}
-          >
-            <option value="">{efforts.length === 0 ? "No effort levels" : "Default effort"}</option>
-            {efforts.map((level) => (
-              <option key={level} value={level}>
-                {effortLabel(level)}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Permission mode"
-            className="composer-select"
-            value={mode}
-            disabled={!allowed}
-            onChange={(e) => setMode(session, e.target.value)}
-          >
-            {MODES.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-          <span className="composer-readout mono">{readout}</span>
-          {busy && (
-            <button type="button" className="button" onClick={() => interrupt(session)}>
-              Stop
+          <div className="composer-bar">
+            <button type="button" className="button bare" disabled={!allowed} onClick={() => picker.current?.click()}>
+              Attach
             </button>
-          )}
-          {(!busy || text.trim() !== "" || attached.length > 0) && (
-            <button
-              type="button"
-              className="button accent"
-              disabled={!allowed || sending || (text.trim() === "" && attached.length === 0)}
-              onClick={() => void submit()}
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              aria-label="Attach files"
+              onChange={(e) => {
+                if (e.target.files) void add(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <select
+              aria-label="Model"
+              className="composer-select"
+              value={model}
+              disabled={!allowed}
+              onChange={(e) => setModel(session, e.target.value)}
             >
-              Send
-            </button>
-          )}
+              <option value="">{live?.model ?? facts?.model ?? "Model"}</option>
+              {models.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Effort"
+              className="composer-select"
+              value={effort}
+              disabled={!allowed || efforts.length === 0}
+              onChange={(e) => setEffort(session, e.target.value)}
+            >
+              <option value="">{efforts.length === 0 ? "No effort levels" : "Default effort"}</option>
+              {efforts.map((level) => (
+                <option key={level} value={level}>
+                  {effortLabel(level)}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Permission mode"
+              className="composer-select"
+              value={mode}
+              disabled={!allowed}
+              onChange={(e) => setMode(session, e.target.value)}
+            >
+              {MODES.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <span className="composer-readout mono">{readout}</span>
+            {busy && (
+              <button type="button" className="button" onClick={() => interrupt(session)}>
+                Stop
+              </button>
+            )}
+            {(!busy || text.trim() !== "" || attached.length > 0) && (
+              <button
+                type="button"
+                className="button accent"
+                disabled={!allowed || sending || (text.trim() === "" && attached.length === 0)}
+                onClick={() => void submit()}
+              >
+                Send
+              </button>
+            )}
+          </div>
         </div>
+        <MessageJumps session={session} />
       </div>
     </div>
   );

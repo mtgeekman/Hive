@@ -143,3 +143,57 @@ fn the_facts_carry_the_ten_newest_calls_newest_first() {
     assert_eq!(all.len(), 12);
     assert_eq!(facts.calls[0], all[11]);
 }
+
+// The messages the composer's Up, List and Down step through (item 45): the user's prompts, not
+// a slash command (the user's choice) nor a question's answer.
+
+#[test]
+fn the_users_messages_are_the_prompts_without_slash_commands_or_answers() {
+    use hive_core::transcript::open::OpenTranscript;
+
+    let mut text = transcript_line(
+        "user",
+        "p1",
+        None,
+        json!({"message": {"role": "user", "content": "First message\nwith more"}}),
+    );
+    text += &transcript_line(
+        "assistant",
+        "a1",
+        Some("p1"),
+        json!({"message": {"id": "m1", "model": "claude-opus-5-5", "role": "assistant",
+               "content": [{"type": "tool_use", "id": "q1", "name": "AskUserQuestion",
+                            "input": {"questions": [{"question": "Which?", "header": "Pick",
+                                       "options": [{"label": "A", "description": ""}], "multiSelect": false}]}}]}}),
+    );
+    text += &transcript_line(
+        "user",
+        "r1",
+        Some("a1"),
+        json!({"message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q1",
+               "content": "User has answered your questions: \"Which?\"=\"A\""}]}}),
+    );
+    text += &transcript_line(
+        "user",
+        "c1",
+        Some("r1"),
+        json!({"message": {"role": "user", "content": "<command-name>/effort</command-name>\n<command-message>effort</command-message>\n<command-args>low</command-args>"}}),
+    );
+    text += &transcript_line(
+        "user",
+        "p2",
+        Some("c1"),
+        json!({"message": {"role": "user", "content": "Second"}}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    fs::write(&path, text).unwrap();
+    let open = OpenTranscript::open(&path).unwrap();
+    let messages = open.model().user_messages();
+    let shown: Vec<(&str, &str)> = messages
+        .iter()
+        .map(|m| (m.item.as_str(), m.line.as_str()))
+        .collect();
+    assert_eq!(shown, [("line:p1", "First message"), ("line:p2", "Second")]);
+    assert!(messages[0].pos < messages[1].pos);
+}

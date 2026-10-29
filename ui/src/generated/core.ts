@@ -473,6 +473,21 @@ before: string,
  */
 found: string, after: string, };
 
+export type UserMessage = { item: string, 
+/**
+ * The item's file offset, for loading the page that holds it.
+ */
+pos: number, 
+/**
+ * Its first line with text, cut to [`MESSAGE_LINE_CHARS`] (ending in an ellipsis when cut);
+ * for a message of attachments only, how many it carried.
+ */
+line: string, 
+/**
+ * When it was written.
+ */
+time: string | null, };
+
 export type PlanUsage = { fiveHour: UsageWindow | null, sevenDay: UsageWindow | null, 
 /**
  * When Hive read it, in milliseconds since the Unix epoch.

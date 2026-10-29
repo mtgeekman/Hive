@@ -40,6 +40,132 @@
   font-size: 13px;
 }
 
+/* The composer's box, and beside it Up, List and Down through the user's messages (Phase 7b.7,
+   item 45): the box narrows to make room. */
+.composer-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.composer-row > .composer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.jumps {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+
+.jump {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.jump:hover:not(:disabled),
+.jump[aria-expanded="true"] {
+  border-color: var(--edge-strong);
+  color: var(--text);
+}
+
+.jump:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.jump-up::before,
+.jump-down::before {
+  content: "";
+  display: block;
+  width: 6px;
+  height: 6px;
+  margin: 0 auto;
+  border-left: 1.5px solid currentColor;
+  border-top: 1.5px solid currentColor;
+  transform: translateY(2px) rotate(45deg);
+}
+
+.jump-down::before {
+  transform: translateY(-2px) rotate(-135deg);
+}
+
+.jump-list::before {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 8px;
+  margin: 0 auto;
+  border-top: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  background: linear-gradient(currentColor, currentColor) center / 100% 1.5px no-repeat;
+}
+
+.jump-list-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  width: min(460px, 70vw);
+  padding: 6px;
+  border: 1px solid var(--card-edge);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+.jump-messages {
+  max-height: min(420px, 50vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.jump-message {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-soft);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jump-message:hover {
+  background: var(--ground);
+  color: var(--text);
+}
+
+.jump-message-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jump-message-time {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
 .composer {
   position: relative;
   border: 1px solid var(--edge-strong);

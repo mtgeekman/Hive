@@ -9,6 +9,7 @@
 //! live stream shares (protocol-findings p21), so live events can merge into the same items.
 
 mod build;
+mod messages;
 mod search;
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,7 @@ use ts_rs::TS;
 
 pub use build::{Diagnostics, SessionMeta, Transcript};
 pub(crate) use build::{command_output, patch_lines, text_of, tool_result_text};
+pub use messages::{MESSAGE_LINE_CHARS, UserMessage};
 pub use search::{SEARCH_HITS_MAX, Search, SearchHit};
 
 /// The most of a failed call's error a [`CallRecord`] carries, in characters.

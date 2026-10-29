@@ -388,6 +388,17 @@ impl Transcript {
         self.order.values().map(|&key| self.item(key))
     }
 
+    /// The messages the user typed and sent, in file order, as far as the history has been read
+    /// (Phase 7b.7, item 45): the prompts on the active branch ([`super::messages`]). Only the
+    /// items a prompt can be are made.
+    pub fn user_messages(&self) -> Vec<super::UserMessage> {
+        self.order
+            .values()
+            .filter(|key| matches!(key, Key::Line(_)))
+            .filter_map(|&key| super::messages::of(&self.item(key)))
+            .collect()
+    }
+
     /// The last `n` items, in file order.
     pub fn tail(&self, n: usize) -> Vec<Item> {
         let mut items: Vec<Item> = self

@@ -97,6 +97,7 @@ fn main() {
                 commands::set_commands,
                 commands::set_folded,
                 commands::search,
+                commands::user_messages,
                 commands::back_to,
                 commands::tool_calls,
                 commands::tool_call,

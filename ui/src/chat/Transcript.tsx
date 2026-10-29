@@ -31,6 +31,13 @@ function keyOf(line: Row): string {
   return line.kind === "item" ? line.item.id : line.id;
 }
 
+/** Where a row is in the file: its item's offset, an earlier attempt's first; a live row is last. */
+function posOf(line: Row): number {
+  if (line.kind === "item") return line.item.pos;
+  if (line.kind === "abandoned") return line.items[0]?.pos ?? Number.MAX_SAFE_INTEGER;
+  return Number.MAX_SAFE_INTEGER;
+}
+
 /** The items a row shows: its own, or an earlier attempt's. */
 function itemsOf(line: Row): string[] {
   return line.kind === "item" ? [line.item.id] : line.kind === "abandoned" ? line.items.map((i) => i.id) : [];
@@ -136,6 +143,9 @@ export function Transcript({
   // A search is of the session's own conversation, never of rows another view keeps.
   const search = useHive((s) => (rowsOf === undefined && s.search?.session === session ? s.search : null));
   const reach = useHive((s) => s.reach);
+  const setTop = useHive((s) => s.setTop);
+  // A jump to a message of the user's (Phase 7b.7, item 45): the session's own view only.
+  const jump = useHive((s) => (rowsOf === undefined && s.jump?.session === session ? s.jump : null));
   const setExpanded = useHive((s) => s.setExpanded);
   // A row opened or closed shows more text or less: the highlights are drawn again (re-review RR2).
   const expanded = useHive((s) => s.expanded);
@@ -228,6 +238,17 @@ export function Transcript({
   }, [hitKey, hitItem, lines, virtualizer, setExpanded, rowSession]);
   const found = useMemo(() => new Set((hits ?? []).map((h) => h.item)), [hits]);
 
+  // A jump to a message of the user's: its row put at the top once it is there, once each. Its
+  // page was loaded before the jump was asked.
+  const jumpedTo = useRef(0);
+  useLayoutEffect(() => {
+    if (!jump || jump.serial === jumpedTo.current) return;
+    const index = lines.findIndex((line) => itemsOf(line).includes(jump.item));
+    if (index < 0) return;
+    jumpedTo.current = jump.serial;
+    virtualizer.scrollToIndex(index, { align: "start" });
+  }, [jump, lines, virtualizer]);
+
   // The words found, highlighted in the rows drawn, the current match's row apart; drawn again
   // when the words, the match, the rows drawn, their items or what they show open change (review
   // RV12). The
@@ -270,11 +291,15 @@ export function Transcript({
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    const top = virtualizer.getVirtualItems().find((v) => v.end > el.scrollTop);
-    // Read from the element: this handler runs before the virtualizer's own, whose offset is
-    // still the one from the scroll event before.
+    // Read from the element: this handler runs before the virtualizer's own, whose offset and
+    // rows drawn are still the ones from the scroll event before; the row at the offset is found
+    // from the rows' measures, so a jump's row is the top at once (Phase 7b.7).
+    const top = virtualizer.getVirtualItemForOffset(el.scrollTop);
     const pinned = el.scrollHeight - el.clientHeight - el.scrollTop <= PINNED_WITHIN;
     place.current = { pinned, anchor: top ? String(top.key) : null };
+    // The row at the top, for the composer's Up and Down (Phase 7b.7): the session's own view.
+    const topLine = top ? lines[top.index] : undefined;
+    if (rowsOf === undefined && topLine) setTop(session, posOf(topLine));
     if (el.scrollTop < EARLIER_AT && state?.more && !state.loading && state.items.length > 0) {
       void earlier(session);
     }

@@ -11,7 +11,7 @@ use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
 use hive_core::notes::{ProjectCommand, ProjectNotes};
 use hive_core::overview::{CliStatus, Overview};
-use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall};
+use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall, UserMessage};
 use hive_core::settings::{LinkClick, Settings};
 use hive_core::side_job::TaskOutput;
 use hive_core::state::{Counters, SessionPage, SkillView};
@@ -329,6 +329,14 @@ pub async fn installed_fonts() -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn set_rail_open(hive: Hold<'_>, open: bool) -> Result<Settings, String> {
     hive.with_state(move |state| state.set_rail_open(open))
+        .await?
+}
+
+/// The messages the user typed and sent in an open session (Phase 7b.7): what the composer's Up,
+/// List and Down step through.
+#[tauri::command]
+pub async fn user_messages(hive: Hold<'_>, session: String) -> Result<Vec<UserMessage>, String> {
+    hive.with_window(move |window| window.user_messages(&session))
         .await?
 }
 

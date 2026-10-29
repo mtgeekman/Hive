@@ -99,6 +99,9 @@ export function App() {
         // finds them all (Phase 7b.4).
         e.preventDefault();
         if (view.kind === "session" && !paletteOpen) useHive.getState().openSearch(view.session);
+      } else if (e.key === "Escape" && useHive.getState().messagesOpen !== null && !paletteOpen && !e.defaultPrevented) {
+        // The list of the user's messages pops up over the composer: it goes first (Phase 7b.7).
+        useHive.getState().closeMessages();
       } else if (e.key === "Escape" && useHive.getState().notesOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // A project's notes panel sits over the sheet: it goes first.
         useHive.getState().closeNotes();

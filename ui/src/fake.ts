@@ -1035,6 +1035,19 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.pages = { ...fake.pages, [project]: { url, shown: page?.shown ?? false, asked: url } };
       drivenHandlers.forEach((h) => h({ project, url }));
     },
+    async userMessages(session) {
+      fake.calls.push(`userMessages ${session}`);
+      const items = open.get(session);
+      if (!items) throw `session ${session} is not open`;
+      // As core lists them: the prompts on the active branch, by their first line with text.
+      return items.flatMap((item) => {
+        if (item.body.kind !== "prompt" || item.abandoned) return [];
+        const first = item.body.text.split("\n").map((l) => l.trim()).find((l) => l !== "");
+        const n = item.body.attachments.length;
+        const line = first ?? (n === 1 ? "1 attachment" : `${n} attachments`);
+        return [{ item: item.id, pos: item.pos, line, time: item.time }];
+      });
+    },
     async toolCalls(session) {
       fake.calls.push(`toolCalls ${session}`);
       const items = open.get(session);

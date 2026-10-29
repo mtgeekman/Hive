@@ -27,6 +27,7 @@ use crate::notes::{self, NotesStore, ProjectCommand, ProjectNotes};
 use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::render::{
     CallRecord, Change, Item, PayloadRef, Search, SessionFacts, Skill, SkillTurn, ToolCall,
+    UserMessage,
 };
 use crate::settings::{
     self, CHAT_FONT_SIZES, COMPOSER_HEIGHTS, LinkClick, Settings, SettingsStore, TERMINAL_KEY,
@@ -815,6 +816,14 @@ impl Window {
         let shared = self.with(|s| s.session(id))?;
         let open = hold(&shared);
         Ok(open.model().search(query, open.history_done()))
+    }
+
+    /// The messages the user typed and sent in an open session, as far as it has been read
+    /// (Phase 7b.7, item 45): what the composer's Up, List and Down step through.
+    pub fn user_messages(&self, id: &str) -> Result<Vec<UserMessage>, String> {
+        let shared = self.with(|s| s.session(id))?;
+        let open = hold(&shared);
+        Ok(open.model().user_messages())
     }
 
     /// The items of an open session from file offset `from` up to `before` (the first item the

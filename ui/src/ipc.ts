@@ -35,6 +35,7 @@ import type {
   Whereabouts,
   ProjectCommand,
   ProjectNotes,
+  UserMessage,
   Search,
 } from "./generated/core";
 
@@ -120,6 +121,8 @@ export interface Ipc {
   search(session: string, query: string): Promise<Search>;
   /** An open session's items from `from` up to `before`, with a few above: a jump to a match far above. */
   backTo(session: string, from: number, before: number): Promise<SessionPage>;
+  /** The messages the user typed and sent in an open session (Phase 7b.7): what Up, List and Down step through. */
+  userMessages(session: string): Promise<UserMessage[]>;
   /** An open session's tool calls, slim: its table and timeline. */
   toolCalls(session: string): Promise<CallRecord[]>;
   /** One tool call of an open session, whole: the inspector's. */
@@ -336,6 +339,7 @@ export const tauriIpc: Ipc = {
   onNotes: (handler) => subscribe("notes-changed", handler),
   setOpenSite: (session, open) => invoke("set_open_site", { session, open }),
   setFolded: (key, part, folded) => invoke("set_folded", { key, part, folded }),
+  userMessages: (session) => invoke("user_messages", { session }),
   quit: () => invoke("quit"),
   terminalStart: (project, cwd, cols, rows, output) =>
     invoke("terminal_start", { project, cwd, cols, rows, output: outputChannel(output) }),

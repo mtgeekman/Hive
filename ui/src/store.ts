@@ -35,6 +35,7 @@ import {
   type Whereabouts,
   type PanelPart,
   type ProjectCommand,
+  type UserMessage,
   type ProjectNotes,
   type SearchHit,
 } from "./generated/core";
@@ -240,6 +241,14 @@ export type HiveStore = {
   choices: Record<string, Choices>;
   /** The user asked to close Hive while a turn ran, a card waited or a terminal ran a command. */
   closeAsked: CloseAsked | null;
+  /** Each open session's messages from the user, for Up, List and Down (Phase 7b.7, item 45). */
+  messages: Record<string, UserMessage[]>;
+  /** Each session's row at the top of its view, by its item's file offset, as last scrolled. */
+  tops: Record<string, number>;
+  /** A jump to a message of the user's, for the session's transcript to scroll to. */
+  jump: { session: string; item: string; serial: number } | null;
+  /** The session whose list of the user's messages is open, if one is. */
+  messagesOpen: string | null;
   /** Each open session's facts (model, context, branch, changed files, side jobs). */
   facts: Record<string, SessionFacts>;
   /** What the sheet over the conversation shows, for the session it was opened in. */
@@ -415,6 +424,12 @@ export type HiveStore = {
    * then Enter when `pressEnter`, or leaves it for the user to run.
    */
   runCommand(project: string, line: string, pressEnter: boolean): void;
+  /** The row at the top of a session's view is now the item at file offset `pos`. */
+  setTop(session: string, pos: number): void;
+  /** Goes to a message of the user's: its page loaded if it is above the rows shown, then its row at the top. */
+  jumpTo(session: string, message: UserMessage): Promise<void>;
+  openMessages(session: string): void;
+  closeMessages(): void;
   /** The dock started the terminal for run `serial`. */
   runStarted(serial: number): void;
   /** The dock typed run `serial`: it is done. */
@@ -472,6 +487,8 @@ export const useHive = create<HiveStore>()((set, get) => {
   const noteSaves = new Map<string, { sent: number; taken: number }>();
   /** Run in terminal's runs, counted, so each is told from the next (Phase 7b.7). */
   let runs = 0;
+  /** Jumps to a message, counted, so the same message can be jumped to twice. */
+  let jumps = 0;
 
   /**
    * Saves a project's notes or its commands, either answering with the whole of what is kept: in
@@ -782,13 +799,25 @@ export const useHive = create<HiveStore>()((set, get) => {
     });
   }
 
-  /** An open session's facts, fetched again whenever its items are. */
+  /** An open session's facts, fetched again whenever its items are, and the user's messages with them. */
   async function fetchFacts(session: string) {
+    void fetchMessages(session);
     try {
       const facts = await ipc().facts(session);
       set({ facts: { ...get().facts, [session]: facts } });
     } catch (e) {
       // A session shown only in the Focus view has no chat to say it in (review RV9).
+      if (get().sessions[session]) patchSession(session, { error: errorText(e) });
+      else set({ error: errorText(e) });
+    }
+  }
+
+  /** An open session's messages from the user (Phase 7b.7, item 45). */
+  async function fetchMessages(session: string) {
+    try {
+      const messages = await ipc().userMessages(session);
+      set({ messages: { ...get().messages, [session]: messages } });
+    } catch (e) {
       if (get().sessions[session]) patchSession(session, { error: errorText(e) });
       else set({ error: errorText(e) });
     }
@@ -932,6 +961,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     dockHeight: DOCK_HEIGHT,
     terminalAsked: 0,
     terminalRun: null,
+    messages: {},
+    tops: {},
+    jump: null,
+    messagesOpen: null,
 
     start() {
       let stopped = false;
@@ -1482,6 +1515,20 @@ export const useHive = create<HiveStore>()((set, get) => {
     runCommand(project, line, pressEnter) {
       const data = pressEnter ? `${line}\r` : line;
       set({ dockOpen: true, terminalRun: { project, data, serial: ++runs, started: false } });
+    },
+    setTop(session, pos) {
+      if (get().tops[session] !== pos) set({ tops: { ...get().tops, [session]: pos } });
+    },
+    async jumpTo(session, message) {
+      set({ messagesOpen: null });
+      await get().reach(session, message.pos);
+      set({ jump: { session, item: message.item, serial: ++jumps } });
+    },
+    openMessages(session) {
+      set({ messagesOpen: session });
+    },
+    closeMessages() {
+      set({ messagesOpen: null });
     },
     runStarted(serial) {
       const run = get().terminalRun;

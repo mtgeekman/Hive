@@ -328,3 +328,68 @@ describe("item 41: the tool calls section lists the newest calls", () => {
     expect(within(panel).getByRole("button", { name: "Tool calls on a timeline" })).toBeDefined();
   });
 });
+
+describe("item 45: Up, List and Down through your messages", () => {
+  const group = () => screen.getByRole("group", { name: "Your messages" });
+  const button = (name: string) => within(group()).getByRole("button", { name }) as HTMLButtonElement;
+
+  /** Opens atlas's session and waits for its messages from core. */
+  async function atlasMessages() {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().messages["atlas-s0"]?.length ?? 0).toBeGreaterThan(2));
+    return useHive.getState().messages["atlas-s0"]!;
+  }
+
+  test("List shows every message of yours, the newest last, and picking one jumps to it", async () => {
+    const messages = await atlasMessages();
+    expect(messages.every((m) => !m.line.startsWith("/"))).toBe(true);
+    fireEvent.click(button("List your messages"));
+    const list = screen.getByRole("dialog", { name: "Your messages in this session" });
+    const rows = within(list).getAllByRole("button");
+    expect(rows).toHaveLength(messages.length);
+    expect(rows.at(-1)!.textContent).toContain(messages.at(-1)!.line);
+    expect(button("List your messages").getAttribute("aria-expanded")).toBe("true");
+    // The oldest is far above the rows loaded: its page is loaded, then its row is jumped to.
+    fireEvent.click(rows[0]!);
+    await waitFor(() => expect(useHive.getState().jump).toMatchObject({ session: "atlas-s0", item: messages[0]!.item }));
+    expect(useHive.getState().messagesOpen).toBeNull();
+    expect(fake.calls.some((c) => c.startsWith("backTo atlas-s0"))).toBe(true);
+    const items = useHive.getState().sessions["atlas-s0"]!.items;
+    expect(items.some((i) => i.id === messages[0]!.item)).toBe(true);
+  });
+
+  test("Up and Down step from the row at the top of the view, and go grey with nothing that way", async () => {
+    const messages = await atlasMessages();
+    // No top known yet (the view at its end): Up goes to the newest; nothing is below.
+    expect(button("Your next message").disabled).toBe(true);
+    fireEvent.click(button("Your previous message"));
+    await waitFor(() => expect(useHive.getState().jump?.item).toBe(messages.at(-1)!.item));
+
+    const middle = messages[Math.floor(messages.length / 2)]!;
+    act(() => useHive.getState().setTop("atlas-s0", middle.pos));
+    const at = messages.indexOf(middle);
+    fireEvent.click(button("Your previous message"));
+    await waitFor(() => expect(useHive.getState().jump?.item).toBe(messages[at - 1]!.item));
+    fireEvent.click(button("Your next message"));
+    await waitFor(() => expect(useHive.getState().jump?.item).toBe(messages[at + 1]!.item));
+
+    act(() => useHive.getState().setTop("atlas-s0", messages[0]!.pos));
+    expect(button("Your previous message").disabled).toBe(true);
+    expect(button("Your next message").disabled).toBe(false);
+  });
+
+  test("Esc closes the list before the search bar, and a press elsewhere closes it too", async () => {
+    await atlasMessages();
+    act(() => useHive.getState().openSearch("atlas-s0"));
+    fireEvent.click(button("List your messages"));
+    expect(screen.getByRole("dialog", { name: "Your messages in this session" })).toBeDefined();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Your messages in this session" })).toBeNull();
+    expect(useHive.getState().search).not.toBeNull();
+
+    fireEvent.click(button("List your messages"));
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("dialog", { name: "Your messages in this session" })).toBeNull();
+  });
+});
