@@ -1,7 +1,8 @@
 //! The session engine: Hive's own `claude` processes and everything live about them.
 //!
 //! One owner task holds the process driver and every live session's state (process, turn,
-//! permission and question cards, prompts on their way, spend, context, effort level, Remote
+//! permission and question cards, the preview's site cards, proposals to change the project's
+//! notes, prompts on their way, spend, context, effort level, Remote
 //! Control, side jobs, the text streaming in), so nothing waits on a child while holding the
 //! window's state. The
 //! shell talks to it through an [`Engine`] handle and gets [`Update`]s back.
@@ -88,8 +89,9 @@ pub struct EngineConfig {
     pub check_before_resume: bool,
     /// Last say over a child's options, for tests (which fixture fake-claude replays).
     pub customize: Option<Customize>,
-    /// Serves the preview tools to each process (Phase 7b.6): the shell, which runs them, says
-    /// so; with it off, `initialize` names no server, as before.
+    /// Serves Hive's tool servers to each process: the preview tools (Phase 7b.6) and, for a
+    /// process started with a project, the project's notes tools (Phase 7b.7). The shell, which
+    /// runs the preview tools, says so; with it off, `initialize` names no server, as before.
     pub host_tools: bool,
 }
 

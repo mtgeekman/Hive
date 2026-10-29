@@ -152,7 +152,7 @@ fn first_unseen(line: &str) -> Option<char> {
 
 /// A command as kept: its name and command line trimmed, each within its length, the command line
 /// one line (Run in terminal types it and may press Enter, so a line break would run what comes
-/// before it at once) holding no character the card does not show ([`first_unseen`]).
+/// before it at once) holding no character the card does not show (`first_unseen`).
 pub fn check_command(
     name: &str,
     command: &str,

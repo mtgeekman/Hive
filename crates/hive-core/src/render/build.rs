@@ -389,8 +389,8 @@ impl Transcript {
     }
 
     /// The messages the user typed and sent, in file order, as far as the history has been read
-    /// (Phase 7b.7, item 45): the prompts on the active branch ([`super::messages`]). Only the
-    /// items that are prompts are made, as [`Self::item`] reads a line item's last line (review
+    /// (Phase 7b.7, item 45): the prompts on the active branch (`render::messages`). Only the
+    /// items that are prompts are made, as `Self::item` reads a line item's last line (review
     /// F9: the list is asked with each refresh of a session's facts).
     pub fn user_messages(&self) -> Vec<super::UserMessage> {
         self.order
