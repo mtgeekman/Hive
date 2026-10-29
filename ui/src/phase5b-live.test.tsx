@@ -74,6 +74,7 @@ function liveState(patch: Partial<LiveState>): LiveState {
     refused: null,
     info: null,
     sites: [],
+    proposals: [],
     ...patch,
   };
 }

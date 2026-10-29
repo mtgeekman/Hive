@@ -41,6 +41,8 @@ mod phase7b6_review_tests;
 #[cfg(test)]
 mod phase7b6_tests;
 #[cfg(test)]
+mod phase7b7_tests;
+#[cfg(test)]
 mod phase7b_tests;
 pub mod pool;
 #[cfg(test)]
@@ -127,6 +129,12 @@ pub struct Target {
     /// The user agreed to resume although live status is unknown (spec Defaults, Collisions).
     #[serde(default)]
     pub resume_unknown: bool,
+    /// The project's key, which its notes are kept by (Phase 7b.7): the shell fills it in
+    /// (`State::project_key_at`), never the UI, and the project's tools read and propose that
+    /// project's notes. With none, Hive does not serve those tools to the process.
+    #[serde(skip_deserializing)]
+    #[ts(skip)]
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
@@ -308,6 +316,9 @@ pub struct LiveState {
     /// The preview's site cards (Phase 7b.6, item 34): a page the session asked to open on a host
     /// that is not this machine's, waiting for the user's leave.
     pub sites: Vec<SiteCard>,
+    /// Changes the session proposed to its project's notes (Phase 7b.7, item 43), waiting for the
+    /// user's Accept or Decline.
+    pub proposals: Vec<ProposalCard>,
 }
 
 /// A session asked the preview pane to open a page on a host that is not this machine's: the
@@ -321,6 +332,43 @@ pub struct SiteCard {
     pub host: String,
     pub url: String,
     pub since_ms: u64,
+}
+
+/// A change a session proposed to its project's notes through the project's tools (Phase 7b.7,
+/// item 43, decided 2026-10-28): nothing is written before the user accepts it, and Accept is
+/// refused when what it replaces changed since (the user edited the notes meanwhile).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalCard {
+    /// The `mcp_message` request the call came in, which the answer goes to.
+    pub request_id: String,
+    /// The project whose notes it changes, by key.
+    pub project: String,
+    pub change: Proposed,
+    pub since_ms: u64,
+}
+
+/// What a proposal changes: what it replaces, as it read when proposed, and what it would be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Proposed {
+    /// The notes' whole text.
+    Notes { before: String, after: String },
+    /// The wiki link; none is no link.
+    Link {
+        before: Option<String>,
+        after: Option<String>,
+    },
+}
+
+impl Proposed {
+    /// The change would leave things as they are.
+    pub fn changes_nothing(&self) -> bool {
+        match self {
+            Proposed::Notes { before, after } => before == after,
+            Proposed::Link { before, after } => before == after,
+        }
+    }
 }
 
 /// The user's word on a site card (Phase 7b.6; Always allow from the 7b.6 review, decided
@@ -388,12 +436,13 @@ impl LiveState {
             context_failed: None,
             remote: None,
             sites: Vec::new(),
+            proposals: Vec::new(),
         }
     }
 
-    /// Waiting on the user: a permission card or a site card is open.
+    /// Waiting on the user: a permission card, a site card or a proposal is open.
     pub fn needs_you(&self) -> bool {
-        !self.cards.is_empty() || !self.sites.is_empty()
+        !self.cards.is_empty() || !self.sites.is_empty() || !self.proposals.is_empty()
     }
 }
 
@@ -598,6 +647,12 @@ pub enum Update {
     Context(Box<ContextBreakdown>),
     /// A session called a preview tool: the shell runs it and answers.
     Preview(Box<PreviewCall>),
+    /// A project's notes changed as the user accepted a session's proposal (Phase 7b.7): what
+    /// they read now, for an open notes panel.
+    Notes {
+        project: String,
+        notes: crate::notes::ProjectNotes,
+    },
 }
 
 /// What fills a session's context, as its process reported it (Phase 7b.3): the CLI's
@@ -769,6 +824,14 @@ enum Command {
     },
     /// The sessions whose preview may open any host, as Hive's settings hold them.
     OpenSites(BTreeSet<String>),
+    /// The notes store the window state holds, for the project's tools.
+    ServeNotes(crate::notes::Shared),
+    /// The user's Accept or Decline on a proposal card.
+    AnswerProposal {
+        session: String,
+        request_id: String,
+        accept: bool,
+    },
 }
 
 /// The handle the shell holds. Cloning it is cheap; the engine runs until every handle is gone.
@@ -905,6 +968,30 @@ impl Engine {
     /// settings hold them: given at the start and whenever the user changes one.
     pub async fn open_sites(&self, sessions: BTreeSet<String>) -> Result<(), String> {
         self.call(Command::OpenSites(sessions)).await
+    }
+
+    /// The notes store the window state holds (Phase 7b.7): from then on, a process started with
+    /// a project (`Target::project`) is served the project's tools, which read and propose that
+    /// project's notes.
+    pub async fn serve_notes(&self, notes: crate::notes::Shared) -> Result<(), String> {
+        self.call(Command::ServeNotes(notes)).await
+    }
+
+    /// The user's word on a proposal card. Accepted, the change is written, unless what it
+    /// replaces changed since it was proposed: then nothing is, and the refusal says so. Either
+    /// way the session is told the outcome.
+    pub async fn answer_proposal(
+        &self,
+        session: &str,
+        request_id: &str,
+        accept: bool,
+    ) -> Result<(), String> {
+        self.call(Command::AnswerProposal {
+            session: session.to_owned(),
+            request_id: request_id.to_owned(),
+            accept,
+        })
+        .await
     }
 
     pub async fn set_model(&self, session: &str, model: &str) -> Result<(), String> {
@@ -1052,6 +1139,7 @@ mod tests {
             effort: None,
             mode: Some("plan".into()),
             resume_unknown: false,
+            project: None,
         };
         let config = EngineConfig::new("claude".into());
         let tail = |t: &Target| {

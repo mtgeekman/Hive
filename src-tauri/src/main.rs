@@ -68,6 +68,7 @@ fn main() {
                 commands::send,
                 commands::answer,
                 commands::answer_site,
+                commands::answer_proposal,
                 commands::set_open_site,
                 commands::interrupt,
                 commands::set_model,

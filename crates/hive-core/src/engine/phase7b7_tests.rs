@@ -1,0 +1,233 @@
+//! Phase 7b.7 in the engine (item 43): the project's tools on a second server, `hive-project`,
+//! beside the preview's (p37 on 2.1.311). `initialize` names it when the session has a project's
+//! notes; its asks are allowed with no card; the notes are read at once; a proposal that changes
+//! something waits on a proposal card, which needs the user, and one that changes nothing is told
+//! so; a cancel, the turn's end and the process's end withdraw the cards.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use hive_protocol::{AnswerBody, Event, PermissionAnswer, parse};
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+
+use super::Proposed;
+use super::phase7b6_tests::{answered, replied};
+use super::session::LiveSession;
+use crate::notes::{self, NotesStore};
+use crate::project_tools::{SERVER, UNCHANGED};
+
+const PROJECT: &str = "E:\\marigold";
+
+fn project_mcp(request_id: &str, message: Value) -> Event {
+    parse(
+        &json!({"type": "control_request", "request_id": request_id,
+                "request": {"subtype": "mcp_message", "server_name": SERVER, "message": message}})
+        .to_string(),
+    )
+}
+
+fn project_call(request_id: &str, id: u64, name: &str, arguments: Value) -> Event {
+    project_mcp(
+        request_id,
+        json!({"method": "tools/call", "jsonrpc": "2.0", "id": id,
+               "params": {"name": name, "arguments": arguments}}),
+    )
+}
+
+fn turn_ends() -> Event {
+    parse(r#"{"type":"result","subtype":"success","session_id":"s"}"#)
+}
+
+/// A session whose project has notes, its process up: what `initialize` sent, and the store.
+fn with_notes(text: &str) -> (tempfile::TempDir, LiveSession, Value, notes::Shared) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = NotesStore::load(dir.path());
+    store
+        .keep(PROJECT, text.into(), "https://wiki.example/m")
+        .unwrap();
+    let store = Arc::new(Mutex::new(store));
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.notes_at = Some((PROJECT.into(), store.clone()));
+    let sent = match s.spawned(7, true, now).as_slice() {
+        [super::session::Effect::Send(request)] => request.to_value(),
+        other => panic!("{other:?}"),
+    };
+    (dir, s, sent, store)
+}
+
+fn text_of(reply: &Value) -> &str {
+    reply["result"]["content"][0]["text"].as_str().unwrap()
+}
+
+#[test]
+fn initialize_names_both_servers_when_the_session_has_a_projects_notes() {
+    let (_dir, _, sent, _) = with_notes("# Marigold");
+    assert_eq!(
+        sent["request"]["sdkMcpServers"],
+        json!(["hive-preview", "hive-project"]),
+        "in p37's order"
+    );
+    let (_, preview_only) = super::phase7b6_tests::live(true, Instant::now());
+    assert_eq!(
+        preview_only["request"]["sdkMcpServers"],
+        json!(["hive-preview"])
+    );
+}
+
+#[test]
+fn the_project_servers_asks_are_allowed_with_no_card() {
+    let (_dir, mut s, _, _) = with_notes("# Marigold");
+    let ask = parse(
+        &json!({"type": "control_request", "request_id": "p1", "request": {
+            "subtype": "can_use_tool", "tool_name": "mcp__hive-project__propose_notes",
+            "mcp_server": {"name": SERVER, "source": "sdk"}, "display_name": "Propose Notes",
+            "input": {"text": "x"}, "tool_use_id": "toolu_1", "server_policy_ask_only": true}})
+        .to_string(),
+    );
+    match answered(&s.on_event(ask, Instant::now())) {
+        (id, AnswerBody::Permission(PermissionAnswer::Allow { .. })) => assert_eq!(id, "p1"),
+        other => panic!("{other:?}"),
+    }
+    assert!(s.state.cards.is_empty() && !s.state.needs_you());
+}
+
+#[test]
+fn the_notes_are_read_at_once_from_the_store() {
+    let (_dir, mut s, _, store) = with_notes("# Marigold\nStart with npm run dev.");
+    let now = Instant::now();
+    let list = s.on_event(
+        project_mcp(
+            "m1",
+            json!({"method": "tools/list", "jsonrpc": "2.0", "id": 1}),
+        ),
+        now,
+    );
+    assert_eq!(
+        replied(&list, "m1")["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    let read = s.on_event(project_call("c1", 2, "read_notes", json!({})), now);
+    assert_eq!(
+        text_of(&replied(&read, "c1")),
+        "Wiki link: https://wiki.example/m\n\nNotes (Markdown):\n# Marigold\nStart with npm run dev."
+    );
+    // The store is read at each call: the user's edit since is what the next read answers.
+    store.lock().keep(PROJECT, "# Edited".into(), "").unwrap();
+    let again = s.on_event(project_call("c2", 3, "read_notes", json!({})), now);
+    assert_eq!(
+        text_of(&replied(&again, "c2")),
+        "Wiki link: none\n\nNotes (Markdown):\n# Edited"
+    );
+}
+
+#[test]
+fn a_proposal_waits_on_a_card_and_one_that_changes_nothing_is_told_so() {
+    let (_dir, mut s, _, _) = with_notes("# Marigold");
+    let now = Instant::now();
+    let waits = s.on_event(
+        project_call(
+            "c1",
+            2,
+            "propose_notes",
+            json!({"text": "# Marigold\n- probe done"}),
+        ),
+        now,
+    );
+    assert!(waits.is_empty(), "no answer until the user's");
+    assert_eq!(s.state.proposals.len(), 1);
+    let card = &s.state.proposals[0];
+    assert_eq!(
+        (card.request_id.as_str(), card.project.as_str()),
+        ("c1", PROJECT)
+    );
+    assert_eq!(
+        card.change,
+        Proposed::Notes {
+            before: "# Marigold".into(),
+            after: "# Marigold\n- probe done".into()
+        }
+    );
+    assert!(s.state.needs_you() && s.slot().blocked);
+
+    let same = s.on_event(
+        project_call(
+            "c2",
+            3,
+            "propose_wiki_link",
+            json!({"link": "https://wiki.example/m"}),
+        ),
+        now,
+    );
+    assert_eq!(text_of(&replied(&same, "c2")), UNCHANGED);
+    assert_eq!(s.state.proposals.len(), 1, "no card for no change");
+
+    let (id, taken) = s.take_proposal("c1").unwrap();
+    assert_eq!((id, taken.request_id.as_str()), (json!(2), "c1"));
+    assert!(s.state.proposals.is_empty() && !s.state.needs_you());
+    assert!(s.take_proposal("c1").is_err(), "answered once");
+}
+
+#[test]
+fn a_cancel_on_the_project_server_drops_its_card_and_one_on_the_preview_server_does_not() {
+    let (_dir, mut s, _, _) = with_notes("# Marigold");
+    let now = Instant::now();
+    s.on_event(
+        project_call("c1", 2, "propose_wiki_link", json!({"link": ""})),
+        now,
+    );
+    assert_eq!(s.state.proposals.len(), 1);
+    // JSON-RPC ids are each server's own: the preview's call 2 is not this one.
+    let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                        "params": {"requestId": 2, "reason": "aborted"}});
+    s.on_event(super::phase7b6_tests::mcp("x1", cancel.clone()), now);
+    assert_eq!(s.state.proposals.len(), 1);
+    let reply = s.on_event(project_mcp("x2", cancel), now);
+    assert_eq!(
+        replied(&reply, "x2"),
+        json!({"jsonrpc": "2.0", "result": {}})
+    );
+    assert!(s.state.proposals.is_empty());
+    assert!(s.take_proposal("c1").is_err());
+}
+
+#[test]
+fn a_proposal_card_ends_with_its_turn_and_with_the_process() {
+    let (_dir, mut s, _, _) = with_notes("# Marigold");
+    let now = Instant::now();
+    s.on_event(
+        project_call("c1", 2, "propose_notes", json!({"text": "# New"})),
+        now,
+    );
+    s.on_event(turn_ends(), now);
+    assert!(s.state.proposals.is_empty(), "the card went with its turn");
+    assert!(s.take_proposal("c1").is_err());
+
+    s.on_event(
+        project_call("c2", 3, "propose_notes", json!({"text": "# New"})),
+        now,
+    );
+    s.exited(None, now);
+    assert!(s.state.proposals.is_empty());
+    assert!(s.take_proposal("c2").is_err());
+}
+
+#[test]
+fn the_project_server_is_refused_to_a_session_with_no_notes() {
+    let (mut s, _) = super::phase7b6_tests::live(true, Instant::now());
+    let effects = s.on_event(
+        project_call("c1", 2, "read_notes", json!({})),
+        Instant::now(),
+    );
+    match answered(&effects) {
+        (id, AnswerBody::Error(why)) => {
+            assert_eq!(id, "c1");
+            assert!(why.contains("hive-project"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+}

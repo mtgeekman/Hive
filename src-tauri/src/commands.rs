@@ -399,15 +399,28 @@ pub fn live_states(hive: Hold<'_>) -> Vec<LiveState> {
     hive.engine().states()
 }
 
+/// A session's start with its project's key, by core's rule (`State::project_key_at`), which the
+/// UI never sends: the project's tools read and propose that project's notes (Phase 7b.7).
+async fn with_project(hive: &Hold<'_>, mut target: Target) -> Result<Target, String> {
+    let cwd = target.cwd.clone();
+    let key = hive
+        .with_state(move |state| state.project_key_at(&cwd))
+        .await?;
+    target.project = Some(key);
+    Ok(target)
+}
+
 /// Starts the session's process unless one runs: the composer got focus (pre-warm).
 #[tauri::command]
 pub async fn warm(hive: Hold<'_>, target: Target) -> Result<(), String> {
+    let target = with_project(&hive, target).await?;
     hive.engine().warm(target).await
 }
 
 /// Sends a message, starting or resuming the session's process first if none runs.
 #[tauri::command]
 pub async fn send(hive: Hold<'_>, target: Target, message: Outgoing) -> Result<(), String> {
+    let target = with_project(&hive, target).await?;
     hive.engine().send(target, message).await
 }
 
@@ -434,6 +447,21 @@ pub async fn answer_site(
 ) -> Result<(), String> {
     hive.engine()
         .answer_site(&session, &request_id, answer)
+        .await
+}
+
+/// The user's Accept or Decline on a proposal card (Phase 7b.7): accepted, the session's change
+/// to its project's notes is written, unless the notes changed since it was proposed, which the
+/// refusal says. Either way the session is told; a change reaches the UI as `notes-changed`.
+#[tauri::command]
+pub async fn answer_proposal(
+    hive: Hold<'_>,
+    session: String,
+    request_id: String,
+    accept: bool,
+) -> Result<(), String> {
+    hive.engine()
+        .answer_proposal(&session, &request_id, accept)
         .await
 }
 

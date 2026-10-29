@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use hive_core::engine::{Engine, EngineConfig, Update};
+use hive_core::notes::ProjectNotes;
 use hive_core::render::Change;
 use hive_core::state::SessionPage;
 use tauri::{AppHandle, Emitter, Manager, UserAttentionType};
@@ -22,6 +23,8 @@ pub const GREW_EVENT: &str = "session-grew";
 pub const USAGE_EVENT: &str = "plan-usage";
 /// A session's process said what fills its context, as the UI asked (Phase 7b.3).
 pub const CONTEXT_EVENT: &str = "context-usage";
+/// A project's notes changed as the user accepted a session's proposal (Phase 7b.7).
+pub const NOTES_EVENT: &str = "notes-changed";
 /// The user asked to close Hive while a turn ran, a card waited, Remote Control was on or a
 /// terminal ran a command (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
@@ -34,6 +37,14 @@ pub fn start() -> (Engine, mpsc::UnboundedReceiver<Update>) {
     config.host_tools = true;
     // The engine's owner task runs on Tauri's runtime.
     tauri::async_runtime::block_on(async move { Engine::start(config) })
+}
+
+/// The `notes-changed` event: a project's notes as they now read.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NotesChanged {
+    project: String,
+    notes: ProjectNotes,
 }
 
 /// The `session-grew` event.
@@ -71,6 +82,9 @@ pub async fn forward(
             Update::Grew { session } => follow(&app, &hive, session).await,
             Update::Context(breakdown) => {
                 let _ = app.emit(CONTEXT_EVENT, &*breakdown);
+            }
+            Update::Notes { project, notes } => {
+                let _ = app.emit(NOTES_EVENT, NotesChanged { project, notes });
             }
             // A call can wait on a page's load for 30 s: it runs on its own.
             Update::Preview(call) => {

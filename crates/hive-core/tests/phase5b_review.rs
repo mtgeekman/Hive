@@ -34,6 +34,7 @@ fn target(session: &str, cwd: &Path) -> Target {
         effort: None,
         mode: None,
         resume_unknown: false,
+        project: None,
     }
 }
 

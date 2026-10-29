@@ -172,17 +172,25 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     let scanned = hive.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The sessions whose preview may open any host, as the settings file keeps them (7b.6
-        // review finding 2), go to the engine before any session the UI starts can call a tool.
+        // review finding 2), and the notes store the project's tools work on (Phase 7b.7) go to
+        // the engine before any session the UI starts can call a tool.
         let mut open = BTreeSet::new();
+        let mut notes = None;
         scanned.state.fill(|| {
             let state = State::open(root, &layout_dir);
             open = state.settings().open_sites;
+            notes = Some(state.notes_store());
             Ok(Window::new(state))
         });
         let engine = scanned.engine.clone();
         tauri::async_runtime::spawn(async move {
             if let Err(e) = engine.open_sites(open).await {
                 eprintln!("hive: the sessions allowed any site were not given to the engine: {e}");
+            }
+            if let Some(notes) = notes
+                && let Err(e) = engine.serve_notes(notes).await
+            {
+                eprintln!("hive: the notes were not given to the engine, so no project tools: {e}");
             }
         });
     });

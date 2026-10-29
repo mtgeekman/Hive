@@ -209,6 +209,7 @@ describe("phase 6 review", () => {
       refused: null,
       info: null,
       sites: [],
+      proposals: [],
     });
     await focus("cinder");
     act(() => fake.live.emitState(started("cinder-s0")));

@@ -23,7 +23,7 @@ use crate::focus::{self, Focus, FocusFacts, FocusSession, Placement};
 use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
-use crate::notes::{self, NOTE_MAX_CHARS, NotesStore, ProjectNotes};
+use crate::notes::{self, NotesStore, ProjectNotes};
 use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::render::{
     CallRecord, Change, Item, PayloadRef, Search, SessionFacts, Skill, SkillTurn, ToolCall,
@@ -92,7 +92,7 @@ pub struct State {
     /// What loading the settings file reported.
     settings_notice: Option<String>,
     /// The user's notes on each project (Phase 7b.4), from the same directory as the layout.
-    notes: NotesStore,
+    notes: notes::Shared,
     /// What loading the notes file reported.
     notes_notice: Option<String>,
     /// Why the last save failed, until one succeeds.
@@ -112,6 +112,7 @@ impl State {
         let Loaded { store, notice } = LayoutStore::load(layout_dir);
         let (settings, settings_notice) = SettingsStore::load(layout_dir);
         let (notes, notes_notice) = NotesStore::load(layout_dir);
+        let notes = Arc::new(parking_lot::Mutex::new(notes));
         let mut state = Self {
             root,
             index,
@@ -327,13 +328,18 @@ impl State {
 
     /// The user's notes on every project, by key (Phase 7b.4).
     pub fn notes(&self) -> BTreeMap<String, ProjectNotes> {
-        self.notes.all().clone()
+        self.notes.lock().all().clone()
+    }
+
+    /// The notes store, which the session engine shares for the project's tools (Phase 7b.7).
+    pub fn notes_store(&self) -> notes::Shared {
+        self.notes.clone()
     }
 
     /// Replaces a project's notes: Markdown as typed, and its wiki link (an http or https address,
     /// or empty for none). Refused for a key that names no project, a link that is not such an
-    /// address, or notes past [`NOTE_MAX_CHARS`]. A change holds for this run even when the file
-    /// cannot be written, which the error says.
+    /// address, or notes past [`notes::NOTE_MAX_CHARS`]. A change holds for this run even when the
+    /// file cannot be written, which the error says.
     pub fn set_notes(
         &mut self,
         key: &str,
@@ -343,16 +349,7 @@ impl State {
         if !self.present().iter().any(|p| p == key) {
             return Err(format!("there is no project {key}"));
         }
-        if text.chars().count() > NOTE_MAX_CHARS {
-            return Err(format!(
-                "a project's notes are at most {NOTE_MAX_CHARS} characters"
-            ));
-        }
-        let link = notes::check_link(link)?;
-        let kept = ProjectNotes { text, link };
-        let saved = self.notes.set(key, kept.clone());
-        saved.map_err(|e| format!("the notes hold until Hive closes, but were not saved: {e}"))?;
-        Ok(kept)
+        self.notes.lock().keep(key, text, link)
     }
 
     /// Keeps the plan's usage limits a process reported, newest only, for the next run.

@@ -167,6 +167,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       refused: null,
       info: null,
       sites: [],
+      proposals: [],
     };
   }
 

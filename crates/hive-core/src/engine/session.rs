@@ -14,10 +14,14 @@ use serde_json::Value;
 
 use super::pool::Slot;
 use super::{
-    Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process, Question,
-    Refusal, Remote, SentPrompt, SessionInfo, SiteAnswer, SiteCard, TextDelta, Turn,
+    Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process,
+    ProposalCard, Proposed, Question, Refusal, Remote, SentPrompt, SessionInfo, SiteAnswer,
+    SiteCard, TextDelta, Turn,
 };
+use crate::host_server;
+use crate::notes;
 use crate::preview_tools::{self, Handled, Hosts, Outcome, PreviewTool};
+use crate::project_tools::{self, ProjectTool};
 use crate::render::PREVIEW_BYTES;
 
 /// The bridge states that end Remote Control (the 2.1.305 CLI's): an organization's policy turning
@@ -89,6 +93,11 @@ pub(super) struct LiveSession {
     /// any host. The session's, kept in Hive's settings and set by the owner, so a process's end
     /// leaves it.
     pub any_host: bool,
+    /// The project whose notes the project's tools read and propose, and the store they are kept
+    /// in (Phase 7b.7): set by the owner before each start; with none, those tools are not served.
+    pub notes_at: Option<(String, notes::Shared)>,
+    /// Proposals waiting on their card, by request id: the JSON-RPC id their answer goes under.
+    proposing: HashMap<String, Value>,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -117,6 +126,8 @@ impl LiveSession {
             site_waiting: HashMap::new(),
             allowed_hosts: HashSet::new(),
             any_host: false,
+            notes_at: None,
+            proposing: HashMap::new(),
         }
     }
 
@@ -159,15 +170,18 @@ impl LiveSession {
         self.changed = true;
     }
 
-    /// The process is up: initialize it, naming the preview tools' server when Hive serves it.
+    /// The process is up: initialize it, naming the tool servers Hive serves it: the preview's,
+    /// and the project's when the session has a project's notes (p37: the CLI takes both).
     pub fn spawned(&mut self, pid: u32, hosted: bool, now: Instant) -> Vec<Effect> {
         self.state.process = Process::Live { pid };
         self.changed = true;
-        let host_servers = if hosted {
-            vec![preview_tools::SERVER.to_owned()]
-        } else {
-            Vec::new()
-        };
+        let mut host_servers = Vec::new();
+        if hosted {
+            host_servers.push(preview_tools::SERVER.to_owned());
+            if self.notes_at.is_some() {
+                host_servers.push(project_tools::SERVER.to_owned());
+            }
+        }
         vec![self.ask(Request::Initialize { host_servers }, now)]
     }
 
@@ -431,6 +445,8 @@ impl LiveSession {
         if !agents_run {
             self.state.sites.clear();
             self.site_waiting.clear();
+            self.state.proposals.clear();
+            self.proposing.clear();
         }
         for sent in &self.state.sent {
             self.sent_until
@@ -548,16 +564,33 @@ impl LiveSession {
 
     fn asked_by_cli(&mut self, request: CliRequest) -> Vec<Effect> {
         match &request.kind {
-            // Hive's own preview tools ask no card (decided 2026-10-28): the CLI asks for them
-            // whatever their permission policy says (p36), and the site card is their question.
+            // Hive's own tools ask no card (decided 2026-10-28): the CLI asks for them whatever
+            // their permission policy says (p36, p37), and the site card and the proposal card
+            // are their questions.
             CliRequestKind::CanUseTool(permission)
-                if permission.from_host_server(preview_tools::SERVER) =>
+                if permission.from_host_server(preview_tools::SERVER)
+                    || permission.from_host_server(project_tools::SERVER) =>
             {
                 let answer = Answer::permission(&request, PermissionAnswer::allow(permission));
                 return vec![Effect::Send(Outbound::Answer(answer))];
             }
             CliRequestKind::McpMessage { server, message } => {
-                return self.preview_message(&request.request_id, server, message);
+                let request_id = &request.request_id;
+                return match server.as_str() {
+                    preview_tools::SERVER => self.preview_message(request_id, message),
+                    project_tools::SERVER if self.notes_at.is_some() => {
+                        self.project_message(request_id, message)
+                    }
+                    _ => {
+                        let error = Answer {
+                            request_id: request_id.to_owned(),
+                            body: AnswerBody::Error(format!(
+                                "Hive serves no tool server named {server}"
+                            )),
+                        };
+                        vec![Effect::Send(Outbound::Answer(error))]
+                    }
+                };
             }
             CliRequestKind::CanUseTool(permission) => {
                 let questions = self.questions(permission);
@@ -599,18 +632,11 @@ impl LiveSession {
         Vec::new()
     }
 
-    /// A message for a tool server Hive serves (Phase 7b.6): the handshake and the tool list are
+    /// A message for the preview's tool server (Phase 7b.6): the handshake and the tool list are
     /// answered here; a call goes to the shell, or, to open a host that is not this machine's and
     /// not yet allowed, waits on a site card first.
-    fn preview_message(&mut self, request_id: &str, server: &str, message: &Value) -> Vec<Effect> {
+    fn preview_message(&mut self, request_id: &str, message: &Value) -> Vec<Effect> {
         let reply = |value: Value| Effect::Send(Outbound::Answer(Answer::mcp(request_id, value)));
-        if server != preview_tools::SERVER {
-            let error = Answer {
-                request_id: request_id.to_owned(),
-                body: AnswerBody::Error(format!("Hive serves no tool server named {server}")),
-            };
-            return vec![Effect::Send(Outbound::Answer(error))];
-        }
         match preview_tools::handle(message) {
             Handled::Reply(value) => vec![reply(value)],
             Handled::Cancelled { reply: value, id } => {
@@ -649,6 +675,84 @@ impl LiveSession {
                 }]
             }
         }
+    }
+
+    /// A message for the project's tool server (Phase 7b.7): the notes are read at once; a
+    /// proposal that changes something waits on a proposal card, and one that changes nothing is
+    /// told so.
+    fn project_message(&mut self, request_id: &str, message: &Value) -> Vec<Effect> {
+        let reply = |value: Value| Effect::Send(Outbound::Answer(Answer::mcp(request_id, value)));
+        let (id, tool) = match project_tools::handle(message) {
+            project_tools::Handled::Reply(value) => return vec![reply(value)],
+            project_tools::Handled::Cancelled { reply: value, id } => {
+                let before = self.proposing.len();
+                self.proposing.retain(|_, waiting| *waiting != id);
+                if self.proposing.len() != before {
+                    let waiting = &self.proposing;
+                    self.state
+                        .proposals
+                        .retain(|card| waiting.contains_key(&card.request_id));
+                    self.changed = true;
+                }
+                return vec![reply(value)];
+            }
+            project_tools::Handled::Call { id, tool } => (id, tool),
+        };
+        let Some((project, store)) = &self.notes_at else {
+            let none = Outcome::Error("Hive serves no notes to this session.".into());
+            return vec![reply(host_server::result(&id, &none))];
+        };
+        let now = store.lock().get(project);
+        let change = match tool {
+            ProjectTool::ReadNotes => {
+                let text = project_tools::notes_text(&now);
+                return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
+            }
+            ProjectTool::ProposeNotes { text } => Proposed::Notes {
+                before: now.text,
+                after: text,
+            },
+            ProjectTool::ProposeLink { link } => Proposed::Link {
+                before: now.link,
+                after: link,
+            },
+        };
+        if change.changes_nothing() {
+            let unchanged = Outcome::Text(project_tools::UNCHANGED.to_owned());
+            return vec![reply(host_server::result(&id, &unchanged))];
+        }
+        self.state.proposals.push(ProposalCard {
+            request_id: request_id.to_owned(),
+            project: project.clone(),
+            change,
+            since_ms: now_ms(),
+        });
+        self.proposing.insert(request_id.to_owned(), id);
+        self.changed = true;
+        Vec::new()
+    }
+
+    /// Takes a proposal card the user answered: the JSON-RPC id its answer goes under, and the
+    /// card. The owner settles it on the notes store and answers with [`Self::project_answer`].
+    pub fn take_proposal(&mut self, request_id: &str) -> Result<(Value, ProposalCard), String> {
+        let id = self
+            .proposing
+            .remove(request_id)
+            .ok_or("That proposal was already answered or withdrawn.")?;
+        let at = self
+            .state
+            .proposals
+            .iter()
+            .position(|c| c.request_id == request_id)
+            .ok_or("That proposal was already answered or withdrawn.")?;
+        self.changed = true;
+        Ok((id, self.state.proposals.remove(at)))
+    }
+
+    /// The answer to a project tool's call, from what it came to.
+    pub fn project_answer(request_id: &str, id: &Value, outcome: &Outcome) -> Effect {
+        let result = host_server::result(id, outcome);
+        Effect::Send(Outbound::Answer(Answer::mcp(request_id, result)))
     }
 
     /// The hosts this session's preview calls may act on (review finding 2).
@@ -1011,11 +1115,14 @@ impl LiveSession {
         self.state.cards.clear();
         self.state.overlay = None;
         self.waiting.clear();
-        // The preview calls and site cards were the process's; the hosts allowed were for its run.
+        // The preview calls, site cards and proposals were the process's; the hosts allowed were
+        // for its run.
         self.state.sites.clear();
         self.previewing.clear();
         self.site_waiting.clear();
         self.allowed_hosts.clear();
+        self.state.proposals.clear();
+        self.proposing.clear();
         self.background.clear();
         self.requests.drain();
         self.asked.clear();

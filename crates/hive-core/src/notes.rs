@@ -6,11 +6,17 @@
 //!
 //! Loading never fails ([`crate::versioned`]). Writes replace the file through a temporary one
 //! (`layout::write_whole`).
+//!
+//! One store serves the window state (the notes panel) and the session engine (the project's
+//! tools, Phase 7b.7 item 43, decided 2026-10-29), shared as [`Shared`]: a change either makes is
+//! the other's at once, and both save through [`NotesStore::keep`].
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -44,6 +50,9 @@ struct NotesFile {
     projects: BTreeMap<String, ProjectNotes>,
 }
 
+/// The one store the window state and the session engine share.
+pub type Shared = Arc<Mutex<NotesStore>>;
+
 pub struct NotesStore {
     dir: PathBuf,
     file: NotesFile,
@@ -70,6 +79,33 @@ impl NotesStore {
     /// Every project's notes, by key.
     pub fn all(&self) -> &BTreeMap<String, ProjectNotes> {
         &self.file.projects
+    }
+
+    /// A project's notes: empty, with no link, when it has none.
+    pub fn get(&self, project: &str) -> ProjectNotes {
+        self.file.projects.get(project).cloned().unwrap_or_default()
+    }
+
+    /// Replaces a project's notes with `text` and `link` (an http or https address, or empty for
+    /// none), checked as the notes panel's are: refused for a link that is not such an address or
+    /// notes past [`NOTE_MAX_CHARS`]. A change holds for this run even when the file cannot be
+    /// written, which the error says.
+    pub fn keep(
+        &mut self,
+        project: &str,
+        text: String,
+        link: &str,
+    ) -> Result<ProjectNotes, String> {
+        if text.chars().count() > NOTE_MAX_CHARS {
+            return Err(format!(
+                "a project's notes are at most {NOTE_MAX_CHARS} characters"
+            ));
+        }
+        let link = check_link(link)?;
+        let kept = ProjectNotes { text, link };
+        let saved = self.set(project, kept.clone());
+        saved.map_err(|e| format!("the notes hold until Hive closes, but were not saved: {e}"))?;
+        Ok(kept)
     }
 
     /// Replaces a project's notes and writes the file; notes left empty are removed. The change
@@ -175,6 +211,23 @@ mod tests {
             "this run keeps the change"
         );
         assert_eq!(fs::read_to_string(dir.path().join(FILE)).unwrap(), newer);
+    }
+
+    #[test]
+    fn keep_checks_what_it_saves_and_get_reads_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = NotesStore::load(dir.path());
+        assert_eq!(store.get("E:\\a"), ProjectNotes::default());
+        let kept = store
+            .keep("E:\\a", "## Now".into(), " https://wiki.example/a ")
+            .unwrap();
+        assert_eq!(kept, notes("## Now", Some("https://wiki.example/a")));
+        assert_eq!(store.get("E:\\a"), kept);
+        assert_eq!(NotesStore::load(dir.path()).0.get("E:\\a"), kept);
+        assert!(store.keep("E:\\a", "x".into(), "wiki.example/a").is_err());
+        let long = "n".repeat(NOTE_MAX_CHARS + 1);
+        assert!(store.keep("E:\\a", long, "").is_err());
+        assert_eq!(store.get("E:\\a"), kept, "a refused change keeps nothing");
     }
 
     #[test]

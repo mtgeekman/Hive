@@ -767,7 +767,12 @@ remote?: Remote,
  * The preview's site cards (Phase 7b.6, item 34): a page the session asked to open on a host
  * that is not this machine's, waiting for the user's leave.
  */
-sites: Array<SiteCard>, };
+sites: Array<SiteCard>, 
+/**
+ * Changes the session proposed to its project's notes (Phase 7b.7, item 43), waiting for the
+ * user's Accept or Decline.
+ */
+proposals: Array<ProposalCard>, };
 
 export type Process = { "kind": "asleep" } | { "kind": "starting" } | { "kind": "live", pid: number, };
 
@@ -822,6 +827,18 @@ export type SiteCard = {
 requestId: string, host: string, url: string, sinceMs: number, };
 
 export type SiteAnswer = "deny" | "allow" | "always";
+
+export type ProposalCard = { 
+/**
+ * The `mcp_message` request the call came in, which the answer goes to.
+ */
+requestId: string, 
+/**
+ * The project whose notes it changes, by key.
+ */
+project: string, change: Proposed, sinceMs: number, };
+
+export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, };
 
 export type Question = { 
 /**

@@ -15,8 +15,10 @@ use base64::Engine as _;
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::engine::{
     Choice, ContextBreakdown, Engine, EngineConfig, LiveState, Outgoing, OutgoingAttachment,
-    PlanUsage, PreviewCall, Process, Start, Target, TextDelta, Turn, Update,
+    PlanUsage, PreviewCall, Process, ProposalCard, Proposed, Start, Target, TextDelta, Turn,
+    Update,
 };
+use hive_core::notes::{self, ProjectNotes};
 use hive_core::preview_tools::{Outcome, PreviewTool};
 use hive_core::render::{Change, Item, ItemBody, Prompt, ReplyBlock, ToolCall, ToolDetail};
 use hive_core::state::{State, Window};
@@ -107,6 +109,8 @@ struct Rig {
     contexts: Vec<ContextBreakdown>,
     /// Each preview tool call a process made (Phase 7b.6), for the test to answer.
     previews: Vec<PreviewCall>,
+    /// Each project's notes as an accepted proposal left them (Phase 7b.7).
+    notes: Vec<(String, ProjectNotes)>,
 }
 
 impl Rig {
@@ -174,6 +178,7 @@ impl Rig {
             usage: Vec::new(),
             contexts: Vec::new(),
             previews: Vec::new(),
+            notes: Vec::new(),
         }
     }
 
@@ -186,6 +191,7 @@ impl Rig {
             effort: None,
             mode: None,
             resume_unknown: false,
+            project: None,
         }
     }
 
@@ -208,6 +214,7 @@ impl Rig {
                 Update::Usage(usage) => self.usage.push(usage),
                 Update::Context(breakdown) => self.contexts.push(*breakdown),
                 Update::Preview(call) => self.previews.push(*call),
+                Update::Notes { project, notes } => self.notes.push((project, notes)),
                 Update::Grew { session } => {
                     let window = self.window.clone();
                     let id = session.clone();
@@ -789,6 +796,134 @@ async fn the_preview_tools_run_as_p36_recorded() {
         .await
         .unwrap_err();
     assert!(refused.contains("no longer waited on"), "{refused}");
+}
+
+/// p37's session, its process and its notes.
+const P37: &str = "0667db4e-23ac-4667-904a-2b54935207e8";
+/// The notes p37's read answered with; Haiku proposed them back with a line added.
+const P37_NOTES: &str = "# Marigold\nStart the dev server with npm run dev.";
+
+/// p37 (Phase 7b.7, item 43) up to its proposal: the window state's notes store given to the
+/// engine as the shell gives it, with notes for the rig's project; the process started with the
+/// project's key; its message sent. Hive answers both servers' handshakes and the read from the
+/// store, and the proposal waits on a card: the card, and the store.
+async fn p37_proposes(rig: &mut Rig) -> (ProposalCard, notes::Shared) {
+    let key = rig.cwd.to_string_lossy().into_owned();
+    let store = rig.window.with(|state| state.notes_store());
+    store
+        .lock()
+        .keep(&key, P37_NOTES.into(), "https://wiki.example.com/marigold")
+        .unwrap();
+    rig.engine.serve_notes(store.clone()).await.unwrap();
+    let mut target = rig.target(P37, Start::New);
+    target.project = Some(key);
+    rig.engine.warm(target.clone()).await.unwrap();
+    rig.until("the process", |r| {
+        r.states.get(P37).is_some_and(|s| s.info.is_some())
+    })
+    .await;
+    // As for p36: fake-claude takes stdin in the recorded order, where both handshakes ended
+    // before the message was sent.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    rig.engine
+        .send(
+            target,
+            message("Use the hive-project server's tools: read_notes, then propose_notes."),
+        )
+        .await
+        .unwrap();
+    rig.until("the proposal", |r| {
+        r.states.get(P37).is_some_and(|s| !s.proposals.is_empty())
+    })
+    .await;
+    let card = rig.state(P37).proposals[0].clone();
+    assert_eq!(card.project, rig.cwd.to_string_lossy());
+    assert_eq!(
+        card.change,
+        Proposed::Notes {
+            before: P37_NOTES.into(),
+            after: "# Marigold\nStart the dev server with npm run dev.\n\nWiki link: \
+                    https://wiki.example.com/marigold\nChecked by p37."
+                .into()
+        }
+    );
+    let state = rig.state(P37);
+    assert!(
+        state.needs_you() && state.cards.is_empty(),
+        "no permission card asked"
+    );
+    (card, store)
+}
+
+/// The turn after the proposal's answer reached the model: its reply names the wiki link.
+async fn p37_answered(rig: &mut Rig) {
+    rig.until("the reply", |r| {
+        r.turns(P37) == 1 && r.says(P37, "wiki.example.com/marigold")
+    })
+    .await;
+    let state = rig.state(P37);
+    assert!(state.proposals.is_empty());
+    assert_eq!(state.notice, None, "fake-claude saw the recorded order");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declined_proposal_tells_the_model_and_writes_nothing() {
+    let mut rig = Rig::hosted(vec![replay_311("p37-two-host-servers", P37)]);
+    let (card, store) = p37_proposes(&mut rig).await;
+    rig.engine
+        .answer_proposal(P37, &card.request_id, false)
+        .await
+        .unwrap();
+    p37_answered(&mut rig).await;
+    assert_eq!(store.lock().get(&card.project).text, P37_NOTES);
+    assert!(rig.notes.is_empty());
+    let again = rig
+        .engine
+        .answer_proposal(P37, &card.request_id, true)
+        .await
+        .unwrap_err();
+    assert!(again.contains("already answered"), "{again}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accepted_proposal_is_written_and_the_shell_is_told() {
+    let mut rig = Rig::hosted(vec![replay_311("p37-two-host-servers", P37)]);
+    let (card, store) = p37_proposes(&mut rig).await;
+    rig.engine
+        .answer_proposal(P37, &card.request_id, true)
+        .await
+        .unwrap();
+    p37_answered(&mut rig).await;
+    let Proposed::Notes { after, .. } = &card.change else {
+        panic!("{card:?}")
+    };
+    let saved = store.lock().get(&card.project);
+    assert_eq!(&saved.text, after);
+    assert_eq!(
+        saved.link.as_deref(),
+        Some("https://wiki.example.com/marigold")
+    );
+    assert_eq!(rig.notes, [(card.project.clone(), saved)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn accept_after_the_user_edited_the_notes_writes_nothing_and_says_so() {
+    let mut rig = Rig::hosted(vec![replay_311("p37-two-host-servers", P37)]);
+    let (card, store) = p37_proposes(&mut rig).await;
+    // The notes panel writes through the same store.
+    store
+        .lock()
+        .keep(&card.project, "# Mine".into(), "")
+        .unwrap();
+    let refused = rig
+        .engine
+        .answer_proposal(P37, &card.request_id, true)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("nothing was written"), "{refused}");
+    p37_answered(&mut rig).await;
+    assert_eq!(store.lock().get(&card.project).text, "# Mine");
+    assert!(rig.notes.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

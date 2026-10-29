@@ -7,9 +7,9 @@ use ts_rs::{Config, TS};
 use crate::engine::{
     Choice, CommandChoice, ContextBreakdown, ContextPart, Decision, IMAGE_MAX_BYTES, IMAGE_TYPES,
     LiveJob, LiveState, ModelChoice, Outgoing, OutgoingAttachment, Overlay, OverlayBlock,
-    PDF_MAX_BYTES, PermissionCard, PlanUsage, Process, Question, QuestionOption, Refusal, Remote,
-    SentPrompt, SessionInfo, SiteAnswer, SiteCard, Start, TEXT_MAX_BYTES, Target, TextDelta, Turn,
-    UsageWindow,
+    PDF_MAX_BYTES, PermissionCard, PlanUsage, Process, ProposalCard, Proposed, Question,
+    QuestionOption, Refusal, Remote, SentPrompt, SessionInfo, SiteAnswer, SiteCard, Start,
+    TEXT_MAX_BYTES, Target, TextDelta, Turn, UsageWindow,
 };
 use crate::focus::{Focus, FocusFacts, FocusSession, NEWEST, Placement, SessionCell};
 use crate::index::{Index, Project, Session, TitleFrom};
@@ -109,6 +109,8 @@ pub fn typescript() -> String {
         PermissionCard::decl(&cfg),
         SiteCard::decl(&cfg),
         SiteAnswer::decl(&cfg),
+        ProposalCard::decl(&cfg),
+        Proposed::decl(&cfg),
         Question::decl(&cfg),
         QuestionOption::decl(&cfg),
         Decision::decl(&cfg),

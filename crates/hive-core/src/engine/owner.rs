@@ -16,6 +16,8 @@ use super::{
     Shared, SiteAnswer, Start, Target, Update, spawn_options,
 };
 use crate::live::{self, Live, Whereabouts};
+use crate::notes;
+use crate::project_tools;
 
 const TICK: Duration = Duration::from_millis(100);
 
@@ -53,6 +55,9 @@ struct Owner {
     /// The sessions whose preview may open any host (a site card's Always allow), as Hive's
     /// settings hold them (7b.6 review finding 2): set on each session's state as it is made.
     open_sites: BTreeSet<String>,
+    /// The notes store the window state holds, once the shell gives it (Phase 7b.7): a process
+    /// started with a project is served the project's tools on it.
+    notes: Option<notes::Shared>,
 }
 
 pub(super) async fn run(
@@ -75,6 +80,7 @@ pub(super) async fn run(
         revision: 0,
         last_pool: Instant::now(),
         open_sites: BTreeSet::new(),
+        notes: None,
     };
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -153,6 +159,27 @@ impl Owner {
                 }
                 self.open_sites = sessions;
                 Ok(())
+            }
+            Command::ServeNotes(store) => {
+                self.notes = Some(store);
+                Ok(())
+            }
+            Command::AnswerProposal {
+                session,
+                request_id,
+                accept,
+            } => {
+                let store = self.notes.clone().ok_or("Hive serves no project notes.")?;
+                let (id, card) = self.running(&session)?.take_proposal(&request_id)?;
+                let settled =
+                    project_tools::settle(&mut store.lock(), &card.project, &card.change, accept);
+                let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
+                self.apply(&session, vec![answer]);
+                if let Some(notes) = settled.saved {
+                    let project = card.project;
+                    let _ = self.updates.send(Update::Notes { project, notes });
+                }
+                settled.problem.map_or(Ok(()), Err)
             }
             Command::Interrupt(session) => {
                 let effects = self.running(&session)?.interrupt(now)?;
@@ -322,6 +349,8 @@ impl Owner {
         // Started with `--effort`, the process runs at that level (p30); otherwise it is unknown
         // until read.
         entry.live.state.effort = entry.target.effort.clone();
+        // The project's tools are served on the project's notes, once the store is here.
+        entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         let mut effects = entry.live.spawned(pid, self.config.host_tools, now);
         effects.extend(
             std::mem::take(&mut entry.held)
