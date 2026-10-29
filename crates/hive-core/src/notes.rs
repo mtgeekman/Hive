@@ -84,9 +84,26 @@ pub struct ProjectCommand {
     pub description: String,
 }
 
+/// Whether a character in a command line is one the user cannot see as the shell will get it:
+/// a control character (Run in terminal types each as a key, and Esc, Ctrl+U or Tab edit the
+/// line), or an invisible one that hides or turns text (the soft hyphen, zero-width characters,
+/// bidi marks, embeddings, overrides and isolates). Review F2.
+fn unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{AD}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
 /// A command as kept: its name and command line trimmed, each within its length, the command line
 /// one line (Run in terminal types it and may press Enter, so a line break would run what comes
-/// before it at once).
+/// before it at once) holding no character the card does not show ([`unseen`]).
 pub fn check_command(
     name: &str,
     command: &str,
@@ -105,6 +122,12 @@ pub fn check_command(
     }
     if command.contains(['\r', '\n']) {
         return Err(format!("the command {name} must be one line"));
+    }
+    if let Some(c) = command.chars().find(|&c| unseen(c)) {
+        return Err(format!(
+            "the command {name} holds a character a card cannot show, U+{:04X}",
+            c as u32
+        ));
     }
     if let Some(why) = longer("name", name, COMMAND_NAME_MAX_CHARS)
         .or_else(|| longer("command line", command, COMMAND_MAX_CHARS))
@@ -319,6 +342,27 @@ mod tests {
         // No notes, no link, no commands and Enter on: nothing to keep.
         store.keep("E:\\a", String::new(), "").unwrap();
         assert!(NotesStore::load(dir.path()).0.all().is_empty());
+    }
+
+    #[test]
+    fn a_command_line_with_a_character_the_card_does_not_show_is_refused() {
+        // Review F2: Run in terminal types each character as a key, and the card shows none of
+        // these as it is typed.
+        for c in ['\t', '\x1b', '\x15', '\x03', '\x7f', '\u{85}'] {
+            assert!(
+                check_command("t", &format!("cargo{c}test"), "").is_err(),
+                "{c:?}"
+            );
+        }
+        for code in [0x200B, 0x200E, 0x202E, 0x2066, 0x2069, 0xFEFF, 0xAD] {
+            let c = char::from_u32(code).unwrap();
+            assert!(
+                check_command("t", &format!("cargo test{c}"), "").is_err(),
+                "{code:x}"
+            );
+        }
+        // A line as before still is, letters beyond ASCII among it.
+        assert!(check_command("t", "cargo test -- --nocapture 'é ü' | Out-Host", "").is_ok());
     }
 
     #[test]
