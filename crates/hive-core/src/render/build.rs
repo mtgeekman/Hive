@@ -390,11 +390,19 @@ impl Transcript {
 
     /// The messages the user typed and sent, in file order, as far as the history has been read
     /// (Phase 7b.7, item 45): the prompts on the active branch ([`super::messages`]). Only the
-    /// items a prompt can be are made.
+    /// items that are prompts are made, as [`Self::item`] reads a line item's last line (review
+    /// F9: the list is asked with each refresh of a session's facts).
     pub fn user_messages(&self) -> Vec<super::UserMessage> {
         self.order
             .values()
-            .filter(|key| matches!(key, Key::Line(_)))
+            .filter(|key| {
+                matches!(key, Key::Line(_))
+                    && self
+                        .items
+                        .get(key)
+                        .and_then(|members| members.last())
+                        .is_some_and(|&r| matches!(self.recs[r].body, RecBody::Prompt(_)))
+            })
             .filter_map(|&key| super::messages::of(&self.item(key)))
             .collect()
     }
