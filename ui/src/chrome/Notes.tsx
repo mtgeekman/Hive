@@ -108,9 +108,19 @@ function Panel({ project, name }: { project: string; name: string }) {
   const pending = useRef<{ timer: ReturnType<typeof setTimeout>; text: string } | null>(null);
   const keptLink = () => useHive.getState().notes?.[project]?.link ?? "";
 
+  /** The panel's own saves on their way: the answer to one is not newer than what is typed. */
+  const saving = useRef(0);
+  const saveText = async (t: string, l: string) => {
+    saving.current++;
+    try {
+      return await saveNotes(project, t, l);
+    } finally {
+      saving.current--;
+    }
+  };
   const save = async (t: string, l: string) => {
     setStatus({ kind: "saving" });
-    const problem = await saveNotes(project, t, l);
+    const problem = await saveText(t, l);
     setStatus(problem === null ? { kind: "saved" } : { kind: "problem", text: problem });
   };
   /** Saves the text now if a save is waiting; whether one was. */
@@ -143,20 +153,21 @@ function Panel({ project, name }: { project: string; name: string }) {
       return;
     }
     setStatus({ kind: "saving" });
-    const problem = await saveNotes(project, text, link);
+    const problem = await saveText(text, link);
     setLinkProblem(problem);
     setStatus(problem === null ? { kind: "saved" } : null);
   };
 
   // Notes changed elsewhere (a session's proposal the user accepted, Phase 7b.7) show here,
-  // unless typing waits to be saved, which is the user's newer word; a link being typed in its
-  // field stays too.
+  // unless typing waits to be saved or is on its way, which is the user's newer word: an older
+  // save answering while a newer one is on its way would put back older text (review F6). A link
+  // being typed in its field stays too.
   const shown = useRef(kept);
   useEffect(() => {
     const before = shown.current;
     shown.current = kept;
     if (kept === before) return;
-    if (pending.current === null) setText(kept?.text ?? "");
+    if (pending.current === null && saving.current === 0) setText(kept?.text ?? "");
     setLink((field) => (field.trim() === (before?.link ?? "") ? (kept?.link ?? "") : field));
   }, [kept]);
 

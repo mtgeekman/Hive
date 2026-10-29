@@ -1,0 +1,149 @@
+// Phase 7b.7's code review: each test names the finding it pins.
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { App } from "./App";
+import { createFake, type Fake, projectNotes } from "./fake";
+import type { ProjectNotes } from "./generated/core";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+import { attach, forgetScreens, input, type Screen, setScreenMaker, show } from "./terminal/terminals";
+import { findTile } from "./testTiles";
+
+const initial = useHive.getState();
+let fake: Fake;
+const NOW = Date.now();
+const key = (name: string) => `E:\\dev\\${name}`;
+const head = () => screen.getByRole("heading", { level: 1 }).closest(".project-head") as HTMLElement;
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+  fake = createFake({ now: NOW });
+  setIpc(fake);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** A screen in place of xterm's; `drawn` false keeps what it is written undrawn, as a slow replay. */
+class FakeScreen implements Screen {
+  readonly element = document.createElement("div");
+  readonly cols = 100;
+  readonly rows = 20;
+  constructor(private readonly drawn = true) {}
+  show() {
+    return true;
+  }
+  fit() {
+    return false;
+  }
+  write(_data: Uint8Array | string, done?: () => void) {
+    if (this.drawn) done?.();
+  }
+  onData() {}
+  onKey() {}
+  selection() {
+    return "";
+  }
+  clearSelection() {}
+  focus() {}
+  refresh() {}
+}
+
+async function atlas() {
+  render(<App />);
+  fireEvent.click(await findTile("atlas"));
+  await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+}
+
+describe("Phase 7b.7 review", () => {
+  test("F1: a jump to a message is taken once, so a transcript shown again does not jump again", async () => {
+    await atlas();
+    await waitFor(() => expect(useHive.getState().messages["atlas-s0"]?.length ?? 0).toBeGreaterThan(2));
+    const newest = useHive.getState().messages["atlas-s0"]!.at(-1)!;
+    await act(() => useHive.getState().jumpTo("atlas-s0", newest));
+    // Its row was scrolled to: nothing is left for a transcript mounted later to replay.
+    await waitFor(() => expect(useHive.getState().jump).toBeNull());
+  });
+
+  test("F4: a Run in terminal whose shell did not start is not typed when a later start succeeds", async () => {
+    forgetScreens();
+    setScreenMaker(async () => new FakeScreen());
+    fake.notesState[key("atlas")] = projectNotes("# Atlas", null, {
+      commands: [{ name: "test", command: "cargo test", description: "" }],
+    });
+    const start = fake.terminalStart;
+    let refused = false;
+    vi.spyOn(fake, "terminalStart").mockImplementation((...args) => {
+      if (!refused) {
+        refused = true;
+        return Promise.reject(new Error("pwsh is not on PATH"));
+      }
+      return start(...args);
+    });
+    await atlas();
+    fireEvent.click(within(head()).getByRole("button", { name: "Notes" }));
+    const panel = await screen.findByRole("region", { name: "Notes for atlas" });
+    fireEvent.click(within(panel).getByRole("tab", { name: "Commands" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Run in terminal" }));
+    expect(await screen.findByRole("alert")).toBeDefined();
+    // The user starts the terminal later, from the dock's key.
+    act(() => useHive.getState().toggleDock());
+    act(() => useHive.getState().toggleDock());
+    await waitFor(() => expect(useHive.getState().terminals[key("atlas")]?.state.kind).toBe("running"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.calls.filter((c) => c.startsWith(`terminalWrite ${key("atlas")}`))).toEqual([]);
+  });
+
+  test("F5: a line typed for Run in terminal is not dropped while a reload's replay is drawn", async () => {
+    forgetScreens();
+    setScreenMaker(async () => new FakeScreen(false));
+    fake.terminal.seed(key("atlas"), "kept output\r\n");
+    await show(key("atlas"), document.createElement("div"));
+    void attach(key("atlas"));
+    await waitFor(() => expect(fake.calls).toContain(`terminalAttach ${key("atlas")}`));
+    await input(key("atlas"), "cargo test\r");
+    await waitFor(() => expect(fake.calls).toContain(`terminalWrite ${key("atlas")} "cargo test\\r"`));
+  });
+
+  test("F6: an older save's answer does not put older text in the notes being typed", async () => {
+    fake.notesState[key("atlas")] = projectNotes("", null);
+    const setNotes = fake.setNotes;
+    const releases: (() => void)[] = [];
+    let calls = 0;
+    vi.spyOn(fake, "setNotes").mockImplementation(async (...args): Promise<ProjectNotes> => {
+      calls++;
+      await new Promise<void>((r) => releases.push(r));
+      return setNotes(...args);
+    });
+    await atlas();
+    fireEvent.click(within(head()).getByRole("button", { name: "Notes" }));
+    const panel = await screen.findByRole("region", { name: "Notes for atlas" });
+    const box = () => within(panel).getByRole("textbox", { name: "Notes" }) as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: "abc" } });
+    await waitFor(() => expect(calls).toBe(1), { timeout: 2000 });
+    fireEvent.change(box(), { target: { value: "abcd" } });
+    await waitFor(() => expect(calls).toBe(2), { timeout: 2000 });
+    // The first, slow save answers while the second is on its way.
+    act(() => releases[0]!());
+    await waitFor(() => expect(useHive.getState().notes?.[key("atlas")]?.text).toBe("abc"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(box().value).toBe("abcd");
+    act(() => releases[1]!());
+    await waitFor(() => expect(useHive.getState().notes?.[key("atlas")]?.text).toBe("abcd"));
+    expect(box().value).toBe("abcd");
+  });
+
+  test("F7: the list of your messages closes when the view moves, so Esc there is not taken", async () => {
+    await atlas();
+    await waitFor(() => expect(useHive.getState().messages["atlas-s0"]?.length ?? 0).toBeGreaterThan(0));
+    fireEvent.click(within(screen.getByRole("group", { name: "Your messages" })).getByRole("button", { name: "List your messages" }));
+    expect(useHive.getState().messagesOpen).toBe("atlas-s0");
+    act(() => useHive.getState().back());
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("hive"));
+    expect(useHive.getState().messagesOpen).toBeNull();
+  });
+});
