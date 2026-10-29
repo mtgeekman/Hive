@@ -99,6 +99,37 @@ describe("Phase 7b.7 review", () => {
   });
 
   test("RR1: a second Run whose start lost to the first is still typed once the shell runs", async () => {
+    await twoRuns();
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith(`terminalWrite ${key("atlas")}`))).toHaveLength(1));
+    expect(fake.calls.filter((c) => c.startsWith(`terminalStart ${key("atlas")}`))).toHaveLength(2);
+  });
+
+  test("T3: the start that lost says nothing over the shell that won", async () => {
+    // The refusal answers after the start that won has answered.
+    const start = fake.terminalStart;
+    vi.spyOn(fake, "terminalStart").mockImplementation((...args) =>
+      start(...args).catch(async (e: unknown) => {
+        await new Promise((r) => setTimeout(r, 20));
+        throw e;
+      }),
+    );
+    await twoRuns();
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith(`terminalWrite ${key("atlas")}`))).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("T2: a jump whose page did not load is not kept for a later scroll", async () => {
+    await atlas();
+    await waitFor(() => expect(useHive.getState().messages["atlas-s0"]?.length ?? 0).toBeGreaterThan(2));
+    const oldest = useHive.getState().messages["atlas-s0"]![0]!;
+    vi.spyOn(fake, "backTo").mockRejectedValue("the transcript could not be read");
+    await act(() => useHive.getState().jumpTo("atlas-s0", oldest));
+    expect(useHive.getState().jump).toBeNull();
+  });
+
+  /** Run in terminal clicked twice before the shell runs: two starts, the second refused. */
+  async function twoRuns() {
     forgetScreens();
     // A slow screen load, as xterm's first, and the running state arriving after the refusal.
     setScreenMaker(async () => {
@@ -120,9 +151,7 @@ describe("Phase 7b.7 review", () => {
     await act(() => new Promise((r) => setTimeout(r, 5)));
     fireEvent.click(run);
     await waitFor(() => expect(useHive.getState().terminals[key("atlas")]?.state.kind).toBe("running"));
-    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith(`terminalWrite ${key("atlas")}`))).toHaveLength(1));
-    expect(fake.calls.filter((c) => c.startsWith(`terminalStart ${key("atlas")}`))).toHaveLength(2);
-  });
+  }
 
   test("RR4: a jump whose page was still loading when the view moved is not kept for a later visit", async () => {
     await atlas();

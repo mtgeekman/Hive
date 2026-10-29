@@ -1528,6 +1528,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       // not jump (re-review RR4).
       const view = get().view;
       if (view.kind !== "session" || view.session !== session) return;
+      // A page that did not load (its error is shown) leaves no row to jump to: a jump kept would
+      // fire when the user later scrolls there (third round T2).
+      if (!get().sessions[session]?.items.some((i) => i.id === message.item)) return;
       set({ jump: { session, item: message.item, serial: ++jumps } });
     },
     jumpDone(serial) {
