@@ -16,6 +16,7 @@ pub mod claude_paths;
 pub mod engine;
 pub mod focus;
 pub mod grid;
+pub mod host_server;
 pub mod index;
 pub mod layout;
 pub mod live;

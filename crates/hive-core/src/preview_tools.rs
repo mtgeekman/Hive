@@ -1,8 +1,9 @@
 //! The preview pane as tools for Hive's own `claude` processes (Phase 7b.6, item 34, decided
 //! 2026-10-28): a tool server Hive serves over each process's control channel, named in
 //! `initialize` (`sdkMcpServers`) and spoken to with `mcp_message` requests carrying JSON-RPC
-//! (probe p36 on 2.1.311). This module is the server's words: the handshake, the tool list, each
-//! call's arguments read into a [`PreviewTool`], and an [`Outcome`] made into the call's result.
+//! (probe p36 on 2.1.311). This module is the server's words: its tool list and each call's
+//! arguments read into a [`PreviewTool`]; the handshake and a call's result are
+//! [`crate::host_server`]'s, which the project's server speaks too.
 //! The engine routes the calls ([`crate::engine`]); the shell runs them on the project's page.
 //!
 //! Where a session may go (decided 2026-10-28): any http or https address; a local one opens at
@@ -15,6 +16,8 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+
+use crate::host_server::{self, Server};
 
 /// The server's name: its tools are `mcp__hive-preview__<tool>`. Not `preview`, which a user's
 /// own server could be called, and the CLI keeps servers by name.
@@ -73,98 +76,23 @@ pub enum Target {
 }
 
 /// What the shell's run of a call came to.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Outcome {
-    Text(String),
-    /// A PNG, base64, and words to go with it.
-    Image {
-        png_base64: String,
-        text: String,
-    },
-    /// The call could not do what it asked; the model is told why.
-    Error(String),
-}
+pub use crate::host_server::Outcome;
+/// A tool call's reply, from what its run came to.
+pub use crate::host_server::result;
 
 /// What the server makes of one JSON-RPC message.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Handled {
-    /// The reply, ready to send.
-    Reply(Value),
-    /// A tool call to run: the reply waits for its [`Outcome`] (made with [`result`]).
-    Call { id: Value, tool: PreviewTool },
-    /// The CLI gave up on the request `id` (Stop, say): the reply to send now, and the call it
-    /// drops.
-    Cancelled { reply: Value, id: Value },
-}
+pub type Handled = host_server::Handled<PreviewTool>;
+
+const PREVIEW: Server<PreviewTool> = Server {
+    name: SERVER,
+    instructions: INSTRUCTIONS,
+    tools,
+    read: tool,
+};
 
 /// Reads one message from the CLI.
 pub fn handle(message: &Value) -> Handled {
-    let id = message.get("id").cloned();
-    let method = message.get("method").and_then(Value::as_str).unwrap_or("");
-    let params = message.get("params").cloned().unwrap_or(Value::Null);
-    let Some(id) = id else {
-        // A notification wants no reply in JSON-RPC, but the CLI waits for an answer to every
-        // control request: an empty result, as p36 recorded the CLI taking.
-        let reply = json!({"jsonrpc": "2.0", "result": {}});
-        return match method {
-            "notifications/cancelled" => Handled::Cancelled {
-                reply,
-                id: params.get("requestId").cloned().unwrap_or(Value::Null),
-            },
-            _ => Handled::Reply(reply),
-        };
-    };
-    match method {
-        "initialize" => {
-            let version = params
-                .get("protocolVersion")
-                .cloned()
-                .unwrap_or_else(|| json!("2025-06-18"));
-            Handled::Reply(ok(
-                &id,
-                json!({
-                    "protocolVersion": version,
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": INSTRUCTIONS,
-                }),
-            ))
-        }
-        "ping" => Handled::Reply(ok(&id, json!({}))),
-        "tools/list" => Handled::Reply(ok(&id, json!({"tools": tools()}))),
-        "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match tool(name, &args) {
-                Ok(tool) => Handled::Call { id, tool },
-                Err(why) => Handled::Reply(result(&id, &Outcome::Error(why))),
-            }
-        }
-        other => Handled::Reply(json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "error": {"code": -32601, "message": format!("Hive's preview server has no method {other}")},
-        })),
-    }
-}
-
-fn ok(id: &Value, result: Value) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "result": result})
-}
-
-/// A tool call's reply, from what its run came to.
-pub fn result(id: &Value, outcome: &Outcome) -> Value {
-    let body = match outcome {
-        Outcome::Text(text) => json!({"content": [{"type": "text", "text": text}]}),
-        Outcome::Image { png_base64, text } => json!({"content": [
-            {"type": "image", "data": png_base64, "mimeType": "image/png"},
-            {"type": "text", "text": text},
-        ]}),
-        Outcome::Error(why) => {
-            json!({"content": [{"type": "text", "text": why}], "isError": true})
-        }
-    };
-    ok(id, body)
+    host_server::handle(message, &PREVIEW)
 }
 
 /// Reads a call's arguments, or says what is wrong with them.
