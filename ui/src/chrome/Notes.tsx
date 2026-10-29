@@ -141,6 +141,18 @@ function Panel({ project, name }: { project: string; name: string }) {
     setStatus(problem === null ? { kind: "saved" } : null);
   };
 
+  // Notes changed elsewhere (a session's proposal the user accepted, Phase 7b.7) show here,
+  // unless typing waits to be saved, which is the user's newer word; a link being typed in its
+  // field stays too.
+  const shown = useRef(kept);
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = kept;
+    if (kept === before) return;
+    if (pending.current === null) setText(kept?.text ?? "");
+    setLink((field) => (field.trim() === (before?.link ?? "") ? (kept?.link ?? "") : field));
+  }, [kept]);
+
   // Closed or moved away from with typing not yet saved: saved now.
   useEffect(
     () => () => {

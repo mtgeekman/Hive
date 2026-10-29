@@ -12,6 +12,8 @@ import type {
   PlanUsage,
   Question,
   SessionPage,
+  ProposalCard,
+  Proposed,
   SiteAnswer,
   SiteCard,
   Target,
@@ -56,6 +58,10 @@ export type FakeLive = {
   askQuestions(session: string, questions: Question[]): PermissionCard;
   /** Opens a preview site card: the session asked to open `url` on a host not this computer's. */
   askSite(session: string, url: string): SiteCard;
+  /** Opens a proposal card: the session proposed `change` to `project`'s notes (Phase 7b.7). */
+  propose(session: string, project: string, change: Proposed): ProposalCard;
+  /** Takes a proposal card the user answered, as the engine does; throws when it is gone. */
+  takeProposal(session: string, requestId: string): ProposalCard;
   /** Sessions live in another window, by id. */
   elsewhere: Set<string>;
   /** Whether live status is unknown. */
@@ -509,6 +515,24 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       const card: SiteCard = { requestId: `site-${++serial}`, host: new URL(url).hostname, url, sinceMs: options.now - 5_000 };
       current.sites.push(card);
       if (current.turn.kind !== "working") current.turn = { kind: "working", sinceMs: options.now };
+      emit(session);
+      return card;
+    },
+
+    propose(session, project, change) {
+      const current = state(session);
+      const card: ProposalCard = { requestId: `proposal-${++serial}`, project, change, sinceMs: options.now - 5_000 };
+      current.proposals.push(card);
+      if (current.turn.kind !== "working") current.turn = { kind: "working", sinceMs: options.now };
+      emit(session);
+      return card;
+    },
+
+    takeProposal(session, requestId) {
+      const current = state(session);
+      const card = current.proposals.find((p) => p.requestId === requestId);
+      if (!card) throw "That proposal was already answered or withdrawn.";
+      current.proposals = current.proposals.filter((p) => p !== card);
       emit(session);
       return card;
     },

@@ -28,7 +28,7 @@ import { SEARCH_HITS_MAX } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
-import type { HistoryEvent, Ipc, PreviewRect } from "./ipc";
+import type { HistoryEvent, Ipc, NotesChanged, PreviewRect } from "./ipc";
 
 const DIRECTIONS: Cell[] = [
   { q: 1, r: 0 },
@@ -470,6 +470,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   const overviewHandlers = new Set<(o: Overview) => void>();
   const previewHandlers = new Set<(e: { project: string; url: string; asked: string | null }) => void>();
   const drivenHandlers = new Set<(e: { project: string; url: string }) => void>();
+  const notesHandlers = new Set<(e: NotesChanged) => void>();
   const cliHandlers = new Set<(s: CliStatus) => void>();
   const historyHandlers = new Set<(e: HistoryEvent) => void>();
   const open = new Map<string, Item[]>();
@@ -857,6 +858,22 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.settingsState = { ...fake.settingsState, version: 4, composerHeight: px };
       return structuredClone(fake.settingsState);
     },
+    async answerProposal(session, requestId, accept) {
+      fake.calls.push(`answerProposal ${session} ${requestId} ${accept}`);
+      const card = fake.live.takeProposal(session, requestId);
+      if (!accept) return;
+      // As core: nothing is written when what the change replaces changed since.
+      const now = fake.notesState[card.project] ?? { text: "", link: null };
+      const change = card.change;
+      const stale = change.kind === "notes" ? now.text !== change.before : now.link !== change.before;
+      if (stale) throw "The notes changed after the session proposed this, so nothing was written; the session was told.";
+      const kept: ProjectNotes =
+        change.kind === "notes" ? { text: change.after, link: now.link } : { text: now.text, link: change.after };
+      if (!kept.text && !kept.link) delete fake.notesState[card.project];
+      else fake.notesState[card.project] = kept;
+      notesHandlers.forEach((h) => h({ project: card.project, notes: structuredClone(kept) }));
+    },
+    onNotes: (handler) => listener(notesHandlers, handler),
     async answerSite(session, requestId, answer) {
       fake.calls.push(`answerSite ${session} ${requestId} ${answer}`);
       fake.live.answerSite(session, requestId, answer);

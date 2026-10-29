@@ -5,7 +5,7 @@
 
 import { type KeyboardEvent, memo, useState } from "react";
 import { useNow } from "../clock";
-import type { OverlayBlock, PermissionCard, Question, SentPrompt, SiteCard } from "../generated/core";
+import type { OverlayBlock, PermissionCard, ProposalCard, Question, SentPrompt, SiteCard } from "../generated/core";
 import { useHive } from "../store";
 import { answerText, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
@@ -214,6 +214,56 @@ export function SiteRow({ session, card }: { session: string; card: SiteCard }) 
         </button>
         <button type="button" className="button accent" onClick={() => answerSite(session, card.requestId, "allow")}>
           Allow {card.host}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * A session proposed a change to its project's notes or wiki link through Hive's project tools
+ * (Phase 7b.7, item 43, decided 2026-10-28): the card shows what the change replaces beside what
+ * it would be, and nothing is written before Accept. Accept is refused, with nothing written, when
+ * the notes changed since the proposal; the session is told either way.
+ */
+export function ProposalRow({ session, card }: { session: string; card: ProposalCard }) {
+  const answerProposal = useHive((s) => s.answerProposal);
+  const now = useNow();
+  const change = card.change;
+  const notes = change.kind === "notes";
+  const title = notes
+    ? "Change the project's notes?"
+    : change.after === null
+      ? "Remove the project's wiki link?"
+      : "Change the project's wiki link?";
+  const none = notes ? "No notes" : "No link";
+  const side = (label: string, text: string | null) => (
+    <figure className="proposal-side">
+      <figcaption>{label}</figcaption>
+      <pre className="card-subject mono" aria-label={label}>
+        {text || none}
+      </pre>
+    </figure>
+  );
+  return (
+    <section className="permission-card" aria-label={title}>
+      <div className="card-head">
+        <span className="card-title">{title}</span>
+        <span className="card-waited mono">{waited(card.sinceMs, now)}</span>
+      </div>
+      <div className="proposal-sides">
+        {side("Now", change.before)}
+        {side("Proposed", change.after)}
+      </div>
+      <div className="card-why mono">
+        The session proposed this through Hive's project tools. Nothing changes until you accept.
+      </div>
+      <div className="card-actions">
+        <button type="button" className="button" onClick={() => answerProposal(session, card.requestId, false)}>
+          Decline
+        </button>
+        <button type="button" className="button accent" onClick={() => answerProposal(session, card.requestId, true)}>
+          Accept
         </button>
       </div>
     </section>

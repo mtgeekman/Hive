@@ -47,6 +47,9 @@ export type PreviewRect = { x: number; y: number; width: number; height: number 
 
 export type CloseAsked = { sessions: boolean; remote: boolean; terminals: string[] };
 
+/** A project's notes as they now read, after the user accepted a session's proposal (Phase 7b.7). */
+export type NotesChanged = { project: string; notes: ProjectNotes };
+
 /** Takes a terminal's output, in order, as it is read. */
 export type TerminalOutput = (bytes: Uint8Array) => void;
 
@@ -197,6 +200,13 @@ export interface Ipc {
   onPreviewDriven(handler: (project: string, url: string) => void): Promise<Unsubscribe>;
   /** The user's word on a preview site card. */
   answerSite(session: string, requestId: string, answer: SiteAnswer): Promise<void>;
+  /**
+   * The user's Accept or Decline on a proposal card (Phase 7b.7): refused, with nothing written,
+   * when the notes changed since the session proposed it. A change arrives as `onNotes`.
+   */
+  answerProposal(session: string, requestId: string, accept: boolean): Promise<void>;
+  /** A project's notes changed as the user accepted a session's proposal (Phase 7b.7). */
+  onNotes(handler: (change: NotesChanged) => void): Promise<Unsubscribe>;
   /** Lets a session's preview open any host, kept across restarts, or takes it back (7b.6 review). */
   setOpenSite(session: string, open: boolean): Promise<Settings>;
   /** Closes Hive, after the user agreed to stop what runs. */
@@ -316,6 +326,8 @@ export const tauriIpc: Ipc = {
     subscribe<{ project: string; url: string; asked: string | null }>("preview-url", (e) => handler(e.project, e.url, e.asked)),
   onPreviewDriven: (handler) => subscribe<{ project: string; url: string }>("preview-driven", (e) => handler(e.project, e.url)),
   answerSite: (session, requestId, answer) => invoke("answer_site", { session, requestId, answer }),
+  answerProposal: (session, requestId, accept) => invoke("answer_proposal", { session, requestId, accept }),
+  onNotes: (handler) => subscribe("notes-changed", handler),
   setOpenSite: (session, open) => invoke("set_open_site", { session, open }),
   quit: () => invoke("quit"),
   terminalStart: (project, cwd, cols, rows, output) =>

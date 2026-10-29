@@ -354,6 +354,8 @@ export type HiveStore = {
    * across restarts (7b.6 review finding 2).
    */
   answerSite(session: string, requestId: string, answer: SiteAnswer): void;
+  /** The user's Accept or Decline on a proposal to change the project's notes (Phase 7b.7). */
+  answerProposal(session: string, requestId: string, accept: boolean): void;
   /** Lets a session's preview open any host, or takes it back (the right panel's Stop). */
   setOpenSite(session: string, open: boolean): Promise<void>;
   /**
@@ -906,6 +908,8 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onTerminalState(takeTerminal),
         ipc().onPlanUsage(takeUsage),
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
+        // An accepted proposal changed a project's notes (Phase 7b.7).
+        ipc().onNotes(({ project, notes }) => set({ notes: { ...get().notes, [project]: notes } })),
         ipc().onPreviewUrl(previewLoading),
         ipc().onPreviewDriven(previewDriven),
       ]).then((settled) => {
@@ -1311,6 +1315,10 @@ export const useHive = create<HiveStore>()((set, get) => {
         await ipc().answerSite(session, requestId, answer);
         if (answer === "always") await get().setOpenSite(session, true);
       });
+    },
+    answerProposal(session, requestId, accept) {
+      // A refusal (the notes changed since the proposal) shows as any engine command's does.
+      engineCommand(() => ipc().answerProposal(session, requestId, accept));
     },
     async setOpenSite(session, open) {
       const others = (get().settings?.openSites ?? []).filter((s) => s !== session);

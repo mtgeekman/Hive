@@ -231,6 +231,31 @@
   color: var(--text-muted);
 }
 
+/* A proposal to change the project's notes (Phase 7b.7): what it replaces beside what it would
+   be, each scrolling on its own when long. */
+.proposal-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.proposal-side {
+  margin: 0;
+  min-width: 0;
+}
+
+.proposal-side figcaption {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.proposal-side .card-subject {
+  margin-top: 4px;
+  max-height: 320px;
+  overflow: auto;
+}
+
 .card-why {
   margin-top: 6px;
   font-size: 11px;

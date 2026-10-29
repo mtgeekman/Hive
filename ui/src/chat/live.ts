@@ -183,9 +183,12 @@ export function working(live: LiveState | undefined): boolean {
   return live?.turn.kind === "working";
 }
 
-/** Waiting on the user: a permission or question card, or a preview site card (Phase 7b.6). */
+/**
+ * Waiting on the user: a permission or question card, a preview site card (Phase 7b.6), or a
+ * proposal to change the project's notes (Phase 7b.7).
+ */
 export function needsYou(live: LiveState | undefined): boolean {
-  return live !== undefined && (live.cards.length > 0 || live.sites.length > 0);
+  return live !== undefined && (live.cards.length > 0 || live.sites.length > 0 || live.proposals.length > 0);
 }
 
 /** The command name being typed while the message is a slash and one word, else `null`. */
