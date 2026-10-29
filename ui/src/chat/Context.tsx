@@ -22,9 +22,13 @@ export function ContextFact({ session, total, live }: { session: string; total: 
   const [open, setOpen] = useState(false);
   const breakdown = useHive((s) => s.contexts[session]);
   const readContext = useHive((s) => s.readContext);
+  const send = useHive((s) => s.send);
   const [problem, setProblem] = useState<string | null>(null);
   // A process that has answered `initialize`, as p34 asked it.
   const running = live?.process.kind === "live" && live.info !== null;
+  // Compact (Phase 7b.7, item 42, decided 2026-10-28): only while the session's process runs and
+  // no turn does, and with no confirmation; `/compact` goes as a message, as typed.
+  const compactable = live?.process.kind === "live" && live.turn.kind === "idle";
   const turns = live?.turns ?? 0;
   // Asked when it opens, when a process starts while it is open, and as each turn ends.
   useEffect(() => {
@@ -45,9 +49,18 @@ export function ContextFact({ session, total, live }: { session: string; total: 
   return (
     <>
       <dt>Context</dt>
-      <dd>
+      <dd className="context-row">
         <button type="button" className="context-toggle" aria-expanded={open} aria-label={`Context: ${total !== null ? tokens(total) : "unknown"}`} onClick={() => setOpen(!open)}>
           {total !== null ? tokens(total) : "Unknown"}
+        </button>
+        <button
+          type="button"
+          className="panel-more context-compact"
+          disabled={!compactable}
+          title={compactable ? "Sends /compact to the session" : "While the session's process runs and no turn does"}
+          onClick={() => void send(session, "/compact", [])}
+        >
+          Compact
         </button>
       </dd>
       {open && (

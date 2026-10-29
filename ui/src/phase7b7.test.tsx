@@ -290,6 +290,22 @@ describe("items 39 and 40: the right panel folds, and each of its sections, kept
   });
 });
 
+describe("item 42: Compact beside the Context row", () => {
+  test("sends /compact as a message, only while the session's process runs and no turn does", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    const panel = await screen.findByRole("complementary", { name: "This session" });
+    const compact = () => within(panel).getByRole("button", { name: "Compact" }) as HTMLButtonElement;
+    expect(compact().disabled).toBe(true);
+    act(() => void fake.live.warm({ session: "atlas-s0", cwd: "E:\\dev\\atlas", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
+    await waitFor(() => expect(compact().disabled).toBe(false));
+    fireEvent.click(compact());
+    await waitFor(() => expect(fake.calls).toContain("send atlas-s0 resume /compact"));
+    // The turn it started runs: no second compaction meanwhile.
+    await waitFor(() => expect(compact().disabled).toBe(true));
+  });
+});
+
 describe("item 41: the tool calls section lists the newest calls", () => {
   test("the newest ten, newest first, each opening in the inspector, with the table and timeline kept", async () => {
     render(<App />);

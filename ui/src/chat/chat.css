@@ -1816,6 +1816,18 @@
   cursor: pointer;
 }
 
+/* Compact beside the Context row (Phase 7b.7, item 42). */
+.facts dd.context-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.context-compact:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .facts dd.context-detail {
   grid-column: 1 / -1;
   font-size: 12px;
