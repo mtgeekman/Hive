@@ -72,3 +72,74 @@ fn only_a_project_and_a_part_the_panel_has_fold() {
     assert!(refused.contains("sidebar"), "{refused}");
     assert!(state.settings().folded.is_empty());
 }
+
+// The tool calls section's newest calls (item 41): the facts carry the ten newest, newest first.
+
+fn transcript_line(
+    kind: &str,
+    uuid: &str,
+    parent: Option<&str>,
+    fields: serde_json::Value,
+) -> String {
+    let mut line = json!({
+        "type": kind, "uuid": uuid, "parentUuid": parent, "isSidechain": false,
+        "timestamp": "2026-10-29T10:00:00.000Z", "cwd": "E:/p", "version": "2.1.311",
+        "sessionId": "s"
+    });
+    for (k, v) in fields.as_object().unwrap() {
+        line[k] = v.clone();
+    }
+    format!("{line}\n")
+}
+
+#[test]
+fn the_facts_carry_the_ten_newest_calls_newest_first() {
+    use hive_core::render::RECENT_CALLS;
+    use hive_core::transcript::open::OpenTranscript;
+
+    let mut text = transcript_line(
+        "user",
+        "p0",
+        None,
+        json!({"message": {"role": "user", "content": "go"}}),
+    );
+    let mut parent = "p0".to_owned();
+    // Twelve replies of one call each, every result read; the last one failed.
+    for n in 1..=12 {
+        let (a, r) = (format!("a{n}"), format!("r{n}"));
+        text += &transcript_line(
+            "assistant",
+            &a,
+            Some(&parent),
+            json!({"message": {"id": format!("m{n}"), "model": "claude-opus-5-5", "role": "assistant",
+                   "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Bash",
+                                "input": {"command": format!("echo {n}")}}]}}),
+        );
+        text += &transcript_line(
+            "user",
+            &r,
+            Some(&a),
+            json!({"message": {"role": "user", "content": [{"type": "tool_result",
+                   "tool_use_id": format!("t{n}"), "content": format!("{n}"), "is_error": n == 12}]}}),
+        );
+        parent = r;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.jsonl");
+    fs::write(&path, text).unwrap();
+    let open = OpenTranscript::open(&path).unwrap();
+    let facts = open.model().facts();
+    let ids: Vec<&str> = facts.calls.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(RECENT_CALLS, 10);
+    assert_eq!(
+        ids,
+        [
+            "t12", "t11", "t10", "t9", "t8", "t7", "t6", "t5", "t4", "t3"
+        ]
+    );
+    assert!(facts.calls[0].failed && !facts.calls[1].failed);
+    // The same records the table lists for those calls.
+    let all = open.model().calls();
+    assert_eq!(all.len(), 12);
+    assert_eq!(facts.calls[0], all[11]);
+}

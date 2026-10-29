@@ -35,6 +35,8 @@ pub const SUBJECT_BYTES: usize = 300;
 
 /// The longest [`SessionFacts::last_reply`], in bytes: the Focus view's "Last message".
 pub const LAST_REPLY_BYTES: usize = 600;
+/// The newest tool calls the right panel lists (Phase 7b.7, item 41).
+pub const RECENT_CALLS: usize = 10;
 
 /// One row of the chat.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -348,6 +350,9 @@ pub struct SessionFacts {
     /// The newest reply's text, cut to [`LAST_REPLY_BYTES`]; `None` when no reply read has
     /// text.
     pub last_reply: Option<String>,
+    /// The newest tool calls, the newest first, at most [`RECENT_CALLS`] (Phase 7b.7, item 41):
+    /// the right panel lists them, each opening whole in the inspector.
+    pub calls: Vec<CallRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

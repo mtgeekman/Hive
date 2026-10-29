@@ -1663,6 +1663,60 @@
   transform: rotate(-135deg) translateX(-1px);
 }
 
+/* The newest tool calls (Phase 7b.7, item 41): a name and a subject per line. */
+.recent-calls {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.recent-call {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-soft);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.recent-call:hover,
+.recent-call.open {
+  background: var(--ground);
+}
+
+.recent-call-name {
+  flex: none;
+  color: var(--text);
+}
+
+.recent-call-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.recent-call-state {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.recent-call.failed .recent-call-state {
+  color: var(--coral);
+}
+
 .part-head {
   display: flex;
   align-items: center;

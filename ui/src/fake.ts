@@ -4,6 +4,7 @@
 // activity. It records every call, so tests can check which commands a view sent.
 
 import type {
+  CallRecord,
   Cell,
   ChangedFile,
   CliStatus,
@@ -24,7 +25,7 @@ import type {
   Search,
   SearchHit,
 } from "./generated/core";
-import { PANEL_PARTS, SEARCH_HITS_MAX } from "./generated/core";
+import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -464,7 +465,35 @@ function sampleFacts(items: Item[]): SessionFacts {
       }
     }
   }
-  return { model: "claude-opus-5-5", context: 41_000, branch: "main", files: [...files.values()], jobs, lastReply };
+  const calls = callRecords(items).reverse().slice(0, RECENT_CALLS);
+  return { model: "claude-opus-5-5", context: 41_000, branch: "main", files: [...files.values()], jobs, lastReply, calls };
+}
+
+/** As core lists them: every call of the replies read, slim, in order. */
+function callRecords(items: Item[]): CallRecord[] {
+  return items.flatMap((item) =>
+    item.body.kind === "reply" && !item.abandoned
+      ? item.body.blocks.flatMap((b) =>
+          b.kind === "tool"
+            ? [
+                {
+                  id: b.id,
+                  name: b.name,
+                  subject: b.subject,
+                  item: item.id,
+                  started: b.time,
+                  ended: b.result?.time ?? null,
+                  failed: b.result?.isError ?? false,
+                  error: b.result?.isError ? (b.result.text.text.split("\n").find((l) => l.trim() !== "") ?? "") : null,
+                  job: b.job,
+                  inputBytes: b.input.fullLen,
+                  outputBytes: b.result?.text.fullLen ?? null,
+                },
+              ]
+            : [],
+        )
+      : [],
+  );
 }
 
 export function createFake(options: FakeOptions = {}): Fake {
@@ -1010,30 +1039,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`toolCalls ${session}`);
       const items = open.get(session);
       if (!items) throw `session ${session} is not open`;
-      // As core lists them: every call of the replies read, slim, in order.
-      return items.flatMap((item) =>
-        item.body.kind === "reply" && !item.abandoned
-          ? item.body.blocks.flatMap((b) =>
-              b.kind === "tool"
-                ? [
-                    {
-                      id: b.id,
-                      name: b.name,
-                      subject: b.subject,
-                      item: item.id,
-                      started: b.time,
-                      ended: b.result?.time ?? null,
-                      failed: b.result?.isError ?? false,
-                      error: b.result?.isError ? (b.result.text.text.split("\n").find((l) => l.trim() !== "") ?? "") : null,
-                      job: b.job,
-                      inputBytes: b.input.fullLen,
-                      outputBytes: b.result?.text.fullLen ?? null,
-                    },
-                  ]
-                : [],
-            )
-          : [],
-      );
+      return callRecords(items);
     },
     async toolCall(session, call) {
       fake.calls.push(`toolCall ${session} ${call}`);

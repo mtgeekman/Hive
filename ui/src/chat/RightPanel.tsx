@@ -221,6 +221,28 @@ export function RightPanel({
         )}
       </Part>
       <Part project={project} part="calls" title="Tool calls" folded={folded}>
+        {/* The newest calls, each opening whole in the inspector (Phase 7b.7, item 41). */}
+        {facts && facts.calls.length > 0 ? (
+          <ul className="recent-calls" aria-label="Newest tool calls">
+            {facts.calls.map((call) => (
+              <li key={call.id}>
+                <button
+                  type="button"
+                  className={`recent-call${sheet?.kind === "call" && sheet.call === call.id ? " open" : ""}${call.failed ? " failed" : ""}`}
+                  title={call.error ?? call.subject ?? call.name}
+                  aria-label={`Open ${call.name}${call.subject ? ` ${call.subject}` : ""} in the inspector`}
+                  onClick={() => openSheet({ session, kind: "call", call: call.id, name: call.name, back: null })}
+                >
+                  <span className="mono recent-call-name">{call.name}</span>
+                  <span className="recent-call-subject">{call.subject ?? ""}</span>
+                  {call.failed ? <span className="recent-call-state">failed</span> : call.ended === null && <span className="recent-call-state">running</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="panel-empty">{facts ? "No tool calls yet." : "Reading the session…"}</p>
+        )}
         <div className="calls-links">
           <button
             type="button"

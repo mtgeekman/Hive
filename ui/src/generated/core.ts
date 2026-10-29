@@ -3,6 +3,7 @@
 export const RENDER_MODEL_VERSION = 9;
 export const PAGE_ITEMS = 50;
 export const SEARCH_HITS_MAX = 1000;
+export const RECENT_CALLS = 10;
 export const FOCUS_NEWEST = 12;
 export const IMAGE_MAX_BYTES = 5242880;
 export const PDF_MAX_BYTES = 33554432;
@@ -270,7 +271,12 @@ jobs: Array<SideJob>,
  * The newest reply's text, cut to [`LAST_REPLY_BYTES`]; `None` when no reply read has
  * text.
  */
-lastReply: string | null, };
+lastReply: string | null, 
+/**
+ * The newest tool calls, the newest first, at most [`RECENT_CALLS`] (Phase 7b.7, item 41):
+ * the right panel lists them, each opening whole in the inspector.
+ */
+calls: Array<CallRecord>, };
 
 export type ChangedFile = { path: string, added: number, removed: number, created: boolean, };
 

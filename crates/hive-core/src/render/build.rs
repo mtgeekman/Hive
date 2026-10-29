@@ -31,8 +31,8 @@ use ts_rs::TS;
 use super::{
     Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, ERROR_CHARS,
     Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES,
-    PayloadRef, Preview, Prompt, Reply, ReplyBlock, Report, SUBJECT_BYTES, SessionFacts, SideJob,
-    Skill, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    PayloadRef, Preview, Prompt, RECENT_CALLS, Reply, ReplyBlock, Report, SUBJECT_BYTES,
+    SessionFacts, SideJob, Skill, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
@@ -1104,25 +1104,31 @@ impl Transcript {
                     let ReplyBlock::Tool(call) = block else {
                         continue;
                     };
-                    let read = self.result_of(&call.id);
-                    let job = self.job(call, read.map(|(o, _)| o));
-                    calls.push(CallRecord {
-                        id: call.id.clone(),
-                        name: call.name.clone(),
-                        subject: call.subject.clone(),
-                        item: self.key_id(key),
-                        started: self.recs[r].time.as_deref().map(str::to_owned),
-                        ended: read.and_then(|(_, at)| at).map(str::to_owned),
-                        failed: read.is_some_and(|(o, _)| o.is_error),
-                        error: read.and_then(|(o, _)| o.is_error.then(|| first_line(&o.text.text))),
-                        job: job.map(|(kind, _)| kind.to_owned()),
-                        input_bytes: call.input.full_len,
-                        output_bytes: read.map(|(o, _)| o.text.full_len),
-                    });
+                    calls.push(self.call_record(key, r, call));
                 }
             }
         }
         calls
+    }
+
+    /// One tool call slim, as the table, the timeline and the right panel's newest calls list it:
+    /// the call `call`, in reply line `r` of item `key`.
+    fn call_record(&self, key: Key, r: usize, call: &ToolCall) -> CallRecord {
+        let read = self.result_of(&call.id);
+        let job = self.job(call, read.map(|(o, _)| o));
+        CallRecord {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            subject: call.subject.clone(),
+            item: self.key_id(key),
+            started: self.recs[r].time.as_deref().map(str::to_owned),
+            ended: read.and_then(|(_, at)| at).map(str::to_owned),
+            failed: read.is_some_and(|(o, _)| o.is_error),
+            error: read.and_then(|(o, _)| o.is_error.then(|| first_line(&o.text.text))),
+            job: job.map(|(kind, _)| kind.to_owned()),
+            input_bytes: call.input.full_len,
+            output_bytes: read.map(|(o, _)| o.text.full_len),
+        }
     }
 
     /// The tool call `id` as its row has it (its result and reports with it), for the inspector;
@@ -1249,6 +1255,9 @@ impl Transcript {
                     let ReplyBlock::Tool(call) = block else {
                         continue;
                     };
+                    if facts.calls.len() < RECENT_CALLS {
+                        facts.calls.push(self.call_record(*key, r, call));
+                    }
                     let read = self.result_of(&call.id);
                     let result = read.map(|(o, _)| o);
                     if let (

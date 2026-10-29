@@ -22,9 +22,9 @@ use crate::overview::{
 };
 use crate::render::{
     Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, Diagnostics,
-    Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, RENDER_MODEL_VERSION, Reply,
-    ReplyBlock, Report, SEARCH_HITS_MAX, Search, SearchHit, SessionFacts, SideJob, SkillTurn,
-    ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, RECENT_CALLS,
+    RENDER_MODEL_VERSION, Reply, ReplyBlock, Report, SEARCH_HITS_MAX, Search, SearchHit,
+    SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::settings::{COMPOSER_HEIGHTS, LinkClick, PANEL_PARTS, Settings, TERMINAL_KEY};
 use crate::side_job::TaskOutput;
@@ -138,6 +138,7 @@ pub fn typescript() -> String {
     out += &format!("export const RENDER_MODEL_VERSION = {RENDER_MODEL_VERSION};\n");
     out += &format!("export const PAGE_ITEMS = {PAGE_ITEMS};\n");
     out += &format!("export const SEARCH_HITS_MAX = {SEARCH_HITS_MAX};\n");
+    out += &format!("export const RECENT_CALLS = {RECENT_CALLS};\n");
     out += &format!("export const FOCUS_NEWEST = {NEWEST};\n");
     // The attachment limits the engine checks, so the composer checks the same (review R11).
     out += &format!("export const IMAGE_MAX_BYTES = {IMAGE_MAX_BYTES};\n");

@@ -5,7 +5,7 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { createFake, type Fake, projectNotes } from "./fake";
-import type { ProjectNotes } from "./generated/core";
+import { type ProjectNotes, RECENT_CALLS } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { forgetScreens, type Screen, setScreenMaker } from "./terminal/terminals";
@@ -287,5 +287,28 @@ describe("items 39 and 40: the right panel folds, and each of its sections, kept
     expect(fake.settingsState.folded).toEqual({ [key("atlas")]: ["calls", "files"] });
     fireEvent.click(files);
     await waitFor(() => expect(fake.settingsState.folded).toEqual({ [key("atlas")]: ["calls"] }));
+  });
+});
+
+describe("item 41: the tool calls section lists the newest calls", () => {
+  test("the newest ten, newest first, each opening in the inspector, with the table and timeline kept", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    const panel = await screen.findByRole("complementary", { name: "This session" });
+    const list = await within(panel).findByRole("list", { name: "Newest tool calls" });
+    const view = useHive.getState().view;
+    const session = view.kind === "session" ? view.session : "";
+    const every = await fake.toolCalls(session);
+    const newest = every.slice(-RECENT_CALLS).reverse();
+    expect(every.length).toBeGreaterThan(RECENT_CALLS);
+    const rows = within(list).getAllByRole("button");
+    expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual(
+      newest.map((c) => `Open ${c.name}${c.subject ? ` ${c.subject}` : ""} in the inspector`),
+    );
+    fireEvent.click(rows[0]!);
+    await waitFor(() => expect(useHive.getState().sheet).toMatchObject({ kind: "call", call: newest[0]!.id }));
+    expect(screen.getByRole("region", { name: /^Tool call / })).toBeDefined();
+    expect(within(panel).getByRole("button", { name: "Tool calls as a table" })).toBeDefined();
+    expect(within(panel).getByRole("button", { name: "Tool calls on a timeline" })).toBeDefined();
   });
 });
