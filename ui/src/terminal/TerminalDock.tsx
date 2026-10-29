@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TerminalInfo } from "../generated/core";
-import { errorText } from "../ipc";
+import { errorText, ipc } from "../ipc";
 import { DOCK_MIN, projectFolder, projectName, useHive } from "../store";
 import { keyLabel, terminalKey } from "./shortcut";
 import { attach, fit, focus, hide, input, NO_WEBGL, show, start } from "./terminals";
@@ -98,8 +98,17 @@ export function TerminalDock({ project }: { project: string }) {
       if (!now.started && cwd !== null) {
         runStarted(now.serial);
         // A shell that did not start drops the run: one started later is not typed it (review F4).
+        // A start refused because another start of this terminal won is not that: core says
+        // whether one runs, and the run waits for it (re-review RR1).
         const serial = now.serial;
-        void begin().then((problem) => problem !== null && runDone(serial));
+        void begin().then(async (problem) => {
+          if (problem === null) return;
+          const runs = await ipc()
+            .terminals()
+            .then((all) => all.some((t) => t.project === project && t.state.kind === "running"))
+            .catch(() => false);
+          if (!runs) runDone(serial);
+        });
       }
       return;
     }
