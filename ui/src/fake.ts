@@ -24,7 +24,7 @@ import type {
   Search,
   SearchHit,
 } from "./generated/core";
-import { SEARCH_HITS_MAX } from "./generated/core";
+import { PANEL_PARTS, SEARCH_HITS_MAX } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -562,6 +562,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       composerHeight: null,
       linkClick: "browser",
       openSites: [],
+      folded: {},
     },
     fonts: ["Arial", "Cascadia Code", "Segoe UI"],
     preview: { shown: false, project: null, url: null, at: null },
@@ -917,6 +918,18 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setOpenSite ${session} ${open}`);
       const others = fake.settingsState.openSites.filter((s) => s !== session);
       fake.settingsState = { ...fake.settingsState, version: 4, openSites: open ? [...others, session].sort() : others };
+      return structuredClone(fake.settingsState);
+    },
+    async setFolded(key, part, folded) {
+      fake.calls.push(`setFolded ${key} ${part} ${folded}`);
+      // As core refuses them.
+      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+      if (!(PANEL_PARTS as readonly string[]).includes(part)) throw `the right panel has no part ${part}`;
+      const { [key]: was = [], ...others } = fake.settingsState.folded;
+      const parts = was.filter((p) => p !== part);
+      if (folded) parts.push(part);
+      const kept = parts.length > 0 ? { ...others, [key]: parts.sort() } : others;
+      fake.settingsState = { ...fake.settingsState, version: 5, folded: kept };
       return structuredClone(fake.settingsState);
     },
     async setLinkClick(click) {

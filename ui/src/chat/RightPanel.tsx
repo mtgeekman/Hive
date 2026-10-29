@@ -2,10 +2,13 @@
 // side jobs and the files it changed. The process, mode and spend are the live session's (Phase
 // 5b); the rest is what its history says, with side jobs started this run joined from the task
 // lines before their rows are written.
+//
+// The pane folds away from the toggle on its edge, giving the conversation the width, and each
+// section folds from its header (Phase 7b.7, items 39 and 40): kept per project across restarts.
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useNow } from "../clock";
-import type { LiveState, SessionSummary, SideJob } from "../generated/core";
+import type { LiveState, PanelPart, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
 import { relativePath } from "./format";
@@ -80,7 +83,39 @@ export function jobKind(kind: string): string {
   return "background shell";
 }
 
-export function RightPanel({ session, summary, root }: { session: string; summary: SessionSummary | undefined; root: string | null }) {
+/** Nothing folded: the parts a project folds when its settings list none. */
+const NOTHING_FOLDED: string[] = [];
+
+/** A section of the panel, folded from its header (Phase 7b.7, item 40). */
+function Part({ project, part, title, folded, children }: { project: string; part: PanelPart; title: string; folded: string[]; children: ReactNode }) {
+  const setFolded = useHive((s) => s.setFolded);
+  const open = !folded.includes(part);
+  return (
+    <section>
+      <h2>
+        <button type="button" className={`part-head${open ? "" : " folded"}`} aria-expanded={open} onClick={() => void setFolded(project, part, open)}>
+          <span className="part-chevron" aria-hidden="true" />
+          {title}
+        </button>
+      </h2>
+      {open && children}
+    </section>
+  );
+}
+
+export function RightPanel({
+  session,
+  project,
+  summary,
+  root,
+}: {
+  session: string;
+  project: string;
+  summary: SessionSummary | undefined;
+  root: string | null;
+}) {
+  const folded = useHive((s) => s.settings?.folded[project]) ?? NOTHING_FOLDED;
+  const setFolded = useHive((s) => s.setFolded);
   const facts = useHive((s) => s.facts[session]);
   const live = useHive((s) => s.live[session]);
   const sheet = useHive((s) => (s.sheet?.session === session ? s.sheet : null));
@@ -93,10 +128,17 @@ export function RightPanel({ session, summary, root }: { session: string; summar
   const jobs = allJobs ? everyJob : everyJob.slice(0, JOBS_SHOWN);
   const mode = live?.mode ? (MODES.find((m) => m.value === live.mode)?.label ?? live.mode) : null;
   const files = facts ? (allFiles ? facts.files : facts.files.slice(0, FILES_SHOWN)) : [];
+  if (folded.includes("panel")) {
+    return (
+      <aside className="right-panel folded" aria-label="This session">
+        <button type="button" className="panel-fold" aria-label="Show the right panel" aria-expanded={false} onClick={() => void setFolded(project, "panel", false)} />
+      </aside>
+    );
+  }
   return (
     <aside className="right-panel" aria-label="This session">
-      <section>
-        <h2>This session</h2>
+      <button type="button" className="panel-fold" aria-label="Fold the right panel" aria-expanded={true} onClick={() => void setFolded(project, "panel", true)} />
+      <Part project={project} part="session" title="This session" folded={folded}>
         <div className="panel-title">{summary ? sessionName(summary) : session}</div>
         {shown && (
           <span className={`pill ${shown.tone}`}>
@@ -132,9 +174,8 @@ export function RightPanel({ session, summary, root }: { session: string; summar
           <RemoteFact session={session} live={live} />
           <SitesFact session={session} />
         </dl>
-      </section>
-      <section>
-        <h2>Side jobs</h2>
+      </Part>
+      <Part project={project} part="jobs" title="Side jobs" folded={folded}>
         {everyJob.length > 0 ? (
           <ul className="jobs">
             {jobs.map((job) => {
@@ -178,9 +219,8 @@ export function RightPanel({ session, summary, root }: { session: string; summar
             Show all {everyJob.length} side jobs
           </button>
         )}
-      </section>
-      <section>
-        <h2>Tool calls</h2>
+      </Part>
+      <Part project={project} part="calls" title="Tool calls" folded={folded}>
         <div className="calls-links">
           <button
             type="button"
@@ -199,9 +239,8 @@ export function RightPanel({ session, summary, root }: { session: string; summar
             Timeline
           </button>
         </div>
-      </section>
-      <section>
-        <h2>Changed files</h2>
+      </Part>
+      <Part project={project} part="files" title="Changed files" folded={folded}>
         {facts && facts.files.length > 0 ? (
           <ul className="files">
             {files.map((file) => (
@@ -229,7 +268,7 @@ export function RightPanel({ session, summary, root }: { session: string; summar
             Show all {facts.files.length} files
           </button>
         )}
-      </section>
+      </Part>
     </aside>
   );
 }

@@ -41,8 +41,7 @@ fn the_new_choices_are_kept_across_a_restart() {
     state.set_composer_height(Some(180)).unwrap();
     let shown = state.set_link_click(LinkClick::Preview).unwrap();
     assert_eq!(shown.terminal_key.as_deref(), Some("Alt+Backquote"));
-    assert_eq!(SETTINGS_VERSION, 4);
-    assert_eq!(r.file()["version"], 4);
+    assert_eq!(r.file()["version"], SETTINGS_VERSION);
     assert_eq!(r.file()["terminalKey"], "Alt+Backquote");
     assert_eq!(r.file()["composerHeight"], 180);
     assert_eq!(r.file()["linkClick"], "preview");

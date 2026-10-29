@@ -1599,6 +1599,7 @@
 /* The right panel. */
 
 .right-panel {
+  position: relative;
   flex: 1 1 280px;
   max-width: 320px;
   min-height: 0;
@@ -1618,6 +1619,78 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-faint);
+}
+
+/* Folding (Phase 7b.7): the toggle on the pane's edge, the pane folded to a strip, and each
+   section's header. */
+.panel-fold {
+  position: absolute;
+  top: 14px;
+  left: 0;
+  width: 14px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-left: none;
+  border-radius: 0 6px 6px 0;
+  background: var(--ground);
+  cursor: pointer;
+}
+
+.panel-fold::before {
+  content: "";
+  display: block;
+  width: 5px;
+  height: 5px;
+  margin: 0 auto;
+  border-top: 1.5px solid var(--text-faint);
+  border-right: 1.5px solid var(--text-faint);
+  transform: rotate(45deg) translateX(-1px);
+}
+
+.panel-fold:hover::before {
+  border-color: var(--text);
+}
+
+.right-panel.folded {
+  flex: 0 0 22px;
+  max-width: 22px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.right-panel.folded .panel-fold::before {
+  transform: rotate(-135deg) translateX(-1px);
+}
+
+.part-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.part-head:hover {
+  color: var(--text-muted);
+}
+
+.part-chevron {
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+}
+
+.part-head.folded .part-chevron {
+  transform: rotate(-45deg);
 }
 
 .panel-title {

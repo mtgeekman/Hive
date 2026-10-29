@@ -212,6 +212,8 @@ export interface Ipc {
   onNotes(handler: (change: NotesChanged) => void): Promise<Unsubscribe>;
   /** Lets a session's preview open any host, kept across restarts, or takes it back (7b.6 review). */
   setOpenSite(session: string, open: boolean): Promise<Settings>;
+  /** Folds or unfolds part of the chat's right panel in a project (Phase 7b.7). */
+  setFolded(key: string, part: string, folded: boolean): Promise<Settings>;
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
   /**
@@ -333,6 +335,7 @@ export const tauriIpc: Ipc = {
   answerProposal: (session, requestId, accept) => invoke("answer_proposal", { session, requestId, accept }),
   onNotes: (handler) => subscribe("notes-changed", handler),
   setOpenSite: (session, open) => invoke("set_open_site", { session, open }),
+  setFolded: (key, part, folded) => invoke("set_folded", { key, part, folded }),
   quit: () => invoke("quit"),
   terminalStart: (project, cwd, cols, rows, output) =>
     invoke("terminal_start", { project, cwd, cols, rows, output: outputChannel(output) }),

@@ -477,6 +477,19 @@ pub async fn answer_proposal(
         .await
 }
 
+/// Folds or unfolds part of the chat's right panel in a project (Phase 7b.7): `panel`, the whole
+/// pane, or a section; kept per project across restarts.
+#[tauri::command]
+pub async fn set_folded(
+    hive: Hold<'_>,
+    key: String,
+    part: String,
+    folded: bool,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_folded(&key, &part, folded))
+        .await?
+}
+
 /// Lets a session's preview open any host, kept across restarts, or takes it back (the right
 /// panel's Stop); the engine holds the same set at once. The change holds for this run even when
 /// the file cannot be written, which the error says.

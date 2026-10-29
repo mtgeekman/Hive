@@ -236,3 +236,56 @@ describe("item 44: the project's commands", () => {
     expect(await screen.findByRole("region", { name: "Remove the command test?" })).toBeDefined();
   });
 });
+
+describe("items 39 and 40: the right panel folds, and each of its sections, kept per project", () => {
+  const key = (name: string) => `E:\\dev\\${name}`;
+  const panel = () => screen.getByRole("complementary", { name: "This session" });
+  const heading = (name: string) => within(panel()).queryByRole("heading", { name });
+
+  async function chat(project: string) {
+    fireEvent.click(await findTile(project));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ kind: "session", project: key(project) }));
+  }
+
+  async function home() {
+    act(() => useHive.getState().back());
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("hive"));
+  }
+
+  test("the pane folds to its edge and back, each project keeping its own", async () => {
+    render(<App />);
+    await chat("atlas");
+    expect(heading("Side jobs")).not.toBeNull();
+    fireEvent.click(within(panel()).getByRole("button", { name: "Fold the right panel" }));
+    await waitFor(() => expect(heading("Side jobs")).toBeNull());
+    expect(fake.calls).toContain(`setFolded ${key("atlas")} panel true`);
+    expect(fake.settingsState.folded).toEqual({ [key("atlas")]: ["panel"] });
+
+    await home();
+    await chat("beacon");
+    expect(heading("Side jobs")).not.toBeNull();
+    await home();
+    await chat("atlas");
+    expect(heading("Side jobs")).toBeNull();
+    fireEvent.click(within(panel()).getByRole("button", { name: "Show the right panel" }));
+    await waitFor(() => expect(heading("Side jobs")).not.toBeNull());
+    expect(fake.settingsState.folded).toEqual({});
+  });
+
+  test("a section folds from its header, and the next run opens the panel as it was left", async () => {
+    fake.settingsState = { ...fake.settingsState, folded: { [key("atlas")]: ["files"] } };
+    render(<App />);
+    await chat("atlas");
+    const files = within(panel()).getByRole("button", { name: "Changed files" });
+    expect(files.getAttribute("aria-expanded")).toBe("false");
+    expect(within(panel()).queryByRole("button", { name: /: see its edits$/ })).toBeNull();
+    expect(within(panel()).getByRole("button", { name: "Tool calls as a table" })).toBeDefined();
+
+    fireEvent.click(within(panel()).getByRole("button", { name: "Tool calls" }));
+    await waitFor(() => expect(within(panel()).queryByRole("button", { name: "Tool calls as a table" })).toBeNull());
+    expect(within(panel()).getByRole("button", { name: "Tool calls" }).getAttribute("aria-expanded")).toBe("false");
+    expect(fake.settingsState.folded).toEqual({ [key("atlas")]: ["calls", "files"] });
+    fireEvent.click(files);
+    await waitFor(() => expect(fake.settingsState.folded).toEqual({ [key("atlas")]: ["calls"] }));
+  });
+});

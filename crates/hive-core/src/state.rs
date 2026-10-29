@@ -29,7 +29,7 @@ use crate::render::{
     CallRecord, Change, Item, PayloadRef, Search, SessionFacts, Skill, SkillTurn, ToolCall,
 };
 use crate::settings::{
-    CHAT_FONT_SIZES, COMPOSER_HEIGHTS, LinkClick, Settings, SettingsStore, TERMINAL_KEY,
+    self, CHAT_FONT_SIZES, COMPOSER_HEIGHTS, LinkClick, Settings, SettingsStore, TERMINAL_KEY,
     font_problem, is_colour, key_problem,
 };
 use crate::side_job::{self, TaskOutput};
@@ -289,6 +289,33 @@ impl State {
             }
         });
         saved.map_err(|e| format!("the choice holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Folds or unfolds part of the chat's right panel in a project (Phase 7b.7, items 39 and 40):
+    /// the whole pane or one section ([`settings::PANEL_PARTS`]), kept per project across
+    /// restarts. Refused for a key that names no project or a part the panel lacks. The change
+    /// holds for this run even when the file cannot be written, which the error says.
+    pub fn set_folded(&mut self, key: &str, part: &str, folded: bool) -> Result<Settings, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        if !settings::PANEL_PARTS.contains(&part) {
+            return Err(format!("the right panel has no part {part}"));
+        }
+        let saved = self.settings.change(|s| {
+            let parts = s.folded.entry(key.to_owned()).or_default();
+            if folded {
+                parts.insert(part.to_owned());
+            } else {
+                parts.remove(part);
+            }
+            if parts.is_empty() {
+                s.folded.remove(key);
+            }
+        });
+        saved
+            .map_err(|e| format!("the panel stays so until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 

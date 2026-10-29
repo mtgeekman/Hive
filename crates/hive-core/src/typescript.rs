@@ -26,7 +26,7 @@ use crate::render::{
     ReplyBlock, Report, SEARCH_HITS_MAX, Search, SearchHit, SessionFacts, SideJob, SkillTurn,
     ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
-use crate::settings::{COMPOSER_HEIGHTS, LinkClick, Settings, TERMINAL_KEY};
+use crate::settings::{COMPOSER_HEIGHTS, LinkClick, PANEL_PARTS, Settings, TERMINAL_KEY};
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
 use crate::terminal::{TerminalInfo, TerminalState};
@@ -153,6 +153,10 @@ pub fn typescript() -> String {
         "export const COMPOSER_MIN = {};\nexport const COMPOSER_MAX = {};\n",
         COMPOSER_HEIGHTS.start(),
         COMPOSER_HEIGHTS.end()
+    );
+    out += &format!(
+        "export const PANEL_PARTS = {} as const;\nexport type PanelPart = (typeof PANEL_PARTS)[number];\n",
+        serde_json::to_string(&PANEL_PARTS).expect("strings serialize")
     );
     for decl in decls {
         out += "\nexport ";

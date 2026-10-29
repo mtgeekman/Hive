@@ -33,6 +33,7 @@ import {
   type TerminalInfo,
   type TextDelta,
   type Whereabouts,
+  type PanelPart,
   type ProjectCommand,
   type ProjectNotes,
   type SearchHit,
@@ -110,6 +111,7 @@ const NO_SETTINGS: Settings = {
   composerHeight: null,
   linkClick: "browser",
   openSites: [],
+  folded: {},
 };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
@@ -367,6 +369,8 @@ export type HiveStore = {
   answerProposal(session: string, requestId: string, accept: boolean): void;
   /** Lets a session's preview open any host, or takes it back (the right panel's Stop). */
   setOpenSite(session: string, open: boolean): Promise<void>;
+  /** Folds or unfolds part of the chat's right panel in a project, kept per project (Phase 7b.7). */
+  setFolded(project: string, part: PanelPart, folded: boolean): Promise<void>;
   /**
    * The preview pane shows `project`'s page at `url`: answers whether `url` is a new address for
    * it, which the page is to be taken to, rather than the one shown before (7b.6 re-review RR4).
@@ -1356,6 +1360,13 @@ export const useHive = create<HiveStore>()((set, get) => {
       const others = (get().settings?.openSites ?? []).filter((s) => s !== session);
       pick({ openSites: open ? [...others, session].sort() : others });
       await kept(["openSites"], () => ipc().setOpenSite(session, open));
+    },
+    async setFolded(project, part, folded) {
+      const { [project]: was = [], ...others } = get().settings?.folded ?? {};
+      const parts = was.filter((p) => p !== part);
+      if (folded) parts.push(part);
+      pick({ folded: parts.length > 0 ? { ...others, [project]: parts.sort() } : others });
+      await kept(["folded"], () => ipc().setFolded(project, part, folded));
     },
     expectPreview(project, url) {
       if (previewShown.get(project) === url) return false;

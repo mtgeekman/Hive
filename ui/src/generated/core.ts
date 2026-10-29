@@ -11,6 +11,8 @@ export const IMAGE_TYPES: string[] = ["image/png","image/jpeg","image/gif","imag
 export const TERMINAL_KEY = "Ctrl+Backquote";
 export const COMPOSER_MIN = 52;
 export const COMPOSER_MAX = 2000;
+export const PANEL_PARTS = ["panel","session","jobs","calls","files"] as const;
+export type PanelPart = (typeof PANEL_PARTS)[number];
 
 export type Item = { 
 /**
@@ -414,7 +416,13 @@ linkClick: LinkClick,
  * tools may open any host, by session id: a site card's Always allow, kept until the right
  * panel's Stop takes it back.
  */
-openSites: Array<string>, };
+openSites: Array<string>, 
+/**
+ * Since version 5 (Phase 7b.7, items 39 and 40, decided 2026-10-28: per project): what of
+ * the chat's right panel each project keeps folded, by project key: `panel`, the whole pane,
+ * or one of its sections ([`PANEL_PARTS`]). A project with nothing folded is not listed.
+ */
+folded: { [key in string]: Array<string> }, };
 
 export type LinkClick = "preview" | "browser";
 

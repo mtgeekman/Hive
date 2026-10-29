@@ -95,6 +95,7 @@ fn main() {
                 commands::notes,
                 commands::set_notes,
                 commands::set_commands,
+                commands::set_folded,
                 commands::search,
                 commands::back_to,
                 commands::tool_calls,

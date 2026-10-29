@@ -193,7 +193,7 @@ export function ChatView() {
         <Composer key={`composer:${view.session}`} session={view.session} />
       </section>
       {previewOpen && <PreviewPane project={view.project} />}
-      <RightPanel key={view.session} session={view.session} summary={summary} root={root} />
+      <RightPanel key={view.session} session={view.session} project={view.project} summary={summary} root={root} />
     </div>
   );
 }

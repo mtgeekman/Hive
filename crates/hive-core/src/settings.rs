@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 4;
+pub const SETTINGS_VERSION: u32 = 5;
 const FILE: &str = "settings.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -70,7 +70,16 @@ pub struct Settings {
     /// panel's Stop takes it back.
     #[serde(default)]
     pub open_sites: BTreeSet<String>,
+    /// Since version 5 (Phase 7b.7, items 39 and 40, decided 2026-10-28: per project): what of
+    /// the chat's right panel each project keeps folded, by project key: `panel`, the whole pane,
+    /// or one of its sections ([`PANEL_PARTS`]). A project with nothing folded is not listed.
+    #[serde(default)]
+    pub folded: BTreeMap<String, BTreeSet<String>>,
 }
+
+/// What of the chat's right panel folds (Phase 7b.7): the whole pane, then each of its sections
+/// (This session, Side jobs, Tool calls, Changed files).
+pub const PANEL_PARTS: &[&str] = &["panel", "session", "jobs", "calls", "files"];
 
 /// Where a plain click on a link in the chat opens it (Phase 7b.6, item 38; decided 2026-10-28:
 /// the browser unless the settings page says otherwise). The link's menu offers both either way.
