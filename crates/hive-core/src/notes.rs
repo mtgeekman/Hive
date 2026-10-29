@@ -85,19 +85,35 @@ pub struct ProjectCommand {
 }
 
 /// Whether a character in a command line is one the user cannot see as the shell will get it:
-/// a control character (Run in terminal types each as a key, and Esc, Ctrl+U or Tab edit the
-/// line), or an invisible one that hides or turns text (the soft hyphen, zero-width characters,
-/// bidi marks, embeddings, overrides and isolates). Review F2.
+/// a control character (Cc: Run in terminal types each as a key, and Esc, Ctrl+U or Tab edit the
+/// line), a format character (Cf, Unicode 17: the soft hyphen, zero-width characters, bidi marks,
+/// embeddings, overrides and isolates, and the tag characters that spell hidden text), or a line
+/// or paragraph separator (Zl, Zp). Review F2, the whole category at re-review RR3.
 fn unseen(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
             '\u{AD}'
+                | '\u{600}'..='\u{605}'
+                | '\u{61C}'
+                | '\u{6DD}'
+                | '\u{70F}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8E2}'
+                | '\u{180E}'
                 | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
+                | '\u{2028}'..='\u{202E}'
                 | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{2069}'
+                | '\u{2066}'..='\u{206F}'
                 | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0001}'
+                | '\u{E0020}'..='\u{E007F}'
         )
 }
 
@@ -354,10 +370,14 @@ mod tests {
                 "{c:?}"
             );
         }
-        for code in [0x200B, 0x200E, 0x202E, 0x2066, 0x2069, 0xFEFF, 0xAD] {
+        // Every format character (Cf), the line and paragraph separators (re-review RR3).
+        for code in [
+            0x200B, 0x200E, 0x202E, 0x2066, 0x2069, 0xFEFF, 0xAD, 0x061C, 0x180E, 0x206A, 0xFFF9,
+            0x0600, 0x110BD, 0x1D173, 0xE0001, 0xE0041, 0xE007F, 0x2028, 0x2029,
+        ] {
             let c = char::from_u32(code).unwrap();
             assert!(
-                check_command("t", &format!("cargo test{c}"), "").is_err(),
+                check_command("t", &format!("cargo te{c}st"), "").is_err(),
                 "{code:x}"
             );
         }
