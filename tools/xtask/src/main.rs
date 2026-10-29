@@ -238,7 +238,8 @@ fn run_live_bench(args: &live_bench::Args, check: bool) -> ExitCode {
 
 fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> ExitCode {
     use launch_bench::{
-        COLD_OPEN_BUDGET_MS, LAUNCH_BUDGET_MS, MEMORY_BUDGET_MB, SWITCH_BUDGET_MS, summarize,
+        COLD_OPEN_BUDGET_MS, LAUNCH_BUDGET_MS, MEMORY_BUDGET_MB, MEMORY_LARGEST_BUDGET_MB,
+        SWITCH_BUDGET_MS, summarize,
     };
     // The worst case for a cold open: the largest top-level sessions on disk, largest first; the
     // bench opens the first one shown, so a hidden project does not lose the measurement.
@@ -332,7 +333,7 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
         (
             "memory-largest",
             runs.iter().filter_map(|r| r.memory_largest_mb).collect(),
-            Some(MEMORY_BUDGET_MB),
+            Some(MEMORY_LARGEST_BUDGET_MB),
             "MB, the same with the largest session also open and read whole",
         ),
         (

@@ -31,6 +31,10 @@ pub const SWITCH_BUDGET_MS: f64 = 50.0;
 pub const COLD_OPEN_BUDGET_MS: f64 = 300.0;
 /// Hive's own memory with 10 sessions open.
 pub const MEMORY_BUDGET_MB: f64 = 400.0;
+/// The same with the largest session on disk also open and read whole: its own budget, above
+/// the 10-session one, since the user's data only grows (spec amendment 2026-10-29). Over it,
+/// the memory a session read whole takes is to be looked at, not the budget raised again.
+pub const MEMORY_LARGEST_BUDGET_MB: f64 = 500.0;
 /// How long one run may take before it is killed.
 const RUN_TIMEOUT: Duration = Duration::from_secs(120);
 /// A memory reading this many times the runs' median is printed with its processes.
