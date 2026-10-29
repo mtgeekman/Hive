@@ -382,6 +382,29 @@
   overflow: auto;
 }
 
+/* A proposed command: its name, its line and what it is for, each under a small label. */
+.proposal-command {
+  font-size: 13px;
+}
+
+.proposal-command dt {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.proposal-command dt:not(:first-child) {
+  margin-top: 8px;
+}
+
+.proposal-command dd {
+  margin: 2px 0 0;
+}
+
+.proposal-command dd.mono {
+  font-size: 12px;
+  color: var(--honey-text);
+}
+
 .card-why {
   margin-top: 6px;
   font-size: 11px;

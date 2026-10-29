@@ -221,7 +221,10 @@ describe("item 44: the project's commands", () => {
     expect(starts()).toHaveLength(1);
   });
 
-  test("a session's command proposal shows the line and what it is for, and Accept keeps it", async () => {
+  /** A side of a command card, as its labels and values in order. */
+  const fields = (side: HTMLElement) => Array.from(side.querySelectorAll("dt, dd"), (n) => n.textContent);
+
+  test("a session's command proposal shows its name, line and what it is for, each labelled, and Accept keeps it", async () => {
     await commandsOf();
     const view = useHive.getState().view;
     const session = view.kind === "session" ? view.session : "";
@@ -229,11 +232,27 @@ describe("item 44: the project's commands", () => {
     act(() => void fake.live.propose(session, key("atlas"), { kind: "command", name: "build", before: null, after: build }));
     const card = await screen.findByRole("region", { name: "Add the command build?" });
     expect(within(card).getByLabelText("Now").textContent).toBe("No such command");
-    expect(within(card).getByLabelText("Proposed").textContent).toBe("cargo build --release\n\nThe release app.");
+    expect(fields(within(card).getByLabelText("Proposed"))).toEqual([
+      "Name",
+      "build",
+      "Command",
+      "cargo build --release",
+      "Description",
+      "The release app.",
+    ]);
     fireEvent.click(within(card).getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(useHive.getState().notes?.[key("atlas")]?.commands).toEqual([test1, build]));
     act(() => void fake.live.propose(session, key("atlas"), { kind: "command", name: "test", before: test1, after: null }));
-    expect(await screen.findByRole("region", { name: "Remove the command test?" })).toBeDefined();
+    const remove = await screen.findByRole("region", { name: "Remove the command test?" });
+    expect(fields(within(remove).getByLabelText("Now"))).toEqual([
+      "Name",
+      "test",
+      "Command",
+      "cargo test --workspace",
+      "Description",
+      "All but the UI.",
+    ]);
+    expect(within(remove).getByLabelText("Proposed").textContent).toBe("No such command");
   });
 });
 

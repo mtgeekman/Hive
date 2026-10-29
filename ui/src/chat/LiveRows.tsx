@@ -241,15 +241,29 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
   const change = card.change;
   const title = proposalTitle(change);
   const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : "No such command";
-  // A command shows as the line Run in terminal would type, then what it is for.
-  const shown = (side: ProjectCommand | string | null) =>
-    side === null || typeof side === "string" ? side : side.description ? `${side.command}\n\n${side.description}` : side.command;
-  const side = (label: string, text: string | null) => (
+  // A command shows its name, the line Run in terminal would type and what it is for, each
+  // labelled, so the line stands out from the prose around it.
+  const side = (label: string, value: ProjectCommand | string | null) => (
     <figure className="proposal-side">
       <figcaption>{label}</figcaption>
-      <pre className="card-subject mono" aria-label={label}>
-        {text || none}
-      </pre>
+      {value !== null && typeof value !== "string" ? (
+        <dl className="card-subject proposal-command" aria-label={label}>
+          <dt>Name</dt>
+          <dd>{value.name}</dd>
+          <dt>Command</dt>
+          <dd className="mono">{value.command}</dd>
+          {value.description && (
+            <>
+              <dt>Description</dt>
+              <dd>{value.description}</dd>
+            </>
+          )}
+        </dl>
+      ) : (
+        <pre className="card-subject mono" aria-label={label}>
+          {value || none}
+        </pre>
+      )}
     </figure>
   );
   return (
@@ -259,8 +273,8 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
         <span className="card-waited mono">{waited(card.sinceMs, now)}</span>
       </div>
       <div className="proposal-sides">
-        {side("Now", shown(change.before))}
-        {side("Proposed", shown(change.after))}
+        {side("Now", change.before)}
+        {side("Proposed", change.after)}
       </div>
       <div className="card-why mono">
         The session proposed this through Hive's project tools. Nothing changes until you accept.
