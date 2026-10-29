@@ -80,64 +80,74 @@ fn recorded_permission_requests_are_read_whole() {
             };
             let permission = match &request.kind {
                 CliRequestKind::CanUseTool(permission) => permission,
-                // p36's host tool server, read in mcp_messages_are_read_whole.
+                // p36's and p37's host tool servers, read in mcp_messages_are_read_whole.
                 CliRequestKind::McpMessage { .. } => continue,
                 other => panic!("{}: {other:?}", row.probe),
             };
             assert!(permission.tool_use_id.is_some(), "{}", row.probe);
             // The Bash requests suggested rules; p19b's Monitor request suggested none, so it
             // gets no "Always allow"; p29's AskUserQuestion requests ask the user, and only they
-            // say so. p36's tools are its host server's, and say so.
+            // say so. p36's and p37's tools are their host servers', and say which.
             let (rules, asks) = match permission.tool_name.as_str() {
                 "Bash" => (true, false),
                 "Monitor" => (false, false),
                 "AskUserQuestion" => (false, true),
                 "mcp__hive-preview__navigate" | "mcp__hive-preview__screenshot" => (true, false),
+                "mcp__hive-project__read_notes" | "mcp__hive-project__propose_notes" => {
+                    (true, false)
+                }
                 other => panic!("{}: {other}", row.probe),
             };
-            let hosted = permission.tool_name.starts_with("mcp__hive-preview__");
-            assert_eq!(
-                permission.from_host_server("hive-preview"),
-                hosted,
-                "{}",
-                row.probe
-            );
+            for server in ["hive-preview", "hive-project"] {
+                let hosted = permission
+                    .tool_name
+                    .starts_with(&format!("mcp__{server}__"));
+                assert_eq!(permission.from_host_server(server), hosted, "{}", row.probe);
+            }
             assert_eq!(permission.can_allow_always(), rules, "{}", row.probe);
             assert_eq!(permission.requires_user_interaction, asks, "{}", row.probe);
             requests += 1;
         }
     }
     assert!(
-        requests >= 8,
-        "p11, p12, p13 and p19b each recorded one, p29 and p36 two"
+        requests >= 10,
+        "p11, p12, p13 and p19b each recorded one, p29, p36 and p37 two"
     );
 }
 
 #[test]
 fn mcp_messages_are_read_whole() {
-    let mut methods: Vec<String> = Vec::new();
+    let mut asked: Vec<String> = Vec::new();
     for dir in fixture_dirs() {
         for row in rows(&dir).iter().filter(|r| r.dir == "out") {
             let Event::ControlRequest(request) = parse(&row.msg.to_string()) else {
                 continue;
             };
             if let CliRequestKind::McpMessage { server, message } = &request.kind {
-                assert_eq!(server, "hive-preview", "{}", row.probe);
                 assert!(request.automatic_answer().is_none(), "{}", row.probe);
-                methods.push(message["method"].as_str().unwrap().to_owned());
+                asked.push(format!("{server} {}", message["method"].as_str().unwrap()));
             }
         }
     }
     // p36 on 2.1.311: the handshake (whose notification the CLI also waits on), the tools, and a
-    // call to each of the two tools.
+    // call to each of the two tools. p37: two servers' handshakes and tool lists asked at once,
+    // each step in the order initialize named them, then two calls to hive-project's tools.
     assert_eq!(
-        methods,
+        asked,
         [
-            "initialize",
-            "notifications/initialized",
-            "tools/list",
-            "tools/call",
-            "tools/call"
+            "hive-preview initialize",
+            "hive-preview notifications/initialized",
+            "hive-preview tools/list",
+            "hive-preview tools/call",
+            "hive-preview tools/call",
+            "hive-preview initialize",
+            "hive-project initialize",
+            "hive-preview notifications/initialized",
+            "hive-project notifications/initialized",
+            "hive-preview tools/list",
+            "hive-project tools/list",
+            "hive-project tools/call",
+            "hive-project tools/call",
         ]
     );
 }
@@ -152,7 +162,7 @@ fn rebuild(row: &Row, permission: Option<&CliRequest>) -> Option<Outbound> {
             request: request_from(msg)?,
         },
         "control_response" => {
-            let cli_request = permission.expect("an answer follows a permission request");
+            let cli_request = permission.expect("an answer names a request the CLI asked");
             match &cli_request.kind {
                 // A host tool server's reply goes back as it was given (p36).
                 CliRequestKind::McpMessage { .. } => Outbound::Answer(Answer::mcp(
@@ -184,16 +194,21 @@ fn as_hive_sends(msg: &Value) -> Value {
 fn hive_writes_what_the_recordings_sent() {
     let mut checked: BTreeMap<&str, usize> = BTreeMap::new();
     for dir in fixture_dirs() {
-        let mut permission: HashMap<String, CliRequest> = HashMap::new();
+        // The CLI's requests by id: p37 recorded two asked at once, each answered by its id.
+        let mut asked: HashMap<String, CliRequest> = HashMap::new();
         for row in rows(&dir) {
-            let key = format!("{}/{}", row.probe, row.proc_name);
             if row.dir == "out" {
                 if let Event::ControlRequest(request) = parse(&row.msg.to_string()) {
-                    permission.insert(key, request);
+                    let key = format!("{}/{}/{}", row.probe, row.proc_name, request.request_id);
+                    asked.insert(key, request);
                 }
                 continue;
             }
-            let Some(outbound) = rebuild(&row, permission.get(&key)) else {
+            let answered = row.msg["response"]["request_id"]
+                .as_str()
+                .unwrap_or_default();
+            let key = format!("{}/{}/{answered}", row.probe, row.proc_name);
+            let Some(outbound) = rebuild(&row, asked.get(&key)) else {
                 continue;
             };
             assert_eq!(

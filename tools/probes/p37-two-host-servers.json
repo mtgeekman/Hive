@@ -1,0 +1,411 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "note": "Phase 7b.7, item 43: two tool servers Hive serves over the control channel, hive-preview and hive-project, named in one initialize. An exploration run (2026-10-29) saw the CLI ask both handshakes at once, in the order initialize names them, before answering initialize; the script answers each step in that order, so the recording keeps the order Hive answers in (as each request arrives). A run where the CLI asks in another order times out at the second server's wait rather than recording a replay Hive could not follow."
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null,
+          "sdkMcpServers": [
+            "hive-preview",
+            "hive-project"
+          ]
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.server_name": "hive-preview",
+        "request.message.method": "initialize"
+      },
+      "timeout_ms": 60000,
+      "as": "pi"
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.server_name": "hive-project",
+        "request.message.method": "initialize"
+      },
+      "timeout_ms": 30000,
+      "as": "ji"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${pi.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${pi.request.message.id}",
+              "result": {
+                "protocolVersion": "${pi.request.message.params.protocolVersion}",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "hive-preview",
+                  "version": "0.1.0"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${ji.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${ji.request.message.id}",
+              "result": {
+                "protocolVersion": "${ji.request.message.params.protocolVersion}",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "hive-project",
+                  "version": "0.1.0"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.server_name": "hive-preview",
+        "request.message.method": "notifications/initialized"
+      },
+      "timeout_ms": 30000,
+      "as": "pn"
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.server_name": "hive-project",
+        "request.message.method": "notifications/initialized"
+      },
+      "timeout_ms": 30000,
+      "as": "jn"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${pn.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "result": {}
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${jn.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "result": {}
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.server_name": "hive-preview",
+        "request.message.method": "tools/list"
+      },
+      "timeout_ms": 30000,
+      "as": "pl"
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.server_name": "hive-project",
+        "request.message.method": "tools/list"
+      },
+      "timeout_ms": 30000,
+      "as": "jl"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${pl.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${pl.request.message.id}",
+              "result": {
+                "tools": [
+                  {
+                    "name": "navigate",
+                    "description": "Open an http or https address in the project's preview page.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "description": "The address to open."
+                        }
+                      },
+                      "required": [
+                        "url"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${jl.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${jl.request.message.id}",
+              "result": {
+                "tools": [
+                  {
+                    "name": "read_notes",
+                    "description": "The project's notes (Markdown) and its wiki link.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {}
+                    }
+                  },
+                  {
+                    "name": "propose_notes",
+                    "description": "Propose new text for the project's notes. The user accepts or declines it; nothing changes until they accept.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "description": "The whole new text of the notes, in Markdown."
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the hive-project server's tools: first call read_notes, then call propose_notes with the notes text it returned plus a last line 'Checked by p37.'. Then reply with only the wiki link read_notes reported."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool",
+        "request.tool_name": "mcp__hive-project__read_notes"
+      },
+      "timeout_ms": 120000,
+      "as": "p_read"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${p_read.request_id}",
+          "response": {
+            "behavior": "allow",
+            "updatedInput": "${p_read.request.input}"
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.server_name": "hive-project",
+        "request.message.method": "tools/call"
+      },
+      "timeout_ms": 120000,
+      "as": "c1"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${c1.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${c1.request.message.id}",
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Notes:\n# Marigold\nStart the dev server with npm run dev.\n\nWiki link: https://wiki.example.com/marigold"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool",
+        "request.tool_name": "mcp__hive-project__propose_notes"
+      },
+      "timeout_ms": 120000,
+      "as": "p_propose"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${p_propose.request_id}",
+          "response": {
+            "behavior": "allow",
+            "updatedInput": "${p_propose.request.input}"
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.server_name": "hive-project",
+        "request.message.method": "tools/call"
+      },
+      "timeout_ms": 120000,
+      "as": "c2"
+    },
+    {
+      "note": "The proposal's card waits on the user: the answer comes 20 s after the call, as a Decline, to see the CLI wait for it and how the agent reads a declined proposal."
+    },
+    {
+      "sleep_ms": 20000
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${c2.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${c2.request.message.id}",
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "The user declined the change. The notes are unchanged."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "mcp1",
+        "request": {
+          "subtype": "mcp_status"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "mcp1"
+      },
+      "timeout_ms": 30000,
+      "as": "status"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}
