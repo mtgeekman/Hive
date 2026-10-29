@@ -428,6 +428,8 @@ export type HiveStore = {
   setTop(session: string, pos: number): void;
   /** Goes to a message of the user's: its page loaded if it is above the rows shown, then its row at the top. */
   jumpTo(session: string, message: UserMessage): Promise<void>;
+  /** The transcript scrolled to jump `serial`'s row: it is taken, and a transcript shown later does not take it again. */
+  jumpDone(serial: number): void;
   openMessages(session: string): void;
   closeMessages(): void;
   /** The dock started the terminal for run `serial`. */
@@ -1523,6 +1525,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ messagesOpen: null });
       await get().reach(session, message.pos);
       set({ jump: { session, item: message.item, serial: ++jumps } });
+    },
+    jumpDone(serial) {
+      if (get().jump?.serial === serial) set({ jump: null });
     },
     openMessages(session) {
       set({ messagesOpen: session });

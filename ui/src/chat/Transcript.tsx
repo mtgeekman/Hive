@@ -146,6 +146,7 @@ export function Transcript({
   const setTop = useHive((s) => s.setTop);
   // A jump to a message of the user's (Phase 7b.7, item 45): the session's own view only.
   const jump = useHive((s) => (rowsOf === undefined && s.jump?.session === session ? s.jump : null));
+  const jumpDone = useHive((s) => s.jumpDone);
   const setExpanded = useHive((s) => s.setExpanded);
   // A row opened or closed shows more text or less: the highlights are drawn again (re-review RR2).
   const expanded = useHive((s) => s.expanded);
@@ -238,16 +239,16 @@ export function Transcript({
   }, [hitKey, hitItem, lines, virtualizer, setExpanded, rowSession]);
   const found = useMemo(() => new Set((hits ?? []).map((h) => h.item)), [hits]);
 
-  // A jump to a message of the user's: its row put at the top once it is there, once each. Its
-  // page was loaded before the jump was asked.
-  const jumpedTo = useRef(0);
+  // A jump to a message of the user's: its row put at the top once it is there, then the jump is
+  // taken, so a transcript shown again later does not go there again (review F1). Its page was
+  // loaded before the jump was asked.
   useLayoutEffect(() => {
-    if (!jump || jump.serial === jumpedTo.current) return;
+    if (!jump) return;
     const index = lines.findIndex((line) => itemsOf(line).includes(jump.item));
     if (index < 0) return;
-    jumpedTo.current = jump.serial;
     virtualizer.scrollToIndex(index, { align: "start" });
-  }, [jump, lines, virtualizer]);
+    jumpDone(jump.serial);
+  }, [jump, lines, virtualizer, jumpDone]);
 
   // The words found, highlighted in the rows drawn, the current match's row apart; drawn again
   // when the words, the match, the rows drawn, their items or what they show open change (review
