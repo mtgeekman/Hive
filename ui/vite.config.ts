@@ -1,20 +1,21 @@
 /// <reference types="vitest/config" />
-import { defineConfig, searchForWorkspaceRoot } from "vite";
+import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 // The dev server serves `tauri dev` and the plain-browser preview (`npm run dev`, against the
 // fake backend); built files are served by Tauri itself.
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
   clearScreen: false,
-  // Under test only, the shell's source folder may be read too: the tests evaluate its preview page
-  // script as the shell does (7b.6 review findings 2 and 8). Vite matches a single allowed file
-  // without its `?raw`, so the folder is named; the dev server reads `ui/` only.
+  // Under test only (vitest runs in mode "test"), the shell's source folder may be read too: the
+  // tests evaluate its preview page script as the shell does (7b.6 review findings 2 and 8). Vite
+  // matches a single allowed file without its `?raw`, so the folder is named; the dev server reads
+  // `ui/` only. Both paths resolve against `ui/`: the project has no Node types, so no `process`.
   server: {
     host: "127.0.0.1",
     port: 1420,
     strictPort: true,
-    fs: process.env.VITEST ? { allow: [searchForWorkspaceRoot(process.cwd()), "../src-tauri/src"] } : undefined,
+    fs: mode === "test" ? { allow: [".", "../src-tauri/src"] } : undefined,
   },
   build: { target: "es2022" },
   // A test that opens a session in the whole app takes about a second alone and up to 5 s with
@@ -24,4 +25,4 @@ export default defineConfig({
   // read as text by the guard that keeps the conversation's default ground equal to the app's
   // (review RV9), and no test imports it otherwise.
   test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], testTimeout: 15_000, css: { include: [/theme\.css/] } },
-});
+}));
