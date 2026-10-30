@@ -519,6 +519,15 @@ const previewAwaiting = new Map<string, string | null>();
  */
 const previewShown = new Map<string, string>();
 
+/**
+ * Whether something Hive draws over the window hides the preview's page, a native surface nothing
+ * can be drawn over: the settings page, Ctrl K, the close dialog, an image, a link's menu (7b.6
+ * review finding 9) or the commands dialog.
+ */
+export function previewCovered(s: HiveStore): boolean {
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null;
+}
+
 /** A project's name: its tile's, else its key's last folder. */
 export function projectName(state: HiveStore, project: string): string {
   const tile = state.overview?.tiles.find((t) => t.key === project);

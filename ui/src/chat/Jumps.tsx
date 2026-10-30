@@ -7,6 +7,7 @@
 // 7b.2's Up in the composer, which recalls an earlier message's text to send again.
 
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
 import type { UserMessage } from "../generated/core";
 import { ago } from "../hive/fade";
@@ -40,30 +41,34 @@ export function MessageJumps({ session }: { session: string }) {
 
   return (
     <div ref={group} className="jumps" role="group" aria-label="Your messages">
-      <button
-        type="button"
-        className="jump jump-up"
-        aria-label="Your previous message"
-        title={above ? above.line : "No message of yours above"}
-        disabled={!above}
-        onClick={() => above && void jumpTo(session, above)}
-      />
-      <button
-        type="button"
-        className="jump jump-list"
-        aria-label="List your messages"
-        aria-expanded={open}
-        disabled={messages.length === 0}
-        onClick={() => (open ? closeMessages() : openMessages(session))}
-      />
-      <button
-        type="button"
-        className="jump jump-down"
-        aria-label="Your next message"
-        title={below ? below.line : "No message of yours below"}
-        disabled={!below}
-        onClick={() => below && void jumpTo(session, below)}
-      />
+      <Tip text={above ? above.line : "No message of yours above"}>
+        <button
+          type="button"
+          className="jump jump-up"
+          aria-label="Your previous message"
+          disabled={!above}
+          onClick={() => above && void jumpTo(session, above)}
+        />
+      </Tip>
+      <Tip text="List your messages">
+        <button
+          type="button"
+          className="jump jump-list"
+          aria-label="List your messages"
+          aria-expanded={open}
+          disabled={messages.length === 0}
+          onClick={() => (open ? closeMessages() : openMessages(session))}
+        />
+      </Tip>
+      <Tip text={below ? below.line : "No message of yours below"}>
+        <button
+          type="button"
+          className="jump jump-down"
+          aria-label="Your next message"
+          disabled={!below}
+          onClick={() => below && void jumpTo(session, below)}
+        />
+      </Tip>
       {open && <MessageList messages={messages} onPick={(m) => void jumpTo(session, m)} />}
     </div>
   );

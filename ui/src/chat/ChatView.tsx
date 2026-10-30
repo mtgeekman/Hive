@@ -12,6 +12,7 @@ import { Composer } from "./Composer";
 import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
 import { CommandsDialog } from "../chrome/Commands";
+import { Tip } from "../chrome/Tip";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
 import { PreviewPane } from "./Preview";
 import { Rail } from "./Rail";
@@ -162,13 +163,17 @@ export function ChatView() {
           </div>
           <div className="project-actions">
             <NotesButtons project={view.project} />
-            <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
-              Preview
-            </button>
-            {tile && (
-              <button type="button" className="button" onClick={() => openFocus(view.project)}>
-                Focus project
+            <Tip text="A browser beside the session">
+              <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
+                Preview
               </button>
+            </Tip>
+            {tile && (
+              <Tip text="This project's sessions and side jobs on one view">
+                <button type="button" className="button" onClick={() => openFocus(view.project)}>
+                  Focus project
+                </button>
+              </Tip>
             )}
             <button type="button" className="button" onClick={back}>
               {backTo === "focus" ? "Back to Focus" : "Back to the hive"} <kbd>Esc</kbd>

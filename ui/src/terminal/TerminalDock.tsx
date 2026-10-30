@@ -5,6 +5,7 @@
 // command's Run in terminal (Phase 7b.7) when none runs.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Tip } from "../chrome/Tip";
 import type { TerminalInfo } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { DOCK_MIN, projectFolder, projectName, useHive } from "../store";
@@ -176,16 +177,12 @@ export function TerminalDock({ project }: { project: string }) {
         />
       )}
       <header className="terminal-bar">
-        <button
-          type="button"
-          className="terminal-toggle"
-          aria-expanded={open}
-          onClick={() => setDockOpen(!open)}
-          title={keyLabel(dockKey)}
-        >
-          <span className={`terminal-dot ${running ? "running" : exists ? "ended" : "none"}`} aria-hidden="true" />
-          Terminal
-        </button>
+        <Tip text={`Show or hide the terminal (${keyLabel(dockKey)})`}>
+          <button type="button" className="terminal-toggle" aria-expanded={open} onClick={() => setDockOpen(!open)}>
+            <span className={`terminal-dot ${running ? "running" : exists ? "ended" : "none"}`} aria-hidden="true" />
+            Terminal
+          </button>
+        </Tip>
         <span className="terminal-where">
           {name}
           {info && <span className="terminal-shell"> · {info.shell}</span>}
@@ -193,19 +190,25 @@ export function TerminalDock({ project }: { project: string }) {
         </span>
         <span className="terminal-actions">
           {open && exists && !running && cwd !== null && (
-            <button type="button" className="button" onClick={() => void begin()}>
-              Restart
-            </button>
+            <Tip text="Start a new shell">
+              <button type="button" className="button" onClick={() => void begin()}>
+                Restart
+              </button>
+            </Tip>
           )}
           {open && running && (
-            <button type="button" className="button" onClick={() => endTerminal(project)}>
-              End
-            </button>
+            <Tip text="End the terminal's shell">
+              <button type="button" className="button" onClick={() => endTerminal(project)}>
+                End
+              </button>
+            </Tip>
           )}
           {open && (
-            <button type="button" className="button" onClick={() => setDockOpen(false)}>
-              Hide
-            </button>
+            <Tip text="Hide the dock; the terminal keeps running">
+              <button type="button" className="button" onClick={() => setDockOpen(false)}>
+                Hide
+              </button>
+            </Tip>
           )}
         </span>
       </header>

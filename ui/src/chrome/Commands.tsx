@@ -20,9 +20,11 @@ export function CommandsButton({ project }: { project: string }) {
   const openCommands = useHive((s) => s.openCommands);
   const closeCommands = useHive((s) => s.closeCommands);
   return (
-    <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeCommands() : openCommands(project))}>
-      Commands
-    </button>
+    <Tip text="This project's commands, to copy or run">
+      <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeCommands() : openCommands(project))}>
+        Commands
+      </button>
+    </Tip>
   );
 }
 
@@ -78,10 +80,12 @@ function Dialog({ project, name }: { project: string; name: string }) {
       <section className="dialog commands-dialog" role="dialog" aria-modal="true" aria-label={`Commands for ${name}`}>
         <div className="commands-head">
           <h2>Commands</h2>
-          <label className="commands-enter" title="Run types the command; with this on it also presses Enter">
-            <input type="checkbox" checked={pressEnter} onChange={(e) => void save(commands, e.target.checked)} />
-            Run presses Enter
-          </label>
+          <Tip text="Run types the command; with this on it also presses Enter">
+            <label className="commands-enter">
+              <input type="checkbox" checked={pressEnter} onChange={(e) => void save(commands, e.target.checked)} />
+              Run presses Enter
+            </label>
+          </Tip>
           <button type="button" className="button commands-close" onClick={closeCommands}>
             Close <kbd>Esc</kbd>
           </button>
@@ -236,14 +240,16 @@ function CopyCommand({ command }: { command: string }) {
     return () => clearTimeout(t);
   }, [copied]);
   return (
-    <button
-      type="button"
-      className="code-copy command-copy"
-      aria-label="Copy the command line"
-      onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}
-    >
-      {copied ? "Copied" : "Copy"}
-    </button>
+    <Tip text="Copy the command line">
+      <button
+        type="button"
+        className="code-copy command-copy"
+        aria-label="Copy the command line"
+        onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </Tip>
   );
 }
 

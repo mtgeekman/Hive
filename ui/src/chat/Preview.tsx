@@ -16,7 +16,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import type { TabView } from "../generated/core";
 import { ipc, type PreviewRect } from "../ipc";
-import { previewable, shownTab, useHive } from "../store";
+import { previewable, previewCovered, shownTab, useHive } from "../store";
 
 function rectOf(el: HTMLElement): PreviewRect {
   const r = el.getBoundingClientRect();
@@ -75,11 +75,7 @@ export function PreviewPane({ project }: { project: string }) {
   // Plain values, not the object shownTab builds: a new object each read would draw forever.
   const tab = useHive((s) => shownTab(s, project)?.tab ?? null);
   const kept = useHive((s) => shownTab(s, project)?.url ?? null);
-  // A link's menu too (7b.6 review finding 9): it opens where the pointer is, often by the pane.
-  const covered = useHive(
-    (s) =>
-      s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null,
-  );
+  const covered = useHive(previewCovered);
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
   const loadPreviewTabs = useHive((s) => s.loadPreviewTabs);
   const openPreviewTab = useHive((s) => s.openPreviewTab);
@@ -182,25 +178,28 @@ export function PreviewPane({ project }: { project: string }) {
       <div className="preview-tabs" role="tablist" aria-label="Preview tabs">
         {view?.tabs.map((t) => (
           <div key={t.id} className={`preview-tab${t.id === tab ? " on" : ""}`}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={t.id === tab}
-              className="preview-tab-name"
-              title={t.url || "New tab"}
-              onClick={() => t.id !== tab && void switchPreviewTab(project, t.id)}
-              onAuxClick={(e) => e.button === 1 && void closePreviewTab(project, t.id)}
-            >
-              {tabLabel(t, titles?.[t.id])}
-            </button>
-            <button
-              type="button"
-              className="preview-tab-close"
-              aria-label={`Close ${tabLabel(t, titles?.[t.id])}`}
-              onClick={() => void closePreviewTab(project, t.id)}
-            >
-              ×
-            </button>
+            <Tip text={t.url || "New tab"}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={t.id === tab}
+                className="preview-tab-name"
+                onClick={() => t.id !== tab && void switchPreviewTab(project, t.id)}
+                onAuxClick={(e) => e.button === 1 && void closePreviewTab(project, t.id)}
+              >
+                {tabLabel(t, titles?.[t.id])}
+              </button>
+            </Tip>
+            <Tip text="Close this tab">
+              <button
+                type="button"
+                className="preview-tab-close"
+                aria-label={`Close ${tabLabel(t, titles?.[t.id])}`}
+                onClick={() => void closePreviewTab(project, t.id)}
+              >
+                ×
+              </button>
+            </Tip>
           </div>
         ))}
         <Tip text={full ? `This project's preview holds ${cap} tabs, its most` : "New tab"}>
@@ -210,15 +209,21 @@ export function PreviewPane({ project }: { project: string }) {
         </Tip>
       </div>
       <form className="preview-bar" onSubmit={go}>
-        <button type="button" className="icon-button" aria-label="Back" title="Back" disabled={!showing} onClick={() => tab !== null && void inOrder(() => ipc().previewGo(project, tab, "back"))}>
-          ‹
-        </button>
-        <button type="button" className="icon-button" aria-label="Forward" title="Forward" disabled={!showing} onClick={() => tab !== null && void inOrder(() => ipc().previewGo(project, tab, "forward"))}>
-          ›
-        </button>
-        <button type="button" className="icon-button" aria-label="Reload" title="Reload" disabled={!showing} onClick={() => tab !== null && void inOrder(() => ipc().previewGo(project, tab, "reload"))}>
-          ↻
-        </button>
+        <Tip text="Back">
+          <button type="button" className="icon-button" aria-label="Back" disabled={!showing} onClick={() => tab !== null && void inOrder(() => ipc().previewGo(project, tab, "back"))}>
+            ‹
+          </button>
+        </Tip>
+        <Tip text="Forward">
+          <button type="button" className="icon-button" aria-label="Forward" disabled={!showing} onClick={() => tab !== null && void inOrder(() => ipc().previewGo(project, tab, "forward"))}>
+            ›
+          </button>
+        </Tip>
+        <Tip text="Reload">
+          <button type="button" className="icon-button" aria-label="Reload" disabled={!showing} onClick={() => tab !== null && void inOrder(() => ipc().previewGo(project, tab, "reload"))}>
+            ↻
+          </button>
+        </Tip>
         <input
           ref={field}
           className="preview-address"
@@ -234,9 +239,11 @@ export function PreviewPane({ project }: { project: string }) {
         <button type="button" className="button" disabled={kept === null} onClick={() => kept && openLink(kept)}>
           Open in browser
         </button>
-        <button type="button" className="icon-button" aria-label="Close the preview" title="Close the preview" onClick={close}>
-          ×
-        </button>
+        <Tip text="Close the preview">
+          <button type="button" className="icon-button" aria-label="Close the preview" onClick={close}>
+            ×
+          </button>
+        </Tip>
       </form>
       {refused && <p className="preview-refused" role="alert">{refused}</p>}
       <div ref={surface} className="preview-surface">

@@ -7,6 +7,7 @@
 // section folds from its header (Phase 7b.7, items 39 and 40): kept per project across restarts.
 
 import { type ReactNode, useState } from "react";
+import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
 import type { LiveState, PanelPart, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
@@ -93,10 +94,12 @@ function Part({ project, part, title, folded, children }: { project: string; par
   return (
     <section>
       <h2>
-        <button type="button" className={`part-head${open ? "" : " folded"}`} aria-expanded={open} onClick={() => void setFolded(project, part, open)}>
-          <span className="part-chevron" aria-hidden="true" />
-          {title}
-        </button>
+        <Tip text={open ? "Fold this section" : "Show this section"}>
+          <button type="button" className={`part-head${open ? "" : " folded"}`} aria-expanded={open} onClick={() => void setFolded(project, part, open)}>
+            <span className="part-chevron" aria-hidden="true" />
+            {title}
+          </button>
+        </Tip>
       </h2>
       {open && children}
     </section>
@@ -131,13 +134,17 @@ export function RightPanel({
   if (folded.includes("panel")) {
     return (
       <aside className="right-panel folded" aria-label="This session">
-        <button type="button" className="panel-fold" aria-label="Show the right panel" aria-expanded={false} onClick={() => void setFolded(project, "panel", false)} />
+        <Tip text="Show the right panel">
+          <button type="button" className="panel-fold" aria-label="Show the right panel" aria-expanded={false} onClick={() => void setFolded(project, "panel", false)} />
+        </Tip>
       </aside>
     );
   }
   return (
     <aside className="right-panel" aria-label="This session">
-      <button type="button" className="panel-fold" aria-label="Fold the right panel" aria-expanded={true} onClick={() => void setFolded(project, "panel", true)} />
+      <Tip text="Fold the right panel">
+        <button type="button" className="panel-fold" aria-label="Fold the right panel" aria-expanded={true} onClick={() => void setFolded(project, "panel", true)} />
+      </Tip>
       <Part project={project} part="session" title="This session" folded={folded}>
         <div className="panel-title">{summary ? sessionName(summary) : session}</div>
         {shown && (
@@ -244,22 +251,26 @@ export function RightPanel({
           <p className="panel-empty">{facts ? "No tool calls yet." : "Reading the session…"}</p>
         )}
         <div className="calls-links">
-          <button
-            type="button"
-            className={`panel-more${sheet?.kind === "calls" && sheet.view === "table" ? " open" : ""}`}
-            aria-label="Tool calls as a table"
-            onClick={() => openSheet({ session, kind: "calls", view: "table" })}
-          >
-            Table
-          </button>
-          <button
-            type="button"
-            className={`panel-more${sheet?.kind === "calls" && sheet.view === "timeline" ? " open" : ""}`}
-            aria-label="Tool calls on a timeline"
-            onClick={() => openSheet({ session, kind: "calls", view: "timeline" })}
-          >
-            Timeline
-          </button>
+          <Tip text="Tool calls as a table">
+            <button
+              type="button"
+              className={`panel-more${sheet?.kind === "calls" && sheet.view === "table" ? " open" : ""}`}
+              aria-label="Tool calls as a table"
+              onClick={() => openSheet({ session, kind: "calls", view: "table" })}
+            >
+              Table
+            </button>
+          </Tip>
+          <Tip text="Tool calls on a timeline">
+            <button
+              type="button"
+              className={`panel-more${sheet?.kind === "calls" && sheet.view === "timeline" ? " open" : ""}`}
+              aria-label="Tool calls on a timeline"
+              onClick={() => openSheet({ session, kind: "calls", view: "timeline" })}
+            >
+              Timeline
+            </button>
+          </Tip>
         </div>
       </Part>
       <Part project={project} part="files" title="Changed files" folded={folded}>

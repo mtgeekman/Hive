@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
 import { useHive } from "../store";
 import { CommandsButton } from "./Commands";
+import { Tip } from "./Tip";
 import "./notes.css";
 
 /** How long after the last keystroke the notes are saved. */
@@ -56,13 +57,17 @@ export function NotesButtons({ project }: { project: string }) {
   return (
     <>
       {link && (
-        <button type="button" className="button" title={link} onClick={() => openLink(link)}>
-          Wiki
-        </button>
+        <Tip text={link}>
+          <button type="button" className="button" onClick={() => openLink(link)}>
+            Wiki
+          </button>
+        </Tip>
       )}
-      <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeNotes() : openNotes(project))}>
-        Notes
-      </button>
+      <Tip text="This project's notes and wiki link">
+        <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeNotes() : openNotes(project))}>
+          Notes
+        </button>
+      </Tip>
       <CommandsButton project={project} />
     </>
   );

@@ -244,6 +244,19 @@ describe("the terminal dock", () => {
     expect(await within(dock()).findByText(/ended, exit code 127/)).toBeDefined();
   });
 
+  test("End and Restart say what they do (7b.8 item 50)", async () => {
+    await started("cinder");
+    const end = within(dock()).getByRole("button", { name: "End" });
+    fireEvent.pointerEnter(end);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("End the terminal's shell");
+    fireEvent.pointerLeave(end);
+    fireEvent.click(end);
+    const restart = await within(dock()).findByRole("button", { name: "Restart" });
+    fireEvent.pointerEnter(restart);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Start a new shell");
+    fireEvent.pointerLeave(restart);
+  });
+
   test("after a reload, the dock attaches to the terminal the shell still runs", async () => {
     fake.terminal.seed(key("cinder"), "kept output\r\n");
     render(<App />);
@@ -324,7 +337,8 @@ describe("the dock's key as a setting", () => {
     // The same key with another modifier held is not it.
     fireEvent.keyDown(window, { key: "J", code: "KeyJ", altKey: true, shiftKey: true });
     expect(useHive.getState().dockOpen).toBe(true);
-    expect(within(dock()).getByRole("button", { name: /Terminal/ }).getAttribute("title")).toBe("Alt+J");
+    fireEvent.pointerEnter(within(dock()).getByRole("button", { name: /Terminal/ }));
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Show or hide the terminal (Alt+J)");
   });
 
   test("the terminal hands the chosen key to Hive and keeps Ctrl+` for the shell", async () => {

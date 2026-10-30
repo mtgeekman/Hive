@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
 // What an attachment may be: the engine's own limits (the API's), generated from core, which
 // checks them again (review R11).
@@ -399,9 +400,11 @@ export function Composer({ session }: { session: string }) {
             onBlur={() => setFocused(false)}
           />
           <div className="composer-bar">
-            <button type="button" className="button bare" disabled={!allowed} onClick={() => picker.current?.click()}>
-              Attach
-            </button>
+            <Tip text="Attach a file, an image or a PDF">
+              <button type="button" className="button bare" disabled={!allowed} onClick={() => picker.current?.click()}>
+                Attach
+              </button>
+            </Tip>
             <input
               ref={picker}
               type="file"
@@ -413,47 +416,53 @@ export function Composer({ session }: { session: string }) {
                 e.target.value = "";
               }}
             />
-            <select
-              aria-label="Model"
-              className="composer-select"
-              value={model}
-              disabled={!allowed}
-              onChange={(e) => setModel(session, e.target.value)}
-            >
-              <option value="">{live?.model ?? facts?.model ?? "Model"}</option>
-              {models.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Effort"
-              className="composer-select"
-              value={effort}
-              disabled={!allowed || efforts.length === 0}
-              onChange={(e) => setEffort(session, e.target.value)}
-            >
-              <option value="">{efforts.length === 0 ? "No effort levels" : "Default effort"}</option>
-              {efforts.map((level) => (
-                <option key={level} value={level}>
-                  {effortLabel(level)}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Permission mode"
-              className="composer-select"
-              value={mode}
-              disabled={!allowed}
-              onChange={(e) => setMode(session, e.target.value)}
-            >
-              {MODES.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+            <Tip text="The model for this session">
+              <select
+                aria-label="Model"
+                className="composer-select"
+                value={model}
+                disabled={!allowed}
+                onChange={(e) => setModel(session, e.target.value)}
+              >
+                <option value="">{live?.model ?? facts?.model ?? "Model"}</option>
+                {models.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </Tip>
+            <Tip text="How much effort the model puts in">
+              <select
+                aria-label="Effort"
+                className="composer-select"
+                value={effort}
+                disabled={!allowed || efforts.length === 0}
+                onChange={(e) => setEffort(session, e.target.value)}
+              >
+                <option value="">{efforts.length === 0 ? "No effort levels" : "Default effort"}</option>
+                {efforts.map((level) => (
+                  <option key={level} value={level}>
+                    {effortLabel(level)}
+                  </option>
+                ))}
+              </select>
+            </Tip>
+            <Tip text="What Claude may do without asking">
+              <select
+                aria-label="Permission mode"
+                className="composer-select"
+                value={mode}
+                disabled={!allowed}
+                onChange={(e) => setMode(session, e.target.value)}
+              >
+                {MODES.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </Tip>
             <span className="composer-readout mono">{readout}</span>
             {busy && (
               <button type="button" className="button" onClick={() => interrupt(session)}>

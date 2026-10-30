@@ -5,6 +5,7 @@
 // down.
 
 import { type RefObject, useRef, useState } from "react";
+import { Tip } from "../chrome/Tip";
 import { COMPOSER_MAX, COMPOSER_MIN } from "../generated/core";
 import { useHive } from "../store";
 
@@ -34,44 +35,45 @@ export function ComposerGrip({ input, onDrag }: { input: RefObject<HTMLTextAreaE
   };
 
   return (
-    <div
-      className={`composer-grip${dragging ? " dragging" : ""}`}
-      role="separator"
-      aria-orientation="horizontal"
-      aria-label="Message box height"
-      aria-valuemin={COMPOSER_MIN}
-      aria-valuemax={COMPOSER_MAX}
-      aria-valuenow={kept ?? undefined}
-      aria-valuetext={kept === null ? "Default height" : `${kept} pixels`}
-      tabIndex={0}
-      title="Drag to resize the message box; double-click for its default height"
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        // No text selected on the way.
-        e.preventDefault();
-        e.currentTarget.setPointerCapture?.(e.pointerId);
-        drag.current = { pointer: e.pointerId, y: e.clientY, from: drawn() };
-        setDragging(true);
-      }}
-      onPointerMove={(e) => {
-        const d = drag.current;
-        if (d?.pointer === e.pointerId) onDrag(fit(d.from + d.y - e.clientY));
-      }}
-      onPointerUp={(e) => {
-        const d = drag.current;
-        if (d?.pointer !== e.pointerId) return;
-        const px = fit(d.from + d.y - e.clientY);
-        // A click that moved nothing keeps nothing (each half of a double click is one).
-        if (px !== fit(d.from)) void setComposerHeight(px);
-        end();
-      }}
-      onPointerCancel={end}
-      onDoubleClick={() => void setComposerHeight(null)}
-      onKeyDown={(e) => {
-        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-        e.preventDefault();
-        void setComposerHeight(fit(drawn() + (e.key === "ArrowUp" ? GRIP_STEP : -GRIP_STEP)));
-      }}
-    />
+    <Tip text="Drag to resize the message box; double-click for its default height">
+      <div
+        className={`composer-grip${dragging ? " dragging" : ""}`}
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Message box height"
+        aria-valuemin={COMPOSER_MIN}
+        aria-valuemax={COMPOSER_MAX}
+        aria-valuenow={kept ?? undefined}
+        aria-valuetext={kept === null ? "Default height" : `${kept} pixels`}
+        tabIndex={0}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          // No text selected on the way.
+          e.preventDefault();
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          drag.current = { pointer: e.pointerId, y: e.clientY, from: drawn() };
+          setDragging(true);
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (d?.pointer === e.pointerId) onDrag(fit(d.from + d.y - e.clientY));
+        }}
+        onPointerUp={(e) => {
+          const d = drag.current;
+          if (d?.pointer !== e.pointerId) return;
+          const px = fit(d.from + d.y - e.clientY);
+          // A click that moved nothing keeps nothing (each half of a double click is one).
+          if (px !== fit(d.from)) void setComposerHeight(px);
+          end();
+        }}
+        onPointerCancel={end}
+        onDoubleClick={() => void setComposerHeight(null)}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+          e.preventDefault();
+          void setComposerHeight(fit(drawn() + (e.key === "ArrowUp" ? GRIP_STEP : -GRIP_STEP)));
+        }}
+      />
+    </Tip>
   );
 }

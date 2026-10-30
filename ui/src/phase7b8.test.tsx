@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { Tip, TIP_CHAIN, TIP_DELAY } from "./chrome/Tip";
+import { placed, Tip, TIP_CHAIN, TIP_DELAY } from "./chrome/Tip";
 import { App } from "./App";
 import { createFake, type Fake, projectNotes } from "./fake";
 import { setIpc } from "./ipc";
@@ -587,5 +587,219 @@ describe("item 52: new windows, titles and the cap", () => {
     await waitFor(() => expect(fake.settingsState.previewTabCap).toBe(2));
     act(() => useHive.getState().setSettingsOpen(false));
     await waitFor(() => expect(plus().disabled).toBe(true));
+  });
+});
+
+describe("item 50: where a tip goes", () => {
+  const room = { width: 1000, height: 800 };
+  const size = { width: 100, height: 20 };
+  const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
+  const page = box(400, 100, 1000, 800);
+
+  test("below the control, centred; above when below would leave the window; kept inside it", () => {
+    expect(placed(box(100, 50, 120, 70), size, room, null)).toEqual({ left: 60, top: 76 });
+    expect(placed(box(100, 770, 120, 790), size, room, null)).toEqual({ left: 60, top: 744 });
+    expect(placed(box(0, 50, 20, 70), size, room, null).left).toBe(6);
+    expect(placed(box(980, 50, 1000, 70), size, room, null).left).toBe(894);
+  });
+
+  test("off the preview page: above a control over the page, as in the pane's bar", () => {
+    expect(placed(box(500, 70, 520, 90), size, room, page)).toEqual({ left: 460, top: 44 });
+  });
+
+  test("off the preview page: beside it, on the control's side", () => {
+    // The chat's side: the centred tip would reach the page, and above or below it still would.
+    expect(placed(box(370, 300, 390, 320), size, room, page)).toEqual({ left: 294, top: 326 });
+    // The right panel's side, with the page ending short of it.
+    const middle = box(300, 100, 700, 800);
+    expect(placed(box(710, 300, 730, 320), size, room, middle)).toEqual({ left: 706, top: 326 });
+  });
+
+  test("a tip clear of the page stays where it was", () => {
+    expect(placed(box(100, 300, 120, 320), size, room, page)).toEqual({ left: 60, top: 326 });
+  });
+
+  test("the first spot's other side off the window is not taken: beside the page instead", () => {
+    // Over the page's left edge, at the window's top: above would leave the window.
+    const top = box(350, 0, 370, 2);
+    expect(placed(top, { width: 100, height: 200 }, room, box(400, 0, 1000, 800))).toEqual({ left: 294, top: 8 });
+  });
+});
+
+describe("item 50: the tip in the app", () => {
+  const atlas = "E:\\dev\\atlas";
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  test("keyboard focus shows a tip at once, and a click's focus does not", () => {
+    render(
+      <Tip text="Copy the command">
+        <button type="button">Copy</button>
+      </Tip>,
+    );
+    const copy = screen.getByRole("button", { name: "Copy" });
+    const visible = vi.spyOn(copy, "matches").mockReturnValue(false);
+    fireEvent.focus(copy);
+    expect(document.querySelector(".tip")).toBeNull();
+    fireEvent.blur(copy);
+    visible.mockReturnValue(true);
+    fireEvent.focus(copy);
+    expect(screen.getByRole("tooltip").textContent).toBe("Copy the command");
+    fireEvent.blur(copy);
+    expect(document.querySelector(".tip")).toBeNull();
+  });
+
+  /** Lays the page out: the pane's surface, a control over it in the bar, and the tip's size. */
+  function layOut() {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const rect = (left: number, top: number, width: number, height: number) => new DOMRect(left, top, width, height);
+      if (this.classList.contains("preview-surface")) return rect(100, 100, 400, 400);
+      if (this.classList.contains("tip")) return rect(0, 0, 80, 20);
+      return rect(200, 60, 20, 20);
+    });
+  }
+
+  async function paneOpen() {
+    fake.settingsState = { ...fake.settingsState, previewTabs: { [atlas]: { pages: ["http://localhost:3000/"], shown: 0 } } };
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    return screen.findByRole("button", { name: "Reload" });
+  }
+
+  test("over the shown page a tip goes above its control, and with the page covered it does not", async () => {
+    const reload = await paneOpen();
+    layOut();
+    fireEvent.pointerEnter(reload);
+    const tip = await screen.findByRole("tooltip");
+    await waitFor(() => expect(tip.style.top).toBe("34px"));
+    fireEvent.pointerLeave(reload);
+
+    // The commands dialog hides the page, so a tip may be drawn where the page was.
+    act(() => useHive.getState().openCommands(atlas));
+    await waitFor(() => expect(fake.preview.shown).toBe(false));
+    fireEvent.pointerEnter(reload);
+    const covered = await screen.findByRole("tooltip");
+    await waitFor(() => expect(covered.style.top).toBe("86px"));
+  });
+
+  test("the commands dialog hides the preview's page, and it shows again after", async () => {
+    await paneOpen();
+    await waitFor(() => expect(fake.preview.shown).toBe(true));
+    act(() => useHive.getState().openCommands(atlas));
+    await waitFor(() => expect(fake.preview.shown).toBe(false));
+    act(() => useHive.getState().closeCommands());
+    await waitFor(() => expect(fake.preview.shown).toBe(true));
+  });
+
+  /** The tip a control shows, read past the delay. */
+  function tipOf(control: Element) {
+    fireEvent.pointerEnter(control);
+    act(() => vi.advanceTimersByTime(TIP_DELAY));
+    const text = screen.getByRole("tooltip").textContent;
+    fireEvent.pointerLeave(control);
+    act(() => vi.advanceTimersByTime(TIP_CHAIN));
+    return text;
+  }
+  const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+  test("the list approved 2026-10-30: the chat's controls", async () => {
+    fake.settingsState = { ...fake.settingsState, previewTabs: { [atlas]: { pages: ["http://localhost:3000/"], shown: 0 } } };
+    fake.notesState[atlas] = projectNotes("# Atlas", "http://localhost:9/wiki", {
+      commands: [{ name: "test", command: "cargo test", description: "" }],
+    });
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    await screen.findByRole("button", { name: "Wiki" });
+    act(() => useHive.setState({ dockOpen: true, sideJobs: 2 }));
+    act(() => useHive.setState({ waiting: [{ project: atlas, session: "atlas-s0" }] as never }));
+    fireEvent.click(button("Preview"));
+    await screen.findByRole("tablist", { name: "Preview tabs" });
+    act(() => useHive.getState().openSearch("atlas-s0"));
+    await screen.findByRole("search", { name: "Search this session" });
+
+    vi.useFakeTimers();
+    const wanted: [Element, string][] = [
+      [button("Hive, all projects"), "Back to the hive"],
+      [button("Settings"), "Settings"],
+      [document.querySelector(".chip.needs-you")!, "Go to the session waiting on you"],
+      [screen.getByText("2 side jobs"), "Side jobs running across your sessions"],
+      [button("Notes"), "This project's notes and wiki link"],
+      [button("Commands"), "This project's commands, to copy or run"],
+      [button("Wiki"), "http://localhost:9/wiki"],
+      [button("Preview"), "A browser beside the session"],
+      [button("Focus project"), "This project's sessions and side jobs on one view"],
+      [screen.getByRole("tab", { name: /atlas session 1/ }), "atlas session 1\nRight-click to pin or hide"],
+      [button("Show project names"), "Show project names"],
+      [button("Attach"), "Attach a file, an image or a PDF"],
+      [screen.getByRole("combobox", { name: "Model" }), "The model for this session"],
+      [screen.getByRole("combobox", { name: "Effort" }), "How much effort the model puts in"],
+      [screen.getByRole("combobox", { name: "Permission mode" }), "What Claude may do without asking"],
+      [button("List your messages"), "List your messages"],
+      [screen.getByRole("separator", { name: "Message box height" }), "Drag to resize the message box; double-click for its default height"],
+      [button("Fold the right panel"), "Fold the right panel"],
+      [button("Side jobs"), "Fold this section"],
+      [button(/^Context:/), "What fills the context"],
+      [button("Compact"), "While the session's process runs and no turn does"],
+      [button("Tool calls as a table"), "Tool calls as a table"],
+      [button("Tool calls on a timeline"), "Tool calls on a timeline"],
+      [button("Previous match"), "Previous match (Shift+Enter)"],
+      [button("Next match"), "Next match (Enter)"],
+      [button("Close search"), "Close (Esc)"],
+      [button("Back"), "Back"],
+      [button("Forward"), "Forward"],
+      [button("Reload"), "Reload"],
+      [button("Close the preview"), "Close the preview"],
+      [screen.getByRole("tab", { name: "localhost:3000" }), "http://localhost:3000/"],
+      [button("Close localhost:3000"), "Close this tab"],
+      [button("Hide"), "Hide the dock; the terminal keeps running"],
+    ];
+    wanted.push([screen.getAllByRole("button", { name: /^Open .* in the inspector/ })[0]!, "Open this call in the inspector"]);
+    for (const [control, text] of wanted) expect([control.textContent, tipOf(control)]).toEqual([control.textContent, text]);
+    vi.useRealTimers();
+  });
+
+  test("the list approved 2026-10-30: the up and down arrows, a folded panel, the older button", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().messages["cinder-s0"]?.length ?? 0).toBeGreaterThan(0));
+    act(() => void useHive.getState().setFolded("E:\\dev\\cinder", "panel", true));
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /cinder session 2/ }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "Session tab" })).getByRole("menuitem", { name: "Hide" }));
+    await screen.findByRole("button", { name: "Hidden (1)" });
+
+    vi.useFakeTimers();
+    expect(tipOf(button("Show the right panel"))).toBe("Show the right panel");
+    expect(tipOf(button("Hidden (1)"))).toBe("Older and hidden sessions in this project");
+    expect(tipOf(button("Your next message"))).toBe("No message of yours below");
+    const oldest = useHive.getState().messages["cinder-s0"]!;
+    expect(tipOf(button("Your previous message"))).toBe(oldest[oldest.length - 1]!.line);
+    vi.useRealTimers();
+  });
+
+  test("the list approved 2026-10-30: the hive view's footer and the commands dialog", async () => {
+    fake.notesState[atlas] = projectNotes("# Atlas", null, { commands: [{ name: "test", command: "cargo test", description: "" }] });
+    render(<App />);
+    await findTile("atlas");
+    vi.useFakeTimers();
+    expect(tipOf(button("Fit"))).toBe("Fit every tile in view (Ctrl 0)");
+    expect(tipOf(button("Add project"))).toBe("Add a folder as a project");
+    expect(tipOf(button("New region"))).toBe("Paint a named area of the hive");
+    expect(tipOf(button("Tidy by activity"))).toBe("Sort each region by most recent activity");
+    vi.useRealTimers();
+
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    await screen.findByRole("button", { name: "Commands" });
+    act(() => useHive.getState().openCommands(atlas));
+    const box = await screen.findByRole("dialog", { name: "Commands for atlas" });
+    vi.useFakeTimers();
+    expect(tipOf(within(box).getByRole("button", { name: "Copy the command line" }))).toBe("Copy the command line");
+    expect(tipOf(within(box).getByText("Run presses Enter"))).toBe("Run types the command; with this on it also presses Enter");
+    vi.useRealTimers();
   });
 });

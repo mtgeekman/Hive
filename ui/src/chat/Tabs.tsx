@@ -167,32 +167,32 @@ export function Tabs({
           const dot = tabState(s, live[s.id]);
           const pin = i < pins;
           return (
-            <button
-              key={s.id}
-              type="button"
-              role="tab"
-              aria-selected={s.id === current}
-              className={`tab${s.id === current ? " current" : ""}${pin ? " pinned" : ""}`}
-              title={sessionName(s)}
-              draggable={pin}
-              onDragStart={pin ? (e) => {
-                dragged.current = s.id;
-                e.dataTransfer?.setData("text/plain", s.id);
-              } : undefined}
-              onDragOver={pin ? (e) => dragged.current !== null && e.preventDefault() : undefined}
-              onDrop={pin ? (e) => {
-                e.preventDefault();
-                drop(s.id);
-              } : undefined}
-              onDragEnd={() => (dragged.current = null)}
-              onClick={() => openSession(project, s.id)}
-              onContextMenu={(e) => showMenu(e, s.id, false)}
-            >
-              <span className={`tab-dot ${dot}${dot === "running" ? " pulse" : ""}`} aria-hidden="true" />
-              {pin && <span className="tab-pin" aria-label="Pinned" />}
-              <span className="tab-name">{sessionName(s)}</span>
-              <span className="tab-ago mono">{dot === "idle" ? ago(s.modifiedMs, now) : dot === "waiting" ? "needs you" : dot}</span>
-            </button>
+            <Tip key={s.id} text={`${sessionName(s)}\nRight-click to pin or hide`}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={s.id === current}
+                className={`tab${s.id === current ? " current" : ""}${pin ? " pinned" : ""}`}
+                draggable={pin}
+                onDragStart={pin ? (e) => {
+                  dragged.current = s.id;
+                  e.dataTransfer?.setData("text/plain", s.id);
+                } : undefined}
+                onDragOver={pin ? (e) => dragged.current !== null && e.preventDefault() : undefined}
+                onDrop={pin ? (e) => {
+                  e.preventDefault();
+                  drop(s.id);
+                } : undefined}
+                onDragEnd={() => (dragged.current = null)}
+                onClick={() => openSession(project, s.id)}
+                onContextMenu={(e) => showMenu(e, s.id, false)}
+              >
+                <span className={`tab-dot ${dot}${dot === "running" ? " pulse" : ""}`} aria-hidden="true" />
+                {pin && <span className="tab-pin" aria-label="Pinned" />}
+                <span className="tab-name">{sessionName(s)}</span>
+                <span className="tab-ago mono">{dot === "idle" ? ago(s.modifiedMs, now) : dot === "waiting" ? "needs you" : dot}</span>
+              </button>
+            </Tip>
           );
         })}
       </div>
@@ -212,9 +212,11 @@ export function Tabs({
             if (!olderRef.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
           }}
         >
-          <button type="button" className="older-button" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {older.length > 0 ? `+${older.length} older` : `Hidden (${hidden.length})`}
-          </button>
+          <Tip text="Older and hidden sessions in this project">
+            <button type="button" className="older-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {older.length > 0 ? `+${older.length} older` : `Hidden (${hidden.length})`}
+            </button>
+          </Tip>
           {open && (
             <div className="older-menu" role="menu" aria-label="Older sessions">
               {older.map((s) => (

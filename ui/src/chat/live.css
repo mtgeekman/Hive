@@ -247,7 +247,7 @@
 }
 
 /* The buttons keep their size; the pickers give way when the chat is narrow. */
-.composer-bar > .button {
+.composer-bar .button {
   flex-shrink: 0;
 }
 

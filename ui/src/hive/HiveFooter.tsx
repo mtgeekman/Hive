@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Tip } from "../chrome/Tip";
 import type { HiddenProject } from "../generated/core";
 import { LEGEND } from "./fade";
 
@@ -63,26 +64,34 @@ export function HiveFooter({ outside, hidden, painting, onShow, onNewRegion, onT
             )}
           </span>
         )}
-        <button type="button" className="button" onClick={onFit} title="Ctrl 0">
-          Fit
-        </button>
-        <button type="button" className="button" onClick={onAddProject} disabled={painting}>
-          Add project
-        </button>
-        <button type="button" className="button" onClick={onNewRegion} disabled={painting}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z" strokeDasharray="3 2.5" />
-            <path d="M12 9v6M9 12h6" />
-          </svg>
-          New region
-        </button>
-        <button type="button" className="button" onClick={onTidy} disabled={painting} title="Sort each region by most recent activity">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 3l7 4v8l-7 4-7-4V7z" />
-            <path d="M12 9l2.6 1.5v3L12 15l-2.6-1.5v-3z" />
-          </svg>
-          Tidy by activity
-        </button>
+        <Tip text="Fit every tile in view (Ctrl 0)">
+          <button type="button" className="button" onClick={onFit}>
+            Fit
+          </button>
+        </Tip>
+        <Tip text="Add a folder as a project">
+          <button type="button" className="button" onClick={onAddProject} disabled={painting}>
+            Add project
+          </button>
+        </Tip>
+        <Tip text="Paint a named area of the hive">
+          <button type="button" className="button" onClick={onNewRegion} disabled={painting}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z" strokeDasharray="3 2.5" />
+              <path d="M12 9v6M9 12h6" />
+            </svg>
+            New region
+          </button>
+        </Tip>
+        <Tip text="Sort each region by most recent activity">
+          <button type="button" className="button" onClick={onTidy} disabled={painting}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3l7 4v8l-7 4-7-4V7z" />
+              <path d="M12 9l2.6 1.5v3L12 15l-2.6-1.5v-3z" />
+            </svg>
+            Tidy by activity
+          </button>
+        </Tip>
       </span>
     </footer>
   );

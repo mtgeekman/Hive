@@ -4,6 +4,7 @@
 // running shows the transcript's total only: opening the row never starts a process (pillar 2).
 
 import { useEffect, useState } from "react";
+import { Tip } from "../chrome/Tip";
 import type { ContextBreakdown, ContextPart, LiveState } from "../generated/core";
 import { errorText } from "../ipc";
 import { useHive } from "../store";
@@ -50,18 +51,21 @@ export function ContextFact({ session, total, live }: { session: string; total: 
     <>
       <dt>Context</dt>
       <dd className="context-row">
-        <button type="button" className="context-toggle" aria-expanded={open} aria-label={`Context: ${total !== null ? tokens(total) : "unknown"}`} onClick={() => setOpen(!open)}>
-          {total !== null ? tokens(total) : "Unknown"}
-        </button>
-        <button
-          type="button"
-          className="panel-more context-compact"
-          disabled={!compactable}
-          title={compactable ? "Sends /compact to the session" : "While the session's process runs and no turn does"}
-          onClick={() => void send(session, "/compact", [])}
-        >
-          Compact
-        </button>
+        <Tip text="What fills the context">
+          <button type="button" className="context-toggle" aria-expanded={open} aria-label={`Context: ${total !== null ? tokens(total) : "unknown"}`} onClick={() => setOpen(!open)}>
+            {total !== null ? tokens(total) : "Unknown"}
+          </button>
+        </Tip>
+        <Tip text={compactable ? "Sends /compact to the session" : "While the session's process runs and no turn does"}>
+          <button
+            type="button"
+            className="panel-more context-compact"
+            disabled={!compactable}
+            onClick={() => void send(session, "/compact", [])}
+          >
+            Compact
+          </button>
+        </Tip>
       </dd>
       {open && (
         <dd className="context-detail">

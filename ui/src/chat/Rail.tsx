@@ -11,6 +11,7 @@
 // pointer on a hex lifts that project's tile.
 
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
 import type { Tile } from "../generated/core";
 import { ago, freshness, tint } from "../hive/fade";
@@ -160,47 +161,47 @@ export function Rail({ current = null, home = false }: { current?: string | null
     const state = needs ? "needs you" : tile.live > 0 ? `${tile.live} live` : null;
     const label = `${tile.name}${here ? " (current project)" : ""}${state ? `, ${state}` : ""}`;
     return (
-      <button
-        key={tile.key}
-        type="button"
-        className={`rail-item${here ? " current" : ""}${drag?.moved && drag.key === tile.key ? " dragging" : ""}${drag?.moved && drag.before === tile.key ? " drop-before" : ""}`}
-        aria-label={label}
-        aria-current={here ? "true" : undefined}
-        title={open ? undefined : tile.name}
-        data-key={tile.key}
-        onClick={(e) => {
-          if (suppressClick.current) {
-            // A drag's own click comes right after its release; it opens nothing.
-            suppressClick.current = false;
-            e.preventDefault();
-            return;
-          }
-          openProject(tile.key);
-        }}
-        onPointerDown={(e) => onItemPointerDown(tile, e)}
-        onPointerMove={onItemPointerMove}
-        onPointerUp={(e) => onItemPointerUp(e, true)}
-        onPointerCancel={(e) => onItemPointerUp(e, false)}
-        onPointerEnter={home ? () => setRailHover(tile.key) : undefined}
-        onPointerLeave={home ? () => setRailHover(null) : undefined}
-        onContextMenu={(e) => onContextMenu(tile, e)}
-        onKeyDown={(e) => onKeyDown(tile, e)}
-      >
-        <span className="rail-hex hex" style={{ background: here ? "var(--honey)" : colors.rim }} aria-hidden="true">
-          <span className={`rail-fill hex${code.length > 2 ? " long" : ""}`} style={{ background: colors.fill }}>
-            {code}
+      <Tip key={tile.key} text={open ? "" : tile.name}>
+        <button
+          type="button"
+          className={`rail-item${here ? " current" : ""}${drag?.moved && drag.key === tile.key ? " dragging" : ""}${drag?.moved && drag.before === tile.key ? " drop-before" : ""}`}
+          aria-label={label}
+          aria-current={here ? "true" : undefined}
+          data-key={tile.key}
+          onClick={(e) => {
+            if (suppressClick.current) {
+              // A drag's own click comes right after its release; it opens nothing.
+              suppressClick.current = false;
+              e.preventDefault();
+              return;
+            }
+            openProject(tile.key);
+          }}
+          onPointerDown={(e) => onItemPointerDown(tile, e)}
+          onPointerMove={onItemPointerMove}
+          onPointerUp={(e) => onItemPointerUp(e, true)}
+          onPointerCancel={(e) => onItemPointerUp(e, false)}
+          onPointerEnter={home ? () => setRailHover(tile.key) : undefined}
+          onPointerLeave={home ? () => setRailHover(null) : undefined}
+          onContextMenu={(e) => onContextMenu(tile, e)}
+          onKeyDown={(e) => onKeyDown(tile, e)}
+        >
+          <span className="rail-hex hex" style={{ background: here ? "var(--honey)" : colors.rim }} aria-hidden="true">
+            <span className={`rail-fill hex${code.length > 2 ? " long" : ""}`} style={{ background: colors.fill }}>
+              {code}
+            </span>
           </span>
-        </span>
-        {(needs || tile.live > 0) && (
-          <span className={`rail-mark${needs ? " waiting" : ""}${tile.busy > 0 && !needs ? " pulse" : ""}`} aria-hidden="true" />
-        )}
-        {open && (
-          <span className="rail-text" aria-hidden="true">
-            <span className="rail-name">{tile.name}</span>
-            <span className={`rail-meta${needs ? " waiting" : tile.live > 0 ? " live" : ""}`}>{state ?? ago(tile.lastActiveMs, now)}</span>
-          </span>
-        )}
-      </button>
+          {(needs || tile.live > 0) && (
+            <span className={`rail-mark${needs ? " waiting" : ""}${tile.busy > 0 && !needs ? " pulse" : ""}`} aria-hidden="true" />
+          )}
+          {open && (
+            <span className="rail-text" aria-hidden="true">
+              <span className="rail-name">{tile.name}</span>
+              <span className={`rail-meta${needs ? " waiting" : tile.live > 0 ? " live" : ""}`}>{state ?? ago(tile.lastActiveMs, now)}</span>
+            </span>
+          )}
+        </button>
+      </Tip>
     );
   };
 
@@ -223,18 +224,19 @@ export function Rail({ current = null, home = false }: { current?: string | null
         release(menu !== null);
       }}
     >
-      <button
-        type="button"
-        className="rail-toggle"
-        aria-expanded={open}
-        aria-label={open ? "Hide project names" : "Show project names"}
-        title={open ? "Hide project names" : "Show project names"}
-        onClick={toggle}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          {open ? <path d="M15 6l-6 6 6 6" /> : <path d="M9 6l6 6-6 6" />}
-        </svg>
-      </button>
+      <Tip text={open ? "Hide project names" : "Show project names"}>
+        <button
+          type="button"
+          className="rail-toggle"
+          aria-expanded={open}
+          aria-label={open ? "Hide project names" : "Show project names"}
+          onClick={toggle}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {open ? <path d="M15 6l-6 6 6 6" /> : <path d="M9 6l6 6-6 6" />}
+          </svg>
+        </button>
+      </Tip>
       {open && (
         <input
           className="rail-filter"

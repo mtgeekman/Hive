@@ -6,6 +6,7 @@
 // above. Esc closes the bar, after anything over the window and before the sheet.
 
 import { useEffect, useRef, useState } from "react";
+import { Tip } from "../chrome/Tip";
 import { useHive } from "../store";
 
 /** How long after the last keystroke the search runs. */
@@ -101,21 +102,27 @@ function Bar({ session }: { session: string }) {
           {status}
           {search.query && !search.complete ? " · reading earlier messages" : ""}
         </span>
-        <button type="button" className="search-step" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={search.hits.length === 0} onClick={() => stepSearch(-1)}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M6 15l6-6 6 6" />
-          </svg>
-        </button>
-        <button type="button" className="search-step" aria-label="Next match" title="Next match (Enter)" disabled={search.hits.length === 0} onClick={() => stepSearch(1)}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M6 9l6 6 6-6" />
-          </svg>
-        </button>
-        <button type="button" className="search-step" aria-label="Close search" title="Close (Esc)" onClick={closeSearch}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
-        </button>
+        <Tip text="Previous match (Shift+Enter)">
+          <button type="button" className="search-step" aria-label="Previous match" disabled={search.hits.length === 0} onClick={() => stepSearch(-1)}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 15l6-6 6 6" />
+            </svg>
+          </button>
+        </Tip>
+        <Tip text="Next match (Enter)">
+          <button type="button" className="search-step" aria-label="Next match" disabled={search.hits.length === 0} onClick={() => stepSearch(1)}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </button>
+        </Tip>
+        <Tip text="Close (Esc)">
+          <button type="button" className="search-step" aria-label="Close search" onClick={closeSearch}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </Tip>
       </div>
       {hit && (
         <div className="search-snippet" aria-label="This match">

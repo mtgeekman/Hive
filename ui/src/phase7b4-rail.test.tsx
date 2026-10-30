@@ -4,6 +4,7 @@
 // state, remembered across restarts; places kept while the pointer is on the rail; pins from the
 // rail's menu and from the Hive view's tile menu, which marks a pinned tile.
 
+import { TIP_DELAY } from "./chrome/Tip";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
@@ -56,7 +57,9 @@ describe("the closed rail", () => {
     // Codes, the full name on hover, the live marks (atlas busy, so pulsing).
     expect(item(rail, "atlas").textContent).toBe("AT");
     expect(item(rail, "delta-api").textContent).toBe("DA");
-    expect(item(rail, "delta-api").getAttribute("title")).toBe("delta-api");
+    fireEvent.pointerEnter(item(rail, "delta-api"));
+    expect((await screen.findByRole("tooltip")).textContent).toBe("delta-api");
+    fireEvent.pointerLeave(item(rail, "delta-api"));
     expect(item(rail, "atlas").querySelector(".rail-mark.pulse")).not.toBeNull();
     expect(item(rail, "beacon").querySelector(".rail-mark:not(.pulse)")).not.toBeNull();
     expect(item(rail, "cinder").querySelector(".rail-mark")).toBeNull();
@@ -123,7 +126,11 @@ describe("the open rail", () => {
     expect(item(rail, "atlas").textContent).toBe("ATatlas1 live");
     expect(item(rail, "cinder").textContent).toMatch(/^CIcinder\d+[a-z]+ ago$/);
     expect(within(rail).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["Live", "Recent"]);
-    expect(item(rail, "atlas").getAttribute("title")).toBeNull();
+    // Open, the name shows in the rail, so a hex has no tip.
+    fireEvent.pointerEnter(item(rail, "atlas"));
+    await new Promise((r) => setTimeout(r, TIP_DELAY + 50));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.pointerLeave(item(rail, "atlas"));
     fireEvent.click(within(rail).getByRole("button", { name: "Hide project names" }));
     expect(rail.classList.contains("open")).toBe(false);
     expect(fake.calls).toContain("setRailOpen false");
