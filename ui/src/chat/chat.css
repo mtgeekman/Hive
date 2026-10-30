@@ -2223,6 +2223,12 @@
   min-width: 360px;
 }
 
+/* Out of the divider's way: it neither shrinks nor grows, so what the pane gives or takes is the
+   conversation's alone and the divider follows the pointer. */
+.chat-view:has(.preview) .right-panel:not(.folded) {
+  flex: 0 0 320px;
+}
+
 /* The divider: on the conversation's side of the pane's edge, as the page is a native surface
    that nothing Hive draws can lie over. */
 .preview-grip {
