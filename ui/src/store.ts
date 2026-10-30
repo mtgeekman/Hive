@@ -499,6 +499,11 @@ const previewLoaded = new Map<string, string | null>();
 
 /** A tab's page's key in the maps below: its project and its id (Phase 7b.8). */
 const pageKey = (project: string, tab: number) => `${project}\n${tab}`;
+/**
+ * Each tab's address on its way to core, the newest asked. It stands over whatever core answers
+ * meanwhile: an address going back and forth would take the page with it (re-review RR1).
+ */
+const addressSaves = new Map<string, string>();
 
 /** A tab's kept address, as core last gave it; empty for a tab given none, `undefined` for no tab. */
 export function tabUrl(state: Pick<HiveStore, "previewTabs">, project: string, tab: number): string | undefined {
@@ -714,7 +719,11 @@ export const useHive = create<HiveStore>()((set, get) => {
     if (tabs.unsaved) set({ error: tabs.unsaved });
     const now = get().previewTabs[project];
     if (now && tabs.revision < now.revision) return;
-    set({ previewTabs: { ...get().previewTabs, [project]: tabs } });
+    const held = tabs.tabs.map((t) => {
+      const saving = addressSaves.get(pageKey(project, t.id));
+      return saving === undefined ? t : { ...t, url: saving };
+    });
+    set({ previewTabs: { ...get().previewTabs, [project]: { ...tabs, tabs: held } } });
   }
 
   /** The chips' counts, from every live state. */
@@ -1052,6 +1061,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       previewLoaded.clear();
       previewAwaiting.clear();
       previewShown.clear();
+      addressSaves.clear();
       // Listen first, then take the snapshots: an event sent before a listener is registered is
       // lost, and the shell sends each change once.
       void Promise.allSettled([
@@ -1081,7 +1091,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           const view = get().view;
           if (view.kind !== "session" || view.project !== project) return;
           if (reveal) set({ previewOpen: true });
-          else if (tabs.tabs.length === 0) set({ previewOpen: false });
+          else if (get().previewTabs[project]?.tabs.length === 0) set({ previewOpen: false });
         }),
         ipc().onPreviewTitle((project, tab, title) =>
           set({ previewTitles: { ...get().previewTitles, [project]: { ...get().previewTitles[project], [tab]: title } } }),
@@ -1273,14 +1283,17 @@ export const useHive = create<HiveStore>()((set, get) => {
       }
     },
     async closePreviewTab(project, tab) {
+      // Its address has nowhere to go now.
+      addressSaves.delete(pageKey(project, tab));
       try {
         const tabs = await ipc().previewCloseTab(project, tab);
         previewShown.delete(pageKey(project, tab));
         previewLoaded.delete(pageKey(project, tab));
         previewAwaiting.delete(pageKey(project, tab));
         takeTabs(project, tabs);
-        // Closing the last tab closes the pane (decided 2026-10-29).
-        if (tabs.tabs.length === 0) set({ previewOpen: false });
+        // Closing the last tab closes the pane (decided 2026-10-29), unless an answer newer than
+        // this one has brought another.
+        if (get().previewTabs[project]?.tabs.length === 0) set({ previewOpen: false });
       } catch (e) {
         set({ error: errorText(e) });
       }
@@ -1300,9 +1313,21 @@ export const useHive = create<HiveStore>()((set, get) => {
         const tabs = view.tabs.map((t) => (t.id === tab ? { ...t, url: trimmed } : t));
         set({ previewTabs: { ...get().previewTabs, [project]: { ...view, tabs } } });
       }
+      // One save at a time for a tab, the newest asked next, so core ends on the newest.
+      const key = pageKey(project, tab);
+      const running = addressSaves.has(key);
+      addressSaves.set(key, trimmed);
+      if (running) return;
       try {
-        takeTabs(project, await ipc().previewTabUrl(project, tab, trimmed));
+        for (let sent = addressSaves.get(key); sent !== undefined; sent = addressSaves.get(key)) {
+          const tabs = await ipc().previewTabUrl(project, tab, sent);
+          if (addressSaves.get(key) === sent) addressSaves.delete(key);
+          takeTabs(project, tabs);
+        }
       } catch (e) {
+        // A tab closed meanwhile refuses its save, and there is nothing to say.
+        const closed = !addressSaves.delete(key);
+        if (closed) return;
         set({ error: errorText(e) });
         // What was shown at once was refused: the tabs go back to what core holds.
         await get().loadPreviewTabs(project);

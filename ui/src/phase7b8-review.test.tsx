@@ -287,3 +287,139 @@ describe("F10: a message still on its way", () => {
     expect(attachments()).not.toBeNull();
   });
 });
+
+describe("RR1: saving a tab's address", () => {
+  const url = () => useHive.getState().previewTabs[atlas]!.tabs[0]!.url;
+  const shows = () => fake.calls.filter((c) => c.startsWith("previewShow"));
+  const saves = () => fake.calls.filter((c) => c.startsWith("previewTabUrl"));
+
+  /** Each save done in core at once, its answer slow to land; `land` lets the oldest land. */
+  function slowAnswers() {
+    const lands: (() => void)[] = [];
+    const save = fake.previewTabUrl.bind(fake);
+    fake.previewTabUrl = async (...args) => {
+      const answer = await save(...args);
+      await new Promise<void>((r) => lands.push(r));
+      return answer;
+    };
+    return async () => {
+      await act(async () => lands.shift()?.());
+      await act(async () => {});
+    };
+  }
+
+  test("a redirect while the first save is on its way never takes the page back, and later links keep", async () => {
+    await paneWith(["http://localhost:3000/"]);
+    await waitFor(() => expect(shows()).toHaveLength(1));
+    const land = slowAnswers();
+    goTo("http://localhost:4000/");
+    await waitFor(() => expect(shows()).toContain("previewShow http://localhost:4000/"));
+    await act(async () => {});
+    act(() => fake.emitPreviewUrl("http://localhost:4000/login", atlas, "http://localhost:4000/"));
+    await waitFor(() => expect(url()).toBe("http://localhost:4000/login"));
+    await land();
+    expect(url()).toBe("http://localhost:4000/login");
+    await land();
+    await land();
+    expect(url()).toBe("http://localhost:4000/login");
+    expect(shows().filter((c) => c === "previewShow http://localhost:4000/")).toHaveLength(1);
+    expect(fake.keptUrl(atlas)).toBe("http://localhost:4000/login");
+    // The wait for a load is not left behind: a link followed is kept.
+    act(() => fake.emitPreviewUrl("http://localhost:4000/next", atlas, null));
+    await waitFor(() => expect(url()).toBe("http://localhost:4000/next"));
+    await land();
+    await waitFor(() => expect(fake.keptUrl(atlas)).toBe("http://localhost:4000/next"));
+  });
+
+  test("two addresses in a row: core ends on the newest, sent once the first has answered", async () => {
+    await paneWith(["http://localhost:3000/"]);
+    await waitFor(() => expect(shows()).toHaveLength(1));
+    const land = slowAnswers();
+    goTo("http://localhost:4000/");
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    goTo("http://localhost:5000/");
+    await act(async () => {});
+    expect(saves()).toHaveLength(1);
+    expect(url()).toBe("http://localhost:5000/");
+    await land();
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(url()).toBe("http://localhost:5000/");
+    await land();
+    expect(fake.keptUrl(atlas)).toBe("http://localhost:5000/");
+  });
+
+  test("another call's answer, read before the save, does not put the old address back", async () => {
+    await paneWith(["http://localhost:3000/", "http://localhost:4000/"]);
+    await waitFor(() => expect(shows()).toHaveLength(1));
+    let run = () => {};
+    const save = fake.previewTabUrl.bind(fake);
+    fake.previewTabUrl = async (...args) => {
+      await new Promise<void>((r) => (run = r));
+      return save(...args);
+    };
+    goTo("http://localhost:3000/new");
+    await waitFor(() => expect(url()).toBe("http://localhost:3000/new"));
+    fireEvent.click(within(strip()).getByRole("tab", { name: "localhost:4000" }));
+    await waitFor(() => expect(selected()).toBe("localhost:4000"));
+    expect(url()).toBe("http://localhost:3000/new");
+    await act(async () => run());
+    await waitFor(() => expect(fake.keptUrl(atlas)).toBe("http://localhost:4000/"));
+    expect(url()).toBe("http://localhost:3000/new");
+  });
+
+  test("a save refused because its tab closed meanwhile says nothing", async () => {
+    await paneWith(["http://localhost:3000/", "http://localhost:4000/"]);
+    await waitFor(() => expect(shows()).toHaveLength(1));
+    let run = () => {};
+    const save = fake.previewTabUrl.bind(fake);
+    fake.previewTabUrl = async (...args) => {
+      await new Promise<void>((r) => (run = r));
+      return save(...args);
+    };
+    goTo("http://localhost:3000/new");
+    await waitFor(() => expect(saves()).toHaveLength(0));
+    await act(async () => {});
+    fireEvent.click(within(strip()).getAllByRole("button", { name: /^Close / })[0]!);
+    await waitFor(() => expect(labels()).toEqual(["localhost:4000"]));
+    await act(async () => run());
+    await act(async () => {});
+    expect(useHive.getState().error).toBeNull();
+  });
+});
+
+describe("the review's last check: a stale answer and the pane", () => {
+  test("a session's close_tab heard after a newer answer does not close the pane", async () => {
+    await paneWith(["http://localhost:3000/"]);
+    await waitFor(() => expect(labels()).toHaveLength(1));
+    const view = useHive.getState().previewTabs[atlas]!;
+    const only = view.tabs[0]!.id;
+    // Core has moved on: what the store holds is newer than the event about to land.
+    act(() => useHive.setState({ previewTabs: { [atlas]: { ...view, revision: 1000 } } }));
+    act(() => fake.emitCloseTab(atlas, only));
+    await act(async () => {});
+    expect(useHive.getState().previewOpen).toBe(true);
+    expect(labels()).toHaveLength(1);
+  });
+
+  test("a close's answer overtaken by a newer tab does not close the pane", async () => {
+    await paneWith(["http://localhost:3000/"]);
+    await waitFor(() => expect(labels()).toHaveLength(1));
+    const only = useHive.getState().previewTabs[atlas]!.tabs[0]!.id;
+    let land = () => {};
+    const close = fake.previewCloseTab.bind(fake);
+    fake.previewCloseTab = async (...args) => {
+      const answer = await close(...args);
+      await new Promise<void>((r) => (land = r));
+      return answer;
+    };
+    fireEvent.click(within(strip()).getByRole("button", { name: "Close localhost:3000" }));
+    await waitFor(() => expect(fake.tabsState[atlas]!.tabs).toEqual([]));
+    await new Promise((r) => setTimeout(r, 20));
+    act(() => fake.emitNewWindow(atlas, only, "http://localhost:6000/"));
+    await waitFor(() => expect(labels()).toContain("localhost:6000"));
+    await act(async () => land());
+    await act(async () => {});
+    expect(useHive.getState().previewOpen).toBe(true);
+    expect(labels()).toContain("localhost:6000");
+  });
+});
