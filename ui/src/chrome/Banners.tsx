@@ -3,7 +3,8 @@ import { useHive } from "../store";
 /**
  * What the user should know before trusting the view: an untested CLI version (dismissible for
  * the run), a CLI that is not logged in (until a later check passes), and problems with the
- * layout file, loading, or the last command.
+ * layout, settings or notes file or a save (dismissible for the run through core), loading, or
+ * the last command.
  */
 export function Banners() {
   const cli = useHive((s) => s.cli);

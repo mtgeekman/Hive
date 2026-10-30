@@ -98,7 +98,7 @@ pub struct State {
     notes: notes::Shared,
     /// What loading the notes file reported.
     notes_notice: Option<String>,
-    /// Why the last save failed, until one succeeds.
+    /// Why the last save failed, until one succeeds or the user dismisses it.
     save_error: Option<String>,
     live: Option<Live>,
     /// Shared with each [`Opening`], so a first open parses without the state held.

@@ -326,7 +326,8 @@ impl LiveSession {
         )]
     }
 
-    /// Reads the effort level in force, unless a read is already on its way.
+    /// Reads what the process runs at, the effort level in force and, for a typed `/model`, the
+    /// model, unless a read is already on its way.
     pub fn read_effort(&mut self, now: Instant) -> Vec<Effect> {
         if self.reading_effort {
             return Vec::new();
