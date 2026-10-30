@@ -703,7 +703,8 @@ hidden: Array<HiddenProject>,
 pinned: Array<string>, live: LiveCount, 
 /**
  * What the user should know about the layout file (moved aside, newer, or not saved) or,
- * failing that, about how the settings file loaded.
+ * failing that, about how the settings or notes file loaded. The user can dismiss it for
+ * the run (`State::dismiss_notice`).
  */
 layoutNotice: string | null, };
 
