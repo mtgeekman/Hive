@@ -62,7 +62,7 @@ describe("item 54: a refused resume does not lose the message", () => {
   /** Sends a message with a file dropped on the composer; the box empties. */
   async function sendWithFile() {
     const file = new File(["some text"], "shot.txt", { type: "text/plain" });
-    fireEvent.drop(box().closest(".composer-area")!, { dataTransfer: { files: [file] } });
+    fireEvent.drop(box().closest(".composer-area")!, { dataTransfer: { files: [file], types: ["Files"] } });
     await screen.findByRole("list", { name: "Attachments" });
     fireEvent.change(box(), { target: { value: "on my way" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -212,7 +212,7 @@ describe("item 59: Open from a file's edits", () => {
 
 describe("item 53: a file dropped outside the composer", () => {
   const dropped = (target: Element, type: "dragOver" | "drop") => {
-    const dataTransfer = { files: [new File(["x"], "x.txt")], dropEffect: "copy" };
+    const dataTransfer = { files: [new File(["x"], "x.txt")], types: ["Files"], dropEffect: "copy" };
     const kept = fireEvent[type](target, { dataTransfer });
     return { prevented: !kept, effect: dataTransfer.dropEffect };
   };

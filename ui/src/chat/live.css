@@ -40,6 +40,11 @@
   font-size: 13px;
 }
 
+.composer-notice > .button {
+  flex: none;
+  margin-left: auto;
+}
+
 /* The composer's box, and beside it Up, List and Down through the user's messages (Phase 7b.7,
    item 45): the box narrows to make room. */
 .composer-row {

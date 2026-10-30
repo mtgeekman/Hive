@@ -36,7 +36,7 @@ async function open(project: "cinder" | "atlas") {
 
 const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 /** What a drop or a drag over carries: a link has no files. Whether the event was left uncancelled. */
-const link = { dataTransfer: { files: [], dropEffect: "copy" } };
+const link = { dataTransfer: { files: [], types: ["text/uri-list", "text/plain"], dropEffect: "copy" } };
 
 describe("finding 1: a drop nothing takes would navigate the window", () => {
   test("a link dropped on the composer's toolbar is cancelled", async () => {
@@ -62,7 +62,7 @@ describe("finding 2: a file that cannot be read", () => {
     const folder = new File([""], "src", { type: "" });
     folder.text = () => Promise.reject(new Error("NotFoundError"));
     const good = new File(["hello"], "note.txt", { type: "text/plain" });
-    fireEvent.drop(box(), { dataTransfer: { files: [folder, good] } });
+    fireEvent.drop(box(), { dataTransfer: { files: [folder, good], types: ["Files"] } });
     expect((await screen.findByRole("list", { name: "Attachments" })).textContent).toContain("note.txt");
     expect(screen.getByText(/src could not be read/)).toBeDefined();
   });
@@ -73,7 +73,7 @@ describe("finding 3: a composer that cannot send", () => {
 
   test("takes no dropped file, and shows it cannot land", async () => {
     await open("atlas");
-    const dataTransfer = { files: [file()], dropEffect: "copy" };
+    const dataTransfer = { files: [file()], types: ["Files"], dropEffect: "copy" };
     fireEvent.dragOver(box(), { dataTransfer });
     expect(dataTransfer.dropEffect).toBe("none");
     fireEvent.drop(box(), { dataTransfer });
@@ -259,5 +259,45 @@ describe("re-review RR2: the strip scrolled by the wheel", () => {
     );
     await waitFor(() => expect(names()).not.toEqual(before));
     expect(into).not.toHaveBeenCalled();
+  });
+});
+
+describe("the user's check R.2: a dragged link carries a made-up file", () => {
+  /** As Chromium on Windows gives it: the address, and the page as "<title>.download". */
+  const dragged = () => ({
+    dataTransfer: {
+      files: [new File(["<html></html>"], "Vintage Story Mod DB.download")],
+      types: ["text/uri-list", "text/plain", "Files"],
+      dropEffect: "copy",
+    },
+  });
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
+
+  test("on the box it goes in as text, not as an attachment", async () => {
+    await open("cinder");
+    expect(fireEvent.drop(box(), dragged())).toBe(true);
+    await settle();
+    expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  });
+
+  test("on the toolbar it is cancelled, and attaches nothing", async () => {
+    await open("cinder");
+    expect(fireEvent.drop(screen.getByRole("combobox", { name: "Model" }), dragged())).toBe(false);
+    await settle();
+    expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  });
+});
+
+describe("the user's check R.3: the word on a file that was not attached", () => {
+  test("can be dismissed, and what did attach stays", async () => {
+    await open("cinder");
+    const folder = new File([""], "src", { type: "" });
+    folder.text = () => Promise.reject(new Error("NotFoundError"));
+    const good = new File(["hello"], "note.txt", { type: "text/plain" });
+    fireEvent.drop(box(), { dataTransfer: { files: [folder, good], types: ["Files"] } });
+    const word = (await screen.findByText(/src could not be read/)).closest(".composer-notice") as HTMLElement;
+    fireEvent.click(within(word).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/src could not be read/)).toBeNull();
+    expect(screen.getByRole("list", { name: "Attachments" }).textContent).toContain("note.txt");
   });
 });

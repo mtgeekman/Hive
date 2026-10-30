@@ -381,7 +381,14 @@ export function Composer({ session }: { session: string }) {
           )}
         </div>
       )}
-      {refused && <div className="composer-notice" role="alert">{refused}</div>}
+      {refused && (
+        <div className="composer-notice" role="alert">
+          {refused}
+          <button type="button" className="button" onClick={() => setRefused(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="composer-row">
         <div className={`composer${allowed ? "" : " disabled"}`}>
           <ComposerGrip input={input} onDrag={setDragged} />
