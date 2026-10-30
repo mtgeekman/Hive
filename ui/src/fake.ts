@@ -112,7 +112,7 @@ export type Fake = Ipc & {
    * A page starting to load `url` (a link followed, a redirect, the pane's own load): `project`'s,
    * or else the one that last showed; `asked` is the shell's last ask, the page's own by default.
    */
-  emitPreviewUrl(url: string, project?: string, asked?: string | null): void;
+  emitPreviewUrl(url: string, project?: string, asked?: string | null, tab?: number): void;
   /** A session's preview call taking `project`'s shown tab's page to `url` (Phase 7b.6). */
   emitPreviewDriven(project: string, url: string): void;
   /** A tab's page saying its title (Phase 7b.8). */
@@ -120,6 +120,10 @@ export type Fake = Ipc & {
   /** A page asking for a new window at `url`, as the shell answers it: a new tab, or the page
    * itself at the cap (Phase 7b.8). */
   emitNewWindow(project: string, from: number, url: string): void;
+  /** A session's switch_tab, as the shell answers it. */
+  emitSwitchTab(project: string, tab: number): void;
+  /** A session's close_tab, as the shell answers it. */
+  emitCloseTab(project: string, tab: number): void;
   /** The notes file, by project key. */
   notesState: Record<string, ProjectNotes>;
   emitOverview(overview: Overview): void;
@@ -560,7 +564,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   };
   const shownTabOf = (project: string) => tabsOf(project).shown;
   const drivenHandlers = new Set<(e: { project: string; tab: number; url: string }) => void>();
-  const tabsHandlers = new Set<(e: { project: string; tabs: TabsView }) => void>();
+  const tabsHandlers = new Set<(e: { project: string; tabs: TabsView; reveal?: boolean }) => void>();
   const titleHandlers = new Set<(e: { project: string; tab: number; title: string }) => void>();
   const notesHandlers = new Set<(e: NotesChanged) => void>();
 
@@ -1169,8 +1173,22 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     onPreviewUrl: (handler) => listener(previewHandlers, (e) => handler(e.project, e.tab, e.url, e.asked)),
     onPreviewDriven: (handler) => listener(drivenHandlers, (e) => handler(e.project, e.tab, e.url)),
-    onPreviewTabs: (handler) => listener(tabsHandlers, (e) => handler(e.project, e.tabs)),
+    onPreviewTabs: (handler) => listener(tabsHandlers, (e) => handler(e.project, e.tabs, e.reveal ?? false)),
     onPreviewTitle: (handler) => listener(titleHandlers, (e) => handler(e.project, e.tab, e.title)),
+    emitSwitchTab(project, tab) {
+      fake.tabsState = { ...fake.tabsState, [project]: { ...tabsOf(project), shown: tab } };
+      const view = changedView(project);
+      tabsHandlers.forEach((h) => h({ project, tabs: view, reveal: true }));
+    },
+    emitCloseTab(project, tab) {
+      const held = tabsOf(project);
+      const at = held.tabs.findIndex((t) => t.id === tab);
+      const tabs = held.tabs.filter((t) => t.id !== tab);
+      const shown = held.shown !== tab ? held.shown : ((tabs[at] ?? tabs[at - 1])?.id ?? null);
+      fake.tabsState = { ...fake.tabsState, [project]: { tabs, shown } };
+      const view = changedView(project);
+      tabsHandlers.forEach((h) => h({ project, tabs: view, reveal: false }));
+    },
     emitPreviewTitle(project, tab, title) {
       titleHandlers.forEach((h) => h({ project, tab, title }));
     },
@@ -1191,9 +1209,9 @@ export function createFake(options: FakeOptions = {}): Fake {
       const view = changedView(project);
       tabsHandlers.forEach((h) => h({ project, tabs: view }));
     },
-    emitPreviewUrl(url, project, asked) {
+    emitPreviewUrl(url, project, asked, named) {
       const owner = project ?? fake.preview.project ?? "";
-      const tab = owner === fake.preview.project && fake.preview.tab != null ? fake.preview.tab : (shownTabOf(owner) ?? 0);
+      const tab = named ?? (owner === fake.preview.project && fake.preview.tab != null ? fake.preview.tab : (shownTabOf(owner) ?? 0));
       const key = pageOf(owner, tab);
       const page = fake.pages[key];
       const said = asked === undefined ? (page?.asked ?? null) : asked;

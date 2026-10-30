@@ -683,6 +683,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     previewLoaded.set(key, at);
     // The page is there by itself: showing the pane at it later takes it nowhere (third round T1).
     previewShown.set(key, url);
+    // A load heard after its tab closed is nobody's (review F9); a project whose tabs are not read
+    // yet may hold it.
+    const read = get().previewTabs[project];
+    if (read && !read.tabs.some((t) => t.id === tab)) return;
     if (previewable(url) && tabUrl(get(), project, tab) !== url) void get().setPreviewTabUrl(project, tab, url);
   }
 
@@ -1070,7 +1074,15 @@ export const useHive = create<HiveStore>()((set, get) => {
         ),
         ipc().onPreviewUrl(previewLoading),
         ipc().onPreviewDriven(previewDriven),
-        ipc().onPreviewTabs(takeTabs),
+        ipc().onPreviewTabs((project, tabs, reveal) => {
+          takeTabs(project, tabs);
+          // In the project in view, a session's switch_tab shows its tab, and its close_tab of the
+          // last one closes the pane, as the user's does (review F7).
+          const view = get().view;
+          if (view.kind !== "session" || view.project !== project) return;
+          if (reveal) set({ previewOpen: true });
+          else if (tabs.tabs.length === 0) set({ previewOpen: false });
+        }),
         ipc().onPreviewTitle((project, tab, title) =>
           set({ previewTitles: { ...get().previewTitles, [project]: { ...get().previewTitles[project], [tab]: title } } }),
         ),

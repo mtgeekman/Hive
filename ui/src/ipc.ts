@@ -210,8 +210,8 @@ export interface Ipc {
   onPreviewUrl(handler: (project: string, tab: number, url: string, asked: string | null) => void): Promise<Unsubscribe>;
   /** A session's preview call took a tab's page to `url` (Phase 7b.6). */
   onPreviewDriven(handler: (project: string, tab: number, url: string) => void): Promise<Unsubscribe>;
-  /** The shell changed a project's tabs (a session's call opened one). */
-  onPreviewTabs(handler: (project: string, tabs: TabsView) => void): Promise<Unsubscribe>;
+  /** The shell changed a project's tabs (a session's call); `reveal`, the call was switch_tab. */
+  onPreviewTabs(handler: (project: string, tabs: TabsView, reveal: boolean) => void): Promise<Unsubscribe>;
   /** A tab's page's title changed (Phase 7b.8). */
   onPreviewTitle(handler: (project: string, tab: number, title: string) => void): Promise<Unsubscribe>;
   /** The user's word on a preview site card. */
@@ -356,7 +356,8 @@ export const tauriIpc: Ipc = {
     ),
   onPreviewDriven: (handler) =>
     subscribe<{ project: string; tab: number; url: string }>("preview-driven", (e) => handler(e.project, e.tab, e.url)),
-  onPreviewTabs: (handler) => subscribe<{ project: string; tabs: TabsView }>("preview-tabs", (e) => handler(e.project, e.tabs)),
+  onPreviewTabs: (handler) =>
+    subscribe<{ project: string; tabs: TabsView; reveal: boolean }>("preview-tabs", (e) => handler(e.project, e.tabs, e.reveal)),
   onPreviewTitle: (handler) =>
     subscribe<{ project: string; tab: number; title: string }>("preview-title", (e) => handler(e.project, e.tab, e.title)),
   answerSite: (session, requestId, answer) => invoke("answer_site", { session, requestId, answer }),

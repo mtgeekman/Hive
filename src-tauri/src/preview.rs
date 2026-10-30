@@ -171,6 +171,8 @@ struct Titled {
 struct Tabs {
     project: String,
     tabs: TabsView,
+    /// The call was `switch_tab`: the UI opens the pane on the tab, in the project in view.
+    reveal: bool,
 }
 
 /// The address the user or a session gave, if it may load: http or https with something after
@@ -334,7 +336,7 @@ async fn opened(app: &AppHandle, project: &str, from: u32, to: Url) {
         })
         .await;
     match made {
-        Ok(Ok(Some(tabs))) => tabs_changed(app, project, tabs),
+        Ok(Ok(Some(tabs))) => tabs_changed(app, project, tabs, false),
         Ok(Ok(None)) => {
             if let Some(webview) = page(app, project, from) {
                 let _ = webview.navigate(to);
@@ -546,10 +548,11 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
 }
 
 /// Tells the UI a project's tabs changed.
-fn tabs_changed(app: &AppHandle, project: &str, tabs: TabsView) {
+fn tabs_changed(app: &AppHandle, project: &str, tabs: TabsView, reveal: bool) {
     let changed = Tabs {
         project: project.to_owned(),
         tabs,
+        reveal,
     };
     let _ = app.emit_to(MAIN, TABS_EVENT, changed);
 }
@@ -588,7 +591,7 @@ async fn aim(
         })
         .await??;
     if let Some(tabs) = opened {
-        tabs_changed(app, project, tabs);
+        tabs_changed(app, project, tabs, false);
     }
     if let Some(id) = tab
         && !navigate
@@ -629,7 +632,7 @@ async fn tab_tool(
                 .and_then(|r| r);
             match opened {
                 Ok((tab, tabs)) => {
-                    tabs_changed(app, project, tabs);
+                    tabs_changed(app, project, tabs, false);
                     navigate_to(app, project, tab, url, hosts, false)
                         .await
                         .map(|done| match done {
@@ -650,7 +653,7 @@ async fn tab_tool(
                 .and_then(|r| r)
             {
                 Ok(tabs) => {
-                    tabs_changed(app, project, tabs);
+                    tabs_changed(app, project, tabs, false);
                     close_page(app, project, tab)
                         .map(|()| Outcome::Text(format!("Closed tab {tab}.")))
                 }
@@ -665,8 +668,10 @@ async fn tab_tool(
                 .and_then(|r| r)
             {
                 Ok(tabs) => {
-                    tabs_changed(app, project, tabs);
-                    Ok(Outcome::Text(format!("The user sees tab {tab} now.")))
+                    tabs_changed(app, project, tabs, true);
+                    Ok(Outcome::Text(format!(
+                        "Tab {tab} now shows in this project's preview."
+                    )))
                 }
                 Err(e) => Err(e),
             }

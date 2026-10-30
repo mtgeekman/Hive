@@ -167,6 +167,10 @@ export function PreviewPane({ project }: { project: string }) {
     void openPreviewTab(project, "", true).then((opened) => opened !== null && field.current?.focus());
   };
 
+  // In the pane's order: a show of this tab still on its way would make its page again after the
+  // close, for a tab core no longer holds (review F9, as RV2 for a show and a hide).
+  const closeTab = (id: number) => void inOrder(() => closePreviewTab(project, id));
+
   // The close button closes the project's page (decided 2026-10-28); going elsewhere only hides it.
   const close = () => {
     void inOrder(() => ipc().previewClose(project));
@@ -185,7 +189,7 @@ export function PreviewPane({ project }: { project: string }) {
                 aria-selected={t.id === tab}
                 className="preview-tab-name"
                 onClick={() => t.id !== tab && void switchPreviewTab(project, t.id)}
-                onAuxClick={(e) => e.button === 1 && void closePreviewTab(project, t.id)}
+                onAuxClick={(e) => e.button === 1 && closeTab(t.id)}
               >
                 {tabLabel(t, titles?.[t.id])}
               </button>
@@ -195,7 +199,7 @@ export function PreviewPane({ project }: { project: string }) {
                 type="button"
                 className="preview-tab-close"
                 aria-label={`Close ${tabLabel(t, titles?.[t.id])}`}
-                onClick={() => void closePreviewTab(project, t.id)}
+                onClick={() => closeTab(t.id)}
               >
                 ×
               </button>
