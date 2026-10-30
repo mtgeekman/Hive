@@ -616,10 +616,18 @@ async fn tab_tool(
     let key = project.to_owned();
     Some(match tool {
         PreviewTool::ListTabs => {
-            let view = match hive.with_state(move |state| state.preview_tabs(&key)).await {
+            let mut view = match hive.with_state(move |state| state.preview_tabs(&key)).await {
                 Ok(view) => view,
                 Err(e) => return Some(Err(e)),
             };
+            // Where each page is by WebView2's own word, not the address last kept: the title
+            // beside it is the page's, and the gate in `listed` must read the same page
+            // (re-review RR3).
+            for t in &mut view.tabs {
+                if let Some(at) = page(app, project, t.id).and_then(|w| w.url().ok()) {
+                    t.url = at.to_string();
+                }
+            }
             let titles = pages(app).titles.clone();
             let title = |id| titles.get(&(project.to_owned(), id)).cloned();
             Ok(Outcome::Text(preview_tabs::listed(&view, title, hosts)))
@@ -662,8 +670,9 @@ async fn tab_tool(
         }
         PreviewTool::SwitchTab { tab } => {
             let tab = *tab;
+            let may = hosts.clone();
             match hive
-                .with_state(move |state| state.switch_preview_tab(&key, tab))
+                .with_state(move |state| state.switch_preview_tab_for(&key, tab, &may))
                 .await
                 .and_then(|r| r)
             {

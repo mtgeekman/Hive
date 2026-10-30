@@ -216,3 +216,32 @@ fn f4_each_tab_change_raises_the_revision_and_a_read_does_not() {
     assert!(state.switch_preview_tab("E:\\a", a).is_err());
     assert_eq!(state.preview_tabs("E:\\a").revision, closed.revision);
 }
+
+/// Re-review RR2: a session's switch_tab does not bring up a tab on a host it may not open, whose
+/// page would load with no site card; a local tab, or one it may open, shows.
+#[test]
+fn rr2_switch_tab_is_refused_for_a_tab_on_a_host_the_session_may_not_open() {
+    use hive_core::preview_tools::Hosts;
+    let r = Root::two();
+    let mut state = r.open();
+    let (local, _) = state
+        .open_preview_tab("E:\\a", "http://localhost:1/", true)
+        .unwrap();
+    let (bank, _) = state
+        .open_preview_tab("E:\\a", "https://bank.example/account", false)
+        .unwrap();
+    let none = Hosts::Only(Default::default());
+    let why = state
+        .switch_preview_tab_for("E:\\a", bank, &none)
+        .unwrap_err();
+    assert!(why.contains("bank.example"), "{why}");
+    assert_eq!(state.preview_tabs("E:\\a").shown, Some(local));
+    let allowed = Hosts::Only(["bank.example".to_owned()].into());
+    let view = state
+        .switch_preview_tab_for("E:\\a", bank, &allowed)
+        .unwrap();
+    assert_eq!(view.shown, Some(bank));
+    let view = state.switch_preview_tab_for("E:\\a", local, &none).unwrap();
+    assert_eq!(view.shown, Some(local));
+    assert!(state.switch_preview_tab_for("E:\\a", 999, &none).is_err());
+}

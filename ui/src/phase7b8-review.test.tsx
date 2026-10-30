@@ -288,6 +288,97 @@ describe("F10: a message still on its way", () => {
   });
 });
 
+describe("RR4 and RR6: what happens to the box around a send", () => {
+  async function composerOn() {
+    forgetComposers();
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s0" }));
+    const picker = screen.getByLabelText("Attach files");
+    fireEvent.change(picker, { target: { files: [new File(["hello"], "shot.txt", { type: "text/plain" })] } });
+    await screen.findByRole("list", { name: "Attachments" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "first" } });
+  }
+  async function go(name: RegExp, session: string) {
+    fireEvent.click(screen.getByRole("tab", { name }));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session }));
+  }
+  const message = () => (screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value;
+  const attachments = () => screen.queryByRole("list", { name: "Attachments" });
+
+  test("RR4: typing during a send does not keep the message for a return", async () => {
+    let land = () => {};
+    const send = fake.send.bind(fake);
+    fake.send = async (...args) => {
+      await new Promise<void>((r) => (land = r));
+      return send(...args);
+    };
+    await composerOn();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "first and more" } });
+    await go(/cinder session 2/, "cinder-s1");
+    await go(/cinder session 1/, "cinder-s0");
+    expect(message()).not.toContain("first");
+    expect(attachments()).toBeNull();
+    await act(async () => land());
+  });
+
+  test("RR4: a file added during a send does not keep the one on its way", async () => {
+    let land = () => {};
+    const send = fake.send.bind(fake);
+    fake.send = async (...args) => {
+      await new Promise<void>((r) => (land = r));
+      return send(...args);
+    };
+    await composerOn();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const picker = screen.getByLabelText("Attach files");
+    fireEvent.change(picker, { target: { files: [new File(["more"], "late.txt", { type: "text/plain" })] } });
+    await within(attachments()!).findByText(/late\.txt/);
+    await go(/cinder session 2/, "cinder-s1");
+    await go(/cinder session 1/, "cinder-s0");
+    expect(attachments()?.textContent ?? "").not.toContain("shot.txt");
+    await act(async () => land());
+  });
+
+  test("RR6: refused after the return, the message comes back to the box showing", async () => {
+    let refuse = () => {};
+    fake.send = () => new Promise((_, no) => (refuse = () => no(new Error("no process"))));
+    await composerOn();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await go(/cinder session 2/, "cinder-s1");
+    await go(/cinder session 1/, "cinder-s0");
+    expect(message()).toBe("");
+    await act(async () => refuse());
+    await waitFor(() => expect(message()).toBe("first"));
+    expect(attachments()!.textContent).toContain("shot.txt");
+  });
+
+  test("RR6: refused with the user there, what they typed during the send stays", async () => {
+    let refuse = () => {};
+    fake.send = () => new Promise((_, no) => (refuse = () => no(new Error("no process"))));
+    await composerOn();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "first and more" } });
+    await act(async () => refuse());
+    await act(async () => {});
+    expect(message()).toBe("first and more");
+  });
+
+  test("RR6: refused after the return, what was typed since stays", async () => {
+    let refuse = () => {};
+    fake.send = () => new Promise((_, no) => (refuse = () => no(new Error("no process"))));
+    await composerOn();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await go(/cinder session 2/, "cinder-s1");
+    await go(/cinder session 1/, "cinder-s0");
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "newer" } });
+    await act(async () => refuse());
+    await act(async () => {});
+    expect(message()).toBe("newer");
+  });
+});
+
 describe("RR1: saving a tab's address", () => {
   const url = () => useHive.getState().previewTabs[atlas]!.tabs[0]!.url;
   const shows = () => fake.calls.filter((c) => c.startsWith("previewShow"));

@@ -26,6 +26,7 @@ use crate::live::{Live, Whereabouts};
 use crate::notes::{self, NotesStore, ProjectCommand, ProjectNotes};
 use crate::overview::{self, Overview, SessionSummary, Tile};
 use crate::preview_tabs::{self, TabsView};
+use crate::preview_tools::Hosts;
 use crate::render::{
     CallRecord, Change, Item, PayloadRef, Search, SessionFacts, Skill, SkillTurn, ToolCall,
     UserMessage,
@@ -447,6 +448,20 @@ impl State {
     pub fn switch_preview_tab(&mut self, key: &str, id: u32) -> Result<TabsView, String> {
         self.change_tabs(key, |ids, s| ids.switch(s, key, id))
             .map(|(_, v)| v)
+    }
+
+    /// Shows preview tab `id` for a session's `switch_tab`: not one on a host the session may not
+    /// open, whose page showing would load that host with no site card (re-review RR2).
+    pub fn switch_preview_tab_for(
+        &mut self,
+        key: &str,
+        id: u32,
+        hosts: &Hosts,
+    ) -> Result<TabsView, String> {
+        if let Some(tab) = self.preview_tabs(key).tabs.iter().find(|t| t.id == id) {
+            preview_tabs::may_wake(&tab.url, hosts)?;
+        }
+        self.switch_preview_tab(key, id)
     }
 
     /// Keeps preview tab `id`'s address: the user's Go, or where its page loaded.

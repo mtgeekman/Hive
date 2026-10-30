@@ -8,8 +8,9 @@
 //!
 //! Since Phase 7b.8 (item 52, decided 2026-10-29) a project's preview holds tabs: each page tool
 //! takes an optional `tab` (an id from `list_tabs`; without it, the tab the user sees), and four
-//! tools list, open, close and switch them. Only `switch_tab` changes the tab the user sees; a
-//! tab `open_tab` opens waits behind the others, and its address asks as `navigate`'s does.
+//! tools list, open, close and switch them. `switch_tab` is the call that changes the tab the
+//! user sees (a link on that tab that opens a new window does too, whoever clicked it); a tab
+//! `open_tab` opens waits behind the others, and its address asks as `navigate`'s does.
 //!
 //! Where a session may go (decided 2026-10-28): any http or https address; a local one opens at
 //! once, the first visit to any other host asks the user (the engine's site card), and Always
@@ -442,7 +443,8 @@ fn tools() -> Value {
         }),
         json!({
             "name": "switch_tab",
-            "description": "Show a tab to the user: the one call that changes which tab they see.",
+            "description": "Show a tab to the user: the one call that changes which tab they see. \
+                Refused for a tab on a host this session may not open.",
             "inputSchema": {"type": "object", "properties": {"tab": id}, "required": ["tab"]},
         }),
     ]);

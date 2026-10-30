@@ -122,9 +122,10 @@ pub fn may_wake(url: &str, hosts: &Hosts) -> Result<(), String> {
 }
 
 /// What a page's request for a new window comes to (decided 2026-10-29): `Some(show)`, a new tab,
-/// showing only when the page that asked is the tab that shows, since nothing but `switch_tab`
-/// and the user's own click changes the tab the user sees; `None` at the cap, when the page that
-/// asked loads the address itself.
+/// showing only when the page that asked is the tab that shows, so a hidden page never changes
+/// the tab the user sees; `None` at the cap, when the page that asked loads the address itself. A
+/// session's click on the tab that shows opens its tab showing too: WebView2 does not tell it
+/// from the user's own (re-review RR5).
 pub fn new_window(view: &TabsView, from: u32) -> Option<bool> {
     (view.tabs.len() < view.cap as usize).then_some(view.shown == Some(from))
 }

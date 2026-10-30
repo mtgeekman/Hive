@@ -54,6 +54,9 @@ const typed = new Map<string, string>();
 /** What the user attached per session and has not sent, kept as the typed text is (item 51). */
 const kept = new Map<string, Attached[]>();
 
+/** The composer showing each session: what gives it back a message refused. */
+const showing = new Map<string, () => void>();
+
 /** Forgets what the composers keep, for a test's fresh start. */
 export function forgetComposers() {
   typed.clear();
@@ -138,14 +141,29 @@ export function Composer({ session }: { session: string }) {
   const allowed = canSend(where);
   const unknownRefusal = live?.process.kind === "asleep" && live.refused?.kind === "unknown";
 
+  // Not while a send is on its way: what the box holds then includes the message going, which a
+  // return would give back to send again (review F10, re-review RR4).
   useEffect(() => {
-    typed.set(session, text);
-  }, [session, text]);
+    if (!sending) typed.set(session, text);
+  }, [session, text, sending]);
 
   useEffect(() => {
+    if (sending) return;
     if (attached.length > 0) kept.set(session, attached);
     else kept.delete(session);
-  }, [session, attached]);
+  }, [session, attached, sending]);
+
+  // A refusal heard after the user came back reaches the box they see (re-review RR6).
+  useEffect(() => {
+    const give = () => {
+      setText((now) => now || (typed.get(session) ?? ""));
+      setAttached((now) => (now.length > 0 ? now : (kept.get(session) ?? [])));
+    };
+    showing.set(session, give);
+    return () => {
+      if (showing.get(session) === give) showing.delete(session);
+    };
+  }, [session, setText]);
 
   const commands = live?.info?.commands ?? [];
   const query = slashQuery(text);
@@ -207,6 +225,7 @@ export function Composer({ session }: { session: string }) {
     if (!sent) {
       if (!typed.get(session)) typed.set(session, text);
       if (attached.length > 0 && !kept.has(session)) kept.set(session, attached);
+      showing.get(session)?.();
     } else {
       last.current = message;
       setText("");
