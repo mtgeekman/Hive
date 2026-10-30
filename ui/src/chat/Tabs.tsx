@@ -208,13 +208,15 @@ export function Tabs({
         {shown.map((s, i) => {
           const dot = tabState(s, live[s.id]);
           const pin = i < pins;
+          // In the strip only while it is the one showing: it looks it (the user's check 47.1).
+          const isHidden = hiddenIds.includes(s.id);
           return (
-            <Tip key={s.id} text={`${sessionName(s)}\nRight-click to pin or hide`}>
+            <Tip key={s.id} text={`${sessionName(s)}\n${isHidden ? "Hidden. Right-click to unhide" : "Right-click to pin or hide"}`}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={s.id === current}
-                className={`tab${s.id === current ? " current" : ""}${pin ? " pinned" : ""}${
+                className={`tab${s.id === current ? " current" : ""}${pin ? " pinned" : ""}${isHidden ? " hidden-session" : ""}${
                   drag?.moved && drag.session === s.id ? " dragging" : ""
                 }${drag?.moved && drag.before === s.id ? " drop-before" : ""}${
                   drag?.moved && drag.before === null && i === pins - 1 ? " drop-after" : ""

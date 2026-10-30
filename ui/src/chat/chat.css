@@ -2291,6 +2291,15 @@
   cursor: grab;
 }
 
+/* A hidden session, in the strip only while it shows. */
+.tab.hidden-session {
+  opacity: 0.55;
+}
+
+.tab.hidden-session .tab-name {
+  font-style: italic;
+}
+
 .tab.dragging {
   opacity: 0.45;
   cursor: grabbing;

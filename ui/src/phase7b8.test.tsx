@@ -354,6 +354,13 @@ describe("item 46 and 47 in the chat: the tab's right-click menu", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "Hidden sessions" })).getByRole("menuitem", { name: /cinder session 2/ }));
     await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s1" }));
     expect(tabNames()).toContain("cinder session 2");
+    // It looks hidden, and says so and how to bring it back (the user's check 47.1, 2026-10-30).
+    const shownHidden = screen.getByRole("tab", { name: /cinder session 2/ });
+    expect(shownHidden.classList.contains("hidden-session")).toBe(true);
+    expect(screen.getByRole("tab", { name: /cinder session 1/ }).classList.contains("hidden-session")).toBe(false);
+    fireEvent.pointerEnter(shownHidden);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("cinder session 2\nHidden. Right-click to unhide");
+    fireEvent.pointerLeave(shownHidden);
     fireEvent.click(screen.getByRole("tab", { name: /cinder session 1/ }));
     await waitFor(() => expect(tabNames()).toEqual(["cinder session 1", "cinder session 3"]));
   });
