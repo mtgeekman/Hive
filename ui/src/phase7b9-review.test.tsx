@@ -36,7 +36,9 @@ async function open(project: "cinder" | "atlas") {
 
 const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 /** What a drop or a drag over carries: a link has no files. Whether the event was left uncancelled. */
-const link = { dataTransfer: { files: [], types: ["text/uri-list", "text/plain"], dropEffect: "copy" } };
+const address = "https://mods.vintagestory.localhost/show/mod/1";
+const reads = (type: string) => (type === "text/plain" || type === "text/uri-list" ? address : "");
+const link = { dataTransfer: { files: [], types: ["text/uri-list", "text/plain"], getData: reads, dropEffect: "copy" } };
 
 describe("finding 1: a drop nothing takes would navigate the window", () => {
   test("a link dropped on the composer's toolbar is cancelled", async () => {
@@ -50,9 +52,10 @@ describe("finding 1: a drop nothing takes would navigate the window", () => {
     expect(fireEvent.drop(box(), link)).toBe(false);
   });
 
-  test("on the box, it is left to go in as text", async () => {
+  test("on the box, it goes in as text and is cancelled all the same", async () => {
     await open("cinder");
-    expect(fireEvent.drop(box(), link)).toBe(true);
+    expect(fireEvent.drop(box(), link)).toBe(false);
+    await waitFor(() => expect(box().value).toBe(address));
   });
 });
 
@@ -268,6 +271,7 @@ describe("the user's check R.2: a dragged link carries a made-up file", () => {
     dataTransfer: {
       files: [new File(["<html></html>"], "Vintage Story Mod DB.download")],
       types: ["text/uri-list", "text/plain", "Files"],
+      getData: reads,
       dropEffect: "copy",
     },
   });
@@ -275,9 +279,25 @@ describe("the user's check R.2: a dragged link carries a made-up file", () => {
 
   test("on the box it goes in as text, not as an attachment", async () => {
     await open("cinder");
-    expect(fireEvent.drop(box(), dragged())).toBe(true);
+    expect(fireEvent.drop(box(), dragged())).toBe(false);
+    await waitFor(() => expect(box().value).toBe(address));
     await settle();
     expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  });
+
+  test("it goes where the box's cursor is, over what is selected", async () => {
+    await open("cinder");
+    fireEvent.change(box(), { target: { value: "see xx here" } });
+    box().setSelectionRange(4, 6);
+    fireEvent.drop(box(), dragged());
+    await waitFor(() => expect(box().value).toBe(`see ${address} here`));
+  });
+
+  test("text selected in the chat goes in the same way", async () => {
+    await open("cinder");
+    const words = { files: [], types: ["text/plain"], getData: (type: string) => (type === "text/plain" ? "some words" : ""), dropEffect: "copy" };
+    expect(fireEvent.drop(box(), { dataTransfer: words })).toBe(false);
+    await waitFor(() => expect(box().value).toBe("some words"));
   });
 
   test("on the toolbar it is cancelled, and attaches nothing", async () => {
@@ -285,6 +305,7 @@ describe("the user's check R.2: a dragged link carries a made-up file", () => {
     expect(fireEvent.drop(screen.getByRole("combobox", { name: "Model" }), dragged())).toBe(false);
     await settle();
     expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+    expect(box().value).toBe("");
   });
 });
 

@@ -330,13 +330,26 @@ export function Composer({ session }: { session: string }) {
   }
 
   function onDrop(e: DragEvent<HTMLDivElement>) {
+    // Every drop is cancelled: one that is not would take the window to it, Tauri's drop handling
+    // being off (review finding 1). So the box's own text goes in here, not by the webview, which
+    // leaves a drop alone once the drag over it was accepted (the user's check R.2).
+    e.preventDefault();
+    if (!allowed) return;
     // A dragged link carries a made-up file beside its address, "<title>.download" on Windows: it
-    // is a link, not a file (the user's check R.2).
+    // is a link, not a file.
     const files = e.dataTransfer.types.includes("text/uri-list") ? [] : e.dataTransfer.files;
-    // Only a box that can send takes a drop as its own text. Anything else not cancelled would
-    // take the window to it, Tauri's drop handling being off (review finding 1).
-    if (files.length > 0 || !allowed || e.target !== input.current) e.preventDefault();
-    if (allowed && files.length > 0) void add(files);
+    if (files.length > 0) void add(files);
+    else if (e.target === input.current) insert(e.dataTransfer.getData("text/plain") || e.dataTransfer.getData("text/uri-list"));
+  }
+
+  /** Puts text dropped on the box where its cursor is, over what is selected. */
+  function insert(words: string) {
+    const box = input.current;
+    if (!box || !words) return;
+    const at = box.selectionStart + words.length;
+    setText(text.slice(0, box.selectionStart) + words + text.slice(box.selectionEnd));
+    box.focus();
+    requestAnimationFrame(() => box.setSelectionRange(at, at));
   }
 
   function onDragOver(e: DragEvent<HTMLDivElement>) {
