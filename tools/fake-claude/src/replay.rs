@@ -11,7 +11,9 @@
 //! written with their recorded id, and the caller's answer must echo that id exactly.
 
 use std::collections::HashMap;
+use std::fs::OpenOptions;
 use std::io::{self, BufRead, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -75,13 +77,16 @@ impl From<io::Error> for ReplayError {
 ///
 /// `speed` paces the `out` lines: 0 writes them as fast as possible; otherwise each waits for
 /// the recorded gap since the previous step divided by `speed` (1.0 is real time). With a
-/// `transcript`, the session's transcript grows in step (see [`crate::transcript`]).
+/// `transcript`, the session's transcript grows in step (see [`crate::transcript`]). With
+/// `taken`, a line is added to that file for each line of input the recording accepted, so a
+/// test can wait for the caller's answers to have arrived.
 pub fn replay<R: BufRead, W: Write>(
     steps: &[Step],
     input: R,
     mut output: W,
     speed: f64,
     mut transcript: Option<&mut Transcript>,
+    taken: Option<&Path>,
 ) -> Result<(), ReplayError> {
     let mut ids: HashMap<String, String> = HashMap::new();
     let mut lines = input
@@ -118,6 +123,10 @@ pub fn replay<R: BufRead, W: Write>(
                     detail,
                 })?;
                 learn_request_id(&step.msg, &text, &mut ids);
+                if let Some(path) = taken {
+                    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+                    writeln!(file, "{step_no}")?;
+                }
                 if let Some(t) = transcript.as_deref_mut()
                     && let Ok(sent) = serde_json::from_str::<Value>(&text)
                 {
@@ -292,7 +301,7 @@ mod tests {
 
     fn run(steps: &[Step], input: &str) -> (Result<(), ReplayError>, Vec<Value>) {
         let mut out = Vec::new();
-        let result = replay(steps, input.as_bytes(), &mut out, 0.0, None);
+        let result = replay(steps, input.as_bytes(), &mut out, 0.0, None, None);
         let lines = String::from_utf8(out)
             .unwrap()
             .lines()

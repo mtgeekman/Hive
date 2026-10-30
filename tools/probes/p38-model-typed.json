@@ -1,0 +1,118 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "started with --model haiku: what does get_settings report?"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "s1",
+        "request": {
+          "subtype": "get_settings"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "s1"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "note": "the /model slash command on the same process: does a turn end, and does applied.model follow?"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "/model claude-haiku-4-5-20251001"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 120000,
+      "as": "r1"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "s2",
+        "request": {
+          "subtype": "get_settings"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "s2"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "note": "a turn after it: which model answers?"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with the word: ok"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 120000,
+      "as": "r2"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

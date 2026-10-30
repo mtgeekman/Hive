@@ -140,6 +140,7 @@ impl Rig {
 
         let plan = Arc::new(Mutex::new(VecDeque::from(plan)));
         let dest = project.clone();
+        let taken = tmp.path().join("taken");
         let mut config = EngineConfig::new(fake_claude().into());
         config.host_tools = host_tools;
         config.env = vec![(
@@ -161,6 +162,7 @@ impl Rig {
                 ("FAKE_CLAUDE_TRANSCRIPT".into(), file.into_os_string()),
                 ("FAKE_CLAUDE_TRANSCRIPT_FROM".into(), from.into_os_string()),
                 ("FAKE_CLAUDE_TRANSCRIPT_LAG_MS".into(), LAG_MS.into()),
+                ("FAKE_CLAUDE_TAKEN".into(), taken.clone().into_os_string()),
             ]);
         }));
         let (engine, updates) = Engine::start(config);
@@ -192,6 +194,30 @@ impl Rig {
             mode: None,
             resume_unknown: false,
             project: None,
+        }
+    }
+
+    /// Waits until fake-claude has taken every line `probe` recorded before its first message:
+    /// it takes stdin in the recorded order, where the host servers' handshakes ended before
+    /// the message was sent. The real CLI waits for its host servers itself.
+    async fn until_handshakes_end(&self, probe: &str) {
+        let recording =
+            fs::read_to_string(repo().join(format!("fixtures/cli-2.1.311/stream/{probe}.jsonl")))
+                .unwrap();
+        let before_message = recording
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| row["dir"] == "in")
+            .take_while(|row| row["msg"]["type"] != "user")
+            .count();
+        let taken = self._tmp.path().join("taken");
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while fs::read_to_string(&taken).map_or(0, |t| t.lines().count()) < before_message {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for {probe}'s handshakes"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
@@ -735,10 +761,7 @@ async fn the_preview_tools_run_as_p36_recorded() {
         r.states.get(session).is_some_and(|s| s.info.is_some())
     })
     .await;
-    // fake-claude takes stdin in the recorded order, where the handshake (two more round trips
-    // after initialize's reply, a few milliseconds) ended before the message was sent. The real
-    // CLI waits for its host servers itself.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    rig.until_handshakes_end("p36-host-mcp").await;
     rig.engine
         .send(
             target,
@@ -822,9 +845,7 @@ async fn p37_proposes(rig: &mut Rig) -> (ProposalCard, notes::Shared) {
         r.states.get(P37).is_some_and(|s| s.info.is_some())
     })
     .await;
-    // As for p36: fake-claude takes stdin in the recorded order, where both handshakes ended
-    // before the message was sent.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    rig.until_handshakes_end("p37-two-host-servers").await;
     rig.engine
         .send(
             target,

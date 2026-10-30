@@ -18,7 +18,9 @@
 //!
 //! It writes nothing but stdout and stderr, unless `FAKE_CLAUDE_TRANSCRIPT` and
 //! `FAKE_CLAUDE_TRANSCRIPT_FROM` ask it to write the session's transcript in step with the
-//! replay (`FAKE_CLAUDE_TRANSCRIPT_LAG_MS` delays each write); see [`transcript`].
+//! replay (`FAKE_CLAUDE_TRANSCRIPT_LAG_MS` delays each write); see [`transcript`], or
+//! `FAKE_CLAUDE_TAKEN` names a file to add a line to for each line of stdin the recording
+//! accepted.
 //!
 //! Exit codes: 0 the recording finished and stdin closed; 2 bad configuration; 3 the caller
 //! strayed from the recording (wrong input, extra input, or wrong arguments); 4 stdin closed
@@ -94,7 +96,16 @@ fn run() -> Result<(), (u8, String)> {
     };
     let stdin = BufReader::new(io::stdin().lock());
     let stdout = io::stdout().lock();
-    replay::replay(&steps, stdin, stdout, config.speed, transcript.as_mut()).map_err(|e| {
+    let taken = std::env::var_os("FAKE_CLAUDE_TAKEN").map(PathBuf::from);
+    replay::replay(
+        &steps,
+        stdin,
+        stdout,
+        config.speed,
+        transcript.as_mut(),
+        taken.as_deref(),
+    )
+    .map_err(|e| {
         let code = match e {
             ReplayError::Mismatch { .. } | ReplayError::Unexpected { .. } => EXIT_MISMATCH,
             ReplayError::EarlyEof { .. } => EXIT_EARLY_EOF,
