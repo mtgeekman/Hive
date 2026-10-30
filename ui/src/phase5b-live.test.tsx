@@ -61,6 +61,7 @@ function liveState(patch: Partial<LiveState>): LiveState {
     process: { kind: "live", pid: 1 },
     turn: { kind: "idle" },
     model: null,
+    typedModel: null,
     mode: null,
     effort: null,
     cards: [],

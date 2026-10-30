@@ -2,6 +2,7 @@
 // their way, the reply being written, permission cards; and the composer's rules. The transcript
 // stays the truth (decided at the Phase 5 open): each of these goes once its line is read.
 
+import type { Attached } from "./Composer";
 import type {
   Change,
   Item,
@@ -151,6 +152,13 @@ export function effortLabel(level: string): string {
   const word = level === "xhigh" ? "Extra high" : level.charAt(0).toUpperCase() + level.slice(1);
   return `${word} effort`;
 }
+
+/**
+ * Each session's message on its way, until a process runs it or a refusal gives it back (7b.9,
+ * item 54). Outside the composer, which goes when the user leaves: the engine answers a send to a
+ * sleeping session before its live check, so a refusal can come after they left.
+ */
+export const onWay = new Map<string, { text: string; attached: Attached[]; since: number }>();
 
 /** What the engine needs to start or reach the session's process. */
 export function targetFor(

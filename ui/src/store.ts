@@ -6,7 +6,7 @@
 // project's Focus view as last read; from Phase 7, each project's terminal and the dock.
 
 import { create } from "zustand";
-import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, needsYou, targetFor } from "./chat/live";
+import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, needsYou, onWay, targetFor } from "./chat/live";
 import {
   type AttachmentRef,
   type Cell,
@@ -753,6 +753,8 @@ export const useHive = create<HiveStore>()((set, get) => {
     if (shown && shown.revision > state.revision) return;
     // Text streamed before this state is in its overlay already.
     pending = pending.filter((delta) => delta.session !== state.session);
+    // The message reached a process, in the view or not: a later refusal must not bring it back.
+    if (state.process.kind === "live") onWay.delete(state.session);
     const live = { ...get().live, [state.session]: state };
     set({ live, overlays: { ...get().overlays, [state.session]: state.overlay }, ...counts(live) });
     // A level chosen for the session follows a level its process newly reports, a typed /effort
@@ -763,6 +765,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     const news = state.effort !== shown?.effort;
     if (news && chosen?.effort && state.effort && state.effort !== chosen.effort) {
       set({ choices: { ...get().choices, [state.session]: { ...chosen, effort: state.effort } } });
+    }
+    // A typed /model is kept for the next start whatever was picked or not (7b.9, item 55): the
+    // pool stops the process, and a start without it would run the picker's model or the CLI's.
+    if (state.typedModel && state.typedModel !== shown?.typedModel) {
+      const now = get().choices[state.session] ?? NO_CHOICES;
+      set({ choices: { ...get().choices, [state.session]: { ...now, model: state.typedModel } } });
     }
   }
 

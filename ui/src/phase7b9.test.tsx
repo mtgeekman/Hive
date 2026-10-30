@@ -1,0 +1,150 @@
+// Phase 7b.9: the ninth batch from daily use. Each block names its item.
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { App } from "./App";
+import { forgetComposers } from "./chat/Composer";
+import { createFake, type Fake } from "./fake";
+import type { LiveState } from "./generated/core";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+import { findTile } from "./testTiles";
+
+const initial = useHive.getState();
+let fake: Fake;
+const session = "cinder-s0";
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+  forgetComposers();
+  fake = createFake({ now: Date.now() });
+  setIpc(fake);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+async function openCinder() {
+  render(<App />);
+  fireEvent.click(await findTile("cinder"));
+  await screen.findByText("Reply 119");
+}
+
+const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+describe("item 54: a refused resume does not lose the message", () => {
+  const away = async () => {
+    fireEvent.click(screen.getByRole("tab", { name: /cinder session 2/ }));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s1" }));
+  };
+  const back = async () => {
+    fireEvent.click(screen.getByRole("tab", { name: /cinder session 1/ }));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session }));
+  };
+  const say = (change: Partial<LiveState>, revision: number) =>
+    act(() => fake.live.emitState({ ...fake.live.liveState(session)!, ...change, revision }));
+  /** The engine's later word on a send it answered: a resume it refused. */
+  const refuse = () => say({ process: { kind: "asleep" }, refused: { kind: "elsewhere" } }, 1000);
+
+  /** Cinder's session asleep, with a state the store holds, and a send the engine only answers. */
+  async function asleep() {
+    await openCinder();
+    await act(() => fake.live.warm({ session, cwd: "E:\\dev\\cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
+    say({ process: { kind: "asleep" } }, 100);
+    await waitFor(() => expect(useHive.getState().live[session]?.process.kind).toBe("asleep"));
+    fake.send = () => Promise.resolve();
+  }
+
+  /** Sends a message with a file dropped on the composer; the box empties. */
+  async function sendWithFile() {
+    const file = new File(["some text"], "shot.txt", { type: "text/plain" });
+    fireEvent.drop(box().closest(".composer-area")!, { dataTransfer: { files: [file] } });
+    await screen.findByRole("list", { name: "Attachments" });
+    fireEvent.change(box(), { target: { value: "on my way" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(box().value).toBe(""));
+  }
+
+  test("refused after the user left, the message and its file are back on their return", async () => {
+    await asleep();
+    await sendWithFile();
+    await away();
+    refuse();
+    await back();
+    await waitFor(() => expect(box().value).toBe("on my way"));
+    expect(screen.getByRole("list", { name: "Attachments" }).textContent).toContain("shot.txt");
+  });
+
+  test("refused with the user there, the message is back at once", async () => {
+    await asleep();
+    await sendWithFile();
+    refuse();
+    await waitFor(() => expect(box().value).toBe("on my way"));
+  });
+
+  test("refused before the send answers, the send's end does not clear it", async () => {
+    await asleep();
+    let answer = () => {};
+    fake.send = () => new Promise((yes) => (answer = yes));
+    fireEvent.change(box(), { target: { value: "on my way" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    refuse();
+    await act(async () => answer());
+    await waitFor(() => expect(box().value).toBe("on my way"));
+  });
+
+  test("a process that ran it while the user was away keeps it from coming back", async () => {
+    await asleep();
+    await sendWithFile();
+    await away();
+    say({ process: { kind: "live", pid: 1 } }, 200);
+    say({ process: { kind: "asleep" }, refused: { kind: "elsewhere" } }, 201);
+    await back();
+    await waitFor(() => expect(useHive.getState().live[session]?.refused).not.toBeNull());
+    expect(box().value).toBe("");
+  });
+
+  test("a refusal older than the message does not give it back", async () => {
+    await asleep();
+    say({ process: { kind: "asleep" }, refused: { kind: "elsewhere" } }, 150);
+    await waitFor(() => expect(useHive.getState().live[session]?.refused).not.toBeNull());
+    // The send answers before the state that clears the old refusal arrives.
+    await sendWithFile();
+    expect(box().value).toBe("");
+  });
+});
+
+describe("item 55: a typed /model is kept for the next start", () => {
+  const liveNow = async () => {
+    await openCinder();
+    act(() => void fake.live.warm({ session, cwd: "E:\\dev\\cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
+    await waitFor(() => expect(useHive.getState().live[session]?.process.kind).toBe("live"));
+  };
+
+  test("it becomes the session's choice, with no pick made before", async () => {
+    await liveNow();
+    act(() => fake.live.emitState({ ...fake.live.liveState(session)!, typedModel: "claude-sonnet-5", revision: 1000 }));
+    await waitFor(() => expect(useHive.getState().choices[session]?.model).toBe("claude-sonnet-5"));
+  });
+
+  test("it replaces a pick, and the picker shows a model its list does not name", async () => {
+    await liveNow();
+    act(() => useHive.getState().setModel(session, "opus"));
+    act(() => fake.live.emitState({ ...fake.live.liveState(session)!, typedModel: "claude-sonnet-5", revision: 1000 }));
+    await waitFor(() => expect(useHive.getState().choices[session]?.model).toBe("claude-sonnet-5"));
+    const picker = screen.getByRole<HTMLSelectElement>("combobox", { name: "Model" });
+    expect(picker.value).toBe("claude-sonnet-5");
+    expect(within(picker).getByRole("option", { name: "claude-sonnet-5" })).toBeTruthy();
+  });
+
+  test("a pick after it stands while the same typed model is still reported", async () => {
+    await liveNow();
+    act(() => fake.live.emitState({ ...fake.live.liveState(session)!, typedModel: "claude-sonnet-5", revision: 1000 }));
+    await waitFor(() => expect(useHive.getState().choices[session]?.model).toBe("claude-sonnet-5"));
+    act(() => useHive.getState().setModel(session, "opus"));
+    act(() => fake.live.emitState({ ...fake.live.liveState(session)!, typedModel: "claude-sonnet-5", revision: 1001 }));
+    expect(useHive.getState().choices[session]?.model).toBe("opus");
+  });
+});

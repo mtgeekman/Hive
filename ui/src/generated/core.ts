@@ -802,7 +802,12 @@ export type LiveState = { session: string,
 /**
  * Grows with every change, so the UI can drop a state older than one it has.
  */
-revision: number, process: Process, turn: Turn, model: string | null, mode: string | null, 
+revision: number, process: Process, turn: Turn, model: string | null, 
+/**
+ * The model a typed `/model` moved the process to, as `get_settings` reports it (probe p38),
+ * until a pick or the process's end: the UI keeps it for the next start.
+ */
+typedModel: string | null, mode: string | null, 
 /**
  * The effort level in force, when known: what Hive started the process with or set, as the
  * CLI's `get_settings` confirms it, a typed `/effort` included (probe p30).

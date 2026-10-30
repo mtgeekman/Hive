@@ -222,6 +222,10 @@ describe("B2", () => {
     await waitFor(() => expect(useHive.getState().live["cinder-s0"]?.info?.commands).toHaveLength(2));
     type("/review");
     fireEvent.keyDown(message(), { key: "ArrowDown" });
+    // A session gone to sleep, whose resume the engine answers and then refuses.
+    const before = useHive.getState().live["cinder-s0"]!;
+    act(() => fake.live.emitState({ ...before, revision: before.revision + 1, process: { kind: "asleep" } }));
+    fake.send = async (target, sending) => void fake.calls.push(`send ${target.session} ${target.start.kind} ${sending.text}`);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(message().value).toBe(""));
     const sent = useHive.getState().live["cinder-s0"]!;

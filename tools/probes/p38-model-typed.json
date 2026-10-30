@@ -34,26 +34,7 @@
       "timeout_ms": 60000
     },
     {
-      "note": "started with --model haiku: what does get_settings report?"
-    },
-    {
-      "send": {
-        "type": "control_request",
-        "request_id": "s1",
-        "request": {
-          "subtype": "get_settings"
-        }
-      }
-    },
-    {
-      "wait": {
-        "type": "control_response",
-        "response.request_id": "s1"
-      },
-      "timeout_ms": 30000
-    },
-    {
-      "note": "the /model slash command on the same process: does a turn end, and does applied.model follow?"
+      "note": "the /model slash command on a process started with --model haiku: does a turn end, and does applied.model follow?"
     },
     {
       "send": {

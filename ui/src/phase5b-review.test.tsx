@@ -37,6 +37,7 @@ function refusedState(session: string, patch: Partial<LiveState>): LiveState {
     process: { kind: "asleep" },
     turn: { kind: "idle" },
     model: null,
+    typedModel: null,
     mode: null,
     effort: null,
     cards: [],
@@ -58,6 +59,8 @@ function refusedState(session: string, patch: Partial<LiveState>): LiveState {
 describe("phase 5b review", () => {
   test("R2: a resume the engine refused gives the message back", async () => {
     const session = await openCinder();
+    // The engine answers the send, and its live check refuses: no process ever ran the message.
+    fake.send = () => Promise.resolve();
     fireEvent.change(message(), { target: { value: "carry on with the stash work" } });
     fireEvent.keyDown(message(), { key: "Enter" });
     await waitFor(() => expect(message().value).toBe(""));
@@ -74,6 +77,7 @@ describe("phase 5b review", () => {
 
   test("R7: Resume anyway follows the refusal's kind, whatever its notice says", async () => {
     const session = await openCinder();
+    fake.send = () => Promise.resolve();
     fireEvent.change(message(), { target: { value: "go on" } });
     fireEvent.keyDown(message(), { key: "Enter" });
     await waitFor(() => expect(message().value).toBe(""));

@@ -162,6 +162,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       model: null,
       mode: null,
       effort: null,
+      typedModel: null,
       cards: [],
       decisions: [],
       sent: [],

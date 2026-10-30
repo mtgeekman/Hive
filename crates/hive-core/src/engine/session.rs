@@ -83,6 +83,10 @@ pub(super) struct LiveSession {
     reading_context: bool,
     /// A message of this turn typed `/effort`: the level is read once the turn ends.
     effort_typed: bool,
+    /// A typed `/model` was sent; when its turn ends, `get_settings` says what runs (probe p38).
+    model_typed: bool,
+    /// The `get_settings` on its way was asked for a typed `/model`.
+    reading_typed_model: bool,
     /// Preview tool calls the shell is running, by request id: the JSON-RPC id their result
     /// goes back under.
     previewing: HashMap<String, Value>,
@@ -124,6 +128,8 @@ impl LiveSession {
             reading_effort: false,
             reading_context: false,
             effort_typed: false,
+            model_typed: false,
+            reading_typed_model: false,
             previewing: HashMap::new(),
             site_waiting: HashMap::new(),
             allowed_hosts: HashSet::new(),
@@ -199,6 +205,9 @@ impl LiveSession {
         let uuid = input.uuid.clone().unwrap_or_default();
         if input.text.trim_start().starts_with("/effort") {
             self.effort_typed = true;
+        }
+        if input.text.split_whitespace().next() == Some("/model") {
+            self.model_typed = true;
         }
         self.state.sent.push(SentPrompt {
             uuid,
@@ -419,6 +428,11 @@ impl LiveSession {
             if std::mem::take(&mut self.effort_typed) {
                 effects.extend(self.read_effort(now));
             }
+            // So did a typed `/model` the model (p38). `/model` with no change reads as before.
+            if std::mem::take(&mut self.model_typed) {
+                self.reading_typed_model = true;
+                effects.extend(self.read_effort(now));
+            }
         }
         effects
     }
@@ -513,6 +527,7 @@ impl LiveSession {
             Reply::Model => {
                 if let Request::SetModel { model } = request {
                     self.state.model = Some(model);
+                    self.state.typed_model = None;
                 }
             }
             Reply::Effort => {
@@ -525,6 +540,13 @@ impl LiveSession {
             Reply::Settings(settings) => {
                 if settings.applied.effort.is_some() {
                     self.state.effort = settings.applied.effort;
+                }
+                if std::mem::take(&mut self.reading_typed_model)
+                    && settings.applied.model.is_some()
+                    && settings.applied.model != self.state.model
+                {
+                    self.state.model.clone_from(&settings.applied.model);
+                    self.state.typed_model = settings.applied.model;
                 }
             }
             Reply::PermissionMode { mode } => {
@@ -1159,6 +1181,9 @@ impl LiveSession {
         self.reading_effort = false;
         self.reading_context = false;
         self.effort_typed = false;
+        self.model_typed = false;
+        self.reading_typed_model = false;
+        self.state.typed_model = None;
         // Remote Control ran in the process: its remote session ended with it.
         self.state.remote = None;
         // Its side jobs ran in its process tree, which is gone now (review R3).

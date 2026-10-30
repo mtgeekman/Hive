@@ -248,6 +248,69 @@ fn a_typed_effort_command_is_read_when_its_turn_ends() {
     assert_eq!(requests(&ended)[0].0, "get_settings");
 }
 
+/// p38: `applied.model` as the process runs it after a typed `/model`.
+fn running(model: &str) -> Value {
+    json!({"effective": {}, "sources": [], "applied": {"model": model, "effort": null}})
+}
+
+/// A typed `/model`, its turn ended and `get_settings` answered with `model`.
+fn typed_model(s: &mut LiveSession, typed: &str, model: &str, now: Instant) {
+    s.prompt(hive_protocol::UserInput::text(typed), now);
+    let ended = s.on_event(parse(r#"{"type":"result","subtype":"success"}"#), now);
+    let read = requests(&ended);
+    assert_eq!(read[0].0, "get_settings", "{typed}");
+    s.on_event(control_reply(&read[0].1, Some(running(model))), now);
+}
+
+#[test]
+fn a_typed_model_command_is_read_when_its_turn_ends() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    typed_model(&mut s, "/model claude-sonnet-5", "claude-sonnet-5", now);
+    assert_eq!(s.state.model.as_deref(), Some("claude-sonnet-5"));
+    assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
+}
+
+#[test]
+fn only_the_model_command_reads_the_model_back() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    // A word that begins the same is a message.
+    s.prompt(hive_protocol::UserInput::text("/modelling clay"), now);
+    let ended = s.on_event(parse(r#"{"type":"result","subtype":"success"}"#), now);
+    assert!(requests(&ended).is_empty());
+    // A read for the effort level is no news of the model, whatever it reports.
+    let read = requests(&s.read_effort(now));
+    s.on_event(control_reply(&read[0].1, Some(settings("high"))), now);
+    assert_eq!(s.state.typed_model, None);
+}
+
+#[test]
+fn a_typed_model_that_changed_nothing_is_not_news() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    typed_model(&mut s, "/model nonsense", "claude-haiku-5-5", now);
+    assert_eq!(s.state.typed_model, None);
+}
+
+#[test]
+fn a_pick_or_the_process_ending_ends_a_typed_model() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    typed_model(&mut s, "/model claude-sonnet-5", "claude-sonnet-5", now);
+    let set = requests(&s.set_model("haiku", now));
+    s.on_event(control_reply(&set[0].1, None), now);
+    assert_eq!(s.state.model.as_deref(), Some("haiku"));
+    assert_eq!(s.state.typed_model, None);
+
+    typed_model(&mut s, "/model claude-sonnet-5", "claude-sonnet-5", now);
+    s.exited(None, now);
+    assert_eq!(s.state.typed_model, None);
+}
+
 #[test]
 fn a_refused_level_says_so_and_reads_nothing() {
     let now = Instant::now();

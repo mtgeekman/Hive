@@ -32,6 +32,7 @@ import { rank } from "../palette/match";
 import { useHive } from "../store";
 import { ComposerGrip } from "./ComposerGrip";
 import { MessageJumps } from "./Jumps";
+import { onWay } from "./live";
 import { tokens } from "./format";
 import {
   canSend,
@@ -57,10 +58,18 @@ const kept = new Map<string, Attached[]>();
 /** The composer showing each session: what gives it back a message refused. */
 const showing = new Map<string, () => void>();
 
+/** A message refused goes back to the box, unless the box holds something newer. */
+function giveBack(session: string, text: string, attached: Attached[]) {
+  if (!typed.get(session)) typed.set(session, text);
+  if (attached.length > 0 && !kept.has(session)) kept.set(session, attached);
+  showing.get(session)?.();
+}
+
 /** Forgets what the composers keep, for a test's fresh start. */
 export function forgetComposers() {
   typed.clear();
   kept.clear();
+  onWay.clear();
 }
 
 /** Where Up has gone: the history as it was when Up was first pressed, the entry shown, the draft. */
@@ -113,7 +122,6 @@ export function Composer({ session }: { session: string }) {
   const [refused, setRefused] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
-  const last = useRef<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   // The message box's height: as its grip is being dragged, else as kept (item 36), else its own.
   const [dragged, setDragged] = useState<number | null>(null);
@@ -186,23 +194,18 @@ export function Composer({ session }: { session: string }) {
     setText(`/${command.name} `);
   }
 
-  // Once a process runs, the message reached it: a later refusal must not bring it back
-  // (third round T3). Checked on every state, since the process can be live before the send
-  // that started it has answered.
-  useEffect(() => {
-    if (live?.process.kind === "live") last.current = null;
-  }, [live]);
-
   // A resume the engine refused, or a start that failed, gives the message back, so it is not
-  // lost.
+  // lost, whether the user stayed or comes back to it (7b.9, item 54). Once a process runs, the
+  // store has dropped it: a later refusal does not bring it back (third round T3). Not while the
+  // send is on its way, whose end clears the box, and not for a refusal older than the message.
+  const revision = live?.revision;
   useEffect(() => {
-    if (live?.process.kind === "asleep" && live.refused && last.current !== null) {
-      // Taken now: the updater runs later, after the ref is cleared (review R2).
-      const back = last.current;
-      last.current = null;
-      setText((now) => now || back);
+    const back = onWay.get(session);
+    if (!sending && live?.process.kind === "asleep" && live.refused && back && revision !== undefined && revision > back.since) {
+      onWay.delete(session);
+      giveBack(session, back.text, back.attached);
     }
-  }, [live?.process.kind, live?.refused, setText]);
+  }, [session, sending, revision, live?.process.kind, live?.refused]);
 
   async function add(files: FileList | File[]) {
     const results = await Promise.all([...files].map(attach));
@@ -220,14 +223,14 @@ export function Composer({ session }: { session: string }) {
     // (review F10); a refusal puts it back, unless the box holds something newer.
     typed.delete(session);
     kept.delete(session);
+    // Before the send answers: the process can be live by then, and a refusal can come after it.
+    onWay.set(session, { text: message, attached, since: live?.revision ?? -1 });
     const sent = await send(session, message, attached.map((a) => a.attachment), resumeUnknown);
     setSending(false);
     if (!sent) {
-      if (!typed.get(session)) typed.set(session, text);
-      if (attached.length > 0 && !kept.has(session)) kept.set(session, attached);
-      showing.get(session)?.();
+      onWay.delete(session);
+      giveBack(session, text, attached);
     } else {
-      last.current = message;
       setText("");
       setAttached([]);
       setRefused(null);
@@ -454,6 +457,8 @@ export function Composer({ session }: { session: string }) {
                 onChange={(e) => setModel(session, e.target.value)}
               >
                 <option value="">{live?.model ?? facts?.model ?? "Model"}</option>
+                {/* A model typed with /model may be one the list does not name (7b.9, item 55). */}
+                {model && !models.some((m) => m.value === model) && <option value={model}>{model}</option>}
                 {models.map((m) => (
                   <option key={m.value} value={m.value}>
                     {m.label}

@@ -748,6 +748,39 @@ async fn remote_control_runs_as_p35_recorded_and_never_starts_a_process() {
     );
 }
 
+/// p38 (Phase 7b.9, item 55): a typed `/model` ends a turn of its own, Hive asks `get_settings`
+/// as the recording did, and the session on says which model it moved to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_model_is_read_back_as_p38_recorded() {
+    let session = "3a901d1f-ba0e-48bf-8ca1-0b0cae09c0c0";
+    let mut rig = Rig::new(vec![replay_311("p38-model-typed", session)], Some("[]"));
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(target.clone(), message("/model claude-haiku-4-5-20251001"))
+        .await
+        .unwrap();
+    rig.until("the model read back", |r| {
+        r.states
+            .get(session)
+            .is_some_and(|s| s.typed_model.is_some())
+    })
+    .await;
+    assert_eq!(
+        rig.state(session).typed_model.as_deref(),
+        Some("claude-haiku-4-5-20251001")
+    );
+    rig.engine
+        .send(target, message("Reply with the word: ok"))
+        .await
+        .unwrap();
+    rig.until("the next turn", |r| r.turns(session) == 2).await;
+    assert_eq!(
+        rig.state(session).notice,
+        None,
+        "fake-claude saw the recorded order"
+    );
+}
+
 /// p36's order (Phase 7b.6, item 34): Hive's preview tools' server. Its handshake is answered as
 /// the process starts, the CLI's asks for its tools are allowed with no card, and each call
 /// reaches the shell's side here, where its outcome is given back and reaches the model.

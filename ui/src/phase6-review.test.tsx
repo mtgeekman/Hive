@@ -196,6 +196,7 @@ describe("phase 6 review", () => {
       process: { kind: "live", pid: 7 },
       turn: { kind: "idle" },
       model: null,
+      typedModel: null,
       mode: null,
       effort: null,
       cards: [],
