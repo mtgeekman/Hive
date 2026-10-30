@@ -463,6 +463,26 @@ pages: Array<string>,
  */
 shown: number, };
 
+export type TabsView = { 
+/**
+ * Left to right.
+ */
+tabs: Array<TabView>, 
+/**
+ * The tab that shows; `None` with no tabs.
+ */
+shown: number | null, 
+/**
+ * How many tabs a project may hold.
+ */
+cap: number, };
+
+export type TabView = { id: number, 
+/**
+ * Its address, empty for a tab not given one yet.
+ */
+url: string, };
+
 export type ProjectNotes = { 
 /**
  * Markdown, as typed.

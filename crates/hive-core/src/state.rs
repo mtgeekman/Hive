@@ -25,6 +25,7 @@ use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
 use crate::notes::{self, NotesStore, ProjectCommand, ProjectNotes};
 use crate::overview::{self, Overview, SessionSummary, Tile};
+use crate::preview_tabs::{self, TabsView};
 use crate::render::{
     CallRecord, Change, Item, PayloadRef, Search, SessionFacts, Skill, SkillTurn, ToolCall,
     UserMessage,
@@ -103,6 +104,8 @@ pub struct State {
     cache: Arc<MemoryCache>,
     /// The last [`Overview::revision`] handed out.
     revision: AtomicU64,
+    /// Each project's preview tabs' ids this run (Phase 7b.8, item 52).
+    tabs: preview_tabs::Ids,
 }
 
 impl State {
@@ -127,6 +130,7 @@ impl State {
             live: None,
             cache: Arc::new(MemoryCache::new()),
             revision: AtomicU64::new(0),
+            tabs: preview_tabs::Ids::default(),
         };
         state.settle();
         state
@@ -392,6 +396,75 @@ impl State {
             }
         });
         saved.map_err(|e| format!("the tab stays so until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// A project's preview tabs (Phase 7b.8, item 52).
+    pub fn preview_tabs(&mut self, key: &str) -> TabsView {
+        self.tabs.view(self.settings.settings(), key)
+    }
+
+    /// Changes a project's preview tabs by `edit` and keeps them: refused for a key that names
+    /// no project, or as `edit` refuses. The change holds for this run even when the file cannot
+    /// be written, which the error says.
+    fn change_tabs<T>(
+        &mut self,
+        key: &str,
+        edit: impl FnOnce(&mut preview_tabs::Ids, &mut Settings) -> Result<T, String>,
+    ) -> Result<(T, TabsView), String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        let mut next = self.settings.settings().clone();
+        let made = edit(&mut self.tabs, &mut next)?;
+        let saved = self.settings.change(|s| s.preview_tabs = next.preview_tabs);
+        let view = self.preview_tabs(key);
+        saved.map_err(|e| format!("the tabs hold until Hive closes, but were not saved: {e}"))?;
+        Ok((made, view))
+    }
+
+    /// Opens a preview tab at `url` (empty for none yet) after the others, showing it when
+    /// `show`; answers its id. Refused at the cap or for an address that is not http or https.
+    pub fn open_preview_tab(
+        &mut self,
+        key: &str,
+        url: &str,
+        show: bool,
+    ) -> Result<(u32, TabsView), String> {
+        self.change_tabs(key, |ids, s| ids.open(s, key, url, show))
+    }
+
+    /// Closes preview tab `id`; the tab that showed gives way to its right neighbour, else its left.
+    pub fn close_preview_tab(&mut self, key: &str, id: u32) -> Result<TabsView, String> {
+        self.change_tabs(key, |ids, s| ids.close(s, key, id))
+            .map(|(_, v)| v)
+    }
+
+    /// Shows preview tab `id`.
+    pub fn switch_preview_tab(&mut self, key: &str, id: u32) -> Result<TabsView, String> {
+        self.change_tabs(key, |ids, s| ids.switch(s, key, id))
+            .map(|(_, v)| v)
+    }
+
+    /// Keeps preview tab `id`'s address: the user's Go, or where its page loaded.
+    pub fn set_preview_tab_url(
+        &mut self,
+        key: &str,
+        id: u32,
+        url: &str,
+    ) -> Result<TabsView, String> {
+        self.change_tabs(key, |ids, s| ids.set_url(s, key, id, url))
+            .map(|(_, v)| v)
+    }
+
+    /// Sets how many preview tabs a project may hold (Phase 7b.8, item 52: 1 to 20); lowering it
+    /// closes no tab. The change holds for this run even when the file cannot be written.
+    pub fn set_preview_tab_cap(&mut self, cap: u32) -> Result<Settings, String> {
+        if let Some(problem) = preview_tabs::cap_problem(cap) {
+            return Err(problem);
+        }
+        let saved = self.settings.change(|s| s.preview_tab_cap = Some(cap));
+        saved.map_err(|e| format!("the cap holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 

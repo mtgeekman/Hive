@@ -1,0 +1,354 @@
+//! Each project's preview tabs (Phase 7b.8, item 52, decided 2026-10-29): the addresses kept in
+//! the settings (`Settings::preview_tabs`, version 6), and an id for each tab, handed out this run.
+//! The UI's strip and a session's preview tools change them through the same calls here; the
+//! shell keeps a page for a tab once it shows or a session acts on it.
+//!
+//! A tab's id is a small number, unique among the run's tabs, that the user's strip and a
+//! session's `list_tabs` name it by; it is not kept across a restart. A tab with no address yet
+//! (the strip's "+") holds the empty string. Opening a tab at the cap ([`Settings::preview_tab_cap`])
+//! is refused; lowering the cap below the tabs open closes none (decided 2026-10-29).
+
+use std::collections::HashMap;
+
+use serde::Serialize;
+use ts_rs::TS;
+
+use crate::notes;
+use crate::settings::{PREVIEW_TAB_CAP, PREVIEW_TAB_CAPS, PreviewTabs, Settings};
+
+/// A project's tabs as the UI and the tools see them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TabsView {
+    /// Left to right.
+    pub tabs: Vec<TabView>,
+    /// The tab that shows; `None` with no tabs.
+    pub shown: Option<u32>,
+    /// How many tabs a project may hold.
+    pub cap: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TabView {
+    pub id: u32,
+    /// Its address, empty for a tab not given one yet.
+    pub url: String,
+}
+
+/// The tabs' ids this run, beside the addresses the settings keep.
+#[derive(Debug, Default)]
+pub struct Ids {
+    by_project: HashMap<String, Vec<u32>>,
+    next: u32,
+}
+
+/// The cap the settings give.
+pub fn cap(settings: &Settings) -> u32 {
+    settings
+        .preview_tab_cap
+        .filter(|c| PREVIEW_TAB_CAPS.contains(c))
+        .unwrap_or(PREVIEW_TAB_CAP)
+}
+
+/// Why `cap` cannot be the tab cap; `None` when it can.
+pub fn cap_problem(cap: u32) -> Option<String> {
+    (!PREVIEW_TAB_CAPS.contains(&cap)).then(|| {
+        format!(
+            "a project's preview holds {} to {} tabs",
+            PREVIEW_TAB_CAPS.start(),
+            PREVIEW_TAB_CAPS.end()
+        )
+    })
+}
+
+/// An address a tab may take: http or https, or empty for a tab not given one.
+pub fn checked(url: &str) -> Result<String, String> {
+    Ok(notes::check_link(url)?.unwrap_or_default())
+}
+
+impl Ids {
+    /// `project`'s ids, one for each tab the settings keep: ids handed out before stay, a tab the
+    /// settings gained since (a restart, the upgrade from version 5) is given a new one.
+    fn of(&mut self, project: &str, kept: usize) -> &mut Vec<u32> {
+        let ids = self.by_project.entry(project.to_owned()).or_default();
+        ids.truncate(kept);
+        while ids.len() < kept {
+            self.next += 1;
+            ids.push(self.next);
+        }
+        ids
+    }
+
+    fn fresh(&mut self) -> u32 {
+        self.next += 1;
+        self.next
+    }
+
+    /// `project`'s tabs.
+    pub fn view(&mut self, settings: &Settings, project: &str) -> TabsView {
+        let kept = settings
+            .preview_tabs
+            .get(project)
+            .cloned()
+            .unwrap_or_default();
+        let ids = self.of(project, kept.pages.len()).clone();
+        let shown = ids.get(kept.shown as usize).or(ids.last()).copied();
+        TabsView {
+            tabs: ids
+                .iter()
+                .zip(kept.pages)
+                .map(|(&id, url)| TabView { id, url })
+                .collect(),
+            shown,
+            cap: cap(settings),
+        }
+    }
+
+    /// Where tab `id` is in `project`'s tabs, refused for one it does not hold.
+    fn at(&mut self, settings: &Settings, project: &str, id: u32) -> Result<usize, String> {
+        let kept = settings
+            .preview_tabs
+            .get(project)
+            .map_or(0, |t| t.pages.len());
+        self.of(project, kept)
+            .iter()
+            .position(|&i| i == id)
+            .ok_or_else(|| format!("this project's preview has no tab {id}"))
+    }
+
+    /// Opens a tab at `url` (checked) after the others, showing it when `show` (a project's first
+    /// tab shows anyway: its index starts at 0), and answers its id; refused at the cap.
+    pub fn open(
+        &mut self,
+        settings: &mut Settings,
+        project: &str,
+        url: &str,
+        show: bool,
+    ) -> Result<u32, String> {
+        let url = checked(url)?;
+        let held = settings
+            .preview_tabs
+            .get(project)
+            .map_or(0, |t| t.pages.len());
+        self.of(project, held);
+        let cap = cap(settings);
+        if held as u32 >= cap {
+            return Err(format!(
+                "this project's preview holds {cap} tabs, its most: close one first"
+            ));
+        }
+        let id = self.fresh();
+        self.by_project
+            .entry(project.to_owned())
+            .or_default()
+            .push(id);
+        let tabs = settings.preview_tabs.entry(project.to_owned()).or_default();
+        tabs.pages.push(url);
+        if show {
+            tabs.shown = (tabs.pages.len() - 1) as u32;
+        }
+        Ok(id)
+    }
+
+    /// Closes tab `id`. The tab that showed, closed, gives way to the one on its right, else its
+    /// left; a project with no tabs left is not listed.
+    pub fn close(&mut self, settings: &mut Settings, project: &str, id: u32) -> Result<(), String> {
+        let at = self.at(settings, project, id)?;
+        self.by_project
+            .entry(project.to_owned())
+            .or_default()
+            .remove(at);
+        let tabs = settings.preview_tabs.entry(project.to_owned()).or_default();
+        tabs.pages.remove(at);
+        let shown = tabs.shown as usize;
+        if tabs.pages.is_empty() {
+            settings.preview_tabs.remove(project);
+        } else if shown > at || (shown == at && shown == tabs.pages.len()) {
+            tabs.shown = (shown - 1) as u32;
+        }
+        Ok(())
+    }
+
+    /// Shows tab `id`.
+    pub fn switch(
+        &mut self,
+        settings: &mut Settings,
+        project: &str,
+        id: u32,
+    ) -> Result<(), String> {
+        let at = self.at(settings, project, id)?;
+        settings
+            .preview_tabs
+            .entry(project.to_owned())
+            .or_default()
+            .shown = at as u32;
+        Ok(())
+    }
+
+    /// Keeps tab `id`'s address (checked): the user's Go, or where its page loaded.
+    pub fn set_url(
+        &mut self,
+        settings: &mut Settings,
+        project: &str,
+        id: u32,
+        url: &str,
+    ) -> Result<(), String> {
+        let url = checked(url)?;
+        let at = self.at(settings, project, id)?;
+        let tabs: &mut PreviewTabs = settings.preview_tabs.entry(project.to_owned()).or_default();
+        tabs.pages[at] = url;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const P: &str = "E:\\p";
+
+    fn urls(view: &TabsView) -> Vec<&str> {
+        view.tabs.iter().map(|t| t.url.as_str()).collect()
+    }
+
+    #[test]
+    fn tabs_open_in_order_with_ids_and_the_first_shows() {
+        let mut s = Settings::default();
+        let mut ids = Ids::default();
+        let a = ids.open(&mut s, P, "http://localhost:1/", false).unwrap();
+        let b = ids.open(&mut s, P, "http://localhost:2/", false).unwrap();
+        let view = ids.view(&s, P);
+        assert_eq!(urls(&view), ["http://localhost:1/", "http://localhost:2/"]);
+        assert_eq!(view.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [a, b]);
+        assert_ne!(a, b);
+        assert_eq!(view.shown, Some(a));
+        let c = ids.open(&mut s, P, "", true).unwrap();
+        assert_eq!(ids.view(&s, P).shown, Some(c));
+        assert_eq!(s.preview_tabs[P].pages[2], "");
+    }
+
+    #[test]
+    fn a_tab_past_the_cap_or_at_an_address_that_is_not_http_is_refused() {
+        let mut s = Settings {
+            preview_tab_cap: Some(2),
+            ..Settings::default()
+        };
+        let mut ids = Ids::default();
+        assert!(ids.open(&mut s, P, "file:///c:/x", false).is_err());
+        ids.open(&mut s, P, "http://localhost:1/", false).unwrap();
+        ids.open(&mut s, P, "http://localhost:2/", false).unwrap();
+        assert!(
+            ids.open(&mut s, P, "http://localhost:3/", false)
+                .unwrap_err()
+                .contains("holds 2 tabs")
+        );
+        // Lowered below the tabs open, the cap closes none.
+        s.preview_tab_cap = Some(1);
+        assert_eq!(ids.view(&s, P).tabs.len(), 2);
+        assert_eq!(ids.view(&s, P).cap, 1);
+    }
+
+    #[test]
+    fn closing_the_shown_tab_shows_its_right_neighbour_else_its_left() {
+        let mut s = Settings::default();
+        let mut ids = Ids::default();
+        let [a, b, c] = ["1", "2", "3"].map(|n| {
+            ids.open(&mut s, P, &format!("http://localhost:{n}/"), false)
+                .unwrap()
+        });
+        ids.switch(&mut s, P, b).unwrap();
+        ids.close(&mut s, P, b).unwrap();
+        assert_eq!(ids.view(&s, P).shown, Some(c));
+        // The kept index itself, not only the view (which falls back to the last tab).
+        assert_eq!(s.preview_tabs[P].shown, 1);
+        ids.close(&mut s, P, c).unwrap();
+        assert_eq!(ids.view(&s, P).shown, Some(a));
+        assert_eq!(s.preview_tabs[P].shown, 0);
+        ids.close(&mut s, P, a).unwrap();
+        assert!(!s.preview_tabs.contains_key(P));
+        assert_eq!(
+            ids.view(&s, P),
+            TabsView {
+                tabs: vec![],
+                shown: None,
+                cap: PREVIEW_TAB_CAP
+            }
+        );
+    }
+
+    #[test]
+    fn closing_a_tab_left_of_the_shown_one_keeps_the_same_tab_showing() {
+        let mut s = Settings::default();
+        let mut ids = Ids::default();
+        let [a, _b, c, _d] = ["1", "2", "3", "4"].map(|n| {
+            ids.open(&mut s, P, &format!("http://localhost:{n}/"), false)
+                .unwrap()
+        });
+        ids.switch(&mut s, P, c).unwrap();
+        ids.close(&mut s, P, a).unwrap();
+        assert_eq!(ids.view(&s, P).shown, Some(c));
+        assert_eq!(s.preview_tabs[P].shown, 1);
+    }
+
+    #[test]
+    fn a_tab_not_held_is_refused_and_an_address_is_kept_by_id() {
+        let mut s = Settings::default();
+        let mut ids = Ids::default();
+        let a = ids.open(&mut s, P, "", false).unwrap();
+        ids.set_url(&mut s, P, a, "http://localhost:9/").unwrap();
+        assert_eq!(urls(&ids.view(&s, P)), ["http://localhost:9/"]);
+        assert!(ids.set_url(&mut s, P, a, "javascript:alert(1)").is_err());
+        assert!(
+            ids.switch(&mut s, P, a + 100)
+                .unwrap_err()
+                .contains("no tab")
+        );
+        assert!(ids.close(&mut s, P, a + 100).is_err());
+    }
+
+    #[test]
+    fn tabs_the_settings_kept_from_before_are_given_ids_that_stay() {
+        let mut s = Settings::default();
+        s.preview_tabs.insert(
+            P.to_owned(),
+            PreviewTabs {
+                pages: vec!["http://localhost:1/".into(), "http://localhost:2/".into()],
+                shown: 1,
+            },
+        );
+        let mut ids = Ids::default();
+        let first = ids.view(&s, P);
+        assert_eq!(first.shown, Some(first.tabs[1].id));
+        assert_eq!(ids.view(&s, P), first);
+    }
+
+    #[test]
+    fn ids_follow_tabs_the_settings_lost_elsewhere() {
+        let mut s = Settings::default();
+        let mut ids = Ids::default();
+        let a = ids.open(&mut s, P, "http://localhost:1/", false).unwrap();
+        ids.open(&mut s, P, "http://localhost:2/", false).unwrap();
+        s.preview_tabs.get_mut(P).unwrap().pages.pop();
+        let view = ids.view(&s, P);
+        assert_eq!(view.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [a]);
+        // A tab opened after has an id of its own, not the lost tab's.
+        let c = ids.open(&mut s, P, "http://localhost:3/", false).unwrap();
+        let after: Vec<u32> = ids.view(&s, P).tabs.iter().map(|t| t.id).collect();
+        assert_eq!(after, [a, c]);
+    }
+
+    #[test]
+    fn the_cap_reads_within_its_range() {
+        assert_eq!(cap(&Settings::default()), PREVIEW_TAB_CAP);
+        let odd = Settings {
+            preview_tab_cap: Some(99),
+            ..Settings::default()
+        };
+        assert_eq!(cap(&odd), PREVIEW_TAB_CAP);
+        assert!(cap_problem(0).is_some());
+        assert!(cap_problem(21).is_some());
+        assert_eq!(cap_problem(20), None);
+        assert_eq!(cap_problem(1), None);
+    }
+}

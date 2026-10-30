@@ -125,3 +125,51 @@ fn hiding_is_kept_per_project_and_unpins_and_pinning_unhides() {
             .contains("needs an id")
     );
 }
+
+#[test]
+fn preview_tabs_are_kept_across_a_restart_with_the_one_that_shows() {
+    let r = Root::two();
+    let mut state = r.open();
+    let (a, _) = state
+        .open_preview_tab("E:\\a", "http://localhost:1/", false)
+        .unwrap();
+    let (b, view) = state
+        .open_preview_tab("E:\\a", "http://localhost:2/", true)
+        .unwrap();
+    assert_eq!(view.shown, Some(b));
+    state
+        .set_preview_tab_url("E:\\a", a, "http://localhost:3/")
+        .unwrap();
+    assert_eq!(
+        r.file()["previewTabs"]["E:\\a"],
+        json!({"pages": ["http://localhost:3/", "http://localhost:2/"], "shown": 1})
+    );
+    drop(state);
+    let mut again = r.open();
+    let view = again.preview_tabs("E:\\a");
+    let urls: Vec<&str> = view.tabs.iter().map(|t| t.url.as_str()).collect();
+    assert_eq!(urls, ["http://localhost:3/", "http://localhost:2/"]);
+    assert_eq!(view.shown, Some(view.tabs[1].id));
+    let closed = again.close_preview_tab("E:\\a", view.tabs[1].id).unwrap();
+    assert_eq!(closed.shown, Some(view.tabs[0].id));
+}
+
+#[test]
+fn preview_tabs_for_no_project_and_a_cap_out_of_range_are_refused() {
+    let r = Root::two();
+    let mut state = r.open();
+    assert!(
+        state
+            .open_preview_tab("E:\\nowhere", "", false)
+            .unwrap_err()
+            .contains("no project")
+    );
+    assert!(state.set_preview_tab_cap(0).is_err());
+    assert!(state.set_preview_tab_cap(21).is_err());
+    assert_eq!(
+        state.set_preview_tab_cap(3).unwrap().preview_tab_cap,
+        Some(3)
+    );
+    assert_eq!(state.preview_tabs("E:\\a").cap, 3);
+    assert_eq!(r.file()["previewTabCap"], 3);
+}

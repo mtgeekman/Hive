@@ -20,6 +20,7 @@ use crate::overview::{
     CliStatus, HiddenProject, LiveCount, LoginState, Overview, SessionLive, SessionSummary, Tile,
     VersionState,
 };
+use crate::preview_tabs::{TabView, TabsView};
 use crate::render::{
     Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, Diagnostics,
     Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, RECENT_CALLS,
@@ -72,6 +73,8 @@ pub fn typescript() -> String {
         Settings::decl(&cfg),
         LinkClick::decl(&cfg),
         PreviewTabs::decl(&cfg),
+        TabsView::decl(&cfg),
+        TabView::decl(&cfg),
         ProjectNotes::decl(&cfg),
         ProjectCommand::decl(&cfg),
         Search::decl(&cfg),
