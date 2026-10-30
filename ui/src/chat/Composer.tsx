@@ -50,6 +50,8 @@ export type Attached = { name: string; attachment: OutgoingAttachment };
 
 /** Text the user typed per session, kept while another tab shows. */
 const typed = new Map<string, string>();
+/** What the user attached per session and has not sent, kept as the typed text is (item 51). */
+const kept = new Map<string, Attached[]>();
 
 /** Where Up has gone: the history as it was when Up was first pressed, the entry shown, the draft. */
 type Recall = { entries: string[]; at: number; draft: string };
@@ -97,7 +99,7 @@ export function Composer({ session }: { session: string }) {
   const setMode = useHive((s) => s.setMode);
   const now = useNow();
   const [text, setTextOnly] = useState(() => typed.get(session) ?? "");
-  const [attached, setAttached] = useState<Attached[]>([]);
+  const [attached, setAttached] = useState<Attached[]>(() => kept.get(session) ?? []);
   const [refused, setRefused] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -132,6 +134,11 @@ export function Composer({ session }: { session: string }) {
   useEffect(() => {
     typed.set(session, text);
   }, [session, text]);
+
+  useEffect(() => {
+    if (attached.length > 0) kept.set(session, attached);
+    else kept.delete(session);
+  }, [session, attached]);
 
   const commands = live?.info?.commands ?? [];
   const query = slashQuery(text);
@@ -187,6 +194,9 @@ export function Composer({ session }: { session: string }) {
     const sent = await send(session, message, attached.map((a) => a.attachment), resumeUnknown);
     setSending(false);
     if (sent) {
+      // The user may have left while it went: what was sent is not kept for their return.
+      typed.delete(session);
+      kept.delete(session);
       last.current = message;
       setText("");
       setAttached([]);
