@@ -37,7 +37,7 @@ pub const READ_CHARS_MAX: u32 = 100_000;
 
 /// What the server tells the model about itself (MCP's `instructions`).
 const INSTRUCTIONS: &str = "These tools drive the preview pane beside this session in Hive, \
-    which the user can see. Each project has its own page. Use read_page to see a page and get \
+    which the user can see. Each project has its own tabs. Use read_page to see a page and get \
     refs for click and type; screenshot to see it drawn. They act on a page on this machine, or \
     on a host the user allowed this session: on any other host they are refused, and navigate \
     with the page's address asks the user. The preview holds tabs: list_tabs names them, each \
