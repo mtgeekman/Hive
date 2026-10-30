@@ -82,7 +82,7 @@ function Dialog({ project, name }: { project: string; name: string }) {
             <input type="checkbox" checked={pressEnter} onChange={(e) => void save(commands, e.target.checked)} />
             Run presses Enter
           </label>
-          <button type="button" className="button" onClick={closeCommands}>
+          <button type="button" className="button commands-close" onClick={closeCommands}>
             Close <kbd>Esc</kbd>
           </button>
         </div>

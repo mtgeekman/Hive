@@ -109,8 +109,13 @@
   gap: 12px;
 }
 
-.commands-head h2 {
-  margin: 0 auto 0 0;
+/* `.dialog h2`'s margin wins over a margin here, so Close takes the free space instead. */
+.dialog .commands-head h2 {
+  margin: 0;
+}
+
+.commands-close {
+  margin-left: auto;
 }
 
 .commands-rows {
