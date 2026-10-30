@@ -102,6 +102,9 @@ export function App() {
         // finds them all (Phase 7b.4).
         e.preventDefault();
         if (view.kind === "session" && !paletteOpen) useHive.getState().openSearch(view.session);
+      } else if (e.key === "Escape" && useHive.getState().commandsOpen !== null && !paletteOpen && !e.defaultPrevented) {
+        // The commands dialog sits over the window (Phase 7b.8, item 48): it goes first.
+        useHive.getState().closeCommands();
       } else if (e.key === "Escape" && useHive.getState().messagesOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // The list of the user's messages pops up over the composer: it goes first (Phase 7b.7).
         useHive.getState().closeMessages();

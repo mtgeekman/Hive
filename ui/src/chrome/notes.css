@@ -24,28 +24,12 @@
   gap: 8px;
 }
 
-/* Notes and Commands (Phase 7b.7). */
-.notes-tabs {
-  display: flex;
-  gap: 4px;
-}
-
-.notes-tab {
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-muted);
+/* The panel's title (its Commands tab moved to a dialog in Phase 7b.8). */
+.notes-title {
+  margin: 0;
   font-family: var(--font-label);
   font-size: 14px;
   font-weight: 600;
-  cursor: pointer;
-}
-
-.notes-tab.on {
-  border-color: var(--edge);
-  background: var(--ground);
-  color: var(--text);
 }
 
 .notes-status {
@@ -108,13 +92,123 @@
   font-size: 13px;
 }
 
-/* The Commands tab (Phase 7b.7, item 44). */
-.commands {
+/* The commands dialog (Phase 7b.8, item 48): one row a command, the name as a chip, the line
+   with Copy, then Run and the row's menu; the description unfolds under the line. */
+.dialog.commands-dialog {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  min-height: 0;
+  gap: 12px;
   overflow-y: auto;
+}
+
+.commands-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.commands-head h2 {
+  margin: 0 auto 0 0;
+}
+
+.commands-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.command-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.command-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.command-main .command-line {
+  flex: 1;
+  min-width: 0;
+}
+
+.command-chip {
+  flex: none;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--ground);
+  color: var(--text-soft);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.command-chip[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.command-chip.plain {
+  cursor: default;
+}
+
+.command-row .command-description {
+  padding-left: 4px;
+  font-size: 12px;
+}
+
+.command-more {
+  position: relative;
+}
+
+.command-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 5;
+  min-width: 130px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 1px solid var(--card-edge);
+  border-radius: 8px;
+}
+
+/* The last row's menu opens upward, inside the dialog's scroll. */
+.command-menu.up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.command-menu button {
+  padding: 6px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  text-align: left;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.command-menu button:hover:not(:disabled) {
+  background: var(--hover-ground);
+}
+
+.command-menu button:disabled {
+  color: var(--text-muted);
+  opacity: 0.5;
 }
 
 .commands-enter {
@@ -123,30 +217,6 @@
   gap: 8px;
   font-size: 12px;
   color: var(--text-muted);
-}
-
-.commands-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.commands-name {
-  padding: 4px 10px;
-  border: 1px solid var(--edge);
-  border-radius: 6px;
-  background: var(--ground);
-  color: var(--text-soft);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.commands-name.on {
-  border-color: var(--accent);
-  color: var(--text);
 }
 
 /* The command line with Copy at its right edge, the line wrapping short of it. */

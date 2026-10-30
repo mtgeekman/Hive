@@ -194,6 +194,10 @@ export type HiveStore = {
   notesOpen: string | null;
   openNotes(project: string): void;
   closeNotes(): void;
+  /** The project whose commands dialog is open (Phase 7b.8, item 48). */
+  commandsOpen: string | null;
+  openCommands(project: string): void;
+  closeCommands(): void;
   /** Saves a project's notes and wiki link; what went wrong, or null. */
   saveNotes(project: string, text: string, link: string): Promise<string | null>;
   /** Saves a project's commands and whether Run in terminal presses Enter (Phase 7b.7); what went wrong, or null. */
@@ -938,6 +942,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     notesAccepted: {},
     notesFailed: null,
     notesOpen: null,
+    commandsOpen: null,
     search: null,
     versionDismissed: false,
     error: null,
@@ -1047,6 +1052,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           // The notes panel belongs to its project: a move to another one (or the hive) closes it.
           useHive.subscribe((now, before) => {
             if (now.notesOpen !== null && now.view !== before.view && viewProject(now.view) !== now.notesOpen) set({ notesOpen: null });
+            if (now.commandsOpen !== null && now.view !== before.view && viewProject(now.view) !== now.commandsOpen) set({ commandsOpen: null });
             // So does a session's search, when another view shows.
             const search = now.search;
             if (search !== null && now.view !== before.view && (now.view.kind !== "session" || now.view.session !== search.session)) set({ search: null });
@@ -1280,6 +1286,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     closeNotes() {
       set({ notesOpen: null });
+    },
+    openCommands(project) {
+      set({ commandsOpen: project });
+    },
+    closeCommands() {
+      set({ commandsOpen: null });
     },
     openSearch(session) {
       const search = get().search;

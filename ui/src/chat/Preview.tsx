@@ -51,7 +51,8 @@ export function PreviewPane({ project }: { project: string }) {
   const kept = useHive((s) => s.settings?.previews?.[project] ?? null);
   // A link's menu too (7b.6 review finding 9): it opens where the pointer is, often by the pane.
   const covered = useHive(
-    (s) => s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null,
+    (s) =>
+      s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null,
   );
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
   const setPreviewAddress = useHive((s) => s.setPreviewAddress);

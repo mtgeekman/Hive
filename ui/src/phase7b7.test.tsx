@@ -145,20 +145,17 @@ describe("item 44: the project's commands", () => {
     );
     fireEvent.click(await findTile("atlas"));
     await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
-    fireEvent.click(within(head()).getByRole("button", { name: "Notes" }));
-    const panel = await screen.findByRole("region", { name: "Notes for atlas" });
-    expect(within(panel).getByRole("tab", { name: "Notes" }).getAttribute("aria-selected")).toBe("true");
-    expect(within(panel).getByRole("heading", { name: "Atlas" })).toBeDefined();
-    fireEvent.click(within(panel).getByRole("tab", { name: "Commands" }));
-    return panel;
+    // Since 7b.8 (item 48) the commands have their own dialog, opened beside Notes.
+    fireEvent.click(within(head()).getByRole("button", { name: "Commands" }));
+    return screen.getByRole("dialog", { name: "Commands for atlas" });
   }
 
-  test("Notes is the first tab; Commands lists names, and a name shows its line and what it is for", async () => {
+  test("each command shows its line, and its name unfolds what it is for", async () => {
     const panel = await commandsOf();
-    expect(within(panel).queryByRole("group", { name: "Command test" })).toBeNull();
-    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
     const shown = within(panel).getByRole("group", { name: "Command test" });
     expect(within(shown).getByLabelText("Command line").textContent).toBe("cargo test --workspace");
+    expect(within(shown).queryByText("All but the UI.")).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
     expect(within(shown).getByText("All but the UI.")).toBeDefined();
     expect((within(panel).getByRole("checkbox", { name: "Run presses Enter" }) as HTMLInputElement).checked).toBe(true);
   });
@@ -167,7 +164,6 @@ describe("item 44: the project's commands", () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const panel = await commandsOf();
-    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
     const copy = within(panel).getByRole("button", { name: "Copy the command line" });
     expect(copy.textContent).toBe("Copy");
     fireEvent.click(copy);
@@ -185,7 +181,8 @@ describe("item 44: the project's commands", () => {
     await waitFor(() => expect(fake.notesState[key("atlas")]?.commands.map((c) => c.name)).toEqual(["test", "build"]));
     expect(within(panel).getByRole("group", { name: "Command build" })).toBeDefined();
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "More for build" }));
+    fireEvent.click(within(panel).getByRole("menuitem", { name: "Edit" }));
     form = within(panel).getByRole("form", { name: "Edit build" });
     fireEvent.change(within(form).getByLabelText("Command line"), { target: { value: "cargo build" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
@@ -200,24 +197,27 @@ describe("item 44: the project's commands", () => {
     expect(await within(panel).findByText("there are two commands named test")).toBeDefined();
     fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
 
-    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
-    fireEvent.click(within(within(panel).getByRole("group", { name: "Command test" })).getByRole("button", { name: "Remove" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "More for test" }));
+    fireEvent.click(within(panel).getByRole("menuitem", { name: "Remove" }));
     await waitFor(() => expect(fake.notesState[key("atlas")]?.commands.map((c) => c.name)).toEqual(["build"]));
     expect(fake.notesState[key("atlas")]?.text).toBe("# Atlas");
   });
 
   test("Run in terminal opens the dock, starts the terminal once, and types the line with Enter or not", async () => {
     const panel = await commandsOf();
-    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
-    fireEvent.click(within(panel).getByRole("button", { name: "Run in terminal" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Run" }));
+    // Run closes the dialog so the terminal shows.
+    expect(screen.queryByRole("dialog", { name: "Commands for atlas" })).toBeNull();
     await waitFor(() => expect(fake.calls).toContain(`terminalWrite ${key("atlas")} "cargo test --workspace\\r"`));
     expect(useHive.getState().dockOpen).toBe(true);
     expect(starts()).toHaveLength(1);
 
     // Enter off for the project: the line is typed and left for the user to run.
-    fireEvent.click(within(panel).getByRole("checkbox", { name: "Run presses Enter" }));
+    fireEvent.click(within(head()).getByRole("button", { name: "Commands" }));
+    const again = screen.getByRole("dialog", { name: "Commands for atlas" });
+    fireEvent.click(within(again).getByRole("checkbox", { name: "Run presses Enter" }));
     await waitFor(() => expect(fake.notesState[key("atlas")]?.pressEnter).toBe(false));
-    fireEvent.click(within(panel).getByRole("button", { name: "Run in terminal" }));
+    fireEvent.click(within(again).getByRole("button", { name: "Run" }));
     await waitFor(() => expect(fake.calls).toContain(`terminalWrite ${key("atlas")} "cargo test --workspace"`));
     expect(starts()).toHaveLength(1);
 

@@ -11,6 +11,7 @@ import { useHive } from "../store";
 import { Composer } from "./Composer";
 import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
+import { CommandsDialog } from "../chrome/Commands";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
 import { PreviewPane } from "./Preview";
 import { Rail } from "./Rail";
@@ -182,6 +183,7 @@ export function ChatView() {
           <Transcript key={view.session} session={view.session} root={root} />
           {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
           <NotesPanel project={view.project} name={tile?.name ?? folderName(view.project)} />
+          <CommandsDialog project={view.project} name={tile?.name ?? folderName(view.project)} />
         </div>
         <SearchBar session={view.session} />
         <Composer key={`composer:${view.session}`} session={view.session} />

@@ -6,15 +6,13 @@
 // is left or Enter is pressed, since a link half typed is not one. Esc closes the panel, after
 // anything over the window and before the sheet.
 //
-// The panel has two tabs (Phase 7b.7, item 44): Notes, the default, and Commands, the commands
-// that matter for the project, each a name that shows its command line and what it is for, with
-// Run in terminal, which types the line into the project's terminal and presses Enter or not, as
-// the tab's switch says for the project.
+// The project's commands, beside Notes since Phase 7b.7, have their own button and dialog since
+// Phase 7b.8 (item 48, `Commands.tsx`); the panel is the notes and the link alone.
 
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
-import type { ProjectCommand } from "../generated/core";
 import { useHive } from "../store";
+import { CommandsButton } from "./Commands";
 import "./notes.css";
 
 /** How long after the last keystroke the notes are saved. */
@@ -65,6 +63,7 @@ export function NotesButtons({ project }: { project: string }) {
       <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeNotes() : openNotes(project))}>
         Notes
       </button>
+      <CommandsButton project={project} />
     </>
   );
 }
@@ -101,7 +100,6 @@ function Panel({ project, name }: { project: string; name: string }) {
   const [link, setLink] = useState(kept?.link ?? "");
   const [editing, setEditing] = useState(!kept?.text);
   const [status, setStatus] = useState<Status | null>(null);
-  const [tab, setTab] = useState<"notes" | "commands">("notes");
   /** Why the link in the field was refused, until one is kept (review RV7). */
   const [linkProblem, setLinkProblem] = useState<string | null>(null);
   /** The save waiting for typing to stop, and the text it will save. */
@@ -204,41 +202,25 @@ function Panel({ project, name }: { project: string; name: string }) {
   return (
     <section className="notes-panel" aria-label={`Notes for ${name}`}>
       <div className="notes-head">
-        <div className="notes-tabs" role="tablist" aria-label="Notes and commands">
-          {(["notes", "commands"] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="tab"
-              aria-selected={tab === t}
-              className={`notes-tab${tab === t ? " on" : ""}`}
-              onClick={() => setTab(t)}
-            >
-              {t === "notes" ? "Notes" : "Commands"}
-            </button>
-          ))}
-        </div>
+        <h2 className="notes-title">Notes</h2>
         <span className="notes-status" role="status">
           {status?.kind === "saving" ? "Saving…" : status?.kind === "saved" ? "Saved" : ""}
         </span>
-        {tab === "notes" && (
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              if (editing) flush();
-              setEditing(!editing);
-            }}
-          >
-            {editing ? "Done" : "Edit"}
-          </button>
-        )}
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            if (editing) flush();
+            setEditing(!editing);
+          }}
+        >
+          {editing ? "Done" : "Edit"}
+        </button>
         <button type="button" className="button" onClick={closeNotes}>
           Close <kbd>Esc</kbd>
         </button>
       </div>
-      {tab === "notes" ? (
-        <NotesTab
+      <NotesTab
           link={link}
           setLink={setLink}
           commitLink={commitLink}
@@ -248,9 +230,6 @@ function Panel({ project, name }: { project: string; name: string }) {
           text={text}
           type={type}
         />
-      ) : (
-        <Commands project={project} />
-      )}
     </section>
   );
 }
@@ -305,175 +284,3 @@ function NotesTab(props: {
   );
 }
 
-type Draft = { was: string | null; name: string; command: string; description: string };
-
-/**
- * The Commands tab (Phase 7b.7, item 44): the project's commands by name, one shown at a time
- * with its command line, exactly as Run in terminal types it, and what it is for. The user adds,
- * changes and removes them here; a session proposes the same through Hive's project tools.
- */
-function Commands({ project }: { project: string }) {
-  const commands = useHive((s) => s.notes?.[project]?.commands) ?? NO_COMMANDS;
-  const pressEnter = useHive((s) => s.notes?.[project]?.pressEnter ?? true);
-  const saveCommands = useHive((s) => s.saveCommands);
-  const runCommand = useHive((s) => s.runCommand);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const shown = commands.find((c) => c.name === chosen) ?? null;
-
-  const save = async (next: ProjectCommand[], enter: boolean) => {
-    const refused = await saveCommands(project, next, enter);
-    setProblem(refused);
-    return refused === null;
-  };
-  const commit = async (d: Draft) => {
-    const made = { name: d.name.trim(), command: d.command.trim(), description: d.description.trim() };
-    const at = d.was === null ? -1 : commands.findIndex((c) => c.name === d.was);
-    const next = at < 0 ? [...commands, made] : commands.map((c, i) => (i === at ? made : c));
-    if (await save(next, pressEnter)) {
-      setDraft(null);
-      setChosen(made.name);
-    }
-  };
-
-  return (
-    <div className="commands">
-      <label className="commands-enter" title="Run in terminal types the command; with this on it also presses Enter">
-        <input type="checkbox" checked={pressEnter} onChange={(e) => void save(commands, e.target.checked)} />
-        Run presses Enter
-      </label>
-      {problem !== null && <p className="notes-problem">{problem}</p>}
-      {draft !== null ? (
-        <CommandForm draft={draft} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
-      ) : (
-        <>
-          {commands.length === 0 ? (
-            <p className="notes-empty">No commands yet.</p>
-          ) : (
-            <ul className="commands-list" aria-label="Commands">
-              {commands.map((c) => (
-                <li key={c.name}>
-                  <button
-                    type="button"
-                    className={`commands-name mono${c.name === chosen ? " on" : ""}`}
-                    aria-pressed={c.name === chosen}
-                    onClick={() => setChosen(c.name === chosen ? null : c.name)}
-                  >
-                    {c.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {shown !== null && (
-            <div className="command-shown" aria-label={`Command ${shown.name}`} role="group">
-              <div className="command-line">
-                <pre className="card-subject mono" aria-label="Command line">
-                  {shown.command}
-                </pre>
-                <CopyCommand key={shown.name} command={shown.command} />
-              </div>
-              {shown.description && <p className="command-description">{shown.description}</p>}
-              <div className="card-actions">
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => {
-                    setChosen(null);
-                    void save(
-                      commands.filter((c) => c.name !== shown.name),
-                      pressEnter,
-                    );
-                  }}
-                >
-                  Remove
-                </button>
-                <button type="button" className="button" onClick={() => setDraft({ was: shown.name, ...shown })}>
-                  Edit
-                </button>
-                <button type="button" className="button accent" onClick={() => runCommand(project, shown.command, pressEnter)}>
-                  Run in terminal
-                </button>
-              </div>
-            </div>
-          )}
-          <button type="button" className="button commands-add" onClick={() => setDraft({ was: null, name: "", command: "", description: "" })}>
-            Add command
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
-
-const NO_COMMANDS: ProjectCommand[] = [];
-
-/** Copies a command's line to the clipboard, saying so for a moment after. */
-function CopyCommand({ command }: { command: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(t);
-  }, [copied]);
-  return (
-    <button
-      type="button"
-      className="code-copy command-copy"
-      aria-label="Copy the command line"
-      onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}
-    >
-      {copied ? "Copied" : "Copy"}
-    </button>
-  );
-}
-
-function CommandForm({
-  draft,
-  onChange,
-  onSave,
-  onCancel,
-}: {
-  draft: Draft;
-  onChange: (draft: Draft) => void;
-  onSave: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <form
-      className="command-form"
-      aria-label={draft.was === null ? "New command" : `Edit ${draft.was}`}
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSave();
-      }}
-    >
-      <label>
-        <span>Name</span>
-        <input autoFocus value={draft.name} onChange={(e) => onChange({ ...draft, name: e.target.value })} />
-      </label>
-      <label>
-        <span>Command line</span>
-        <input
-          className="mono"
-          spellCheck={false}
-          value={draft.command}
-          onChange={(e) => onChange({ ...draft, command: e.target.value })}
-        />
-      </label>
-      <label>
-        <span>What it is for</span>
-        <textarea value={draft.description} onChange={(e) => onChange({ ...draft, description: e.target.value })} />
-      </label>
-      <div className="card-actions">
-        <button type="button" className="button" onClick={onCancel}>
-          Cancel
-        </button>
-        <button type="submit" className="button accent">
-          Save
-        </button>
-      </div>
-    </form>
-  );
-}

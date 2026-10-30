@@ -52,6 +52,13 @@ class FakeScreen implements Screen {
   refresh() {}
 }
 
+/** Opens the commands dialog from the header and runs the command `test` (Run closes it). */
+function runTest() {
+  fireEvent.click(within(head()).getByRole("button", { name: "Commands" }));
+  const row = within(screen.getByRole("dialog", { name: "Commands for atlas" })).getByRole("group", { name: "Command test" });
+  fireEvent.click(within(row).getByRole("button", { name: "Run" }));
+}
+
 async function atlas() {
   render(<App />);
   fireEvent.click(await findTile("atlas"));
@@ -84,11 +91,7 @@ describe("Phase 7b.7 review", () => {
       return start(...args);
     });
     await atlas();
-    fireEvent.click(within(head()).getByRole("button", { name: "Notes" }));
-    const panel = await screen.findByRole("region", { name: "Notes for atlas" });
-    fireEvent.click(within(panel).getByRole("tab", { name: "Commands" }));
-    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
-    fireEvent.click(within(panel).getByRole("button", { name: "Run in terminal" }));
+    runTest();
     expect(await screen.findByRole("alert")).toBeDefined();
     // The user starts the terminal later, from the dock's key.
     act(() => useHive.getState().toggleDock());
@@ -142,14 +145,9 @@ describe("Phase 7b.7 review", () => {
     const listen = fake.onTerminalState.bind(fake);
     vi.spyOn(fake, "onTerminalState").mockImplementation((h) => listen((info) => void setTimeout(() => h(info), 20)));
     await atlas();
-    fireEvent.click(within(head()).getByRole("button", { name: "Notes" }));
-    const panel = await screen.findByRole("region", { name: "Notes for atlas" });
-    fireEvent.click(within(panel).getByRole("tab", { name: "Commands" }));
-    fireEvent.click(within(panel).getByRole("button", { name: "test" }));
-    const run = within(panel).getByRole("button", { name: "Run in terminal" });
-    fireEvent.click(run);
+    runTest();
     await act(() => new Promise((r) => setTimeout(r, 5)));
-    fireEvent.click(run);
+    runTest();
     await waitFor(() => expect(useHive.getState().terminals[key("atlas")]?.state.kind).toBe("running"));
   }
 

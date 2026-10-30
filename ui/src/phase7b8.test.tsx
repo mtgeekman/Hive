@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Tip, TIP_CHAIN, TIP_DELAY } from "./chrome/Tip";
 import { App } from "./App";
-import { createFake, type Fake } from "./fake";
+import { createFake, type Fake, projectNotes } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -361,3 +361,96 @@ describe("item 49: New session is a \"+\" tab", () => {
 });
 
 const head = () => screen.getByRole("heading", { level: 1 }).closest(".project-head") as HTMLElement;
+
+describe("item 48: the commands' own dialog", () => {
+  const three = [
+    { name: "test", command: "cargo test", description: "All but the UI." },
+    { name: "lint", command: "npm run lint", description: "" },
+    { name: "dev", command: "npm run dev", description: "The app against the fake." },
+  ];
+  const names = () => fake.notesState["E:\\dev\\atlas"]?.commands.map((c) => c.name);
+
+  async function dialog() {
+    fake.notesState["E:\\dev\\atlas"] = projectNotes("# Atlas", null, { commands: three });
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    fireEvent.click(within(head()).getByRole("button", { name: "Commands" }));
+    return screen.findByRole("dialog", { name: "Commands for atlas" });
+  }
+  const row = (box: HTMLElement, name: string) => within(box).getByRole("group", { name: `Command ${name}` });
+
+  test("it opens from Commands beside Notes, and the notes panel has no tabs left", async () => {
+    const box = await dialog();
+    expect(within(box).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Command test",
+      "Command lint",
+      "Command dev",
+    ]);
+    fireEvent.click(within(head()).getByRole("button", { name: "Notes" }));
+    const panel = await screen.findByRole("region", { name: "Notes for atlas" });
+    expect(within(panel).queryByRole("tab")).toBeNull();
+  });
+
+  test("a name with a description is a chip that unfolds it, and one without is plain", async () => {
+    const box = await dialog();
+    const chip = within(row(box, "test")).getByRole("button", { name: "test" });
+    expect(chip.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(chip);
+    expect(within(row(box, "test")).getByText("All but the UI.")).toBeDefined();
+    fireEvent.click(chip);
+    expect(within(row(box, "test")).queryByText("All but the UI.")).toBeNull();
+    expect(within(row(box, "lint")).queryByRole("button", { name: "lint" })).toBeNull();
+    expect(within(row(box, "lint")).getByText("lint")).toBeDefined();
+  });
+
+  test("hovering the name shows the description as a tooltip", async () => {
+    const box = await dialog();
+    fireEvent.pointerEnter(within(row(box, "dev")).getByRole("button", { name: "dev" }));
+    expect((await screen.findByRole("tooltip")).textContent).toBe("The app against the fake.");
+  });
+
+  test("the row's menu moves a command up and down, and cannot move past either end", async () => {
+    const box = await dialog();
+    fireEvent.click(within(box).getByRole("button", { name: "More for test" }));
+    expect((within(box).getByRole("menuitem", { name: "Move up" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(box).getByRole("menuitem", { name: "Move down" }));
+    await waitFor(() => expect(names()).toEqual(["lint", "test", "dev"]));
+    fireEvent.click(within(box).getByRole("button", { name: "More for dev" }));
+    expect((within(box).getByRole("menuitem", { name: "Move down" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(box).getByRole("menuitem", { name: "Move up" }));
+    await waitFor(() => expect(names()).toEqual(["lint", "dev", "test"]));
+  });
+
+  test("Edit turns its row into the form in place", async () => {
+    const box = await dialog();
+    fireEvent.click(within(box).getByRole("button", { name: "More for lint" }));
+    fireEvent.click(within(box).getByRole("menuitem", { name: "Edit" }));
+    const form = within(box).getByRole("form", { name: "Edit lint" });
+    // In the row's place: the second of the list's rows, the row itself gone.
+    const list = within(box).getByRole("list", { name: "Commands" });
+    expect(Array.from(list.children).indexOf(form.closest("li")!)).toBe(1);
+    expect(within(box).queryByRole("group", { name: "Command lint" })).toBeNull();
+    expect(within(box).queryByRole("button", { name: "Add command" })).not.toBeNull();
+  });
+
+  test("Esc closes the row's menu, then the dialog, and stays in the chat", async () => {
+    const box = await dialog();
+    fireEvent.click(within(box).getByRole("button", { name: "More for test" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(within(box).queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Commands for atlas" })).toBeDefined();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Commands for atlas" })).toBeNull();
+    expect(useHive.getState().view.kind).toBe("session");
+  });
+
+  test("the Focus bar opens it too", async () => {
+    fake.notesState["E:\\dev\\atlas"] = projectNotes("# Atlas", null, { commands: three });
+    render(<App />);
+    await findTile("atlas");
+    act(() => useHive.getState().openFocus("E:\\dev\\atlas"));
+    fireEvent.click(await screen.findByRole("button", { name: "Commands" }));
+    expect(await screen.findByRole("dialog", { name: "Commands for atlas" })).toBeDefined();
+  });
+});
