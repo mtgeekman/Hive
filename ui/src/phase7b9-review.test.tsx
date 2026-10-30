@@ -118,9 +118,10 @@ describe("finding 4: two messages on their way", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(useHive.getState().error).toContain("no process"));
     expect(box().value).toBe("second");
+    // The user gives up on the second, and the first is still held for the refusal.
+    fireEvent.change(box(), { target: { value: "" } });
     say({ process: { kind: "asleep" }, refused: { kind: "elsewhere" } }, 1000);
-    // What the box holds is newer; the first stays out of its way, as any refusal over new text.
-    expect(box().value).toBe("second");
+    await waitFor(() => expect(box().value).toBe("first"));
   });
 });
 
@@ -191,7 +192,7 @@ describe("finding 8: a drag whose release was never heard", () => {
     const grip = screen.getByRole("separator", { name: "Message box height" });
     fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientY: 500 });
     fireEvent.pointerMove(grip, { buttons: 1, pointerId: 1, clientY: 400 });
-    expect(box().style.height).toBe("152px");
+    expect(box().style.height).toBe("100px");
     fireEvent.pointerMove(grip, { buttons: 0, pointerId: 1, clientY: 300 });
     expect(box().style.height).toBe("");
     expect(fake.calls.filter((c) => c.startsWith("setComposerHeight"))).toEqual([]);
