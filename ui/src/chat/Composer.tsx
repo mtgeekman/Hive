@@ -227,11 +227,19 @@ export function Composer({ session }: { session: string }) {
     typed.delete(session);
     kept.delete(session);
     // Before the send answers: the process can be live by then, and a refusal can come after it.
-    onWay.set(session, { text: message, attached, since: live?.revision ?? -1 });
+    // Added to one still on its way, whose refusal drops both in the engine (review finding 4).
+    const before = onWay.get(session);
+    onWay.set(
+      session,
+      before
+        ? { text: [before.text, message].filter(Boolean).join("\n\n"), attached: [...before.attached, ...attached], since: before.since }
+        : { text: message, attached, since: live?.revision ?? -1 },
+    );
     const sent = await send(session, message, attached.map((a) => a.attachment), resumeUnknown);
     setSending(false);
     if (!sent) {
-      onWay.delete(session);
+      if (before) onWay.set(session, before);
+      else onWay.delete(session);
       giveBack(session, text, attached);
     } else {
       setText("");
