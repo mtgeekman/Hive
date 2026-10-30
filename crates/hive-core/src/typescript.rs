@@ -26,7 +26,9 @@ use crate::render::{
     RENDER_MODEL_VERSION, Reply, ReplyBlock, Report, SEARCH_HITS_MAX, Search, SearchHit,
     SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable, UserMessage,
 };
-use crate::settings::{COMPOSER_HEIGHTS, LinkClick, PANEL_PARTS, Settings, TERMINAL_KEY};
+use crate::settings::{
+    COMPOSER_HEIGHTS, LinkClick, PANEL_PARTS, PreviewTabs, Settings, TERMINAL_KEY,
+};
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
 use crate::terminal::{TerminalInfo, TerminalState};
@@ -69,6 +71,7 @@ pub fn typescript() -> String {
         Streams::decl(&cfg),
         Settings::decl(&cfg),
         LinkClick::decl(&cfg),
+        PreviewTabs::decl(&cfg),
         ProjectNotes::decl(&cfg),
         ProjectCommand::decl(&cfg),
         Search::decl(&cfg),

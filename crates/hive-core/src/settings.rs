@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 5;
+pub const SETTINGS_VERSION: u32 = 6;
 const FILE: &str = "settings.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -75,7 +75,43 @@ pub struct Settings {
     /// or one of its sections ([`PANEL_PARTS`]). A project with nothing folded is not listed.
     #[serde(default)]
     pub folded: BTreeMap<String, BTreeSet<String>>,
+    /// Since version 6 (Phase 7b.8, item 46, decided 2026-10-29): each project's pinned session
+    /// tabs, by project key, session ids in the order the user pinned or dragged them. A project
+    /// with none is not listed.
+    #[serde(default)]
+    pub pinned_sessions: BTreeMap<String, Vec<String>>,
+    /// Since version 6 (item 47): each project's hidden session tabs, by project key. A project
+    /// with none is not listed.
+    #[serde(default)]
+    pub hidden_sessions: BTreeMap<String, BTreeSet<String>>,
+    /// Since version 6 (item 52, decided 2026-10-29): each project's preview tabs, by project
+    /// key. A file older than version 6 has each project's `previews` address as its one tab.
+    #[serde(default)]
+    pub preview_tabs: BTreeMap<String, PreviewTabs>,
+    /// Since version 6 (item 52): how many preview tabs a project may hold
+    /// ([`PREVIEW_TAB_CAPS`]); `None` is [`PREVIEW_TAB_CAP`].
+    #[serde(default)]
+    pub preview_tab_cap: Option<u32>,
 }
+
+/// A project's preview tabs (Phase 7b.8, item 52): each tab's address, left to right, and which
+/// one shows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewTabs {
+    /// Each tab's address, an http or https address, left to right.
+    #[serde(default)]
+    pub pages: Vec<String>,
+    /// The index in `pages` of the tab that shows.
+    #[serde(default)]
+    pub shown: u32,
+}
+
+/// The preview tab caps the settings page offers (decided 2026-10-29: 1 to 20).
+pub const PREVIEW_TAB_CAPS: std::ops::RangeInclusive<u32> = 1..=20;
+
+/// The preview tab cap when none is chosen.
+pub const PREVIEW_TAB_CAP: u32 = 8;
 
 /// What of the chat's right panel folds (Phase 7b.7): the whole pane, then each of its sections
 /// (This session, Side jobs, Tool calls, Changed files).
@@ -225,6 +261,20 @@ pub struct SettingsStore {
     read_only: Option<String>,
 }
 
+/// A file older than version 6 kept one preview address a project: it becomes that project's
+/// one tab, showing (item 52). A project already holding tabs keeps them.
+fn upgrade_previews(settings: &mut Settings) {
+    for (project, address) in &settings.previews {
+        settings
+            .preview_tabs
+            .entry(project.clone())
+            .or_insert_with(|| PreviewTabs {
+                pages: vec![address.clone()],
+                shown: 0,
+            });
+    }
+}
+
 impl SettingsStore {
     /// Loads `dir/settings.json`, and anything the user should be told about how it was found.
     pub fn load(dir: &Path) -> (Self, Option<String>) {
@@ -233,9 +283,13 @@ impl SettingsStore {
             fresh: "from its default settings",
         };
         let loaded = versioned::load::<Settings>(&dir.join(FILE), SETTINGS_VERSION, &words);
+        let mut settings = loaded.value;
+        if settings.version < 6 {
+            upgrade_previews(&mut settings);
+        }
         let store = SettingsStore {
             dir: dir.to_owned(),
-            settings: loaded.value,
+            settings,
             read_only: loaded.read_only,
         };
         (store, loaded.notice)
@@ -337,6 +391,74 @@ mod tests {
         assert_eq!(store.settings().terminal_key, None);
         assert_eq!(store.settings().composer_height, None);
         assert_eq!(store.settings().link_click, LinkClick::Browser);
+    }
+
+    #[test]
+    fn a_version_5_files_preview_address_becomes_the_projects_one_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(FILE),
+            r#"{"version": 5, "previews": {"E:\\dev\\atlas": "http://localhost:5173/"},
+                "folded": {"E:\\dev\\atlas": ["calls"]}}"#,
+        )
+        .unwrap();
+        let (store, notice) = SettingsStore::load(dir.path());
+        assert_eq!(notice, None);
+        assert_eq!(SETTINGS_VERSION, 6);
+        let s = store.settings();
+        let tabs = &s.preview_tabs["E:\\dev\\atlas"];
+        assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);
+        assert_eq!(tabs.shown, 0);
+        // What version 5 kept reads as it was, and the new fields at their defaults.
+        assert!(s.folded["E:\\dev\\atlas"].contains("calls"));
+        assert!(s.pinned_sessions.is_empty());
+        assert!(s.hidden_sessions.is_empty());
+        assert_eq!(s.preview_tab_cap, None);
+    }
+
+    #[test]
+    fn a_version_6_file_keeps_its_tabs_and_is_not_upgraded_again() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(FILE),
+            r#"{"version": 6, "previews": {"p": "http://localhost:1/", "q": "http://localhost:3/"},
+                "previewTabs": {"p": {"pages": ["http://localhost:2/", "http://localhost:4/"], "shown": 1}},
+                "pinnedSessions": {"p": ["s2", "s1"]}, "hiddenSessions": {"p": ["s3"]},
+                "previewTabCap": 12}"#,
+        )
+        .unwrap();
+        let (store, _) = SettingsStore::load(dir.path());
+        let s = store.settings();
+        assert_eq!(s.preview_tabs["p"].pages.len(), 2);
+        assert_eq!(s.preview_tabs["p"].shown, 1);
+        // A version 6 file's tabs are its own: `q`'s old address is not made a tab.
+        assert!(!s.preview_tabs.contains_key("q"));
+        assert_eq!(
+            s.pinned_sessions["p"],
+            vec!["s2".to_owned(), "s1".to_owned()]
+        );
+        assert!(s.hidden_sessions["p"].contains("s3"));
+        assert_eq!(s.preview_tab_cap, Some(12));
+    }
+
+    #[test]
+    fn the_upgrade_keeps_tabs_a_project_already_holds() {
+        let mut s = Settings {
+            previews: BTreeMap::from([("p".to_owned(), "http://localhost:1/".to_owned())]),
+            preview_tabs: BTreeMap::from([(
+                "p".to_owned(),
+                PreviewTabs {
+                    pages: vec!["http://localhost:2/".to_owned()],
+                    shown: 0,
+                },
+            )]),
+            ..Settings::default()
+        };
+        upgrade_previews(&mut s);
+        assert_eq!(
+            s.preview_tabs["p"].pages,
+            vec!["http://localhost:2/".to_owned()]
+        );
     }
 
     #[test]

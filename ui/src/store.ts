@@ -113,6 +113,10 @@ const NO_SETTINGS: Settings = {
   linkClick: "browser",
   openSites: [],
   folded: {},
+  pinnedSessions: {},
+  hiddenSessions: {},
+  previewTabs: {},
+  previewTabCap: null,
 };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */

@@ -34,7 +34,7 @@ function usage(five: number, seven: number, seenMs: number, fiveResets = NOW + 2
 
 async function start(settings: Pick<Settings, "version" | "timelineZoom" | "planUsage">, read?: Promise<void>) {
   fake = createFake({ now: NOW });
-  // The fields added since 7b.3 (the rail, the settings page, 7b.6's) at their defaults.
+  // The fields added since 7b.3 (the rail, the settings page, 7b.6's, 7b.7's and 7b.8's) at their defaults.
   fake.settingsState = {
     ...settings,
     railOpen: false,
@@ -48,6 +48,10 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     linkClick: "browser",
     openSites: [],
     folded: {},
+    pinnedSessions: {},
+    hiddenSessions: {},
+    previewTabs: {},
+    previewTabCap: null,
   };
   if (read) {
     const settle = fake.settings.bind(fake);

@@ -51,8 +51,7 @@ fn what_each_project_folds_is_kept_across_a_restart() {
         s.folded["E:\\a"].iter().collect::<Vec<_>>(),
         ["jobs", "panel"]
     );
-    assert_eq!(SETTINGS_VERSION, 5);
-    assert_eq!(r.file()["version"], 5);
+    assert_eq!(r.file()["version"], SETTINGS_VERSION);
     assert_eq!(r.file()["folded"]["E:\\b"], json!(["files"]));
     drop(state);
     let mut again = r.open();

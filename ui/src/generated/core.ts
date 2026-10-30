@@ -428,9 +428,40 @@ openSites: Array<string>,
  * the chat's right panel each project keeps folded, by project key: `panel`, the whole pane,
  * or one of its sections ([`PANEL_PARTS`]). A project with nothing folded is not listed.
  */
-folded: { [key in string]: Array<string> }, };
+folded: { [key in string]: Array<string> }, 
+/**
+ * Since version 6 (Phase 7b.8, item 46, decided 2026-10-29): each project's pinned session
+ * tabs, by project key, session ids in the order the user pinned or dragged them. A project
+ * with none is not listed.
+ */
+pinnedSessions: { [key in string]: Array<string> }, 
+/**
+ * Since version 6 (item 47): each project's hidden session tabs, by project key. A project
+ * with none is not listed.
+ */
+hiddenSessions: { [key in string]: Array<string> }, 
+/**
+ * Since version 6 (item 52, decided 2026-10-29): each project's preview tabs, by project
+ * key. A file older than version 6 has each project's `previews` address as its one tab.
+ */
+previewTabs: { [key in string]: PreviewTabs }, 
+/**
+ * Since version 6 (item 52): how many preview tabs a project may hold
+ * ([`PREVIEW_TAB_CAPS`]); `None` is [`PREVIEW_TAB_CAP`].
+ */
+previewTabCap: number | null, };
 
 export type LinkClick = "preview" | "browser";
+
+export type PreviewTabs = { 
+/**
+ * Each tab's address, an http or https address, left to right.
+ */
+pages: Array<string>, 
+/**
+ * The index in `pages` of the tab that shows.
+ */
+shown: number, };
 
 export type ProjectNotes = { 
 /**
