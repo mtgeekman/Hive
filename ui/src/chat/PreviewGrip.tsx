@@ -28,7 +28,7 @@ export function fit(px: number, pane: HTMLElement): number {
 
 export function PreviewGrip({ width, onDrag }: { width: number; onDrag: (share: number | null) => void }) {
   const setPreviewWidth = useHive((s) => s.setPreviewWidth);
-  const drag = useRef<{ pointer: number; pane: HTMLElement; right: number; from: number } | null>(null);
+  const drag = useRef<{ pointer: number; pane: HTMLElement; x: number; px: number; from: number } | null>(null);
   const [dragging, setDragging] = useState(false);
 
   const end = () => {
@@ -55,18 +55,19 @@ export function PreviewGrip({ width, onDrag }: { width: number; onDrag: (share: 
           // No text selected on the way.
           e.preventDefault();
           e.currentTarget.setPointerCapture?.(e.pointerId);
-          const r = pane.getBoundingClientRect();
-          drag.current = { pointer: e.pointerId, pane, right: r.right, from: fit(r.width, pane) };
+          // By how far the pointer moves: it is pressed anywhere on the divider, not on the edge.
+          const px = pane.getBoundingClientRect().width;
+          drag.current = { pointer: e.pointerId, pane, x: e.clientX, px, from: fit(px, pane) };
           setDragging(true);
         }}
         onPointerMove={(e) => {
           const d = drag.current;
-          if (d?.pointer === e.pointerId) onDrag(fit(d.right - e.clientX, d.pane));
+          if (d?.pointer === e.pointerId) onDrag(fit(d.px + d.x - e.clientX, d.pane));
         }}
         onPointerUp={(e) => {
           const d = drag.current;
           if (d?.pointer !== e.pointerId) return;
-          const share = fit(d.right - e.clientX, d.pane);
+          const share = fit(d.px + d.x - e.clientX, d.pane);
           // A click that moved nothing keeps nothing (each half of a double click is one).
           if (share !== d.from) void setPreviewWidth(share);
           end();

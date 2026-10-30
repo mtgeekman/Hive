@@ -311,6 +311,18 @@ describe("item 61: the preview pane's divider", () => {
     expect(widths()).toEqual(["setPreviewWidth 470", "setPreviewWidth 450"]);
   });
 
+  test("a click off the pane's exact edge moves nothing, and a drag goes by how far it moved", async () => {
+    const { section, grip } = await pane();
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 546 });
+    fireEvent.pointerMove(grip, { pointerId: 1, clientX: 546 });
+    expect(share(section)).toBe("45%");
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 546 });
+    expect(widths()).toEqual([]);
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 546 });
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 446 });
+    expect(widths()).toEqual(["setPreviewWidth 550"]);
+  });
+
   test("the stylesheet lets only the pane give way", () => {
     expect(/\.preview \{[^}]*flex: 0 1 max\(320px, var\(--preview-width, 45%\)\)/.test(chatCss)).toBe(true);
     expect(/\.chat-view:has\(\.preview\) \.chat-main \{[^}]*min-width: 360px/.test(chatCss)).toBe(true);
