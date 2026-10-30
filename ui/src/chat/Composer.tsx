@@ -330,7 +330,9 @@ export function Composer({ session }: { session: string }) {
   }
 
   function onDrop(e: DragEvent<HTMLDivElement>) {
-    const files = e.dataTransfer.files;
+    // A dragged link carries a made-up file beside its address, "<title>.download" on Windows: it
+    // is a link, not a file (the user's check R.2).
+    const files = e.dataTransfer.types.includes("text/uri-list") ? [] : e.dataTransfer.files;
     // Only a box that can send takes a drop as its own text. Anything else not cancelled would
     // take the window to it, Tauri's drop handling being off (review finding 1).
     if (files.length > 0 || !allowed || e.target !== input.current) e.preventDefault();
