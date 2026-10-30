@@ -3,6 +3,7 @@
 // placing on a tile swaps, painting a region takes its cells from others, tidy orders regions by
 // activity. It records every call, so tests can check which commands a view sent.
 
+import { samePath } from "./chat/format";
 import type {
   CallRecord,
   Cell,
@@ -1276,7 +1277,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       return structuredClone(
         items.flatMap((item) =>
           item.body.kind === "reply"
-            ? item.body.blocks.flatMap((b) => (b.kind === "tool" && b.subject === path && b.result?.detail?.kind === "patch" ? [b] : []))
+            ? item.body.blocks.flatMap((b) => (b.kind === "tool" && b.subject != null && samePath(b.subject, path) && b.result?.detail?.kind === "patch" ? [b] : []))
             : [],
         ),
       );

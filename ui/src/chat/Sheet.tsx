@@ -9,12 +9,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Preview, SideJob, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { type Sheet as Shown, type SkillShown, sourceKey, useHive } from "../store";
-import { relativePath } from "./format";
+import { relativePath, samePath } from "./format";
 import { callName, Inspector } from "./Inspector";
 import { jobKind, sideJobs } from "./RightPanel";
 import { Markdown } from "./Markdown";
 import { Calls } from "./ToolCalls";
-import { ToolRow, utf8Bytes } from "./ToolRow";
+import { EditsOfFile, ToolRow, utf8Bytes } from "./ToolRow";
 import { Transcript } from "./Transcript";
 
 /** How often a running job is read again. */
@@ -56,6 +56,11 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
             Back to the calls
           </button>
         )}
+        {sheet.kind === "call" && sheet.fromFile !== undefined && (
+          <button type="button" className="button bare" onClick={() => openSheet({ session: sheet.session, kind: "file", path: sheet.fromFile! })}>
+            Back to the edits
+          </button>
+        )}
         <button type="button" className="button" onClick={close}>
           Close <kbd>Esc</kbd>
         </button>
@@ -84,7 +89,8 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
 
 /** A changed file's edits, oldest first; read again when the session changes the file again. */
 function FileEdits({ session, path, root }: { session: string; path: string; root: string | null }) {
-  const file = useHive((s) => s.facts[session]?.files.find((f) => f.path === path));
+  // Not by the exact path: a later edit under another casing changes the entry's (item 56).
+  const file = useHive((s) => s.facts[session]?.files.find((f) => samePath(f.path, path)));
   const changed = file ? `${file.added}:${file.removed}` : "";
   const [edits, setEdits] = useState<ToolCall[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -114,9 +120,11 @@ function FileEdits({ session, path, root }: { session: string; path: string; roo
       <p className="sheet-note">
         {edits.length} {edits.length === 1 ? "edit" : "edits"}, oldest first
       </p>
-      {edits.map((call) => (
-        <ToolRow key={call.id} session={session} call={call} root={root} />
-      ))}
+      <EditsOfFile.Provider value={path}>
+        {edits.map((call) => (
+          <ToolRow key={call.id} session={session} call={call} root={root} />
+        ))}
+      </EditsOfFile.Provider>
     </>
   );
 }

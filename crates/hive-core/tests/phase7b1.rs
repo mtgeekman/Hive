@@ -222,6 +222,37 @@ fn a_files_edits_are_its_patches_in_session_order() {
     assert!(read(&edited(), |t| t.edits("E:\\p\\src\\c.rs")).is_empty());
 }
 
+/// A.rs written under one casing, then under another with the other separators (7b.9, item 56).
+fn edited_under_two_casings() -> Vec<Value> {
+    vec![
+        prompt("p1", None, "edit it"),
+        calls("a1", "p1", "t1", "Edit", "E:\\p\\src\\A.rs"),
+        result("r1", "a1", "t1", Some(patch(&["-one", "+uno"]))),
+        calls("a2", "r1", "t2", "Edit", "e:/p/SRC/a.rs"),
+        result("r2", "a2", "t2", Some(patch(&["-uno", "+eins"]))),
+    ]
+}
+
+#[test]
+fn a_file_under_two_casings_is_one_entry_with_all_its_edits() {
+    let lines = edited_under_two_casings();
+    let files = facts(&lines).files;
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].path, "e:/p/SRC/a.rs", "the newest casing");
+    assert_eq!(files[0].added, 2);
+    // Whichever casing asks.
+    assert_eq!(
+        ids(&read(&lines, |t| t.edits(&files[0].path))),
+        ["t1", "t2"]
+    );
+    assert_eq!(
+        ids(&read(&lines, |t| t.edits("E:\\p\\src\\A.rs"))),
+        ["t1", "t2"]
+    );
+    // A different file is not folded in.
+    assert!(read(&lines, |t| t.edits("E:\\p\\src\\a.rst")).is_empty());
+}
+
 #[test]
 fn the_edits_agree_with_the_changed_files() {
     let lines = edited();

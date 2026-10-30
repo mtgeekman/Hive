@@ -60,7 +60,7 @@ export type CallsView = "table" | "timeline";
 export type Sheet =
   | { session: string; kind: "file"; path: string }
   | { session: string; kind: "job"; job: SideJob }
-  | { session: string; kind: "call"; call: string; name: string; back: CallsView | null }
+  | { session: string; kind: "call"; call: string; name: string; back: CallsView | null; fromFile?: string }
   | { session: string; kind: "calls"; view: CallsView };
 
 export type View =

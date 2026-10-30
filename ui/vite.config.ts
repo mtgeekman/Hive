@@ -24,5 +24,5 @@ export default defineConfig(({ mode }) => ({
   // Vitest gives a test an empty string for a stylesheet unless it is listed here; theme.css is
   // read as text by the guard that keeps the conversation's default ground equal to the app's
   // (review RV9), and no test imports it otherwise.
-  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], testTimeout: 15_000, css: { include: [/theme\.css/] } },
+  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], testTimeout: 15_000, css: { include: [/(theme|chat)\.css/] } },
 }));

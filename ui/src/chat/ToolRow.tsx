@@ -4,7 +4,7 @@
 // in the sheet and holds the subagent's report behind Expand (Phase 7b.2). A row keeps its quick
 // look, and Open shows the call whole in the inspector (Phase 7b.2, decided 2026-10-23).
 
-import { memo, type ReactNode } from "react";
+import { createContext, memo, type ReactNode, useContext } from "react";
 import { Tip } from "../chrome/Tip";
 import type { SideJob, ToolCall } from "../generated/core";
 import { rowKey, sourceKey, useHive } from "../store";
@@ -188,16 +188,20 @@ function OpenSkill({ session, call }: { session: string; call: ToolCall }) {
   );
 }
 
+/** The file whose edits these rows are, in the edits sheet: Open's Back returns there (item 59). */
+export const EditsOfFile = createContext<string | null>(null);
+
 /** Shows the call whole in the inspector, in the sheet over the conversation. */
 function OpenCall({ session, call }: { session: string; call: ToolCall }) {
   const openSheet = useHive((s) => s.openSheet);
+  const fromFile = useContext(EditsOfFile);
   return (
     <Tip text="Open this call in the inspector">
       <button
         type="button"
         className="tool-open"
         aria-label={`Open ${call.name} in the inspector`}
-        onClick={() => openSheet({ session, kind: "call", call: call.id, name: call.name, back: null })}
+        onClick={() => openSheet({ session, kind: "call", call: call.id, name: call.name, back: null, ...(fromFile === null ? {} : { fromFile }) })}
       >
         Open
       </button>

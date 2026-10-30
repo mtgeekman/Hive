@@ -111,6 +111,11 @@ export function Tabs({
   const suppressClick = useRef(false);
   const { shown, pins, older, hidden } = tabsFor(sessions, current, pinned, hiddenIds);
 
+  // The tab showing stays in view of a strip scrolled past it, the scrollbar being hidden.
+  useEffect(() => {
+    strip.current?.querySelector(".tab.current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [current]);
+
   // A press anywhere outside the older menu closes it.
   useEffect(() => {
     if (!open) return;
@@ -197,7 +202,16 @@ export function Tabs({
 
   return (
     <div className="tabs-bar">
-      <div ref={strip} className="tabs" role="tablist" aria-label="Sessions in this project">
+      <div
+        ref={strip}
+        className="tabs"
+        role="tablist"
+        aria-label="Sessions in this project"
+        onWheel={(e) => {
+          // A plain wheel turns up and down, which a strip with no height to scroll would ignore.
+          if (strip.current) strip.current.scrollLeft += e.deltaY;
+        }}
+      >
         {root && (
           <Tip text="New session">
             <button type="button" className="tab tab-new" aria-label="New session" onClick={() => newSession(project, root)}>

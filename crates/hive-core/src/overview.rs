@@ -399,7 +399,7 @@ impl Listing {
 }
 
 /// A path as Windows compares it: case and separators ignored, no trailing separator.
-fn same_path(path: &str) -> String {
+pub(crate) fn same_path(path: &str) -> String {
     let path = path.replace('/', "\\").to_lowercase();
     path.trim_end_matches('\\').to_owned()
 }

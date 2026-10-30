@@ -28,6 +28,8 @@ use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::overview::same_path;
+
 use super::{
     Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, ERROR_CHARS,
     Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES,
@@ -1186,8 +1188,9 @@ impl Transcript {
     /// The edits the session made to the file at `path` (a changed file's path as
     /// [`SessionFacts::files`] gives it), in session order, as far as the history has been read:
     /// each tool call whose result carries a patch, as the chat's rows show it. One rule with the
-    /// facts: the items on the active branch.
+    /// facts: the items on the active branch, and a path as Windows compares it (7b.9, item 56).
     pub fn edits(&self, path: &str) -> Vec<ToolCall> {
+        let path = same_path(path);
         let mut edits = Vec::new();
         for (_, members) in self.active_replies() {
             for &r in members {
@@ -1198,7 +1201,11 @@ impl Transcript {
                     let ReplyBlock::Tool(call) = block else {
                         continue;
                     };
-                    if call.subject.as_deref() != Some(path) {
+                    if !call
+                        .subject
+                        .as_deref()
+                        .is_some_and(|s| same_path(s) == path)
+                    {
                         continue;
                     }
                     let ReplyBlock::Tool(call) =
@@ -1225,7 +1232,8 @@ impl Transcript {
             branch: self.meta.branch().map(str::to_owned),
             ..SessionFacts::default()
         };
-        let mut files: HashMap<&str, usize> = HashMap::new();
+        // By the path as Windows compares it; an entry shows the newest casing, the first seen.
+        let mut files: HashMap<String, usize> = HashMap::new();
         // Read newest first: once a prompt or a command is passed, every earlier item is in a
         // turn that has ended, and so is every skill it loaded.
         let mut turn_over = false;
@@ -1291,7 +1299,8 @@ impl Transcript {
                         call.subject.as_deref(),
                         result.and_then(|o| o.detail.as_ref()),
                     ) {
-                        match files.get(path) {
+                        let key = same_path(path);
+                        match files.get(&key) {
                             Some(&at) => {
                                 let file = &mut facts.files[at];
                                 file.added += added;
@@ -1299,7 +1308,7 @@ impl Transcript {
                                 file.created |= created;
                             }
                             None => {
-                                files.insert(path, facts.files.len());
+                                files.insert(key, facts.files.len());
                                 facts.files.push(ChangedFile {
                                     path: path.to_owned(),
                                     added: *added,

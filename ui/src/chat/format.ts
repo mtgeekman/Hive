@@ -34,6 +34,12 @@ export function tokens(count: number): string {
 }
 
 /** `path` relative to the project's folder when it is inside it, with either slash. */
+/** Whether two paths name one file as Windows compares them: core's `same_path`. */
+export function samePath(a: string, b: string): boolean {
+  const fold = (path: string) => path.replaceAll("/", "\\").toLowerCase().replace(/\\+$/, "");
+  return fold(a) === fold(b);
+}
+
 export function relativePath(path: string, root: string | null): string {
   if (!root) return path;
   const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();

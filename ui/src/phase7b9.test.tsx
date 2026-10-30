@@ -3,7 +3,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
+import chatCss from "./chat/chat.css?raw";
 import { forgetComposers } from "./chat/Composer";
+import { samePath } from "./chat/format";
 import { createFake, type Fake } from "./fake";
 import type { LiveState } from "./generated/core";
 import { setIpc } from "./ipc";
@@ -146,5 +148,64 @@ describe("item 55: a typed /model is kept for the next start", () => {
     act(() => useHive.getState().setModel(session, "opus"));
     act(() => fake.live.emitState({ ...fake.live.liveState(session)!, typedModel: "claude-sonnet-5", revision: 1001 }));
     expect(useHive.getState().choices[session]?.model).toBe("opus");
+  });
+});
+
+describe("item 56: one file under two casings", () => {
+  test("two paths are the same file as Windows compares them, as in core", () => {
+    expect(samePath("E:\\p\\src\\A.rs", "e:/p/SRC/a.rs")).toBe(true);
+    expect(samePath("E:\\p\\a.rs", "E:\\p\\a.rst")).toBe(false);
+  });
+});
+
+describe("item 57: the session tab strip", () => {
+  const strip = () => screen.getByRole("tablist", { name: "Sessions in this project" });
+
+  test("it hides its scrollbar", () => {
+    const rule = /\.tabs \{[^}]*\}/.exec(chatCss)![0];
+    expect(rule).toContain("scrollbar-width: none");
+  });
+
+  test("the wheel scrolls it sideways", async () => {
+    await openCinder();
+    fireEvent.wheel(strip(), { deltaY: 120 });
+    expect(strip().scrollLeft).toBe(120);
+  });
+
+  test("the tab showing is brought into view when it changes", async () => {
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    await openCinder();
+    into.mockClear();
+    const other = within(strip()).getByRole("tab", { name: /cinder session 2/ });
+    fireEvent.click(other);
+    await waitFor(() => expect(into.mock.instances).toContain(other));
+    expect(into).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  });
+});
+
+describe("item 59: Open from a file's edits", () => {
+  async function callFromEdits() {
+    await openCinder();
+    fireEvent.click(await screen.findByRole("button", { name: /: see its edits$/ }));
+    const edits = await screen.findByRole("region", { name: /^Edits to / });
+    const path = useHive.getState().facts[session]!.files[0]!.path;
+    fireEvent.click(within(edits).getAllByRole("button", { name: /in the inspector$/ })[0]!);
+    return { path, call: await screen.findByRole("region", { name: /^Tool call / }) };
+  }
+
+  test("Back returns to that file's edits", async () => {
+    const { path, call } = await callFromEdits();
+    fireEvent.click(within(call).getByRole("button", { name: "Back to the edits" }));
+    expect(useHive.getState().sheet).toEqual({ session, kind: "file", path });
+    await screen.findByRole("region", { name: /^Edits to / });
+  });
+
+  test("a call opened from the chat has no such Back", async () => {
+    await openCinder();
+    const open = (await screen.findAllByRole("button", { name: /in the inspector$/ }))[0]!;
+    fireEvent.click(open);
+    const call = await screen.findByRole("region", { name: /^Tool call / });
+    expect(within(call).queryByRole("button", { name: "Back to the edits" })).toBeNull();
   });
 });
