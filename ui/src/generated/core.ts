@@ -476,7 +476,17 @@ shown: number | null,
 /**
  * How many tabs a project may hold.
  */
-cap: number, };
+cap: number, 
+/**
+ * How many tab changes this run came before this view: each call runs as a task of its own,
+ * so an answer can land after a newer one, and the UI keeps the highest (review F4).
+ */
+revision: number, 
+/**
+ * Why the change this view answers holds only for this run, when the settings file could not
+ * be written (review F3).
+ */
+unsaved: string | null, };
 
 export type TabView = { id: number, 
 /**

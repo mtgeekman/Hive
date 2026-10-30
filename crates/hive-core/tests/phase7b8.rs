@@ -173,3 +173,46 @@ fn preview_tabs_for_no_project_and_a_cap_out_of_range_are_refused() {
     assert_eq!(state.preview_tabs("E:\\a").cap, 3);
     assert_eq!(r.file()["previewTabCap"], 3);
 }
+
+/// Review F3: a file Hive cannot write (here a newer Hive's) leaves a tab change holding for the
+/// run: the call answers the tabs as they now are, and says so, so the UI and the tools go on.
+#[test]
+fn f3_a_tab_change_that_could_not_be_saved_answers_the_tabs_and_says_why() {
+    let r = Root::two();
+    let hive = r.tmp.path().join("Hive");
+    fs::create_dir_all(&hive).unwrap();
+    fs::write(hive.join("settings.json"), r#"{"version": 99}"#).unwrap();
+    let mut state = r.open();
+    let (tab, view) = state
+        .open_preview_tab("E:\\a", "http://localhost:1/", true)
+        .unwrap();
+    assert_eq!(view.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [tab]);
+    assert!(view.unsaved.unwrap().contains("not saved"));
+    let closed = state.close_preview_tab("E:\\a", tab).unwrap();
+    assert!(closed.tabs.is_empty());
+    assert!(closed.unsaved.is_some());
+    // A read says nothing of it: it answers no change.
+    assert_eq!(state.preview_tabs("E:\\a").unsaved, None);
+}
+
+/// Review F4: each change raises the revision the UI orders answers by, and a read does not.
+#[test]
+fn f4_each_tab_change_raises_the_revision_and_a_read_does_not() {
+    let r = Root::two();
+    let mut state = r.open();
+    let before = state.preview_tabs("E:\\a").revision;
+    let (a, opened) = state.open_preview_tab("E:\\a", "", true).unwrap();
+    assert!(opened.revision > before);
+    let url = state
+        .set_preview_tab_url("E:\\a", a, "http://localhost:1/")
+        .unwrap();
+    assert!(url.revision > opened.revision);
+    assert_eq!(state.preview_tabs("E:\\a").revision, url.revision);
+    let switched = state.switch_preview_tab("E:\\a", a).unwrap();
+    assert!(switched.revision > url.revision);
+    let closed = state.close_preview_tab("E:\\a", a).unwrap();
+    assert!(closed.revision > switched.revision);
+    // A refusal changes nothing.
+    assert!(state.switch_preview_tab("E:\\a", a).is_err());
+    assert_eq!(state.preview_tabs("E:\\a").revision, closed.revision);
+}

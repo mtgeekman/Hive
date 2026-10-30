@@ -701,6 +701,18 @@ export const useHive = create<HiveStore>()((set, get) => {
     if (view.kind === "session" && view.project === project && !get().previewOpen) set({ previewOpen: true });
   }
 
+  /**
+   * Core's word on a project's tabs. Each call runs as a task of its own, so an answer can land
+   * after a newer one: the highest revision stands (review F4). A change that holds only for this
+   * run says so (review F3).
+   */
+  function takeTabs(project: string, tabs: TabsView) {
+    if (tabs.unsaved) set({ error: tabs.unsaved });
+    const now = get().previewTabs[project];
+    if (now && tabs.revision < now.revision) return;
+    set({ previewTabs: { ...get().previewTabs, [project]: tabs } });
+  }
+
   /** The chips' counts, from every live state. */
   function counts(live: Record<string, LiveState>) {
     const waiting: Waiting[] = [];
@@ -1058,7 +1070,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         ),
         ipc().onPreviewUrl(previewLoading),
         ipc().onPreviewDriven(previewDriven),
-        ipc().onPreviewTabs((project, tabs) => set({ previewTabs: { ...get().previewTabs, [project]: tabs } })),
+        ipc().onPreviewTabs(takeTabs),
         ipc().onPreviewTitle((project, tab, title) =>
           set({ previewTitles: { ...get().previewTitles, [project]: { ...get().previewTitles[project], [tab]: title } } }),
         ),
@@ -1233,8 +1245,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     async loadPreviewTabs(project) {
       try {
-        const tabs = await ipc().previewTabs(project);
-        set({ previewTabs: { ...get().previewTabs, [project]: tabs } });
+        takeTabs(project, await ipc().previewTabs(project));
       } catch (e) {
         set({ error: errorText(e) });
       }
@@ -1242,7 +1253,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     async openPreviewTab(project, url, show) {
       try {
         const opened = await ipc().previewOpenTab(project, url.trim(), show);
-        set({ previewTabs: { ...get().previewTabs, [project]: opened.tabs } });
+        takeTabs(project, opened.tabs);
         return opened.tab;
       } catch (e) {
         set({ error: errorText(e) });
@@ -1255,7 +1266,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         previewShown.delete(pageKey(project, tab));
         previewLoaded.delete(pageKey(project, tab));
         previewAwaiting.delete(pageKey(project, tab));
-        set({ previewTabs: { ...get().previewTabs, [project]: tabs } });
+        takeTabs(project, tabs);
         // Closing the last tab closes the pane (decided 2026-10-29).
         if (tabs.tabs.length === 0) set({ previewOpen: false });
       } catch (e) {
@@ -1264,8 +1275,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     async switchPreviewTab(project, tab) {
       try {
-        const tabs = await ipc().previewSwitchTab(project, tab);
-        set({ previewTabs: { ...get().previewTabs, [project]: tabs } });
+        takeTabs(project, await ipc().previewSwitchTab(project, tab));
       } catch (e) {
         set({ error: errorText(e) });
       }
@@ -1279,11 +1289,11 @@ export const useHive = create<HiveStore>()((set, get) => {
         set({ previewTabs: { ...get().previewTabs, [project]: { ...view, tabs } } });
       }
       try {
-        const tabs = await ipc().previewTabUrl(project, tab, trimmed);
-        // A newer address for the tab, set meanwhile, is not undone by this answer.
-        if (tabUrl(get(), project, tab) === trimmed) set({ previewTabs: { ...get().previewTabs, [project]: tabs } });
+        takeTabs(project, await ipc().previewTabUrl(project, tab, trimmed));
       } catch (e) {
         set({ error: errorText(e) });
+        // What was shown at once was refused: the tabs go back to what core holds.
+        await get().loadPreviewTabs(project);
       }
     },
     async setPreviewTabCap(cap) {

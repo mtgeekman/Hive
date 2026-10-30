@@ -406,7 +406,7 @@ impl State {
 
     /// Changes a project's preview tabs by `edit` and keeps them: refused for a key that names
     /// no project, or as `edit` refuses. The change holds for this run even when the file cannot
-    /// be written, which the error says.
+    /// be written, so the call still answers the tabs, and `unsaved` says why (review F3).
     fn change_tabs<T>(
         &mut self,
         key: &str,
@@ -418,8 +418,11 @@ impl State {
         let mut next = self.settings.settings().clone();
         let made = edit(&mut self.tabs, &mut next)?;
         let saved = self.settings.change(|s| s.preview_tabs = next.preview_tabs);
-        let view = self.preview_tabs(key);
-        saved.map_err(|e| format!("the tabs hold until Hive closes, but were not saved: {e}"))?;
+        self.tabs.changed();
+        let mut view = self.preview_tabs(key);
+        view.unsaved = saved
+            .err()
+            .map(|e| format!("the tabs hold until Hive closes, but were not saved: {e}"));
         Ok((made, view))
     }
 

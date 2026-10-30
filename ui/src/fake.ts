@@ -100,6 +100,8 @@ export type Fake = Ipc & {
    * `previewTabs`, else from their `previews` address, as core's upgrade from version 5 does.
    */
   tabsState: Record<string, { tabs: { id: number; url: string }[]; shown: number | null }>;
+  /** Set: each tab change holds for the run and says this, as core when its file cannot be written. */
+  tabsUnsaved: string | null;
   /** The page of the tab that shows in `project`, if it has one. */
   shownPage(project: string): { url: string; shown: boolean; asked?: string | null } | undefined;
   /** The address the tab that shows in `project` keeps; `undefined` with no tabs. */
@@ -525,6 +527,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   const overviewHandlers = new Set<(o: Overview) => void>();
   const previewHandlers = new Set<(e: { project: string; tab: number; url: string; asked: string | null }) => void>();
   let nextTab = 0;
+  let tabRevision = 0;
   /** A project's tabs, read from the settings the first time (as core gives ids to kept tabs). */
   const tabsOf = (project: string) => {
     let held = fake.tabsState[project];
@@ -540,7 +543,12 @@ export function createFake(options: FakeOptions = {}): Fake {
   const tabCap = () => fake.settingsState.previewTabCap ?? 8;
   const tabsView = (project: string): TabsView => {
     const held = tabsOf(project);
-    return { tabs: held.tabs.map((t) => ({ ...t })), shown: held.shown, cap: tabCap() };
+    return { tabs: held.tabs.map((t) => ({ ...t })), shown: held.shown, cap: tabCap(), revision: tabRevision, unsaved: null };
+  };
+  /** The tabs after a change, as core answers them. */
+  const changedView = (project: string): TabsView => {
+    tabRevision += 1;
+    return { ...tabsView(project), unsaved: fake.tabsUnsaved };
   };
   const knownProject = (key: string) => {
     if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
@@ -648,6 +656,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     preview: { shown: false, project: null, url: null, at: null },
     pages: {},
     tabsState: {},
+    tabsUnsaved: null,
     shownPage(project) {
       const tab = fake.tabsState[project]?.shown;
       return tab == null ? undefined : fake.pages[pageOf(project, tab)];
@@ -1078,7 +1087,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       const tab = ++nextTab;
       const tabs = [...held.tabs, { id: tab, url: kept }];
       fake.tabsState = { ...fake.tabsState, [project]: { tabs, shown: show || held.shown === null ? tab : held.shown } };
-      return { tab, tabs: tabsView(project) };
+      return { tab, tabs: changedView(project) };
     },
     async previewCloseTab(project, tab) {
       fake.calls.push(`previewCloseTab ${project} ${tab}`);
@@ -1093,7 +1102,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       delete pages[pageOf(project, tab)];
       fake.pages = pages;
       if (fake.preview.project === project && fake.preview.tab === tab) fake.preview = { shown: false, project: null, url: null, at: null };
-      return tabsView(project);
+      return changedView(project);
     },
     async previewSwitchTab(project, tab) {
       fake.calls.push(`previewSwitchTab ${project} ${tab}`);
@@ -1101,7 +1110,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       const held = tabsOf(project);
       if (!held.tabs.some((t) => t.id === tab)) throw `this project's preview has no tab ${tab}`;
       fake.tabsState = { ...fake.tabsState, [project]: { ...held, shown: tab } };
-      return tabsView(project);
+      return changedView(project);
     },
     async previewTabUrl(project, tab, url) {
       fake.calls.push(`previewTabUrl ${project} ${tab} ${url}`);
@@ -1110,7 +1119,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       const held = tabsOf(project);
       if (!held.tabs.some((t) => t.id === tab)) throw `this project's preview has no tab ${tab}`;
       fake.tabsState = { ...fake.tabsState, [project]: { ...held, tabs: held.tabs.map((t) => (t.id === tab ? { ...t, url: kept } : t)) } };
-      return tabsView(project);
+      return changedView(project);
     },
     async setPreviewTabCap(cap) {
       fake.calls.push(`setPreviewTabCap ${cap}`);
@@ -1179,7 +1188,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       // As the shell: it shows only when the page that asked is the tab that shows.
       const shown = held.shown === from ? tab : held.shown;
       fake.tabsState = { ...fake.tabsState, [project]: { tabs: [...held.tabs, { id: tab, url }], shown } };
-      const view = tabsView(project);
+      const view = changedView(project);
       tabsHandlers.forEach((h) => h({ project, tabs: view }));
     },
     emitPreviewUrl(url, project, asked) {
@@ -1198,7 +1207,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (tab === null) {
         tab = ++nextTab;
         fake.tabsState = { ...fake.tabsState, [project]: { tabs: [{ id: tab, url: "" }], shown: tab } };
-        const view = tabsView(project);
+        const view = changedView(project);
         tabsHandlers.forEach((h) => h({ project, tabs: view }));
       }
       const key = pageOf(project, tab);

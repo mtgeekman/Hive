@@ -27,6 +27,12 @@ pub struct TabsView {
     pub shown: Option<u32>,
     /// How many tabs a project may hold.
     pub cap: u32,
+    /// How many tab changes this run came before this view: each call runs as a task of its own,
+    /// so an answer can land after a newer one, and the UI keeps the highest (review F4).
+    pub revision: u32,
+    /// Why the change this view answers holds only for this run, when the settings file could not
+    /// be written (review F3).
+    pub unsaved: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -42,6 +48,7 @@ pub struct TabView {
 pub struct Ids {
     by_project: HashMap<String, Vec<u32>>,
     next: u32,
+    revision: u32,
 }
 
 /// The cap the settings give.
@@ -135,6 +142,11 @@ impl Ids {
         ids
     }
 
+    /// A change was made: answers after it are newer than those before.
+    pub fn changed(&mut self) {
+        self.revision += 1;
+    }
+
     fn fresh(&mut self) -> u32 {
         self.next += 1;
         self.next
@@ -157,6 +169,8 @@ impl Ids {
                 .collect(),
             shown,
             cap: cap(settings),
+            revision: self.revision,
+            unsaved: None,
         }
     }
 
@@ -327,7 +341,9 @@ mod tests {
             TabsView {
                 tabs: vec![],
                 shown: None,
-                cap: PREVIEW_TAB_CAP
+                cap: PREVIEW_TAB_CAP,
+                revision: 0,
+                unsaved: None
             }
         );
     }
@@ -407,6 +423,8 @@ mod tests {
             ],
             shown: Some(7),
             cap: 8,
+            revision: 0,
+            unsaved: None,
         }
     }
 
@@ -423,6 +441,8 @@ mod tests {
             tabs: vec![],
             shown: None,
             cap: 8,
+            revision: 0,
+            unsaved: None,
         };
         assert_eq!(
             listed(&none, title, &Hosts::Any),
