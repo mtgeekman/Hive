@@ -64,9 +64,12 @@ export function PreviewGrip({ width, onDrag }: { width: number; onDrag: (share: 
           const d = drag.current;
           if (d?.pointer !== e.pointerId) return;
           // No button down: the release never reached us (the window lost the mouse), so the drag
-          // is over and keeps nothing (review finding 8).
-          if (e.buttons === 0) end();
-          else onDrag(fit(d.px + d.x - e.clientX, d.pane));
+          // is over and keeps nothing (review finding 8), and with no release to end the capture it
+          // must be let go, or the next click anywhere lands here (re-review RR1).
+          if (e.buttons === 0) {
+            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+            end();
+          } else onDrag(fit(d.px + d.x - e.clientX, d.pane));
         }}
         onPointerUp={(e) => {
           const d = drag.current;
