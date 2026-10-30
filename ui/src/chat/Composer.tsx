@@ -54,6 +54,12 @@ const typed = new Map<string, string>();
 /** What the user attached per session and has not sent, kept as the typed text is (item 51). */
 const kept = new Map<string, Attached[]>();
 
+/** Forgets what the composers keep, for a test's fresh start. */
+export function forgetComposers() {
+  typed.clear();
+  kept.clear();
+}
+
 /** Where Up has gone: the history as it was when Up was first pressed, the entry shown, the draft. */
 type Recall = { entries: string[]; at: number; draft: string };
 
@@ -192,12 +198,16 @@ export function Composer({ session }: { session: string }) {
     const message = text.trim();
     if ((message === "" && attached.length === 0) || sending || !allowed) return;
     setSending(true);
+    // What is on its way is not kept for a return while it goes, or Send would send it twice
+    // (review F10); a refusal puts it back, unless the box holds something newer.
+    typed.delete(session);
+    kept.delete(session);
     const sent = await send(session, message, attached.map((a) => a.attachment), resumeUnknown);
     setSending(false);
-    if (sent) {
-      // The user may have left while it went: what was sent is not kept for their return.
-      typed.delete(session);
-      kept.delete(session);
+    if (!sent) {
+      if (!typed.get(session)) typed.set(session, text);
+      if (attached.length > 0 && !kept.has(session)) kept.set(session, attached);
+    } else {
       last.current = message;
       setText("");
       setAttached([]);

@@ -5,7 +5,7 @@
 // the "+N older" menu, whose right-click menu shows them again. Pinned tabs drag to reorder among
 // themselves only. A hidden session that needs the user is shown again by Hive.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNow } from "../clock";
 import { Tip } from "../chrome/Tip";
 import type { LiveState, SessionSummary } from "../generated/core";
@@ -73,6 +73,8 @@ export function tabState(s: SessionSummary, live: LiveState | undefined): "waiti
 type Menu = { session: string; x: number; y: number; hidden: boolean };
 
 const NO_IDS: string[] = [];
+/** How near the menu comes to the window's edge or the preview's page. */
+const MENU_GAP = 6;
 
 export function Tabs({
   project,
@@ -129,6 +131,17 @@ export function Tabs({
       document.removeEventListener("mousedown", close);
       window.removeEventListener("keydown", key, true);
     };
+  }, [menu]);
+
+  // The right-click menu stays inside the window and off the preview's page, which nothing Hive
+  // draws can cover (review F6, as 7b.6 finding 9 for a link's menu).
+  useLayoutEffect(() => {
+    if (!menu || !menuRef.current) return;
+    const width = menuRef.current.getBoundingClientRect().width;
+    const page = document.querySelector(".preview-surface")?.getBoundingClientRect();
+    const right = page && menu.x < page.left ? page.left : window.innerWidth;
+    const left = Math.max(MENU_GAP, Math.min(menu.x, right - width - MENU_GAP));
+    if (left !== menu.x) setMenu({ ...menu, x: left });
   }, [menu]);
 
   // A hidden session that needs the user (a card) is shown again (decided 2026-10-29).

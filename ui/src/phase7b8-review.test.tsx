@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { forgetComposers } from "./chat/Composer";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -163,5 +164,126 @@ describe("F9: closing a tab", () => {
     await findTile("atlas");
     act(() => fake.emitPreviewUrl("http://localhost:3000/docs", atlas, null));
     await waitFor(() => expect(fake.keptUrl(atlas)).toBe("http://localhost:3000/docs"));
+  });
+});
+
+describe("F6: the session tab's right-click menu", () => {
+  /** The pane's surface starts at x 400, in a window 1024 wide; the menu is 140 wide. */
+  function layOut() {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.classList.contains("preview-surface")) return new DOMRect(400, 100, 500, 500);
+      if (this.classList.contains("tab-menu")) return new DOMRect(0, 0, 140, 80);
+      return new DOMRect(0, 0, 10, 10);
+    });
+  }
+  const rightClick = (x: number) => fireEvent.contextMenu(screen.getByRole("tab", { name: /atlas session 1/ }), { clientX: x, clientY: 100 });
+  const menu = () => screen.getByRole("menu", { name: "Session tab" });
+
+  test("keeps off the preview's page", async () => {
+    await paneWith(["http://localhost:3000/"]);
+    await screen.findByRole("tab", { name: /atlas session 1/ });
+    layOut();
+    rightClick(350);
+    await waitFor(() => expect(menu().style.left).toBe("254px"));
+  });
+
+  test("stays inside the window, and where the pointer was when it fits", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await screen.findByRole("tab", { name: /atlas session 1/ });
+    layOut();
+    rightClick(1000);
+    await waitFor(() => expect(menu().style.left).toBe("878px"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    rightClick(200);
+    await waitFor(() => expect(menu().style.left).toBe("200px"));
+  });
+});
+
+describe("F8: the commands dialog before the notes are read", () => {
+  async function dialog() {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    fireEvent.click(await screen.findByRole("button", { name: "Commands" }));
+    return screen.findByRole("dialog", { name: "Commands for atlas" });
+  }
+
+  test("says they are being read", async () => {
+    fake.notes = () => new Promise(() => {});
+    const box = await dialog();
+    expect(within(box).getByText(/Reading the notes/)).toBeDefined();
+    fireEvent.click(within(box).getByRole("button", { name: /Close/ }));
+    expect(screen.queryByRole("dialog", { name: "Commands for atlas" })).toBeNull();
+  });
+
+  test("says why when they could not be read", async () => {
+    fake.notes = () => Promise.reject(new Error("no such disk"));
+    const box = await dialog();
+    await within(box).findByText(/Hive could not read the notes: .*no such disk/);
+    expect(within(box).queryByRole("button", { name: "Add command" })).toBeNull();
+  });
+});
+
+describe("F10: a message still on its way", () => {
+  async function composerOn() {
+    forgetComposers();
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s0" }));
+    const picker = screen.getByLabelText("Attach files");
+    fireEvent.change(picker, { target: { files: [new File(["hello"], "shot.txt", { type: "text/plain" })] } });
+    await screen.findByRole("list", { name: "Attachments" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "on my way" } });
+  }
+  async function away() {
+    fireEvent.click(screen.getByRole("tab", { name: /cinder session 2/ }));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s1" }));
+  }
+  async function back() {
+    fireEvent.click(screen.getByRole("tab", { name: /cinder session 1/ }));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s0" }));
+  }
+  const message = () => (screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value;
+  const attachments = () => screen.queryByRole("list", { name: "Attachments" });
+
+  test("is not given back on a return before it answers", async () => {
+    let land = () => {};
+    const send = fake.send.bind(fake);
+    fake.send = async (...args) => {
+      await new Promise<void>((r) => (land = r));
+      return send(...args);
+    };
+    await composerOn();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await away();
+    await back();
+    expect(message()).toBe("");
+    expect(attachments()).toBeNull();
+    await act(async () => land());
+    expect(message()).toBe("");
+  });
+
+  test("refused while the user is away, it is there on the return", async () => {
+    let refuse = () => {};
+    fake.send = () => new Promise((_, no) => (refuse = () => no(new Error("no process"))));
+    await composerOn();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await away();
+    await act(async () => refuse());
+    await back();
+    expect(message()).toBe("on my way");
+    expect(attachments()!.textContent).toContain("shot.txt");
+  });
+
+  test("refused with the user there, it stays, and a switch keeps it", async () => {
+    fake.send = () => Promise.reject(new Error("no process"));
+    await composerOn();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(useHive.getState().error).toContain("no process"));
+    expect(message()).toBe("on my way");
+    await away();
+    await back();
+    expect(message()).toBe("on my way");
+    expect(attachments()).not.toBeNull();
   });
 });

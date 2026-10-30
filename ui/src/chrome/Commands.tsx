@@ -8,7 +8,7 @@
 // the row's menu, then the dialog, after anything over the window. A session proposes the same
 // changes through Hive's project tools.
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { ProjectCommand } from "../generated/core";
 import { useHive } from "../store";
 import { Tip } from "./Tip";
@@ -32,12 +32,45 @@ type Draft = { was: string | null; name: string; command: string; description: s
 
 const NO_COMMANDS: ProjectCommand[] = [];
 
-/** The dialog, while it is open on `project`, over the window. */
+/**
+ * The dialog, while it is open on `project`, over the window. Until the notes are read it only
+ * says so (review F8, as the notes panel): opened, it hides the preview's page and takes Esc, so
+ * it must show.
+ */
 export function CommandsDialog({ project, name }: { project: string; name: string }) {
   const open = useHive((s) => s.commandsOpen === project);
   const read = useHive((s) => s.notes !== null);
-  if (!open || !read) return null;
+  const failed = useHive((s) => s.notesFailed);
+  if (!open) return null;
+  if (!read) {
+    return (
+      <Frame name={name}>
+        <p className={failed === null ? "notes-empty" : "notes-problem"}>
+          {failed === null ? "Reading the notes\u2026" : `Hive could not read the notes: ${failed}`}
+        </p>
+      </Frame>
+    );
+  }
   return <Dialog project={project} name={name} />;
+}
+
+/** The dialog's frame: its title, what else its head holds, Close, and what it shows. */
+function Frame({ name, head, children }: { name: string; head?: ReactNode; children: ReactNode }) {
+  const closeCommands = useHive((s) => s.closeCommands);
+  return (
+    <div className="dialog-backdrop">
+      <section className="dialog commands-dialog" role="dialog" aria-modal="true" aria-label={`Commands for ${name}`}>
+        <div className="commands-head">
+          <h2>Commands</h2>
+          {head}
+          <button type="button" className="button commands-close" onClick={closeCommands}>
+            Close <kbd>Esc</kbd>
+          </button>
+        </div>
+        {children}
+      </section>
+    </div>
+  );
 }
 
 function Dialog({ project, name }: { project: string; name: string }) {
@@ -76,93 +109,89 @@ function Dialog({ project, name }: { project: string; name: string }) {
     });
 
   return (
-    <div className="dialog-backdrop">
-      <section className="dialog commands-dialog" role="dialog" aria-modal="true" aria-label={`Commands for ${name}`}>
-        <div className="commands-head">
-          <h2>Commands</h2>
-          <Tip text="Run types the command; with this on it also presses Enter">
-            <label className="commands-enter">
-              <input type="checkbox" checked={pressEnter} onChange={(e) => void save(commands, e.target.checked)} />
-              Run presses Enter
-            </label>
-          </Tip>
-          <button type="button" className="button commands-close" onClick={closeCommands}>
-            Close <kbd>Esc</kbd>
-          </button>
-        </div>
-        {problem !== null && <p className="notes-problem">{problem}</p>}
-        {commands.length === 0 && draft?.was !== null && <p className="notes-empty">No commands yet.</p>}
-        <ul className="commands-rows" aria-label="Commands">
-          {commands.map((c, i) =>
-            draft !== null && draft.was === c.name ? (
-              <li key={c.name}>
-                <CommandForm draft={draft} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
-              </li>
-            ) : (
-              <li key={c.name} className="command-row" role="group" aria-label={`Command ${c.name}`}>
-                <div className="command-main">
-                  {c.description ? (
-                    <Tip text={c.description}>
-                      <button
-                        type="button"
-                        className="command-chip mono"
-                        aria-expanded={unfolded.has(c.name)}
-                        onClick={() => fold(c.name)}
-                      >
-                        {c.name}
-                      </button>
-                    </Tip>
-                  ) : (
-                    <span className="command-chip mono plain">{c.name}</span>
-                  )}
-                  <div className="command-line">
-                    <pre className="card-subject mono" aria-label="Command line">
-                      {c.command}
-                    </pre>
-                    <CopyCommand command={c.command} />
-                  </div>
-                  <Tip text="Run in the project's terminal">
+    <Frame
+      name={name}
+      head={
+        <Tip text="Run types the command; with this on it also presses Enter">
+          <label className="commands-enter">
+            <input type="checkbox" checked={pressEnter} onChange={(e) => void save(commands, e.target.checked)} />
+            Run presses Enter
+          </label>
+        </Tip>
+      }
+    >
+      {problem !== null && <p className="notes-problem">{problem}</p>}
+      {commands.length === 0 && draft?.was !== null && <p className="notes-empty">No commands yet.</p>}
+      <ul className="commands-rows" aria-label="Commands">
+        {commands.map((c, i) =>
+          draft !== null && draft.was === c.name ? (
+            <li key={c.name}>
+              <CommandForm draft={draft} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
+            </li>
+          ) : (
+            <li key={c.name} className="command-row" role="group" aria-label={`Command ${c.name}`}>
+              <div className="command-main">
+                {c.description ? (
+                  <Tip text={c.description}>
                     <button
                       type="button"
-                      className="button accent"
-                      onClick={() => {
-                        closeCommands();
-                        runCommand(project, c.command, pressEnter);
-                      }}
+                      className="command-chip mono"
+                      aria-expanded={unfolded.has(c.name)}
+                      onClick={() => fold(c.name)}
                     >
-                      Run
+                      {c.name}
                     </button>
                   </Tip>
-                  <RowMenu
-                    name={c.name}
-                    open={menu === c.name}
-                    setOpen={(on) => setMenu(on ? c.name : null)}
-                    first={i === 0}
-                    last={i === commands.length - 1}
-                    onEdit={() => setDraft({ was: c.name, ...c })}
-                    onRemove={() => {
-                      void save(
-                        commands.filter((other) => other.name !== c.name),
-                        pressEnter,
-                      );
-                    }}
-                    onMove={(by) => move(i, by)}
-                  />
+                ) : (
+                  <span className="command-chip mono plain">{c.name}</span>
+                )}
+                <div className="command-line">
+                  <pre className="card-subject mono" aria-label="Command line">
+                    {c.command}
+                  </pre>
+                  <CopyCommand command={c.command} />
                 </div>
-                {c.description && unfolded.has(c.name) && <p className="command-description">{c.description}</p>}
-              </li>
-            ),
-          )}
-        </ul>
-        {draft !== null && draft.was === null ? (
-          <CommandForm draft={draft} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
-        ) : (
-          <button type="button" className="button commands-add" onClick={() => setDraft({ was: null, name: "", command: "", description: "" })}>
-            Add command
-          </button>
+                <Tip text="Run in the project's terminal">
+                  <button
+                    type="button"
+                    className="button accent"
+                    onClick={() => {
+                      closeCommands();
+                      runCommand(project, c.command, pressEnter);
+                    }}
+                  >
+                    Run
+                  </button>
+                </Tip>
+                <RowMenu
+                  name={c.name}
+                  open={menu === c.name}
+                  setOpen={(on) => setMenu(on ? c.name : null)}
+                  first={i === 0}
+                  last={i === commands.length - 1}
+                  onEdit={() => setDraft({ was: c.name, ...c })}
+                  onRemove={() => {
+                    void save(
+                      commands.filter((other) => other.name !== c.name),
+                      pressEnter,
+                    );
+                  }}
+                  onMove={(by) => move(i, by)}
+                />
+              </div>
+              {c.description && unfolded.has(c.name) && <p className="command-description">{c.description}</p>}
+            </li>
+          ),
         )}
-      </section>
-    </div>
+      </ul>
+      {draft !== null && draft.was === null ? (
+        <CommandForm draft={draft} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
+      ) : (
+        <button type="button" className="button commands-add" onClick={() => setDraft({ was: null, name: "", command: "", description: "" })}>
+          Add command
+        </button>
+      )}
+    </Frame>
   );
 }
 
