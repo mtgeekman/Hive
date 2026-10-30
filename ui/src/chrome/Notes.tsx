@@ -239,7 +239,7 @@ function Panel({ project, name }: { project: string; name: string }) {
   );
 }
 
-/** The Notes tab: the wiki link's field, then the notes, rendered or in their editor. */
+/** The panel's body: the wiki link's field, then the notes, rendered or in their editor. */
 function NotesTab(props: {
   link: string;
   setLink: (link: string) => void;

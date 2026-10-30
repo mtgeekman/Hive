@@ -4,7 +4,7 @@
 // the line exactly as Run types it with Copy, Run and a "..." menu (Edit, Remove, Move up, Move
 // down). The description is hidden: the chip's tooltip shows it, and a click on the chip unfolds
 // it under the line. Run types the line into the project's terminal, pressing Enter or not as the
-// header's switch says for the project, and closes the dialog so the terminal shows. Esc closes
+// dialog's "Run presses Enter" switch says for the project, and closes the dialog so the terminal shows. Esc closes
 // the row's menu, then the dialog, after anything over the window. A session proposes the same
 // changes through Hive's project tools.
 

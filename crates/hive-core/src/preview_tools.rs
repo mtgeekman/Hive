@@ -4,7 +4,8 @@
 //! (probe p36 on 2.1.311). This module is the server's words: its tool list and each call's
 //! arguments read into a [`PreviewTool`]; the handshake and a call's result are
 //! [`crate::host_server`]'s, which the project's server speaks too.
-//! The engine routes the calls ([`crate::engine`]); the shell runs them on the project's page.
+//! The engine routes the calls ([`crate::engine`]); the shell runs them on a page of the project's
+//! preview.
 //!
 //! Since Phase 7b.8 (item 52, decided 2026-10-29) a project's preview holds tabs: each page tool
 //! takes an optional `tab` (an id from `list_tabs`; without it, the tab the user sees), and four

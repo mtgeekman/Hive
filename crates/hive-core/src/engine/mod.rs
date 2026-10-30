@@ -392,8 +392,8 @@ pub enum SiteAnswer {
     Always,
 }
 
-/// A preview tool call for the shell to run on the session's project's page (Phase 7b.6), and
-/// answer with [`Engine::preview_done`].
+/// A preview tool call for the shell to run on a page of the session's project's preview (Phase
+/// 7b.6), and answer with [`Engine::preview_done`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreviewCall {
     pub session: String,

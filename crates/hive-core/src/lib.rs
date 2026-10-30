@@ -4,7 +4,8 @@
 //! Hive view's model ([`overview`]),
 //! the Focus view's ([`focus`]) and the window state the shell holds ([`state`]), the session
 //! engine that runs Hive's own `claude` processes ([`engine`], with the warm pool's policy), the
-//! preview pane's tools for those processes ([`preview_tools`]), the project's notes as tools for
+//! preview pane's tools for those processes ([`preview_tools`]) and the tabs they and the user's
+//! strip share ([`preview_tabs`]), the project's notes as tools for
 //! them ([`project_tools`], which speaks through [`host_server`] as the preview's tools do) and the
 //! projects' terminals ([`terminal`]).
 //!

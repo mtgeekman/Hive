@@ -1,4 +1,4 @@
-// What the preview tools run in a project's page (Phase 7b.6, item 34): the shell evaluates this
+// What the preview tools run in a tab's page (Phase 7b.6, item 34): the shell evaluates this
 // object and calls one of its functions with the call's arguments, and the function answers a
 // value WebView2 hands back as JSON. A failure is answered as { error }, since WebView2 drops a
 // script's exceptions. Every call first asks `gate` in the same script, so the page cannot change

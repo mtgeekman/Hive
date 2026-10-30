@@ -4,14 +4,17 @@
 //! view keeps free beside the conversation: made when the tab first shows or a session first calls
 //! a tool on it, hidden while another tab or project shows, closed with its tab or when the user
 //! closes the pane (decided 2026-10-28). A page loads only http and https (the spec's pillar 3
-//! amendments of 2026-10-27 and 2026-10-28), refuses any other scheme it navigates to, and says
-//! each address it loads to the main webview as `preview-url`, with its project. A page cannot
+//! amendments of 2026-10-27 and 2026-10-28), refuses any other scheme it navigates to, opens a
+//! new window it asks for as a new tab, and says each address it loads to the main webview as
+//! `preview-url` and each title it takes as `preview-title`, with its project and tab. A page cannot
 //! call Hive's commands: the shell's invoke handler refuses a call from any webview but `main`
 //! ([`may_invoke`], review RV1), and the capability names the main webview, not the window, so a
 //! page gets no grant either.
 //!
-//! The tools ([`run`]) act on the calling session's project's shown tab's page, shown or hidden: navigate,
-//! read the page, click, type, the console, a script on a local page, and a screenshot. Each runs
+//! The tools ([`run`]) act on a page of the calling session's project's preview, the tab the call
+//! names else the one that shows, shown or hidden: navigate, read the page, click, type, the
+//! console, a script on a local page, and a screenshot; four more list, open, close and switch the
+//! project's tabs (`tab_tool`), which tell the UI as `preview-tabs`. Each page tool runs
 //! Hive's own script in the page (`preview_page.js`) through Tauri's `eval_with_callback`, which
 //! first checks the page is on a host the session may open (7b.6 review finding 2); the
 //! screenshot is WebView2's own, in `hive-platform`, reached from the one `cfg(windows)` site the
@@ -41,7 +44,7 @@ use crate::preview_nav::{Nav, same_document};
 
 /// Hive's own page: the one webview whose calls the shell takes.
 pub const MAIN: &str = "main";
-/// A project's page is `preview-<n>`: unlike `main`, no capability names it.
+/// A tab's page is `preview-<n>`: unlike `main`, no capability names it.
 const PAGE: &str = "preview-";
 
 /// Whether a call from the webview `label` reaches Hive's commands: only Hive's own page's
@@ -53,7 +56,7 @@ pub fn may_invoke(label: &str) -> bool {
 
 /// The event that says the address a tab's page is loading, to the main webview only.
 pub const URL_EVENT: &str = "preview-url";
-/// A session's call took its project's page somewhere (Phase 7b.6): the UI keeps the address and
+/// A session's call took a tab's page somewhere (Phase 7b.6): the UI keeps the address and
 /// opens the pane if that project shows.
 pub const DRIVEN_EVENT: &str = "preview-driven";
 /// The shell changed a project's tabs (Phase 7b.8: a session's call opened one): the UI takes
@@ -521,8 +524,8 @@ pub async fn preview_go(
     }
 }
 
-/// Runs a session's preview tool call on its project's page and gives the engine what it came
-/// to: the call's result, which the session's model reads.
+/// Runs a session's preview tool call on a page of its project's preview and gives the engine
+/// what it came to: the call's result, which the session's model reads.
 pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
     let cwd = call.cwd.clone();
     let project = hive

@@ -494,7 +494,7 @@ export function href(address: string): string | null {
   }
 }
 
-/** Each project's page's address as it last said it was loading. */
+/** Each tab's page's address as it last said it was loading, by `pageKey`. */
 const previewLoaded = new Map<string, string | null>();
 
 /** A tab's page's key in the maps below: its project and its id (Phase 7b.8). */
@@ -516,10 +516,10 @@ export function shownTab(state: Pick<HiveStore, "previewTabs">, project: string)
   const tab = view?.tabs.find((t) => t.id === view.shown);
   return tab ? { tab: tab.id, url: tab.url === "" ? null : tab.url } : null;
 }
-/** The address each project's page is being taken to, until it says it is loading it. */
+/** The address each tab's page is being taken to, until it says it is loading it. */
 const previewAwaiting = new Map<string, string | null>();
 /**
- * The address each project's page was last shown at or reached by itself (a load, a session's
+ * The address each tab's page was last shown at or reached by itself (a load, a session's
  * call): a show at it again only shows the page (7b.6 re-review RR4, third round T1).
  */
 const previewShown = new Map<string, string>();
@@ -669,10 +669,10 @@ export const useHive = create<HiveStore>()((set, get) => {
   }
 
   /**
-   * A project's page says it is loading `url` (a link followed, a redirect, a session's call):
-   * the project keeps the address, so its pane opens there next, unless the pane is taking the
-   * page elsewhere and this is the page before (re-review RR1). Each page names its project
-   * (Phase 7b.6), so the address goes to that project, shown or not (7b.5 review RV4).
+   * A tab's page says it is loading `url` (a link followed, a redirect, a session's call): the
+   * tab keeps the address, so its pane opens there next, unless the pane is taking the page
+   * elsewhere and this is the page before (re-review RR1). Each page names its project and tab
+   * (Phase 7b.6, 7b.8), so the address goes to that tab, shown or not (7b.5 review RV4).
    */
   function previewLoading(project: string, tab: number, url: string, asked: string | null) {
     const key = pageKey(project, tab);

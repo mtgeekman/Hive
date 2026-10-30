@@ -1,9 +1,9 @@
 // The preview pane beside a session (Phase 7b.5, enhancement preview-pane): a browser for an http
 // or https address the user gives (a dev server, docs, staging), the project's last one kept
-// (decided 2026-10-27, with pillar 3's amendment of that day). Each project has its own page
-// (Phase 7b.6), a WebView2 the shell lays over `.preview-surface`; this draws the bar above it and
-// tells the shell where the surface is. A session's preview tools drive the same page, shown or
-// hidden. The page is a native surface over Hive's, so nothing Hive draws can cover it: while the
+// (decided 2026-10-27, with pillar 3's amendment of that day). Each tab has its own page (Phase
+// 7b.6 gave each project one), a WebView2 the shell lays over `.preview-surface`; this draws the
+// bar above it and tells the shell where the surface is. A session's preview tools drive the same
+// pages, shown or hidden. The page is a native surface over Hive's, so nothing Hive draws can cover it: while the
 // settings page, Ctrl K, the close dialog, an image or a link's menu covers the window, the pane is
 // hidden, and shown again after. The store keeps each tab's address as its page says it loads.
 //
@@ -171,7 +171,8 @@ export function PreviewPane({ project }: { project: string }) {
   // close, for a tab core no longer holds (review F9, as RV2 for a show and a hide).
   const closeTab = (id: number) => void inOrder(() => closePreviewTab(project, id));
 
-  // The close button closes the project's page (decided 2026-10-28); going elsewhere only hides it.
+  // The close button closes the project's pages, keeping its tabs (decided 2026-10-28); going
+  // elsewhere only hides them.
   const close = () => {
     void inOrder(() => ipc().previewClose(project));
     setPreviewOpen(false);
