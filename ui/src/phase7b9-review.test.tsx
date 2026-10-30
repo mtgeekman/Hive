@@ -209,3 +209,55 @@ describe("finding 9: the changed file's open mark", () => {
     expect(row.className).toContain("open");
   });
 });
+
+describe("re-review RR1: a drag whose release was never heard lets go of the mouse", () => {
+  /** A grip that holds a capture, as a real one does: `fireEvent` under jsdom has none. */
+  function capturing(grip: HTMLElement) {
+    const release = vi.fn();
+    grip.setPointerCapture = vi.fn();
+    grip.hasPointerCapture = () => true;
+    grip.releasePointerCapture = release;
+    return release;
+  }
+
+  test("the divider", async () => {
+    await open("atlas");
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const grip = screen.getByRole("separator", { name: "Preview width" });
+    const release = capturing(grip);
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 550 });
+    fireEvent.pointerMove(grip, { buttons: 0, pointerId: 1, clientX: 300 });
+    expect(release).toHaveBeenCalledWith(1);
+  });
+
+  test("the composer's grip", async () => {
+    await open("cinder");
+    const grip = screen.getByRole("separator", { name: "Message box height" });
+    const release = capturing(grip);
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientY: 500 });
+    fireEvent.pointerMove(grip, { buttons: 0, pointerId: 1, clientY: 300 });
+    expect(release).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("re-review RR2: the strip scrolled by the wheel", () => {
+  test("stays put when background activity reorders the tabs", async () => {
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    await open("cinder");
+    const strip = screen.getByRole("tablist", { name: "Sessions in this project" });
+    const names = () => within(strip).getAllByRole("tab").map((t) => t.textContent);
+    const before = names();
+    into.mockClear();
+    const shown = useHive.getState().overview!;
+    act(() =>
+      fake.emitOverview({
+        ...shown,
+        revision: shown.revision + 1,
+        tiles: shown.tiles.map((t) => (t.name === "cinder" ? { ...t, sessions: [...t.sessions].reverse() } : t)),
+      }),
+    );
+    await waitFor(() => expect(names()).not.toEqual(before));
+    expect(into).not.toHaveBeenCalled();
+  });
+});

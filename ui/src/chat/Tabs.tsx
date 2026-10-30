@@ -116,10 +116,11 @@ export function Tabs({
   const suppressClick = useRef(false);
   const { shown, pins, older, hidden } = tabsFor(sessions, current, pinned, hiddenIds);
 
-  // The tab showing stays in view, the scrollbar being hidden: when it changes, when the tabs move
-  // around it, and when the strip narrows, as the preview's divider makes it (review finding 7).
-  const order = shown.map((s) => s.id).join();
-  useEffect(() => inView(strip.current), [current, order]);
+  // The tab showing stays in view, the scrollbar being hidden: when it changes, when the pins move
+  // it, and when the strip narrows, as the preview's divider makes it (review finding 7). Not when
+  // background activity reorders the newest, which would undo the user's wheel (re-review RR2).
+  const pinOrder = pinned.join();
+  useEffect(() => inView(strip.current), [current, pinOrder]);
   useEffect(() => {
     const el = strip.current;
     if (!el || typeof ResizeObserver === "undefined") return;
