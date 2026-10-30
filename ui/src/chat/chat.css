@@ -2291,6 +2291,19 @@
   cursor: grab;
 }
 
+.tab.dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.tab.drop-before {
+  box-shadow: -2px 0 0 var(--blue);
+}
+
+.tab.drop-after {
+  box-shadow: 2px 0 0 var(--blue);
+}
+
 .tab-pin {
   width: 6px;
   height: 6px;

@@ -3,7 +3,8 @@
 // `TAB_COUNT` tabs, the one showing always among them, and the rest behind "+N older". A tab's
 // right-click menu pins, unpins and hides it (item 47); the hidden ones are listed at the foot of
 // the "+N older" menu, whose right-click menu shows them again. Pinned tabs drag to reorder among
-// themselves only. A hidden session that needs the user is shown again by Hive.
+// themselves only, by pointer events as the rail's hexes: HTML5 drag and drop does not reach a page
+// in Tauri's webview on Windows. A hidden session that needs the user is shown again by Hive.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNow } from "../clock";
@@ -11,7 +12,9 @@ import { Tip } from "../chrome/Tip";
 import type { LiveState, SessionSummary } from "../generated/core";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
+import { DRAG_THRESHOLD } from "../hive/geometry";
 import { needsYou } from "./live";
+import { movedPins, pinDrop } from "./railRules";
 
 export const TAB_COUNT = 6;
 
@@ -69,6 +72,9 @@ export function tabState(s: SessionSummary, live: LiveState | undefined): "waiti
   return s.live === "busy" ? "running" : s.live === "idle" ? "live" : "idle";
 }
 
+/** A pinned tab being dragged, and where it would land: before that tab, or last (`null`). */
+type PinDrag = { session: string; pointerId: number; startX: number; moved: boolean; before: string | null | undefined };
+
 /** A right-click menu on a tab or a hidden session, where the pointer was. */
 type Menu = { session: string; x: number; y: number; hidden: boolean };
 
@@ -100,7 +106,9 @@ export function Tabs({
   const [menu, setMenu] = useState<Menu | null>(null);
   const olderRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const dragged = useRef<string | null>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<PinDrag | null>(null);
+  const suppressClick = useRef(false);
   const { shown, pins, older, hidden } = tabsFor(sessions, current, pinned, hiddenIds);
 
   // A press anywhere outside the older menu closes it.
@@ -156,19 +164,40 @@ export function Tabs({
   const allPins = pinned.filter((id) => sessions.some((s) => s.id === id));
   const isPinned = (id: string) => allPins.includes(id);
 
-  /** Moves the pinned tab dragged to where the pinned tab `onto` is. */
-  const drop = (onto: string) => {
-    const from = dragged.current;
-    dragged.current = null;
-    if (from === null || from === onto) return;
-    const order = allPins.filter((id) => id !== from);
-    order.splice(allPins.indexOf(onto), 0, from);
-    void setSessionPins(project, order);
+  const pinnedTabs = () =>
+    [...(strip.current?.querySelectorAll<HTMLElement>(".tab.pinned") ?? [])].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { key: el.dataset.session!, mid: r.left + r.width / 2 };
+    });
+  const onTabPointerDown = (session: string, pin: boolean, e: React.PointerEvent<HTMLButtonElement>) => {
+    suppressClick.current = false;
+    if (e.button !== 0 || !pin) return;
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // A synthetic pointer cannot be captured; the drag still follows its events.
+    }
+    setDrag({ session, pointerId: e.pointerId, startX: e.clientX, moved: false, before: undefined });
+  };
+  const onTabPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (!drag.moved && Math.abs(e.clientX - drag.startX) < DRAG_THRESHOLD) return;
+    const before = pinDrop(pinnedTabs(), e.clientX);
+    if (!drag.moved || before !== drag.before) setDrag({ ...drag, moved: true, before });
+  };
+  const onTabPointerUp = (e: React.PointerEvent<HTMLButtonElement>, dropped: boolean) => {
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    setDrag(null);
+    if (!drag.moved) return;
+    suppressClick.current = true;
+    if (!dropped || drag.before === undefined) return;
+    const order = movedPins(allPins, drag.session, drag.before);
+    if (order.some((id, i) => id !== allPins[i])) void setSessionPins(project, order);
   };
 
   return (
     <div className="tabs-bar">
-      <div className="tabs" role="tablist" aria-label="Sessions in this project">
+      <div ref={strip} className="tabs" role="tablist" aria-label="Sessions in this project">
         {root && (
           <Tip text="New session">
             <button type="button" className="tab tab-new" aria-label="New session" onClick={() => newSession(project, root)}>
@@ -185,19 +214,24 @@ export function Tabs({
                 type="button"
                 role="tab"
                 aria-selected={s.id === current}
-                className={`tab${s.id === current ? " current" : ""}${pin ? " pinned" : ""}`}
-                draggable={pin}
-                onDragStart={pin ? (e) => {
-                  dragged.current = s.id;
-                  e.dataTransfer?.setData("text/plain", s.id);
-                } : undefined}
-                onDragOver={pin ? (e) => dragged.current !== null && e.preventDefault() : undefined}
-                onDrop={pin ? (e) => {
-                  e.preventDefault();
-                  drop(s.id);
-                } : undefined}
-                onDragEnd={() => (dragged.current = null)}
-                onClick={() => openSession(project, s.id)}
+                className={`tab${s.id === current ? " current" : ""}${pin ? " pinned" : ""}${
+                  drag?.moved && drag.session === s.id ? " dragging" : ""
+                }${drag?.moved && drag.before === s.id ? " drop-before" : ""}${
+                  drag?.moved && drag.before === null && i === pins - 1 ? " drop-after" : ""
+                }`}
+                data-session={s.id}
+                onPointerDown={(e) => onTabPointerDown(s.id, pin, e)}
+                onPointerMove={onTabPointerMove}
+                onPointerUp={(e) => onTabPointerUp(e, true)}
+                onPointerCancel={(e) => onTabPointerUp(e, false)}
+                onClick={() => {
+                  // The click a drag ends in is no click.
+                  if (suppressClick.current) {
+                    suppressClick.current = false;
+                    return;
+                  }
+                  openSession(project, s.id);
+                }}
                 onContextMenu={(e) => showMenu(e, s.id, false)}
               >
                 <span className={`tab-dot ${dot}${dot === "running" ? " pulse" : ""}`} aria-hidden="true" />

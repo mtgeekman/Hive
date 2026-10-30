@@ -266,29 +266,65 @@ describe("item 46 and 47 in the chat: the tab's right-click menu", () => {
     expect(fake.settingsState.pinnedSessions["E:\\dev\\cinder"]).toBeUndefined();
   });
 
-  test("pinned tabs drag to reorder among themselves, and an unpinned one does not move them", async () => {
+  /** Lays each tab out a hundred pixels wide, left to right, as the strip draws them. */
+  function layOutTabs() {
+    return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const at = [...document.querySelectorAll(".tab")].indexOf(this);
+      return new DOMRect(Math.max(at, 0) * 100, 0, 100, 44);
+    });
+  }
+  const dragTab = (name: RegExp, from: number, to: number, button = 0) => {
+    const tab = screen.getByRole("tab", { name });
+    fireEvent.pointerDown(tab, { button, pointerId: 1, clientX: from, clientY: 10 });
+    fireEvent.pointerMove(tab, { pointerId: 1, clientX: to, clientY: 10 });
+    fireEvent.pointerUp(tab, { button, pointerId: 1, clientX: to, clientY: 10 });
+    // A browser sends a click for the left button only.
+    if (button === 0) fireEvent.click(tab);
+  };
+  const atlasPins = () => fake.settingsState.pinnedSessions["E:\\dev\\cinder"];
+
+  // By pointer events, as the rail's hexes: HTML5 drag and drop never reaches a page in Tauri's
+  // webview on Windows (the user's check 46.2, 2026-10-30), though events fired by hand did.
+  test("pinned tabs drag to reorder among themselves by the pointer, and an unpinned one does not move them", async () => {
     await cinder();
     for (const name of [/cinder session 2/, /cinder session 3/]) {
       fireEvent.contextMenu(screen.getByRole("tab", { name }));
       fireEvent.click(menuItem("Pin"));
     }
-    await waitFor(() => expect(tabNames().slice(0, 2)).toEqual(["cinder session 2", "cinder session 3"]));
-    fireEvent.dragStart(screen.getByRole("tab", { name: /cinder session 3/ }));
-    fireEvent.drop(screen.getByRole("tab", { name: /cinder session 2/ }));
+    await waitFor(() => expect(tabNames()).toEqual(["cinder session 2", "cinder session 3", "cinder session 1"]));
+    const rects = layOutTabs();
+    // The "+" is the first tab, so session 2 is at 100 to 200 and session 3 at 200 to 300.
+    dragTab(/cinder session 3/, 250, 120);
     await waitFor(() => expect(tabNames()).toEqual(["cinder session 3", "cinder session 2", "cinder session 1"]));
+    expect(atlasPins()).toEqual(["cinder-s2", "cinder-s1"]);
+    // The drag was no click: the session showing stays.
+    expect(useHive.getState().view).toMatchObject({ session: "cinder-s0" });
 
-    // An unpinned tab is not draggable, and a drop on it moves nothing.
+    // Past the last pin, it goes to the end of the pins.
+    dragTab(/cinder session 3/, 150, 900);
+    await waitFor(() => expect(atlasPins()).toEqual(["cinder-s1", "cinder-s2"]));
+
+    // An unpinned tab does not drag, a right button does not, and a move under the threshold is a click.
     const unpinned = screen.getByRole("tab", { name: /cinder session 1/ });
-    expect(unpinned.getAttribute("draggable")).toBe("false");
-    const second = screen.getByRole("tab", { name: /cinder session 2/ });
-    fireEvent.dragStart(second);
-    fireEvent.drop(unpinned);
-    // As a browser does: the drag ends on the tab it started from, wherever it was dropped.
-    fireEvent.dragEnd(second);
-    fireEvent.dragStart(unpinned);
-    fireEvent.drop(screen.getByRole("tab", { name: /cinder session 3/ }));
-    expect(tabNames()).toEqual(["cinder session 3", "cinder session 2", "cinder session 1"]);
-    expect(fake.settingsState.pinnedSessions["E:\\dev\\cinder"]).toEqual(["cinder-s2", "cinder-s1"]);
+    fireEvent.pointerDown(unpinned, { button: 0, pointerId: 1, clientX: 350, clientY: 10 });
+    fireEvent.pointerMove(unpinned, { pointerId: 1, clientX: 120, clientY: 10 });
+    expect(document.querySelector(".tab.dragging")).toBeNull();
+    fireEvent.pointerUp(unpinned, { button: 0, pointerId: 1, clientX: 120, clientY: 10 });
+    expect(atlasPins()).toEqual(["cinder-s1", "cinder-s2"]);
+    dragTab(/cinder session 3/, 250, 120, 2);
+    expect(atlasPins()).toEqual(["cinder-s1", "cinder-s2"]);
+    dragTab(/cinder session 3/, 250, 251);
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s2" }));
+    expect(atlasPins()).toEqual(["cinder-s1", "cinder-s2"]);
+
+    // A drag the system cancels moves nothing.
+    const tab = screen.getByRole("tab", { name: /cinder session 3/ });
+    fireEvent.pointerDown(tab, { button: 0, pointerId: 1, clientX: 250, clientY: 10 });
+    fireEvent.pointerMove(tab, { pointerId: 1, clientX: 120, clientY: 10 });
+    fireEvent.pointerCancel(tab, { pointerId: 1, clientX: 120, clientY: 10 });
+    await act(async () => {});
+    expect(atlasPins()).toEqual(["cinder-s1", "cinder-s2"]);
+    rects.mockRestore();
   });
 
   test("Hide takes a tab to the older menu's Hidden section, whose right-click menu shows it again", async () => {
