@@ -111,6 +111,7 @@ const NO_SETTINGS: Settings = {
   previews: {},
   terminalKey: null,
   composerHeight: null,
+  previewWidth: null,
   linkClick: "browser",
   openSites: [],
   folded: {},
@@ -356,6 +357,10 @@ export type HiveStore = {
   setTerminalKey(combo: string | null): Promise<string | null>;
   /** The composer's height as dragged; `null` for its default. */
   setComposerHeight(px: number | null): Promise<void>;
+  /** The preview pane's share of the chat's width, one for all projects; `null` for its default. */
+  setPreviewWidth(share: number | null): Promise<void>;
+  /** Clears the banner's notice, by its text, for this run. */
+  dismissNotice(notice: string): Promise<void>;
   /** Where a plain click on a chat link opens it. */
   setLinkClick(click: LinkClick): Promise<void>;
   /** Asks for the folder Add project opens in, and keeps it. */
@@ -1378,6 +1383,13 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setComposerHeight(px) {
       pick({ composerHeight: px });
       await kept(["composerHeight"], () => ipc().setComposerHeight(px));
+    },
+    async setPreviewWidth(share) {
+      pick({ previewWidth: share });
+      await kept(["previewWidth"], () => ipc().setPreviewWidth(share));
+    },
+    async dismissNotice(notice) {
+      await overviewCommand(() => ipc().dismissNotice(notice));
     },
     async setLinkClick(click) {
       pick({ linkClick: click });

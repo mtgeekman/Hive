@@ -84,6 +84,8 @@ fn main() {
                 commands::set_project_folder,
                 commands::set_terminal_key,
                 commands::set_composer_height,
+                commands::set_preview_width,
+                commands::dismiss_notice,
                 commands::set_link_click,
                 commands::installed_fonts,
                 commands::preview_tabs,
@@ -145,4 +147,16 @@ fn main() {
         })
         .run(context)
         .expect("Tauri failed to start Hive");
+}
+
+#[cfg(test)]
+mod config {
+    /// Tauri's own drop handling keeps a file from reaching the composer on Windows (7b.9, item 53;
+    /// a test firing `drop` by hand would pass with it on).
+    #[test]
+    fn the_window_leaves_file_drops_to_the_page() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["app"]["windows"][0]["dragDropEnabled"], false);
+    }
 }

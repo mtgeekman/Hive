@@ -12,6 +12,9 @@ export const IMAGE_TYPES: string[] = ["image/png","image/jpeg","image/gif","imag
 export const TERMINAL_KEY = "Ctrl+Backquote";
 export const COMPOSER_MIN = 52;
 export const COMPOSER_MAX = 2000;
+export const PREVIEW_WIDTH_MIN = 100;
+export const PREVIEW_WIDTH_MAX = 900;
+export const PREVIEW_WIDTH_DEFAULT = 450;
 export const PANEL_PARTS = ["panel","session","jobs","calls","files"] as const;
 export type PanelPart = (typeof PANEL_PARTS)[number];
 
@@ -414,6 +417,12 @@ terminalKey: string | null,
  * ([`COMPOSER_HEIGHTS`]); `None` is its own default.
  */
 composerHeight: number | null, 
+/**
+ * Since version 7 (Phase 7b.9, item 61): the preview pane's share of the chat's width in
+ * thousandths as last dragged ([`PREVIEW_WIDTHS`]), one for all projects; `None` is
+ * [`PREVIEW_WIDTH_DEFAULT`].
+ */
+previewWidth: number | null, 
 /**
  * Since version 4 (item 38): where a plain click on a link in the chat opens it.
  */

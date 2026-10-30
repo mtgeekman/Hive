@@ -176,6 +176,8 @@ export interface Ipc {
   setTerminalKey(combo: string | null): Promise<Settings>;
   /** The composer's height as dragged, in pixels; `null` for its default. */
   setComposerHeight(px: number | null): Promise<Settings>;
+  setPreviewWidth(share: number | null): Promise<Settings>;
+  dismissNotice(notice: string): Promise<Overview>;
   /** Where a plain click on a chat link opens it. */
   setLinkClick(click: LinkClick): Promise<Settings>;
   installedFonts(): Promise<string[]>;
@@ -337,6 +339,8 @@ export const tauriIpc: Ipc = {
   setProjectFolder: (folder) => invoke("set_project_folder", { folder }),
   setTerminalKey: (combo) => invoke("set_terminal_key", { combo }),
   setComposerHeight: (px) => invoke("set_composer_height", { px }),
+  setPreviewWidth: (share) => invoke("set_preview_width", { share }),
+  dismissNotice: (notice) => invoke("dismiss_notice", { notice }),
   setLinkClick: (click) => invoke("set_link_click", { click }),
   installedFonts: () => invoke("installed_fonts"),
   previewTabs: (project) => invoke("preview_tabs", { project }),

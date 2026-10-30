@@ -209,3 +209,110 @@ describe("item 59: Open from a file's edits", () => {
     expect(within(call).queryByRole("button", { name: "Back to the edits" })).toBeNull();
   });
 });
+
+describe("item 53: a file dropped outside the composer", () => {
+  const dropped = (target: Element, type: "dragOver" | "drop") => {
+    const dataTransfer = { files: [new File(["x"], "x.txt")], dropEffect: "copy" };
+    const kept = fireEvent[type](target, { dataTransfer });
+    return { prevented: !kept, effect: dataTransfer.dropEffect };
+  };
+
+  test("does not take the window to it, and says it cannot land", async () => {
+    await openCinder();
+    const elsewhere = screen.getByRole("tablist", { name: "Sessions in this project" });
+    expect(dropped(elsewhere, "dragOver")).toEqual({ prevented: true, effect: "none" });
+    expect(dropped(elsewhere, "drop").prevented).toBe(true);
+    expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  });
+
+  test("on the composer it can land, and it attaches", async () => {
+    await openCinder();
+    expect(dropped(box(), "dragOver")).toEqual({ prevented: true, effect: "copy" });
+    dropped(box(), "drop");
+    expect((await screen.findByRole("list", { name: "Attachments" })).textContent).toContain("x.txt");
+  });
+});
+
+describe("item 58: the banner's notice", () => {
+  test("Dismiss asks core to clear that notice, by its text", async () => {
+    fake.state = { ...fake.state, layoutNotice: "The layout file could not be read, so it was set aside." };
+    render(<App />);
+    const banner = (await screen.findByText(/could not be read/)).closest(".banner") as HTMLElement;
+    fireEvent.click(within(banner).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByText(/could not be read/)).toBeNull());
+    expect(fake.calls).toContain("dismissNotice The layout file could not be read, so it was set aside.");
+  });
+});
+
+describe("item 61: the preview pane's divider", () => {
+  const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 800, height: 800, x: left, y: 0, toJSON: () => ({}) });
+  const widths = () => fake.calls.filter((c) => c.startsWith("setPreviewWidth"));
+
+  /** A 1000 px chat: the conversation from 0, the pane from 550. */
+  async function pane() {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const section = screen.getByRole("region", { name: "Preview" });
+    vi.spyOn(section, "getBoundingClientRect").mockReturnValue(rect(550, 450));
+    vi.spyOn(section.previousElementSibling!, "getBoundingClientRect").mockReturnValue(rect(0, 550));
+    vi.spyOn(section.parentElement!, "getBoundingClientRect").mockReturnValue(rect(0, 1000));
+    return { section, grip: screen.getByRole("separator", { name: "Preview width" }) };
+  }
+  const dragTo = (grip: HTMLElement, x: number) => {
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 550 });
+    fireEvent.pointerMove(grip, { pointerId: 1, clientX: x });
+  };
+  const share = (section: HTMLElement) => section.style.getPropertyValue("--preview-width");
+
+  test("opens at 45%", async () => {
+    const { section } = await pane();
+    expect(share(section)).toBe("45%");
+  });
+
+  test("a drag moves the pane as it goes, and keeps the width at its end", async () => {
+    const { section, grip } = await pane();
+    dragTo(grip, 400);
+    expect(share(section)).toBe("60%");
+    expect(widths()).toEqual([]);
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 400 });
+    expect(widths()).toEqual(["setPreviewWidth 600"]);
+    await waitFor(() => expect(fake.settingsState.previewWidth).toBe(600));
+    expect(share(section)).toBe("60%");
+  });
+
+  test("the conversation keeps 360 px and the pane 320 px", async () => {
+    const { grip } = await pane();
+    dragTo(grip, 100);
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 100 });
+    expect(widths()).toEqual(["setPreviewWidth 640"]);
+    dragTo(grip, 950);
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 950 });
+    expect(widths()).toEqual(["setPreviewWidth 640", "setPreviewWidth 320"]);
+  });
+
+  test("a click keeps nothing, a double click puts the default back", async () => {
+    fake.settingsState = { ...fake.settingsState, previewWidth: 450 };
+    const { grip } = await pane();
+    dragTo(grip, 550);
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 550 });
+    expect(widths()).toEqual([]);
+    fireEvent.doubleClick(grip);
+    expect(widths()).toEqual(["setPreviewWidth null"]);
+  });
+
+  test("Left and Right move it from the keyboard", async () => {
+    const { grip } = await pane();
+    fireEvent.keyDown(grip, { key: "ArrowLeft" });
+    expect(widths()).toEqual(["setPreviewWidth 470"]);
+    await waitFor(() => expect(fake.settingsState.previewWidth).toBe(470));
+    fireEvent.keyDown(grip, { key: "ArrowRight" });
+    expect(widths()).toEqual(["setPreviewWidth 470", "setPreviewWidth 450"]);
+  });
+
+  test("the stylesheet lets only the pane give way", () => {
+    expect(/\.preview \{[^}]*flex: 0 1 max\(320px, var\(--preview-width, 45%\)\)/.test(chatCss)).toBe(true);
+    expect(/\.chat-view:has\(\.preview\) \.chat-main \{[^}]*min-width: 360px/.test(chatCss)).toBe(true);
+  });
+});

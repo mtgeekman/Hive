@@ -1201,11 +1201,7 @@ impl Transcript {
                     let ReplyBlock::Tool(call) = block else {
                         continue;
                     };
-                    if !call
-                        .subject
-                        .as_deref()
-                        .is_some_and(|s| same_path(s) == path)
-                    {
+                    if call.subject.as_deref().is_none_or(|s| same_path(s) != path) {
                         continue;
                     }
                     let ReplyBlock::Tool(call) =

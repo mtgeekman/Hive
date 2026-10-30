@@ -28,7 +28,8 @@ use crate::render::{
     SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable, UserMessage,
 };
 use crate::settings::{
-    COMPOSER_HEIGHTS, LinkClick, PANEL_PARTS, PreviewTabs, Settings, TERMINAL_KEY,
+    COMPOSER_HEIGHTS, LinkClick, PANEL_PARTS, PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTHS, PreviewTabs,
+    Settings, TERMINAL_KEY,
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
@@ -161,6 +162,11 @@ pub fn typescript() -> String {
         "export const COMPOSER_MIN = {};\nexport const COMPOSER_MAX = {};\n",
         COMPOSER_HEIGHTS.start(),
         COMPOSER_HEIGHTS.end()
+    );
+    out += &format!(
+        "export const PREVIEW_WIDTH_MIN = {};\nexport const PREVIEW_WIDTH_MAX = {};\nexport const PREVIEW_WIDTH_DEFAULT = {PREVIEW_WIDTH_DEFAULT};\n",
+        PREVIEW_WIDTHS.start(),
+        PREVIEW_WIDTHS.end()
     );
     out += &format!(
         "export const PANEL_PARTS = {} as const;\nexport type PanelPart = (typeof PANEL_PARTS)[number];\n",

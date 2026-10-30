@@ -299,6 +299,20 @@ pub async fn set_composer_height(hive: Hold<'_>, px: Option<u32>) -> Result<Sett
         .await?
 }
 
+/// Keeps the preview pane's width as dragged; `None` for its default.
+#[tauri::command]
+pub async fn set_preview_width(hive: Hold<'_>, share: Option<u32>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_preview_width(share))
+        .await?
+}
+
+/// Clears the banner's notice the user dismissed, by its text.
+#[tauri::command]
+pub async fn dismiss_notice(hive: Hold<'_>, notice: String) -> Result<Overview, String> {
+    hive.with_state(move |state| state.dismiss_notice(&notice))
+        .await
+}
+
 /// Sets where a plain click on a chat link opens it.
 #[tauri::command]
 pub async fn set_link_click(hive: Hold<'_>, click: LinkClick) -> Result<Settings, String> {

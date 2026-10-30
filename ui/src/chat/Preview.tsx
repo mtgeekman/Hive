@@ -12,11 +12,12 @@
 // an empty tab with the address field focused, disabled at the project's cap. Core keeps the tabs
 // (`preview_tabs`); closing the last one closes the pane.
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
-import type { TabView } from "../generated/core";
+import { PREVIEW_WIDTH_DEFAULT, type TabView } from "../generated/core";
 import { ipc, type PreviewRect } from "../ipc";
 import { previewable, previewCovered, shownTab, useHive } from "../store";
+import { PreviewGrip } from "./PreviewGrip";
 
 function rectOf(el: HTMLElement): PreviewRect {
   const r = el.getBoundingClientRect();
@@ -83,6 +84,10 @@ export function PreviewPane({ project }: { project: string }) {
   const switchPreviewTab = useHive((s) => s.switchPreviewTab);
   const setPreviewTabUrl = useHive((s) => s.setPreviewTabUrl);
   const openLink = useHive((s) => s.openLink);
+  // The pane's width: as its divider is being dragged, else as kept (item 61), else its default.
+  const [dragged, setDragged] = useState<number | null>(null);
+  const keptWidth = useHive((s) => s.settings?.previewWidth ?? null);
+  const width = dragged ?? keptWidth ?? PREVIEW_WIDTH_DEFAULT;
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState(kept ?? "");
@@ -179,7 +184,8 @@ export function PreviewPane({ project }: { project: string }) {
   };
 
   return (
-    <section className="preview" aria-label="Preview">
+    <section className="preview" aria-label="Preview" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
+      <PreviewGrip width={width} onDrag={setDragged} />
       <div className="preview-tabs" role="tablist" aria-label="Preview tabs">
         {view?.tabs.map((t) => (
           <div key={t.id} className={`preview-tab${t.id === tab ? " on" : ""}`}>

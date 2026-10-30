@@ -649,6 +649,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       previews: {},
       terminalKey: null,
       composerHeight: null,
+      previewWidth: null,
       linkClick: "browser",
       openSites: [],
       folded: {},
@@ -987,6 +988,17 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (px !== null && (px < 52 || px > 2000)) throw `${px} pixels is not a height the composer keeps (52 to 2000)`;
       fake.settingsState = { ...fake.settingsState, version: 4, composerHeight: px };
       return structuredClone(fake.settingsState);
+    },
+    async setPreviewWidth(share) {
+      fake.calls.push(`setPreviewWidth ${share}`);
+      if (share !== null && (share < 100 || share > 900)) throw `${share} is not a width the preview pane keeps (100 to 900 thousandths)`;
+      fake.settingsState = { ...fake.settingsState, version: 7, previewWidth: share };
+      return structuredClone(fake.settingsState);
+    },
+    async dismissNotice(notice) {
+      fake.calls.push(`dismissNotice ${notice}`);
+      if (fake.state.layoutNotice === notice) fake.state = { ...fake.state, layoutNotice: null };
+      return served();
     },
     async answerProposal(session, requestId, accept) {
       fake.calls.push(`answerProposal ${session} ${requestId} ${accept}`);

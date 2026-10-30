@@ -32,8 +32,8 @@ use crate::render::{
     UserMessage,
 };
 use crate::settings::{
-    self, CHAT_FONT_SIZES, COMPOSER_HEIGHTS, LinkClick, Settings, SettingsStore, TERMINAL_KEY,
-    font_problem, is_colour, key_problem,
+    self, CHAT_FONT_SIZES, COMPOSER_HEIGHTS, LinkClick, PREVIEW_WIDTHS, Settings, SettingsStore,
+    TERMINAL_KEY, font_problem, is_colour, key_problem,
 };
 use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
@@ -140,6 +140,23 @@ impl State {
     /// The overview, stamped with the next revision.
     pub fn overview(&self) -> Overview {
         self.stamp(self.model())
+    }
+
+    /// Clears the notice the user dismissed, by its text, so a newer one that took its place while
+    /// they clicked stays (7b.9, item 58). Only for this run: nothing is saved, so a load notice
+    /// still true says so at the next launch, and the next failed save says so again.
+    pub fn dismiss_notice(&mut self, notice: &str) -> Overview {
+        for held in [
+            &mut self.save_error,
+            &mut self.load_notice,
+            &mut self.settings_notice,
+            &mut self.notes_notice,
+        ] {
+            if held.as_deref() == Some(notice) {
+                *held = None;
+            }
+        }
+        self.overview()
     }
 
     /// The overview without a revision, for telling whether anything shown changed.
@@ -272,6 +289,24 @@ impl State {
         }
         let saved = self.settings.change(|s| s.composer_height = px);
         saved.map_err(|e| format!("the height holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Keeps the preview pane's width as dragged (7b.9, item 61), or `None` for its default.
+    /// Refused outside [`PREVIEW_WIDTHS`]. The change holds for this run even when the file cannot
+    /// be written, which the error says.
+    pub fn set_preview_width(&mut self, share: Option<u32>) -> Result<Settings, String> {
+        if let Some(share) = share
+            && !PREVIEW_WIDTHS.contains(&share)
+        {
+            return Err(format!(
+                "{share} is not a width the preview pane keeps ({} to {} thousandths)",
+                PREVIEW_WIDTHS.start(),
+                PREVIEW_WIDTHS.end()
+            ));
+        }
+        let saved = self.settings.change(|s| s.preview_width = share);
+        saved.map_err(|e| format!("the width holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 

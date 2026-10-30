@@ -10,7 +10,7 @@
     "frontendDist": "../ui/dist"
   },
   "app": {
-    "windows": [{ "title": "Hive", "width": 1280, "height": 800 }],
+    "windows": [{ "title": "Hive", "width": 1280, "height": 800, "dragDropEnabled": false }],
     "security": {
       "csp": {
         "default-src": "'self'",

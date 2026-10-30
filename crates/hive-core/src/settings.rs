@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 6;
+pub const SETTINGS_VERSION: u32 = 7;
 const FILE: &str = "settings.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -63,6 +63,11 @@ pub struct Settings {
     /// ([`COMPOSER_HEIGHTS`]); `None` is its own default.
     #[serde(default)]
     pub composer_height: Option<u32>,
+    /// Since version 7 (Phase 7b.9, item 61): the preview pane's share of the chat's width in
+    /// thousandths as last dragged ([`PREVIEW_WIDTHS`]), one for all projects; `None` is
+    /// [`PREVIEW_WIDTH_DEFAULT`].
+    #[serde(default)]
+    pub preview_width: Option<u32>,
     /// Since version 4 (item 38): where a plain click on a link in the chat opens it.
     #[serde(default)]
     pub link_click: LinkClick,
@@ -146,6 +151,11 @@ pub const CHAT_FONT_SIZES: std::ops::RangeInclusive<u32> = 11..=24;
 
 /// The composer heights the chat keeps, in pixels: its smallest drawn height up to a tall screen.
 pub const COMPOSER_HEIGHTS: std::ops::RangeInclusive<u32> = 52..=2000;
+
+/// The preview pane's shares of the chat's width Hive keeps, in thousandths.
+pub const PREVIEW_WIDTHS: std::ops::RangeInclusive<u32> = 100..=900;
+/// The preview pane's share until the user drags it.
+pub const PREVIEW_WIDTH_DEFAULT: u32 = 450;
 
 /// The terminal dock's combination when none is chosen: Ctrl+`.
 pub const TERMINAL_KEY: &str = "Ctrl+Backquote";
@@ -405,7 +415,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 6);
+        assert_eq!(SETTINGS_VERSION, 7);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

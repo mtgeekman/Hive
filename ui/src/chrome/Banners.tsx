@@ -13,6 +13,7 @@ export function Banners() {
   const error = useHive((s) => s.error);
   const dismissVersion = useHive((s) => s.dismissVersion);
   const dismissError = useHive((s) => s.dismissError);
+  const dismissNotice = useHive((s) => s.dismissNotice);
 
   const version = cli.version;
   const login = cli.login;
@@ -59,6 +60,9 @@ export function Banners() {
       {layoutNotice !== null && (
         <div className="banner" role="status">
           <span className="message">{layoutNotice}</span>
+          <button type="button" onClick={() => void dismissNotice(layoutNotice)}>
+            Dismiss
+          </button>
         </div>
       )}
       {error !== null && (

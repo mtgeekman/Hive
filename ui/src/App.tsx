@@ -62,6 +62,22 @@ export function App() {
 
   useEffect(() => start(), [start]);
 
+  // Tauri's own drop handling is off so a file reaches the composer (7b.9, item 53). A file
+  // dropped anywhere else must not take the whole window to it.
+  useEffect(() => {
+    const refuse = (e: DragEvent) => {
+      if (e.target instanceof Element && e.target.closest(".composer-area")) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", refuse);
+    window.addEventListener("drop", refuse);
+    return () => {
+      window.removeEventListener("dragover", refuse);
+      window.removeEventListener("drop", refuse);
+    };
+  }, []);
+
   // The settings page belongs to the view it opened over: a view changed under it (a session
   // picked with Ctrl K, a link to a session) closes it (review RV7).
   useEffect(() => {

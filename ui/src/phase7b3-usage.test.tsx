@@ -45,6 +45,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     previews: {},
     terminalKey: null,
     composerHeight: null,
+    previewWidth: null,
     linkClick: "browser",
     openSites: [],
     folded: {},
