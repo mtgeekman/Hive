@@ -96,6 +96,8 @@ fn main() {
                 commands::set_notes,
                 commands::set_commands,
                 commands::set_folded,
+                commands::set_session_pins,
+                commands::set_session_hidden,
                 commands::search,
                 commands::user_messages,
                 commands::back_to,

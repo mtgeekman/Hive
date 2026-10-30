@@ -320,6 +320,81 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Sets a project's pinned session tabs (Phase 7b.8, item 46): `sessions` in the order the
+    /// strip shows them, the whole list, so a pin, an unpin and a drag are each one call. An
+    /// empty list forgets the project's pins. Refused for a key that names no project, an empty
+    /// id or one named twice. A session pinned is no longer hidden (item 47). The change holds
+    /// for this run even when the file cannot be written, which the error says.
+    pub fn set_session_pins(
+        &mut self,
+        key: &str,
+        sessions: Vec<String>,
+    ) -> Result<Settings, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for id in &sessions {
+            if id.is_empty() {
+                return Err("a pinned session needs an id".to_owned());
+            }
+            if !seen.insert(id.as_str()) {
+                return Err(format!("the session {id} is pinned twice"));
+            }
+        }
+        let saved = self.settings.change(|s| {
+            if let Some(hidden) = s.hidden_sessions.get_mut(key) {
+                hidden.retain(|id| !sessions.contains(id));
+                if hidden.is_empty() {
+                    s.hidden_sessions.remove(key);
+                }
+            }
+            if sessions.is_empty() {
+                s.pinned_sessions.remove(key);
+            } else {
+                s.pinned_sessions.insert(key.to_owned(), sessions);
+            }
+        });
+        saved.map_err(|e| format!("the pins hold until Hive closes, but were not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Hides or shows a session's tab in a project (Phase 7b.8, item 47); hiding a pinned tab
+    /// unpins it. Refused for a key that names no project or an empty id. The change holds for
+    /// this run even when the file cannot be written, which the error says.
+    pub fn set_session_hidden(
+        &mut self,
+        key: &str,
+        session: &str,
+        hidden: bool,
+    ) -> Result<Settings, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        if session.is_empty() {
+            return Err("a hidden session needs an id".to_owned());
+        }
+        let saved = self.settings.change(|s| {
+            let ids = s.hidden_sessions.entry(key.to_owned()).or_default();
+            if hidden {
+                ids.insert(session.to_owned());
+            } else {
+                ids.remove(session);
+            }
+            if ids.is_empty() {
+                s.hidden_sessions.remove(key);
+            }
+            if hidden && let Some(pins) = s.pinned_sessions.get_mut(key) {
+                pins.retain(|id| id != session);
+                if pins.is_empty() {
+                    s.pinned_sessions.remove(key);
+                }
+            }
+        });
+        saved.map_err(|e| format!("the tab stays so until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Keeps the preview pane's address in a project (Phase 7b.5): the pane opens there next
     /// time. Refused for a key that names no project, or an address that is not http or https
     /// (decided 2026-10-27); an empty address forgets it. The change holds for this run even when

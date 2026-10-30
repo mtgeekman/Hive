@@ -217,6 +217,10 @@ export interface Ipc {
   setOpenSite(session: string, open: boolean): Promise<Settings>;
   /** Folds or unfolds part of the chat's right panel in a project (Phase 7b.7). */
   setFolded(key: string, part: string, folded: boolean): Promise<Settings>;
+  /** A project's pinned session tabs, the whole list in the strip's order (Phase 7b.8, item 46). */
+  setSessionPins(key: string, sessions: string[]): Promise<Settings>;
+  /** Hides or shows a session's tab in a project (item 47); hiding unpins it. */
+  setSessionHidden(key: string, session: string, hidden: boolean): Promise<Settings>;
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
   /**
@@ -339,6 +343,8 @@ export const tauriIpc: Ipc = {
   onNotes: (handler) => subscribe("notes-changed", handler),
   setOpenSite: (session, open) => invoke("set_open_site", { session, open }),
   setFolded: (key, part, folded) => invoke("set_folded", { key, part, folded }),
+  setSessionPins: (key, sessions) => invoke("set_session_pins", { key, sessions }),
+  setSessionHidden: (key, session, hidden) => invoke("set_session_hidden", { key, session, hidden }),
   userMessages: (session) => invoke("user_messages", { session }),
   quit: () => invoke("quit"),
   terminalStart: (project, cwd, cols, rows, output) =>

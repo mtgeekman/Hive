@@ -485,6 +485,30 @@ pub async fn answer_proposal(
         .await
 }
 
+/// Sets a project's pinned session tabs, the whole list in the strip's order (Phase 7b.8,
+/// item 46).
+#[tauri::command]
+pub async fn set_session_pins(
+    hive: Hold<'_>,
+    key: String,
+    sessions: Vec<String>,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_session_pins(&key, sessions))
+        .await?
+}
+
+/// Hides or shows a session's tab in a project (Phase 7b.8, item 47).
+#[tauri::command]
+pub async fn set_session_hidden(
+    hive: Hold<'_>,
+    key: String,
+    session: String,
+    hidden: bool,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_session_hidden(&key, &session, hidden))
+        .await?
+}
+
 /// Folds or unfolds part of the chat's right panel in a project (Phase 7b.7): `panel`, the whole
 /// pane, or a section; kept per project across restarts.
 #[tauri::command]

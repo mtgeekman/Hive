@@ -965,6 +965,40 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.settingsState = { ...fake.settingsState, version: 5, folded: kept };
       return structuredClone(fake.settingsState);
     },
+    async setSessionPins(key, sessions) {
+      fake.calls.push(`setSessionPins ${key} ${sessions.join(",")}`);
+      // As core refuses them, and as it shows a session pinned.
+      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+      if (sessions.some((id) => id === "")) throw "a pinned session needs an id";
+      if (new Set(sessions).size !== sessions.length) throw "a session is pinned twice";
+      const pins = Object.fromEntries(Object.entries(fake.settingsState.pinnedSessions).filter(([k]) => k !== key));
+      const { [key]: hid = [], ...hidden } = fake.settingsState.hiddenSessions;
+      const still = hid.filter((id) => !sessions.includes(id));
+      fake.settingsState = {
+        ...fake.settingsState,
+        version: 6,
+        pinnedSessions: sessions.length > 0 ? { ...pins, [key]: [...sessions] } : pins,
+        hiddenSessions: still.length > 0 ? { ...hidden, [key]: still } : hidden,
+      };
+      return structuredClone(fake.settingsState);
+    },
+    async setSessionHidden(key, session, hide) {
+      fake.calls.push(`setSessionHidden ${key} ${session} ${hide}`);
+      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+      if (session === "") throw "a hidden session needs an id";
+      const { [key]: hid = [], ...hidden } = fake.settingsState.hiddenSessions;
+      const ids = hid.filter((id) => id !== session);
+      if (hide) ids.push(session);
+      const { [key]: was = [], ...pins } = fake.settingsState.pinnedSessions;
+      const left = hide ? was.filter((id) => id !== session) : was;
+      fake.settingsState = {
+        ...fake.settingsState,
+        version: 6,
+        hiddenSessions: ids.length > 0 ? { ...hidden, [key]: ids.sort() } : hidden,
+        pinnedSessions: left.length > 0 ? { ...pins, [key]: left } : pins,
+      };
+      return structuredClone(fake.settingsState);
+    },
     async setLinkClick(click) {
       fake.calls.push(`setLinkClick ${click}`);
       fake.settingsState = { ...fake.settingsState, version: 4, linkClick: click };

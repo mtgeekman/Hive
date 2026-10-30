@@ -1,0 +1,127 @@
+//! Phase 7b.8 in core: settings version 6's session tabs, pinned (item 46) and hidden (item 47),
+//! kept per project across restarts (decided 2026-10-29).
+
+use std::fs;
+
+use hive_core::claude_paths::ClaudeRoot;
+use hive_core::settings::SETTINGS_VERSION;
+use hive_core::state::State;
+use serde_json::json;
+
+struct Root {
+    tmp: tempfile::TempDir,
+}
+
+impl Root {
+    /// Two projects, at `E:\a` and `E:\b`.
+    fn two() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        for (folder, cwd) in [("E--a", "E:\\a"), ("E--b", "E:\\b")] {
+            let dir = tmp.path().join("claude").join("projects").join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            let line = json!({"type": "user", "uuid": "u0", "parentUuid": null, "isSidechain": false,
+                              "cwd": cwd, "timestamp": "2026-10-29T10:00:00.000Z",
+                              "message": {"role": "user", "content": "hello"}});
+            fs::write(dir.join("s1.jsonl"), format!("{line}\n")).unwrap();
+        }
+        Self { tmp }
+    }
+
+    fn open(&self) -> State {
+        State::open(
+            ClaudeRoot::at(self.tmp.path().join("claude")),
+            &self.tmp.path().join("Hive"),
+        )
+    }
+
+    fn file(&self) -> serde_json::Value {
+        let path = self.tmp.path().join("Hive").join("settings.json");
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    }
+}
+
+fn ids(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn pins_are_kept_in_their_order_across_a_restart_and_an_empty_list_forgets_them() {
+    let r = Root::two();
+    let mut state = r.open();
+    state.set_session_pins("E:\\a", ids(&["s2", "s1"])).unwrap();
+    let s = state.set_session_pins("E:\\b", ids(&["s9"])).unwrap();
+    assert_eq!(s.pinned_sessions["E:\\a"], ids(&["s2", "s1"]));
+    assert_eq!(r.file()["version"], SETTINGS_VERSION);
+    assert_eq!(r.file()["pinnedSessions"]["E:\\a"], json!(["s2", "s1"]));
+    drop(state);
+    let mut again = r.open();
+    let s = again.set_session_pins("E:\\b", Vec::new()).unwrap();
+    assert_eq!(s.pinned_sessions["E:\\a"], ids(&["s2", "s1"]));
+    assert!(!s.pinned_sessions.contains_key("E:\\b"));
+}
+
+#[test]
+fn pins_for_no_project_an_empty_id_or_an_id_twice_are_refused() {
+    let r = Root::two();
+    let mut state = r.open();
+    assert!(
+        state
+            .set_session_pins("E:\\nowhere", ids(&["s1"]))
+            .unwrap_err()
+            .contains("no project")
+    );
+    assert!(
+        state
+            .set_session_pins("E:\\a", ids(&[""]))
+            .unwrap_err()
+            .contains("needs an id")
+    );
+    assert!(
+        state
+            .set_session_pins("E:\\a", ids(&["s1", "s1"]))
+            .unwrap_err()
+            .contains("twice")
+    );
+    // A valid list still goes through after the refusals.
+    assert_eq!(
+        state
+            .set_session_pins("E:\\a", ids(&["s1"]))
+            .unwrap()
+            .pinned_sessions["E:\\a"],
+        ids(&["s1"])
+    );
+}
+
+#[test]
+fn hiding_is_kept_per_project_and_unpins_and_pinning_unhides() {
+    let r = Root::two();
+    let mut state = r.open();
+    state.set_session_pins("E:\\a", ids(&["s1", "s2"])).unwrap();
+    let s = state.set_session_hidden("E:\\a", "s1", true).unwrap();
+    assert!(s.hidden_sessions["E:\\a"].contains("s1"));
+    assert_eq!(s.pinned_sessions["E:\\a"], ids(&["s2"]));
+    drop(state);
+    let mut again = r.open();
+    assert!(again.settings().hidden_sessions["E:\\a"].contains("s1"));
+    // Pinning a hidden session shows it again.
+    let s = again.set_session_pins("E:\\a", ids(&["s2", "s1"])).unwrap();
+    assert!(!s.hidden_sessions.contains_key("E:\\a"));
+    // Hiding the last pin forgets the project's pins; showing the last hidden forgets its list.
+    again.set_session_pins("E:\\a", ids(&["s3"])).unwrap();
+    let s = again.set_session_hidden("E:\\a", "s3", true).unwrap();
+    assert!(!s.pinned_sessions.contains_key("E:\\a"));
+    let s = again.set_session_hidden("E:\\a", "s3", false).unwrap();
+    assert!(!s.hidden_sessions.contains_key("E:\\a"));
+    assert!(
+        again
+            .set_session_hidden("E:\\nowhere", "s1", true)
+            .unwrap_err()
+            .contains("no project")
+    );
+    assert!(
+        again
+            .set_session_hidden("E:\\a", "", true)
+            .unwrap_err()
+            .contains("needs an id")
+    );
+}

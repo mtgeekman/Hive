@@ -390,6 +390,10 @@ export type HiveStore = {
   setOpenSite(session: string, open: boolean): Promise<void>;
   /** Folds or unfolds part of the chat's right panel in a project, kept per project (Phase 7b.7). */
   setFolded(project: string, part: PanelPart, folded: boolean): Promise<void>;
+  /** Sets a project's pinned session tabs, the whole list in the strip's order (Phase 7b.8, item 46). */
+  setSessionPins(project: string, sessions: string[]): Promise<void>;
+  /** Hides or shows a session's tab in a project (item 47); hiding unpins it, pinning shows it. */
+  setSessionHidden(project: string, session: string, hidden: boolean): Promise<void>;
   /**
    * The preview pane shows `project`'s page at `url`: answers whether `url` is a new address for
    * it, which the page is to be taken to, rather than the one shown before (7b.6 re-review RR4).
@@ -1418,6 +1422,30 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (folded) parts.push(part);
       pick({ folded: parts.length > 0 ? { ...others, [project]: parts.sort() } : others });
       await kept(["folded"], () => ipc().setFolded(project, part, folded));
+    },
+    async setSessionPins(project, sessions) {
+      const { pinnedSessions = {}, hiddenSessions = {} } = get().settings ?? {};
+      const pins = Object.fromEntries(Object.entries(pinnedSessions).filter(([k]) => k !== project));
+      const { [project]: hid = [], ...hidden } = hiddenSessions;
+      const still = hid.filter((id) => !sessions.includes(id));
+      pick({
+        pinnedSessions: sessions.length > 0 ? { ...pins, [project]: sessions } : pins,
+        hiddenSessions: still.length > 0 ? { ...hidden, [project]: still } : hidden,
+      });
+      await kept(["pinnedSessions", "hiddenSessions"], () => ipc().setSessionPins(project, sessions));
+    },
+    async setSessionHidden(project, session, hide) {
+      const { pinnedSessions = {}, hiddenSessions = {} } = get().settings ?? {};
+      const { [project]: hid = [], ...hidden } = hiddenSessions;
+      const ids = hid.filter((id) => id !== session);
+      if (hide) ids.push(session);
+      const { [project]: was = [], ...pins } = pinnedSessions;
+      const left = hide ? was.filter((id) => id !== session) : was;
+      pick({
+        hiddenSessions: ids.length > 0 ? { ...hidden, [project]: ids.sort() } : hidden,
+        pinnedSessions: left.length > 0 ? { ...pins, [project]: left } : pins,
+      });
+      await kept(["pinnedSessions", "hiddenSessions"], () => ipc().setSessionHidden(project, session, hide));
     },
     expectPreview(project, url) {
       if (previewShown.get(project) === url) return false;

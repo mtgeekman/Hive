@@ -116,7 +116,6 @@ export function ChatView() {
   const openFocus = useHive((s) => s.openFocus);
   const previewOpen = useHive((s) => s.previewOpen);
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
-  const newSession = useHive((s) => s.newSession);
   const checkWhereabouts = useHive((s) => s.checkWhereabouts);
   const sheet = useHive((s) => s.sheet);
   const now = useNow();
@@ -165,11 +164,6 @@ export function ChatView() {
             <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
               Preview
             </button>
-            {root && (
-              <button type="button" className="button" onClick={() => newSession(view.project, root)}>
-                New session
-              </button>
-            )}
             {tile && (
               <button type="button" className="button" onClick={() => openFocus(view.project)}>
                 Focus project
@@ -180,7 +174,7 @@ export function ChatView() {
             </button>
           </div>
         </div>
-        {tabs.length > 0 && <Tabs project={view.project} sessions={tabs} current={view.session} />}
+        {(root || tabs.length > 0) && <Tabs project={view.project} sessions={tabs} current={view.session} root={root} />}
         <Banner session={view.session} />
         {state?.error && <div className="chat-error">{state.error}</div>}
         {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}

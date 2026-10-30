@@ -8,6 +8,8 @@ import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
+import { TAB_COUNT, tabsFor } from "./chat/Tabs";
+import type { LiveState, SessionSummary } from "./generated/core";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -190,3 +192,172 @@ describe("item 50: Hive's own tooltip", () => {
     expect(document.querySelector(".tip")).toBeNull();
   });
 });
+
+/** Sessions `x0` (newest) to `x<n-1>`, as a tile lists them. */
+function summaries(n: number): SessionSummary[] {
+  return Array.from({ length: n }, (_, i) => ({
+    id: `x${i}`,
+    title: `x${i}`,
+    lastPrompt: null,
+    modifiedMs: 1_000_000 - i,
+    live: "notLive",
+  })) as SessionSummary[];
+}
+const idsOf = (list: SessionSummary[]) => list.map((s) => s.id);
+
+describe("item 46 and 47: the strip's tabs, pinned and hidden", () => {
+  test("pins come first in their order and the newest fill the rest of the strip", () => {
+    const strip = tabsFor(summaries(10), "x0", ["x7", "x3"]);
+    expect(idsOf(strip.shown)).toEqual(["x7", "x3", "x0", "x1", "x2", "x4"]);
+    expect(strip.pins).toBe(2);
+    expect(strip.shown).toHaveLength(TAB_COUNT);
+    expect(idsOf(strip.older)).toEqual(["x5", "x6", "x8", "x9"]);
+  });
+
+  test("the session showing replaces the last unpinned tab, never a pin", () => {
+    const strip = tabsFor(summaries(10), "x9", ["x7"]);
+    expect(idsOf(strip.shown)).toEqual(["x7", "x0", "x1", "x2", "x3", "x9"]);
+  });
+
+  test("with the strip full of pins every pin shows, and the session showing after them", () => {
+    const pins = ["x1", "x2", "x3", "x4", "x5", "x6", "x7"];
+    const strip = tabsFor(summaries(10), "x9", pins);
+    expect(idsOf(strip.shown)).toEqual([...pins, "x9"]);
+    expect(idsOf(strip.older)).toEqual(["x0", "x8"]);
+  });
+
+  test("a pin whose session is gone is left out", () => {
+    expect(idsOf(tabsFor(summaries(3), "x0", ["gone", "x2"]).shown)).toEqual(["x2", "x0", "x1"]);
+  });
+
+  test("a hidden session leaves the strip and the older list, unless it is the one showing", () => {
+    const strip = tabsFor(summaries(8), "x0", [], ["x1", "x7"]);
+    expect(idsOf(strip.shown)).not.toContain("x1");
+    expect(idsOf(strip.older)).not.toContain("x7");
+    expect(idsOf(strip.hidden)).toEqual(["x1", "x7"]);
+    const showing = tabsFor(summaries(8), "x1", [], ["x1", "x7"]);
+    expect(idsOf(showing.shown)).toContain("x1");
+    expect(idsOf(showing.hidden)).toEqual(["x7"]);
+  });
+});
+
+/** Opens cinder (sessions 1 to 3), on its newest session. */
+async function cinder() {
+  render(<App />);
+  fireEvent.click(await findTile("cinder"));
+  await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s0" }));
+}
+const tabNames = () => screen.getAllByRole("tab").map((t) => t.querySelector(".tab-name")!.textContent);
+const menuItem = (name: string) => within(screen.getByRole("menu", { name: "Session tab" })).getByRole("menuitem", { name });
+
+describe("item 46 and 47 in the chat: the tab's right-click menu", () => {
+  test("Pin moves a tab to the left and keeps it; Unpin puts it back", async () => {
+    await cinder();
+    expect(tabNames()).toEqual(["cinder session 1", "cinder session 2", "cinder session 3"]);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /cinder session 3/ }));
+    fireEvent.click(menuItem("Pin"));
+    await waitFor(() => expect(tabNames()).toEqual(["cinder session 3", "cinder session 1", "cinder session 2"]));
+    expect(fake.settingsState.pinnedSessions["E:\\dev\\cinder"]).toEqual(["cinder-s2"]);
+    expect(screen.queryByRole("menu", { name: "Session tab" })).toBeNull();
+
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /cinder session 3/ }));
+    fireEvent.click(menuItem("Unpin"));
+    await waitFor(() => expect(tabNames()).toEqual(["cinder session 1", "cinder session 2", "cinder session 3"]));
+    expect(fake.settingsState.pinnedSessions["E:\\dev\\cinder"]).toBeUndefined();
+  });
+
+  test("pinned tabs drag to reorder among themselves, and an unpinned one does not move them", async () => {
+    await cinder();
+    for (const name of [/cinder session 2/, /cinder session 3/]) {
+      fireEvent.contextMenu(screen.getByRole("tab", { name }));
+      fireEvent.click(menuItem("Pin"));
+    }
+    await waitFor(() => expect(tabNames().slice(0, 2)).toEqual(["cinder session 2", "cinder session 3"]));
+    fireEvent.dragStart(screen.getByRole("tab", { name: /cinder session 3/ }));
+    fireEvent.drop(screen.getByRole("tab", { name: /cinder session 2/ }));
+    await waitFor(() => expect(tabNames()).toEqual(["cinder session 3", "cinder session 2", "cinder session 1"]));
+
+    // An unpinned tab is not draggable, and a drop on it moves nothing.
+    const unpinned = screen.getByRole("tab", { name: /cinder session 1/ });
+    expect(unpinned.getAttribute("draggable")).toBe("false");
+    const second = screen.getByRole("tab", { name: /cinder session 2/ });
+    fireEvent.dragStart(second);
+    fireEvent.drop(unpinned);
+    // As a browser does: the drag ends on the tab it started from, wherever it was dropped.
+    fireEvent.dragEnd(second);
+    fireEvent.dragStart(unpinned);
+    fireEvent.drop(screen.getByRole("tab", { name: /cinder session 3/ }));
+    expect(tabNames()).toEqual(["cinder session 3", "cinder session 2", "cinder session 1"]);
+    expect(fake.settingsState.pinnedSessions["E:\\dev\\cinder"]).toEqual(["cinder-s2", "cinder-s1"]);
+  });
+
+  test("Hide takes a tab to the older menu's Hidden section, whose right-click menu shows it again", async () => {
+    await cinder();
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /cinder session 3/ }));
+    fireEvent.click(menuItem("Pin"));
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /cinder session 3/ }));
+    fireEvent.click(menuItem("Hide"));
+    await waitFor(() => expect(tabNames()).toEqual(["cinder session 1", "cinder session 2"]));
+    // Hiding unpinned it.
+    expect(fake.settingsState.pinnedSessions["E:\\dev\\cinder"]).toBeUndefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hidden (1)" }));
+    const hidden = screen.getByRole("group", { name: "Hidden sessions" });
+    fireEvent.contextMenu(within(hidden).getByRole("menuitem", { name: /cinder session 3/ }));
+    fireEvent.click(menuItem("Unhide"));
+    await waitFor(() => expect(tabNames()).toEqual(["cinder session 1", "cinder session 2", "cinder session 3"]));
+    expect(fake.settingsState.hiddenSessions["E:\\dev\\cinder"]).toBeUndefined();
+  });
+
+  test("a hidden session opened from the Hidden section shows in the strip while it shows", async () => {
+    await cinder();
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /cinder session 2/ }));
+    fireEvent.click(menuItem("Hide"));
+    await waitFor(() => expect(tabNames()).toEqual(["cinder session 1", "cinder session 3"]));
+    fireEvent.click(screen.getByRole("button", { name: "Hidden (1)" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Hidden sessions" })).getByRole("menuitem", { name: /cinder session 2/ }));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s1" }));
+    expect(tabNames()).toContain("cinder session 2");
+    fireEvent.click(screen.getByRole("tab", { name: /cinder session 1/ }));
+    await waitFor(() => expect(tabNames()).toEqual(["cinder session 1", "cinder session 3"]));
+  });
+
+  test("Esc closes the right-click menu and stays in the chat", async () => {
+    await cinder();
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /cinder session 2/ }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Session tab" })).toBeNull();
+    expect(useHive.getState().view.kind).toBe("session");
+  });
+
+  test("a hidden session that needs the user is shown again", async () => {
+    await cinder();
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /cinder session 3/ }));
+    fireEvent.click(menuItem("Hide"));
+    await waitFor(() => expect(tabNames()).toHaveLength(2));
+    const waiting = {
+      session: "cinder-s2", revision: 1, process: { kind: "live", pid: 1 }, turn: { kind: "idle" }, model: null,
+      mode: null, effort: null, decisions: [], sent: [], spendUsd: 0, turns: 0, jobs: [], overlay: null,
+      notice: null, refused: null, info: null, sites: [], proposals: [],
+      cards: [{ requestId: "r1" }],
+    } as unknown as LiveState;
+    act(() => useHive.setState({ live: { ...useHive.getState().live, "cinder-s2": waiting } }));
+    await waitFor(() => expect(tabNames()).toContain("cinder session 3"));
+    expect(fake.settingsState.hiddenSessions["E:\\dev\\cinder"]).toBeUndefined();
+  });
+});
+
+describe("item 49: New session is a \"+\" tab", () => {
+  test("the \"+\" at the strip's left starts a session, and the header has no New session button", async () => {
+    await cinder();
+    const strip = screen.getByRole("tablist", { name: "Sessions in this project" });
+    const plus = within(strip).getByRole("button", { name: "New session" });
+    expect(strip.firstElementChild?.contains(plus)).toBe(true);
+    expect(within(head()).queryByRole("button", { name: "New session" })).toBeNull();
+    fireEvent.click(plus);
+    await waitFor(() => expect(Object.keys(useHive.getState().drafts)).toHaveLength(1));
+    expect(useHive.getState().view).toMatchObject({ session: Object.keys(useHive.getState().drafts)[0] });
+  });
+});
+
+const head = () => screen.getByRole("heading", { level: 1 }).closest(".project-head") as HTMLElement;

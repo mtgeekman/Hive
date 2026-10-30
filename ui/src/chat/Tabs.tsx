@@ -1,8 +1,13 @@
-// The project's sessions as tabs, newest first, as the design canvas draws them: up to
-// `TAB_COUNT` tabs, the one showing always among them, and the rest behind "+N older".
+// The project's sessions as tabs, as the design canvas draws them: a "+" for a new session at the
+// far left (Phase 7b.8, item 49), the pinned tabs in their order (item 46), then the newest, up to
+// `TAB_COUNT` tabs, the one showing always among them, and the rest behind "+N older". A tab's
+// right-click menu pins, unpins and hides it (item 47); the hidden ones are listed at the foot of
+// the "+N older" menu, whose right-click menu shows them again. Pinned tabs drag to reorder among
+// themselves only. A hidden session that needs the user is shown again by Hive.
 
 import { useEffect, useRef, useState } from "react";
 import { useNow } from "../clock";
+import { Tip } from "../chrome/Tip";
 import type { LiveState, SessionSummary } from "../generated/core";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
@@ -10,15 +15,45 @@ import { needsYou } from "./live";
 
 export const TAB_COUNT = 6;
 
-/** The tabs shown and the sessions left behind "+N older", for the session showing. */
-export function tabsFor(sessions: SessionSummary[], current: string): { shown: SessionSummary[]; older: SessionSummary[] } {
-  const shown = sessions.slice(0, TAB_COUNT);
+type Strip = {
+  /** The tabs shown, pinned first. */
+  shown: SessionSummary[];
+  /** How many of `shown` are pinned. */
+  pins: number;
+  /** The sessions behind "+N older". */
+  older: SessionSummary[];
+  /** The hidden sessions, at the foot of its menu. */
+  hidden: SessionSummary[];
+};
+
+/**
+ * The strip for the session showing: the pinned sessions that still exist, in their order, take
+ * the first places, the newest of the rest fill up to `TAB_COUNT`, and the session showing is
+ * always among them (after every pin when the pins fill the strip). A hidden session is left out
+ * unless it is the one showing.
+ */
+export function tabsFor(sessions: SessionSummary[], current: string, pinned: string[] = [], hiddenIds: string[] = []): Strip {
+  const gone = new Set(hiddenIds.filter((id) => id !== current));
+  const visible = sessions.filter((s) => !gone.has(s.id));
+  const byId = new Map(visible.map((s) => [s.id, s]));
+  const pins = pinned.flatMap((id) => byId.get(id) ?? []);
+  const pinIds = new Set(pins.map((s) => s.id));
+  const rest = visible.filter((s) => !pinIds.has(s.id));
+  const shown = [...pins, ...rest.slice(0, Math.max(0, TAB_COUNT - pins.length))];
   if (!shown.some((s) => s.id === current)) {
-    const showing = sessions.find((s) => s.id === current);
-    if (showing) shown.splice(TAB_COUNT - 1, 1, showing);
+    const showing = byId.get(current);
+    if (showing) {
+      if (shown.length > pins.length && shown.length >= TAB_COUNT) shown.splice(shown.length - 1, 1, showing);
+      else shown.push(showing);
+    }
   }
   const ids = new Set(shown.map((s) => s.id));
-  return { shown, older: sessions.filter((s) => !ids.has(s.id)) };
+  return {
+    shown,
+    pins: pins.length,
+    older: visible.filter((s) => !ids.has(s.id)),
+    hidden: sessions.filter((s) => gone.has(s.id)),
+  };
 }
 
 export function sessionName(s: SessionSummary): string {
@@ -34,65 +69,153 @@ export function tabState(s: SessionSummary, live: LiveState | undefined): "waiti
   return s.live === "busy" ? "running" : s.live === "idle" ? "live" : "idle";
 }
 
-export function Tabs({ project, sessions, current }: { project: string; sessions: SessionSummary[]; current: string }) {
+/** A right-click menu on a tab or a hidden session, where the pointer was. */
+type Menu = { session: string; x: number; y: number; hidden: boolean };
+
+const NO_IDS: string[] = [];
+
+export function Tabs({
+  project,
+  sessions,
+  current,
+  root,
+}: {
+  project: string;
+  sessions: SessionSummary[];
+  current: string;
+  /** The project's folder, where a new session starts; none, and the "+" does not show. */
+  root: string | null;
+}) {
   const openSession = useHive((s) => s.openSession);
+  const newSession = useHive((s) => s.newSession);
+  const setSessionPins = useHive((s) => s.setSessionPins);
+  const setSessionHidden = useHive((s) => s.setSessionHidden);
+  const pinned = useHive((s) => s.settings?.pinnedSessions?.[project] ?? NO_IDS);
+  const hiddenIds = useHive((s) => s.settings?.hiddenSessions?.[project] ?? NO_IDS);
   const live = useHive((s) => s.live);
   const now = useNow();
-  const [menu, setMenu] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [menu, setMenu] = useState<Menu | null>(null);
   const olderRef = useRef<HTMLDivElement>(null);
-  const { shown, older } = tabsFor(sessions, current);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const dragged = useRef<string | null>(null);
+  const { shown, pins, older, hidden } = tabsFor(sessions, current, pinned, hiddenIds);
 
-  // A press anywhere outside the menu closes it.
+  // A press anywhere outside the older menu closes it.
   useEffect(() => {
-    if (!menu) return;
+    if (!open) return;
     const close = (e: MouseEvent) => {
-      if (!olderRef.current?.contains(e.target as Node)) setMenu(false);
+      if (!olderRef.current?.contains(e.target as Node) && !menuRef.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+
+  // A press outside the right-click menu, or Esc, closes it.
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Before the window's Escape leaves the chat.
+      e.stopPropagation();
+      setMenu(null);
+    };
+    document.addEventListener("mousedown", close);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", key, true);
+    };
   }, [menu]);
+
+  // A hidden session that needs the user (a card) is shown again (decided 2026-10-29).
+  useEffect(() => {
+    for (const id of hiddenIds) if (needsYou(live[id])) void setSessionHidden(project, id, false);
+  }, [hiddenIds, live, project, setSessionHidden]);
+
+  const showMenu = (e: React.MouseEvent, session: string, isHidden: boolean) => {
+    e.preventDefault();
+    setMenu({ session, x: e.clientX, y: e.clientY, hidden: isHidden });
+  };
+  const allPins = pinned.filter((id) => sessions.some((s) => s.id === id));
+  const isPinned = (id: string) => allPins.includes(id);
+
+  /** Moves the pinned tab dragged to where the pinned tab `onto` is. */
+  const drop = (onto: string) => {
+    const from = dragged.current;
+    dragged.current = null;
+    if (from === null || from === onto) return;
+    const order = allPins.filter((id) => id !== from);
+    order.splice(allPins.indexOf(onto), 0, from);
+    void setSessionPins(project, order);
+  };
+
   return (
     <div className="tabs-bar">
       <div className="tabs" role="tablist" aria-label="Sessions in this project">
-        {shown.map((s) => {
+        {root && (
+          <Tip text="New session">
+            <button type="button" className="tab tab-new" aria-label="New session" onClick={() => newSession(project, root)}>
+              +
+            </button>
+          </Tip>
+        )}
+        {shown.map((s, i) => {
           const dot = tabState(s, live[s.id]);
+          const pin = i < pins;
           return (
-          <button
-            key={s.id}
-            type="button"
-            role="tab"
-            aria-selected={s.id === current}
-            className={`tab${s.id === current ? " current" : ""}`}
-            title={sessionName(s)}
-            onClick={() => openSession(project, s.id)}
-          >
-            <span className={`tab-dot ${dot}${dot === "running" ? " pulse" : ""}`} aria-hidden="true" />
-            <span className="tab-name">{sessionName(s)}</span>
-            <span className="tab-ago mono">{dot === "idle" ? ago(s.modifiedMs, now) : dot === "waiting" ? "needs you" : dot}</span>
-          </button>
+            <button
+              key={s.id}
+              type="button"
+              role="tab"
+              aria-selected={s.id === current}
+              className={`tab${s.id === current ? " current" : ""}${pin ? " pinned" : ""}`}
+              title={sessionName(s)}
+              draggable={pin}
+              onDragStart={pin ? (e) => {
+                dragged.current = s.id;
+                e.dataTransfer?.setData("text/plain", s.id);
+              } : undefined}
+              onDragOver={pin ? (e) => dragged.current !== null && e.preventDefault() : undefined}
+              onDrop={pin ? (e) => {
+                e.preventDefault();
+                drop(s.id);
+              } : undefined}
+              onDragEnd={() => (dragged.current = null)}
+              onClick={() => openSession(project, s.id)}
+              onContextMenu={(e) => showMenu(e, s.id, false)}
+            >
+              <span className={`tab-dot ${dot}${dot === "running" ? " pulse" : ""}`} aria-hidden="true" />
+              {pin && <span className="tab-pin" aria-label="Pinned" />}
+              <span className="tab-name">{sessionName(s)}</span>
+              <span className="tab-ago mono">{dot === "idle" ? ago(s.modifiedMs, now) : dot === "waiting" ? "needs you" : dot}</span>
+            </button>
           );
         })}
       </div>
-      {older.length > 0 && (
+      {(older.length > 0 || hidden.length > 0) && (
         <div
           className="older"
           ref={olderRef}
           onKeyDown={(e) => {
             // Escape closes the menu here, before the window's Escape leaves the chat.
-            if (e.key === "Escape" && menu) {
+            if (e.key === "Escape" && open) {
               e.stopPropagation();
-              setMenu(false);
+              setOpen(false);
             }
           }}
           onBlur={(e) => {
             // Focus leaving the menu (Tab past its last item) closes it, as a press outside does.
-            if (!olderRef.current?.contains(e.relatedTarget as Node | null)) setMenu(false);
+            if (!olderRef.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
           }}
         >
-          <button type="button" className="older-button" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-            +{older.length} older
+          <button type="button" className="older-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {older.length > 0 ? `+${older.length} older` : `Hidden (${hidden.length})`}
           </button>
-          {menu && (
+          {open && (
             <div className="older-menu" role="menu" aria-label="Older sessions">
               {older.map((s) => (
                 <button
@@ -101,15 +224,85 @@ export function Tabs({ project, sessions, current }: { project: string; sessions
                   role="menuitem"
                   className="older-item"
                   onClick={() => {
-                    setMenu(false);
+                    setOpen(false);
                     openSession(project, s.id);
                   }}
+                  onContextMenu={(e) => showMenu(e, s.id, false)}
                 >
                   <span className="tab-name">{sessionName(s)}</span>
                   <span className="tab-ago mono">{ago(s.modifiedMs, now)}</span>
                 </button>
               ))}
+              {hidden.length > 0 && (
+                <div role="group" aria-label="Hidden sessions" className="older-hidden">
+                  <div className="older-heading">Hidden ({hidden.length})</div>
+                  {hidden.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="menuitem"
+                      className="older-item"
+                      onClick={() => {
+                        setOpen(false);
+                        openSession(project, s.id);
+                      }}
+                      onContextMenu={(e) => showMenu(e, s.id, true)}
+                    >
+                      <span className="tab-name">{sessionName(s)}</span>
+                      <span className="tab-ago mono">{ago(s.modifiedMs, now)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
+          )}
+        </div>
+      )}
+      {menu && (
+        <div
+          ref={menuRef}
+          className="tab-menu"
+          role="menu"
+          aria-label="Session tab"
+          style={{ left: menu.x, top: menu.y }}
+        >
+          {menu.hidden || hiddenIds.includes(menu.session) ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                void setSessionHidden(project, menu.session, false);
+              }}
+            >
+              Unhide
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  void setSessionPins(
+                    project,
+                    isPinned(menu.session) ? allPins.filter((id) => id !== menu.session) : [...allPins, menu.session],
+                  );
+                }}
+              >
+                {isPinned(menu.session) ? "Unpin" : "Pin"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  void setSessionHidden(project, menu.session, true);
+                }}
+              >
+                Hide
+              </button>
+            </>
           )}
         </div>
       )}
