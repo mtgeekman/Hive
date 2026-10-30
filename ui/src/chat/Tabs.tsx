@@ -82,6 +82,11 @@ const NO_IDS: string[] = [];
 /** How near the menu comes to the window's edge or the preview's page. */
 const MENU_GAP = 6;
 
+/** Brings the tab showing into view of its strip. */
+function inView(strip: HTMLElement | null) {
+  strip?.querySelector(".tab.current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
 export function Tabs({
   project,
   sessions,
@@ -111,10 +116,17 @@ export function Tabs({
   const suppressClick = useRef(false);
   const { shown, pins, older, hidden } = tabsFor(sessions, current, pinned, hiddenIds);
 
-  // The tab showing stays in view of a strip scrolled past it, the scrollbar being hidden.
+  // The tab showing stays in view, the scrollbar being hidden: when it changes, when the tabs move
+  // around it, and when the strip narrows, as the preview's divider makes it (review finding 7).
+  const order = shown.map((s) => s.id).join();
+  useEffect(() => inView(strip.current), [current, order]);
   useEffect(() => {
-    strip.current?.querySelector(".tab.current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [current]);
+    const el = strip.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => inView(el));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   // A press anywhere outside the older menu closes it.
   useEffect(() => {
