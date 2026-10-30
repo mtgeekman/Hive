@@ -566,6 +566,10 @@ describe("item 52: new windows, titles and the cap", () => {
     await waitFor(() => expect(labels()).toEqual(["localhost:3000", "localhost:3000/help"]));
     expect(selected()).toBe("localhost:3000/help");
     await waitFor(() => expect(fake.preview).toMatchObject({ shown: true, url: "http://localhost:3000/help" }));
+    // From a tab that does not show, it opens behind (review F5).
+    act(() => fake.emitNewWindow(atlas, firstTab(), "http://localhost:3000/more"));
+    await waitFor(() => expect(labels()).toContain("localhost:3000/more"));
+    expect(selected()).toBe("localhost:3000/help");
   });
 
   test("at the cap the new window's address loads in the tab it came from", async () => {

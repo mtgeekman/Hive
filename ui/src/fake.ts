@@ -1176,7 +1176,9 @@ export function createFake(options: FakeOptions = {}): Fake {
         return;
       }
       const tab = ++nextTab;
-      fake.tabsState = { ...fake.tabsState, [project]: { tabs: [...held.tabs, { id: tab, url }], shown: tab } };
+      // As the shell: it shows only when the page that asked is the tab that shows.
+      const shown = held.shown === from ? tab : held.shown;
+      fake.tabsState = { ...fake.tabsState, [project]: { tabs: [...held.tabs, { id: tab, url }], shown } };
       const view = tabsView(project);
       tabsHandlers.forEach((h) => h({ project, tabs: view }));
     },

@@ -27,8 +27,8 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use hive_core::engine::PreviewCall;
-use hive_core::preview_tabs::TabsView;
-use hive_core::preview_tools::{Hosts, Outcome, PreviewTool, Target};
+use hive_core::preview_tabs::{self, TabsView};
+use hive_core::preview_tools::{Hosts, Outcome, PreviewTool, Target, blocked};
 use hive_platform::Captured;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -314,8 +314,8 @@ fn made_at(at: Rect, shown: bool) -> Rect {
 /// How far outside the window's left edge a page made hidden sits.
 const OFF_WINDOW: f64 = 64.0;
 
-/// A page asked for a new window at `to`: a new tab there, showing, unless the project holds
-/// its cap of tabs, when the page it came from loads it instead (decided 2026-10-29).
+/// A page asked for a new window at `to`: a new tab there, unless the project holds its cap of
+/// tabs, when the page it came from loads it instead (`preview_tabs::new_window`).
 async fn opened(app: &AppHandle, project: &str, from: u32, to: Url) {
     let Some(hive) = app.try_state::<Arc<Hive>>().map(|h| h.inner().clone()) else {
         return;
@@ -325,22 +325,16 @@ async fn opened(app: &AppHandle, project: &str, from: u32, to: Url) {
     let made = hive
         .with_state(move |state| {
             let view = state.preview_tabs(&key);
-            if view.tabs.len() >= view.cap as usize {
+            let Some(show) = preview_tabs::new_window(&view, from) else {
                 return Ok(None);
-            }
+            };
             state
-                .open_preview_tab(&key, &address, true)
+                .open_preview_tab(&key, &address, show)
                 .map(|(_, tabs)| Some(tabs))
         })
         .await;
     match made {
-        Ok(Ok(Some(tabs))) => {
-            let changed = Tabs {
-                project: project.to_owned(),
-                tabs,
-            };
-            let _ = app.emit_to(MAIN, TABS_EVENT, changed);
-        }
+        Ok(Ok(Some(tabs))) => tabs_changed(app, project, tabs),
         Ok(Ok(None)) => {
             if let Some(webview) = page(app, project, from) {
                 let _ = webview.navigate(to);
@@ -601,6 +595,7 @@ async fn aim(
         && !url.is_empty()
         && page(app, project, id).is_none()
     {
+        preview_tabs::may_wake(&url, hosts)?;
         navigate_to(app, project, id, &url, hosts, false).await?;
     }
     Ok(tab)
@@ -622,7 +617,9 @@ async fn tab_tool(
                 Ok(view) => view,
                 Err(e) => return Some(Err(e)),
             };
-            Ok(Outcome::Text(listed(&view, &pages(app).titles, project)))
+            let titles = pages(app).titles.clone();
+            let title = |id| titles.get(&(project.to_owned(), id)).cloned();
+            Ok(Outcome::Text(preview_tabs::listed(&view, title, hosts)))
         }
         PreviewTool::OpenTab { url } => {
             let address = url.clone();
@@ -676,35 +673,6 @@ async fn tab_tool(
         }
         _ => return None,
     })
-}
-
-/// `list_tabs`'s answer: a line a tab, its id, title and address, the one the user sees marked.
-fn listed(view: &TabsView, titles: &HashMap<(String, u32), String>, project: &str) -> String {
-    if view.tabs.is_empty() {
-        return "This project's preview has no tabs.".to_owned();
-    }
-    let mut lines: Vec<String> = view
-        .tabs
-        .iter()
-        .map(|t| {
-            let title = titles
-                .get(&(project.to_owned(), t.id))
-                .map_or("(no title yet)", String::as_str);
-            let url = if t.url.is_empty() {
-                "(no address yet)"
-            } else {
-                &t.url
-            };
-            let seen = if view.shown == Some(t.id) {
-                " (the user sees this one)"
-            } else {
-                ""
-            };
-            format!("tab {}: {title} {url}{seen}", t.id)
-        })
-        .collect();
-    lines.push(format!("{} of at most {} tabs.", view.tabs.len(), view.cap));
-    lines.join("\n")
 }
 
 async fn tool(
@@ -797,13 +765,6 @@ fn refused_at(here: Option<&Url>, hosts: &Hosts) -> Option<String> {
 }
 
 /// What a call on a page the session may not act on answers.
-fn blocked(host: &str) -> String {
-    format!(
-        "The preview's page is on {host}, which this session may not open without the user's \
-         leave: call navigate with the page's address, and the user is asked."
-    )
-}
-
 /// Runs `script` in the page and answers its value, as WebView2 gives it back as JSON.
 async fn eval(webview: &Webview, script: String) -> Result<Value, String> {
     let (tx, rx) = oneshot::channel();
@@ -1084,41 +1045,6 @@ fn capture(_: &Webview, _: oneshot::Sender<Captured>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn list_tabs_names_each_tab_its_title_and_address_and_the_one_the_user_sees() {
-        use hive_core::preview_tabs::TabView;
-        let view = TabsView {
-            tabs: vec![
-                TabView {
-                    id: 3,
-                    url: "http://localhost:3000/".into(),
-                },
-                TabView {
-                    id: 7,
-                    url: String::new(),
-                },
-            ],
-            shown: Some(7),
-            cap: 8,
-        };
-        let titles = HashMap::from([(("E:\\p".to_owned(), 3), "Orders".to_owned())]);
-        assert_eq!(
-            listed(&view, &titles, "E:\\p"),
-            "tab 3: Orders http://localhost:3000/\n\
-             tab 7: (no title yet) (no address yet) (the user sees this one)\n\
-             2 of at most 8 tabs."
-        );
-        let none = TabsView {
-            tabs: vec![],
-            shown: None,
-            cap: 8,
-        };
-        assert_eq!(
-            listed(&none, &titles, "E:\\p"),
-            "This project's preview has no tabs."
-        );
-    }
 
     #[test]
     fn rv1_only_hives_own_page_may_call_its_commands() {

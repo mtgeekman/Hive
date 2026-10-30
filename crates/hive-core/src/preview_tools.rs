@@ -311,6 +311,14 @@ impl Hosts {
     }
 }
 
+/// What a session is told of a page on a host it may not open.
+pub fn blocked(host: &str) -> String {
+    format!(
+        "The preview's page is on {host}, which this session may not open without the user's \
+         leave: call navigate with the page's address, and the user is asked."
+    )
+}
+
 /// The tools, as `tools/list` answers them.
 fn tools() -> Value {
     let element = json!({

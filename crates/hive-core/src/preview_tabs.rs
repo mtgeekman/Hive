@@ -14,6 +14,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::notes;
+use crate::preview_tools::{self, Hosts};
 use crate::settings::{PREVIEW_TAB_CAP, PREVIEW_TAB_CAPS, PreviewTabs, Settings};
 
 /// A project's tabs as the UI and the tools see them.
@@ -65,6 +66,60 @@ pub fn cap_problem(cap: u32) -> Option<String> {
 /// An address a tab may take: http or https, or empty for a tab not given one.
 pub fn checked(url: &str) -> Result<String, String> {
     Ok(notes::check_link(url)?.unwrap_or_default())
+}
+
+/// `list_tabs`'s answer: a line a tab, its id, title and address, the one the user sees marked,
+/// and the count against the cap. Of a tab on a host the session may not open it says only the
+/// host, as a page tool refused there does (7b.6 review finding 2): its address and title are the
+/// user's browsing.
+pub fn listed(view: &TabsView, title: impl Fn(u32) -> Option<String>, hosts: &Hosts) -> String {
+    if view.tabs.is_empty() {
+        return "This project's preview has no tabs.".to_owned();
+    }
+    let mut lines: Vec<String> = view
+        .tabs
+        .iter()
+        .map(|t| {
+            let seen = if view.shown == Some(t.id) {
+                " (the user sees this one)"
+            } else {
+                ""
+            };
+            if let Some(host) = hosts.refuses(&t.url) {
+                return format!(
+                    "tab {}: on {host}, which this session may not open{seen}",
+                    t.id
+                );
+            }
+            let name = title(t.id).unwrap_or_else(|| "(no title yet)".to_owned());
+            let url = if t.url.is_empty() {
+                "(no address yet)"
+            } else {
+                &t.url
+            };
+            format!("tab {}: {name} {url}{seen}", t.id)
+        })
+        .collect();
+    lines.push(format!("{} of at most {} tabs.", view.tabs.len(), view.cap));
+    lines.join("\n")
+}
+
+/// Whether a session's call may load a kept tab's page at `url`, one with no page yet: not on a
+/// host the session may not open, which would be a load of that host with no site card (pillar
+/// 3, amendment 2026-10-28). What it is told is what a page tool refused there is told.
+pub fn may_wake(url: &str, hosts: &Hosts) -> Result<(), String> {
+    match hosts.refuses(url) {
+        Some(host) => Err(preview_tools::blocked(&host)),
+        None => Ok(()),
+    }
+}
+
+/// What a page's request for a new window comes to (decided 2026-10-29): `Some(show)`, a new tab,
+/// showing only when the page that asked is the tab that shows, since nothing but `switch_tab`
+/// and the user's own click changes the tab the user sees; `None` at the cap, when the page that
+/// asked loads the address itself.
+pub fn new_window(view: &TabsView, from: u32) -> Option<bool> {
+    (view.tabs.len() < view.cap as usize).then_some(view.shown == Some(from))
 }
 
 impl Ids {
@@ -336,6 +391,84 @@ mod tests {
         let c = ids.open(&mut s, P, "http://localhost:3/", false).unwrap();
         let after: Vec<u32> = ids.view(&s, P).tabs.iter().map(|t| t.id).collect();
         assert_eq!(after, [a, c]);
+    }
+
+    fn two_tabs() -> TabsView {
+        TabsView {
+            tabs: vec![
+                TabView {
+                    id: 3,
+                    url: "http://localhost:3000/".into(),
+                },
+                TabView {
+                    id: 7,
+                    url: String::new(),
+                },
+            ],
+            shown: Some(7),
+            cap: 8,
+        }
+    }
+
+    #[test]
+    fn list_tabs_names_each_tab_its_title_and_address_and_the_one_the_user_sees() {
+        let title = |id| (id == 3).then(|| "Orders".to_owned());
+        assert_eq!(
+            listed(&two_tabs(), title, &Hosts::Only(Default::default())),
+            "tab 3: Orders http://localhost:3000/\n\
+             tab 7: (no title yet) (no address yet) (the user sees this one)\n\
+             2 of at most 8 tabs."
+        );
+        let none = TabsView {
+            tabs: vec![],
+            shown: None,
+            cap: 8,
+        };
+        assert_eq!(
+            listed(&none, title, &Hosts::Any),
+            "This project's preview has no tabs."
+        );
+    }
+
+    #[test]
+    fn f1_list_tabs_says_only_the_host_of_a_tab_the_session_may_not_open() {
+        let mut view = two_tabs();
+        view.tabs[0].url = "https://bank.example/account?token=secret".into();
+        let title = |id| (id == 3).then(|| "My account".to_owned());
+        let refused = listed(&view, title, &Hosts::Only(Default::default()));
+        assert!(refused.contains("tab 3: on bank.example"), "{refused}");
+        assert!(!refused.contains("secret"), "{refused}");
+        assert!(!refused.contains("My account"), "{refused}");
+        // Once allowed, the session reads it as any.
+        let allowed = Hosts::Only(["bank.example".to_owned()].into());
+        let told = listed(&view, title, &allowed);
+        assert!(
+            told.contains("My account https://bank.example/account?token=secret"),
+            "{told}"
+        );
+        let any = listed(&view, title, &Hosts::Any);
+        assert!(any.contains("secret"), "{any}");
+    }
+
+    #[test]
+    fn f2_a_kept_tab_on_a_host_the_session_may_not_open_is_not_loaded_for_its_call() {
+        let none = Hosts::Only(Default::default());
+        let why = may_wake("https://bank.example/account", &none).unwrap_err();
+        assert!(why.contains("bank.example"), "{why}");
+        assert_eq!(may_wake("http://localhost:3000/", &none), Ok(()));
+        assert_eq!(
+            may_wake("https://bank.example/account", &Hosts::Any),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn f5_a_new_window_shows_only_when_the_page_that_asked_shows() {
+        let view = two_tabs();
+        assert_eq!(new_window(&view, 7), Some(true), "the tab the user sees");
+        assert_eq!(new_window(&view, 3), Some(false), "a hidden tab");
+        let full = TabsView { cap: 2, ..view };
+        assert_eq!(new_window(&full, 7), None, "at the cap");
     }
 
     #[test]
