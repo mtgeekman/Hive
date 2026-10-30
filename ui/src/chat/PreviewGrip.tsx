@@ -82,9 +82,10 @@ export function PreviewGrip({ width, onDrag }: { width: number; onDrag: (share: 
           e.preventDefault();
           const pane = e.currentTarget.closest<HTMLElement>(".preview");
           if (!pane) return;
+          // From the width drawn: the share kept may be more than the window has room for.
           const whole = pane.parentElement?.getBoundingClientRect().width ?? 0;
-          const step = e.key === "ArrowLeft" ? GRIP_STEP : -GRIP_STEP;
-          void setPreviewWidth(fit(((width + step) / 1000) * whole, pane));
+          const step = ((e.key === "ArrowLeft" ? GRIP_STEP : -GRIP_STEP) / 1000) * whole;
+          void setPreviewWidth(fit(pane.getBoundingClientRect().width + step, pane));
         }}
       />
     </Tip>

@@ -303,12 +303,20 @@ describe("item 61: the preview pane's divider", () => {
   });
 
   test("Left and Right move it from the keyboard", async () => {
-    const { grip } = await pane();
+    const { section, grip } = await pane();
     fireEvent.keyDown(grip, { key: "ArrowLeft" });
     expect(widths()).toEqual(["setPreviewWidth 470"]);
     await waitFor(() => expect(fake.settingsState.previewWidth).toBe(470));
+    vi.spyOn(section, "getBoundingClientRect").mockReturnValue(rect(530, 470));
     fireEvent.keyDown(grip, { key: "ArrowRight" });
     expect(widths()).toEqual(["setPreviewWidth 470", "setPreviewWidth 450"]);
+  });
+
+  test("the keys step from the width drawn, not a share the window has no room for", async () => {
+    const { section, grip } = await pane();
+    vi.spyOn(section, "getBoundingClientRect").mockReturnValue(rect(653, 347));
+    fireEvent.keyDown(grip, { key: "ArrowRight" });
+    expect(widths()).toEqual(["setPreviewWidth 327"]);
   });
 
   test("a click off the pane's exact edge moves nothing, and a drag goes by how far it moved", async () => {
