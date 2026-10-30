@@ -335,6 +335,20 @@ impl LiveSession {
         vec![self.ask(Request::GetSettings, now)]
     }
 
+    /// Whether `model`, an id `get_settings` reports, is the model the state names: after a pick
+    /// the state holds the picker's alias until the next `init` (review finding 6).
+    fn runs(&self, model: &str) -> bool {
+        let Some(named) = self.state.model.as_deref() else {
+            return false;
+        };
+        named == model
+            || self.state.info.as_ref().is_some_and(|info| {
+                info.models
+                    .iter()
+                    .any(|m| m.value == named && m.resolved.as_deref() == Some(model))
+            })
+    }
+
     /// Asks what fills the context, unless an ask is already on its way.
     pub fn read_context(&mut self, now: Instant) -> Vec<Effect> {
         if self.reading_context {
@@ -542,11 +556,11 @@ impl LiveSession {
                     self.state.effort = settings.applied.effort;
                 }
                 if std::mem::take(&mut self.reading_typed_model)
-                    && settings.applied.model.is_some()
-                    && settings.applied.model != self.state.model
+                    && let Some(model) = settings.applied.model
+                    && !self.runs(&model)
                 {
-                    self.state.model.clone_from(&settings.applied.model);
-                    self.state.typed_model = settings.applied.model;
+                    self.state.model = Some(model.clone());
+                    self.state.typed_model = Some(model);
                 }
             }
             Reply::PermissionMode { mode } => {
