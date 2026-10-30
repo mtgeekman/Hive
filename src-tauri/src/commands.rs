@@ -11,6 +11,7 @@ use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
 use hive_core::notes::{ProjectCommand, ProjectNotes};
 use hive_core::overview::{CliStatus, Overview};
+use hive_core::preview_tabs::TabsView;
 use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall, UserMessage};
 use hive_core::settings::{LinkClick, Settings};
 use hive_core::side_job::TaskOutput;
@@ -305,14 +306,60 @@ pub async fn set_link_click(hive: Hold<'_>, click: LinkClick) -> Result<Settings
         .await?
 }
 
-/// Keeps the preview pane's address in a project; empty forgets it.
+/// A project's preview tabs (Phase 7b.8, item 52).
 #[tauri::command]
-pub async fn set_preview_address(
+pub async fn preview_tabs(hive: Hold<'_>, project: String) -> Result<TabsView, String> {
+    hive.with_state(move |state| state.preview_tabs(&project))
+        .await
+}
+
+/// A tab opened, with the project's tabs after.
+#[derive(serde::Serialize)]
+pub struct Opened {
+    tab: u32,
+    tabs: TabsView,
+}
+
+/// Opens a preview tab at `url` (empty for none yet), showing it when `show`.
+#[tauri::command]
+pub async fn preview_open_tab(
     hive: Hold<'_>,
-    key: String,
-    address: String,
-) -> Result<Settings, String> {
-    hive.with_state(move |state| state.set_preview_address(&key, &address))
+    project: String,
+    url: String,
+    show: bool,
+) -> Result<Opened, String> {
+    hive.with_state(move |state| state.open_preview_tab(&project, &url, show))
+        .await?
+        .map(|(tab, tabs)| Opened { tab, tabs })
+}
+
+/// Shows preview tab `tab`.
+#[tauri::command]
+pub async fn preview_switch_tab(
+    hive: Hold<'_>,
+    project: String,
+    tab: u32,
+) -> Result<TabsView, String> {
+    hive.with_state(move |state| state.switch_preview_tab(&project, tab))
+        .await?
+}
+
+/// Keeps preview tab `tab`'s address: the user's Go, or where its page loaded.
+#[tauri::command]
+pub async fn preview_tab_url(
+    hive: Hold<'_>,
+    project: String,
+    tab: u32,
+    url: String,
+) -> Result<TabsView, String> {
+    hive.with_state(move |state| state.set_preview_tab_url(&project, tab, &url))
+        .await?
+}
+
+/// Sets how many preview tabs a project may hold (1 to 20).
+#[tauri::command]
+pub async fn set_preview_tab_cap(hive: Hold<'_>, cap: u32) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_preview_tab_cap(cap))
         .await?
 }
 

@@ -71,7 +71,7 @@ describe("the preview pane", () => {
     await openPane();
     goTo("  http://localhost:5173/  ");
     await waitFor(() => expect(fake.preview).toMatchObject({ shown: true, url: "http://localhost:5173/" }));
-    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:5173/");
+    expect(fake.keptUrl(key("atlas"))).toBe("http://localhost:5173/");
     expect(within(pane()!).queryByText(/Type an address above/)).toBeNull();
   });
 
@@ -83,7 +83,7 @@ describe("the preview pane", () => {
       expect(within(pane()!).getByRole("alert").textContent).toContain("http or https");
     }
     await act(async () => {});
-    expect(fake.calls.filter((c) => c.startsWith("setPreviewAddress"))).toEqual([]);
+    expect(fake.calls.filter((c) => c.startsWith("previewOpenTab") || c.startsWith("previewTabUrl"))).toEqual([]);
     expect(shows()).toEqual([]);
   });
 
@@ -137,7 +137,7 @@ describe("the preview pane", () => {
     await waitFor(() => expect(fake.preview.shown).toBe(true));
     act(() => fake.emitPreviewUrl("http://localhost:3000/docs"));
     await waitFor(() => expect(address().value).toBe("http://localhost:3000/docs"));
-    await waitFor(() => expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/docs"));
+    await waitFor(() => expect(fake.keptUrl(key("atlas"))).toBe("http://localhost:3000/docs"));
   });
 
   test("Back, Forward and Reload go in the page's history; Open in browser opens the address", async () => {

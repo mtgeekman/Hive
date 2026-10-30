@@ -44,9 +44,9 @@ describe("RV2: the pane's show and hide land in the order sent", () => {
     let release!: () => void;
     const slow = new Promise<void>((resolve) => (release = resolve));
     const show = fake.previewShow.bind(fake);
-    fake.previewShow = async (project, url, at, go) => {
+    fake.previewShow = async (project, tab, url, at, go) => {
       await slow;
-      return show(project, url, at, go);
+      return show(project, tab, url, at, go);
     };
     await paneOn();
     // Closed before the first show (which makes the page) has answered.
@@ -105,8 +105,8 @@ describe("RV4: a load event is kept only for the project whose page shows", () =
     await waitFor(() => expect(fake.preview.shown).toBe(false));
     act(() => fake.emitPreviewUrl("http://localhost:3000/redirected"));
     await act(async () => {});
-    expect(fake.settingsState.previews[key("cinder")]).toBeUndefined();
-    expect(fake.calls.filter((c) => c.startsWith(`setPreviewAddress ${key("cinder")}`))).toEqual([]);
+    expect(fake.keptUrl(key("cinder"))).toBeUndefined();
+    expect(fake.calls.filter((c) => c.startsWith(`previewOpenTab ${key("cinder")}`) || c.startsWith(`previewTabUrl ${key("cinder")}`))).toEqual([]);
   });
 });
 

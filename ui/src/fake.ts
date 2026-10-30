@@ -26,6 +26,7 @@ import type {
   SearchHit,
 } from "./generated/core";
 import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX } from "./generated/core";
+import type { TabsView } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -88,12 +89,21 @@ export type Fake = Ipc & {
    * The preview page that shows or last showed, as the shell would have it: shown or not, its
    * project, its address and where it sits. Each project's page is in `pages` (Phase 7b.6).
    */
-  preview: { shown: boolean; project: string | null; url: string | null; at: PreviewRect | null };
+  preview: { shown: boolean; project: string | null; tab?: number | null; url: string | null; at: PreviewRect | null };
   /**
-   * Each project's preview page: its address, whether it shows, and the address the shell last
-   * asked it to load, which each load's start says (7b.6 review finding 5).
+   * Each tab's preview page, by `pageOf(project, tab)`: its address, whether it shows, and the
+   * address the shell last asked it to load, which each load's start says (7b.6 review finding 5).
    */
   pages: Record<string, { url: string; shown: boolean; asked?: string | null }>;
+  /**
+   * Each project's preview tabs as core keeps them (Phase 7b.8), read at first from the settings'
+   * `previewTabs`, else from their `previews` address, as core's upgrade from version 5 does.
+   */
+  tabsState: Record<string, { tabs: { id: number; url: string }[]; shown: number | null }>;
+  /** The page of the tab that shows in `project`, if it has one. */
+  shownPage(project: string): { url: string; shown: boolean; asked?: string | null } | undefined;
+  /** The address the tab that shows in `project` keeps; `undefined` with no tabs. */
+  keptUrl(project: string): string | undefined;
   /** Addresses that redirect when the pane loads them: a load's start says only where it went. */
   redirects: Record<string, string>;
   /**
@@ -101,7 +111,7 @@ export type Fake = Ipc & {
    * or else the one that last showed; `asked` is the shell's last ask, the page's own by default.
    */
   emitPreviewUrl(url: string, project?: string, asked?: string | null): void;
-  /** A session's preview call taking `project`'s page to `url` (Phase 7b.6). */
+  /** A session's preview call taking `project`'s shown tab's page to `url` (Phase 7b.6). */
   emitPreviewDriven(project: string, url: string): void;
   /** The notes file, by project key. */
   notesState: Record<string, ProjectNotes>;
@@ -124,6 +134,9 @@ export type Fake = Ipc & {
 export function projectNotes(text: string, link: string | null = null, more: Partial<ProjectNotes> = {}): ProjectNotes {
   return { text, link, commands: [], pressEnter: true, ...more };
 }
+
+/** A tab's page's key in `Fake.pages`. */
+export const pageOf = (project: string, tab: number) => `${project}#${tab}`;
 
 /** What core says when a proposal is accepted after what it replaces changed. */
 const STALE = "The project's notes changed after the session proposed this, so nothing was written; the session was told.";
@@ -505,8 +518,36 @@ export function createFake(options: FakeOptions = {}): Fake {
     login: { kind: "loggedIn", method: "claude.ai", keySource: null, plan: "max" },
   };
   const overviewHandlers = new Set<(o: Overview) => void>();
-  const previewHandlers = new Set<(e: { project: string; url: string; asked: string | null }) => void>();
-  const drivenHandlers = new Set<(e: { project: string; url: string }) => void>();
+  const previewHandlers = new Set<(e: { project: string; tab: number; url: string; asked: string | null }) => void>();
+  let nextTab = 0;
+  /** A project's tabs, read from the settings the first time (as core gives ids to kept tabs). */
+  const tabsOf = (project: string) => {
+    let held = fake.tabsState[project];
+    if (!held) {
+      const kept = fake.settingsState.previewTabs[project];
+      const pages = kept ? kept.pages : fake.settingsState.previews[project] ? [fake.settingsState.previews[project]!] : [];
+      const tabs = pages.map((url) => ({ id: ++nextTab, url }));
+      held = { tabs, shown: tabs[Math.min(kept?.shown ?? 0, tabs.length - 1)]?.id ?? null };
+      fake.tabsState = { ...fake.tabsState, [project]: held };
+    }
+    return held;
+  };
+  const tabCap = () => fake.settingsState.previewTabCap ?? 8;
+  const tabsView = (project: string): TabsView => {
+    const held = tabsOf(project);
+    return { tabs: held.tabs.map((t) => ({ ...t })), shown: held.shown, cap: tabCap() };
+  };
+  const knownProject = (key: string) => {
+    if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+  };
+  const checkedUrl = (url: string) => {
+    const trimmed = url.trim();
+    if (trimmed && !/^https?:\/\/\S+$/i.test(trimmed)) throw `${trimmed} is not an http or https address`;
+    return trimmed;
+  };
+  const shownTabOf = (project: string) => tabsOf(project).shown;
+  const drivenHandlers = new Set<(e: { project: string; tab: number; url: string }) => void>();
+  const tabsHandlers = new Set<(e: { project: string; tabs: TabsView }) => void>();
   const notesHandlers = new Set<(e: NotesChanged) => void>();
 
   /** Keeps a project's notes as core does, none kept when nothing is in them; what was kept. */
@@ -600,6 +641,15 @@ export function createFake(options: FakeOptions = {}): Fake {
     fonts: ["Arial", "Cascadia Code", "Segoe UI"],
     preview: { shown: false, project: null, url: null, at: null },
     pages: {},
+    tabsState: {},
+    shownPage(project) {
+      const tab = fake.tabsState[project]?.shown;
+      return tab == null ? undefined : fake.pages[pageOf(project, tab)];
+    },
+    keptUrl(project) {
+      const held = fake.tabsState[project];
+      return held?.tabs.find((t) => t.id === held.shown)?.url;
+    },
     redirects: {},
     notesState: {},
     liveStates: live.liveStates,
@@ -1008,22 +1058,65 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push("installedFonts");
       return [...fake.fonts];
     },
-    // The preview pane (Phase 7b.5), as the shell keeps it.
-    async setPreviewAddress(key, address) {
-      fake.calls.push(`setPreviewAddress ${key} ${address}`);
-      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
-      const trimmed = address.trim();
-      if (trimmed && !/^https?:\/\/\S+$/i.test(trimmed)) throw `${trimmed} is not an http or https address`;
-      const previews = { ...fake.settingsState.previews };
-      if (trimmed) previews[key] = trimmed;
-      else delete previews[key];
-      fake.settingsState = { ...fake.settingsState, version: 3, previews };
+    // The preview pane (Phase 7b.5), as the shell keeps it, with its tabs as core does (7b.8).
+    async previewTabs(project) {
+      fake.calls.push(`previewTabs ${project}`);
+      return tabsView(project);
+    },
+    async previewOpenTab(project, url, show) {
+      fake.calls.push(`previewOpenTab ${project} ${url} ${show}`);
+      knownProject(project);
+      const kept = checkedUrl(url);
+      const held = tabsOf(project);
+      if (held.tabs.length >= tabCap()) throw `this project's preview holds ${tabCap()} tabs, its most: close one first`;
+      const tab = ++nextTab;
+      const tabs = [...held.tabs, { id: tab, url: kept }];
+      fake.tabsState = { ...fake.tabsState, [project]: { tabs, shown: show || held.shown === null ? tab : held.shown } };
+      return { tab, tabs: tabsView(project) };
+    },
+    async previewCloseTab(project, tab) {
+      fake.calls.push(`previewCloseTab ${project} ${tab}`);
+      knownProject(project);
+      const held = tabsOf(project);
+      const at = held.tabs.findIndex((t) => t.id === tab);
+      if (at < 0) throw `this project's preview has no tab ${tab}`;
+      const tabs = held.tabs.filter((t) => t.id !== tab);
+      const shown = held.shown !== tab ? held.shown : (tabs[at] ?? tabs[at - 1])?.id ?? null;
+      fake.tabsState = { ...fake.tabsState, [project]: { tabs, shown } };
+      const pages = { ...fake.pages };
+      delete pages[pageOf(project, tab)];
+      fake.pages = pages;
+      if (fake.preview.project === project && fake.preview.tab === tab) fake.preview = { shown: false, project: null, url: null, at: null };
+      return tabsView(project);
+    },
+    async previewSwitchTab(project, tab) {
+      fake.calls.push(`previewSwitchTab ${project} ${tab}`);
+      knownProject(project);
+      const held = tabsOf(project);
+      if (!held.tabs.some((t) => t.id === tab)) throw `this project's preview has no tab ${tab}`;
+      fake.tabsState = { ...fake.tabsState, [project]: { ...held, shown: tab } };
+      return tabsView(project);
+    },
+    async previewTabUrl(project, tab, url) {
+      fake.calls.push(`previewTabUrl ${project} ${tab} ${url}`);
+      knownProject(project);
+      const kept = checkedUrl(url);
+      const held = tabsOf(project);
+      if (!held.tabs.some((t) => t.id === tab)) throw `this project's preview has no tab ${tab}`;
+      fake.tabsState = { ...fake.tabsState, [project]: { ...held, tabs: held.tabs.map((t) => (t.id === tab ? { ...t, url: kept } : t)) } };
+      return tabsView(project);
+    },
+    async setPreviewTabCap(cap) {
+      fake.calls.push(`setPreviewTabCap ${cap}`);
+      if (cap < 1 || cap > 20) throw "a project's preview holds 1 to 20 tabs";
+      fake.settingsState = { ...fake.settingsState, version: 6, previewTabCap: cap };
       return structuredClone(fake.settingsState);
     },
-    async previewShow(project, url, at, go) {
+    async previewShow(project, tab, url, at, go) {
       fake.calls.push(`previewShow ${url}`);
       if (!/^https?:\/\/\S+$/i.test(url.trim())) throw `${url} is not an http or https address`;
-      const before = fake.pages[project];
+      const key = pageOf(project, tab);
+      const before = fake.pages[key];
       // As the shell: a page is made at the address; one there goes to it only when asked to go.
       const navigated = before === undefined || (go !== false && before.url !== url);
       // As the shell: one page shows at a time.
@@ -1031,47 +1124,61 @@ export function createFake(options: FakeOptions = {}): Fake {
       for (const [p, page] of Object.entries(fake.pages)) pages[p] = { ...page, shown: false };
       // As WebView2: a redirect's start says only where the load went.
       const went = navigated ? (fake.redirects[url] ?? url) : (before?.url ?? url);
-      pages[project] = { url: went, shown: true, asked: navigated ? url : (before?.asked ?? null) };
+      pages[key] = { url: went, shown: true, asked: navigated ? url : (before?.asked ?? null) };
       fake.pages = pages;
-      fake.preview = { shown: true, project, url: went, at };
+      fake.preview = { shown: true, project, tab, url: went, at };
       // As the shell: a new address starts loading, and says so with the address asked.
-      if (navigated) queueMicrotask(() => previewHandlers.forEach((h) => h({ project, url: went, asked: url })));
+      if (navigated) queueMicrotask(() => previewHandlers.forEach((h) => h({ project, tab, url: went, asked: url })));
       return navigated;
     },
-    async previewPlace(project, at) {
+    async previewPlace(project, tab, at) {
       fake.calls.push(`previewPlace ${at.x},${at.y},${at.width},${at.height}`);
-      if (fake.pages[project] && fake.preview.project === project) fake.preview = { ...fake.preview, at };
+      if (fake.pages[pageOf(project, tab)] && fake.preview.project === project && fake.preview.tab === tab) fake.preview = { ...fake.preview, at };
     },
     async previewHide(project) {
       fake.calls.push("previewHide");
-      const page = fake.pages[project];
-      if (page) fake.pages = { ...fake.pages, [project]: { ...page, shown: false } };
+      const pages = { ...fake.pages };
+      for (const [key, page] of Object.entries(pages)) if (key.startsWith(`${project}#`)) pages[key] = { ...page, shown: false };
+      fake.pages = pages;
       if (fake.preview.project === project) fake.preview = { ...fake.preview, shown: false };
     },
     async previewClose(project) {
       fake.calls.push(`previewClose ${project}`);
       const pages = { ...fake.pages };
-      delete pages[project];
+      for (const key of Object.keys(pages)) if (key.startsWith(`${project}#`)) delete pages[key];
       fake.pages = pages;
       if (fake.preview.project === project) fake.preview = { shown: false, project: null, url: null, at: null };
     },
-    async previewGo(_project, to) {
+    async previewGo(_project, _tab, to) {
       fake.calls.push(`previewGo ${to}`);
     },
-    onPreviewUrl: (handler) => listener(previewHandlers, (e) => handler(e.project, e.url, e.asked)),
-    onPreviewDriven: (handler) => listener(drivenHandlers, (e) => handler(e.project, e.url)),
+    onPreviewUrl: (handler) => listener(previewHandlers, (e) => handler(e.project, e.tab, e.url, e.asked)),
+    onPreviewDriven: (handler) => listener(drivenHandlers, (e) => handler(e.project, e.tab, e.url)),
+    onPreviewTabs: (handler) => listener(tabsHandlers, (e) => handler(e.project, e.tabs)),
     emitPreviewUrl(url, project, asked) {
       const owner = project ?? fake.preview.project ?? "";
-      const page = fake.pages[owner];
+      const tab = owner === fake.preview.project && fake.preview.tab != null ? fake.preview.tab : (shownTabOf(owner) ?? 0);
+      const key = pageOf(owner, tab);
+      const page = fake.pages[key];
       const said = asked === undefined ? (page?.asked ?? null) : asked;
-      fake.pages = { ...fake.pages, [owner]: { url, shown: page?.shown ?? false, asked: page?.asked ?? null } };
-      if (fake.preview.project === owner) fake.preview = { ...fake.preview, url };
-      previewHandlers.forEach((h) => h({ project: owner, url, asked: said }));
+      fake.pages = { ...fake.pages, [key]: { url, shown: page?.shown ?? false, asked: page?.asked ?? null } };
+      if (fake.preview.project === owner && fake.preview.tab === tab) fake.preview = { ...fake.preview, url };
+      previewHandlers.forEach((h) => h({ project: owner, tab, url, asked: said }));
     },
     emitPreviewDriven(project, url) {
-      const page = fake.pages[project];
-      fake.pages = { ...fake.pages, [project]: { url, shown: page?.shown ?? false, asked: url } };
-      drivenHandlers.forEach((h) => h({ project, url }));
+      // As the shell: a call in a project with no tabs opens one, showing, and says so.
+      let tab = shownTabOf(project);
+      if (tab === null) {
+        tab = ++nextTab;
+        fake.tabsState = { ...fake.tabsState, [project]: { tabs: [{ id: tab, url: "" }], shown: tab } };
+        const view = tabsView(project);
+        tabsHandlers.forEach((h) => h({ project, tabs: view }));
+      }
+      const key = pageOf(project, tab);
+      const page = fake.pages[key];
+      fake.pages = { ...fake.pages, [key]: { url, shown: page?.shown ?? false, asked: url } };
+      const driven = tab;
+      drivenHandlers.forEach((h) => h({ project, tab: driven, url }));
     },
     async userMessages(session) {
       fake.calls.push(`userMessages ${session}`);

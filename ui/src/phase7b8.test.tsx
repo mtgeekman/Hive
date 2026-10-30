@@ -454,3 +454,84 @@ describe("item 48: the commands' own dialog", () => {
     expect(await screen.findByRole("dialog", { name: "Commands for atlas" })).toBeDefined();
   });
 });
+
+describe("item 52: the preview pane's tabs", () => {
+  const atlas = "E:\\dev\\atlas";
+  const pane = () => screen.getByRole("region", { name: "Preview" });
+  const strip = () => within(pane()).getByRole("tablist", { name: "Preview tabs" });
+  const labels = () => within(strip()).getAllByRole("tab").map((t) => t.textContent);
+  const selected = () => within(strip()).getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent;
+
+  async function paneWith(pages: string[], shown = 0, cap: number | null = null) {
+    fake.settingsState = { ...fake.settingsState, previewTabs: { [atlas]: { pages, shown } }, previewTabCap: cap };
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(within(pane()).queryAllByRole("tab").length).toBe(pages.length));
+  }
+
+  test("each kept tab is in the strip, the one kept showing, and a click shows another's page", async () => {
+    await paneWith(["http://localhost:3000/", "http://localhost:4000/docs"], 1);
+    expect(labels()).toEqual(["localhost:3000", "localhost:4000/docs"]);
+    expect(selected()).toBe("localhost:4000/docs");
+    await waitFor(() => expect(fake.preview).toMatchObject({ shown: true, url: "http://localhost:4000/docs" }));
+    fireEvent.click(within(strip()).getByRole("tab", { name: "localhost:3000" }));
+    await waitFor(() => expect(fake.preview).toMatchObject({ shown: true, url: "http://localhost:3000/" }));
+    expect(selected()).toBe("localhost:3000");
+    // Each tab is a page of its own: the other's is kept, hidden.
+    const pages = Object.entries(fake.pages).filter(([k]) => k.startsWith(`${atlas}#`));
+    expect(pages.map(([, p]) => [p.url, p.shown])).toEqual(
+      expect.arrayContaining([
+        ["http://localhost:3000/", true],
+        ["http://localhost:4000/docs", false],
+      ]),
+    );
+    expect(fake.settingsState.previewTabs[atlas]).toBeDefined();
+    expect(fake.tabsState[atlas]!.shown).toBe(fake.tabsState[atlas]!.tabs[0]!.id);
+  });
+
+  test("+ opens an empty tab with the address field focused, and Go loads it there", async () => {
+    await paneWith(["http://localhost:3000/"]);
+    fireEvent.click(within(strip()).getByRole("button", { name: "New tab" }));
+    await waitFor(() => expect(labels()).toEqual(["localhost:3000", "New tab"]));
+    const field = within(pane()).getByRole("textbox", { name: "Address" }) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(field.value).toBe("");
+    expect(within(pane()).getByText(/Type an address above/)).toBeDefined();
+    fireEvent.change(field, { target: { value: "http://localhost:5000/" } });
+    fireEvent.click(within(pane()).getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(labels()).toEqual(["localhost:3000", "localhost:5000"]));
+    await waitFor(() => expect(fake.preview).toMatchObject({ shown: true, url: "http://localhost:5000/" }));
+  });
+
+  test("at the cap + is disabled", async () => {
+    await paneWith(["http://localhost:3000/", "http://localhost:4000/"], 0, 2);
+    expect((within(strip()).getByRole("button", { name: "New tab" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test("closing the shown tab shows its right neighbour; a middle click closes too; the last closes the pane", async () => {
+    await paneWith(["http://localhost:1000/", "http://localhost:2000/", "http://localhost:3000/"], 1);
+    fireEvent.click(within(strip()).getByRole("button", { name: "Close localhost:2000" }));
+    await waitFor(() => expect(labels()).toEqual(["localhost:1000", "localhost:3000"]));
+    expect(selected()).toBe("localhost:3000");
+    fireEvent(within(strip()).getByRole("tab", { name: "localhost:1000" }), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    await waitFor(() => expect(labels()).toEqual(["localhost:3000"]));
+    fireEvent.click(within(strip()).getByRole("button", { name: "Close localhost:3000" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Preview" })).toBeNull());
+    expect(fake.tabsState[atlas]!.tabs).toEqual([]);
+  });
+
+  test("a session's call in a project with no tabs opens one, and the pane opens on it", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    // The pane open on no tabs: what it read is the tabs as they were, and the shell's word of
+    // the tab the call opened is what puts it in the strip.
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(useHive.getState().previewTabs[atlas]?.tabs).toEqual([]));
+    act(() => fake.emitPreviewDriven(atlas, "http://localhost:5173/app"));
+    await waitFor(() => expect(labels()).toEqual(["localhost:5173/app"]));
+    expect(fake.keptUrl(atlas)).toBe("http://localhost:5173/app");
+  });
+});

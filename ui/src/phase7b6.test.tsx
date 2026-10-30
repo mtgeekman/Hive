@@ -231,7 +231,7 @@ describe("item 38: a chat link opens in the preview pane", () => {
     expect(linkMenu()).toBeNull();
     await waitFor(() => expect(pane()).not.toBeNull());
     await waitFor(() => expect(fake.preview.url).toBe("http://localhost:5173/app"));
-    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:5173/app");
+    expect(fake.keptUrl(key("atlas"))).toBe("http://localhost:5173/app");
     expect(fake.calls.filter((c) => c.startsWith("openLink"))).toEqual([]);
   });
 
@@ -334,14 +334,14 @@ describe("item 34: the preview as a session's tools, in the UI", () => {
     expect(pane()).toBeNull();
     act(() => fake.emitPreviewDriven(key("atlas"), "http://localhost:5173/app"));
     await waitFor(() => expect(pane()).not.toBeNull());
-    await waitFor(() => expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:5173/app"));
+    await waitFor(() => expect(fake.keptUrl(key("atlas"))).toBe("http://localhost:5173/app"));
     await waitFor(() => expect(fake.preview).toMatchObject({ shown: true, project: key("atlas"), url: "http://localhost:5173/app" }));
   });
 
   test("a call in another project keeps its address and opens nothing here", async () => {
     await atlas();
     act(() => fake.emitPreviewDriven(key("cinder"), "http://localhost:4000/"));
-    await waitFor(() => expect(fake.settingsState.previews[key("cinder")]).toBe("http://localhost:4000/"));
+    await waitFor(() => expect(fake.keptUrl(key("cinder"))).toBe("http://localhost:4000/"));
     expect(pane()).toBeNull();
   });
 
@@ -350,7 +350,7 @@ describe("item 34: the preview as a session's tools, in the UI", () => {
     await atlas();
     // A session's link followed on atlas's hidden page.
     act(() => fake.emitPreviewUrl("http://localhost:3000/settings", key("atlas")));
-    await waitFor(() => expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/settings"));
+    await waitFor(() => expect(fake.keptUrl(key("atlas"))).toBe("http://localhost:3000/settings"));
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(fake.preview).toMatchObject({ shown: true, url: "http://localhost:3000/settings" }));
     expect((screen.getByRole("textbox", { name: "Address" }) as HTMLInputElement).value).toBe("http://localhost:3000/settings");
@@ -363,13 +363,13 @@ describe("item 34: the preview as a session's tools, in the UI", () => {
     };
     await atlas();
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    await waitFor(() => expect(fake.pages[key("atlas")]?.shown).toBe(true));
+    await waitFor(() => expect(fake.shownPage(key("atlas"))?.shown).toBe(true));
     act(() => useHive.getState().openProject(key("cinder")));
-    await waitFor(() => expect(fake.pages[key("cinder")]?.shown).toBe(true));
-    expect(fake.pages[key("atlas")]).toEqual({ url: "http://localhost:3000/", shown: false, asked: "http://localhost:3000/" });
+    await waitFor(() => expect(fake.shownPage(key("cinder"))?.shown).toBe(true));
+    expect(fake.shownPage(key("atlas"))).toEqual({ url: "http://localhost:3000/", shown: false, asked: "http://localhost:3000/" });
     fireEvent.click(within(pane()!).getByRole("button", { name: "Close the preview" }));
     await waitFor(() => expect(fake.calls).toContain(`previewClose ${key("cinder")}`));
-    expect(fake.pages[key("cinder")]).toBeUndefined();
-    expect(fake.pages[key("atlas")]).toBeDefined();
+    expect(fake.shownPage(key("cinder"))).toBeUndefined();
+    expect(fake.shownPage(key("atlas"))).toBeDefined();
   });
 });

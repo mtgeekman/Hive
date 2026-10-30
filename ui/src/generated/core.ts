@@ -399,8 +399,9 @@ chatGround: string | null,
  */
 projectFolder: string | null, 
 /**
- * Since version 3: the preview pane's last address in each project, by project key (Phase
- * 7b.5, enhancement preview-pane); an http or https address the user gave.
+ * Version 3 to 5: the preview pane's one address in each project, by project key (Phase
+ * 7b.5). Read only, to give an older file's project its first tab (`preview_tabs`); since
+ * version 6 nothing writes it.
  */
 previews: { [key in string]: string }, 
 /**

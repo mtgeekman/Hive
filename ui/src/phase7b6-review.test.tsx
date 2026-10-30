@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import pageScript from "../../src-tauri/src/preview_page.js?raw";
 import { App } from "./App";
-import { createFake, type Fake } from "./fake";
+import { createFake, type Fake, pageOf } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -163,11 +163,11 @@ describe("review finding 9: the link menu is not drawn under the preview's page"
     render(<App />);
     fireEvent.click(await findTile("atlas"));
     fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
-    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(true));
+    await waitFor(() => expect(fake.shownPage(atlas)?.shown).toBe(true));
     act(() => useHive.getState().openLinkMenu("http://localhost:3000/docs", 700, 300));
-    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(false));
+    await waitFor(() => expect(fake.shownPage(atlas)?.shown).toBe(false));
     fireEvent.keyDown(screen.getByRole("menu", { name: "Link" }), { key: "Escape" });
-    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(true));
+    await waitFor(() => expect(fake.shownPage(atlas)?.shown).toBe(true));
   });
 });
 
@@ -180,22 +180,22 @@ describe("re-review RR4: showing the pane again does not take the page back", ()
     render(<App />);
     fireEvent.click(await findTile("atlas"));
     fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
-    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(true));
+    await waitFor(() => expect(fake.shownPage(atlas)?.shown).toBe(true));
   }
 
   /** An app's own route change: the page's address moves with no load. */
   function routes(to: string) {
-    fake.pages = { ...fake.pages, [atlas]: { ...fake.pages[atlas]!, url: to } };
+    fake.pages = { ...fake.pages, [pageOf(atlas, fake.tabsState[atlas]!.shown!)]: { ...fake.shownPage(atlas)!, url: to } };
   }
 
   test("a page that moved on by itself stays where it is when the link menu closes", async () => {
     await paneAt("http://localhost:3000/");
     routes("http://localhost:3000/#/orders");
     act(() => useHive.getState().openLinkMenu("http://localhost:3000/docs", 700, 300));
-    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(false));
+    await waitFor(() => expect(fake.shownPage(atlas)?.shown).toBe(false));
     fireEvent.keyDown(screen.getByRole("menu", { name: "Link" }), { key: "Escape" });
-    await waitFor(() => expect(fake.pages[atlas]?.shown).toBe(true));
-    expect(fake.pages[atlas]?.url).toBe("http://localhost:3000/#/orders");
+    await waitFor(() => expect(fake.shownPage(atlas)?.shown).toBe(true));
+    expect(fake.shownPage(atlas)?.url).toBe("http://localhost:3000/#/orders");
   });
 
   test("third round T1: a page a session moved, then its routes, stays where it is when its project shows", async () => {
@@ -203,11 +203,11 @@ describe("re-review RR4: showing the pane again does not take the page back", ()
     await paneAt("http://localhost:3000/");
     // A session in beacon opens its page while atlas shows, and its app routes on with no load.
     act(() => fake.emitPreviewDriven(beacon, "http://localhost:4000/"));
-    await waitFor(() => expect(fake.settingsState.previews[beacon]).toBe("http://localhost:4000/"));
-    fake.pages = { ...fake.pages, [beacon]: { ...fake.pages[beacon]!, url: "http://localhost:4000/orders" } };
+    await waitFor(() => expect(fake.keptUrl(beacon)).toBe("http://localhost:4000/"));
+    fake.pages = { ...fake.pages, [pageOf(beacon, fake.tabsState[beacon]!.shown!)]: { ...fake.shownPage(beacon)!, url: "http://localhost:4000/orders" } };
     act(() => useHive.getState().openProject(beacon));
-    await waitFor(() => expect(fake.pages[beacon]?.shown).toBe(true));
-    expect(fake.pages[beacon]?.url).toBe("http://localhost:4000/orders");
+    await waitFor(() => expect(fake.shownPage(beacon)?.shown).toBe(true));
+    expect(fake.shownPage(beacon)?.url).toBe("http://localhost:4000/orders");
   });
 
   test("the address the page already shows, typed in, waits for no load", async () => {
@@ -215,7 +215,7 @@ describe("re-review RR4: showing the pane again does not take the page back", ()
     routes("http://localhost:3000/orders");
     fireEvent.change(address(), { target: { value: "http://localhost:3000/orders" } });
     fireEvent.click(within(screen.getByRole("region", { name: "Preview" })).getByRole("button", { name: "Go" }));
-    await waitFor(() => expect(fake.settingsState.previews[atlas]).toBe("http://localhost:3000/orders"));
+    await waitFor(() => expect(fake.keptUrl(atlas)).toBe("http://localhost:3000/orders"));
     await new Promise((done) => setTimeout(done, 50));
     // A link followed next is the page's word, and the bar takes it.
     act(() => fake.emitPreviewUrl("http://localhost:3000/orders/7", atlas));
@@ -260,16 +260,16 @@ describe("review finding 5: the bar follows the page after a redirect", () => {
     await waitFor(() => expect(address().value).toBe("http://localhost:3000/login"));
     act(() => fake.emitPreviewUrl("http://localhost:3000/dashboard", key("atlas")));
     await waitFor(() => expect(address().value).toBe("http://localhost:3000/dashboard"));
-    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/dashboard");
+    expect(fake.keptUrl(key("atlas"))).toBe("http://localhost:3000/dashboard");
   });
 
   test("a session's navigate that redirects: the same", async () => {
     await paneOpen();
     act(() => fake.emitPreviewDriven(key("atlas"), "http://localhost:3000/"));
     act(() => fake.emitPreviewUrl("http://localhost:3000/login", key("atlas")));
-    await waitFor(() => expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/login"));
+    await waitFor(() => expect(fake.keptUrl(key("atlas"))).toBe("http://localhost:3000/login"));
     act(() => fake.emitPreviewUrl("http://localhost:3000/dashboard", key("atlas")));
-    await waitFor(() => expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/dashboard"));
+    await waitFor(() => expect(fake.keptUrl(key("atlas"))).toBe("http://localhost:3000/dashboard"));
   });
 
   test("a load from before the address asked is still not kept (7b.5 re-review RR1)", async () => {
@@ -277,15 +277,15 @@ describe("review finding 5: the bar follows the page after a redirect", () => {
     fake.redirects = { "http://localhost:3000/b": "http://localhost:3000/b" };
     const held: Array<() => void> = [];
     const show = fake.previewShow.bind(fake);
-    fake.previewShow = (project, url, at, go) => new Promise((done) => held.push(() => void show(project, url, at, go).then(done)));
+    fake.previewShow = (project, tab, url, at, go) => new Promise((done) => held.push(() => void show(project, tab, url, at, go).then(done)));
     fireEvent.change(address(), { target: { value: "http://localhost:3000/b" } });
     fireEvent.click(within(pane()!).getByRole("button", { name: "Go" }));
     await waitFor(() => expect(held.length).toBeGreaterThan(0));
     // The page before, still loading, says where it went: its ask was the address before.
     act(() => fake.emitPreviewUrl("http://localhost:3000/a-redirected", key("atlas"), "http://localhost:3000/a"));
-    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/b");
+    expect(fake.keptUrl(key("atlas"))).toBe("http://localhost:3000/b");
     act(() => held.forEach((go) => go()));
-    await waitFor(() => expect(fake.pages[key("atlas")]?.url).toBe("http://localhost:3000/b"));
-    expect(fake.settingsState.previews[key("atlas")]).toBe("http://localhost:3000/b");
+    await waitFor(() => expect(fake.shownPage(key("atlas"))?.url).toBe("http://localhost:3000/b"));
+    expect(fake.keptUrl(key("atlas"))).toBe("http://localhost:3000/b");
   });
 });

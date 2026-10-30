@@ -243,48 +243,64 @@ fn a_version_2_settings_file_reads_with_the_new_choices_at_their_defaults() {
     assert_eq!(file["railOpen"], true);
 }
 
-// The preview pane (item 33, decided 2026-10-27): each project's last address, http or https.
+// The preview pane (item 33, decided 2026-10-27): each project's addresses, http or https; since
+// Phase 7b.8 (item 52) a project's tabs, which replaced its one address.
 
 #[test]
 fn each_projects_preview_address_is_kept_across_a_restart() {
     let r = Root::three();
     let mut state = r.open();
     state
-        .set_preview_address(r"E:\new", " http://localhost:5173/ ")
+        .open_preview_tab(r"E:\new", " http://localhost:5173/ ", true)
         .unwrap();
     state
-        .set_preview_address(r"E:\old", "https://docs.example.org/guide")
+        .open_preview_tab(r"E:\old", "https://docs.example.org/guide", true)
         .unwrap();
     drop(state);
-    let s = r.open().settings();
-    assert_eq!(s.previews[r"E:\new"], "http://localhost:5173/");
-    assert_eq!(s.previews[r"E:\old"], "https://docs.example.org/guide");
-    assert_eq!(s.previews.len(), 2);
+    let mut again = r.open();
+    let urls = |state: &mut hive_core::state::State, key: &str| -> Vec<String> {
+        state
+            .preview_tabs(key)
+            .tabs
+            .into_iter()
+            .map(|t| t.url)
+            .collect()
+    };
+    assert_eq!(urls(&mut again, r"E:\new"), ["http://localhost:5173/"]);
+    assert_eq!(
+        urls(&mut again, r"E:\old"),
+        ["https://docs.example.org/guide"]
+    );
+    assert_eq!(again.settings().preview_tabs.len(), 2);
     let file = settings_file(&r);
-    assert_eq!(file["previews"][r"E:\new"], "http://localhost:5173/");
+    assert_eq!(
+        file["previewTabs"][r"E:\new"]["pages"][0],
+        "http://localhost:5173/"
+    );
 }
 
 #[test]
-fn an_empty_address_forgets_the_projects_and_no_other() {
+fn closing_a_projects_last_tab_forgets_it_and_no_other() {
     let r = Root::three();
     let mut state = r.open();
-    state
-        .set_preview_address(r"E:\new", "http://localhost:3000")
+    let (new, _) = state
+        .open_preview_tab(r"E:\new", "http://localhost:3000", true)
         .unwrap();
     state
-        .set_preview_address(r"E:\mid", "http://localhost:4000")
+        .open_preview_tab(r"E:\mid", "http://localhost:4000", true)
         .unwrap();
-    let s = state.set_preview_address(r"E:\new", "  ").unwrap();
-    assert!(!s.previews.contains_key(r"E:\new"));
-    assert_eq!(s.previews[r"E:\mid"], "http://localhost:4000");
+    state.close_preview_tab(r"E:\new", new).unwrap();
+    let s = state.settings();
+    assert!(!s.preview_tabs.contains_key(r"E:\new"));
+    assert_eq!(s.preview_tabs[r"E:\mid"].pages, ["http://localhost:4000"]);
 }
 
 #[test]
 fn a_preview_address_that_cannot_be_kept_is_refused_and_changes_nothing() {
     let r = Root::three();
     let mut state = r.open();
-    state
-        .set_preview_address(r"E:\new", "http://localhost:3000")
+    let (tab, _) = state
+        .open_preview_tab(r"E:\new", "http://localhost:3000", true)
         .unwrap();
     let before = state.settings();
     for address in [
@@ -296,13 +312,17 @@ fn a_preview_address_that_cannot_be_kept_is_refused_and_changes_nothing() {
         "ftp://example.org",
     ] {
         assert!(
-            state.set_preview_address(r"E:\new", address).is_err(),
+            state.set_preview_tab_url(r"E:\new", tab, address).is_err(),
+            "{address}"
+        );
+        assert!(
+            state.open_preview_tab(r"E:\new", address, true).is_err(),
             "{address}"
         );
     }
     assert!(
         state
-            .set_preview_address(r"E:\nowhere", "http://localhost:1")
+            .open_preview_tab(r"E:\nowhere", "http://localhost:1", true)
             .is_err()
     );
     assert_eq!(state.settings(), before);

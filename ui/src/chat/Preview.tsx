@@ -5,11 +5,18 @@
 // tells the shell where the surface is. A session's preview tools drive the same page, shown or
 // hidden. The page is a native surface over Hive's, so nothing Hive draws can cover it: while the
 // settings page, Ctrl K, the close dialog, an image or a link's menu covers the window, the pane is
-// hidden, and shown again after. The store keeps each project's address as its page says it loads.
+// hidden, and shown again after. The store keeps each tab's address as its page says it loads.
+//
+// Since Phase 7b.8 (item 52) a project's preview holds tabs, each a page of its own: a strip above
+// the bar shows them, each with its close button (a middle click closes one too), and a "+" opens
+// an empty tab with the address field focused, disabled at the project's cap. Core keeps the tabs
+// (`preview_tabs`); closing the last one closes the pane.
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Tip } from "../chrome/Tip";
+import type { TabView } from "../generated/core";
 import { ipc, type PreviewRect } from "../ipc";
-import { previewable, useHive } from "../store";
+import { previewable, shownTab, useHive } from "../store";
 
 function rectOf(el: HTMLElement): PreviewRect {
   const r = el.getBoundingClientRect();
@@ -35,39 +42,63 @@ function inOrder<T>(call: () => Promise<T>): Promise<T> {
  * resize drag sends the newest spot once the shell answers, not every frame's (re-review RR2: a
  * hide no longer waits behind a row of stale placements).
  */
-let placeWaiting: { project: string; at: PreviewRect } | null = null;
-function placeLatest(project: string, at: PreviewRect) {
+let placeWaiting: { project: string; tab: number; at: PreviewRect } | null = null;
+function placeLatest(project: string, tab: number, at: PreviewRect) {
   const queued = placeWaiting !== null;
-  placeWaiting = { project, at };
+  placeWaiting = { project, tab, at };
   if (queued) return;
   void inOrder(() => {
-    const newest = placeWaiting ?? { project, at };
+    const newest = placeWaiting ?? { project, tab, at };
     placeWaiting = null;
-    return ipc().previewPlace(newest.project, newest.at);
+    return ipc().previewPlace(newest.project, newest.tab, newest.at);
   });
 }
 
+/** What a tab is called in the strip: its address's host and path, or "New tab" for none yet. */
+export function tabLabel(tab: TabView): string {
+  if (tab.url === "") return "New tab";
+  try {
+    const at = new URL(tab.url);
+    return `${at.host}${at.pathname === "/" ? "" : at.pathname}`;
+  } catch {
+    return tab.url;
+  }
+}
+
 export function PreviewPane({ project }: { project: string }) {
-  const kept = useHive((s) => s.settings?.previews?.[project] ?? null);
+  const view = useHive((s) => s.previewTabs[project]);
+  // Plain values, not the object shownTab builds: a new object each read would draw forever.
+  const tab = useHive((s) => shownTab(s, project)?.tab ?? null);
+  const kept = useHive((s) => shownTab(s, project)?.url ?? null);
   // A link's menu too (7b.6 review finding 9): it opens where the pointer is, often by the pane.
   const covered = useHive(
     (s) =>
       s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null,
   );
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
-  const setPreviewAddress = useHive((s) => s.setPreviewAddress);
+  const loadPreviewTabs = useHive((s) => s.loadPreviewTabs);
+  const openPreviewTab = useHive((s) => s.openPreviewTab);
+  const closePreviewTab = useHive((s) => s.closePreviewTab);
+  const switchPreviewTab = useHive((s) => s.switchPreviewTab);
+  const setPreviewTabUrl = useHive((s) => s.setPreviewTabUrl);
   const openLink = useHive((s) => s.openLink);
   const surface = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState(kept ?? "");
   const [refused, setRefused] = useState<string | null>(null);
-  const showing = kept !== null && !covered;
+  const showing = kept !== null && tab !== null && !covered;
 
-  // Another project's pane shows its own address; a page that loads somewhere new (a link
-  // followed, a session's call) puts that address in the bar.
-  const [shownFor, setShownFor] = useState({ project, kept });
-  if (shownFor.project !== project || shownFor.kept !== kept) {
+  // The project's tabs are read once the pane shows it.
+  useEffect(() => {
+    if (view === undefined) void loadPreviewTabs(project);
+  }, [view, project, loadPreviewTabs]);
+
+  // Another project's or tab's pane shows its own address; a page that loads somewhere new (a
+  // link followed, a session's call) puts that address in the bar.
+  const [shownFor, setShownFor] = useState({ project, tab, kept });
+  if (shownFor.project !== project || shownFor.tab !== tab || shownFor.kept !== kept) {
     if (shownFor.project !== project) setRefused(null);
-    setShownFor({ project, kept });
+    setShownFor({ project, tab, kept });
     setTyped(kept ?? "");
   }
 
@@ -75,22 +106,25 @@ export function PreviewPane({ project }: { project: string }) {
   useEffect(() => {
     const el = surface.current;
     if (!el) return;
-    if (showing && kept !== null) {
+    if (showing && kept !== null && tab !== null) {
       const at = rectOf(el);
       // A new address starts a navigation: the page's word of the one before is not kept. The
       // same address shown again (after a cover, another project) only shows the page, where an
       // app's own routes may have taken it with no load (7b.6 re-review RR4).
-      const go = useHive.getState().expectPreview(project, kept);
+      const go = useHive.getState().expectPreview(project, tab, kept);
       // A show still queued when the project has come to keep another address is dropped: the
       // newer address's own show follows, and this one would take the page back to where it was,
       // whose load would ask for the newer again (7b.6 review finding 5).
-      const current = () => (useHive.getState().settings?.previews?.[project] ?? null) === kept;
-      void inOrder(() => (current() ? ipc().previewShow(project, kept, at, go) : Promise.resolve(true)))
+      const current = () => {
+        const now = shownTab(useHive.getState(), project);
+        return now?.tab === tab && now.url === kept;
+      };
+      void inOrder(() => (current() ? ipc().previewShow(project, tab, kept, at, go) : Promise.resolve(true)))
         // A new address the page is at already: no load comes to end the wait, so it ends here.
-        .then((coming) => go && !coming && useHive.getState().previewArrived(project, kept))
+        .then((coming) => go && !coming && useHive.getState().previewArrived(project, tab, kept))
         .catch((e: unknown) => setRefused(String(e)));
     } else void inOrder(() => ipc().previewHide(project));
-  }, [showing, kept, project]);
+  }, [showing, kept, project, tab]);
   // The page is hidden when the pane goes or another project's takes its place; a session's
   // calls still reach it.
   useEffect(() => () => void inOrder(() => ipc().previewHide(project)), [project]);
@@ -101,18 +135,18 @@ export function PreviewPane({ project }: { project: string }) {
   // is placed again only when the rectangle changed (review RV8: one call per change).
   useEffect(() => {
     const el = surface.current;
-    if (!el || !showing) return;
+    if (!el || !showing || tab === null) return;
     let placed = rectOf(el);
     let frame = requestAnimationFrame(function follow() {
       const at = rectOf(el);
       if (!sameRect(at, placed)) {
         placed = at;
-        placeLatest(project, at);
+        placeLatest(project, tab, at);
       }
       frame = requestAnimationFrame(follow);
     });
     return () => cancelAnimationFrame(frame);
-  }, [showing, project]);
+  }, [showing, project, tab]);
 
   const go = (e: FormEvent) => {
     e.preventDefault();
@@ -122,7 +156,14 @@ export function PreviewPane({ project }: { project: string }) {
       return;
     }
     setRefused(null);
-    void setPreviewAddress(project, address);
+    if (tab === null) void openPreviewTab(project, address, true);
+    else void setPreviewTabUrl(project, tab, address);
+  };
+
+  const cap = view?.cap ?? 8;
+  const full = (view?.tabs.length ?? 0) >= cap;
+  const newTab = () => {
+    void openPreviewTab(project, "", true).then((opened) => opened !== null && field.current?.focus());
   };
 
   // The close button closes the project's page (decided 2026-10-28); going elsewhere only hides it.
@@ -133,17 +174,43 @@ export function PreviewPane({ project }: { project: string }) {
 
   return (
     <section className="preview" aria-label="Preview">
+      <div className="preview-tabs" role="tablist" aria-label="Preview tabs">
+        {view?.tabs.map((t) => (
+          <div key={t.id} className={`preview-tab${t.id === tab ? " on" : ""}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={t.id === tab}
+              className="preview-tab-name"
+              title={t.url || "New tab"}
+              onClick={() => t.id !== tab && void switchPreviewTab(project, t.id)}
+              onAuxClick={(e) => e.button === 1 && void closePreviewTab(project, t.id)}
+            >
+              {tabLabel(t)}
+            </button>
+            <button type="button" className="preview-tab-close" aria-label={`Close ${tabLabel(t)}`} onClick={() => void closePreviewTab(project, t.id)}>
+              ×
+            </button>
+          </div>
+        ))}
+        <Tip text={full ? `This project's preview holds ${cap} tabs, its most` : "New tab"}>
+          <button type="button" className="preview-tab-new" aria-label="New tab" disabled={full} onClick={newTab}>
+            +
+          </button>
+        </Tip>
+      </div>
       <form className="preview-bar" onSubmit={go}>
-        <button type="button" className="icon-button" aria-label="Back" title="Back" disabled={!showing} onClick={() => void inOrder(() => ipc().previewGo(project, "back"))}>
+        <button type="button" className="icon-button" aria-label="Back" title="Back" disabled={!showing} onClick={() => tab !== null && void inOrder(() => ipc().previewGo(project, tab, "back"))}>
           ‹
         </button>
-        <button type="button" className="icon-button" aria-label="Forward" title="Forward" disabled={!showing} onClick={() => void inOrder(() => ipc().previewGo(project, "forward"))}>
+        <button type="button" className="icon-button" aria-label="Forward" title="Forward" disabled={!showing} onClick={() => tab !== null && void inOrder(() => ipc().previewGo(project, tab, "forward"))}>
           ›
         </button>
-        <button type="button" className="icon-button" aria-label="Reload" title="Reload" disabled={!showing} onClick={() => void inOrder(() => ipc().previewGo(project, "reload"))}>
+        <button type="button" className="icon-button" aria-label="Reload" title="Reload" disabled={!showing} onClick={() => tab !== null && void inOrder(() => ipc().previewGo(project, tab, "reload"))}>
           ↻
         </button>
         <input
+          ref={field}
           className="preview-address"
           aria-label="Address"
           placeholder="http://localhost:5173"
@@ -163,7 +230,7 @@ export function PreviewPane({ project }: { project: string }) {
       </form>
       {refused && <p className="preview-refused" role="alert">{refused}</p>}
       <div ref={surface} className="preview-surface">
-        {kept === null && <p className="preview-empty">Type an address above to preview it here. Each project remembers its own.</p>}
+        {kept === null && <p className="preview-empty">Type an address above to preview it here. Each project remembers its tabs.</p>}
       </div>
     </section>
   );

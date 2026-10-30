@@ -1,7 +1,8 @@
 //! The preview pane (Phase 7b.5, enhancement preview-pane) and its tools for Hive's own sessions
-//! (Phase 7b.6, item 34). Each project has its own page, a WebView2 inside Hive's window laid over
-//! the rectangle the chat view keeps free beside the conversation: made when the user opens the
-//! pane or a session first calls a tool, hidden while another project shows, closed when the user
+//! (Phase 7b.6, item 34). Each project's preview tab (Phase 7b.8, item 52: core's `preview_tabs`
+//! keeps them) has its own page, a WebView2 inside Hive's window laid over the rectangle the chat
+//! view keeps free beside the conversation: made when the tab first shows or a session first calls
+//! a tool on it, hidden while another tab or project shows, closed with its tab or when the user
 //! closes the pane (decided 2026-10-28). A page loads only http and https (the spec's pillar 3
 //! amendments of 2026-10-27 and 2026-10-28), refuses any other scheme it navigates to, and says
 //! each address it loads to the main webview as `preview-url`, with its project. A page cannot
@@ -9,7 +10,7 @@
 //! ([`may_invoke`], review RV1), and the capability names the main webview, not the window, so a
 //! page gets no grant either.
 //!
-//! The tools ([`run`]) act on the calling session's project's page, shown or hidden: navigate,
+//! The tools ([`run`]) act on the calling session's project's shown tab's page, shown or hidden: navigate,
 //! read the page, click, type, the console, a script on a local page, and a screenshot. Each runs
 //! Hive's own script in the page (`preview_page.js`) through Tauri's `eval_with_callback`, which
 //! first checks the page is on a host the session may open (7b.6 review finding 2); the
@@ -26,6 +27,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use hive_core::engine::PreviewCall;
+use hive_core::preview_tabs::TabsView;
 use hive_core::preview_tools::{Hosts, Outcome, PreviewTool, Target};
 use hive_platform::Captured;
 use serde::Serialize;
@@ -49,11 +51,14 @@ pub fn may_invoke(label: &str) -> bool {
     label == MAIN
 }
 
-/// The event that says the address a project's page is loading, to the main webview only.
+/// The event that says the address a tab's page is loading, to the main webview only.
 pub const URL_EVENT: &str = "preview-url";
 /// A session's call took its project's page somewhere (Phase 7b.6): the UI keeps the address and
 /// opens the pane if that project shows.
 pub const DRIVEN_EVENT: &str = "preview-driven";
+/// The shell changed a project's tabs (Phase 7b.8: a session's call opened one): the UI takes
+/// the project's tabs as they now are.
+pub const TABS_EVENT: &str = "preview-tabs";
 
 /// How long `navigate` waits for the page to load.
 const LOAD_WAIT: Duration = Duration::from_secs(30);
@@ -117,8 +122,8 @@ pub struct Pages(Mutex<Inner>);
 
 #[derive(Default)]
 struct Inner {
-    /// Each project's page's label.
-    labels: HashMap<String, String>,
+    /// Each tab's page's label, by its project and tab id.
+    labels: HashMap<(String, u32), String>,
     next: u64,
     /// Where the pane was last placed: a hidden page is drawn the same size.
     placed: Option<Rect>,
@@ -138,6 +143,7 @@ fn pages(app: &AppHandle) -> MutexGuard<'_, Inner> {
 #[derive(Debug, Clone, Serialize)]
 struct Loading {
     project: String,
+    tab: u32,
     url: String,
     /// The address the shell last asked the page to load (7b.6 review finding 5).
     asked: Option<String>,
@@ -146,7 +152,14 @@ struct Loading {
 #[derive(Debug, Clone, Serialize)]
 struct Driven {
     project: String,
+    tab: u32,
     url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Tabs {
+    project: String,
+    tabs: TabsView,
 }
 
 /// The address the user or a session gave, if it may load: http or https with something after
@@ -163,9 +176,9 @@ pub fn may_go(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }
 
-/// The project's page, if it has one.
-fn page(app: &AppHandle, project: &str) -> Option<Webview> {
-    let label = pages(app).labels.get(project).cloned()?;
+/// A tab's page, if it has one.
+fn page(app: &AppHandle, project: &str, tab: u32) -> Option<Webview> {
+    let label = pages(app).labels.get(&(project.to_owned(), tab)).cloned()?;
     app.get_webview(&label)
 }
 
@@ -183,10 +196,11 @@ fn new_label(app: &AppHandle) -> String {
     format!("{PAGE}{}", inner.next)
 }
 
-/// Makes `project`'s page as `label` at `url`, shown at `at` or hidden.
+/// Makes a tab's page as `label` at `url`, shown at `at` or hidden.
 fn make(
     app: &AppHandle,
     project: &str,
+    tab: u32,
     label: &str,
     url: Url,
     at: Rect,
@@ -210,6 +224,7 @@ fn make(
                     .started();
                 let loading = Loading {
                     project: owner.clone(),
+                    tab,
                     url: payload.url().to_string(),
                     asked,
                 };
@@ -237,7 +252,7 @@ fn make(
         .map_err(|e| format!("the preview could not be opened: {e}"))?;
     pages(app)
         .labels
-        .insert(project.to_owned(), label.to_owned());
+        .insert((project.to_owned(), tab), label.to_owned());
     if !shown {
         webview
             .hide()
@@ -263,12 +278,12 @@ fn made_at(at: Rect, shown: bool) -> Rect {
 /// How far outside the window's left edge a page made hidden sits.
 const OFF_WINDOW: f64 = 64.0;
 
-/// Hides every project's page but `project`'s: one shows at a time.
-fn hide_others(app: &AppHandle, project: &str) {
+/// Hides every page but the tab's: one shows at a time.
+fn hide_others(app: &AppHandle, project: &str, tab: u32) {
     let others: Vec<String> = pages(app)
         .labels
         .iter()
-        .filter(|(p, _)| p.as_str() != project)
+        .filter(|((p, t), _)| p.as_str() != project || *t != tab)
         .map(|(_, label)| label.clone())
         .collect();
     for label in others {
@@ -278,7 +293,7 @@ fn hide_others(app: &AppHandle, project: &str) {
     }
 }
 
-/// Shows `project`'s page at `at`, made at `url` on first use. With `go` (a new address for the
+/// Shows a tab's page at `at`, made at `url` on first use. With `go` (a new address for the
 /// pane), the page is taken to `url` unless it is there or on its way; without, it only shows,
 /// where it is: an app's own routes may have moved it with no load, and showing it again after a
 /// cover or another project must not take it back (7b.6 re-review RR4). Answers whether a load of
@@ -287,21 +302,22 @@ fn hide_others(app: &AppHandle, project: &str) {
 pub async fn preview_show(
     app: AppHandle,
     project: String,
+    tab: u32,
     url: String,
     at: Rect,
     go: bool,
 ) -> Result<bool, String> {
     let url = address(&url)?;
     pages(&app).placed = Some(at);
-    hide_others(&app, &project);
-    let Some(webview) = page(&app, &project) else {
+    hide_others(&app, &project, tab);
+    let Some(webview) = page(&app, &project, tab) else {
         let label = new_label(&app);
         pages(&app)
             .navs
             .entry(label.clone())
             .or_default()
             .ask(url.clone(), None, None);
-        return make(&app, &project, &label, url, at, true).map(|_| true);
+        return make(&app, &project, tab, &label, url, at, true).map(|_| true);
     };
     let here = webview.url().ok();
     let (heading, elsewhere) = pages(&app)
@@ -330,32 +346,51 @@ pub async fn preview_show(
     Ok(coming)
 }
 
-/// Moves `project`'s page as the chat's layout changes; nothing when it has none.
+/// Moves a tab's page as the chat's layout changes; nothing when it has none.
 #[tauri::command]
-pub async fn preview_place(app: AppHandle, project: String, at: Rect) -> Result<(), String> {
+pub async fn preview_place(
+    app: AppHandle,
+    project: String,
+    tab: u32,
+    at: Rect,
+) -> Result<(), String> {
     pages(&app).placed = Some(at);
-    match page(&app, &project) {
+    match page(&app, &project, tab) {
         Some(webview) => place(&webview, at),
         None => Ok(()),
     }
 }
 
-/// Hides `project`'s page, keeping it for when it shows again; a session's calls still reach it.
-#[tauri::command]
-pub async fn preview_hide(app: AppHandle, project: String) -> Result<(), String> {
-    match page(&app, &project) {
-        Some(webview) => webview
-            .hide()
-            .map_err(|e| format!("the preview could not be hidden: {e}")),
-        None => Ok(()),
-    }
+/// The labels of `project`'s pages.
+fn labels_of(app: &AppHandle, project: &str) -> Vec<String> {
+    pages(app)
+        .labels
+        .iter()
+        .filter(|((p, _), _)| p == project)
+        .map(|(_, label)| label.clone())
+        .collect()
 }
 
-/// Closes `project`'s page (the pane's close button): the next show or call makes a new one.
+/// Hides `project`'s pages, keeping them for when they show again; a session's calls still reach
+/// them.
 #[tauri::command]
-pub async fn preview_close(app: AppHandle, project: String) -> Result<(), String> {
-    let label = pages(&app).labels.remove(&project);
-    match label.and_then(|l| app.get_webview(&l)) {
+pub async fn preview_hide(app: AppHandle, project: String) -> Result<(), String> {
+    for label in labels_of(&app, &project) {
+        if let Some(webview) = app.get_webview(&label) {
+            webview
+                .hide()
+                .map_err(|e| format!("the preview could not be hidden: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Closes a tab's page, if it has one, and forgets its loads.
+fn close_page(app: &AppHandle, project: &str, tab: u32) -> Result<(), String> {
+    let label = pages(app).labels.remove(&(project.to_owned(), tab));
+    let Some(label) = label else { return Ok(()) };
+    pages(app).navs.remove(&label);
+    match app.get_webview(&label) {
         Some(webview) => webview
             .close()
             .map_err(|e| format!("the preview could not be closed: {e}")),
@@ -363,16 +398,53 @@ pub async fn preview_close(app: AppHandle, project: String) -> Result<(), String
     }
 }
 
-/// Back, forward or reload in `project`'s page's own history.
+/// Closes `project`'s pages (the pane's close button), keeping its tabs: the next show or call
+/// makes a tab's page again.
 #[tauri::command]
-pub async fn preview_go(app: AppHandle, project: String, to: String) -> Result<(), String> {
+pub async fn preview_close(app: AppHandle, project: String) -> Result<(), String> {
+    let tabs: Vec<u32> = pages(&app)
+        .labels
+        .keys()
+        .filter(|(p, _)| *p == project)
+        .map(|(_, t)| *t)
+        .collect();
+    for tab in tabs {
+        close_page(&app, &project, tab)?;
+    }
+    Ok(())
+}
+
+/// Closes a tab (Phase 7b.8, item 52): core forgets it, and its page closes.
+#[tauri::command]
+pub async fn preview_close_tab(
+    app: AppHandle,
+    hive: tauri::State<'_, Arc<Hive>>,
+    project: String,
+    tab: u32,
+) -> Result<TabsView, String> {
+    let key = project.clone();
+    let tabs = hive
+        .with_state(move |state| state.close_preview_tab(&key, tab))
+        .await??;
+    close_page(&app, &project, tab)?;
+    Ok(tabs)
+}
+
+/// Back, forward or reload in a tab's page's own history.
+#[tauri::command]
+pub async fn preview_go(
+    app: AppHandle,
+    project: String,
+    tab: u32,
+    to: String,
+) -> Result<(), String> {
     let script = match to.as_str() {
         "back" => "history.back()",
         "forward" => "history.forward()",
         "reload" => "location.reload()",
         other => return Err(format!("the preview cannot go {other}")),
     };
-    match page(&app, &project) {
+    match page(&app, &project, tab) {
         Some(webview) => webview
             .eval(script)
             .map_err(|e| format!("the preview could not go {to}: {e}")),
@@ -388,9 +460,12 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
         .with_state(move |state| state.project_key_at(&cwd))
         .await
         .unwrap_or_else(|_| call.cwd.clone());
-    let outcome = tool(&app, &project, call.tool, &call.hosts)
-        .await
-        .unwrap_or_else(Outcome::Error);
+    let outcome = match shown_tab(&app, &hive, &project, &call.tool).await {
+        Ok(tab) => tool(&app, &project, tab, call.tool, &call.hosts)
+            .await
+            .unwrap_or_else(Outcome::Error),
+        Err(e) => Outcome::Error(e),
+    };
     if let Err(e) = hive
         .engine()
         .preview_done(&call.session, &call.request_id, outcome)
@@ -400,19 +475,51 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
     }
 }
 
+/// The tab a session's call acts on: the one that shows. A navigate in a project with no tabs
+/// opens one, showing, and the UI is told; another call there has none to act on.
+async fn shown_tab(
+    app: &AppHandle,
+    hive: &Arc<Hive>,
+    project: &str,
+    tool: &PreviewTool,
+) -> Result<Option<u32>, String> {
+    let key = project.to_owned();
+    let navigate = matches!(tool, PreviewTool::Navigate { .. });
+    let (tab, opened) = hive
+        .with_state(move |state| {
+            let view = state.preview_tabs(&key);
+            match view.shown {
+                Some(tab) => Ok((Some(tab), None)),
+                None if navigate => state
+                    .open_preview_tab(&key, "", true)
+                    .map(|(tab, view)| (Some(tab), Some(view))),
+                None => Ok((None, None)),
+            }
+        })
+        .await??;
+    if let Some(tabs) = opened {
+        let changed = Tabs {
+            project: project.to_owned(),
+            tabs,
+        };
+        let _ = app.emit_to(MAIN, TABS_EVENT, changed);
+    }
+    Ok(tab)
+}
+
 async fn tool(
     app: &AppHandle,
     project: &str,
+    tab: Option<u32>,
     tool: PreviewTool,
     hosts: &Hosts,
 ) -> Result<Outcome, String> {
-    let existing = || {
-        page(app, project).ok_or_else(|| {
-            "This project's preview has no page yet: navigate to one first.".to_owned()
-        })
-    };
+    let none = || "This project's preview has no page yet: navigate to one first.".to_owned();
+    let existing = || tab.and_then(|t| page(app, project, t)).ok_or_else(none);
     match tool {
-        PreviewTool::Navigate { url } => navigate(app, project, &url, hosts).await,
+        PreviewTool::Navigate { url } => {
+            navigate(app, project, tab.ok_or_else(none)?, &url, hosts).await
+        }
         PreviewTool::ReadPage { max_chars } => read_page(&existing()?, hosts, max_chars).await,
         PreviewTool::Click { target } => {
             said(call(&existing()?, hosts, "click", &[target_of(&target)]).await?)
@@ -532,12 +639,13 @@ fn said(answer: Value) -> Result<Outcome, String> {
 async fn navigate(
     app: &AppHandle,
     project: &str,
+    tab: u32,
     url: &str,
     hosts: &Hosts,
 ) -> Result<Outcome, String> {
     let target = address(url)?;
     let (tx, rx) = oneshot::channel();
-    match page(app, project) {
+    match page(app, project, tab) {
         Some(webview) => {
             let here = webview.url().ok();
             if same_document(here.as_ref(), &target) {
@@ -549,7 +657,7 @@ async fn navigate(
                 webview
                     .navigate(target.clone())
                     .map_err(|e| format!("the preview could not go there: {e}"))?;
-                drove(app, project, &target);
+                drove(app, project, tab, &target);
                 return within(&webview, hosts, &target).await;
             }
             pages(app)
@@ -569,12 +677,12 @@ async fn navigate(
                 .or_default()
                 .ask(target.clone(), None, Some(tx));
             let at = pages(app).placed.unwrap_or(HIDDEN_AT);
-            make(app, project, &label, target.clone(), at, false)?;
+            make(app, project, tab, &label, target.clone(), at, false)?;
         }
     }
-    drove(app, project, &target);
+    drove(app, project, tab, &target);
     if !matches!(tokio::time::timeout(LOAD_WAIT, rx).await, Ok(Ok(_))) {
-        if let Some(webview) = page(app, project) {
+        if let Some(webview) = page(app, project, tab) {
             let label = webview.label().to_owned();
             if let Some(nav) = pages(app).navs.get_mut(&label) {
                 nav.give_up(&target);
@@ -585,7 +693,7 @@ async fn navigate(
                 .into(),
         ));
     }
-    let webview = page(app, project).ok_or("the preview was closed while it loaded")?;
+    let webview = page(app, project, tab).ok_or("the preview was closed while it loaded")?;
     let here = call(&webview, hosts, "where", &[]).await?;
     Ok(Outcome::Text(format!(
         "Loaded {} (title: {})",
@@ -594,10 +702,11 @@ async fn navigate(
     )))
 }
 
-/// Tells the UI a session's call took `project`'s page to `to`.
-fn drove(app: &AppHandle, project: &str, to: &Url) {
+/// Tells the UI a session's call took a tab's page to `to`.
+fn drove(app: &AppHandle, project: &str, tab: u32, to: &Url) {
     let driven = Driven {
         project: project.to_owned(),
+        tab,
         url: to.to_string(),
     };
     let _ = app.emit_to(MAIN, DRIVEN_EVENT, driven);

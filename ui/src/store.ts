@@ -38,6 +38,7 @@ import {
   type UserMessage,
   type ProjectNotes,
   type SearchHit,
+  type TabsView,
 } from "./generated/core";
 import { type CloseAsked, errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
 
@@ -231,6 +232,8 @@ export type HiveStore = {
   settingsOpen: boolean;
   /** Whether the preview pane is open beside a session (Phase 7b.5); one pane, any project. */
   previewOpen: boolean;
+  /** Each project's preview tabs (Phase 7b.8, item 52), as core last gave them. */
+  previewTabs: Record<string, TabsView>;
   /** The fonts installed on the machine, once the settings page has asked; the error if it could not. */
   fonts: string[] | null;
   fontsError: string | null;
@@ -331,8 +334,17 @@ export type HiveStore = {
   setRailOpen(open: boolean): void;
   setSettingsOpen(open: boolean): void;
   setPreviewOpen(open: boolean): void;
-  /** Keeps the preview pane's address in a project, the one it opens at next time. */
-  setPreviewAddress(project: string, address: string): Promise<void>;
+  /** Reads a project's preview tabs from core. */
+  loadPreviewTabs(project: string): Promise<void>;
+  /** Opens a preview tab at `url` (empty for none yet), showing it when `show`; its id, or null when refused. */
+  openPreviewTab(project: string, url: string, show: boolean): Promise<number | null>;
+  /** Closes a preview tab; with none left the pane closes. */
+  closePreviewTab(project: string, tab: number): Promise<void>;
+  switchPreviewTab(project: string, tab: number): Promise<void>;
+  /** Keeps a tab's address, the one its page opens at next. */
+  setPreviewTabUrl(project: string, tab: number, url: string): Promise<void>;
+  /** How many preview tabs a project may hold. */
+  setPreviewTabCap(cap: number): Promise<void>;
   loadFonts(): void;
   /** The settings page's choices; `null` puts one back to Hive's default. */
   setChatFont(family: string | null, size: number | null): Promise<void>;
@@ -404,9 +416,9 @@ export type HiveStore = {
    * For a new one, until the page says a load of `url` starts, its word of an earlier page is not
    * kept (7b.5 re-review RR1).
    */
-  expectPreview(project: string, url: string): boolean;
-  /** The shell found `project`'s page at `url` already: no load comes, and the wait for one ends. */
-  previewArrived(project: string, url: string): void;
+  expectPreview(project: string, tab: number, url: string): boolean;
+  /** The shell found a tab's page at `url` already: no load comes, and the wait for one ends. */
+  previewArrived(project: string, tab: number, url: string): void;
   interrupt(session: string): void;
   setModel(session: string, model: string): void;
   /** Sets the effort level: on the running process, or for the next start. */
@@ -482,6 +494,21 @@ export function href(address: string): string | null {
 
 /** Each project's page's address as it last said it was loading. */
 const previewLoaded = new Map<string, string | null>();
+
+/** A tab's page's key in the maps below: its project and its id (Phase 7b.8). */
+const pageKey = (project: string, tab: number) => `${project}\n${tab}`;
+
+/** A tab's kept address, as core last gave it; empty for a tab given none, `undefined` for no tab. */
+export function tabUrl(state: Pick<HiveStore, "previewTabs">, project: string, tab: number): string | undefined {
+  return state.previewTabs[project]?.tabs.find((t) => t.id === tab)?.url;
+}
+
+/** The tab that shows in a project, and its address (`null` for none given); `null` with no tabs. */
+export function shownTab(state: Pick<HiveStore, "previewTabs">, project: string): { tab: number; url: string | null } | null {
+  const view = state.previewTabs[project];
+  const tab = view?.tabs.find((t) => t.id === view.shown);
+  return tab ? { tab: tab.id, url: tab.url === "" ? null : tab.url } : null;
+}
 /** The address each project's page is being taken to, until it says it is loading it. */
 const previewAwaiting = new Map<string, string | null>();
 /**
@@ -631,33 +658,34 @@ export const useHive = create<HiveStore>()((set, get) => {
    * page elsewhere and this is the page before (re-review RR1). Each page names its project
    * (Phase 7b.6), so the address goes to that project, shown or not (7b.5 review RV4).
    */
-  function previewLoading(project: string, url: string, asked: string | null) {
+  function previewLoading(project: string, tab: number, url: string, asked: string | null) {
+    const key = pageKey(project, tab);
     const at = href(url);
-    const waiting = previewAwaiting.get(project);
+    const waiting = previewAwaiting.get(key);
     if (waiting !== undefined) {
       // The start says the address its load was asked for, and names itself by where the load
       // went: one asked before is dropped, and the first of the address awaited ends the wait,
       // a redirect's included (7b.6 review finding 5).
       if ((asked === null ? null : href(asked)) !== waiting) return;
-      previewAwaiting.delete(project);
+      previewAwaiting.delete(key);
     }
-    previewLoaded.set(project, at);
+    previewLoaded.set(key, at);
     // The page is there by itself: showing the pane at it later takes it nowhere (third round T1).
-    previewShown.set(project, url);
-    if (previewable(url) && get().settings?.previews?.[project] !== url) void get().setPreviewAddress(project, url);
+    previewShown.set(key, url);
+    if (previewable(url) && tabUrl(get(), project, tab) !== url) void get().setPreviewTabUrl(project, tab, url);
   }
 
   /**
-   * A session's call took `project`'s page to `url` (Phase 7b.6): the project keeps the address
-   * at once, so a pane opening now shows the page where the session took it, and the pane opens
+   * A session's call took a tab's page to `url` (Phase 7b.6): the tab keeps the address at once, so a pane opening now shows the page where the session took it, and the pane opens
    * when the session's project is the one in view.
    */
-  function previewDriven(project: string, url: string) {
-    previewAwaiting.set(project, href(url));
+  function previewDriven(project: string, tab: number, url: string) {
+    const key = pageKey(project, tab);
+    previewAwaiting.set(key, href(url));
     // The session took the page there: the pane showing it later takes it nowhere, where the
     // page's own routes may have moved it since (third round T1).
-    previewShown.set(project, url);
-    if (get().settings?.previews?.[project] !== url) void get().setPreviewAddress(project, url);
+    previewShown.set(key, url);
+    if (tabUrl(get(), project, tab) !== url) void get().setPreviewTabUrl(project, tab, url);
     const view = get().view;
     if (view.kind === "session" && view.project === project && !get().previewOpen) set({ previewOpen: true });
   }
@@ -951,6 +979,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     paletteOpen: false,
     settingsOpen: false,
     previewOpen: false,
+    previewTabs: {},
     linkMenu: null,
     fonts: null,
     fontsError: null,
@@ -1017,6 +1046,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         ),
         ipc().onPreviewUrl(previewLoading),
         ipc().onPreviewDriven(previewDriven),
+        ipc().onPreviewTabs((project, tabs) => set({ previewTabs: { ...get().previewTabs, [project]: tabs } })),
       ]).then((settled) => {
         for (const result of settled) {
           if (result.status === "fulfilled") offs.push(result.value);
@@ -1186,13 +1216,65 @@ export const useHive = create<HiveStore>()((set, get) => {
     setPreviewOpen(previewOpen) {
       set({ previewOpen });
     },
-    async setPreviewAddress(project, address) {
-      const trimmed = address.trim();
-      const previews = { ...(get().settings?.previews ?? {}) };
-      if (trimmed) previews[project] = trimmed;
-      else delete previews[project];
-      pick({ previews });
-      await kept(["previews"], () => ipc().setPreviewAddress(project, trimmed));
+    async loadPreviewTabs(project) {
+      try {
+        const tabs = await ipc().previewTabs(project);
+        set({ previewTabs: { ...get().previewTabs, [project]: tabs } });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    async openPreviewTab(project, url, show) {
+      try {
+        const opened = await ipc().previewOpenTab(project, url.trim(), show);
+        set({ previewTabs: { ...get().previewTabs, [project]: opened.tabs } });
+        return opened.tab;
+      } catch (e) {
+        set({ error: errorText(e) });
+        return null;
+      }
+    },
+    async closePreviewTab(project, tab) {
+      try {
+        const tabs = await ipc().previewCloseTab(project, tab);
+        previewShown.delete(pageKey(project, tab));
+        previewLoaded.delete(pageKey(project, tab));
+        previewAwaiting.delete(pageKey(project, tab));
+        set({ previewTabs: { ...get().previewTabs, [project]: tabs } });
+        // Closing the last tab closes the pane (decided 2026-10-29).
+        if (tabs.tabs.length === 0) set({ previewOpen: false });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    async switchPreviewTab(project, tab) {
+      try {
+        const tabs = await ipc().previewSwitchTab(project, tab);
+        set({ previewTabs: { ...get().previewTabs, [project]: tabs } });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    async setPreviewTabUrl(project, tab, url) {
+      const trimmed = url.trim();
+      // At once, so the pane shows the address while core keeps it.
+      const view = get().previewTabs[project];
+      if (view) {
+        const tabs = view.tabs.map((t) => (t.id === tab ? { ...t, url: trimmed } : t));
+        set({ previewTabs: { ...get().previewTabs, [project]: { ...view, tabs } } });
+      }
+      try {
+        const tabs = await ipc().previewTabUrl(project, tab, trimmed);
+        // A newer address for the tab, set meanwhile, is not undone by this answer.
+        if (tabUrl(get(), project, tab) === trimmed) set({ previewTabs: { ...get().previewTabs, [project]: tabs } });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    async setPreviewTabCap(cap) {
+      pick({ previewTabCap: cap });
+      await kept(["previewTabCap"], () => ipc().setPreviewTabCap(cap));
+      for (const project of Object.keys(get().previewTabs)) void get().loadPreviewTabs(project);
     },
     setSettingsOpen(settingsOpen) {
       set({ settingsOpen });
@@ -1373,7 +1455,13 @@ export const useHive = create<HiveStore>()((set, get) => {
         return;
       }
       set({ previewOpen: true });
-      if (get().settings?.previews?.[view.project] !== url.trim()) void get().setPreviewAddress(view.project, url);
+      const project = view.project;
+      void (async () => {
+        if (!get().previewTabs[project]) await get().loadPreviewTabs(project);
+        const shown = shownTab(get(), project);
+        if (shown === null) await get().openPreviewTab(project, url, true);
+        else if (shown.url !== url.trim()) await get().setPreviewTabUrl(project, shown.tab, url);
+      })();
     },
     followLink(url) {
       if (get().settings?.linkClick === "preview" && get().canPreview(url)) get().openInPreview(url);
@@ -1459,15 +1547,17 @@ export const useHive = create<HiveStore>()((set, get) => {
       });
       await kept(["pinnedSessions", "hiddenSessions"], () => ipc().setSessionHidden(project, session, hide));
     },
-    expectPreview(project, url) {
-      if (previewShown.get(project) === url) return false;
-      previewShown.set(project, url);
+    expectPreview(project, tab, url) {
+      const key = pageKey(project, tab);
+      if (previewShown.get(key) === url) return false;
+      previewShown.set(key, url);
       const target = href(url);
-      if (target !== previewLoaded.get(project)) previewAwaiting.set(project, target);
+      if (target !== previewLoaded.get(key)) previewAwaiting.set(key, target);
       return true;
     },
-    previewArrived(project, url) {
-      if (previewAwaiting.get(project) === href(url)) previewAwaiting.delete(project);
+    previewArrived(project, tab, url) {
+      const key = pageKey(project, tab);
+      if (previewAwaiting.get(key) === href(url)) previewAwaiting.delete(key);
     },
     interrupt(session) {
       engineCommand(() => ipc().interrupt(session));

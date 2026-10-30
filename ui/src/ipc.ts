@@ -25,6 +25,7 @@ import type {
   SessionFacts,
   SessionPage,
   Settings,
+  TabsView,
   SkillView,
   Streams,
   Target,
@@ -178,32 +179,39 @@ export interface Ipc {
   /** Where a plain click on a chat link opens it. */
   setLinkClick(click: LinkClick): Promise<Settings>;
   installedFonts(): Promise<string[]>;
-  /** Keeps the preview pane's address in a project; empty forgets it. */
-  setPreviewAddress(key: string, address: string): Promise<Settings>;
+  /** A project's preview tabs (Phase 7b.8, item 52). */
+  previewTabs(project: string): Promise<TabsView>;
+  /** Opens a preview tab at `url` (empty for none yet), showing it when `show`; refused at the cap. */
+  previewOpenTab(project: string, url: string, show: boolean): Promise<{ tab: number; tabs: TabsView }>;
+  /** Closes a preview tab and its page. */
+  previewCloseTab(project: string, tab: number): Promise<TabsView>;
+  previewSwitchTab(project: string, tab: number): Promise<TabsView>;
+  /** Keeps a tab's address: the user's Go, or where its page loaded. */
+  previewTabUrl(project: string, tab: number, url: string): Promise<TabsView>;
+  /** How many preview tabs a project may hold (1 to 20). */
+  setPreviewTabCap(cap: number): Promise<Settings>;
   /**
-   * Shows `project`'s preview page over `at` (the window's CSS pixels) with `url` loaded, and
-   * hides any other project's (Phase 7b.6: a page per project).
+   * Shows a tab's page over `at` (the window's CSS pixels), made at `url` on first use, and hides
+   * every other; with `go`, takes it to `url` unless it is there or on its way, and otherwise only
+   * shows it, where it is (7b.6 re-review RR4). Answers whether a load of `url` is to come.
    */
-  /**
-   * Shows `project`'s page; with `go`, takes it to `url` unless it is there or on its way, and
-   * otherwise only shows it, where it is (7b.6 re-review RR4). Answers whether a load of `url` is
-   * to come.
-   */
-  previewShow(project: string, url: string, at: PreviewRect, go: boolean): Promise<boolean>;
-  previewPlace(project: string, at: PreviewRect): Promise<void>;
-  /** Hides `project`'s page, keeping it: a session's calls still reach it. */
+  previewShow(project: string, tab: number, url: string, at: PreviewRect, go: boolean): Promise<boolean>;
+  previewPlace(project: string, tab: number, at: PreviewRect): Promise<void>;
+  /** Hides `project`'s pages, keeping them: a session's calls still reach them. */
   previewHide(project: string): Promise<void>;
-  /** Closes `project`'s page (the pane's close button). */
+  /** Closes `project`'s pages (the pane's close button), keeping its tabs. */
   previewClose(project: string): Promise<void>;
-  previewGo(project: string, to: "back" | "forward" | "reload"): Promise<void>;
+  previewGo(project: string, tab: number, to: "back" | "forward" | "reload"): Promise<void>;
   /**
-   * The address a project's page starts loading, each time it does, with the address the shell
-   * last asked that page to load (7b.6 review finding 5): a load that came of an earlier ask, or
-   * of none, says so.
+   * The address a tab's page starts loading, each time it does, with the address the shell last
+   * asked that page to load (7b.6 review finding 5): a load that came of an earlier ask, or of
+   * none, says so.
    */
-  onPreviewUrl(handler: (project: string, url: string, asked: string | null) => void): Promise<Unsubscribe>;
-  /** A session's preview call took its project's page to `url` (Phase 7b.6). */
-  onPreviewDriven(handler: (project: string, url: string) => void): Promise<Unsubscribe>;
+  onPreviewUrl(handler: (project: string, tab: number, url: string, asked: string | null) => void): Promise<Unsubscribe>;
+  /** A session's preview call took a tab's page to `url` (Phase 7b.6). */
+  onPreviewDriven(handler: (project: string, tab: number, url: string) => void): Promise<Unsubscribe>;
+  /** The shell changed a project's tabs (a session's call opened one). */
+  onPreviewTabs(handler: (project: string, tabs: TabsView) => void): Promise<Unsubscribe>;
   /** The user's word on a preview site card. */
   answerSite(session: string, requestId: string, answer: SiteAnswer): Promise<void>;
   /**
@@ -329,15 +337,24 @@ export const tauriIpc: Ipc = {
   setComposerHeight: (px) => invoke("set_composer_height", { px }),
   setLinkClick: (click) => invoke("set_link_click", { click }),
   installedFonts: () => invoke("installed_fonts"),
-  setPreviewAddress: (key, address) => invoke("set_preview_address", { key, address }),
-  previewShow: (project, url, at, go) => invoke("preview_show", { project, url, at, go }),
-  previewPlace: (project, at) => invoke("preview_place", { project, at }),
+  previewTabs: (project) => invoke("preview_tabs", { project }),
+  previewOpenTab: (project, url, show) => invoke("preview_open_tab", { project, url, show }),
+  previewCloseTab: (project, tab) => invoke("preview_close_tab", { project, tab }),
+  previewSwitchTab: (project, tab) => invoke("preview_switch_tab", { project, tab }),
+  previewTabUrl: (project, tab, url) => invoke("preview_tab_url", { project, tab, url }),
+  setPreviewTabCap: (cap) => invoke("set_preview_tab_cap", { cap }),
+  previewShow: (project, tab, url, at, go) => invoke("preview_show", { project, tab, url, at, go }),
+  previewPlace: (project, tab, at) => invoke("preview_place", { project, tab, at }),
   previewHide: (project) => invoke("preview_hide", { project }),
   previewClose: (project) => invoke("preview_close", { project }),
-  previewGo: (project, to) => invoke("preview_go", { project, to }),
+  previewGo: (project, tab, to) => invoke("preview_go", { project, tab, to }),
   onPreviewUrl: (handler) =>
-    subscribe<{ project: string; url: string; asked: string | null }>("preview-url", (e) => handler(e.project, e.url, e.asked)),
-  onPreviewDriven: (handler) => subscribe<{ project: string; url: string }>("preview-driven", (e) => handler(e.project, e.url)),
+    subscribe<{ project: string; tab: number; url: string; asked: string | null }>("preview-url", (e) =>
+      handler(e.project, e.tab, e.url, e.asked),
+    ),
+  onPreviewDriven: (handler) =>
+    subscribe<{ project: string; tab: number; url: string }>("preview-driven", (e) => handler(e.project, e.tab, e.url)),
+  onPreviewTabs: (handler) => subscribe<{ project: string; tabs: TabsView }>("preview-tabs", (e) => handler(e.project, e.tabs)),
   answerSite: (session, requestId, answer) => invoke("answer_site", { session, requestId, answer }),
   answerProposal: (session, requestId, accept) => invoke("answer_proposal", { session, requestId, accept }),
   onNotes: (handler) => subscribe("notes-changed", handler),

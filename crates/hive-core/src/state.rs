@@ -468,29 +468,6 @@ impl State {
         Ok(self.settings())
     }
 
-    /// Keeps the preview pane's address in a project (Phase 7b.5): the pane opens there next
-    /// time. Refused for a key that names no project, or an address that is not http or https
-    /// (decided 2026-10-27); an empty address forgets it. The change holds for this run even when
-    /// the file cannot be written, which the error says.
-    pub fn set_preview_address(&mut self, key: &str, address: &str) -> Result<Settings, String> {
-        if !self.present().iter().any(|p| p == key) {
-            return Err(format!("there is no project {key}"));
-        }
-        let address = notes::check_link(address)?;
-        let key = key.to_owned();
-        let saved = self.settings.change(|s| match address {
-            Some(a) => {
-                s.previews.insert(key, a);
-            }
-            None => {
-                s.previews.remove(&key);
-            }
-        });
-        saved
-            .map_err(|e| format!("the address holds until Hive closes, but was not saved: {e}"))?;
-        Ok(self.settings())
-    }
-
     /// The key of the project whose folder is `path` (a session's folder), or `path` itself when
     /// no project read so far has it (a new project's first session): what the preview pages are
     /// kept by (Phase 7b.6).
