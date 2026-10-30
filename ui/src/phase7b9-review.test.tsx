@@ -1,0 +1,210 @@
+// Phase 7b.9's code review: each test names the finding it pins.
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { App } from "./App";
+import { forgetComposers } from "./chat/Composer";
+import { createFake, type Fake } from "./fake";
+import type { LiveState } from "./generated/core";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+import { findTile } from "./testTiles";
+
+const initial = useHive.getState();
+let fake: Fake;
+const session = "cinder-s0";
+const cinder = "E:\\dev\\cinder";
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+  forgetComposers();
+  fake = createFake({ now: Date.now() });
+  setIpc(fake);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function open(project: "cinder" | "atlas") {
+  render(<App />);
+  fireEvent.click(await findTile(project));
+  await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+}
+
+const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+/** What a drop or a drag over carries: a link has no files. Whether the event was left uncancelled. */
+const link = { dataTransfer: { files: [], dropEffect: "copy" } };
+
+describe("finding 1: a drop nothing takes would navigate the window", () => {
+  test("a link dropped on the composer's toolbar is cancelled", async () => {
+    await open("cinder");
+    expect(fireEvent.drop(screen.getByRole("combobox", { name: "Model" }), link)).toBe(false);
+  });
+
+  test("on a box that cannot take it, it is cancelled too", async () => {
+    await open("atlas");
+    expect(box().disabled).toBe(true);
+    expect(fireEvent.drop(box(), link)).toBe(false);
+  });
+
+  test("on the box, it is left to go in as text", async () => {
+    await open("cinder");
+    expect(fireEvent.drop(box(), link)).toBe(true);
+  });
+});
+
+describe("finding 2: a file that cannot be read", () => {
+  test("says so, and the others in the drop attach", async () => {
+    await open("cinder");
+    const folder = new File([""], "src", { type: "" });
+    folder.text = () => Promise.reject(new Error("NotFoundError"));
+    const good = new File(["hello"], "note.txt", { type: "text/plain" });
+    fireEvent.drop(box(), { dataTransfer: { files: [folder, good] } });
+    expect((await screen.findByRole("list", { name: "Attachments" })).textContent).toContain("note.txt");
+    expect(screen.getByText(/src could not be read/)).toBeDefined();
+  });
+});
+
+describe("finding 3: a composer that cannot send", () => {
+  const file = () => new File(["hello"], "note.txt", { type: "text/plain" });
+
+  test("takes no dropped file, and shows it cannot land", async () => {
+    await open("atlas");
+    const dataTransfer = { files: [file()], dropEffect: "copy" };
+    fireEvent.dragOver(box(), { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe("none");
+    fireEvent.drop(box(), { dataTransfer });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  });
+});
+
+describe("finding 4: two messages on their way", () => {
+  const say = (change: Partial<LiveState>, revision: number) =>
+    act(() => fake.live.emitState({ ...fake.live.liveState(session)!, ...change, revision }));
+
+  async function asleep() {
+    await open("cinder");
+    await act(() => fake.live.warm({ session, cwd: cinder, start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
+    say({ process: { kind: "asleep" } }, 100);
+    await waitFor(() => expect(useHive.getState().live[session]?.process.kind).toBe("asleep"));
+  }
+  const send = async (text: string) => {
+    fireEvent.change(box(), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(box().value).toBe(""));
+  };
+
+  test("a refusal gives both back, oldest first", async () => {
+    await asleep();
+    fake.send = () => Promise.resolve();
+    await send("first");
+    await send("second");
+    say({ process: { kind: "asleep" }, refused: { kind: "elsewhere" } }, 1000);
+    await waitFor(() => expect(box().value).toBe("first\n\nsecond"));
+  });
+
+  test("a second send refused outright still leaves the first to a later refusal", async () => {
+    await asleep();
+    fake.send = () => Promise.resolve();
+    await send("first");
+    fake.send = () => Promise.reject(new Error("no process"));
+    fireEvent.change(box(), { target: { value: "second" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(useHive.getState().error).toContain("no process"));
+    expect(box().value).toBe("second");
+    say({ process: { kind: "asleep" }, refused: { kind: "elsewhere" } }, 1000);
+    // What the box holds is newer; the first stays out of its way, as any refusal over new text.
+    expect(box().value).toBe("second");
+  });
+});
+
+describe("finding 7: the tab showing stays in view", () => {
+  /** A ResizeObserver the test fires, by the element observed. */
+  function observers() {
+    const seen = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly fire: () => void) {}
+        observe(el: Element) {
+          seen.set(el, this.fire);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    return seen;
+  }
+  const strip = () => screen.getByRole("tablist", { name: "Sessions in this project" });
+  const current = () => strip().querySelector(".tab.current");
+
+  test("when the strip narrows", async () => {
+    const seen = observers();
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    await open("cinder");
+    into.mockClear();
+    act(() => seen.get(strip())!());
+    expect(into.mock.instances).toContain(current());
+  });
+
+  test("when the tabs move around it", async () => {
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    await open("cinder");
+    into.mockClear();
+    await act(() => useHive.getState().setSessionPins(cinder, ["cinder-s2"]));
+    await waitFor(() => expect(into.mock.instances).toContain(current()));
+  });
+});
+
+describe("finding 8: a drag whose release was never heard", () => {
+  const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 800, height: 800, x: left, y: 0, toJSON: () => ({}) });
+
+  test("the divider stops following the mouse, and keeps nothing", async () => {
+    await open("atlas");
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const section = screen.getByRole("region", { name: "Preview" });
+    vi.spyOn(section, "getBoundingClientRect").mockReturnValue(rect(550, 450));
+    vi.spyOn(section.previousElementSibling!, "getBoundingClientRect").mockReturnValue(rect(0, 550));
+    vi.spyOn(section.parentElement!, "getBoundingClientRect").mockReturnValue(rect(0, 1000));
+    const grip = screen.getByRole("separator", { name: "Preview width" });
+    const share = () => section.style.getPropertyValue("--preview-width");
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 550 });
+    fireEvent.pointerMove(grip, { buttons: 1, pointerId: 1, clientX: 400 });
+    expect(share()).toBe("60%");
+    fireEvent.pointerMove(grip, { buttons: 0, pointerId: 1, clientX: 300 });
+    expect(share()).toBe("45%");
+    fireEvent.pointerMove(grip, { buttons: 0, pointerId: 1, clientX: 200 });
+    expect(share()).toBe("45%");
+    expect(fake.calls.filter((c) => c.startsWith("setPreviewWidth"))).toEqual([]);
+  });
+
+  test("the composer's grip does too", async () => {
+    await open("cinder");
+    const grip = screen.getByRole("separator", { name: "Message box height" });
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientY: 500 });
+    fireEvent.pointerMove(grip, { buttons: 1, pointerId: 1, clientY: 400 });
+    expect(box().style.height).toBe("152px");
+    fireEvent.pointerMove(grip, { buttons: 0, pointerId: 1, clientY: 300 });
+    expect(box().style.height).toBe("");
+    expect(fake.calls.filter((c) => c.startsWith("setComposerHeight"))).toEqual([]);
+  });
+});
+
+describe("finding 9: the changed file's open mark", () => {
+  test("holds when the sheet's path has another casing", async () => {
+    await open("cinder");
+    const row = await screen.findByRole("button", { name: /: see its edits$/ });
+    const path = useHive.getState().facts[session]!.files[0]!.path;
+    act(() => useHive.getState().openSheet({ session, kind: "file", path: path.toUpperCase() }));
+    await within(document.body).findByRole("region", { name: /^Edits to / });
+    expect(row.className).toContain("open");
+  });
+});

@@ -12,7 +12,7 @@ import { useNow } from "../clock";
 import type { LiveState, PanelPart, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
-import { relativePath } from "./format";
+import { relativePath, samePath } from "./format";
 import { dollars, MODES, needsYou } from "./live";
 import { sessionName } from "./Tabs";
 import { ContextFact } from "./Context";
@@ -280,7 +280,7 @@ export function RightPanel({
               <li key={file.path}>
                 <button
                   type="button"
-                  className={`file${sheet?.kind === "file" && sheet.path === file.path ? " open" : ""}`}
+                  className={`file${sheet?.kind === "file" && samePath(sheet.path, file.path) ? " open" : ""}`}
                   title={file.path}
                   aria-label={`${relativePath(file.path, root)}: see its edits`}
                   onClick={() => openSheet({ session, kind: "file", path: file.path })}
