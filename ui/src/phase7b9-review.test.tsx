@@ -345,3 +345,27 @@ describe("third round: text dropped with Windows's line ends", () => {
     await waitFor(() => expect(box().selectionStart).toBe(9));
   });
 });
+
+describe("third round: an image dragged from a page", () => {
+  const dragged = () => ({
+    dataTransfer: {
+      files: [new File(["x"], "photo.png", { type: "image/png" })],
+      types: ["text/uri-list", "text/html", "Files"],
+      getData: reads,
+      dropEffect: "copy",
+    },
+  });
+
+  test("attaches on the box, and its address stays out", async () => {
+    await open("cinder");
+    fireEvent.drop(box(), dragged());
+    expect((await screen.findByRole("list", { name: "Attachments" })).textContent).toContain("photo.png");
+    expect(box().value).toBe("");
+  });
+
+  test("attaches on the toolbar", async () => {
+    await open("cinder");
+    fireEvent.drop(screen.getByRole("combobox", { name: "Model" }), dragged());
+    expect((await screen.findByRole("list", { name: "Attachments" })).textContent).toContain("photo.png");
+  });
+});

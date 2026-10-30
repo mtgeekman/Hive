@@ -336,8 +336,10 @@ export function Composer({ session }: { session: string }) {
     e.preventDefault();
     if (!allowed) return;
     // A dragged link carries a made-up file beside its address, "<title>.download" on Windows: it
-    // is a link, not a file.
-    const files = e.dataTransfer.types.includes("text/uri-list") ? [] : e.dataTransfer.files;
+    // is a link, not a file. An image dragged from a page carries its address too, and is the file
+    // (third round).
+    const link = e.dataTransfer.types.includes("text/uri-list");
+    const files = [...e.dataTransfer.files].filter((file) => !link || IMAGE_TYPES.includes(file.type));
     if (files.length > 0) void add(files);
     else if (e.target === input.current) insert(e.dataTransfer.getData("text/plain") || e.dataTransfer.getData("text/uri-list"));
   }
