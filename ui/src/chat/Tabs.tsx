@@ -112,19 +112,31 @@ export function Tabs({
   const olderRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
+  const wheeled = useRef(false);
   const [drag, setDrag] = useState<PinDrag | null>(null);
   const suppressClick = useRef(false);
   const { shown, pins, older, hidden } = tabsFor(sessions, current, pinned, hiddenIds);
 
   // The tab showing stays in view, the scrollbar being hidden: when it changes, when the pins move
-  // it, and when the strip narrows, as the preview's divider makes it (review finding 7). Not when
-  // background activity reorders the newest, which would undo the user's wheel (re-review RR2).
+  // it, and when the strip narrows, as the preview's divider makes it (review finding 7). When the
+  // tabs reorder too, as the user's own send does, unless the user has wheeled the strip away,
+  // which background activity would undo (re-review RR2, third round).
   const pinOrder = pinned.join();
-  useEffect(() => inView(strip.current), [current, pinOrder]);
+  const order = shown.map((s) => s.id).join();
+  useEffect(() => {
+    wheeled.current = false;
+    inView(strip.current);
+  }, [current, pinOrder]);
+  useEffect(() => {
+    if (!wheeled.current) inView(strip.current);
+  }, [order]);
   useEffect(() => {
     const el = strip.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => inView(el));
+    const observer = new ResizeObserver(() => {
+      wheeled.current = false;
+      inView(el);
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -222,6 +234,7 @@ export function Tabs({
         aria-label="Sessions in this project"
         onWheel={(e) => {
           // A plain wheel turns up and down, which a strip with no height to scroll would ignore.
+          wheeled.current = true;
           if (strip.current) strip.current.scrollLeft += e.deltaY;
         }}
       >

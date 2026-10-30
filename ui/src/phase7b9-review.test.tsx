@@ -244,14 +244,11 @@ describe("re-review RR1: a drag whose release was never heard lets go of the mou
 });
 
 describe("re-review RR2: the strip scrolled by the wheel", () => {
-  test("stays put when background activity reorders the tabs", async () => {
-    const into = vi.fn();
-    Element.prototype.scrollIntoView = into;
-    await open("cinder");
-    const strip = screen.getByRole("tablist", { name: "Sessions in this project" });
-    const names = () => within(strip).getAllByRole("tab").map((t) => t.textContent);
+  const strip = () => screen.getByRole("tablist", { name: "Sessions in this project" });
+  const names = () => within(strip()).getAllByRole("tab").map((t) => t.textContent);
+  /** Reverses the project's tabs, as activity elsewhere or the user's own send reorders them. */
+  async function reorder() {
     const before = names();
-    into.mockClear();
     const shown = useHive.getState().overview!;
     act(() =>
       fake.emitOverview({
@@ -261,7 +258,37 @@ describe("re-review RR2: the strip scrolled by the wheel", () => {
       }),
     );
     await waitFor(() => expect(names()).not.toEqual(before));
+  }
+
+  test("stays put when the tabs reorder", async () => {
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    await open("cinder");
+    fireEvent.wheel(strip(), { deltaY: 100 });
+    into.mockClear();
+    await reorder();
     expect(into).not.toHaveBeenCalled();
+  });
+
+  test("third round: not wheeled, a reorder brings the tab showing back", async () => {
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    await open("cinder");
+    into.mockClear();
+    await reorder();
+    expect(into.mock.instances).toContain(strip().querySelector(".tab.current"));
+  });
+
+  test("third round: a change of tab ends the wheel's hold", async () => {
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    await open("cinder");
+    fireEvent.wheel(strip(), { deltaY: 100 });
+    await act(() => useHive.getState().openSession(cinder, "cinder-s1"));
+    await waitFor(() => expect(strip().querySelector(".tab.current")?.getAttribute("data-session")).toBe("cinder-s1"));
+    into.mockClear();
+    await reorder();
+    expect(into.mock.instances).toContain(strip().querySelector(".tab.current"));
   });
 });
 
