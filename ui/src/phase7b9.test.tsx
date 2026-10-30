@@ -262,7 +262,7 @@ describe("item 61: the preview pane's divider", () => {
   }
   const dragTo = (grip: HTMLElement, x: number) => {
     fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 550 });
-    fireEvent.pointerMove(grip, { pointerId: 1, clientX: x });
+    fireEvent.pointerMove(grip, { buttons: 1, pointerId: 1, clientX: x });
   };
   const share = (section: HTMLElement) => section.style.getPropertyValue("--preview-width");
 
@@ -322,7 +322,7 @@ describe("item 61: the preview pane's divider", () => {
   test("a click off the pane's exact edge moves nothing, and a drag goes by how far it moved", async () => {
     const { section, grip } = await pane();
     fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 546 });
-    fireEvent.pointerMove(grip, { pointerId: 1, clientX: 546 });
+    fireEvent.pointerMove(grip, { buttons: 1, pointerId: 1, clientX: 546 });
     expect(share(section)).toBe("45%");
     fireEvent.pointerUp(grip, { pointerId: 1, clientX: 546 });
     expect(widths()).toEqual([]);

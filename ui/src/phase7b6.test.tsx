@@ -77,10 +77,10 @@ describe("item 36: the composer resizes from its top edge", () => {
   test("dragging the edge up makes the box taller as it moves, and keeps the height", async () => {
     const message = await session();
     fireEvent.pointerDown(grip(), { button: 0, pointerId: 1, clientY: 500 });
-    fireEvent.pointerMove(grip(), { pointerId: 1, clientY: 450 });
+    fireEvent.pointerMove(grip(), { buttons: 1, pointerId: 1, clientY: 450 });
     expect(message.style.height).toBe("110px");
     expect(heights()).toEqual([]);
-    fireEvent.pointerMove(grip(), { pointerId: 1, clientY: 400 });
+    fireEvent.pointerMove(grip(), { buttons: 1, pointerId: 1, clientY: 400 });
     fireEvent.pointerUp(grip(), { pointerId: 1, clientY: 400 });
     expect(heights()).toEqual(["setComposerHeight 160"]);
     expect(message.style.height).toBe("160px");

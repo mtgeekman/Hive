@@ -296,6 +296,32 @@ fn a_typed_model_that_changed_nothing_is_not_news() {
     assert_eq!(s.state.typed_model, None);
 }
 
+/// Review finding 6: after a pick the state holds the picker's alias until the next init, and
+/// `get_settings` answers with the id it runs as.
+#[test]
+fn a_typed_model_that_changed_nothing_is_not_news_after_a_pick() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.info = Some(super::SessionInfo {
+        version: None,
+        models: vec![super::ModelChoice {
+            value: "haiku".into(),
+            label: "Haiku".into(),
+            description: None,
+            resolved: Some("claude-haiku-5-5".into()),
+            efforts: Vec::new(),
+        }],
+        commands: Vec::new(),
+    });
+    s.state.model = Some("haiku".into());
+    typed_model(&mut s, "/model nonsense", "claude-haiku-5-5", now);
+    assert_eq!(s.state.typed_model, None);
+    assert_eq!(s.state.model.as_deref(), Some("haiku"));
+    // A real move from the alias still is news.
+    typed_model(&mut s, "/model claude-sonnet-5", "claude-sonnet-5", now);
+    assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
+}
+
 #[test]
 fn a_pick_or_the_process_ending_ends_a_typed_model() {
     let now = Instant::now();

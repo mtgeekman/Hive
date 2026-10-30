@@ -208,7 +208,10 @@ export function Composer({ session }: { session: string }) {
   }, [session, sending, revision, live?.process.kind, live?.refused]);
 
   async function add(files: FileList | File[]) {
-    const results = await Promise.all([...files].map(attach));
+    // A folder dropped reads as a file that cannot be read; the others still attach (finding 2).
+    const results = await Promise.all(
+      [...files].map((file) => attach(file).catch(() => `${file.name || "pasted file"} could not be read, so it was not attached.`)),
+    );
     const ok = results.filter((r): r is Attached => typeof r !== "string");
     const bad = results.filter((r): r is string => typeof r === "string");
     setAttached((now) => [...now, ...ok]);
@@ -319,9 +322,16 @@ export function Composer({ session }: { session: string }) {
   }
 
   function onDrop(e: DragEvent<HTMLDivElement>) {
-    if (e.dataTransfer.files.length === 0) return;
+    const files = e.dataTransfer.files;
+    // Only a box that can send takes a drop as its own text. Anything else not cancelled would
+    // take the window to it, Tauri's drop handling being off (review finding 1).
+    if (files.length > 0 || !allowed || e.target !== input.current) e.preventDefault();
+    if (allowed && files.length > 0) void add(files);
+  }
+
+  function onDragOver(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
-    void add(e.dataTransfer.files);
+    if (!allowed) e.dataTransfer.dropEffect = "none";
   }
 
   const models = live?.info?.models ?? [];
@@ -344,7 +354,7 @@ export function Composer({ session }: { session: string }) {
     .join(" · ");
 
   return (
-    <div className="composer-area" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+    <div className="composer-area" onDragOver={onDragOver} onDrop={onDrop}>
       {busy && live?.turn.kind === "working" && (
         <div className="working-line mono" role="status">
           <span className="pill-dot running pulse" aria-hidden="true" />
