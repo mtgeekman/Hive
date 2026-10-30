@@ -343,8 +343,10 @@ export function Composer({ session }: { session: string }) {
   }
 
   /** Puts text dropped on the box where its cursor is, over what is selected. */
-  function insert(words: string) {
+  function insert(dropped: string) {
     const box = input.current;
+    // With the line ends the box counts, as typing and a paste give it (third round).
+    const words = dropped.replace(/\r\n?/g, "\n");
     if (!box || !words) return;
     const at = box.selectionStart + words.length;
     setText(text.slice(0, box.selectionStart) + words + text.slice(box.selectionEnd));

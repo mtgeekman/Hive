@@ -322,3 +322,26 @@ describe("the user's check R.3: the word on a file that was not attached", () =>
     expect(screen.getByRole("list", { name: "Attachments" }).textContent).toContain("note.txt");
   });
 });
+
+describe("third round: text dropped with Windows's line ends", () => {
+  const words = (said: string) => ({
+    dataTransfer: { files: [], types: ["text/plain"], getData: (type: string) => (type === "text/plain" ? said : ""), dropEffect: "copy" },
+  });
+
+  test("a second drop lands after the first", async () => {
+    await open("cinder");
+    fireEvent.drop(box(), words("one\r\ntwo"));
+    await waitFor(() => expect(box().selectionStart).toBe(7));
+    fireEvent.drop(box(), words("X"));
+    await waitFor(() => expect(box().value).toBe("one\ntwoX"));
+  });
+
+  test("the cursor lands after what went in", async () => {
+    await open("cinder");
+    fireEvent.change(box(), { target: { value: "see  here" } });
+    box().setSelectionRange(4, 4);
+    fireEvent.drop(box(), words("a\r\nb\r\nc"));
+    await waitFor(() => expect(box().value).toBe("see a\nb\nc here"));
+    await waitFor(() => expect(box().selectionStart).toBe(9));
+  });
+});
