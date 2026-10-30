@@ -62,7 +62,11 @@ export function PreviewGrip({ width, onDrag }: { width: number; onDrag: (share: 
         }}
         onPointerMove={(e) => {
           const d = drag.current;
-          if (d?.pointer === e.pointerId) onDrag(fit(d.px + d.x - e.clientX, d.pane));
+          if (d?.pointer !== e.pointerId) return;
+          // No button down: the release never reached us (the window lost the mouse), so the drag
+          // is over and keeps nothing (review finding 8).
+          if (e.buttons === 0) end();
+          else onDrag(fit(d.px + d.x - e.clientX, d.pane));
         }}
         onPointerUp={(e) => {
           const d = drag.current;

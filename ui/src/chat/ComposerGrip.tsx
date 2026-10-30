@@ -56,7 +56,11 @@ export function ComposerGrip({ input, onDrag }: { input: RefObject<HTMLTextAreaE
         }}
         onPointerMove={(e) => {
           const d = drag.current;
-          if (d?.pointer === e.pointerId) onDrag(fit(d.from + d.y - e.clientY));
+          if (d?.pointer !== e.pointerId) return;
+          // No button down: the release never reached us (the window lost the mouse), so the drag
+          // is over and keeps nothing (7b.9 review finding 8).
+          if (e.buttons === 0) end();
+          else onDrag(fit(d.from + d.y - e.clientY));
         }}
         onPointerUp={(e) => {
           const d = drag.current;
