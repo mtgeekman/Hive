@@ -32,7 +32,7 @@ use hive_core::preview_tools::{Hosts, Outcome, PreviewTool, Target};
 use hive_platform::Captured;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::webview::{PageLoadEvent, WebviewBuilder};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewUrl};
 use tokio::sync::oneshot;
 
@@ -59,6 +59,8 @@ pub const DRIVEN_EVENT: &str = "preview-driven";
 /// The shell changed a project's tabs (Phase 7b.8: a session's call opened one): the UI takes
 /// the project's tabs as they now are.
 pub const TABS_EVENT: &str = "preview-tabs";
+/// A tab's page's title changed (Phase 7b.8): the strip calls the tab by it.
+pub const TITLE_EVENT: &str = "preview-title";
 
 /// How long `navigate` waits for the page to load.
 const LOAD_WAIT: Duration = Duration::from_secs(30);
@@ -129,6 +131,8 @@ struct Inner {
     placed: Option<Rect>,
     /// Each page's loads as the shell asked them, by its label.
     navs: HashMap<String, Nav>,
+    /// Each tab's page's title, by its project and tab id, as the page last said it.
+    titles: HashMap<(String, u32), String>,
 }
 
 fn pages(app: &AppHandle) -> MutexGuard<'_, Inner> {
@@ -154,6 +158,13 @@ struct Driven {
     project: String,
     tab: u32,
     url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Titled {
+    project: String,
+    tab: u32,
+    title: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -212,8 +223,33 @@ fn make(
     let events = app.clone();
     let owner = project.to_owned();
     let loaded = label.to_owned();
+    let opener = app.clone();
+    let from = project.to_owned();
+    let naming = app.clone();
+    let named = project.to_owned();
     let builder = WebviewBuilder::new(label, WebviewUrl::External(url))
         .on_navigation(may_go)
+        // A link or script that opens a new window opens a new tab instead (decided 2026-10-29),
+        // the user's clicks and a session's alike; never a window of WebView2's own.
+        .on_new_window(move |to, _| {
+            if may_go(&to) {
+                let app = opener.clone();
+                let project = from.clone();
+                tauri::async_runtime::spawn(async move { opened(&app, &project, tab, to).await });
+            }
+            NewWindowResponse::Deny
+        })
+        .on_document_title_changed(move |_, title| {
+            pages(&naming)
+                .titles
+                .insert((named.clone(), tab), title.clone());
+            let titled = Titled {
+                project: named.clone(),
+                tab,
+                title,
+            };
+            let _ = naming.emit_to(MAIN, TITLE_EVENT, titled);
+        })
         .initialization_script(CONSOLE_KEEPER)
         .on_page_load(move |_, payload| match payload.event() {
             PageLoadEvent::Started => {
@@ -277,6 +313,42 @@ fn made_at(at: Rect, shown: bool) -> Rect {
 
 /// How far outside the window's left edge a page made hidden sits.
 const OFF_WINDOW: f64 = 64.0;
+
+/// A page asked for a new window at `to`: a new tab there, showing, unless the project holds
+/// its cap of tabs, when the page it came from loads it instead (decided 2026-10-29).
+async fn opened(app: &AppHandle, project: &str, from: u32, to: Url) {
+    let Some(hive) = app.try_state::<Arc<Hive>>().map(|h| h.inner().clone()) else {
+        return;
+    };
+    let key = project.to_owned();
+    let address = to.to_string();
+    let made = hive
+        .with_state(move |state| {
+            let view = state.preview_tabs(&key);
+            if view.tabs.len() >= view.cap as usize {
+                return Ok(None);
+            }
+            state
+                .open_preview_tab(&key, &address, true)
+                .map(|(_, tabs)| Some(tabs))
+        })
+        .await;
+    match made {
+        Ok(Ok(Some(tabs))) => {
+            let changed = Tabs {
+                project: project.to_owned(),
+                tabs,
+            };
+            let _ = app.emit_to(MAIN, TABS_EVENT, changed);
+        }
+        Ok(Ok(None)) => {
+            if let Some(webview) = page(app, project, from) {
+                let _ = webview.navigate(to);
+            }
+        }
+        Ok(Err(e)) | Err(e) => eprintln!("hive: a preview page's new window was not opened: {e}"),
+    }
+}
 
 /// Hides every page but the tab's: one shows at a time.
 fn hide_others(app: &AppHandle, project: &str, tab: u32) {
@@ -387,6 +459,7 @@ pub async fn preview_hide(app: AppHandle, project: String) -> Result<(), String>
 
 /// Closes a tab's page, if it has one, and forgets its loads.
 fn close_page(app: &AppHandle, project: &str, tab: u32) -> Result<(), String> {
+    pages(app).titles.remove(&(project.to_owned(), tab));
     let label = pages(app).labels.remove(&(project.to_owned(), tab));
     let Some(label) = label else { return Ok(()) };
     pages(app).navs.remove(&label);

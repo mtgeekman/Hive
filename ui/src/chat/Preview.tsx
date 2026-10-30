@@ -54,8 +54,12 @@ function placeLatest(project: string, tab: number, at: PreviewRect) {
   });
 }
 
-/** What a tab is called in the strip: its address's host and path, or "New tab" for none yet. */
-export function tabLabel(tab: TabView): string {
+/**
+ * What a tab is called in the strip: its page's title, else its address's host and path, or "New
+ * tab" for none yet.
+ */
+export function tabLabel(tab: TabView, title?: string): string {
+  if (title?.trim()) return title.trim();
   if (tab.url === "") return "New tab";
   try {
     const at = new URL(tab.url);
@@ -67,6 +71,7 @@ export function tabLabel(tab: TabView): string {
 
 export function PreviewPane({ project }: { project: string }) {
   const view = useHive((s) => s.previewTabs[project]);
+  const titles = useHive((s) => s.previewTitles[project]);
   // Plain values, not the object shownTab builds: a new object each read would draw forever.
   const tab = useHive((s) => shownTab(s, project)?.tab ?? null);
   const kept = useHive((s) => shownTab(s, project)?.url ?? null);
@@ -186,9 +191,14 @@ export function PreviewPane({ project }: { project: string }) {
               onClick={() => t.id !== tab && void switchPreviewTab(project, t.id)}
               onAuxClick={(e) => e.button === 1 && void closePreviewTab(project, t.id)}
             >
-              {tabLabel(t)}
+              {tabLabel(t, titles?.[t.id])}
             </button>
-            <button type="button" className="preview-tab-close" aria-label={`Close ${tabLabel(t)}`} onClick={() => void closePreviewTab(project, t.id)}>
+            <button
+              type="button"
+              className="preview-tab-close"
+              aria-label={`Close ${tabLabel(t, titles?.[t.id])}`}
+              onClick={() => void closePreviewTab(project, t.id)}
+            >
               ×
             </button>
           </div>

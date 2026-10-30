@@ -100,6 +100,8 @@ export function SettingsPage() {
   const setChatGround = useHive((s) => s.setChatGround);
   const setProjectFolder = useHive((s) => s.setProjectFolder);
   const setLinkClick = useHive((s) => s.setLinkClick);
+  const setPreviewTabCap = useHive((s) => s.setPreviewTabCap);
+  const tabCap = settings?.previewTabCap ?? 8;
   const chooseProjectFolder = useHive((s) => s.chooseProjectFolder);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -226,6 +228,18 @@ export function SettingsPage() {
             </select>
           </label>
           <p className="settings-note">A right click on a link offers both. Links that are not web addresses, and links outside a session, open in the browser.</p>
+
+          <label className="settings-row">
+            <span>Preview tabs a project may hold</span>
+            <select value={tabCap} onChange={(e) => void setPreviewTabCap(Number(e.target.value))}>
+              {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="settings-note">Lowering it closes no tab: new ones wait until a project holds fewer.</p>
         </section>
 
         <section className="settings-section" aria-labelledby="settings-terminal">

@@ -113,6 +113,11 @@ export type Fake = Ipc & {
   emitPreviewUrl(url: string, project?: string, asked?: string | null): void;
   /** A session's preview call taking `project`'s shown tab's page to `url` (Phase 7b.6). */
   emitPreviewDriven(project: string, url: string): void;
+  /** A tab's page saying its title (Phase 7b.8). */
+  emitPreviewTitle(project: string, tab: number, title: string): void;
+  /** A page asking for a new window at `url`, as the shell answers it: a new tab, or the page
+   * itself at the cap (Phase 7b.8). */
+  emitNewWindow(project: string, from: number, url: string): void;
   /** The notes file, by project key. */
   notesState: Record<string, ProjectNotes>;
   emitOverview(overview: Overview): void;
@@ -548,6 +553,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   const shownTabOf = (project: string) => tabsOf(project).shown;
   const drivenHandlers = new Set<(e: { project: string; tab: number; url: string }) => void>();
   const tabsHandlers = new Set<(e: { project: string; tabs: TabsView }) => void>();
+  const titleHandlers = new Set<(e: { project: string; tab: number; title: string }) => void>();
   const notesHandlers = new Set<(e: NotesChanged) => void>();
 
   /** Keeps a project's notes as core does, none kept when nothing is in them; what was kept. */
@@ -1155,6 +1161,25 @@ export function createFake(options: FakeOptions = {}): Fake {
     onPreviewUrl: (handler) => listener(previewHandlers, (e) => handler(e.project, e.tab, e.url, e.asked)),
     onPreviewDriven: (handler) => listener(drivenHandlers, (e) => handler(e.project, e.tab, e.url)),
     onPreviewTabs: (handler) => listener(tabsHandlers, (e) => handler(e.project, e.tabs)),
+    onPreviewTitle: (handler) => listener(titleHandlers, (e) => handler(e.project, e.tab, e.title)),
+    emitPreviewTitle(project, tab, title) {
+      titleHandlers.forEach((h) => h({ project, tab, title }));
+    },
+    emitNewWindow(project, from, url) {
+      const held = tabsOf(project);
+      if (held.tabs.length >= tabCap()) {
+        // As the shell: at the cap the page it came from loads it.
+        const key = pageOf(project, from);
+        const page = fake.pages[key];
+        fake.pages = { ...fake.pages, [key]: { url, shown: page?.shown ?? false, asked: page?.asked ?? null } };
+        previewHandlers.forEach((h) => h({ project, tab: from, url, asked: null }));
+        return;
+      }
+      const tab = ++nextTab;
+      fake.tabsState = { ...fake.tabsState, [project]: { tabs: [...held.tabs, { id: tab, url }], shown: tab } };
+      const view = tabsView(project);
+      tabsHandlers.forEach((h) => h({ project, tabs: view }));
+    },
     emitPreviewUrl(url, project, asked) {
       const owner = project ?? fake.preview.project ?? "";
       const tab = owner === fake.preview.project && fake.preview.tab != null ? fake.preview.tab : (shownTabOf(owner) ?? 0);

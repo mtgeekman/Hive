@@ -212,6 +212,8 @@ export interface Ipc {
   onPreviewDriven(handler: (project: string, tab: number, url: string) => void): Promise<Unsubscribe>;
   /** The shell changed a project's tabs (a session's call opened one). */
   onPreviewTabs(handler: (project: string, tabs: TabsView) => void): Promise<Unsubscribe>;
+  /** A tab's page's title changed (Phase 7b.8). */
+  onPreviewTitle(handler: (project: string, tab: number, title: string) => void): Promise<Unsubscribe>;
   /** The user's word on a preview site card. */
   answerSite(session: string, requestId: string, answer: SiteAnswer): Promise<void>;
   /**
@@ -355,6 +357,8 @@ export const tauriIpc: Ipc = {
   onPreviewDriven: (handler) =>
     subscribe<{ project: string; tab: number; url: string }>("preview-driven", (e) => handler(e.project, e.tab, e.url)),
   onPreviewTabs: (handler) => subscribe<{ project: string; tabs: TabsView }>("preview-tabs", (e) => handler(e.project, e.tabs)),
+  onPreviewTitle: (handler) =>
+    subscribe<{ project: string; tab: number; title: string }>("preview-title", (e) => handler(e.project, e.tab, e.title)),
   answerSite: (session, requestId, answer) => invoke("answer_site", { session, requestId, answer }),
   answerProposal: (session, requestId, accept) => invoke("answer_proposal", { session, requestId, accept }),
   onNotes: (handler) => subscribe("notes-changed", handler),

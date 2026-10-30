@@ -234,6 +234,8 @@ export type HiveStore = {
   previewOpen: boolean;
   /** Each project's preview tabs (Phase 7b.8, item 52), as core last gave them. */
   previewTabs: Record<string, TabsView>;
+  /** Each tab's page's title as the page last said it, by project then tab id; this run only. */
+  previewTitles: Record<string, Record<number, string>>;
   /** The fonts installed on the machine, once the settings page has asked; the error if it could not. */
   fonts: string[] | null;
   fontsError: string | null;
@@ -980,6 +982,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     settingsOpen: false,
     previewOpen: false,
     previewTabs: {},
+    previewTitles: {},
     linkMenu: null,
     fonts: null,
     fontsError: null,
@@ -1047,6 +1050,9 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onPreviewUrl(previewLoading),
         ipc().onPreviewDriven(previewDriven),
         ipc().onPreviewTabs((project, tabs) => set({ previewTabs: { ...get().previewTabs, [project]: tabs } })),
+        ipc().onPreviewTitle((project, tab, title) =>
+          set({ previewTitles: { ...get().previewTitles, [project]: { ...get().previewTitles[project], [tab]: title } } }),
+        ),
       ]).then((settled) => {
         for (const result of settled) {
           if (result.status === "fulfilled") offs.push(result.value);

@@ -535,3 +535,57 @@ describe("item 52: the preview pane's tabs", () => {
     expect(fake.keptUrl(atlas)).toBe("http://localhost:5173/app");
   });
 });
+
+describe("item 52: new windows, titles and the cap", () => {
+  const atlas = "E:\\dev\\atlas";
+  const pane = () => screen.getByRole("region", { name: "Preview" });
+  const strip = () => within(pane()).getByRole("tablist", { name: "Preview tabs" });
+  const labels = () => within(strip()).getAllByRole("tab").map((t) => t.textContent);
+  const selected = () => within(strip()).getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent;
+
+  async function paneWith(pages: string[], cap: number | null = null) {
+    fake.settingsState = { ...fake.settingsState, previewTabs: { [atlas]: { pages, shown: 0 } }, previewTabCap: cap };
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(within(pane()).queryAllByRole("tab").length).toBe(pages.length));
+  }
+  const firstTab = () => fake.tabsState[atlas]!.tabs[0]!.id;
+
+  test("a page's title names its tab and its close button", async () => {
+    await paneWith(["http://localhost:3000/"]);
+    act(() => fake.emitPreviewTitle(atlas, firstTab(), "  Orders - Atlas  "));
+    await waitFor(() => expect(labels()).toEqual(["Orders - Atlas"]));
+    expect(within(strip()).getByRole("button", { name: "Close Orders - Atlas" })).toBeDefined();
+  });
+
+  test("a link that opens a new window opens a new tab, which shows", async () => {
+    await paneWith(["http://localhost:3000/"]);
+    act(() => fake.emitNewWindow(atlas, firstTab(), "http://localhost:3000/help"));
+    await waitFor(() => expect(labels()).toEqual(["localhost:3000", "localhost:3000/help"]));
+    expect(selected()).toBe("localhost:3000/help");
+    await waitFor(() => expect(fake.preview).toMatchObject({ shown: true, url: "http://localhost:3000/help" }));
+  });
+
+  test("at the cap the new window's address loads in the tab it came from", async () => {
+    await paneWith(["http://localhost:3000/"], 1);
+    await waitFor(() => expect(fake.preview).toMatchObject({ shown: true, url: "http://localhost:3000/" }));
+    act(() => fake.emitNewWindow(atlas, firstTab(), "http://localhost:3000/help"));
+    await waitFor(() => expect(fake.keptUrl(atlas)).toBe("http://localhost:3000/help"));
+    expect(labels()).toEqual(["localhost:3000/help"]);
+  });
+
+  test("the settings page sets the cap, and the strip's + follows it", async () => {
+    await paneWith(["http://localhost:3000/", "http://localhost:4000/"]);
+    const plus = () => within(strip()).getByRole("button", { name: "New tab" }) as HTMLButtonElement;
+    expect(plus().disabled).toBe(false);
+    act(() => useHive.getState().setSettingsOpen(true));
+    const cap = (await screen.findByRole("combobox", { name: "Preview tabs a project may hold" })) as HTMLSelectElement;
+    expect(cap.value).toBe("8");
+    fireEvent.change(cap, { target: { value: "2" } });
+    await waitFor(() => expect(fake.settingsState.previewTabCap).toBe(2));
+    act(() => useHive.getState().setSettingsOpen(false));
+    await waitFor(() => expect(plus().disabled).toBe(true));
+  });
+});
