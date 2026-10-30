@@ -478,6 +478,30 @@ describe("RR1: saving a tab's address", () => {
   });
 });
 
+describe("the third round: a load heard while its tab closes", () => {
+  test("says nothing when core refuses its save", async () => {
+    await paneWith(["http://localhost:3000/", "http://localhost:4000/"]);
+    await waitFor(() => expect(labels()).toHaveLength(2));
+    const id = useHive.getState().previewTabs[atlas]!.tabs[1]!.id;
+    let land = () => {};
+    const close = fake.previewCloseTab.bind(fake);
+    fake.previewCloseTab = async (...args) => {
+      const answer = await close(...args);
+      await new Promise<void>((r) => (land = r));
+      return answer;
+    };
+    fireEvent.click(within(strip()).getByRole("button", { name: "Close localhost:4000" }));
+    await waitFor(() => expect(fake.tabsState[atlas]!.tabs).toHaveLength(1));
+    // The store still holds the tab, and core no longer does.
+    act(() => fake.emitPreviewUrl("http://localhost:4000/late", atlas, null, id));
+    await act(async () => {});
+    await act(async () => {});
+    expect(useHive.getState().error).toBeNull();
+    await act(async () => land());
+    await waitFor(() => expect(labels()).toEqual(["localhost:3000"]));
+  });
+});
+
 describe("the review's last check: a stale answer and the pane", () => {
   test("a session's close_tab heard after a newer answer does not close the pane", async () => {
     await paneWith(["http://localhost:3000/"]);

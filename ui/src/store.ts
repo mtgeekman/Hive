@@ -1325,12 +1325,11 @@ export const useHive = create<HiveStore>()((set, get) => {
           takeTabs(project, tabs);
         }
       } catch (e) {
-        // A tab closed meanwhile refuses its save, and there is nothing to say.
-        const closed = !addressSaves.delete(key);
-        if (closed) return;
-        set({ error: errorText(e) });
-        // What was shown at once was refused: the tabs go back to what core holds.
+        addressSaves.delete(key);
+        // What was shown at once was refused: the tabs go back to what core holds. A tab closed
+        // meanwhile refuses its save, and there is nothing to say.
         await get().loadPreviewTabs(project);
+        if (tabUrl(get(), project, tab) !== undefined) set({ error: errorText(e) });
       }
     },
     async setPreviewTabCap(cap) {
