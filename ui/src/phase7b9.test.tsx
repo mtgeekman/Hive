@@ -323,6 +323,18 @@ describe("item 61: the preview pane's divider", () => {
     expect(widths()).toEqual(["setPreviewWidth 550"]);
   });
 
+  test("a plain click takes the focus for the arrow keys; a drag leaves it where it was", async () => {
+    const { section, grip } = await pane();
+    const field = within(section).getByRole("textbox", { name: "Address" });
+    field.focus();
+    dragTo(grip, 400);
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 400 });
+    expect(document.activeElement).toBe(field);
+    dragTo(grip, 550);
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 550 });
+    expect(document.activeElement).toBe(grip);
+  });
+
   test("the stylesheet lets only the pane give way", () => {
     expect(/\.preview \{[^}]*flex: 0 1 max\(320px, var\(--preview-width, 45%\)\)/.test(chatCss)).toBe(true);
     expect(/\.chat-view:has\(\.preview\) \.chat-main \{[^}]*min-width: 360px/.test(chatCss)).toBe(true);

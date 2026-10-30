@@ -68,8 +68,11 @@ export function PreviewGrip({ width, onDrag }: { width: number; onDrag: (share: 
           const d = drag.current;
           if (d?.pointer !== e.pointerId) return;
           const share = fit(d.px + d.x - e.clientX, d.pane);
-          // A click that moved nothing keeps nothing (each half of a double click is one).
+          // A click that moved nothing keeps nothing (each half of a double click is one). It takes
+          // the focus for Left and Right, which the press's preventDefault held back; a drag leaves
+          // the focus where it was.
           if (share !== d.from) void setPreviewWidth(share);
+          else e.currentTarget.focus({ preventScroll: true });
           end();
         }}
         onPointerCancel={end}
