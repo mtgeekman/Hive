@@ -395,6 +395,7 @@ impl Owner {
                 Effect::Preview {
                     request_id,
                     tool,
+                    tab,
                     hosts,
                 } => {
                     let call = PreviewCall {
@@ -402,6 +403,7 @@ impl Owner {
                         cwd: entry.target.cwd.clone(),
                         request_id,
                         tool,
+                        tab,
                         hosts,
                     };
                     let _ = self.updates.send(Update::Preview(Box::new(call)));

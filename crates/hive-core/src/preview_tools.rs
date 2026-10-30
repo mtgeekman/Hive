@@ -6,6 +6,11 @@
 //! [`crate::host_server`]'s, which the project's server speaks too.
 //! The engine routes the calls ([`crate::engine`]); the shell runs them on the project's page.
 //!
+//! Since Phase 7b.8 (item 52, decided 2026-10-29) a project's preview holds tabs: each page tool
+//! takes an optional `tab` (an id from `list_tabs`; without it, the tab the user sees), and four
+//! tools list, open, close and switch them. Only `switch_tab` changes the tab the user sees; a
+//! tab `open_tab` opens waits behind the others, and its address asks as `navigate`'s does.
+//!
 //! Where a session may go (decided 2026-10-28): any http or https address; a local one opens at
 //! once, the first visit to any other host asks the user (the engine's site card), and Always
 //! allow on a card lets the session go anywhere. Every tool acts only on a page on a host the
@@ -33,7 +38,9 @@ const INSTRUCTIONS: &str = "These tools drive the preview pane beside this sessi
     which the user can see. Each project has its own page. Use read_page to see a page and get \
     refs for click and type; screenshot to see it drawn. They act on a page on this machine, or \
     on a host the user allowed this session: on any other host they are refused, and navigate \
-    with the page's address asks the user.";
+    with the page's address asks the user. The preview holds tabs: list_tabs names them, each \
+    page tool takes a tab (else the one the user sees), open_tab opens one without taking the \
+    user's view, and only switch_tab changes what the user sees.";
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +66,27 @@ pub enum PreviewTool {
     RunScript {
         code: String,
     },
+    /// Phase 7b.8: the project's tabs, each its id, title and address, and which one shows.
+    ListTabs,
+    /// A new tab at `url`, behind the others: the user's view stays where it is.
+    OpenTab {
+        url: String,
+    },
+    CloseTab {
+        tab: u32,
+    },
+    /// Shows tab `tab`: the one call that changes what the user sees.
+    SwitchTab {
+        tab: u32,
+    },
+}
+
+/// A call as read: its tool, and the tab it names (Phase 7b.8), if it names one; without, the tab
+/// that shows. The tab tools carry their tab in the tool and name none here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Aimed {
+    pub tab: Option<u32>,
+    pub tool: PreviewTool,
 }
 
 /// The element a click or a typing goes to.
@@ -81,18 +109,42 @@ pub use crate::host_server::Outcome;
 pub use crate::host_server::result;
 
 /// What the server makes of one JSON-RPC message.
-pub type Handled = host_server::Handled<PreviewTool>;
+pub type Handled = host_server::Handled<Aimed>;
 
-const PREVIEW: Server<PreviewTool> = Server {
+const PREVIEW: Server<Aimed> = Server {
     name: SERVER,
     instructions: INSTRUCTIONS,
     tools,
-    read: tool,
+    read: aimed,
 };
 
 /// Reads one message from the CLI.
 pub fn handle(message: &Value) -> Handled {
     host_server::handle(message, &PREVIEW)
+}
+
+/// Reads a call's tab and arguments, or says what is wrong with them.
+fn aimed(name: &str, args: &Value) -> Result<Aimed, String> {
+    let tool = tool(name, args)?;
+    let tab = match &tool {
+        PreviewTool::ListTabs
+        | PreviewTool::OpenTab { .. }
+        | PreviewTool::CloseTab { .. }
+        | PreviewTool::SwitchTab { .. } => None,
+        _ => match args.get("tab") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(tab_id(args)?),
+        },
+    };
+    Ok(Aimed { tab, tool })
+}
+
+/// The `tab` a call names: a tab's id, from list_tabs.
+fn tab_id(args: &Value) -> Result<u32, String> {
+    args.get("tab")
+        .and_then(Value::as_u64)
+        .and_then(|t| u32::try_from(t).ok())
+        .ok_or_else(|| "a tab is the id list_tabs gave".to_owned())
 }
 
 /// Reads a call's arguments, or says what is wrong with them.
@@ -136,6 +188,16 @@ fn tool(name: &str, args: &Value) -> Result<PreviewTool, String> {
                 .ok_or("run_script needs the code to run")?
                 .to_owned(),
         },
+        "list_tabs" => PreviewTool::ListTabs,
+        "open_tab" => {
+            let url = text("url").ok_or("open_tab needs a url")?;
+            web_address(url)?;
+            PreviewTool::OpenTab {
+                url: url.trim().to_owned(),
+            }
+        }
+        "close_tab" => PreviewTool::CloseTab { tab: tab_id(args)? },
+        "switch_tab" => PreviewTool::SwitchTab { tab: tab_id(args)? },
         other => return Err(format!("Hive's preview server has no tool {other}")),
     })
 }
@@ -265,7 +327,8 @@ fn tools() -> Value {
             .extend(extra.as_object().expect("an object").clone());
         props
     };
-    json!([
+    let tab = json!({"type": "integer", "description": "A tab's id, from list_tabs; without it, the tab the user sees."});
+    let mut list = json!([
         {
             "name": "navigate",
             "description": "Open an http or https address in this project's preview page, beside \
@@ -335,7 +398,47 @@ fn tools() -> Value {
                 "required": ["code"],
             },
         },
-    ])
+    ]);
+    // Each page tool takes the tab it acts on (Phase 7b.8).
+    for tool in list.as_array_mut().expect("an array") {
+        tool["inputSchema"]["properties"]
+            .as_object_mut()
+            .expect("an object")
+            .insert("tab".into(), tab.clone());
+    }
+    let id = json!({"type": "integer", "description": "The tab's id, from list_tabs."});
+    list.as_array_mut().expect("an array").extend([
+        json!({
+            "name": "list_tabs",
+            "description": "The preview's tabs in this project: each one's id, title and address, \
+                and which one the user sees.",
+            "inputSchema": {"type": "object", "properties": {}},
+        }),
+        json!({
+            "name": "open_tab",
+            "description": "Open an http or https address in a new tab, behind the others: the \
+                user keeps seeing the tab they see. Waits for it to load (up to 30 s) and answers \
+                the new tab's id. Another host asks the user as navigate does. Refused when the \
+                project holds its most tabs.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"url": {"type": "string", "description": "The address to open."}},
+                "required": ["url"],
+            },
+        }),
+        json!({
+            "name": "close_tab",
+            "description": "Close a tab, the user's too. Closing the one they see shows the tab \
+                on its right, else on its left.",
+            "inputSchema": {"type": "object", "properties": {"tab": id}, "required": ["tab"]},
+        }),
+        json!({
+            "name": "switch_tab",
+            "description": "Show a tab to the user: the one call that changes which tab they see.",
+            "inputSchema": {"type": "object", "properties": {"tab": id}, "required": ["tab"]},
+        }),
+    ]);
+    list
 }
 
 #[cfg(test)]
@@ -359,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn the_handshake_answers_as_p36_recorded_and_lists_seven_tools() {
+    fn the_handshake_answers_as_p36_recorded_and_lists_eleven_tools() {
         let Handled::Reply(init) =
             handle(&json!({"method": "initialize", "jsonrpc": "2.0", "id": 0,
             "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}))
@@ -394,7 +497,11 @@ mod tests {
                 "type",
                 "screenshot",
                 "console",
-                "run_script"
+                "run_script",
+                "list_tabs",
+                "open_tab",
+                "close_tab",
+                "switch_tab"
             ]
         );
         for tool in list["result"]["tools"].as_array().unwrap() {
@@ -423,18 +530,89 @@ mod tests {
     }
 
     #[test]
+    fn a_call_names_its_tab_and_the_tab_tools_read_theirs() {
+        let aimed = |name, args| match call(name, args) {
+            Handled::Call { tool, .. } => tool,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            aimed("screenshot", json!({"tab": 3})),
+            Aimed {
+                tab: Some(3),
+                tool: PreviewTool::Screenshot
+            }
+        );
+        assert_eq!(
+            aimed("read_page", json!({"tab": null})).tab,
+            None,
+            "no tab: the one the user sees"
+        );
+        assert_eq!(aimed("list_tabs", json!({})).tool, PreviewTool::ListTabs);
+        assert_eq!(
+            aimed("open_tab", json!({"url": " http://localhost:3000/ "})),
+            Aimed {
+                tab: None,
+                tool: PreviewTool::OpenTab {
+                    url: "http://localhost:3000/".into()
+                }
+            }
+        );
+        assert_eq!(
+            aimed("close_tab", json!({"tab": 2})),
+            Aimed {
+                tab: None,
+                tool: PreviewTool::CloseTab { tab: 2 }
+            }
+        );
+        assert_eq!(
+            aimed("switch_tab", json!({"tab": 5})),
+            Aimed {
+                tab: None,
+                tool: PreviewTool::SwitchTab { tab: 5 }
+            }
+        );
+        for (name, args) in [
+            ("screenshot", json!({"tab": "two"})),
+            ("screenshot", json!({"tab": -1})),
+            ("close_tab", json!({})),
+            ("switch_tab", json!({"tab": 1.5})),
+            ("open_tab", json!({"url": "file:///c:/x"})),
+            ("open_tab", json!({})),
+        ] {
+            assert!(
+                !refused(call(name, args.clone())).is_empty(),
+                "{name} {args}"
+            );
+        }
+        // Every page tool's schema names the tab; the tab tools' own do too.
+        let Handled::Reply(list) =
+            handle(&json!({"method": "tools/list", "jsonrpc": "2.0", "id": 1}))
+        else {
+            panic!("a reply")
+        };
+        for tool in list["result"]["tools"].as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            let has = tool["inputSchema"]["properties"].get("tab").is_some();
+            assert_eq!(has, !matches!(name, "list_tabs" | "open_tab"), "{name}");
+        }
+    }
+
+    #[test]
     fn calls_read_their_arguments() {
         assert_eq!(
             call("navigate", json!({"url": " http://localhost:5173/ "})),
             Handled::Call {
                 id: json!(7),
-                tool: PreviewTool::Navigate {
-                    url: "http://localhost:5173/".into()
+                tool: Aimed {
+                    tab: None,
+                    tool: PreviewTool::Navigate {
+                        url: "http://localhost:5173/".into()
+                    }
                 }
             }
         );
         let tool = |name, args| match call(name, args) {
-            Handled::Call { tool, .. } => tool,
+            Handled::Call { tool, .. } => tool.tool,
             other => panic!("{other:?}"),
         };
         assert_eq!(

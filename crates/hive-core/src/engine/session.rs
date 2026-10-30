@@ -20,7 +20,7 @@ use super::{
 };
 use crate::host_server;
 use crate::notes;
-use crate::preview_tools::{self, Handled, Hosts, Outcome, PreviewTool};
+use crate::preview_tools::{self, Aimed, Handled, Hosts, Outcome, PreviewTool};
 use crate::project_tools::{self, ProjectTool};
 use crate::render::PREVIEW_BYTES;
 
@@ -52,6 +52,8 @@ pub(super) enum Effect {
     Preview {
         request_id: String,
         tool: PreviewTool,
+        /// The tab the call names (Phase 7b.8); without, the one that shows.
+        tab: Option<u32>,
         hosts: Hosts,
     },
 }
@@ -85,7 +87,7 @@ pub(super) struct LiveSession {
     /// goes back under.
     previewing: HashMap<String, Value>,
     /// Navigations waiting on a site card, by request id: the JSON-RPC id and the call.
-    site_waiting: HashMap<String, (Value, PreviewTool)>,
+    site_waiting: HashMap<String, (Value, Aimed)>,
     /// Hosts the user allowed this process's preview calls to open (decided 2026-10-28: for the
     /// rest of the run).
     allowed_hosts: HashSet<String>,
@@ -653,7 +655,7 @@ impl LiveSession {
                 vec![reply(value)]
             }
             Handled::Call { id, tool } => {
-                if let PreviewTool::Navigate { url } = &tool
+                if let PreviewTool::Navigate { url } | PreviewTool::OpenTab { url } = &tool.tool
                     && !self.hosts().allows(url)
                     && let Some(host) = preview_tools::host(url)
                 {
@@ -670,7 +672,8 @@ impl LiveSession {
                 self.previewing.insert(request_id.to_owned(), id);
                 vec![Effect::Preview {
                     request_id: request_id.to_owned(),
-                    tool,
+                    tool: tool.tool,
+                    tab: tool.tab,
                     hosts: self.hosts(),
                 }]
             }
@@ -862,7 +865,8 @@ impl LiveSession {
                 self.previewing.insert(request_id.clone(), id);
                 Effect::Preview {
                     request_id,
-                    tool,
+                    tab: tool.tab,
+                    tool: tool.tool,
                     hosts: hosts.clone(),
                 }
             })

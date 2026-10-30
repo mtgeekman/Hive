@@ -128,7 +128,8 @@ fn the_handshake_and_the_tool_list_are_answered_at_once() {
             .as_array()
             .unwrap()
             .len(),
-        7
+        // Seven since 7b.6; eleven since 7b.8 added the tab tools (item 52).
+        11
     );
     assert!(s.state.cards.is_empty() && s.state.sites.is_empty());
 }
@@ -266,6 +267,42 @@ fn another_host_waits_on_a_site_card_once_for_the_run() {
         s.answer_site("c1", SiteAnswer::Allow).is_err(),
         "answered already"
     );
+}
+
+/// Phase 7b.8 (item 52): open_tab to another host asks as navigate does, and a call's tab
+/// reaches the shell with it, after the card too.
+#[test]
+fn open_tab_to_another_host_waits_on_a_site_card_and_a_calls_tab_goes_with_it() {
+    let now = Instant::now();
+    let (mut s, _) = live(true, now);
+    let url = "https://docs.example.com/guide";
+    assert!(
+        s.on_event(call("c1", 2, "open_tab", json!({ "url": url })), now)
+            .is_empty()
+    );
+    assert_eq!(s.state.sites.len(), 1);
+    let opened = s.answer_site("c1", SiteAnswer::Allow).unwrap();
+    assert_eq!(
+        preview(&opened),
+        ("c1".into(), PreviewTool::OpenTab { url: url.into() })
+    );
+
+    let shot = s.on_event(call("c2", 3, "screenshot", json!({"tab": 4})), now);
+    let [Effect::Preview { tab, tool, .. }] = shot.as_slice() else {
+        panic!("one preview call: {shot:?}")
+    };
+    assert_eq!((*tab, tool), (Some(4), &PreviewTool::Screenshot));
+    // A navigate that waited on a card keeps its tab.
+    let other = "https://other.example.net/";
+    s.on_event(
+        call("c3", 4, "navigate", json!({"url": other, "tab": 2})),
+        now,
+    );
+    let after = s.answer_site("c3", SiteAnswer::Allow).unwrap();
+    let [Effect::Preview { tab, .. }] = after.as_slice() else {
+        panic!("one preview call: {after:?}")
+    };
+    assert_eq!(*tab, Some(2));
 }
 
 #[test]

@@ -401,6 +401,8 @@ pub struct PreviewCall {
     pub cwd: String,
     pub request_id: String,
     pub tool: crate::preview_tools::PreviewTool,
+    /// The tab the call names (Phase 7b.8); without, the one that shows.
+    pub tab: Option<u32>,
     /// The hosts the call may act on: the shell refuses a page elsewhere (review finding 2).
     pub hosts: crate::preview_tools::Hosts,
 }

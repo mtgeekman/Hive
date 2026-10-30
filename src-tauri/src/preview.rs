@@ -533,11 +533,14 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
         .with_state(move |state| state.project_key_at(&cwd))
         .await
         .unwrap_or_else(|_| call.cwd.clone());
-    let outcome = match shown_tab(&app, &hive, &project, &call.tool).await {
-        Ok(tab) => tool(&app, &project, tab, call.tool, &call.hosts)
-            .await
-            .unwrap_or_else(Outcome::Error),
-        Err(e) => Outcome::Error(e),
+    let outcome = match tab_tool(&app, &hive, &project, &call.tool, &call.hosts).await {
+        Some(done) => done.unwrap_or_else(Outcome::Error),
+        None => match aim(&app, &hive, &project, &call.tool, call.tab, &call.hosts).await {
+            Ok(tab) => tool(&app, &project, tab, call.tool, &call.hosts)
+                .await
+                .unwrap_or_else(Outcome::Error),
+            Err(e) => Outcome::Error(e),
+        },
     };
     if let Err(e) = hive
         .engine()
@@ -548,36 +551,160 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
     }
 }
 
-/// The tab a session's call acts on: the one that shows. A navigate in a project with no tabs
-/// opens one, showing, and the UI is told; another call there has none to act on.
-async fn shown_tab(
+/// Tells the UI a project's tabs changed.
+fn tabs_changed(app: &AppHandle, project: &str, tabs: TabsView) {
+    let changed = Tabs {
+        project: project.to_owned(),
+        tabs,
+    };
+    let _ = app.emit_to(MAIN, TABS_EVENT, changed);
+}
+
+/// The tab a session's call acts on (Phase 7b.8): the one it names, else the one that shows. A
+/// navigate in a project with no tabs opens one, showing, and the UI is told; another call there
+/// has none to act on. A tab named that has an address and no page yet (one kept from an earlier
+/// run, not shown since) loads it out of sight first, so the call has a page to act on.
+async fn aim(
     app: &AppHandle,
     hive: &Arc<Hive>,
     project: &str,
     tool: &PreviewTool,
+    named: Option<u32>,
+    hosts: &Hosts,
 ) -> Result<Option<u32>, String> {
     let key = project.to_owned();
     let navigate = matches!(tool, PreviewTool::Navigate { .. });
-    let (tab, opened) = hive
+    let (tab, url, opened) = hive
         .with_state(move |state| {
             let view = state.preview_tabs(&key);
-            match view.shown {
-                Some(tab) => Ok((Some(tab), None)),
-                None if navigate => state
+            let url_of = |id: u32| view.tabs.iter().find(|t| t.id == id).map(|t| t.url.clone());
+            match (named, view.shown) {
+                (Some(id), _) => match url_of(id) {
+                    Some(url) => Ok((Some(id), url, None)),
+                    None => Err(format!(
+                        "This project's preview has no tab {id}: list_tabs names them."
+                    )),
+                },
+                (None, Some(id)) => Ok((Some(id), url_of(id).unwrap_or_default(), None)),
+                (None, None) if navigate => state
                     .open_preview_tab(&key, "", true)
-                    .map(|(tab, view)| (Some(tab), Some(view))),
-                None => Ok((None, None)),
+                    .map(|(id, view)| (Some(id), String::new(), Some(view))),
+                (None, None) => Ok((None, String::new(), None)),
             }
         })
         .await??;
     if let Some(tabs) = opened {
-        let changed = Tabs {
-            project: project.to_owned(),
-            tabs,
-        };
-        let _ = app.emit_to(MAIN, TABS_EVENT, changed);
+        tabs_changed(app, project, tabs);
+    }
+    if let Some(id) = tab
+        && !navigate
+        && !url.is_empty()
+        && page(app, project, id).is_none()
+    {
+        navigate_to(app, project, id, &url, hosts, false).await?;
     }
     Ok(tab)
+}
+
+/// The tab tools (Phase 7b.8): list, open, close and switch, each through core's tabs; `None`
+/// for a page tool.
+async fn tab_tool(
+    app: &AppHandle,
+    hive: &Arc<Hive>,
+    project: &str,
+    tool: &PreviewTool,
+    hosts: &Hosts,
+) -> Option<Result<Outcome, String>> {
+    let key = project.to_owned();
+    Some(match tool {
+        PreviewTool::ListTabs => {
+            let view = match hive.with_state(move |state| state.preview_tabs(&key)).await {
+                Ok(view) => view,
+                Err(e) => return Some(Err(e)),
+            };
+            Ok(Outcome::Text(listed(&view, &pages(app).titles, project)))
+        }
+        PreviewTool::OpenTab { url } => {
+            let address = url.clone();
+            let opened = hive
+                .with_state(move |state| state.open_preview_tab(&key, &address, false))
+                .await
+                .and_then(|r| r);
+            match opened {
+                Ok((tab, tabs)) => {
+                    tabs_changed(app, project, tabs);
+                    navigate_to(app, project, tab, url, hosts, false)
+                        .await
+                        .map(|done| match done {
+                            Outcome::Text(text) => Outcome::Text(format!(
+                                "Opened tab {tab}, behind the tab the user sees. {text}"
+                            )),
+                            other => other,
+                        })
+                }
+                Err(e) => Err(e),
+            }
+        }
+        PreviewTool::CloseTab { tab } => {
+            let tab = *tab;
+            match hive
+                .with_state(move |state| state.close_preview_tab(&key, tab))
+                .await
+                .and_then(|r| r)
+            {
+                Ok(tabs) => {
+                    tabs_changed(app, project, tabs);
+                    close_page(app, project, tab)
+                        .map(|()| Outcome::Text(format!("Closed tab {tab}.")))
+                }
+                Err(e) => Err(e),
+            }
+        }
+        PreviewTool::SwitchTab { tab } => {
+            let tab = *tab;
+            match hive
+                .with_state(move |state| state.switch_preview_tab(&key, tab))
+                .await
+                .and_then(|r| r)
+            {
+                Ok(tabs) => {
+                    tabs_changed(app, project, tabs);
+                    Ok(Outcome::Text(format!("The user sees tab {tab} now.")))
+                }
+                Err(e) => Err(e),
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// `list_tabs`'s answer: a line a tab, its id, title and address, the one the user sees marked.
+fn listed(view: &TabsView, titles: &HashMap<(String, u32), String>, project: &str) -> String {
+    if view.tabs.is_empty() {
+        return "This project's preview has no tabs.".to_owned();
+    }
+    let mut lines: Vec<String> = view
+        .tabs
+        .iter()
+        .map(|t| {
+            let title = titles
+                .get(&(project.to_owned(), t.id))
+                .map_or("(no title yet)", String::as_str);
+            let url = if t.url.is_empty() {
+                "(no address yet)"
+            } else {
+                &t.url
+            };
+            let seen = if view.shown == Some(t.id) {
+                " (the user sees this one)"
+            } else {
+                ""
+            };
+            format!("tab {}: {title} {url}{seen}", t.id)
+        })
+        .collect();
+    lines.push(format!("{} of at most {} tabs.", view.tabs.len(), view.cap));
+    lines.join("\n")
 }
 
 async fn tool(
@@ -591,7 +718,7 @@ async fn tool(
     let existing = || tab.and_then(|t| page(app, project, t)).ok_or_else(none);
     match tool {
         PreviewTool::Navigate { url } => {
-            navigate(app, project, tab.ok_or_else(none)?, &url, hosts).await
+            navigate_to(app, project, tab.ok_or_else(none)?, &url, hosts, true).await
         }
         PreviewTool::ReadPage { max_chars } => read_page(&existing()?, hosts, max_chars).await,
         PreviewTool::Click { target } => {
@@ -613,6 +740,10 @@ async fn tool(
         PreviewTool::Console { errors_only } => console(&existing()?, hosts, errors_only).await,
         PreviewTool::RunScript { code } => run_script(&existing()?, hosts, &code).await,
         PreviewTool::Screenshot => screenshot(&existing()?, hosts).await,
+        PreviewTool::ListTabs
+        | PreviewTool::OpenTab { .. }
+        | PreviewTool::CloseTab { .. }
+        | PreviewTool::SwitchTab { .. } => Err("a tab tool is answered before a page's".into()),
     }
 }
 
@@ -705,16 +836,20 @@ fn said(answer: Value) -> Result<Outcome, String> {
     }
 }
 
-/// Takes the project's page to `url`, making it hidden if it has none, and waits for it to load,
+/// Takes a tab's page to `url`, making it hidden if it has none, and waits for it to load,
 /// or, for a move within the page (a fragment), for the page to say it is there. Where it ended is
 /// read through the gate, so a page that went on to a host the session may not open says so and
 /// nothing of it.
-async fn navigate(
+/// With `say`, the UI is told a session took the page there (it keeps the address and opens the
+/// pane); without, the tab is loaded behind the user's view (open_tab, a kept tab woken for a
+/// call), whose address core has already.
+async fn navigate_to(
     app: &AppHandle,
     project: &str,
     tab: u32,
     url: &str,
     hosts: &Hosts,
+    say: bool,
 ) -> Result<Outcome, String> {
     let target = address(url)?;
     let (tx, rx) = oneshot::channel();
@@ -730,7 +865,9 @@ async fn navigate(
                 webview
                     .navigate(target.clone())
                     .map_err(|e| format!("the preview could not go there: {e}"))?;
-                drove(app, project, tab, &target);
+                if say {
+                    drove(app, project, tab, &target);
+                }
                 return within(&webview, hosts, &target).await;
             }
             pages(app)
@@ -753,7 +890,9 @@ async fn navigate(
             make(app, project, tab, &label, target.clone(), at, false)?;
         }
     }
-    drove(app, project, tab, &target);
+    if say {
+        drove(app, project, tab, &target);
+    }
     if !matches!(tokio::time::timeout(LOAD_WAIT, rx).await, Ok(Ok(_))) {
         if let Some(webview) = page(app, project, tab) {
             let label = webview.label().to_owned();
@@ -945,6 +1084,41 @@ fn capture(_: &Webview, _: oneshot::Sender<Captured>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_tabs_names_each_tab_its_title_and_address_and_the_one_the_user_sees() {
+        use hive_core::preview_tabs::TabView;
+        let view = TabsView {
+            tabs: vec![
+                TabView {
+                    id: 3,
+                    url: "http://localhost:3000/".into(),
+                },
+                TabView {
+                    id: 7,
+                    url: String::new(),
+                },
+            ],
+            shown: Some(7),
+            cap: 8,
+        };
+        let titles = HashMap::from([(("E:\\p".to_owned(), 3), "Orders".to_owned())]);
+        assert_eq!(
+            listed(&view, &titles, "E:\\p"),
+            "tab 3: Orders http://localhost:3000/\n\
+             tab 7: (no title yet) (no address yet) (the user sees this one)\n\
+             2 of at most 8 tabs."
+        );
+        let none = TabsView {
+            tabs: vec![],
+            shown: None,
+            cap: 8,
+        };
+        assert_eq!(
+            listed(&none, &titles, "E:\\p"),
+            "This project's preview has no tabs."
+        );
+    }
 
     #[test]
     fn rv1_only_hives_own_page_may_call_its_commands() {
