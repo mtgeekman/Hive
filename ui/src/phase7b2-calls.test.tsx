@@ -390,6 +390,16 @@ describe("the session's calls", () => {
       expect(timeline.scrollLeft).toBe(50);
     });
 
+    test("a press of the zoom already showing leaves no place behind for the growth to go to", async () => {
+      const timeline = await running();
+      const opened = timeline.scrollWidth;
+      scrollTo(timeline, 50);
+      fireEvent.click(screen.getByRole("button", { name: "10 px/s" }));
+      scrollTo(timeline, 200);
+      await waitFor(() => expect(timeline.scrollWidth).toBeGreaterThan(opened), { timeout: 2500 });
+      expect(timeline.scrollLeft).toBe(200);
+    });
+
     test("a reader who comes back to the end stays there again", async () => {
       const timeline = await running();
       scrollTo(timeline, 50);
