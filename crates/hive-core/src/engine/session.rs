@@ -87,8 +87,8 @@ pub(super) struct LiveSession {
     model_typed: bool,
     /// The `get_settings` on its way was asked for a typed `/model`.
     reading_typed_model: bool,
-    /// Hive last asked for Remote Control off: a late word from the bridge is not a turn-on. With
-    /// no such ask a word still counts, as a typed `/remote-control` asks nothing of Hive.
+    /// Hive last asked for Remote Control off, or its asking for it on failed: a late word from
+    /// the bridge is not a turn-on. With neither, a word still counts.
     remote_off: bool,
     /// Preview tool calls the shell is running, by request id: the JSON-RPC id their result
     /// goes back under.
@@ -386,6 +386,7 @@ impl LiveSession {
     fn remote_failed(&mut self, request: &Request) {
         if matches!(request, Request::RemoteControl { enabled: true, .. }) {
             self.state.remote = None;
+            self.remote_off = true;
         }
     }
 
@@ -986,6 +987,7 @@ impl LiveSession {
                 self.set_job(&task_id, job_state(status.as_deref().unwrap_or("")));
                 self.follow(now);
             }
+            System::BridgeState(_) if self.remote_off && self.state.remote.is_none() => return,
             System::BridgeState(bridge) if ENDS_REMOTE.contains(&bridge.state.as_str()) => {
                 // Remote Control is over: the process need not be kept for it (review RV2).
                 self.state.remote = None;
@@ -995,7 +997,6 @@ impl LiveSession {
                     .unwrap_or(bridge.state);
                 self.state.notice = Some(format!("Remote Control stopped: {why}"));
             }
-            System::BridgeState(_) if self.remote_off && self.state.remote.is_none() => return,
             System::BridgeState(bridge) => {
                 // The CLI's word for where the connection stands; it may come before the reply to
                 // Hive's request does (p35). Lost, it says why, and the link stays for when it

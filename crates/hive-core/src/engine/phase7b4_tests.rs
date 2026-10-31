@@ -95,7 +95,59 @@ fn a_bridge_word_after_a_turn_off_is_ignored_and_a_new_turn_on_hears_them_again(
     assert_eq!(state(&s), Some(("ready".into(), Some(LINK.into()))));
 }
 
-/// Item 75: Remote Control turned on by a typed command, with no request of Hive's, still shows.
+/// Review finding 3: a turn-on that failed is as off as one turned off.
+#[test]
+fn a_bridge_word_after_a_failed_turn_on_is_ignored() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(reply(&id, json!({"subtype": "error", "error": "no"})), now);
+    assert_eq!(state(&s), None);
+    s.on_event(bridge("ready"), now);
+    assert_eq!(state(&s), None, "a late word");
+    assert!(!s.slot().remote);
+}
+
+/// Review finding 4: nor does a late word that it ended say so, once it is off.
+#[test]
+fn a_late_end_word_after_a_turn_off_says_nothing() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    let (off, _) = asked(&mut s, false, now);
+    s.on_event(
+        reply(&off, json!({"subtype": "success", "response": {}})),
+        now,
+    );
+    s.on_event(bridge("policy_disabled"), now);
+    assert_eq!(s.state.notice, None);
+}
+
+/// Review finding 9: as `initialize` recorded it (p39), a command's aliases reach the composer.
+#[test]
+fn a_commands_aliases_reach_the_composers_list_as_recorded() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let effects = s.spawned(1, false, now);
+    let Some(Effect::Send(hive_protocol::Outbound::Request { request_id, .. })) = effects.first()
+    else {
+        panic!("{effects:?}");
+    };
+    let recording = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/cli-2.1.311/stream/p39-artifacts.jsonl"
+    ))
+    .unwrap();
+    let line = recording.lines().nth(1).unwrap();
+    let recorded: Value = serde_json::from_str(line).unwrap();
+    s.on_event(reply(request_id, recorded["msg"]["response"].clone()), now);
+    let info = s.state.info.as_ref().unwrap();
+    let usage = info.commands.iter().find(|c| c.name == "usage").unwrap();
+    assert_eq!(usage.aliases, ["cost", "stats"]);
+}
+
+/// Item 75: a word with no turn-off of Hive's before it still shows.
 #[test]
 fn a_bridge_word_with_no_turn_off_before_it_still_shows() {
     let now = Instant::now();
