@@ -2240,7 +2240,8 @@
   top: 0;
   bottom: 0;
   left: -6px;
-  z-index: 2;
+  /* Over the sheet (5), which fills the conversation up to the pane's edge. */
+  z-index: 6;
   width: 6px;
   cursor: col-resize;
   touch-action: none;

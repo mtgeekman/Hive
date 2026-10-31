@@ -349,4 +349,9 @@ describe("item 61: the preview pane's divider", () => {
     // The right panel keeps its width, so the divider follows the pointer, and folded it stays a strip.
     expect(/\.chat-view:has\(\.preview\) \.right-panel:not\(\.folded\) \{[^}]*flex: 0 0 320px/.test(chatCss)).toBe(true);
   });
+
+  test("the divider lies over the sheet, whose side of the pane's edge it is on", () => {
+    const layer = (rule: string) => Number(new RegExp(`${rule} \\{[^}]*z-index: (\\d+)`).exec(chatCss)![1]);
+    expect(layer("\\.preview-grip")).toBeGreaterThan(layer("\\.sheet"));
+  });
 });
