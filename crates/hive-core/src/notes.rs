@@ -261,7 +261,9 @@ impl NotesStore {
     }
 
     /// Replaces a project's commands and whether Run in terminal presses Enter (Phase 7b.7):
-    /// each command checked by [`check_command`], each name kept once, at most [`COMMANDS_MAX`].
+    /// each new or changed command checked by [`check_command`], each name kept once, at most
+    /// [`COMMANDS_MAX`]. One stored as it is passes unchecked: a line the check refuses that is
+    /// already in the file (a hand edit, or from before a stricter check) blocks no other save.
     /// Its notes and link stay as they are. A change holds for this run even when the file cannot
     /// be written, which the error says.
     pub fn keep_commands(
@@ -273,9 +275,14 @@ impl NotesStore {
         if commands.len() > COMMANDS_MAX {
             return Err(format!("a project keeps at most {COMMANDS_MAX} commands"));
         }
+        let stored = self.get(project).commands;
         let mut checked: Vec<ProjectCommand> = Vec::with_capacity(commands.len());
         for c in &commands {
-            let c = check_command(&c.name, &c.command, &c.description)?;
+            let c = if stored.contains(c) {
+                c.clone()
+            } else {
+                check_command(&c.name, &c.command, &c.description)?
+            };
             if checked.iter().any(|kept| kept.name == c.name) {
                 return Err(format!("there are two commands named {}", c.name));
             }
@@ -391,6 +398,37 @@ mod tests {
         // No notes, no link, no commands and Enter on: nothing to keep.
         store.keep("E:\\a", String::new(), "").unwrap();
         assert!(NotesStore::load(dir.path()).0.all().is_empty());
+    }
+
+    /// Item 74: a command already stored that the check now refuses blocks nothing else.
+    #[test]
+    fn a_stored_command_the_check_refuses_does_not_block_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = NotesStore::load(dir.path());
+        let bad = command("bad", "cargo\ttest");
+        store
+            .set(
+                "E:\\p",
+                ProjectNotes {
+                    commands: vec![bad.clone()],
+                    ..ProjectNotes::default()
+                },
+            )
+            .unwrap();
+        let kept = store
+            .keep_commands(
+                "E:\\p",
+                vec![bad.clone(), command("ok", "cargo build")],
+                true,
+            )
+            .unwrap();
+        assert_eq!(kept.commands.len(), 2);
+        assert_eq!(kept.commands[0], bad, "kept as stored");
+        // A new one, or a changed one, is still checked.
+        let new = command("new", "cargo\ttest");
+        assert!(store.keep_commands("E:\\p", vec![new], true).is_err());
+        let changed = command("bad", "cargo\tbuild");
+        assert!(store.keep_commands("E:\\p", vec![changed], true).is_err());
     }
 
     #[test]
