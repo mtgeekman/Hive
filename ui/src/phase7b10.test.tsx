@@ -174,6 +174,45 @@ describe("a link to a published artifact", () => {
     expect(tabs()).toEqual(["http://localhost:5173/", canvas]);
   });
 
+  describe("two clicks in a row, the first's tab taking a moment (review finding 1)", () => {
+    function slowTabs() {
+      const open = fake.previewOpenTab.bind(fake);
+      fake.previewOpenTab = async (...args) => {
+        await new Promise((r) => setTimeout(r, 5));
+        return open(...args);
+      };
+    }
+    const twice = async () => {
+      useHive.getState().followLink(canvas);
+      useHive.getState().followLink(canvas);
+      await waitFor(() => expect(tabs()).toContain(canvas));
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+    };
+
+    test("open one tab in a project with none", async () => {
+      slowTabs();
+      await openCinder();
+      await twice();
+      expect(tabs()).toEqual([canvas]);
+    });
+
+    test("open one tab beside a page", async () => {
+      slowTabs();
+      await openCinder();
+      await act(() => useHive.getState().openPreviewTab(cinder, "http://localhost:5173/", true));
+      await twice();
+      expect(tabs()).toEqual(["http://localhost:5173/", canvas]);
+    });
+
+    test("fill an empty tab, and open no other", async () => {
+      slowTabs();
+      await openCinder();
+      await act(() => useHive.getState().openPreviewTab(cinder, "", true));
+      await twice();
+      expect(tabs()).toEqual([canvas]);
+    });
+  });
+
   test("takes a tab of its own, leaving the page up in the preview", async () => {
     await openCinder();
     await act(() => useHive.getState().openPreviewTab(cinder, "http://localhost:5173/", true));

@@ -907,6 +907,14 @@ export const useHive = create<HiveStore>()((set, get) => {
   /** The last published artifact's link being opened, which the next waits for. */
   let canvases: Promise<unknown> = Promise.resolve();
 
+  /** Takes the tab showing in `project` to `url`, or opens one there when none shows. */
+  async function loadInPreview(project: string, url: string) {
+    if (!get().previewTabs[project]) await get().loadPreviewTabs(project);
+    const shown = shownTab(get(), project);
+    if (shown === null) await get().openPreviewTab(project, url, true);
+    else if (shown.url !== url.trim()) await get().setPreviewTabUrl(project, shown.tab, url);
+  }
+
   /** An open session's facts, fetched again whenever its items are, and the user's messages with them. */
   async function fetchFacts(session: string) {
     void fetchMessages(session);
@@ -1551,13 +1559,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         return;
       }
       set({ previewOpen: true });
-      const project = view.project;
-      void (async () => {
-        if (!get().previewTabs[project]) await get().loadPreviewTabs(project);
-        const shown = shownTab(get(), project);
-        if (shown === null) await get().openPreviewTab(project, url, true);
-        else if (shown.url !== url.trim()) await get().setPreviewTabUrl(project, shown.tab, url);
-      })();
+      void loadInPreview(view.project, url);
     },
     openCanvas(url) {
       const view = get().view;
@@ -1572,7 +1574,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         const there = held?.tabs.find((t) => t.url === wanted);
         if (there) await get().switchPreviewTab(project, there.id);
         else if (held && shownTab(get(), project)?.url && held.tabs.length < held.cap) await get().openPreviewTab(project, wanted, true);
-        else get().openInPreview(wanted);
+        else await loadInPreview(project, wanted);
       }).catch((e: unknown) => set({ error: errorText(e) }));
     },
     followLink(url) {
