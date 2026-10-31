@@ -179,6 +179,97 @@ fn a_late_reply_to_a_turn_on_brings_its_link_whether_or_not_the_bridge_spoke() {
     assert!(s.slot().remote);
 }
 
+/// Review 6: the reply has come, so the notice that it had not goes.
+#[test]
+fn a_late_reply_takes_away_the_notice_that_it_had_not_come() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.tick(later, Duration::from_secs(30));
+    assert!(
+        s.state
+            .notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("did not answer")
+    );
+    s.on_event(linked(&id), later);
+    assert_eq!(s.state.notice, None);
+
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    let (off, _) = asked(&mut s, false, now);
+    s.tick(later, Duration::from_secs(30));
+    s.on_event(
+        reply(&id, json!({"subtype": "success", "response": {}})),
+        later,
+    );
+    assert_eq!(
+        s.state.notice, None,
+        "two asked, one notice, gone with either reply"
+    );
+    s.on_event(
+        reply(&off, json!({"subtype": "success", "response": {}})),
+        later,
+    );
+    assert_eq!(s.state.notice, None);
+}
+
+/// Review 6: a notice that has come since is another's, and stays.
+#[test]
+fn a_late_reply_leaves_a_newer_notice_alone() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.tick(later, Duration::from_secs(30));
+    s.state.notice = Some("something newer".into());
+    s.on_event(linked(&id), later);
+    assert_eq!(s.state.notice.as_deref(), Some("something newer"));
+}
+
+/// Review 6: nor does its reply take away what another request's timeout said.
+#[test]
+fn a_reply_leaves_the_notice_of_another_requests_timeout() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    let mut s = LiveSession::new("s", now);
+    s.set_model("opus", now);
+    s.tick(later, Duration::from_secs(30));
+    let said = s.state.notice.clone().unwrap();
+    assert!(said.contains("did not answer"), "{said}");
+    let (id, _) = asked(&mut s, true, later);
+    s.on_event(linked(&id), later);
+    assert_eq!(s.state.notice.as_deref(), Some(said.as_str()));
+}
+
+/// Review 6: a late refusal says why, in place of the timeout's notice.
+#[test]
+fn a_late_refusal_says_why() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.tick(later, Duration::from_secs(30));
+    s.on_event(
+        reply(&id, json!({"subtype": "error", "error": "no"})),
+        later,
+    );
+    assert!(
+        s.state.notice.as_deref().unwrap_or("").contains("no"),
+        "{:?}",
+        s.state.notice
+    );
+    assert!(
+        !s.state
+            .notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("did not answer")
+    );
+}
+
 /// Item 90: it times out once: a request kept for its late reply says nothing more at each tick.
 #[test]
 fn a_kept_request_times_out_once() {
