@@ -9,6 +9,7 @@
 // changes through Hive's project tools.
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { CopyButton } from "./CopyButton";
 import type { ProjectCommand } from "../generated/core";
 import { useHive } from "../store";
 import { Tip } from "./Tip";
@@ -260,24 +261,11 @@ function RowMenu(props: {
   );
 }
 
-/** Copies a command's line to the clipboard, saying so for a moment after. */
+/** Copies a command's line to the clipboard. */
 function CopyCommand({ command }: { command: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(t);
-  }, [copied]);
   return (
     <Tip text="Copy the command line">
-      <button
-        type="button"
-        className="code-copy command-copy"
-        aria-label="Copy the command line"
-        onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}
-      >
-        {copied ? "Copied" : "Copy"}
-      </button>
+      <CopyButton text={command} className="code-copy command-copy" ariaLabel="Copy the command line" />
     </Tip>
   );
 }

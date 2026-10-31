@@ -5,6 +5,7 @@
 // rustwiki's own, any other MCP tool by its arguments, and indented JSON for the rest.
 
 import { type ReactNode, useEffect, useState } from "react";
+import { CopyButton } from "../chrome/CopyButton";
 import type { Preview, Streams, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { sourceKey, useHive } from "../store";
@@ -66,22 +67,6 @@ function useWhole(session: string, preview: Preview | null): { text: string | nu
   if (whole?.state === "done") return { text: whole.value.kind === "text" ? whole.value.text : null, problem: null };
   if (whole?.state === "failed") return { text: null, problem: whole.error };
   return { text: null, problem: null };
-}
-
-function CopyButton({ label, text }: { label: string; text: string | null }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    if (text === null) return;
-    void navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  };
-  return (
-    <button type="button" className="button bare" disabled={text === null} onClick={copy}>
-      {copied ? "Copied" : label}
-    </button>
-  );
 }
 
 /** Text as it is, cut past `SHOWN_MAX` characters with a note. */
@@ -329,7 +314,7 @@ function Section({ title, copy, children }: { title: string; copy: string | null
     <section className="inspector-section" aria-label={title}>
       <div className="inspector-section-head">
         <h3>{title}</h3>
-        <CopyButton label={`Copy ${title.toLowerCase()}`} text={copy} />
+        <CopyButton label={`Copy ${title.toLowerCase()}`} text={copy} className="button bare" />
       </div>
       {children}
     </section>

@@ -4,9 +4,10 @@
 // and a right click offers both (Phase 7b.6); an image is shown as a link, never fetched (pillar 3).
 
 import type { Element, ElementContent } from "hast";
-import { memo, type MouseEvent, useState } from "react";
+import { memo, type MouseEvent } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { CopyButton } from "../chrome/CopyButton";
 import { useHive } from "../store";
 import { highlight, languageOf } from "./code";
 
@@ -21,21 +22,12 @@ function textOf(nodes: ElementContent[]): string {
 }
 
 export function CodeBlock({ code, language }: { code: string; language: string | null }) {
-  const [copied, setCopied] = useState(false);
   const html = highlight(code, language);
-  const copy = () => {
-    void navigator.clipboard?.writeText(code).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  };
   return (
     <div className="code-block">
       <div className="code-head">
         <span className="mono">{language ?? "text"}</span>
-        <button type="button" className="code-copy" onClick={copy}>
-          {copied ? "Copied" : "Copy"}
-        </button>
+        <CopyButton text={code} className="code-copy" />
       </div>
       <pre>
         {html === null ? (
