@@ -10,7 +10,8 @@
 //! Since Phase 7b.8 (item 52, decided 2026-10-29) a project's preview holds tabs: each page tool
 //! takes an optional `tab` (an id from `list_tabs`; without it, the tab the user sees), and four
 //! tools list, open, close and switch them. `switch_tab` is the call that changes the tab the
-//! user sees (a link on that tab that opens a new window does too, whoever clicked it); a tab
+//! user sees (a link on that tab that opens a new window does too, whoever clicked it, and closing
+//! that tab shows another); a tab
 //! `open_tab` opens waits behind the others, and its address asks as `navigate`'s does.
 //!
 //! Where a session may go (decided 2026-10-28): any http or https address; a local one opens at
@@ -47,7 +48,7 @@ const INSTRUCTIONS: &str = "These tools drive the preview pane beside this sessi
     tabs: list_tabs names them, each \
     page tool takes a tab (else the one the user sees), and open_tab opens one without taking the \
     user's view. switch_tab changes what the user sees, and so does a navigate on the tab the user \
-    sees or a link on it that opens a new window.";
+    sees, a link on it that opens a new window, or closing it.";
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
@@ -510,6 +511,8 @@ mod tests {
             "switch_tab",
             "navigate on the tab the user sees",
             "new window",
+            // Re-review 8: closing the tab shown shows another.
+            "closing it",
         ] {
             assert!(super::INSTRUCTIONS.contains(word), "{word}");
         }
