@@ -177,14 +177,16 @@ export function HandbackRow({ session, id, name, report }: { session: string; id
 function OpenSkill({ session, call }: { session: string; call: ToolCall }) {
   const openSheet = useHive((s) => s.openSheet);
   return (
-    <button
-      type="button"
-      className="tool-open"
-      aria-label={`See what ${call.subject ?? "the skill"} did`}
-      onClick={() => openSheet({ session, kind: "job", job: jobOf(call, call.result?.isError ? "failed" : "started") })}
-    >
-      Steps
-    </button>
+    <Tip text="See what this skill did">
+      <button
+        type="button"
+        className="tool-open"
+        aria-label={`See what ${call.subject ?? "the skill"} did`}
+        onClick={() => openSheet({ session, kind: "job", job: jobOf(call, call.result?.isError ? "failed" : "started") })}
+      >
+        Steps
+      </button>
+    </Tip>
   );
 }
 

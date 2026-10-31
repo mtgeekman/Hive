@@ -200,4 +200,20 @@ describe("the chat's Skill row", () => {
     await waitFor(() => expect(fake.calls).toContain("openSkill atlas-s0 s1 all"));
     expect(within(sheet).getByRole("button", { name: /^Instructions/ })).toBeDefined();
   });
+
+  test("its Steps button says what it does (item 68)", async () => {
+    fake = createFake({ now: Date.now() });
+    const items: Item[] = [reply("reply:x", 0, "Loading it.", [skillCall("s1", "doc-reconcile")])];
+    const open = fake.openSession.bind(fake);
+    fake.openSession = async (s) => {
+      await open(s);
+      return { session: "atlas-s0", items, more: false, complete: true };
+    };
+    setIpc(fake);
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    const conversation = await screen.findByRole("region", { name: "Conversation" });
+    fireEvent.pointerEnter(within(conversation).getByRole("button", { name: "See what doc-reconcile did" }));
+    expect((await screen.findByRole("tooltip")).textContent).toBe("See what this skill did");
+  });
 });
