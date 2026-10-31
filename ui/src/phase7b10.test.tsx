@@ -279,3 +279,27 @@ describe("a slash command on its way", () => {
     expect(onTheirWay(live, [row({ kind: "command", name: "/usage", args: "", output: null, source: null })])).toEqual([sent]);
   });
 });
+
+describe("review finding 2: a publish card hides nothing it sends", () => {
+  const input = (fields: Record<string, unknown>) => JSON.stringify({ __artifactPlanConsentAsk: false, title: "Notes", file_path: "page.html", ...fields });
+  const subject = (fields: Record<string, unknown>) => artifactCard("Artifact", input(fields))!.subject;
+
+  test("another file going with the page", () => {
+    expect(subject({ files: { "data.csv": "C:\\private\\data.csv" } })).toContain("C:\\private\\data.csv");
+  });
+
+  test("a force, which discards a newer version", () => {
+    expect(subject({ force: true })).toContain("Discards any newer version");
+    expect(subject({ force: false })).not.toContain("Discards");
+  });
+
+  test("any field it does not know", () => {
+    expect(subject({ capabilities: { db: {} } })).toContain("capabilities");
+    expect(subject({ file_paths: ["a.png"] })).toContain("a.png");
+  });
+
+  test("but not the tool's own bookkeeping", () => {
+    const said = subject({ icon: "test", description: "d", label: "l" });
+    expect(said).toBe("Notes\npage.html");
+  });
+});

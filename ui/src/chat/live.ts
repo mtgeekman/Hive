@@ -257,6 +257,9 @@ export function cardSubject(input: string): string {
   return input;
 }
 
+/** What a publish's card says itself, or leaves out as the tool's own bookkeeping. */
+const ARTIFACT_QUIET = new Set(["action", "title", "file_path", "url", "force", "icon", "description", "label"]);
+
 /**
  * The heading and subject of a card on the CLI's Artifact tool, when it publishes or deletes
  * (Phase 7b.10, item 62, decided 2026-10-30): what goes to the user's account on claude.ai says so
@@ -276,7 +279,12 @@ export function artifactCard(tool: string, input: string): { title: string; subj
   const action = said("action") ?? "publish";
   if (action === "delete") return { title: "Claude wants to delete from claude.ai", subject: url ?? input };
   if (action !== "publish") return null;
-  const lines = [said("title"), said("file_path"), url && `Updates ${url}`].filter((line) => line !== null);
+  // Whatever else goes with it shows too, so a field the tool adds is not hidden (review finding 2).
+  const others = Object.entries(value)
+    .filter(([key]) => !ARTIFACT_QUIET.has(key) && !key.startsWith("__"))
+    .map(([key, field]) => `${key}: ${typeof field === "string" ? field : JSON.stringify(field).replaceAll("\\\\", "\\")}`);
+  const force = value.force === true ? "Discards any newer version" : null;
+  const lines = [said("title"), said("file_path"), url && `Updates ${url}`, force, ...others].filter((line) => line !== null);
   return { title: "Claude wants to publish to claude.ai", subject: lines.join("\n") || input };
 }
 
