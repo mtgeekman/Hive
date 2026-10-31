@@ -111,3 +111,44 @@ fn closed_another_host_still_asks() {
     assert!(effects.is_empty(), "{effects:?}");
     assert_eq!(s.state.sites[0].host, "notclaude.ai");
 }
+
+/// A permission request as the CLI sends one, for `tool` with `input`.
+fn asks(tool: &str, input: serde_json::Value) -> hive_protocol::Event {
+    hive_protocol::parse(
+        &json!({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "can_use_tool", "tool_name": tool, "display_name": tool,
+            "input": input, "tool_use_id": "toolu_1", "permission_suggestions": []}})
+        .to_string(),
+    )
+}
+
+/// Re-review finding 1: a publish of many files passes the preview's limit, and a cut input reads
+/// as no publish at all, with `force` past the cut. An Artifact card holds its whole input.
+#[test]
+fn a_publish_cards_input_is_not_cut() {
+    let now = Instant::now();
+    let (mut s, _) = live(false, now);
+    let files: serde_json::Map<String, serde_json::Value> = (0..200)
+        .map(|i| {
+            (
+                format!("file{i}.csv"),
+                json!(format!("C:/data/file{i}.csv")),
+            )
+        })
+        .collect();
+    let input = json!({"title": "T", "file_path": "p.html", "files": files, "force": true});
+    assert!(input.to_string().len() > crate::render::PREVIEW_BYTES);
+    s.on_event(asks("Artifact", input.clone()), now);
+    let kept: serde_json::Value = serde_json::from_str(&s.state.cards[0].input).unwrap();
+    assert_eq!(kept, input);
+}
+
+/// A pin on what stays: any other tool's input is cut as it was.
+#[test]
+fn another_tools_card_input_is_still_cut() {
+    let now = Instant::now();
+    let (mut s, _) = live(false, now);
+    let command = "x".repeat(crate::render::PREVIEW_BYTES * 2);
+    s.on_event(asks("Bash", json!({"command": command})), now);
+    assert_eq!(s.state.cards[0].input.len(), crate::render::PREVIEW_BYTES);
+}

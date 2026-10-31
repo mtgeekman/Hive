@@ -634,7 +634,9 @@ impl LiveSession {
             CliRequestKind::CanUseTool(permission) => {
                 let questions = self.questions(permission);
                 let mut input = serde_json::to_string(&permission.input).unwrap_or_default();
-                if input.len() > PREVIEW_BYTES {
+                // A publish's card shows all it sends (7b.10 review finding 2): a cut one could not
+                // say so, and its input names files, not their contents.
+                if permission.tool_name != "Artifact" && input.len() > PREVIEW_BYTES {
                     let mut cut = PREVIEW_BYTES;
                     while !input.is_char_boundary(cut) {
                         cut -= 1;
