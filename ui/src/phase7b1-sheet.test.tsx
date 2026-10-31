@@ -7,6 +7,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
+import { modelOf } from "./chat/Sheet";
+import chatCss from "./chat/chat.css?raw";
+import type { Item } from "./generated/core";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -76,6 +79,35 @@ async function openCinder() {
   await screen.findByText("Reply 119");
 }
 
+describe("a subagent's model", () => {
+  const reply = (id: string, model: string | null, apiError: string | null = null): Item => ({
+    id,
+    pos: 0,
+    time: null,
+    abandoned: false,
+    body: { kind: "reply", model, apiError, blocks: [] },
+  });
+
+  test("is its newest reply's, past an error and a synthetic reply", () => {
+    expect(modelOf([reply("a", "one"), reply("b", "two"), reply("c", "<synthetic>"), reply("d", "three", "failed")])).toBe("two");
+    expect(modelOf([])).toBeNull();
+    expect(modelOf(undefined)).toBeNull();
+  });
+
+  test("is found without reading every row (review finding 7)", () => {
+    const rows = Array.from({ length: 1000 }, (_, i) => reply(`r${i}`, "one"));
+    let read = 0;
+    const counted = new Proxy(rows, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^[0-9]+$/.test(key)) read += 1;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    expect(modelOf(counted)).toBe("one");
+    expect(read).toBeLessThan(5);
+  });
+});
+
 describe("a side job", () => {
   test("a subagent opens as a conversation of its own", async () => {
     await openCinder();
@@ -94,6 +126,9 @@ describe("a side job", () => {
     await within(sheet).findByText("Working on it.");
     expect(within(sheet).getByText("claude-haiku-5-5", { selector: ".sheet-state" })).toBeDefined();
     expect(sheet.querySelector(".chat-start")?.textContent).toMatch(/^Explore: /);
+    // A long one stays on its line, whole on hover (review finding 10).
+    expect(sheet.querySelector(".chat-start")?.getAttribute("title")).toMatch(/^Explore: /);
+    expect(/\.chat-start \{[^}]*text-overflow: ellipsis/.test(chatCss)).toBe(true);
     expect(within(sheet).queryByText("The start of this session")).toBeNull();
   });
 

@@ -116,7 +116,9 @@ function Head({ session, start }: { session: string; start: string }) {
           {state.waiting ? "Reading earlier messages…" : "Show earlier messages"}
         </button>
       ) : state && state.items.length > 0 ? (
-        <span className="chat-start">{start}</span>
+        <span className="chat-start" title={start}>
+          {start}
+        </span>
       ) : null}
     </div>
   );

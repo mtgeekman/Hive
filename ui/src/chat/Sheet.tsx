@@ -24,10 +24,10 @@ export const OUTPUT_KEPT = 200_000;
 
 /** The model of the newest reply among a subagent's rows, as the session's facts read theirs. */
 export function modelOf(items: Item[] | undefined): string | null {
-  for (const item of [...(items ?? [])].reverse()) {
-    if (item.body.kind === "reply" && item.body.apiError === null && item.body.model !== null && item.body.model !== "<synthetic>") {
-      return item.body.model;
-    }
+  // Backward by index: a store selector calls this on every change, and it is usually the last row.
+  for (let i = (items?.length ?? 0) - 1; i >= 0; i--) {
+    const body = items![i]!.body;
+    if (body.kind === "reply" && body.apiError === null && body.model !== null && body.model !== "<synthetic>") return body.model;
   }
   return null;
 }
