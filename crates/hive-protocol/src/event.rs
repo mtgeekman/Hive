@@ -94,11 +94,11 @@ pub struct Init {
     pub claude_code_version: Option<String>,
     /// Feature flags such as `interrupt_receipt_v1`: what this CLI build supports, for feature
     /// detection on an untested version (spec, CLI versions default).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub capabilities: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub tools: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub slash_commands: Vec<String>,
 }
 
@@ -135,7 +135,7 @@ pub struct TaskStarted {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TaskUpdated {
     pub task_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub patch: TaskPatch,
 }
 
@@ -164,7 +164,7 @@ pub struct TaskNotification {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BackgroundTasks {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub tasks: Vec<BackgroundTask>,
 }
 
@@ -240,7 +240,7 @@ pub struct AssistantMessage {
     pub id: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub content: Vec<ContentBlock>,
     #[serde(default)]
     pub stop_reason: Option<String>,
@@ -358,7 +358,7 @@ pub struct CommandLifecycle {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RateLimitLine {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub rate_limit_info: RateLimitInfo,
 }
 

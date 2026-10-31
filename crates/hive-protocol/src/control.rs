@@ -192,11 +192,11 @@ pub struct RemoteControl {
 /// What `initialize` returns: what the composer lists and what the session runs as.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct InitializeInfo {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub commands: Vec<SlashCommand>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub agents: Vec<AgentInfo>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub models: Vec<ModelInfo>,
     #[serde(default)]
     pub account: Option<Account>,
@@ -208,9 +208,9 @@ pub struct InitializeInfo {
     pub current_permission_mode: Option<String>,
     #[serde(default)]
     pub output_style: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub available_output_styles: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub capabilities: Vec<String>,
 }
 
@@ -218,7 +218,7 @@ pub struct InitializeInfo {
 /// it also lists are not read.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Settings {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub applied: Applied,
 }
 
@@ -265,7 +265,7 @@ pub struct ContextUsage {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ContextCategory {
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub tokens: u64,
     /// `used`, `deferred` (tools loaded only when asked for), `buffer` or `free`, as written.
     #[serde(default)]
@@ -276,15 +276,15 @@ pub struct ContextCategory {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageBreakdown {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub tool_call_tokens: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub tool_result_tokens: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub attachment_tokens: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub assistant_message_tokens: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub user_message_tokens: u64,
 }
 
@@ -302,7 +302,7 @@ pub struct ContextSkills {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ListedSkill {
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub tokens: u64,
 }
 
@@ -317,7 +317,7 @@ pub struct SlashCommand {
     #[serde(default, deserialize_with = "crate::json::or_default")]
     pub aliases: Vec<String>,
     /// Absent on project and user commands.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub builtin: bool,
 }
 
@@ -340,7 +340,11 @@ pub struct ModelInfo {
     pub description: Option<String>,
     #[serde(default, rename = "supportsEffort")]
     pub supports_effort: Option<bool>,
-    #[serde(default, rename = "supportedEffortLevels")]
+    #[serde(
+        default,
+        rename = "supportedEffortLevels",
+        deserialize_with = "crate::json::null_as_default"
+    )]
     pub supported_effort_levels: Vec<String>,
 }
 
@@ -1056,6 +1060,22 @@ mod tests {
             result: Ok(Value::Null),
         };
         assert_eq!(requests.resolve(late), None);
+    }
+
+    /// Item 78: `null` where a list or a flag may be missing reads as missing does.
+    #[test]
+    fn null_lists_and_flags_in_the_replies_read_as_empty() {
+        let info: InitializeInfo = serde_json::from_value(json!({
+            "commands": [{"name": "c", "builtin": null}],
+            "agents": null,
+            "models": [{"value": "haiku", "supportedEffortLevels": null}],
+            "available_output_styles": null,
+            "capabilities": null,
+        }))
+        .unwrap();
+        assert!(!info.commands[0].builtin);
+        assert!(info.agents.is_empty());
+        assert!(info.models[0].supported_effort_levels.is_empty());
     }
 
     #[test]
