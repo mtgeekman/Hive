@@ -72,6 +72,38 @@ fn turned_on_it_starts_then_says_what_the_bridge_says_with_the_link() {
     assert!(s.slot().remote, "the warm pool keeps it");
 }
 
+/// Item 75: a late word from the bridge does not turn it back on in Hive's eyes.
+#[test]
+fn a_bridge_word_after_a_turn_off_is_ignored_and_a_new_turn_on_hears_them_again() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    let (off, _) = asked(&mut s, false, now);
+    s.on_event(
+        reply(&off, json!({"subtype": "success", "response": {}})),
+        now,
+    );
+    assert_eq!(state(&s), None);
+    s.on_event(bridge("disconnected"), now);
+    assert_eq!(state(&s), None, "a late word");
+    assert!(!s.slot().remote, "the warm pool is free to stop it");
+    let (again, _) = asked(&mut s, true, now);
+    s.on_event(bridge("ready"), now);
+    assert_eq!(state(&s), Some(("ready".into(), None)));
+    s.on_event(linked(&again), now);
+    assert_eq!(state(&s), Some(("ready".into(), Some(LINK.into()))));
+}
+
+/// Item 75: Remote Control turned on by a typed command, with no request of Hive's, still shows.
+#[test]
+fn a_bridge_word_with_no_turn_off_before_it_still_shows() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.on_event(bridge("ready"), now);
+    assert_eq!(state(&s), Some(("ready".into(), None)));
+}
+
 #[test]
 fn a_reply_before_any_bridge_word_is_ready() {
     let now = Instant::now();

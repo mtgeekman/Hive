@@ -87,6 +87,9 @@ pub(super) struct LiveSession {
     model_typed: bool,
     /// The `get_settings` on its way was asked for a typed `/model`.
     reading_typed_model: bool,
+    /// Hive last asked for Remote Control off: a late word from the bridge is not a turn-on. With
+    /// no such ask a word still counts, as a typed `/remote-control` asks nothing of Hive.
+    remote_off: bool,
     /// Preview tool calls the shell is running, by request id: the JSON-RPC id their result
     /// goes back under.
     previewing: HashMap<String, Value>,
@@ -130,6 +133,7 @@ impl LiveSession {
             effort_typed: false,
             model_typed: false,
             reading_typed_model: false,
+            remote_off: false,
             previewing: HashMap::new(),
             site_waiting: HashMap::new(),
             allowed_hosts: HashSet::new(),
@@ -366,6 +370,7 @@ impl LiveSession {
     /// stays as it is until the CLI agrees.
     pub fn set_remote(&mut self, enabled: bool, name: Option<String>, now: Instant) -> Vec<Effect> {
         self.last_used = now;
+        self.remote_off = !enabled;
         if enabled && self.state.remote.is_none() {
             self.state.remote = Some(Remote {
                 state: "starting".into(),
@@ -990,6 +995,7 @@ impl LiveSession {
                     .unwrap_or(bridge.state);
                 self.state.notice = Some(format!("Remote Control stopped: {why}"));
             }
+            System::BridgeState(_) if self.remote_off && self.state.remote.is_none() => return,
             System::BridgeState(bridge) => {
                 // The CLI's word for where the connection stands; it may come before the reply to
                 // Hive's request does (p35). Lost, it says why, and the link stays for when it
@@ -1212,6 +1218,7 @@ impl LiveSession {
         self.state.typed_model = None;
         // Remote Control ran in the process: its remote session ended with it.
         self.state.remote = None;
+        self.remote_off = false;
         // Its side jobs ran in its process tree, which is gone now (review R3).
         for job in &mut self.state.jobs {
             if job.state == "started" {
