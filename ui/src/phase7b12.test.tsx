@@ -8,6 +8,7 @@ import { App } from "./App";
 import { artifactCard } from "./chat/live";
 import { listEdit } from "./chat/lists";
 import { inOrder, PANE_CALL_MS, PANE_STUCK } from "./chat/Preview";
+import { useGrip } from "./chat/useGrip";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -260,5 +261,124 @@ describe("item 94: a call the shell never answers holds the pane's queue only fo
     await vi.advanceTimersByTimeAsync(PANE_CALL_MS);
     answer("there");
     await expect(late).resolves.toBe("there");
+  });
+});
+
+describe("item 100: one drag for the two dividers", () => {
+  const onDrag = vi.fn();
+  const keep = vi.fn();
+  const still = vi.fn();
+
+  /** A divider whose value is how far the pointer has moved; a press left of 0 starts no drag. */
+  function Probe() {
+    const { dragging, handlers } = useGrip({
+      begin: (e) => (e.clientX < 0 ? null : { x: e.clientX }),
+      value: (d, e) => e.clientX - d.x,
+      from: () => 0,
+      onDrag,
+      keep,
+      still,
+    });
+    return <div role="separator" className={dragging ? "dragging" : ""} {...handlers} />;
+  }
+
+  function grip() {
+    render(<Probe />);
+    return screen.getByRole("separator");
+  }
+
+  const press = (el: HTMLElement, clientX = 10) => fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX });
+
+  beforeEach(() => {
+    onDrag.mockReset();
+    keep.mockReset();
+    still.mockReset();
+  });
+
+  test("a press takes the pointer and selects no text on the way", () => {
+    const capture = vi.fn();
+    HTMLElement.prototype.setPointerCapture = capture;
+    try {
+      const el = grip();
+      expect(press(el)).toBe(false);
+      expect(capture).toHaveBeenCalledWith(1);
+      expect(el.className).toBe("dragging");
+    } finally {
+      delete (HTMLElement.prototype as { setPointerCapture?: unknown }).setPointerCapture;
+    }
+  });
+
+  test("another button starts nothing, and leaves the press to the page", () => {
+    const el = grip();
+    expect(fireEvent.pointerDown(el, { button: 2, pointerId: 1, clientX: 10 })).toBe(true);
+    expect(el.className).toBe("");
+    fireEvent.pointerMove(el, { buttons: 2, pointerId: 1, clientX: 40 });
+    expect(onDrag).not.toHaveBeenCalled();
+  });
+
+  test("a press the divider's own rule refuses starts nothing", () => {
+    const el = grip();
+    expect(press(el, -1)).toBe(true);
+    expect(el.className).toBe("");
+  });
+
+  test("another pointer's move and release are not this drag's", () => {
+    const el = grip();
+    press(el);
+    fireEvent.pointerMove(el, { buttons: 1, pointerId: 2, clientX: 40 });
+    fireEvent.pointerUp(el, { pointerId: 2, clientX: 40 });
+    expect(onDrag).not.toHaveBeenCalled();
+    expect(keep).not.toHaveBeenCalled();
+    expect(el.className).toBe("dragging");
+  });
+
+  test("a move says the value, and a release that moved it keeps it", () => {
+    const el = grip();
+    press(el);
+    fireEvent.pointerMove(el, { buttons: 1, pointerId: 1, clientX: 40 });
+    expect(onDrag).toHaveBeenLastCalledWith(30);
+    fireEvent.pointerUp(el, { pointerId: 1, clientX: 50 });
+    expect(keep).toHaveBeenCalledWith(40);
+    expect(still).not.toHaveBeenCalled();
+    expect(onDrag).toHaveBeenLastCalledWith(null);
+    expect(el.className).toBe("");
+  });
+
+  test("a release that moved nothing keeps nothing", () => {
+    const el = grip();
+    press(el);
+    fireEvent.pointerUp(el, { pointerId: 1, clientX: 10 });
+    expect(keep).not.toHaveBeenCalled();
+    expect(still).toHaveBeenCalledWith(el);
+    expect(el.className).toBe("");
+  });
+
+  test("a cancel ends the drag and keeps nothing", () => {
+    const el = grip();
+    press(el);
+    fireEvent.pointerMove(el, { buttons: 1, pointerId: 1, clientX: 40 });
+    fireEvent.pointerCancel(el, { pointerId: 1 });
+    expect(keep).not.toHaveBeenCalled();
+    expect(onDrag).toHaveBeenLastCalledWith(null);
+    expect(el.className).toBe("");
+    fireEvent.pointerMove(el, { buttons: 1, pointerId: 1, clientX: 60 });
+    expect(onDrag).toHaveBeenCalledTimes(2);
+  });
+
+  test("a move with no button down lets the pointer go and keeps nothing", () => {
+    const release = vi.fn();
+    HTMLElement.prototype.hasPointerCapture = () => true;
+    HTMLElement.prototype.releasePointerCapture = release;
+    try {
+      const el = grip();
+      press(el);
+      fireEvent.pointerMove(el, { buttons: 0, pointerId: 1, clientX: 40 });
+      expect(release).toHaveBeenCalledWith(1);
+      expect(keep).not.toHaveBeenCalled();
+      expect(onDrag).toHaveBeenLastCalledWith(null);
+    } finally {
+      delete (HTMLElement.prototype as { hasPointerCapture?: unknown }).hasPointerCapture;
+      delete (HTMLElement.prototype as { releasePointerCapture?: unknown }).releasePointerCapture;
+    }
   });
 });

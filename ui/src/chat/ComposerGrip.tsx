@@ -4,10 +4,11 @@
 // textarea's own grip, which sat at the bottom by Send and grew the box upward as it was pulled
 // down.
 
-import { type RefObject, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { Tip } from "../chrome/Tip";
 import { COMPOSER_MAX, COMPOSER_MIN } from "../generated/core";
 import { useHive } from "../store";
+import { useGrip } from "./useGrip";
 
 /** How far Up or Down moves the edge, in pixels. */
 export const GRIP_STEP = 20;
@@ -24,15 +25,14 @@ export function fit(px: number): number {
 export function ComposerGrip({ input, onDrag }: { input: RefObject<HTMLTextAreaElement | null>; onDrag: (px: number | null) => void }) {
   const kept = useHive((s) => s.settings?.composerHeight ?? null);
   const setComposerHeight = useHive((s) => s.setComposerHeight);
-  const drag = useRef<{ pointer: number; y: number; from: number } | null>(null);
-  const [dragging, setDragging] = useState(false);
   const drawn = () => input.current?.getBoundingClientRect().height ?? COMPOSER_MIN;
-
-  const end = () => {
-    drag.current = null;
-    setDragging(false);
-    onDrag(null);
-  };
+  const { dragging, handlers } = useGrip({
+    begin: (e) => ({ y: e.clientY, height: drawn() }),
+    value: (d, e) => fit(d.height + d.y - e.clientY),
+    from: (d) => fit(d.height),
+    onDrag,
+    keep: (px) => void setComposerHeight(px),
+  });
 
   return (
     <Tip text="Drag to resize the message box; double-click for its default height">
@@ -46,34 +46,7 @@ export function ComposerGrip({ input, onDrag }: { input: RefObject<HTMLTextAreaE
         aria-valuenow={kept ?? undefined}
         aria-valuetext={kept === null ? "Default height" : `${kept} pixels`}
         tabIndex={0}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          // No text selected on the way.
-          e.preventDefault();
-          e.currentTarget.setPointerCapture?.(e.pointerId);
-          drag.current = { pointer: e.pointerId, y: e.clientY, from: drawn() };
-          setDragging(true);
-        }}
-        onPointerMove={(e) => {
-          const d = drag.current;
-          if (d?.pointer !== e.pointerId) return;
-          // No button down: the release never reached us (the window lost the mouse), so the drag
-          // is over and keeps nothing (7b.9 review finding 8), and with no release to end the capture
-          // it must be let go, or the next click anywhere lands here (re-review RR1).
-          if (e.buttons === 0) {
-            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-            end();
-          } else onDrag(fit(d.from + d.y - e.clientY));
-        }}
-        onPointerUp={(e) => {
-          const d = drag.current;
-          if (d?.pointer !== e.pointerId) return;
-          const px = fit(d.from + d.y - e.clientY);
-          // A click that moved nothing keeps nothing (each half of a double click is one).
-          if (px !== fit(d.from)) void setComposerHeight(px);
-          end();
-        }}
-        onPointerCancel={end}
+        {...handlers}
         onDoubleClick={() => void setComposerHeight(null)}
         onKeyDown={(e) => {
           if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;

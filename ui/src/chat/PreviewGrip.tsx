@@ -3,10 +3,10 @@
 // chat's width, one for all projects; a double click puts the default back, and Left and Right do
 // the same as a drag from the keyboard.
 
-import { useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import { PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTH_MAX, PREVIEW_WIDTH_MIN } from "../generated/core";
 import { useHive } from "../store";
+import { useGrip } from "./useGrip";
 
 /** The pane's least width while the window has room, as in `.preview`. */
 const PANE_MIN = 320;
@@ -28,14 +28,22 @@ export function fit(px: number, pane: HTMLElement): number {
 
 export function PreviewGrip({ width, onDrag }: { width: number; onDrag: (share: number | null) => void }) {
   const setPreviewWidth = useHive((s) => s.setPreviewWidth);
-  const drag = useRef<{ pointer: number; pane: HTMLElement; x: number; px: number; from: number } | null>(null);
-  const [dragging, setDragging] = useState(false);
-
-  const end = () => {
-    drag.current = null;
-    setDragging(false);
-    onDrag(null);
-  };
+  const { dragging, handlers } = useGrip({
+    begin: (e) => {
+      const pane = e.currentTarget.closest<HTMLElement>(".preview");
+      if (!pane) return null;
+      // By how far the pointer moves: it is pressed anywhere on the divider, not on the edge.
+      const px = pane.getBoundingClientRect().width;
+      return { pane, x: e.clientX, px, from: fit(px, pane) };
+    },
+    value: (d, e) => fit(d.px + d.x - e.clientX, d.pane),
+    from: (d) => d.from,
+    onDrag,
+    keep: (share) => void setPreviewWidth(share),
+    // A click takes the focus for Left and Right, which the press's preventDefault held back; a drag
+    // leaves the focus where it was.
+    still: (grip) => grip.focus({ preventScroll: true }),
+  });
 
   return (
     <Tip text="Drag to resize the preview; double-click for its default width">
@@ -49,40 +57,7 @@ export function PreviewGrip({ width, onDrag }: { width: number; onDrag: (share: 
         aria-valuenow={width}
         aria-valuetext={`${Math.round(width / 10)} percent`}
         tabIndex={0}
-        onPointerDown={(e) => {
-          const pane = e.currentTarget.closest<HTMLElement>(".preview");
-          if (e.button !== 0 || !pane) return;
-          // No text selected on the way.
-          e.preventDefault();
-          e.currentTarget.setPointerCapture?.(e.pointerId);
-          // By how far the pointer moves: it is pressed anywhere on the divider, not on the edge.
-          const px = pane.getBoundingClientRect().width;
-          drag.current = { pointer: e.pointerId, pane, x: e.clientX, px, from: fit(px, pane) };
-          setDragging(true);
-        }}
-        onPointerMove={(e) => {
-          const d = drag.current;
-          if (d?.pointer !== e.pointerId) return;
-          // No button down: the release never reached us (the window lost the mouse), so the drag
-          // is over and keeps nothing (review finding 8), and with no release to end the capture it
-          // must be let go, or the next click anywhere lands here (re-review RR1).
-          if (e.buttons === 0) {
-            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-            end();
-          } else onDrag(fit(d.px + d.x - e.clientX, d.pane));
-        }}
-        onPointerUp={(e) => {
-          const d = drag.current;
-          if (d?.pointer !== e.pointerId) return;
-          const share = fit(d.px + d.x - e.clientX, d.pane);
-          // A click that moved nothing keeps nothing (each half of a double click is one). It takes
-          // the focus for Left and Right, which the press's preventDefault held back; a drag leaves
-          // the focus where it was.
-          if (share !== d.from) void setPreviewWidth(share);
-          else e.currentTarget.focus({ preventScroll: true });
-          end();
-        }}
-        onPointerCancel={end}
+        {...handlers}
         onDoubleClick={() => void setPreviewWidth(null)}
         onKeyDown={(e) => {
           if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
