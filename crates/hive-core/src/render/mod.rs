@@ -374,8 +374,9 @@ pub struct ChangedFile {
 pub struct SideJob {
     /// The tool call that started it.
     pub id: String,
-    /// `agent`, `shell` or `skill`. A skill has no end of its own: it is `started` until a
-    /// prompt or command after it shows its turn has ended (see [`Skill`] for what it ran).
+    /// `agent`, `shell` or `skill`. A skill run in the session has no end of its own: it is
+    /// `started` until a prompt or command after it shows its turn has ended; a forked one is
+    /// `done` once its call's result is read (see [`Skill`] for what it ran).
     pub kind: String,
     /// The subagent type, the shell's command or the skill's name.
     pub name: String,
@@ -387,7 +388,7 @@ pub struct SideJob {
     /// When the call that started it was written.
     pub started: Option<String>,
     /// When the notification or result that ended it was written; `None` while `started`, and
-    /// for a skill.
+    /// for a skill run in the session.
     pub ended: Option<String>,
     /// A shell's background task, whose output its sheet shows; `None` for the others, and until
     /// the call's result is read.

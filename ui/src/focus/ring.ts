@@ -38,7 +38,7 @@ export type JobState = "running" | "done" | "failed" | "stopped";
 /**
  * A side job's state now. One the history has not seen end runs only while a process could be
  * running it: once the process is gone it was stopped with it, as the engine says of the jobs it
- * watched. A skill runs in the session itself, so it ends with its turn.
+ * watched. A skill run in the session ends with its turn; a forked one's end is in the history.
  */
 export function jobState(job: SideJob, up: boolean, working: boolean): JobState {
   if (job.state !== "started") return job.state === "done" || job.state === "failed" ? job.state : "stopped";

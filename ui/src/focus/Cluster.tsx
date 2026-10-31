@@ -185,7 +185,7 @@ export function JobRow({ job, state, now, onOpen }: { job: SideJob; state: JobSt
 }
 
 function kindLabel(kind: string): string {
-  if (kind === "skill") return "Skill, run in the session";
+  if (kind === "skill") return "Skill";
   if (kind === "agent") return "Subagent";
   return "Background shell";
 }

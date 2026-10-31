@@ -1333,13 +1333,16 @@ impl Transcript {
                         facts.jobs.push(job);
                     } else if call.name == "Skill" {
                         // A skill runs in the session itself: it has no task lines, and it ends
-                        // with the turn that loaded it.
-                        let state = match result {
-                            Some(o) if o.is_error => "failed",
-                            _ if turn_over => "done",
-                            _ => "started",
+                        // with the turn that loaded it. One that forked ends with its fork: the
+                        // result that names the fork is written as the fork's transcript ends
+                        // (within half a second on all 13 looked at, 2026-10-31).
+                        let (state, ended) = match result {
+                            Some(o) if o.is_error => ("failed", None),
+                            Some(o) if o.agent.is_some() => ("done", read.and_then(|(_, at)| at)),
+                            _ if turn_over => ("done", None),
+                            _ => ("started", None),
                         };
-                        facts.jobs.push(side_job(call, "skill", state, time, None));
+                        facts.jobs.push(side_job(call, "skill", state, time, ended));
                     }
                 }
             }

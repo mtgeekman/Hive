@@ -40,7 +40,7 @@ export function Glossary() {
         <div className="glossary-column">
           <h3>Side job type · the icon</h3>
           <Entry name="Skill" hex={<Hex className="kind"><JobIcon kind="skill" /></Hex>}>
-            A skill Claude loaded, like doc-reconcile or code-review. It runs in the session itself, so it ends with its turn.
+            A skill Claude loaded, like doc-reconcile or code-review. Most run in the session itself and end with their turn; one that forks runs as a subagent and ends with it.
           </Entry>
           <Entry name="Subagent" hex={<Hex className="kind"><JobIcon kind="agent" /></Hex>}>
             A helper agent Claude started for one focused job, like Explore mapping callers before a refactor.

@@ -1162,3 +1162,28 @@ fn a_forked_skill_names_its_fork_and_other_calls_are_no_skills() {
     assert_eq!(t.skill("t1", None), None, "a Bash call is no skill");
     assert_eq!(t.skill("t404", None), None, "a call not read");
 }
+
+/// Item 72: a forked skill's job ends with its fork, though the turn goes on.
+#[test]
+fn a_forked_skills_job_is_done_when_its_result_is_read() {
+    let line = |l: Value| serde_json::to_string(&l).unwrap();
+    let mut lines = vec![
+        line(prompt("p1", None, "review it")),
+        line(reply("a1", "p1", "m1", json!([skill("s1", "review")]))),
+    ];
+    let job_of = |lines: &[String]| {
+        let jobs = forward(lines).facts().jobs;
+        jobs.into_iter().find(|j| j.id == "s1").unwrap()
+    };
+    let running = job_of(&lines);
+    assert_eq!((running.state.as_str(), running.ended), ("started", None));
+    lines.push(line(extend(
+        result("r1", "a1", "a1", "s1", "Nothing found."),
+        json!({"timestamp": "2026-10-31T10:00:00.000Z",
+               "toolUseResult": {"success": true, "commandName": "review", "status": "forked",
+                                 "agentId": "ag9", "result": "Nothing found."}}),
+    )));
+    let ended = job_of(&lines);
+    assert_eq!(ended.state, "done", "the turn has not ended, the fork has");
+    assert_eq!(ended.ended.as_deref(), Some("2026-10-31T10:00:00.000Z"));
+}
