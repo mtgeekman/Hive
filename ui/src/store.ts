@@ -904,6 +904,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     });
   }
 
+  /** The last published artifact's link being opened, which the next waits for. */
+  let canvases: Promise<unknown> = Promise.resolve();
+
   /** An open session's facts, fetched again whenever its items are, and the user's messages with them. */
   async function fetchFacts(session: string) {
     void fetchMessages(session);
@@ -1562,14 +1565,15 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ previewOpen: true });
       const project = view.project;
       const wanted = url.trim();
-      void (async () => {
+      // Each waits for the one before, whose tab this one may want: a double click opens one (item 70).
+      canvases = canvases.then(async () => {
         if (!get().previewTabs[project]) await get().loadPreviewTabs(project);
         const held = get().previewTabs[project];
         const there = held?.tabs.find((t) => t.url === wanted);
         if (there) await get().switchPreviewTab(project, there.id);
         else if (held && shownTab(get(), project)?.url && held.tabs.length < held.cap) await get().openPreviewTab(project, wanted, true);
         else get().openInPreview(wanted);
-      })();
+      }).catch((e: unknown) => set({ error: errorText(e) }));
     },
     followLink(url) {
       // A published artifact opens beside the session whatever the setting says (decided

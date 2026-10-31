@@ -164,6 +164,16 @@ describe("a link to a published artifact", () => {
     expect(tabs()).toEqual([]);
   });
 
+  test("two clicks in a row open one tab (item 70)", async () => {
+    await openCinder();
+    await act(() => useHive.getState().openPreviewTab(cinder, "http://localhost:5173/", true));
+    useHive.getState().followLink(canvas);
+    useHive.getState().followLink(canvas);
+    await waitFor(() => expect(tabs()).toContain(canvas));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(tabs()).toEqual(["http://localhost:5173/", canvas]);
+  });
+
   test("takes a tab of its own, leaving the page up in the preview", async () => {
     await openCinder();
     await act(() => useHive.getState().openPreviewTab(cinder, "http://localhost:5173/", true));
