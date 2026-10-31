@@ -649,6 +649,8 @@ pub struct CommandChoice {
     pub name: String,
     pub description: Option<String>,
     pub hint: Option<String>,
+    /// The other names it answers to, which the composer's list matches too.
+    pub aliases: Vec<String>,
 }
 
 /// What the engine tells the shell.

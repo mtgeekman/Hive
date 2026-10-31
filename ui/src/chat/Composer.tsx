@@ -32,6 +32,7 @@ import { rank } from "../palette/match";
 import { useHive } from "../store";
 import { ComposerGrip } from "./ComposerGrip";
 import { MessageJumps } from "./Jumps";
+import { listEdit, type ListEdit } from "./lists";
 import { onWay } from "./live";
 import { tokens } from "./format";
 import {
@@ -178,7 +179,7 @@ export function Composer({ session }: { session: string }) {
   // Not over a message that cannot be sent: a textarea disabled while focused may not blur
   // (review A6).
   const matches =
-    allowed && focused && query !== null && !closed ? rank(query, commands, (c) => [c.name], commands.length) : [];
+    allowed && focused && query !== null && !closed ? rank(query, commands, (c) => [c.name, ...c.aliases], commands.length) : [];
   const active = Math.min(selected, Math.max(0, matches.length - 1));
   const optionId = (i: number) => `${listId}-option-${i}`;
   const activeId = matches.length > 0 ? optionId(active) : undefined;
@@ -297,9 +298,11 @@ export function Composer({ session }: { session: string }) {
       }
       // Tab completes the choice. Enter completes one the user moved to, or a name the typed word
       // begins; a word typed in full, or one the list only loosely matches, is sent as typed
-      // (review A5).
-      const begins = chosen.name.toLowerCase().startsWith((query ?? "").toLowerCase());
-      if ((e.key === "Tab" && !e.shiftKey) || (enter && text !== `/${chosen.name}` && (moved || begins))) {
+      // (review A5). An alias counts as a name (item 63): `/cost` in full goes as `/cost`.
+      const names = [chosen.name, ...chosen.aliases];
+      const begins = names.some((name) => name.toLowerCase().startsWith((query ?? "").toLowerCase()));
+      const whole = names.some((name) => text === `/${name}`);
+      if ((e.key === "Tab" && !e.shiftKey) || (enter && !whole && (moved || begins))) {
         e.preventDefault();
         complete(chosen);
         return;
@@ -319,6 +322,25 @@ export function Composer({ session }: { session: string }) {
       e.preventDefault();
       void submit();
     }
+    if (e.key === "Enter" && e.shiftKey && !e.nativeEvent.isComposing && e.currentTarget.selectionStart === e.currentTarget.selectionEnd) {
+      const edit = listEdit(text, e.currentTarget.selectionStart);
+      if (edit) {
+        e.preventDefault();
+        applyList(e.currentTarget, edit);
+      }
+    }
+  }
+
+  /**
+   * Makes a list's edit as the box's own, so Ctrl+Z takes it back; setting the box's value would
+   * clear what Ctrl+Z can undo. Set by hand only where the webview has no such command.
+   */
+  function applyList(box: HTMLTextAreaElement, edit: ListEdit) {
+    box.setSelectionRange(edit.from, edit.to);
+    if (document.execCommand?.(edit.words ? "insertText" : "delete", false, edit.words)) return;
+    const at = edit.from + edit.words.length;
+    setText(text.slice(0, edit.from) + edit.words + text.slice(edit.to));
+    requestAnimationFrame(() => box.setSelectionRange(at, at));
   }
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
@@ -429,6 +451,7 @@ export function Composer({ session }: { session: string }) {
                   <span className="slash-name mono">
                     /{command.name}
                     {command.hint && <span className="slash-hint"> {command.hint}</span>}
+                    {command.aliases.length > 0 && <span className="slash-hint"> also {command.aliases.map((a) => `/${a}`).join(", ")}</span>}
                   </span>
                   {command.description && <span className="slash-detail">{command.description}</span>}
                 </li>

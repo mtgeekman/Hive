@@ -213,8 +213,8 @@ describe("B2", () => {
     await ready();
     const current = useHive.getState().live["cinder-s0"]!;
     const commands: CommandChoice[] = [
-      { name: "review", description: null, hint: null },
-      { name: "security-review", description: null, hint: null },
+      { name: "review", description: null, hint: null, aliases: [] },
+      { name: "security-review", description: null, hint: null, aliases: [] },
     ];
     act(() =>
       fake.live.emitState({ ...current, revision: current.revision + 1, info: { ...current.info!, commands } }),

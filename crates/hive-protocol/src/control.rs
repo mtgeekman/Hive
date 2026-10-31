@@ -313,6 +313,9 @@ pub struct SlashCommand {
     pub description: Option<String>,
     #[serde(default, rename = "argumentHint")]
     pub argument_hint: Option<String>,
+    /// The other names it answers to: `usage` has `cost` and `stats` (probe p39, 2.1.311).
+    #[serde(default, deserialize_with = "crate::json::or_default")]
+    pub aliases: Vec<String>,
     /// Absent on project and user commands.
     #[serde(default)]
     pub builtin: bool,
@@ -1053,6 +1056,24 @@ mod tests {
             result: Ok(Value::Null),
         };
         assert_eq!(requests.resolve(late), None);
+    }
+
+    #[test]
+    fn a_commands_aliases_read_as_recorded_and_a_changed_shape_loses_only_them() {
+        let read = |command: Value| serde_json::from_value::<SlashCommand>(command).unwrap();
+        let usage = read(json!({"name": "usage", "aliases": ["cost", "stats"], "builtin": true}));
+        assert_eq!(usage.aliases, ["cost", "stats"]);
+        assert!(read(json!({"name": "mine"})).aliases.is_empty());
+        assert!(
+            read(json!({"name": "mine", "aliases": null}))
+                .aliases
+                .is_empty()
+        );
+        assert!(
+            read(json!({"name": "mine", "aliases": "cost"}))
+                .aliases
+                .is_empty()
+        );
     }
 
     #[test]

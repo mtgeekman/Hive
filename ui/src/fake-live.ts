@@ -211,10 +211,10 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         { value: "haiku", label: "Haiku", description: null, resolved: "claude-haiku-4-5", efforts: [] },
       ],
       commands: [
-        { name: "compact", description: "Compact the conversation", hint: null },
-        { name: "context", description: "Show what fills the context window", hint: null },
-        { name: "cost", description: "Show the session's spend", hint: null },
-        { name: "review", description: "Review a pull request", hint: "[pr]" },
+        { name: "compact", description: "Compact the conversation", hint: null, aliases: [] },
+        { name: "context", description: "Show what fills the context window", hint: null, aliases: [] },
+        { name: "cost", description: "Show the session's spend", hint: null, aliases: [] },
+        { name: "review", description: "Review a pull request", hint: "[pr]", aliases: [] },
       ],
     };
   }

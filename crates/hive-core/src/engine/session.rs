@@ -533,6 +533,7 @@ impl LiveSession {
                             name: c.name.clone(),
                             description: c.description.clone(),
                             hint: c.argument_hint.clone().filter(|h| !h.is_empty()),
+                            aliases: c.aliases.clone(),
                         })
                         .collect(),
                 });
