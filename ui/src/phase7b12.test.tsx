@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { artifactCard } from "./chat/live";
 import { listEdit } from "./chat/lists";
+import { inOrder, PANE_CALL_MS, PANE_STUCK } from "./chat/Preview";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -137,5 +138,127 @@ describe("item 87: the publish card says the description", () => {
 
   test("an update's and a delete's too", () => {
     expect(card({ action: "delete", url: "https://claude.ai/artifact/x", description: "gone" })).toBe("https://claude.ai/artifact/x\ndescription: gone");
+  });
+});
+
+const cinder = "E:\\dev\\cinder";
+const tabs = () => useHive.getState().previewTabs[cinder]?.tabs.map((t) => t.url) ?? [];
+const settle = () => act(() => new Promise((r) => setTimeout(r, 40)));
+
+/** Cinder's session with the preview pane open, and a tab that takes a moment to be made. */
+async function paneWithSlowTabs() {
+  render(<App />);
+  fireEvent.click(await findTile("cinder"));
+  await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+  act(() => useHive.getState().setPreviewOpen(true));
+  await screen.findByRole("region", { name: "Preview" });
+  await waitFor(() => expect(useHive.getState().previewTabs[cinder]).toBeDefined());
+  const open = fake.previewOpenTab.bind(fake);
+  fake.previewOpenTab = async (...args) => {
+    await new Promise((r) => setTimeout(r, 5));
+    return open(...args);
+  };
+}
+
+describe("item 89: the new tab button waits its turn with the links", () => {
+  const link = "http://localhost:5173/a";
+
+  test("a link opened while its tab is being made goes in that tab", async () => {
+    await paneWithSlowTabs();
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    act(() => useHive.getState().openInPreview(link));
+    await waitFor(() => expect(tabs()).toContain(link));
+    await settle();
+    expect(tabs()).toEqual([link]);
+  });
+
+  test("a new tab asked for while a link's is being made comes after it", async () => {
+    await paneWithSlowTabs();
+    act(() => useHive.getState().openInPreview(link));
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    expect(tabs()).toEqual([link, ""]);
+  });
+
+  test("the address field takes the focus once the tab is there", async () => {
+    await paneWithSlowTabs();
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Address" })));
+  });
+
+  test("a tab refused keeps the focus where it was and says why", async () => {
+    await paneWithSlowTabs();
+    fake.previewOpenTab = async () => {
+      throw new Error("no room");
+    };
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    await waitFor(() => expect(useHive.getState().error).toContain("no room"));
+    expect(document.activeElement).not.toBe(screen.getByRole("textbox", { name: "Address" }));
+  });
+});
+
+describe("item 94: a call the shell never answers holds the pane's queue only for a while", () => {
+  const never = () => new Promise<void>(() => undefined);
+  let ran: string[];
+  const mark = (name: string) => async () => {
+    ran.push(name);
+  };
+
+  beforeEach(() => {
+    ran = [];
+    vi.useFakeTimers();
+  });
+
+  test("the next runs when its time is up, and the banner says so", async () => {
+    void inOrder(never);
+    void inOrder(mark("next"));
+    await vi.advanceTimersByTimeAsync(PANE_CALL_MS - 1);
+    expect(ran).toEqual([]);
+    expect(useHive.getState().error).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ran).toEqual(["next"]);
+    expect(useHive.getState().error).toBe(PANE_STUCK);
+  });
+
+  test("the time runs from when a call begins, not from when it was asked for", async () => {
+    void inOrder(never);
+    await vi.advanceTimersByTimeAsync(PANE_CALL_MS - 1000);
+    void inOrder(never);
+    void inOrder(mark("last"));
+    await vi.advanceTimersByTimeAsync(PANE_CALL_MS);
+    expect(ran).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ran).toEqual(["last"]);
+  });
+
+  test("calls that answer run in order, and nothing is said after them", async () => {
+    let answer = () => {};
+    void inOrder(() => new Promise<void>((done) => (answer = done)));
+    void inOrder(mark("second"));
+    void inOrder(mark("third"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(ran).toEqual([]);
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ran).toEqual(["second", "third"]);
+    await vi.advanceTimersByTimeAsync(PANE_CALL_MS * 2);
+    expect(useHive.getState().error).toBeNull();
+  });
+
+  test("a call that fails tells its caller, and the next still runs", async () => {
+    const failed = inOrder(() => Promise.reject(new Error("no page")));
+    void inOrder(mark("next"));
+    await expect(failed).rejects.toThrow("no page");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ran).toEqual(["next"]);
+    expect(useHive.getState().error).toBeNull();
+  });
+
+  test("an answer that comes late still reaches its caller", async () => {
+    let answer = (_: string) => {};
+    const late = inOrder(() => new Promise<string>((done) => (answer = done)));
+    await vi.advanceTimersByTimeAsync(PANE_CALL_MS);
+    answer("there");
+    await expect(late).resolves.toBe("there");
   });
 });

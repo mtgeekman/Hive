@@ -403,6 +403,8 @@ export type HiveStore = {
   openInPreview(url: string): void;
   /** Opens a published artifact in a tab of its own, or the tab that holds it; at the cap, as any link. */
   openCanvas(url: string): void;
+  /** Opens an empty tab (the pane's "+"), in turn with the links being opened; says whether it did. */
+  newPreviewTab(project: string): Promise<boolean>;
   /**
    * A plain click on a chat link: the browser, or the preview when the settings page says so; a
    * published artifact's link (`isCanvas`) opens in the preview whatever the page says.
@@ -1583,6 +1585,11 @@ export const useHive = create<HiveStore>()((set, get) => {
         if (there) await get().switchPreviewTab(project, there.id);
         else if (held && shownTab(get(), project)?.url && held.tabs.length < held.cap) await get().openPreviewTab(project, wanted, true);
         else await loadInPreview(project, wanted);
+      });
+    },
+    newPreviewTab(project) {
+      return new Promise((opened) => {
+        nextPreviewLoad(async () => opened((await get().openPreviewTab(project, "", true)) !== null));
       });
     },
     followLink(url) {

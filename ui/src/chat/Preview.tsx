@@ -26,15 +26,35 @@ function rectOf(el: HTMLElement): PreviewRect {
 
 const sameRect = (a: PreviewRect, b: PreviewRect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
+/** How long a call to the shell holds the ones after it, as long as the engine waits on the CLI. */
+export const PANE_CALL_MS = 30_000;
+export const PANE_STUCK = "The preview pane did not answer Hive within 30 s. Its later steps went ahead.";
+
+/** Settles when `call` has, or once it has held the queue for `PANE_CALL_MS`, which the banner says. */
+function overOrStuck(call: Promise<unknown>): Promise<void> {
+  return new Promise((done) => {
+    const timer = setTimeout(() => {
+      useHive.setState({ error: PANE_STUCK });
+      done();
+    }, PANE_CALL_MS);
+    const over = () => {
+      clearTimeout(timer);
+      done();
+    };
+    call.then(over, over);
+  });
+}
+
 /**
  * The pane's calls to the shell, one after another in the order made (review RV2): each runs as
  * a task of its own there, so a hide sent while the first show (which makes the page) is on its
- * way could land first and leave the page shown.
+ * way could land first and leave the page shown. One the shell never answers holds the rest only
+ * for a while (item 94); its caller still hears if an answer comes.
  */
 let paneCalls: Promise<unknown> = Promise.resolve();
-function inOrder<T>(call: () => Promise<T>): Promise<T> {
-  const next = paneCalls.then(call, call);
-  paneCalls = next.catch(() => undefined);
+export function inOrder<T>(call: () => Promise<T>): Promise<T> {
+  const next = paneCalls.then(call);
+  paneCalls = paneCalls.then(() => overOrStuck(next));
   return next;
 }
 
@@ -79,7 +99,7 @@ export function PreviewPane({ project }: { project: string }) {
   const covered = useHive(previewCovered);
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
   const loadPreviewTabs = useHive((s) => s.loadPreviewTabs);
-  const openPreviewTab = useHive((s) => s.openPreviewTab);
+  const newPreviewTab = useHive((s) => s.newPreviewTab);
   const closePreviewTab = useHive((s) => s.closePreviewTab);
   const switchPreviewTab = useHive((s) => s.switchPreviewTab);
   const setPreviewTabUrl = useHive((s) => s.setPreviewTabUrl);
@@ -170,7 +190,7 @@ export function PreviewPane({ project }: { project: string }) {
   const cap = view?.cap ?? 8;
   const full = (view?.tabs.length ?? 0) >= cap;
   const newTab = () => {
-    void openPreviewTab(project, "", true).then((opened) => opened !== null && field.current?.focus());
+    void newPreviewTab(project).then((opened) => opened && field.current?.focus());
   };
 
   // In the pane's order: a show of this tab still on its way would make its page again after the
