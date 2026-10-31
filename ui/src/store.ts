@@ -904,8 +904,13 @@ export const useHive = create<HiveStore>()((set, get) => {
     });
   }
 
-  /** The last published artifact's link being opened, which the next waits for. */
-  let canvases: Promise<unknown> = Promise.resolve();
+  /** The last link being opened in the preview, which the next waits for. */
+  let previewLoads: Promise<unknown> = Promise.resolve();
+
+  /** Runs `load` after the one before, whose tab it may want: a double click opens one (item 70). */
+  function nextPreviewLoad(load: () => Promise<void>) {
+    previewLoads = previewLoads.then(load).catch((e: unknown) => set({ error: errorText(e) }));
+  }
 
   /** Takes the tab showing in `project` to `url`, or opens one there when none shows. */
   async function loadInPreview(project: string, url: string) {
@@ -1559,7 +1564,8 @@ export const useHive = create<HiveStore>()((set, get) => {
         return;
       }
       set({ previewOpen: true });
-      void loadInPreview(view.project, url);
+      const project = view.project;
+      nextPreviewLoad(() => loadInPreview(project, url));
     },
     openCanvas(url) {
       const view = get().view;
@@ -1567,15 +1573,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ previewOpen: true });
       const project = view.project;
       const wanted = url.trim();
-      // Each waits for the one before, whose tab this one may want: a double click opens one (item 70).
-      canvases = canvases.then(async () => {
+      nextPreviewLoad(async () => {
         if (!get().previewTabs[project]) await get().loadPreviewTabs(project);
         const held = get().previewTabs[project];
         const there = held?.tabs.find((t) => t.url === wanted);
         if (there) await get().switchPreviewTab(project, there.id);
         else if (held && shownTab(get(), project)?.url && held.tabs.length < held.cap) await get().openPreviewTab(project, wanted, true);
         else await loadInPreview(project, wanted);
-      }).catch((e: unknown) => set({ error: errorText(e) }));
+      });
     },
     followLink(url) {
       // A published artifact opens beside the session whatever the setting says (decided

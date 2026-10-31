@@ -196,6 +196,19 @@ describe("a link to a published artifact", () => {
       expect(tabs()).toEqual([canvas]);
     });
 
+    test("on any link the settings send to the preview open one tab too (re-review 4)", async () => {
+      fake.settingsState = { ...fake.settingsState, linkClick: "preview" };
+      slowTabs();
+      await openCinder();
+      const other = "http://localhost:5173/guide";
+      useHive.getState().followLink(other);
+      useHive.getState().followLink(other);
+      await waitFor(() => expect(tabs()).toContain(other));
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+      expect(tabs()).toEqual([other]);
+    });
+
+    // Re-review 7: the next two pass without the wait for the tab; they hold what must not change.
     test("open one tab beside a page", async () => {
       slowTabs();
       await openCinder();
