@@ -59,6 +59,12 @@ function reply(id: string, pos: number, blocks: ReplyBlock[]): Item {
   return { id, pos, time: null, abandoned: false, body: { kind: "reply", model: "claude-test", apiError: null, blocks } };
 }
 
+/** A scroll by the reader: jsdom moves the place and fires nothing of its own. */
+function scrollTo(el: HTMLElement, left: number) {
+  el.scrollLeft = left;
+  fireEvent.scroll(el);
+}
+
 /** A session's live state with a turn working since `sinceMs`. */
 function working(session: string, sinceMs: number): LiveState {
   return {
@@ -305,6 +311,93 @@ describe("the session's calls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
     const timeline = await screen.findByRole("group", { name: "Timeline" });
     expect(timeline.scrollLeft).toBe(5000);
+  });
+
+  describe("a change of zoom keeps the reader's place", () => {
+    /** jsdom lays nothing out: the view is 100 px wide, and the timeline as wide as its field. */
+    function laidOut() {
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+        return parseFloat((this.firstElementChild as HTMLElement | null)?.style.width ?? "") || 0;
+      });
+    }
+    /** One call of 100 s: 1,008 px of field at 10 px/s, and 5,008 px at 50. */
+    const long = () => [
+      tool("t1", "Bash", { command: "long" }, "ok", {
+        time: "2026-10-19T10:00:00.000Z",
+        result: { text: preview("ok", 1), isError: false, images: [], time: "2026-10-19T10:01:40.000Z", detail: null, launched: false, task: null },
+      }),
+    ];
+    async function atTenPx() {
+      laidOut();
+      await openWith(long());
+      fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
+      return screen.findByRole("group", { name: "Timeline" });
+    }
+
+    test("at the end it stays at the end", async () => {
+      const timeline = await atTenPx();
+      expect(timeline.scrollWidth).toBe(1008);
+      scrollTo(timeline, 908);
+      fireEvent.click(screen.getByRole("button", { name: "50 px/s" }));
+      await waitFor(() => expect(timeline.scrollWidth).toBe(5008));
+      expect(timeline.scrollLeft).toBe(5008);
+    });
+
+    test("elsewhere the moment in the middle of the view stays there", async () => {
+      const timeline = await atTenPx();
+      // The middle is at 500 px, which is 50 s in.
+      scrollTo(timeline, 450);
+      fireEvent.click(screen.getByRole("button", { name: "50 px/s" }));
+      await waitFor(() => expect(timeline.scrollWidth).toBe(5008));
+      expect(timeline.scrollLeft).toBe(2450);
+    });
+
+    test("the zoom already showing moves nothing", async () => {
+      const timeline = await atTenPx();
+      scrollTo(timeline, 450);
+      fireEvent.click(screen.getByRole("button", { name: "10 px/s" }));
+      expect(timeline.scrollLeft).toBe(450);
+    });
+  });
+
+  describe("as a running call's bar grows", () => {
+    async function running() {
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+        return parseFloat((this.firstElementChild as HTMLElement | null)?.style.width ?? "") || 0;
+      });
+      const started = new Date(Date.now() - 60_000).toISOString();
+      await openWith([tool("t1", "Bash", { command: "ping" }, null, { time: started })]);
+      act(() => fake.live.emitState(working("atlas-s0", Date.parse(started) - 1000)));
+      fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
+      return screen.findByRole("group", { name: "Timeline" });
+    }
+
+    test("a reader at the end stays at the end", async () => {
+      const timeline = await running();
+      const opened = timeline.scrollWidth;
+      expect(timeline.scrollLeft).toBe(opened);
+      await waitFor(() => expect(timeline.scrollWidth).toBeGreaterThan(opened), { timeout: 2500 });
+      expect(timeline.scrollLeft).toBe(timeline.scrollWidth);
+    });
+
+    test("a reader who scrolled away stays there", async () => {
+      const timeline = await running();
+      const opened = timeline.scrollWidth;
+      scrollTo(timeline, 50);
+      await waitFor(() => expect(timeline.scrollWidth).toBeGreaterThan(opened), { timeout: 2500 });
+      expect(timeline.scrollLeft).toBe(50);
+    });
+
+    test("a reader who comes back to the end stays there again", async () => {
+      const timeline = await running();
+      scrollTo(timeline, 50);
+      scrollTo(timeline, timeline.scrollWidth - 100);
+      const back = timeline.scrollWidth;
+      await waitFor(() => expect(timeline.scrollWidth).toBeGreaterThan(back), { timeout: 2500 });
+      expect(timeline.scrollLeft).toBe(timeline.scrollWidth);
+    });
   });
 
   test("calls are read again as the session grows", async () => {

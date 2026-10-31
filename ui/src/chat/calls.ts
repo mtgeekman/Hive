@@ -135,7 +135,11 @@ export type Gap = { x: number; seconds: number };
  * short pause, and a pause longer than `gap` pixels' worth drawn `gap` wide, so a session's
  * hours of waiting do not push its calls apart.
  */
-export function axis(placed: Placed[], scale: number, gap: number): { x: (ms: number) => number; width: number; gaps: Gap[] } {
+export function axis(
+  placed: Placed[],
+  scale: number,
+  gap: number,
+): { x: (ms: number) => number; timeAt: (px: number) => number; width: number; gaps: Gap[] } {
   // The busy stretches, merged, in order.
   const busy: [number, number][] = [];
   for (const p of [...placed].sort((a, b) => a.start - b.start)) {
@@ -168,5 +172,13 @@ export function axis(placed: Placed[], scale: number, gap: number): { x: (ms: nu
     }
     return segment ? segment.x + ((ms - segment.t) / 1000) * segment.rate : 0;
   };
-  return { x: at, width: x, gaps };
+  const timeAt = (px: number) => {
+    let segment = segments[0];
+    for (const s of segments) {
+      if (s.x <= px) segment = s;
+      else break;
+    }
+    return segment ? segment.t + ((px - segment.x) / segment.rate) * 1000 : 0;
+  };
+  return { x: at, timeAt, width: x, gaps };
 }

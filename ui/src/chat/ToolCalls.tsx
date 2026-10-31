@@ -19,6 +19,8 @@ const ZOOMS = [2, 10, 50] as const;
 /** The widest a pause with no call running is drawn, in pixels. */
 const GAP_PX = 40;
 const LANE_PX = 24;
+/** Pixels from the timeline's end that still count as "at the end". */
+const AT_END_WITHIN = 8;
 
 function outcome(call: CallRecord): string {
   if (call.failed) return "failed";
@@ -163,18 +165,26 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
   const ticked = useNow(running ? 1000 : 60_000);
   const now = running ? ticked : 0;
   const placed = useMemo(() => lanes(calls, now, since), [calls, now, since]);
-  const { x, width, gaps } = useMemo(() => axis(placed, zoom, GAP_PX), [placed, zoom]);
+  const { x, timeAt, width, gaps } = useMemo(() => axis(placed, zoom, GAP_PX), [placed, zoom]);
   const rows = placed.reduce((most, p) => Math.max(most, p.lane + 1), 0);
-  // It opens at its newest end, as the conversation does; once, so a place scrolled to stays as
-  // the calls are read again.
+  // It opens at its newest end and stays there as it grows or the zoom changes, as the
+  // conversation does, until the reader scrolls away. Then a place stays as the calls are read
+  // again, and a change of zoom keeps the moment in the middle of the view there.
   const field = useRef<HTMLDivElement>(null);
-  const atEnd = useRef(false);
+  const atEnd = useRef(true);
+  const middle = useRef<number | null>(null);
   useLayoutEffect(() => {
     const el = field.current;
-    if (!el || atEnd.current || placed.length === 0) return;
-    atEnd.current = true;
-    el.scrollLeft = el.scrollWidth;
-  }, [placed]);
+    if (!el) return;
+    if (atEnd.current) el.scrollLeft = el.scrollWidth;
+    else if (middle.current !== null) el.scrollLeft = x(middle.current) - el.clientWidth / 2;
+    middle.current = null;
+  }, [x, width]);
+  const zoomTo = (z: number) => {
+    const el = field.current;
+    if (el && z !== zoom && !atEnd.current) middle.current = timeAt(el.scrollLeft + el.clientWidth / 2);
+    setZoom(z);
+  };
   if (placed.length === 0) return <p className="sheet-empty">No call has a time to draw.</p>;
   return (
     <>
@@ -183,12 +193,21 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
           {placed.length} calls in {rows} {rows === 1 ? "lane" : "lanes"}; a pause past {GAP_PX / zoom}s is drawn short
         </span>
         {ZOOMS.map((z) => (
-          <button key={z} type="button" className="button bare" aria-pressed={z === zoom} onClick={() => setZoom(z)}>
+          <button key={z} type="button" className="button bare" aria-pressed={z === zoom} onClick={() => zoomTo(z)}>
             {z} px/s
           </button>
         ))}
       </div>
-      <div ref={field} className="timeline" role="group" aria-label="Timeline">
+      <div
+        ref={field}
+        className="timeline"
+        role="group"
+        aria-label="Timeline"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atEnd.current = el.scrollWidth - el.clientWidth - el.scrollLeft <= AT_END_WITHIN;
+        }}
+      >
         <div className="timeline-field" style={{ width: Math.max(width, 1) + 8, height: rows * LANE_PX }}>
           {gaps.map((g) => (
             <span key={g.x} className="timeline-gap" style={{ left: g.x + GAP_PX / 2 }} title={`${span(g.seconds)} with no call running`} />

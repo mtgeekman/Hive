@@ -109,4 +109,16 @@ describe("the timeline", () => {
     expect(width).toBe(70);
     expect(gaps).toEqual([{ x: 30, seconds: 597 }]);
   });
+
+  test("the time at a place is what x puts there, in a call and in a gap drawn short", () => {
+    const placed = lanes([call("a", "Read", 0, 3), call("c", "Bash", 600, 601)], Date.parse(at(700)), null);
+    const { x, timeAt } = axis(placed, 10, 30);
+    expect(timeAt(0)).toBe(Date.parse(at(0)));
+    expect(timeAt(20)).toBe(Date.parse(at(2)));
+    expect(timeAt(60)).toBe(Date.parse(at(600)));
+    expect(timeAt(70)).toBe(Date.parse(at(601)));
+    // Halfway across the gap is halfway through the pause it stands for.
+    expect(timeAt(45)).toBeCloseTo(Date.parse(at(301.5)), 3);
+    expect(x(timeAt(45))).toBeCloseTo(45, 6);
+  });
 });
