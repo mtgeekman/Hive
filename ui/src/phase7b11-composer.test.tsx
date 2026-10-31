@@ -80,22 +80,22 @@ describe("item 65: automatic lists", () => {
     ["b) one", "\nc) "],
     ["  1. one", "\n  2. "],
   ])("a new line after %j starts the next item", (line, words) => {
-    expect(listEdit(line, line.length)).toEqual({ from: line.length, to: line.length, words });
+    expect(listEdit(line, line.length)).toEqual({ from: line.length, to: line.length, words, cursor: line.length + words.length });
   });
 
   test("the item is the cursor's line, not the box's first or last", () => {
     const text = "intro\n1. one\nafter";
-    expect(listEdit(text, "intro\n1. one".length)).toEqual({ from: 12, to: 12, words: "\n2. " });
+    expect(listEdit(text, "intro\n1. one".length)).toEqual({ from: 12, to: 12, words: "\n2. ", cursor: 16 });
     expect(listEdit(text, 5)).toBeNull();
     expect(listEdit(text, text.length)).toBeNull();
   });
 
   test("what follows the cursor goes to the new item", () => {
-    expect(listEdit("1. one two", "1. one".length)).toEqual({ from: 6, to: 6, words: "\n2. " });
+    expect(listEdit("1. one two", "1. one".length)).toEqual({ from: 6, to: 6, words: "\n2. ", cursor: 10 });
   });
 
   test("a new line after an item with no text ends the list", () => {
-    expect(listEdit("1. one\n2. ", 10)).toEqual({ from: 7, to: 10, words: "" });
+    expect(listEdit("1. one\n2. ", 10)).toEqual({ from: 7, to: 10, words: "", cursor: 7 });
   });
 
   test.each(["hello", "1.", "1.5 percent", "e.g. this", "1000. years", "ab. x", "z. last", "Z. last", "- dash", ""])(

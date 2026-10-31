@@ -375,7 +375,7 @@ describe("review finding 2: a publish card hides nothing it sends", () => {
   });
 
   test("but not the tool's own bookkeeping", () => {
-    const said = subject({ icon: "test", description: "d", label: "l" });
+    const said = subject({ icon: "test", label: "l" });
     expect(said).toBe("Notes\npage.html");
   });
 });

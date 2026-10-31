@@ -258,7 +258,7 @@ export function cardSubject(input: string): string {
 }
 
 /** What a publish's card says itself, or leaves out as the tool's own bookkeeping. */
-const ARTIFACT_QUIET = new Set(["action", "title", "file_path", "url", "icon", "description", "label"]);
+const ARTIFACT_QUIET = new Set(["action", "title", "file_path", "url", "icon", "label"]);
 
 /** A value on one line of a card, where a line break could pass for the card's next line. */
 const oneLine = (text: string) => text.replace(/[^\S ]+/g, " ").trim();

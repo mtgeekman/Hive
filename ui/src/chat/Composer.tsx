@@ -338,10 +338,12 @@ export function Composer({ session }: { session: string }) {
    */
   function applyList(box: HTMLTextAreaElement, edit: ListEdit) {
     box.setSelectionRange(edit.from, edit.to);
-    if (document.execCommand?.(edit.words ? "insertText" : "delete", false, edit.words)) return;
-    const at = edit.from + edit.words.length;
+    if (document.execCommand?.(edit.words ? "insertText" : "delete", false, edit.words)) {
+      box.setSelectionRange(edit.cursor, edit.cursor);
+      return;
+    }
     setText(text.slice(0, edit.from) + edit.words + text.slice(edit.to));
-    requestAnimationFrame(() => box.setSelectionRange(at, at));
+    requestAnimationFrame(() => box.setSelectionRange(edit.cursor, edit.cursor));
   }
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
