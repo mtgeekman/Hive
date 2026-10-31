@@ -12,7 +12,7 @@
 //! Output goes to the terminal's sink as it is read, and the last [`REPLAY_BYTES`] are kept, so a
 //! UI that attaches again (after a reload) can replay them.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -106,6 +106,25 @@ pub struct Terminals {
     shell: Shell,
     on_state: OnState,
     terms: Mutex<HashMap<String, Arc<Term>>>,
+    /// The projects whose terminal is on its way. A spawn takes tens of ms, which no other call
+    /// should wait for (review R8), so it runs under no lock, and two starts of a project still
+    /// make one shell by this.
+    starting: Mutex<HashSet<String>>,
+    /// Runs as a spawn begins, to hold one on its way.
+    #[cfg(test)]
+    before_spawn: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+/// A project's place in [`Terminals::starting`], given up however its start ends.
+struct Starting<'a> {
+    of: &'a Mutex<HashSet<String>>,
+    project: &'a str,
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.of.lock().remove(self.project);
+    }
 }
 
 struct Term {
@@ -125,24 +144,35 @@ impl Terminals {
             shell,
             on_state,
             terms: Mutex::new(HashMap::new()),
+            starting: Mutex::new(HashSet::new()),
+            #[cfg(test)]
+            before_spawn: Mutex::new(None),
         }
     }
 
     /// Starts `project`'s terminal in `cwd`, its output going to `sink`. Refused while one runs;
     /// a terminal that has ended is replaced (Restart).
     pub fn start(&self, project: &str, cwd: &Path, size: Size, sink: Sink) -> io::Result<()> {
-        let term = {
-            let mut terms = self.terms.lock();
-            if terms.get(project).is_some_and(|t| t.running()) {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "a terminal already runs in this project",
-                ));
-            }
-            let term = self.spawn(project, cwd, size, sink)?;
-            terms.insert(project.to_owned(), term.clone());
-            term
+        let already = || {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "a terminal already runs in this project",
+            )
         };
+        // Its place first: a start that has finished put its terminal in `terms` before it gave
+        // the place up, so one that gets the place sees that terminal.
+        if !self.starting.lock().insert(project.to_owned()) {
+            return Err(already());
+        }
+        let _place = Starting {
+            of: &self.starting,
+            project,
+        };
+        if self.terms.lock().get(project).is_some_and(|t| t.running()) {
+            return Err(already());
+        }
+        let term = self.spawn(project, cwd, size, sink)?;
+        self.terms.lock().insert(project.to_owned(), term.clone());
         // Told under the lock its end is set under, so a shell that ends at once is never
         // reported running after it was reported ended.
         let info = term.info.lock();
@@ -151,6 +181,13 @@ impl Terminals {
     }
 
     fn spawn(&self, project: &str, cwd: &Path, size: Size, sink: Sink) -> io::Result<Arc<Term>> {
+        #[cfg(test)]
+        {
+            let hold = self.before_spawn.lock().take();
+            if let Some(hold) = hold {
+                hold();
+            }
+        }
         let pair = native_pty_system().openpty(size.pty()).map_err(other)?;
         let child = pair
             .slave
@@ -396,6 +433,148 @@ mod tests {
             Box::new(move |b: &[u8]| into.lock().extend_from_slice(b)),
             got,
         )
+    }
+
+    fn shell() -> Shell {
+        #[cfg(windows)]
+        let program = "cmd.exe";
+        #[cfg(not(windows))]
+        let program = "sh";
+        Shell {
+            program: program.into(),
+            args: Vec::new(),
+        }
+    }
+
+    fn terms() -> Arc<Terminals> {
+        Arc::new(Terminals::new(shell(), Arc::new(|_| {})))
+    }
+
+    fn start(terms: &Terminals, project: &str) -> io::Result<()> {
+        let (sink, _) = collecting();
+        let size = Size { cols: 80, rows: 24 };
+        terms.start(project, &std::env::temp_dir(), size, sink)
+    }
+
+    /// Item 95, review R8: while a start is on its way no other call waits for it.
+    #[test]
+    fn a_start_on_its_way_holds_up_no_other_call() {
+        let terms = terms();
+        let (at_spawn, reached) = mpsc::channel();
+        let (go, held) = mpsc::channel::<()>();
+        *terms.before_spawn.lock() = Some(Box::new(move || {
+            at_spawn.send(()).unwrap();
+            let _ = held.recv();
+        }));
+        let first = {
+            let terms = terms.clone();
+            thread::spawn(move || start(&terms, "a"))
+        };
+        reached.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        // Each on a thread of its own: if the lock is held across the spawn it never comes back.
+        let (said, heard) = mpsc::channel();
+        {
+            let (terms, said) = (terms.clone(), said.clone());
+            thread::spawn(move || {
+                let list = terms.list().len();
+                let running = terms.running_commands().len();
+                let other = start(&terms, "b").is_ok();
+                let _ = said.send((list, running, other));
+            });
+        }
+        let (list, running, other) = heard.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            (list, running),
+            (0, 0),
+            "the start on its way is not there yet"
+        );
+        assert!(other, "another project's terminal starts meanwhile");
+
+        go.send(()).unwrap();
+        first.join().unwrap().unwrap();
+        terms.end("a").unwrap();
+        terms.end("b").unwrap();
+    }
+
+    /// Item 95: nor is a second one made by a start that comes while the first is on its way.
+    #[test]
+    fn a_second_start_while_the_first_is_on_its_way_is_refused() {
+        let terms = terms();
+        let (at_spawn, reached) = mpsc::channel();
+        let (go, held) = mpsc::channel::<()>();
+        *terms.before_spawn.lock() = Some(Box::new(move || {
+            at_spawn.send(()).unwrap();
+            let _ = held.recv();
+        }));
+        let first = {
+            let terms = terms.clone();
+            thread::spawn(move || start(&terms, "a"))
+        };
+        reached.recv_timeout(Duration::from_secs(10)).unwrap();
+        let second = start(&terms, "a").unwrap_err();
+        assert_eq!(second.kind(), io::ErrorKind::AlreadyExists);
+        go.send(()).unwrap();
+        first.join().unwrap().unwrap();
+        let third = start(&terms, "a").unwrap_err();
+        assert_eq!(
+            third.kind(),
+            io::ErrorKind::AlreadyExists,
+            "and it runs now"
+        );
+        assert_eq!(terms.list().len(), 1);
+        terms.end("a").unwrap();
+    }
+
+    /// Item 95: starts at once from many threads make one shell.
+    #[test]
+    fn many_starts_at_once_make_one_shell() {
+        let terms = terms();
+        let gate = Arc::new(std::sync::Barrier::new(8));
+        let runs: Vec<_> = (0..8)
+            .map(|_| {
+                let (terms, gate) = (terms.clone(), gate.clone());
+                thread::spawn(move || {
+                    gate.wait();
+                    start(&terms, "a")
+                })
+            })
+            .collect();
+        let ends: Vec<_> = runs.into_iter().map(|r| r.join().unwrap()).collect();
+        assert_eq!(ends.iter().filter(|e| e.is_ok()).count(), 1, "{ends:?}");
+        for end in ends.iter().filter_map(|e| e.as_ref().err()) {
+            assert_eq!(end.kind(), io::ErrorKind::AlreadyExists);
+        }
+        terms.end("a").unwrap();
+    }
+
+    /// Item 95: a start that fails gives up its place, so the next is not refused.
+    #[test]
+    fn a_failed_start_leaves_the_project_free() {
+        let broken = Arc::new(Terminals::new(
+            Shell {
+                program: "no-such-shell-for-hive-tests".into(),
+                args: Vec::new(),
+            },
+            Arc::new(|_| {}),
+        ));
+        let failed = start(&broken, "a").unwrap_err();
+        assert_ne!(failed.kind(), io::ErrorKind::AlreadyExists);
+        assert_ne!(
+            start(&broken, "a").unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists,
+            "its place is free again"
+        );
+    }
+
+    /// Item 95: a terminal that has ended is replaced, as Restart asks.
+    #[test]
+    fn an_ended_terminal_can_start_again_under_the_new_rule() {
+        let terms = terms();
+        start(&terms, "a").unwrap();
+        terms.end("a").unwrap();
+        start(&terms, "a").unwrap();
+        terms.end("a").unwrap();
     }
 
     #[test]
