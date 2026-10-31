@@ -372,36 +372,38 @@ struct HeaviestImages {
 
 impl HeaviestImages {
     fn find(sessions: &[PathBuf]) -> io::Result<Option<Self>> {
-        let mut most = None;
+        let mut counted = Vec::new();
         for path in sessions {
             let count = images_in(&fs::read(path)?);
-            if count > 0 && most.as_ref().is_none_or(|(_, n)| count > *n) {
-                most = Some((path, count));
+            if count > 0 {
+                counted.push((count, path));
             }
         }
-        let Some((path, _)) = most else {
-            return Ok(None);
-        };
-        let open = whole(path)?;
-        let results: Vec<Vec<AttachmentRef>> = open
-            .model()
-            .calls()
-            .iter()
-            .filter_map(|call| open.model().call(&call.id)?.result)
-            .map(|result| result.images)
-            .filter(|images| !images.is_empty())
-            .collect();
-        let in_session = results.iter().map(Vec::len).sum();
-        // Each image reads and parses its whole line: the count times the line's length.
-        let cost = |images: &Vec<AttachmentRef>| images.len() as u64 * images[0].source.len;
-        let Some(images) = results.into_iter().max_by_key(cost) else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            open,
-            images,
-            in_session,
-        }))
+        counted.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
+        // The count takes in images pasted into a message, which are no tool's: the most may be
+        // all those, and then the next is the one to measure.
+        for (_, path) in counted {
+            let open = whole(path)?;
+            let results: Vec<Vec<AttachmentRef>> = open
+                .model()
+                .calls()
+                .iter()
+                .filter_map(|call| open.model().call(&call.id)?.result)
+                .map(|result| result.images)
+                .filter(|images| !images.is_empty())
+                .collect();
+            let in_session = results.iter().map(Vec::len).sum();
+            // Each image reads and parses its whole line: the count times the line's length.
+            let cost = |images: &Vec<AttachmentRef>| images.len() as u64 * images[0].source.len;
+            if let Some(images) = results.into_iter().max_by_key(cost) {
+                return Ok(Some(Self {
+                    open,
+                    images,
+                    in_session,
+                }));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -593,6 +595,22 @@ mod tests {
             images(vec![none])().unwrap(),
             "no tool result holds an image"
         );
+    }
+
+    #[test]
+    fn a_session_with_more_images_none_in_a_result_gives_way_to_one_with_them() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pasted.jsonl");
+        let image = serde_json::json!({"type": "image", "source": {"type": "base64",
+            "media_type": "image/png", "data": "iVBORw0KGgo="}});
+        let line = serde_json::json!({"type": "user", "uuid": "p1", "parentUuid": null,
+            "timestamp": "2026-10-18T10:00:00.000Z", "cwd": "E:/p",
+            "message": {"role": "user", "content": vec![image; 5]}});
+        fs::write(&path, format!("{line}\n")).unwrap();
+        let results = with_images(dir.path(), "results.jsonl", &[2]);
+        let said = images(vec![path, results])().unwrap();
+        assert!(said.starts_with("2 images from a line of "), "{said}");
     }
 
     #[test]
