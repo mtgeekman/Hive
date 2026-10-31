@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { createFake, type Fake } from "./fake";
-import type { CallRecord, Item, ReplyBlock, SessionPage, ToolCall } from "./generated/core";
+import type { CallRecord, Item, ReplyBlock, SessionPage, ToolCall, LiveState } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -57,6 +57,32 @@ function tool(id: string, name: string, input: object, out: string | null, extra
 
 function reply(id: string, pos: number, blocks: ReplyBlock[]): Item {
   return { id, pos, time: null, abandoned: false, body: { kind: "reply", model: "claude-test", apiError: null, blocks } };
+}
+
+/** A session's live state with a turn working since `sinceMs`. */
+function working(session: string, sinceMs: number): LiveState {
+  return {
+    session,
+    revision: 1,
+    process: { kind: "asleep" },
+    turn: { kind: "working", sinceMs },
+    model: null,
+    mode: null,
+    effort: null,
+    typedModel: null,
+    cards: [],
+    decisions: [],
+    sent: [],
+    spendUsd: 0,
+    turns: 0,
+    jobs: [],
+    overlay: null,
+    notice: null,
+    refused: null,
+    info: null,
+    sites: [],
+    proposals: [],
+  };
 }
 
 /** Opens atlas's latest session on one reply holding `calls`; the fake reads them as core would. */
@@ -251,33 +277,20 @@ describe("the session's calls", () => {
     expect(await screen.findByRole("group", { name: "Timeline" })).toBeDefined();
   });
 
+  test("with no call running the timeline does not tick each second (review finding 6)", async () => {
+    const started = new Date(Date.now() - 2000).toISOString();
+    await openWith([tool("t1", "Bash", { command: "ls" }, "ok", { time: started })]);
+    act(() => fake.live.emitState(working("atlas-s0", Date.parse(started) - 1000)));
+    const everySecond = vi.spyOn(window, "setInterval");
+    fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
+    await screen.findByRole("group", { name: "Timeline" });
+    expect(everySecond.mock.calls.filter(([, ms]) => ms === 1000)).toEqual([]);
+  });
+
   test("a running call's bar grows while the sheet is open (item 69)", async () => {
     const started = new Date(Date.now() - 2000).toISOString();
     await openWith([tool("t1", "Bash", { command: "sleep" }, null, { time: started })]);
-    act(() =>
-      fake.live.emitState({
-        session: "atlas-s0",
-        revision: 1,
-        process: { kind: "asleep" },
-        turn: { kind: "working", sinceMs: Date.parse(started) - 1000 },
-        model: null,
-        mode: null,
-        effort: null,
-        typedModel: null,
-        cards: [],
-        decisions: [],
-        sent: [],
-        spendUsd: 0,
-        turns: 0,
-        jobs: [],
-        overlay: null,
-        notice: null,
-        refused: null,
-        info: null,
-        sites: [],
-        proposals: [],
-      }),
-    );
+    act(() => fake.live.emitState(working("atlas-s0", Date.parse(started) - 1000)));
     fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
     const timeline = await screen.findByRole("group", { name: "Timeline" });
     const bar = within(timeline).getByRole("button", { name: /running$/ }) as HTMLElement;

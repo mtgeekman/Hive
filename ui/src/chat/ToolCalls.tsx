@@ -158,8 +158,10 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
   const saved = useHive((s) => s.settings?.timelineZoom ?? null);
   const setZoom = useHive((s) => s.setTimelineZoom);
   const zoom: number = ZOOMS.find((z) => z === saved) ?? ZOOMS[1];
-  // A running call's bar runs to now, so it is drawn anew each second while a turn works (item 69).
-  const now = useNow(since === null ? 60_000 : 1000);
+  // Only a running call's bar runs to now, so only then is it all drawn anew each second (item 69).
+  const running = calls.some((call) => call.ended === null && stillRunning(call.started, since));
+  const ticked = useNow(running ? 1000 : 60_000);
+  const now = running ? ticked : 0;
   const placed = useMemo(() => lanes(calls, now, since), [calls, now, since]);
   const { x, width, gaps } = useMemo(() => axis(placed, zoom, GAP_PX), [placed, zoom]);
   const rows = placed.reduce((most, p) => Math.max(most, p.lane + 1), 0);
