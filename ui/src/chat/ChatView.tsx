@@ -42,8 +42,8 @@ function useFollowElsewhere(session: string | null, where: Whereabouts | undefin
   const outside = (where?.kind === "elsewhere" || where?.kind === "unknown") && !hiveRuns;
   useEffect(() => {
     if (!session || !outside) return;
-    // One read at a time: a read still running (a cold open of a large file) is not asked for
-    // again, so two reads cannot answer out of order (review A4).
+    // One ask at a time, so asks do not pile up behind a slow answer. Two reads cannot answer out of
+    // order either way: the shell reads a session one at a time (`Follows`, item 96).
     let reading = false;
     const timer = setInterval(() => {
       if (reading || !document.hasFocus()) return;

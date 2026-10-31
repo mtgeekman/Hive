@@ -12,7 +12,7 @@ use hive_core::state::SessionPage;
 use tauri::{AppHandle, Emitter, Manager, UserAttentionType};
 use tokio::sync::mpsc;
 
-use crate::hive::{Hive, OVERVIEW_EVENT, program};
+use crate::hive::{Hive, OVERVIEW_EVENT, lock, program};
 
 /// A session's live state changed.
 pub const LIVE_EVENT: &str = "live-state";
@@ -71,7 +71,7 @@ pub struct Follows {
 impl Follows {
     /// Whether the caller is to read `session` now; if not, the read under way goes round again.
     fn begin(&self, session: &str) -> bool {
-        let mut reading = self.reading.lock().unwrap_or_else(|p| p.into_inner());
+        let mut reading = lock(&self.reading);
         match reading.get_mut(session) {
             Some(again) => {
                 *again = true;
@@ -87,7 +87,7 @@ impl Follows {
     /// Whether the caller is to read `session` once more, asked for since it began; if not, it has
     /// let go of the session.
     fn finish(&self, session: &str) -> bool {
-        let mut reading = self.reading.lock().unwrap_or_else(|p| p.into_inner());
+        let mut reading = lock(&self.reading);
         if reading.get(session) == Some(&true) {
             reading.insert(session.to_owned(), false);
             true
