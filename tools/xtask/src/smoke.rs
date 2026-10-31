@@ -300,6 +300,10 @@ async fn check_interrupt(target: &Target, probe: &str, plan: Plan<'_>, reason: &
 /// a session has the Artifact tools and `/slides`, and without it none, so an update that drops it,
 /// or that gives the tools to every session past the switch, is seen here.
 async fn check_artifacts(target: &Target) -> Outcome {
+    // An older version's recordings may lack the probes added after it.
+    if matches!(target, Target::Fake { .. }) && !target.fixture("p39-artifacts").is_file() {
+        return Ok("p39 is not recorded for this version".into());
+    }
     let mut off = Session::start(target, "p10", "main", None).await?;
     let turn = off.turn(Plan::say("Reply with exactly: ok")).await?;
     expect_reply(&turn, "ok")?;
@@ -887,7 +891,7 @@ mod tests {
     fn fake() -> Target {
         Target::Fake {
             program: fake_claude(),
-            fixtures: repo().join("fixtures/cli-2.1.311"),
+            fixtures: repo().join("fixtures/cli-2.1.296"),
         }
     }
 
@@ -920,6 +924,21 @@ mod tests {
         );
         for (name, outcome) in &outcomes {
             assert!(outcome.is_ok(), "{name}: {outcome:?}");
+        }
+    }
+
+    /// The newest version's recordings too, where the artifacts check has its probe.
+    #[test]
+    fn every_check_passes_on_the_newest_recordings() {
+        let target = Target::Fake {
+            program: fake_claude(),
+            fixtures: repo().join("fixtures/cli-2.1.311"),
+        };
+        for (name, outcome) in block_on(run_checks(&target, false, &|| Ok(()))) {
+            assert!(outcome.is_ok(), "{name}: {outcome:?}");
+            if name == "artifacts" {
+                assert!(outcome.unwrap().starts_with("the variable"));
+            }
         }
     }
 
