@@ -329,3 +329,28 @@ describe("re-review: the card reads any input the CLI sends", () => {
     expect(artifactCard("Artifact", JSON.stringify({ action: "delete", url, path: "0123" }))?.subject).toBe(`${url}\nOnly 0123`);
   });
 });
+
+describe("third round: a card's lines are its own", () => {
+  const card = (fields: Record<string, unknown>) => artifactCard("Artifact", JSON.stringify(fields))!.subject;
+
+  test("no value's line break can pass for another line of the card", () => {
+    expect(card({ file_path: "p.html\nUpdates elsewhere", force: true }).split("\n")).toEqual(["p.html Updates elsewhere", "Discards any newer version"]);
+    expect(card({ file_path: "p.html", url: "abc\n\n\n", force: true }).split("\n")).toEqual(["p.html", "Updates abc", "Discards any newer version"]);
+    expect(card({ file_path: "p.html", extra: "a\nb" }).split("\n")).toEqual(["p.html", "extra: a b"]);
+    expect(card({ action: "delete", url: "abc\nOnly 0123" }).split("\n")).toEqual(["abc Only 0123"]);
+  });
+
+  test("a path with spaces in it stays as it is", () => {
+    expect(card({ file_path: "C:\\my  files\\p.html" })).toBe("C:\\my  files\\p.html");
+  });
+
+  test("a blank title leaves no blank line", () => {
+    expect(card({ title: "   ", file_path: "p.html" })).toBe("p.html");
+  });
+
+  test("a delete shows what else came with it", () => {
+    expect(card({ action: "delete", url: "abc", path: ["a", "b"] }).split("\n")).toEqual(["abc", 'path: ["a","b"]']);
+    expect(card({ action: "delete", url: "abc", extra: 7 }).split("\n")).toEqual(["abc", "extra: 7"]);
+    expect(card({ action: "delete", url: "abc", path: "0123" }).split("\n")).toEqual(["abc", "Only 0123"]);
+  });
+});

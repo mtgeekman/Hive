@@ -356,6 +356,8 @@
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
 }
 
 .card-description {
@@ -384,8 +386,6 @@
 
 .proposal-side .card-subject {
   margin-top: 4px;
-  max-height: 320px;
-  overflow: auto;
 }
 
 /* A proposed command: its name, its line and what it is for, each under a small label. */

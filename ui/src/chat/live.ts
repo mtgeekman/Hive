@@ -260,11 +260,14 @@ export function cardSubject(input: string): string {
 /** What a publish's card says itself, or leaves out as the tool's own bookkeeping. */
 const ARTIFACT_QUIET = new Set(["action", "title", "file_path", "url", "icon", "description", "label"]);
 
+/** A value on one line of a card, where a line break could pass for the card's next line. */
+const oneLine = (text: string) => text.replace(/[^\S ]+/g, " ").trim();
+
 /**
  * The heading and subject of a card on the CLI's Artifact tool, when it publishes or deletes
  * (Phase 7b.10, item 62, decided 2026-10-30): what goes to the user's account on claude.ai says so
  * plainly, and the tool's own fields stay out of it. `null` is the plain card: any other action,
- * any other tool, or a preview cut short.
+ * any other tool, or an input that does not read as an object.
  */
 export function artifactCard(tool: string, input: string): { title: string; subject: string } | null {
   if (tool !== "Artifact") return null;
@@ -277,22 +280,31 @@ export function artifactCard(tool: string, input: string): { title: string; subj
   // The CLI's input is an object; anything else is not read here, and must not throw in a render.
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
   const value = parsed as Record<string, unknown>;
-  const said = (key: string) => (typeof value[key] === "string" && value[key] ? value[key] : null);
+  const said = (key: string) => {
+    const field = value[key];
+    return (typeof field === "string" && oneLine(field)) || null;
+  };
   const url = said("url");
   const action = said("action") ?? "publish";
-  if (action === "delete") {
-    const only = said("path");
-    return { title: "Claude wants to delete from claude.ai", subject: [url ?? input, only && `Only ${only}`].filter((line) => line !== null).join("\n") };
-  }
-  if (action !== "publish") return null;
+  if (action !== "publish" && action !== "delete") return null;
+  const deleting = action === "delete";
   // Whatever else goes with it shows too, so a field the tool adds is not hidden (review finding 2).
   // One the card reads shows here too when it is not the type the card reads.
+  const read = (key: string, field: unknown) =>
+    key === "force" ? typeof field === "boolean" : (ARTIFACT_QUIET.has(key) || (deleting && key === "path")) && typeof field === "string";
   const others = Object.entries(value)
-    .filter(([key, field]) => !key.startsWith("__") && !(key === "force" ? typeof field === "boolean" : ARTIFACT_QUIET.has(key) && typeof field === "string"))
-    .map(([key, field]) => `${key}: ${typeof field === "string" ? field : JSON.stringify(field).replaceAll("\\\\", "\\")}`);
+    .filter(([key, field]) => !key.startsWith("__") && !read(key, field))
+    .map(([key, field]) => `${key}: ${typeof field === "string" ? oneLine(field) : JSON.stringify(field).replaceAll("\\\\", "\\")}`);
+  const only = (lines: (string | null)[]) => lines.filter((line) => line !== null).join("\n");
+  if (deleting) {
+    const asset = said("path");
+    return { title: "Claude wants to delete from claude.ai", subject: only([url ?? input, asset && `Only ${asset}`, ...others]) };
+  }
   const force = value.force === true ? "Discards any newer version" : null;
-  const lines = [said("title")?.replace(/\s+/g, " ").trim() ?? null, said("file_path"), url && `Updates ${url}`, force, ...others].filter((line) => line !== null);
-  return { title: "Claude wants to publish to claude.ai", subject: lines.join("\n") || input };
+  return {
+    title: "Claude wants to publish to claude.ai",
+    subject: only([said("title"), said("file_path"), url && `Updates ${url}`, force, ...others]) || input,
+  };
 }
 
 /** The card's heading. */
