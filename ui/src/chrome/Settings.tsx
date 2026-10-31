@@ -249,7 +249,7 @@ export function SettingsPage() {
           </label>
           <p className="settings-note">
             Gives a session /design, /slides and the Artifact tools. Pages are private to your account until you share them. In auto mode a session can
-            publish without asking. A session already running gets this when its process next starts; a new session has it at once.
+            publish without asking. A session already running keeps what it started with, on or off, until its process next starts; a new session follows the switch at once.
           </p>
         </section>
 

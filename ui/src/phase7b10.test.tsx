@@ -99,7 +99,7 @@ describe("the artifacts switch on the settings page", () => {
 
   test("says when it takes effect", async () => {
     await open();
-    expect(screen.getByText(/when its process next starts/)).toBeTruthy();
+    expect(screen.getByText(/A session already running keeps what it started with, on or off, until its process next starts/)).toBeTruthy();
     expect(screen.getByText(/In auto mode a session can\s+publish without asking/)).toBeTruthy();
   });
 
