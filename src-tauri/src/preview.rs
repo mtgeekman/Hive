@@ -31,7 +31,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use hive_core::engine::PreviewCall;
 use hive_core::preview_tabs::{self, TabsView};
-use hive_core::preview_tools::{Hosts, Outcome, PreviewTool, Target, blocked};
+use hive_core::preview_tools::{CLOSED, Hosts, Outcome, PreviewTool, Target, blocked};
 use hive_platform::Captured;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -756,10 +756,11 @@ async fn call(
     }
     let args: Vec<String> = args.iter().map(Value::to_string).collect();
     let listed = json!(hosts.listed());
+    let closed = json!(CLOSED);
     let answer = eval(
         webview,
         format!(
-            "(() => {{ const hive = ({PAGE_SCRIPT}); return hive.gate({listed}) || hive.{function}({}); }})()",
+            "(() => {{ const hive = ({PAGE_SCRIPT}); return hive.gate({listed}, {closed}) || hive.{function}({}); }})()",
             args.join(", ")
         ),
     )

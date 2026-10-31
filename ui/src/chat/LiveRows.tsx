@@ -207,7 +207,7 @@ export function SiteRow({ session, card }: { session: string; card: SiteCard }) 
       <pre className="card-subject mono">{card.url}</pre>
       <div className="card-why mono">
         The session asked to open a page that is not on this computer. Allowed, it may open {card.host} until its process ends;
-        always allowed, any site, for this session, until you stop it in the right panel.
+        always allowed, any site but your Anthropic account's, for this session, until you stop it in the right panel.
       </div>
       <div className="card-actions">
         <button type="button" className="button" onClick={() => answerSite(session, card.requestId, "deny")}>
@@ -216,7 +216,7 @@ export function SiteRow({ session, card }: { session: string; card: SiteCard }) 
         <button
           type="button"
           className="button"
-          title="Any site, for this session, kept when Hive restarts"
+          title="Any site but your Anthropic account's, for this session, kept when Hive restarts"
           onClick={() => answerSite(session, card.requestId, "always")}
         >
           Always allow

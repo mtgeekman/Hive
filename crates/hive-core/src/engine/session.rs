@@ -692,6 +692,14 @@ impl LiveSession {
                 vec![reply(value)]
             }
             Handled::Call { id, tool } => {
+                // A closed site is refused here: no card could allow it (decided 2026-10-30).
+                if let PreviewTool::Navigate { url } | PreviewTool::OpenTab { url } = &tool.tool
+                    && preview_tools::is_closed(url)
+                    && let Some(host) = preview_tools::host(url)
+                {
+                    let refused = Outcome::Error(preview_tools::blocked(&host));
+                    return vec![reply(preview_tools::result(&id, &refused))];
+                }
                 if let PreviewTool::Navigate { url } | PreviewTool::OpenTab { url } = &tool.tool
                     && !self.hosts().allows(url)
                     && let Some(host) = preview_tools::host(url)

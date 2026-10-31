@@ -18,7 +18,8 @@
 //! allow on a card lets the session go anywhere. Every tool acts only on a page on a host the
 //! session may open ([`Hosts`], review finding 2). Hosts are read as a browser reads them
 //! (WHATWG, the `url` crate), so an address cannot look local here and open elsewhere. A script of the session's own (`run_script`) runs on a local page only: on
-//! another host it could send the page's data anywhere, past the host rule.
+//! another host it could send the page's data anywhere, past the host rule. The user's Anthropic
+//! sites ([`CLOSED`], decided 2026-10-30) are shut to all of it, whatever the user allowed.
 
 use std::collections::BTreeSet;
 
@@ -40,7 +41,9 @@ const INSTRUCTIONS: &str = "These tools drive the preview pane beside this sessi
     which the user can see. Each project has its own tabs. Use read_page to see a page and get \
     refs for click and type; screenshot to see it drawn. They act on a page on this machine, or \
     on a host the user allowed this session: on any other host they are refused, and navigate \
-    with the page's address asks the user. The preview holds tabs: list_tabs names them, each \
+    with the page's address asks the user. claude.ai, claude.com and anthropic.com are closed to \
+    them, whatever the user allowed: give the user such a page as a link instead. The preview holds \
+    tabs: list_tabs names them, each \
     page tool takes a tab (else the one the user sees), open_tab opens one without taking the \
     user's view, and only switch_tab changes what the user sees.";
 
@@ -273,6 +276,28 @@ pub fn is_local(address: &str) -> bool {
     })
 }
 
+/// The sites no session's preview tools act on, or any name under them (decided 2026-10-30, spec
+/// pillar 3): the user's Anthropic account signs in on them, a sign-in stays in the pane's WebView2
+/// profile, and a session there could act as the user across the whole account. No card asks, and
+/// Always allow does not reach them. The user may still browse them in the pane.
+pub const CLOSED: &[&str] = &["claude.ai", "claude.com", "anthropic.com"];
+
+/// Whether `host`, as [`host`] reads one, is a closed site or a name under one.
+fn closed_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    CLOSED.iter().any(|site| {
+        host == *site
+            || host
+                .strip_suffix(site)
+                .is_some_and(|name| name.ends_with('.'))
+    })
+}
+
+/// Whether a page at `address` is on a closed site.
+pub fn is_closed(address: &str) -> bool {
+    host(address).is_some_and(|h| closed_host(&h))
+}
+
 /// The hosts a session's preview tools may act on (7b.6 review finding 2, decided 2026-10-28):
 /// a page on this machine always; elsewhere a host the user allowed on a site card, or any host
 /// once the user chose Always allow for the session. Each call carries them, and the shell checks
@@ -287,11 +312,12 @@ pub enum Hosts {
 impl Hosts {
     /// Whether the session may open or act on a page at `address`.
     pub fn allows(&self, address: &str) -> bool {
-        is_local(address)
-            || match self {
-                Self::Any => true,
-                Self::Only(hosts) => host(address).is_some_and(|h| hosts.contains(&h)),
-            }
+        !is_closed(address)
+            && (is_local(address)
+                || match self {
+                    Self::Any => true,
+                    Self::Only(hosts) => host(address).is_some_and(|h| hosts.contains(&h)),
+                })
     }
 
     /// The host of a page at `address` the session may not act on, or `None` when it may, or when
@@ -315,6 +341,13 @@ impl Hosts {
 
 /// What a session is told of a page on a host it may not open.
 pub fn blocked(host: &str) -> String {
+    if closed_host(host) {
+        return format!(
+            "{host} is closed to the preview tools: it is where the user's Anthropic account signs \
+             in, so no session may act there, and the user cannot allow it. Give the user the page \
+             as a link in your reply, and they can open it themselves."
+        );
+    }
     format!(
         "The preview's page is on {host}, which this session may not open without the user's \
          leave: call navigate with the page's address, and the user is asked."

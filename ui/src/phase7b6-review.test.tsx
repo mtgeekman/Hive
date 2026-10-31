@@ -27,8 +27,8 @@ afterEach(() => {
 
 type PageScript = {
   isLocal(protocol: string, hostname: string): boolean;
-  allows(protocol: string, hostname: string, hosts: string[] | null): boolean;
-  gate(hosts: string[] | null): { blocked: string } | null;
+  allows(protocol: string, hostname: string, hosts: string[] | null, closed: string[]): boolean;
+  gate(hosts: string[] | null, closed: string[]): { blocked: string } | null;
   start(id: number, code: string): { ok?: boolean; error?: string };
   poll(id: number): { done: boolean; value?: unknown; error?: string } | null;
 };
@@ -41,18 +41,18 @@ function page(): PageScript {
 describe("review finding 2: every tool acts only on a page on a host the session may open", () => {
   test("this machine's pages, the hosts allowed, any host once always allowed", () => {
     const p = page();
-    expect(p.allows("http:", "localhost", [])).toBe(true);
-    expect(p.allows("http:", "app.localhost.", [])).toBe(true);
-    expect(p.allows("http:", "127.0.0.1", [])).toBe(true);
-    expect(p.allows("http:", "[::1]", [])).toBe(true);
-    expect(p.allows("https:", "docs.example", ["docs.example"])).toBe(true);
-    expect(p.allows("https:", "docs.example.", ["docs.example"])).toBe(true);
-    expect(p.allows("https:", "evil.example", ["docs.example"])).toBe(false);
-    expect(p.allows("https:", "localhost.evil.example", [])).toBe(false);
-    expect(p.allows("https:", "evil.example", null)).toBe(true);
+    expect(p.allows("http:", "localhost", [], [])).toBe(true);
+    expect(p.allows("http:", "app.localhost.", [], [])).toBe(true);
+    expect(p.allows("http:", "127.0.0.1", [], [])).toBe(true);
+    expect(p.allows("http:", "[::1]", [], [])).toBe(true);
+    expect(p.allows("https:", "docs.example", ["docs.example"], [])).toBe(true);
+    expect(p.allows("https:", "docs.example.", ["docs.example"], [])).toBe(true);
+    expect(p.allows("https:", "evil.example", ["docs.example"], [])).toBe(false);
+    expect(p.allows("https:", "localhost.evil.example", [], [])).toBe(false);
+    expect(p.allows("https:", "evil.example", null, [])).toBe(true);
     // A page that is no site's: a blank page, the browser's own error page.
-    expect(p.allows("about:", "", [])).toBe(true);
-    expect(p.allows("chrome-error:", "chromewebdata", [])).toBe(true);
+    expect(p.allows("about:", "", [], [])).toBe(true);
+    expect(p.allows("chrome-error:", "chromewebdata", [], [])).toBe(true);
   });
 
   test("re-review RR1: a page that overrides the built-ins cannot turn the gate off", () => {
@@ -69,11 +69,11 @@ describe("review finding 2: every tool acts only on a page on a host the session
       Array.prototype.some = () => true;
       String.prototype.replace = (() => "localhost") as typeof String.prototype.replace;
       String.prototype.endsWith = () => true;
-      expect(p.allows("https:", "evil.example", ["docs.example"])).toBe(false);
+      expect(p.allows("https:", "evil.example", ["docs.example"], [])).toBe(false);
       expect(p.isLocal("https:", "evil.example")).toBe(false);
       expect(p.isLocal("https:", "evil.notlocalhost")).toBe(false);
-      expect(p.allows("https:", "docs.example.", ["docs.example"])).toBe(true);
-      expect(p.allows("http:", "app.localhost", [])).toBe(true);
+      expect(p.allows("https:", "docs.example.", ["docs.example"], [])).toBe(true);
+      expect(p.allows("http:", "app.localhost", [], [])).toBe(true);
     } finally {
       RegExp.prototype.test = own.test;
       Array.prototype.some = own.some;
@@ -85,9 +85,9 @@ describe("review finding 2: every tool acts only on a page on a host the session
   test("the gate names the page's host when it refuses, and nothing when it allows", () => {
     const p = page();
     // The test's page is on this machine.
-    expect(p.gate([])).toBeNull();
+    expect(p.gate([], [])).toBeNull();
     p.allows = () => false;
-    expect(p.gate([])).toEqual({ blocked: location.host });
+    expect(p.gate([], [])).toEqual({ blocked: location.host });
   });
 });
 

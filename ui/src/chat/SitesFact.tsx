@@ -13,7 +13,9 @@ export function SitesFact({ session }: { session: string }) {
     <>
       <dt>Preview sites</dt>
       <dd className="remote-fact">
-        <span className="remote-state">Any site, always</span>
+        <span className="remote-state" title="All but your Anthropic account's sites, which no session's preview tools act on">
+          Any site, always
+        </span>
         <button
           type="button"
           className="panel-link"

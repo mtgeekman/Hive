@@ -35,19 +35,29 @@
     return web && (h === "localhost" || this.endsIn(h, ".localhost") || h === "127.0.0.1" || h === "[::1]");
   },
 
-  /** Whether a session may act on a document at `protocol` and `hostname`: one on this machine,
-   * one on a host the user allowed it (`hosts`, null for any host), or one that is no site's (a
-   * blank page, the browser's own error page). */
-  allows(protocol, hostname, hosts) {
-    if ((protocol !== "http:" && protocol !== "https:") || hosts === null || this.isLocal(protocol, hostname)) return true;
+  /** Whether `hostname` is one of the sites in `closed`, or a name under one, as core's
+   * `preview_tools::is_closed` reads a host. */
+  isClosed(hostname, closed) {
+    const h = this.undotted(hostname);
+    for (let i = 0; i < closed.length; i++) if (h === closed[i] || this.endsIn(h, "." + closed[i])) return true;
+    return false;
+  },
+
+  /** Whether a session may act on a document at `protocol` and `hostname`: one that is no site's
+   * (a blank page, the browser's own error page), never one on a site in `closed`, and otherwise
+   * one on this machine or on a host the user allowed it (`hosts`, null for any host). */
+  allows(protocol, hostname, hosts, closed) {
+    if (protocol !== "http:" && protocol !== "https:") return true;
+    if (this.isClosed(hostname, closed)) return false;
+    if (hosts === null || this.isLocal(protocol, hostname)) return true;
     const h = this.undotted(hostname);
     for (let i = 0; i < hosts.length; i++) if (this.undotted(hosts[i]) === h) return true;
     return false;
   },
 
   /** `null` when the session may act on this page, else the host it may not (review finding 2). */
-  gate(hosts) {
-    return this.allows(location.protocol, location.hostname, hosts) ? null : { blocked: location.host };
+  gate(hosts, closed) {
+    return this.allows(location.protocol, location.hostname, hosts, closed) ? null : { blocked: location.host };
   },
 
   /** The element a click or a typing names: a ref from read, a CSS selector, or a point. */
