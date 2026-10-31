@@ -112,8 +112,11 @@ struct Rig {
     /// Each project's notes as an accepted proposal left them (Phase 7b.7).
     notes: Vec<(String, ProjectNotes)>,
     /// The environment each process started with, in order (Phase 7b.10).
-    started_with: Arc<Mutex<Vec<Vec<(OsString, OsString)>>>>,
+    started_with: Arc<Mutex<Vec<ChildEnv>>>,
 }
+
+/// A child's environment as the engine set it.
+type ChildEnv = Vec<(OsString, OsString)>;
 
 impl Rig {
     /// An engine whose processes replay `plan` in the order they start. `agents` is what
