@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use hive_core::render::{LAST_REPLY_BYTES, SessionFacts, SideJob};
+use hive_core::render::{LAST_REPLY_BYTES, SessionFacts, SideJob, Skill};
 use hive_core::transcript::open::OpenTranscript;
 use serde_json::{Value, json};
 
@@ -244,6 +244,83 @@ fn a_command_after_a_skill_ends_its_turn() {
         "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>",
     );
     assert_eq!(states(&facts(&s)), [("doc-reconcile", "done")]);
+}
+
+/// What the CLI writes when a background job ends.
+const NOTICE: &str = "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>t9</tool-use-id>\n<status>completed</status>\n<summary>The build finished</summary>\n</task-notification>";
+
+fn skill_turn(lines: &Lines) -> (Vec<String>, bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = lines.write(tmp.path());
+    let open = OpenTranscript::open(&path).unwrap();
+    let Some(Skill::Turn(turn)) = open.model().skill("t1", None) else {
+        panic!("the session's skill shows its turn");
+    };
+    (
+        turn.items.iter().map(|i| i.id.clone()).collect(),
+        turn.ended,
+    )
+}
+
+/// Item 88: a background job's notice written as a line of the user's starts a turn of its own, so
+/// the skill before it has ended, in the facts and on its sheet alike.
+#[test]
+fn a_notice_that_starts_a_turn_ends_the_skill_before_it() {
+    let mut s = Lines {
+        lines: Vec::new(),
+        second: 0,
+    };
+    s.prompt("p1", None, "review the diff");
+    s.skill(1, "p1", "code-review", false);
+    s.reply(
+        "a2",
+        "r1",
+        json!([{"type": "text", "text": "Waiting on the build."}]),
+    );
+    assert_eq!(states(&facts(&s)), [("code-review", "started")]);
+    assert!(!skill_turn(&s).1);
+
+    s.prompt("n1", Some("a2"), NOTICE);
+    s.reply("a3", "n1", json!([{"type": "text", "text": "It passed."}]));
+    assert_eq!(states(&facts(&s)), [("code-review", "done")]);
+    let (items, ended) = skill_turn(&s);
+    assert!(ended);
+    assert!(
+        !items.iter().any(|id| id.contains("m-a3")),
+        "the new turn is not the skill's: {items:?}"
+    );
+}
+
+/// Item 88: one queued while the session was busy joins the turn that runs (p23's rule for a
+/// message), so the skill goes on.
+#[test]
+fn a_notice_queued_while_the_session_works_joins_its_turn() {
+    let mut s = Lines {
+        lines: Vec::new(),
+        second: 0,
+    };
+    s.prompt("p1", None, "review the diff");
+    s.skill(1, "p1", "code-review", false);
+    s.queued("q1", "r1", NOTICE);
+    s.reply("a2", "q1", json!([{"type": "text", "text": "Reviewed."}]));
+    assert_eq!(states(&facts(&s)), [("code-review", "started")]);
+    let (items, ended) = skill_turn(&s);
+    assert!(!ended);
+    assert!(items.iter().any(|id| id.contains("m-a2")), "{items:?}");
+}
+
+/// Item 88: a skill loaded in the turn a notice started runs until that turn ends.
+#[test]
+fn a_skill_in_the_turn_a_notice_started_is_running() {
+    let mut s = Lines {
+        lines: Vec::new(),
+        second: 0,
+    };
+    s.prompt("p1", None, "watch the build");
+    s.reply("a0", "p1", json!([{"type": "text", "text": "Watching."}]));
+    s.prompt("n1", Some("a0"), NOTICE);
+    s.skill(1, "n1", "doc-reconcile", false);
+    assert_eq!(states(&facts(&s)), [("doc-reconcile", "started")]);
 }
 
 /// The last message is the newest reply's text, cut at a character boundary.

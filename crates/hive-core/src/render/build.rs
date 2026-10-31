@@ -283,6 +283,8 @@ pub struct Transcript {
     tool_owner: HashMap<u32, Key>,
     /// Tool-use id to the newest task notification that names it.
     endings: HashMap<u32, usize>,
+    /// A Skill call's id to the earliest line holding the instructions it loaded.
+    instructions: HashMap<u32, usize>,
     /// A subagent's id to the tool call that started it, and where that call's result is: the
     /// earliest result that names it (`agentId`).
     agent_calls: HashMap<u32, (u32, u64)>,
@@ -521,6 +523,16 @@ impl Transcript {
                 touched.keys.insert(owner);
             }
         }
+        if let RecBody::Instructions(found) = &self.recs[index].body
+            && self.instructions.get(&found.0) == Some(&index)
+        {
+            // The earliest copy still read holds them now; this one is already out of `by_pos`.
+            let tool = found.0;
+            match self.earliest_instructions(tool) {
+                Some(n) => self.instructions.insert(tool, n),
+                None => self.instructions.remove(&tool),
+            };
+        }
         // A retired copy is never read again; keep its slot, not its content (a hand-back's list
         // skips it, and the earlier copy files itself).
         self.recs[index].body = RecBody::Hidden;
@@ -588,6 +600,16 @@ impl Transcript {
             }
         }
         let pos = self.recs[index].pos;
+        if let RecBody::Instructions(found) = &self.recs[index].body {
+            let tool = found.0;
+            let earlier = self
+                .instructions
+                .get(&tool)
+                .is_some_and(|&n| self.recs[n].pos < pos);
+            if !earlier {
+                self.instructions.insert(tool, index);
+            }
+        }
         for (tool, agent) in agents {
             let agent = self.names.id(&agent);
             self.name_agent(agent, tool, pos, touched);
@@ -1351,7 +1373,8 @@ impl Transcript {
     }
 
     /// Whether item `key` ends the turn before it: a prompt typed (a message sent while a turn
-    /// ran joins that turn, p23) or a command. One rule for the facts' skills and a skill's turn;
+    /// ran joins that turn, p23), a background job's notice that starts a turn, or a command. One
+    /// rule for the facts' skills and a skill's turn;
     /// a prompt edited away later was still typed after the turn (the facts skip abandoned items
     /// before they ask).
     fn ends_turn(&self, key: Key) -> bool {
@@ -1360,9 +1383,23 @@ impl Transcript {
         };
         match (key, &self.recs[first].body) {
             (Key::Line(_), RecBody::Prompt(prompt)) => !prompt.queued,
+            // A background job's notice written as a line of the user's starts a turn of its own;
+            // one queued while the session was busy joins the turn running (1,397 of 1,459 such
+            // lines follow a finished turn, and 1,094 of 1,164 queued ones a tool's result, in the
+            // user's transcripts on 2026-10-31).
+            (Key::Line(_), RecBody::Notice(notice)) => {
+                notice.kind == "task" && self.recs[first].role == Role::User
+            }
             (Key::Command(_), _) => true,
             _ => false,
         }
+    }
+
+    /// The earliest line still read holding the instructions Skill call `tool` loaded.
+    fn earliest_instructions(&self, tool: u32) -> Option<usize> {
+        self.by_pos.values().copied().find(
+            |&r| matches!(&self.recs[r].body, RecBody::Instructions(found) if found.0 == tool),
+        )
     }
 
     /// What the Skill call `id` ran, as far as the history has been read: the fork its result
@@ -1394,12 +1431,11 @@ impl Transcript {
                 items.push(self.item(k));
             }
         }
-        // Looked for only when a skill's sheet asks: the earliest copy is the one kept.
         let instructions = self
-            .by_pos
-            .values()
-            .find_map(|&r| match &self.recs[r].body {
-                RecBody::Instructions(found) if found.0 == tool => Some(found.1.clone()),
+            .instructions
+            .get(&tool)
+            .and_then(|&r| match &self.recs[r].body {
+                RecBody::Instructions(found) => Some(found.1.clone()),
                 _ => None,
             });
         Some(Skill::Turn(SkillTurn {
