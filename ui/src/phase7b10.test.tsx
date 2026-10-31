@@ -138,6 +138,7 @@ describe("a link to a published artifact", () => {
     expect(isCanvas(design)).toBe(true);
     expect(isCanvas(web(CANVAS_HOST, "/settings"))).toBe(false);
     expect(isCanvas(web(CANVAS_HOST, "/artifact"))).toBe(false);
+    expect(isCanvas(web(CANVAS_HOST, "/artifact/"))).toBe(false);
     expect(isCanvas(web(`not${CANVAS_HOST}`, "/artifact/abc"))).toBe(false);
     expect(isCanvas(web(`${CANVAS_HOST}.docs.example`, "/artifact/abc"))).toBe(false);
     expect(isCanvas(web("docs.example", `/${CANVAS_HOST}/artifact/abc`))).toBe(false);
@@ -211,5 +212,54 @@ describe("a link to a published artifact", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Open in browser" }));
     await waitFor(() => expect(opened()).toEqual([`openLink ${canvas}`]));
     expect(tabs()).toEqual([]);
+  });
+});
+
+describe("a card for the CLI's Artifact tool", () => {
+  const input = (fields: Record<string, unknown>) => JSON.stringify({ __artifactPlanConsentAsk: false, ...fields });
+  const file = "C:\\scratch\\page.html";
+
+  test("says a publish goes to claude.ai, with the title and the file", () => {
+    expect(artifactCard("Artifact", input({ title: "Launch notes", file_path: file }))).toEqual({
+      title: "Claude wants to publish to claude.ai",
+      subject: `Launch notes\n${file}`,
+    });
+    expect(artifactCard("Artifact", input({ action: "publish", file_path: file }))?.title).toBe("Claude wants to publish to claude.ai");
+    expect(artifactCard("Artifact", input({ file_path: file }))?.subject).toBe(file);
+  });
+
+  test("says which page an update replaces", () => {
+    const url = web(CANVAS_HOST, "/artifact/abc");
+    expect(artifactCard("Artifact", input({ file_path: file, url }))?.subject).toBe(`${file}\nUpdates ${url}`);
+  });
+
+  test("says a delete plainly, and what it deletes", () => {
+    const url = web(CANVAS_HOST, "/artifact/abc");
+    expect(artifactCard("Artifact", input({ action: "delete", url }))).toEqual({ title: "Claude wants to delete from claude.ai", subject: url });
+  });
+
+  test("leaves any other action, a cut preview and any other tool to the plain card", () => {
+    expect(artifactCard("Artifact", input({ action: "pin", url: "x" }))).toBeNull();
+    expect(artifactCard("Artifact", '{"file_path":"cut')).toBeNull();
+    expect(artifactCard("Bash", input({ title: "x", file_path: file }))).toBeNull();
+  });
+
+  test("shows it, with none of the tool's own fields, and Allow answers as any card", async () => {
+    await openCinder();
+    let card = null as unknown as ReturnType<Fake["live"]["ask"]>;
+    act(() => {
+      card = fake.live.ask(session, "x");
+    });
+    await screen.findByRole("region", { name: "Claude wants to run a command" });
+    const state = useHive.getState().live[session]!;
+    act(() =>
+      fake.live.emitState({ ...state, revision: state.revision + 1, cards: [{ ...card, tool: "Artifact", input: input({ title: "Launch notes", file_path: file }) }] }),
+    );
+    const shown = await screen.findByRole("region", { name: "Claude wants to publish to claude.ai" });
+    expect(shown.textContent).toContain("Launch notes");
+    expect(shown.textContent).toContain(file);
+    expect(shown.textContent).not.toContain("__artifact");
+    fireEvent.click(within(shown).getByRole("button", { name: "Allow once" }));
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("answer"))).toEqual([`answer ${session} ${card.requestId} allow`]));
   });
 });

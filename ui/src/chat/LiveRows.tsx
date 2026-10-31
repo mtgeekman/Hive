@@ -16,7 +16,7 @@ import type {
   SiteCard,
 } from "../generated/core";
 import { useHive } from "../store";
-import { answerText, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
+import { answerText, artifactCard, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
 
 /** What Skip tells the model: a question card is skipped with a deny carrying this. */
@@ -306,11 +306,13 @@ function proposalTitle(change: Proposed): string {
 function PermissionRow({ session, card }: { session: string; card: PermissionCard }) {
   const answer = useHive((s) => s.answer);
   const now = useNow();
-  const subject = cardSubject(card.input);
+  const artifact = artifactCard(card.tool, card.input);
+  const title = artifact?.title ?? cardTitle(card.tool);
+  const subject = artifact?.subject ?? cardSubject(card.input);
   return (
-    <section className="permission-card" aria-label={cardTitle(card.tool)}>
+    <section className="permission-card" aria-label={title}>
       <div className="card-head">
-        <span className="card-title">{cardTitle(card.tool)}</span>
+        <span className="card-title">{title}</span>
         <span className="card-waited mono">{waited(card.sinceMs, now)}</span>
       </div>
       <pre className="card-subject mono">{subject}</pre>

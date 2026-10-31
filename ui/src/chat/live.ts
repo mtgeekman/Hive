@@ -257,6 +257,29 @@ export function cardSubject(input: string): string {
   return input;
 }
 
+/**
+ * The heading and subject of a card on the CLI's Artifact tool, when it publishes or deletes
+ * (Phase 7b.10, item 62, decided 2026-10-30): what goes to the user's account on claude.ai says so
+ * plainly, and the tool's own fields stay out of it. `null` is the plain card: any other action,
+ * any other tool, or a preview cut short.
+ */
+export function artifactCard(tool: string, input: string): { title: string; subject: string } | null {
+  if (tool !== "Artifact") return null;
+  let value: Record<string, unknown>;
+  try {
+    value = JSON.parse(input) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const said = (key: string) => (typeof value[key] === "string" && value[key] ? value[key] : null);
+  const url = said("url");
+  const action = said("action") ?? "publish";
+  if (action === "delete") return { title: "Claude wants to delete from claude.ai", subject: url ?? input };
+  if (action !== "publish") return null;
+  const lines = [said("title"), said("file_path"), url && `Updates ${url}`].filter((line) => line !== null);
+  return { title: "Claude wants to publish to claude.ai", subject: lines.join("\n") || input };
+}
+
 /** The card's heading. */
 export function cardTitle(tool: string): string {
   switch (tool) {
