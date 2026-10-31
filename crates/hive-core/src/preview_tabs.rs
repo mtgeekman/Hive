@@ -125,6 +125,8 @@ pub fn may_wake(url: &str, hosts: &Hosts) -> Result<(), String> {
 /// not from a page on a closed site, which is the user's, with what they have not saved (7b.10
 /// review finding 1). Any other page, as before.
 pub fn may_replace(url: &str) -> Result<(), String> {
+    // A `blob:` page has no host of its own: it is on the site that made it (item 93).
+    let url = url.strip_prefix("blob:").unwrap_or(url);
     match preview_tools::host(url) {
         Some(host) if preview_tools::is_closed(url) => Err(format!(
             "That tab is on {host}, where the user's Anthropic account signs in, and the preview \

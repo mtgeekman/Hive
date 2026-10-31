@@ -55,9 +55,40 @@
     return false;
   },
 
+  /** The protocol, hostname and host of an origin such as `https://claude.ai:8443`, read by its
+   * characters alone; `null` when it names no place (a blank page's is the word `null`). */
+  placeIn(origin) {
+    let at = 0;
+    while (at < origin.length && origin[at] !== ":") at++;
+    if (origin[at + 1] !== "/" || origin[at + 2] !== "/") return null;
+    let protocol = "";
+    for (let i = 0; i <= at; i++) protocol += origin[i];
+    let host = "";
+    let hostname = "";
+    let bracket = false;
+    let named = true;
+    for (let i = at + 3; i < origin.length; i++) {
+      const c = origin[i];
+      if (c === "[") bracket = true;
+      if (c === "]") bracket = false;
+      if (c === ":" && !bracket) named = false;
+      host += c;
+      if (named) hostname += c;
+    }
+    return { protocol, hostname, host };
+  },
+
+  /** Where this document is for the gate: its own address, or, for one with no host of its own (a
+   * `blob:` page, or a blank one a site opened), the origin that made it (7b.10 re-review 9). */
+  place() {
+    if (location.protocol === "http:" || location.protocol === "https:") return location;
+    return this.placeIn(location.origin) || location;
+  },
+
   /** `null` when the session may act on this page, else the host it may not (review finding 2). */
   gate(hosts, closed) {
-    return this.allows(location.protocol, location.hostname, hosts, closed) ? null : { blocked: location.host };
+    const at = this.place();
+    return this.allows(at.protocol, at.hostname, hosts, closed) ? null : { blocked: at.host };
   },
 
   /** The element a click or a typing names: a ref from read, a CSS selector, or a point. */

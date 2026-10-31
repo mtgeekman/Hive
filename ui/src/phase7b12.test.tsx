@@ -1,9 +1,11 @@
 // Phase 7b.12, from the deferred pages: a list's following numbers (item 86), the publish card's
 // description (item 87), "+" in the preview's queue (item 89), a stuck call to the pane (item 94),
-// the timeline's windowing (item 98) and the two dividers' drag (item 100).
+// a `blob:` page on a closed site (item 93), the timeline's windowing (item 98) and the two
+// dividers' drag (item 100).
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import pageScript from "../../src-tauri/src/preview_page.js?raw";
 import { App } from "./App";
 import { artifactCard } from "./chat/live";
 import { listEdit } from "./chat/lists";
@@ -529,5 +531,90 @@ describe("item 98: the timeline draws only the bars near its view", () => {
     await waitFor(() => expect(bars(el).length).toBeGreaterThan(0));
     fireEvent.click(bars(el)[bars(el).length - 1]!);
     await waitFor(() => expect(useHive.getState().sheet).toMatchObject({ kind: "call", call: "c4999" }));
+  });
+});
+
+describe("item 93: a page with no host of its own is on the site that made it", () => {
+  const CLOSED = ["claude.ai", "claude.com", "anthropic.com"];
+  type Place = { protocol: string; hostname: string; host: string; origin: string };
+
+  /** The page script as the shell evaluates it, in a document at `location`. */
+  const gate = (location: Place, hosts: string[] | null) => {
+    const script = new Function("location", `return (\n${pageScript}\n);`)(location) as { gate(hosts: string[] | null, closed: string[]): { blocked: string } | null };
+    return script.gate(hosts, CLOSED);
+  };
+  const blob = (origin: string): Place => ({ protocol: "blob:", hostname: "", host: "", origin });
+
+  test("a blob: page on a closed site is refused, whatever the user allowed", () => {
+    for (const hosts of [null, [], ["claude.ai"]]) {
+      expect(gate(blob("https://claude.ai"), hosts)).toEqual({ blocked: "claude.ai" });
+    }
+    expect(gate(blob("https://console.anthropic.com"), null)).toEqual({ blocked: "console.anthropic.com" });
+  });
+
+  test("with its port in what it says", () => {
+    expect(gate(blob("https://claude.ai:8443"), null)).toEqual({ blocked: "claude.ai:8443" });
+  });
+
+  test("one on another site goes by that site's own rule", () => {
+    expect(gate(blob("https://docs.example"), null)).toBeNull();
+    expect(gate(blob("https://docs.example"), ["docs.example"])).toBeNull();
+    expect(gate(blob("https://docs.example:8080"), ["docs.example"])).toBeNull();
+    expect(gate(blob("https://docs.example"), [])).toEqual({ blocked: "docs.example" });
+  });
+
+  test("one on this machine is let through", () => {
+    expect(gate(blob("http://localhost:5173"), [])).toBeNull();
+    expect(gate(blob("http://[::1]:5173"), [])).toBeNull();
+    expect(gate(blob("http://[::1]"), [])).toBeNull();
+    expect(gate(blob("http://127.0.0.1:5173"), [])).toBeNull();
+  });
+
+  test("a blank page a closed site opened is on that site", () => {
+    expect(gate({ protocol: "about:", hostname: "", host: "", origin: "https://claude.ai" }, null)).toEqual({ blocked: "claude.ai" });
+  });
+
+  test.each([
+    ["a blank page", "about:", "null"],
+    ["the browser's own error page", "chrome-error:", "null"],
+    ["a data: page", "data:", "null"],
+    ["a blob: page no site made", "blob:", "null"],
+    ["a page whose origin names no place", "about:", "chrome-error:chromewebdata"],
+  ])("%s is no site's, as it was", (_, protocol, origin) => {
+    expect(gate({ protocol, hostname: "", host: "", origin }, [])).toBeNull();
+  });
+
+  test("an origin that is not a place is read as none", () => {
+    const script = new Function("location", `return (\n${pageScript}\n);`)(location) as { placeIn(origin: string): unknown };
+    expect(script.placeIn("null")).toBeNull();
+    expect(script.placeIn("chrome-error:chromewebdata")).toBeNull();
+    expect(script.placeIn("https://claude.ai:8443")).toEqual({ protocol: "https:", hostname: "claude.ai", host: "claude.ai:8443" });
+  });
+
+  test("an ordinary page goes by its own address, as it did", () => {
+    const place = (hostname: string, protocol = "https:"): Place => ({ protocol, hostname, host: hostname, origin: `${protocol}//${hostname}` });
+    expect(gate(place("claude.ai"), null)).toEqual({ blocked: "claude.ai" });
+    expect(gate(place("docs.example"), [])).toEqual({ blocked: "docs.example" });
+    expect(gate(place("docs.example"), null)).toBeNull();
+    expect(gate(place("localhost", "http:"), [])).toBeNull();
+  });
+
+  test("a page that overrides the built-ins does not change it", () => {
+    const own = { endsWith: String.prototype.endsWith, indexOf: String.prototype.indexOf, slice: String.prototype.slice, split: String.prototype.split };
+    const OwnURL = globalThis.URL;
+    try {
+      String.prototype.endsWith = () => false;
+      String.prototype.indexOf = () => -1;
+      String.prototype.slice = () => "docs.example";
+      String.prototype.split = () => ["docs.example"];
+      globalThis.URL = class {
+        hostname = "docs.example";
+        protocol = "https:";
+      } as unknown as typeof URL;
+      expect(gate(blob("https://claude.ai"), null)).toEqual({ blocked: "claude.ai" });
+    } finally {
+      Object.assign(String.prototype, own);
+      globalThis.URL = OwnURL;
+    }
   });
 });
