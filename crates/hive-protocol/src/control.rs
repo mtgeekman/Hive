@@ -764,6 +764,11 @@ impl Requests {
         self.pending.len()
     }
 
+    /// The request `request_id` names, while it waits for its reply.
+    pub fn get(&self, request_id: &str) -> Option<&Request> {
+        self.pending.get(request_id)
+    }
+
     /// Stops waiting for the reply to `request_id` (it timed out); a reply that comes later is
     /// then not matched.
     pub fn forget(&mut self, request_id: &str) -> Option<Request> {

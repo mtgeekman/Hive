@@ -383,10 +383,48 @@ impl LiveSession {
         vec![self.ask(Request::RemoteControl { enabled, name }, now)]
     }
 
-    /// A request to turn Remote Control on that failed or got no answer leaves it off.
+    /// A request to turn Remote Control on that failed leaves it off.
     fn remote_failed(&mut self, request: &Request) {
         if matches!(request, Request::RemoteControl { enabled: true, .. }) {
             self.state.remote = None;
+        }
+    }
+
+    /// A request to turn Remote Control on with no answer yet leaves it off, unless the bridge has
+    /// spoken: then the CLI heard it, and only the link is still to come.
+    fn remote_unanswered(&mut self, request: &Request) {
+        if matches!(request, Request::RemoteControl { enabled: true, .. })
+            && self
+                .state
+                .remote
+                .as_ref()
+                .is_some_and(|r| r.state == "starting")
+        {
+            self.state.remote = None;
+        }
+    }
+
+    /// The CLI's yes to a Remote Control request, with the link when it gave one Hive can read.
+    fn remote_answered(&mut self, request: &Request, url: Option<String>) {
+        match request {
+            // The bridge said it ended before this reply came: over is over.
+            Request::RemoteControl { enabled: true, .. }
+                if self.remote_off && self.state.remote.is_none() => {}
+            Request::RemoteControl { enabled: true, .. } => {
+                let remote = self.state.remote.get_or_insert_with(|| Remote {
+                    state: "starting".into(),
+                    url: None,
+                    detail: None,
+                });
+                remote.url = url.filter(|url| !url.is_empty());
+                // The bridge says ready before the reply comes (p35); without it, the link in hand
+                // is ready.
+                if remote.state == "starting" {
+                    remote.state = "ready".into();
+                }
+            }
+            Request::RemoteControl { enabled: false, .. } => self.state.remote = None,
+            _ => {}
         }
     }
 
@@ -585,27 +623,11 @@ impl LiveSession {
                     request.subtype()
                 );
                 self.context_failed(&request, &why);
+                // A yes all the same, though what came with it cannot be read (item 91).
+                self.remote_answered(&request, None);
                 self.state.notice = Some(why);
             }
-            Reply::RemoteControl(info) => match request {
-                // The bridge said it ended before this reply came: over is over.
-                Request::RemoteControl { enabled: true, .. }
-                    if self.remote_off && self.state.remote.is_none() => {}
-                Request::RemoteControl { enabled: true, .. } => {
-                    let remote = self.state.remote.get_or_insert_with(|| Remote {
-                        state: "starting".into(),
-                        url: None,
-                        detail: None,
-                    });
-                    remote.url = info.session_url.filter(|url| !url.is_empty());
-                    // The bridge says ready before the reply comes (p35); without it, the link
-                    // in hand is ready.
-                    if remote.state == "starting" {
-                        remote.state = "ready".into();
-                    }
-                }
-                _ => self.state.remote = None,
-            },
+            Reply::RemoteControl(info) => self.remote_answered(&request, info.session_url),
             Reply::ContextUsage(usage) => return vec![Effect::Context(Box::new(usage))],
             Reply::Interrupt { .. } | Reply::McpStatus(_) => {}
         }
@@ -1172,10 +1194,16 @@ impl LiveSession {
             .collect();
         for id in late {
             self.asked.remove(&id);
-            if let Some(request) = self.requests.forget(&id) {
+            // A late answer to Remote Control still says where it stands, and brings the link
+            // (item 90): the request is waited on until the process ends. Any other is forgotten.
+            let request = match self.requests.get(&id) {
+                Some(request @ Request::RemoteControl { .. }) => Some(request.clone()),
+                _ => self.requests.forget(&id),
+            };
+            if let Some(request) = request {
                 // Timed out, it no longer holds what waited on it (review RV1).
                 self.settled(&request);
-                self.remote_failed(&request);
+                self.remote_unanswered(&request);
                 let why = format!(
                     "The CLI did not answer Hive's {} request within {} s.",
                     request.subtype(),

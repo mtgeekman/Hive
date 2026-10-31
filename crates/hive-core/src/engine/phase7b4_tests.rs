@@ -130,12 +130,204 @@ fn a_bridge_word_after_an_unanswered_turn_on_still_shows() {
     let now = Instant::now();
     let mut s = LiveSession::new("s", now);
     asked(&mut s, true, now);
-    s.on_event(bridge("ready"), now);
     s.tick(now + Duration::from_secs(60), Duration::from_secs(30));
     assert_eq!(state(&s), None);
     s.on_event(bridge("connected"), now);
     assert_eq!(state(&s), Some(("connected".into(), None)));
     assert!(s.slot().remote, "the warm pool keeps it");
+}
+
+/// Item 90: the bridge has spoken, so the CLI heard the turn-on: at the timeout it is still on.
+#[test]
+fn a_turn_on_with_no_reply_stays_on_once_the_bridge_has_spoken() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    asked(&mut s, true, now);
+    s.on_event(bridge("connected"), now);
+    s.tick(now + Duration::from_secs(60), Duration::from_secs(30));
+    assert_eq!(state(&s), Some(("connected".into(), None)));
+    assert!(s.slot().remote, "the warm pool keeps it");
+    assert!(
+        s.state
+            .notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("did not answer"),
+        "the link it has not brought is why it says so: {:?}",
+        s.state.notice
+    );
+}
+
+/// Item 90: nor does the timeout end what a later reply can say.
+#[test]
+fn a_late_reply_to_a_turn_on_brings_its_link_whether_or_not_the_bridge_spoke() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(bridge("ready"), now);
+    s.tick(later, Duration::from_secs(30));
+    s.on_event(linked(&id), later);
+    assert_eq!(state(&s), Some(("ready".into(), Some(LINK.into()))));
+
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.tick(later, Duration::from_secs(30));
+    assert_eq!(state(&s), None, "starting, it reads as off at the timeout");
+    s.on_event(linked(&id), later);
+    assert_eq!(state(&s), Some(("ready".into(), Some(LINK.into()))));
+    assert!(s.slot().remote);
+}
+
+/// Item 90: it times out once: a request kept for its late reply says nothing more at each tick.
+#[test]
+fn a_kept_request_times_out_once() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    asked(&mut s, true, now);
+    s.on_event(bridge("ready"), now);
+    s.tick(now + Duration::from_secs(60), Duration::from_secs(30));
+    s.state.notice = None;
+    s.tick(now + Duration::from_secs(120), Duration::from_secs(30));
+    assert_eq!(s.state.notice, None);
+}
+
+/// Item 90: a late yes to a turn-off takes it off, and one the user has since turned off stays so.
+#[test]
+fn a_late_reply_to_a_turn_off_takes_it_off_and_a_late_turn_on_after_it_does_nothing() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    let (off, _) = asked(&mut s, false, now);
+    s.tick(later, Duration::from_secs(30));
+    assert_eq!(
+        state(&s),
+        Some(("ready".into(), Some(LINK.into()))),
+        "off, it stays as it is until the CLI agrees"
+    );
+    s.on_event(
+        reply(&off, json!({"subtype": "success", "response": {}})),
+        later,
+    );
+    assert_eq!(state(&s), None);
+
+    let mut s = LiveSession::new("s", now);
+    let (on, _) = asked(&mut s, true, now);
+    s.tick(later, Duration::from_secs(30));
+    let (off, _) = asked(&mut s, false, later);
+    s.on_event(
+        reply(&off, json!({"subtype": "success", "response": {}})),
+        later,
+    );
+    s.on_event(linked(&on), later);
+    assert_eq!(state(&s), None, "the user's last word was off");
+}
+
+/// Item 90: the requests that have nothing to say later are still forgotten.
+#[test]
+fn a_late_reply_to_any_other_request_is_not_matched() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let effects = s.set_model("opus", now);
+    let [Effect::Send(hive_protocol::Outbound::Request { request_id, .. })] = effects.as_slice()
+    else {
+        panic!("{effects:?}");
+    };
+    let id = request_id.clone();
+    s.tick(now + Duration::from_secs(60), Duration::from_secs(30));
+    s.on_event(
+        reply(&id, json!({"subtype": "success", "response": {}})),
+        now + Duration::from_secs(60),
+    );
+    assert_ne!(
+        s.state.model.as_deref(),
+        Some("opus"),
+        "its reply is unmatched"
+    );
+}
+
+/// Item 91: a yes in a shape Hive cannot read is a yes, not "starting" for the process's life.
+#[test]
+fn a_turn_ons_reply_of_a_changed_shape_is_on_with_no_link_and_says_why() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(
+        reply(&id, json!({"subtype": "success", "response": 7})),
+        now,
+    );
+    assert_eq!(state(&s), Some(("ready".into(), None)));
+    assert!(s.slot().remote);
+    assert!(
+        s.state
+            .notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("could not read"),
+        "{:?}",
+        s.state.notice
+    );
+}
+
+/// Item 91: the bridge's word is kept, and over is still over.
+#[test]
+fn a_changed_shape_keeps_the_bridges_word_and_does_not_undo_an_end() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(bridge("connected"), now);
+    s.on_event(
+        reply(&id, json!({"subtype": "success", "response": 7})),
+        now,
+    );
+    assert_eq!(state(&s), Some(("connected".into(), None)));
+
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(bridge("policy_disabled"), now);
+    s.on_event(
+        reply(&id, json!({"subtype": "success", "response": 7})),
+        now,
+    );
+    assert_eq!(state(&s), None);
+}
+
+/// Item 91: a turn-off's yes in a changed shape takes it off, as any yes does.
+#[test]
+fn a_turn_offs_reply_of_a_changed_shape_takes_it_off() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    let (off, _) = asked(&mut s, false, now);
+    s.on_event(
+        reply(&off, json!({"subtype": "success", "response": 7})),
+        now,
+    );
+    assert_eq!(state(&s), None);
+    assert!(!s.slot().remote);
+}
+
+/// Item 91: a changed shape on any other request leaves Remote Control as it is.
+#[test]
+fn a_changed_shape_elsewhere_leaves_remote_control_alone() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    let effects = s.read_context(now);
+    let Some(Effect::Send(hive_protocol::Outbound::Request { request_id, .. })) = effects.first()
+    else {
+        panic!("{effects:?}");
+    };
+    let read = request_id.clone();
+    s.on_event(
+        reply(&read, json!({"subtype": "success", "response": 7})),
+        now,
+    );
+    assert_eq!(state(&s), Some(("ready".into(), Some(LINK.into()))));
 }
 
 /// Re-review 2: over is over, and a later word does not bring it back.
