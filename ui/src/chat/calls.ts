@@ -164,21 +164,41 @@ export function axis(
     x += ((end - start) / 1000) * scale;
     t = end;
   }
-  const at = (ms: number) => {
-    let segment = segments[0];
-    for (const s of segments) {
-      if (s.t <= ms) segment = s;
-      else break;
+  // The last stretch that begins at or before a place, else the first: both `t` and `x` only grow.
+  const stretchAt = (begun: (s: (typeof segments)[number]) => boolean) => {
+    let low = 0;
+    let high = segments.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (begun(segments[middle]!)) low = middle + 1;
+      else high = middle;
     }
+    return segments[Math.max(low - 1, 0)];
+  };
+  const at = (ms: number) => {
+    const segment = stretchAt((s) => s.t <= ms);
     return segment ? segment.x + ((ms - segment.t) / 1000) * segment.rate : 0;
   };
   const timeAt = (px: number) => {
-    let segment = segments[0];
-    for (const s of segments) {
-      if (s.x <= px) segment = s;
-      else break;
-    }
+    const segment = stretchAt((s) => s.x <= px);
     return segment ? segment.t + ((px - segment.x) / segment.rate) * 1000 : 0;
   };
   return { x: at, timeAt, width: x, gaps };
+}
+
+/** A stretch of the timeline, in pixels from its start. */
+export type Stretch = { from: number; to: number };
+
+/** All of the timeline, drawn when the view has no width: it is not laid out, so nothing is known of it. */
+export const WHOLE: Stretch = { from: -Infinity, to: Infinity };
+
+/**
+ * What to draw around a view `width` wide at `left` (item 98): `drawn` while the view is still half
+ * a view inside it, else a view past the view each way. So a scroll finds its bars there, and draws
+ * anew only every half a view or so.
+ */
+export function drawnNear(drawn: Stretch | null, left: number, width: number): Stretch {
+  if (width === 0) return WHOLE;
+  if (drawn !== null && drawn !== WHOLE && left - width / 2 >= drawn.from && left + (width * 3) / 2 <= drawn.to) return drawn;
+  return { from: left - width, to: left + width * 2 };
 }

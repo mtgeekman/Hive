@@ -8,7 +8,7 @@ import { useNow } from "../clock";
 import type { CallRecord } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { type CallsView, useHive } from "../store";
-import { axis, lanes, layoutOf, stillRunning, took, totals } from "./calls";
+import { axis, drawnNear, lanes, layoutOf, type Stretch, stillRunning, took, totals } from "./calls";
 import { duration, span } from "./format";
 import { callName } from "./Inspector";
 
@@ -21,6 +21,8 @@ const GAP_PX = 40;
 const LANE_PX = 24;
 /** Pixels from the timeline's end that still count as "at the end". */
 const AT_END_WITHIN = 8;
+/** The narrowest a bar is drawn, in pixels. */
+const BAR_MIN = 3;
 
 function outcome(call: CallRecord): string {
   if (call.failed) return "failed";
@@ -167,19 +169,45 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
   const placed = useMemo(() => lanes(calls, now, since), [calls, now, since]);
   const { x, timeAt, width, gaps } = useMemo(() => axis(placed, zoom, GAP_PX), [placed, zoom]);
   const rows = placed.reduce((most, p) => Math.max(most, p.lane + 1), 0);
+  const bars = useMemo(
+    () =>
+      placed.map((p) => {
+        const left = x(p.start);
+        return { p, left, width: Math.max(x(p.end) - left, BAR_MIN) };
+      }),
+    [placed, x],
+  );
   // It opens at its newest end and stays there as it grows or the zoom changes, as the
   // conversation does, until the reader scrolls away. Then a place stays as the calls are read
   // again, and a change of zoom keeps the moment in the middle of the view there.
   const field = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const middle = useRef<number | null>(null);
+  // Only the bars near the view are drawn, so a session's thousands of calls cost what its view
+  // holds (item 98). None until the view is measured: the field has its width without them.
+  const [drawn, setDrawn] = useState<Stretch | null>(null);
+  const measure = (el: HTMLElement) => {
+    const [left, view] = [el.scrollLeft, el.clientWidth];
+    setDrawn((now) => drawnNear(now, left, view));
+  };
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
     if (atEnd.current) el.scrollLeft = el.scrollWidth;
     else if (middle.current !== null) el.scrollLeft = x(middle.current) - el.clientWidth / 2;
     middle.current = null;
+    measure(el);
   }, [x, width]);
+  // A wider view (the window, the preview's divider) may show past what is drawn; scrolling says
+  // nothing of it.
+  const hasField = placed.length > 0;
+  useEffect(() => {
+    const el = field.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => measure(el));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasField]);
   const zoomTo = (z: number) => {
     const el = field.current;
     if (el && z !== zoom && !atEnd.current) middle.current = timeAt(el.scrollLeft + el.clientWidth / 2);
@@ -206,14 +234,16 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
         onScroll={(e) => {
           const el = e.currentTarget;
           atEnd.current = el.scrollWidth - el.clientWidth - el.scrollLeft <= AT_END_WITHIN;
+          measure(el);
         }}
       >
         <div className="timeline-field" style={{ width: Math.max(width, 1) + 8, height: rows * LANE_PX }}>
-          {gaps.map((g) => (
-            <span key={g.x} className="timeline-gap" style={{ left: g.x + GAP_PX / 2 }} title={`${span(g.seconds)} with no call running`} />
-          ))}
-          {placed.map((p) => {
-            const left = x(p.start);
+          {gaps
+            .filter((g) => drawn !== null && g.x + GAP_PX >= drawn.from && g.x <= drawn.to)
+            .map((g) => (
+              <span key={g.x} className="timeline-gap" style={{ left: g.x + GAP_PX / 2 }} title={`${span(g.seconds)} with no call running`} />
+            ))}
+          {bars.filter((b) => drawn !== null && b.left + b.width >= drawn.from && b.left <= drawn.to).map(({ p, left, width: wide }) => {
             const ms = took(p.call.started, p.call.ended);
             const outcome = ms !== null ? span(ms / 1000) : stillRunning(p.call.started, since) ? "running" : "no result";
             const label = `${callName(p.call.name)}${p.call.subject ? ` ${p.call.subject}` : ""}, ${outcome}`;
@@ -222,7 +252,7 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
                 key={p.call.id}
                 type="button"
                 className={`timeline-bar ${layoutOf(p.call.name)}${p.call.failed ? " failed" : ""}${p.call.ended === null ? " open" : ""}`}
-                style={{ left, top: p.lane * LANE_PX, width: Math.max(x(p.end) - left, 3) }}
+                style={{ left, top: p.lane * LANE_PX, width: wide }}
                 title={label}
                 aria-label={label}
                 onClick={() => open(p.call)}

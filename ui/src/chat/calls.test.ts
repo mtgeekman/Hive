@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from "vitest";
 import type { CallRecord } from "../generated/core";
-import { axis, frontMatter, lanes, layoutOf, mcpName, shapeOf, totals } from "./calls";
+import { axis, drawnNear, frontMatter, lanes, layoutOf, mcpName, shapeOf, totals, WHOLE } from "./calls";
 
 const at = (s: number) => new Date(Date.UTC(2026, 9, 23, 10, 0, 0) + s * 1000).toISOString();
 
@@ -120,5 +120,87 @@ describe("the timeline", () => {
     // Halfway across the gap is halfway through the pause it stands for.
     expect(timeAt(45)).toBeCloseTo(Date.parse(at(301.5)), 3);
     expect(x(timeAt(45))).toBeCloseTo(45, 6);
+  });
+});
+
+describe("the timeline on thousands of calls (item 98)", () => {
+  // A call of 1 s every 2 s, a long pause every 100 calls.
+  const many = Array.from({ length: 5000 }, (_, i) => {
+    const start = i * 2 + Math.floor(i / 100) * 1000;
+    return call(`c${i}`, "Read", start, start + 1);
+  });
+  const placed = lanes(many, 0, null);
+  const { x, timeAt, width, gaps } = axis(placed, 10, 40);
+
+  test("each call sits where the stretches before it put it", () => {
+    for (const i of [0, 1, 99, 100, 101, 2500, 4999]) {
+      // 20 px for each call before it, and each pause before it drawn 40 px, not 10.
+      const pauses = Math.floor(i / 100);
+      const start = i * 2 + pauses * 1000;
+      expect(x(Date.parse(at(start)))).toBeCloseTo(i * 20 + pauses * 30, 6);
+    }
+    expect(gaps).toHaveLength(49);
+    expect(width).toBeCloseTo(x(Date.parse(at(4999 * 2 + 49 * 1000 + 1))), 6);
+  });
+
+  test("a time and a place are found from each other, in calls and in gaps", () => {
+    for (const px of [0, 5, 19, 20, 1990, 2015, 2031, 50000, width]) {
+      expect(x(timeAt(px))).toBeCloseTo(px, 3);
+    }
+  });
+
+  test("a time before the first call and one after the last read on from the nearest stretch", () => {
+    const first = Date.parse(at(0));
+    expect(x(first - 1000)).toBeCloseTo(-10, 6);
+    const last = Date.parse(at(4999 * 2 + 49 * 1000 + 1));
+    expect(x(last + 1000)).toBeCloseTo(width + 10, 6);
+    expect(timeAt(-10)).toBeCloseTo(first - 1000, 3);
+  });
+
+  test("no calls sit at nothing", () => {
+    const none = axis([], 10, 40);
+    expect(none.x(5)).toBe(0);
+    expect(none.timeAt(5)).toBe(0);
+    expect(none.width).toBe(0);
+  });
+
+  test("calls made together at one moment sit at one place", () => {
+    const together = lanes([call("a", "Read", 0, 0), call("b", "Read", 0, 0), call("c", "Read", 5, 6)], 0, null);
+    const { x: at0, timeAt: time0 } = axis(together, 10, 100);
+    expect(at0(Date.parse(at(0)))).toBe(0);
+    expect(at0(Date.parse(at(5)))).toBe(50);
+    expect(time0(50)).toBe(Date.parse(at(5)));
+  });
+});
+
+describe("what the timeline draws around its view (item 98)", () => {
+  test("a view past the view each way", () => {
+    expect(drawnNear(null, 1000, 800)).toEqual({ from: 200, to: 2600 });
+  });
+
+  test("the same stretch while the view is half a view inside it", () => {
+    const drawn = { from: 200, to: 2600 };
+    expect(drawnNear(drawn, 1000, 800)).toBe(drawn);
+    expect(drawnNear(drawn, 600, 800)).toBe(drawn);
+    expect(drawnNear(drawn, 1400, 800)).toBe(drawn);
+  });
+
+  test("anew once it comes nearer an edge than that", () => {
+    const drawn = { from: 200, to: 2600 };
+    expect(drawnNear(drawn, 599, 800)).toEqual({ from: -201, to: 2199 });
+    expect(drawnNear(drawn, 1401, 800)).toEqual({ from: 601, to: 3001 });
+  });
+
+  test("a wider view asks for more", () => {
+    expect(drawnNear({ from: 200, to: 2600 }, 1000, 1400)).toEqual({ from: -400, to: 3800 });
+  });
+
+  test("a view of no width is not laid out: all of it", () => {
+    expect(drawnNear(null, 0, 0)).toBe(WHOLE);
+    expect(drawnNear({ from: 0, to: 10 }, 5000, 0)).toBe(WHOLE);
+  });
+
+  test("all of it is let go once the view has a width", () => {
+    expect(drawnNear(WHOLE, 1000, 800)).toEqual({ from: 200, to: 2600 });
   });
 });

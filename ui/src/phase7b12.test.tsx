@@ -10,6 +10,7 @@ import { listEdit } from "./chat/lists";
 import { inOrder, PANE_CALL_MS, PANE_STUCK } from "./chat/Preview";
 import { useGrip } from "./chat/useGrip";
 import { createFake, type Fake } from "./fake";
+import type { CallRecord } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -256,7 +257,7 @@ describe("item 94: a call the shell never answers holds the pane's queue only fo
   });
 
   test("an answer that comes late still reaches its caller", async () => {
-    let answer = (_: string) => {};
+    let answer: (words: string) => void = () => undefined;
     const late = inOrder(() => new Promise<string>((done) => (answer = done)));
     await vi.advanceTimersByTimeAsync(PANE_CALL_MS);
     answer("there");
@@ -380,5 +381,153 @@ describe("item 100: one drag for the two dividers", () => {
       delete (HTMLElement.prototype as { hasPointerCapture?: unknown }).hasPointerCapture;
       delete (HTMLElement.prototype as { releasePointerCapture?: unknown }).releasePointerCapture;
     }
+  });
+});
+
+describe("item 98: the timeline draws only the bars near its view", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 9, 23, 10, 0, 0) + s * 1000).toISOString();
+  const record = (id: string, start: number, end: number): CallRecord => ({
+    id,
+    name: "Read",
+    subject: null,
+    item: `reply:${id}`,
+    started: at(start),
+    ended: at(end),
+    failed: false,
+    error: null,
+    job: null,
+    inputBytes: 0,
+    outputBytes: null,
+  });
+
+  /** A call of 1 s every 2 s: 20 px each at the default zoom, 100,000 px in all. */
+  const thousands = Array.from({ length: 5000 }, (_, i) => record(`c${i}`, i * 2, i * 2 + 1));
+
+  /** jsdom lays nothing out: the view is 1,000 px wide, and the timeline as wide as its field. */
+  async function timeline(calls: CallRecord[], view = 1000) {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("timeline") ? view : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return parseFloat((this.firstElementChild as HTMLElement | null)?.style.width ?? "") || 0;
+    });
+    fake.toolCalls = async () => calls;
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    act(() => useHive.getState().openSheet({ session: "cinder-s0", kind: "calls", view: "timeline" }));
+    return screen.findByRole("group", { name: "Timeline" });
+  }
+
+  const bars = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>(".timeline-bar")];
+  const lefts = (el: HTMLElement) => bars(el).map((b) => parseFloat(b.style.left));
+  const scrollTo = (el: HTMLElement, left: number) => {
+    el.scrollLeft = left;
+    fireEvent.scroll(el);
+  };
+
+  test("of thousands, the newest are drawn at first, and the note still counts them all", async () => {
+    const el = await timeline(thousands);
+    expect(screen.getByText(/5000 calls in 1 lane/)).toBeTruthy();
+    // From a view before the view to the end: 1,000 px of bars at 20 px each, and one more.
+    await waitFor(() => expect(bars(el).length).toBeGreaterThan(0));
+    expect(bars(el).length).toBeLessThan(80);
+    expect(Math.max(...lefts(el))).toBe(4999 * 20);
+  });
+
+  test("a scroll to the start draws the first and lets go of the newest", async () => {
+    const el = await timeline(thousands);
+    await waitFor(() => expect(bars(el).length).toBeGreaterThan(0));
+    scrollTo(el, 0);
+    await waitFor(() => expect(Math.min(...lefts(el))).toBe(0));
+    expect(Math.max(...lefts(el))).toBeLessThanOrEqual(2000);
+    expect(bars(el).length).toBeLessThan(120);
+  });
+
+  test("a scroll well inside what is drawn draws nothing anew", async () => {
+    const el = await timeline(thousands);
+    scrollTo(el, 50000);
+    await waitFor(() => expect(Math.min(...lefts(el))).toBe(49000));
+    const first = bars(el)[0];
+    scrollTo(el, 50400);
+    expect(bars(el)[0]).toBe(first);
+    expect(Math.min(...lefts(el))).toBe(49000);
+    scrollTo(el, 50501);
+    // The bar at 49,500 px runs to 49,510, into the new stretch.
+    await waitFor(() => expect(Math.min(...lefts(el))).toBe(49500));
+  });
+
+  test("a bar begun long before the view that runs through it is drawn", async () => {
+    const el = await timeline([record("long", 0, 9998), ...thousands]);
+    await waitFor(() => expect(bars(el).length).toBeGreaterThan(0));
+    expect(lefts(el)).toContain(0);
+    scrollTo(el, 50000);
+    await waitFor(() => expect(lefts(el)).toContain(49000));
+    expect(lefts(el)).toContain(0);
+  });
+
+  test("a change of zoom draws what is near the view at that zoom", async () => {
+    const el = await timeline(thousands);
+    await waitFor(() => expect(bars(el).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole("button", { name: "50 px/s" }));
+    // 50 px for a call and 40 for the pause after it, which is drawn short at this zoom.
+    await waitFor(() => expect(Math.max(...lefts(el))).toBe(4999 * 90));
+    expect(bars(el).length).toBeLessThan(20);
+  });
+
+  test("a pause drawn short is drawn only near the view", async () => {
+    const paused = Array.from({ length: 200 }, (_, i) => record(`c${i}`, i * 1000, i * 1000 + 1));
+    const el = await timeline(paused);
+    await waitFor(() => expect(bars(el).length).toBeGreaterThan(0));
+    const gaps = el.querySelectorAll(".timeline-gap").length;
+    expect(gaps).toBeGreaterThan(0);
+    expect(gaps).toBeLessThan(40);
+  });
+
+  test("a wider view draws what it now shows, with nothing scrolled", async () => {
+    let resized = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(call: () => void) {
+          resized = call;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    let wide = 1000;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("timeline") ? wide : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return parseFloat((this.firstElementChild as HTMLElement | null)?.style.width ?? "") || 0;
+    });
+    fake.toolCalls = async () => thousands;
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    act(() => useHive.getState().openSheet({ session: "cinder-s0", kind: "calls", view: "timeline" }));
+    const el = await screen.findByRole("group", { name: "Timeline" });
+    scrollTo(el, 50000);
+    await waitFor(() => expect(Math.min(...lefts(el))).toBe(49000));
+    wide = 4000;
+    act(() => resized());
+    await waitFor(() => expect(Math.max(...lefts(el))).toBeGreaterThan(55000));
+    vi.unstubAllGlobals();
+  });
+
+  test("a call of no length is still a bar to click", async () => {
+    const el = await timeline([record("now", 5, 5), record("after", 6, 8)]);
+    await waitFor(() => expect(bars(el).length).toBe(2));
+    expect(parseFloat(bars(el)[0]!.style.width)).toBe(3);
+  });
+
+  test("a click on a bar still opens its call", async () => {
+    const el = await timeline(thousands);
+    await waitFor(() => expect(bars(el).length).toBeGreaterThan(0));
+    fireEvent.click(bars(el)[bars(el).length - 1]!);
+    await waitFor(() => expect(useHive.getState().sheet).toMatchObject({ kind: "call", call: "c4999" }));
   });
 });
