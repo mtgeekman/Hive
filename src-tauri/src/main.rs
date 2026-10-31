@@ -7,6 +7,7 @@ mod bench;
 mod commands;
 mod engine;
 mod hive;
+mod main_guard;
 #[cfg(test)]
 mod phase4_rereview;
 #[cfg(test)]
@@ -21,6 +22,7 @@ fn main() {
     let mut context = tauri::generate_context!();
     bench::open_unfocused(&mut context);
     tauri::Builder::default()
+        .plugin(main_guard::plugin())
         .manage(preview::Pages::default())
         .setup(|app| {
             bench::shape_window(app.handle());
