@@ -81,6 +81,7 @@ describe("item 86: a new item moves on the numbers it would repeat", () => {
     ["a blank line", "1. a\n\n2. b"],
     ["a line of spaces", "1. a\n   \n2. b"],
     ["other text", "1. a\nnote\n2. b"],
+    ["a line with a space where the indent ends", "  1. a\nab cd\n  2. b"],
   ])("%s is left as it is", (_, text) => {
     const line = text.indexOf("\n");
     const edit = listEdit(text, line)!;
@@ -99,6 +100,50 @@ describe("item 86: a new item moves on the numbers it would repeat", () => {
 
   test("an item with no text ends the list and moves nothing", () => {
     expect(listEdit("1. a\n2. \n3. c", 8)).toEqual({ from: 5, to: 8, words: "", cursor: 5 });
+  });
+
+  describe("an item with no text, the user's decision of 2026-10-31", () => {
+    test.each([
+      ["alone", "1. ", "\n2. "],
+      ["a letter", "a. ", "\nb. "],
+      ["after other text", "intro\n1. ", "\n2. "],
+      ["first in a list further in", "1. a\n  1. ", "\n  2. "],
+      ["below another kind of list", "a. x\n1. ", "\n2. "],
+      ["below another close", "1) x\n2. ", "\n3. "],
+      ["below a blank line", "1. a\n\n1. ", "\n2. "],
+    ])("%s has no list to end, so it starts the next", (_, text, words) => {
+      expect(listEdit(text, text.length)).toEqual({ from: text.length, to: text.length, words, cursor: text.length + words.length });
+    });
+
+    test.each([
+      ["below an item with text", "1. a\n2. ", 5],
+      ["below an item with none", "1. \n2. ", 4],
+      ["below a line further in", "1. a\n   more\n2. ", 13],
+      ["below an item's list further in", "1. a\n  1. x\n2. ", 12],
+      ["in a list further in", "1. a\n  1. x\n  2. ", 12],
+    ])("%s ends the list", (_, text, start) => {
+      expect(listEdit(text, text.length)).toEqual({ from: start, to: text.length, words: "", cursor: start });
+    });
+
+    test("the last letter alone is only a new line", () => {
+      expect(listEdit("z. ", 3)).toBeNull();
+    });
+
+    test("alone above other items, it moves them on", () => {
+      expect(after("1. \n2. b", 3)).toEqual({ text: "1. \n2. \n3. b", cursor: 7 });
+    });
+
+    test("in the box: a lone item starts the next, and the empty one after it ends the list", async () => {
+      await ready();
+      fireEvent.change(message(), { target: { value: "1. " } });
+      message().setSelectionRange(3, 3);
+      fireEvent.keyDown(message(), { key: "Enter", shiftKey: true });
+      expect(message().value).toBe("1. \n2. ");
+      await waitFor(() => expect(message().selectionStart).toBe(7));
+      fireEvent.keyDown(message(), { key: "Enter", shiftKey: true });
+      expect(message().value).toBe("1. \n");
+      await waitFor(() => expect(message().selectionStart).toBe(4));
+    });
   });
 
   test("in the box, with the cursor on the new item", async () => {

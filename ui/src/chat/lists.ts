@@ -1,5 +1,6 @@
 // Automatic lists in the message box (item 65): a new line after `1. text` starts `2. `, and after
-// `a. text` starts `b. `. A new line after an item with no text ends the list. An item started above
+// `a. text` starts `b. `. A new line after an item with no text ends the list, if it has an item above
+// it; alone it has no list to end, and starts the next (the user, 2026-10-31). An item started above
 // others moves on the numbers it would repeat (item 86).
 
 /**
@@ -16,6 +17,24 @@ function next(marker: string): string | null {
   if (/^\d/.test(marker)) return String(Number(marker) + 1);
   // The list's letters end at z: a new line after it is only a new line.
   return /^[zZ]$/.test(marker) ? null : String.fromCharCode(marker.charCodeAt(0) + 1);
+}
+
+/** Whether a line is further in than `indent`, so belongs to the item above it. */
+function furtherIn(line: string, indent: string): boolean {
+  return line.startsWith(indent) && /^[ \t]/.test(line.slice(indent.length)) && line.trim() !== "";
+}
+
+/** Whether the line at `start` has an item of its own list above it: same indent, close and kind. */
+function itemAbove(text: string, start: number, indent: string, marker: string, close: string): boolean {
+  for (let end = start - 1; end >= 0; ) {
+    const from = text.lastIndexOf("\n", end - 1) + 1;
+    const line = text.slice(from, end);
+    const item = ITEM.exec(line);
+    if (item && item[1] === indent) return item[3] === close && /^\d/.test(item[2]!) === /^\d/.test(marker);
+    if (!furtherIn(line, indent)) return false;
+    end = from - 1;
+  }
+  return false;
 }
 
 /**
@@ -41,7 +60,7 @@ function following(text: string, from: number, indent: string, close: string, gi
       moved += text.slice(to, at) + bumped;
       to = at + repeated.length;
       repeated = bumped;
-    } else if (!line.startsWith(indent) || !/^[ \t]/.test(line.slice(indent.length)) || line.trim() === "") break;
+    } else if (!furtherIn(line, indent)) break;
   }
   return { to, moved };
 }
@@ -57,7 +76,9 @@ export function listEdit(text: string, at: number): ListEdit | null {
   const line = text.slice(start, end < 0 ? text.length : end);
   const item = ITEM.exec(line);
   if (!item || at - start < item[0].length) return null;
-  if (line.slice(item[0].length).trim() === "") return { from: start, to: start + line.length, words: "", cursor: start };
+  if (line.slice(item[0].length).trim() === "" && itemAbove(text, start, item[1]!, item[2]!, item[3]!)) {
+    return { from: start, to: start + line.length, words: "", cursor: start };
+  }
   const marker = next(item[2]!);
   if (marker === null) return null;
   const started = `\n${item[1]!}${marker}${item[3]!} `;
