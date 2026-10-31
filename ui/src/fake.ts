@@ -452,7 +452,8 @@ function sampleFacts(items: Item[]): SessionFacts {
   const files = new Map<string, ChangedFile>();
   const jobs: SideJob[] = [];
   let lastReply: string | null = null;
-  // As core reads it: once a prompt or a command is passed, earlier skills' turns have ended.
+  // As core reads it, bar a background job's notice (the sample rows have none): once a prompt or a
+  // command is passed, earlier skills' turns have ended.
   let turnOver = false;
   for (const item of [...items].reverse()) {
     if ((item.body.kind === "prompt" && !item.body.queued) || item.body.kind === "command") turnOver = true;

@@ -295,8 +295,9 @@ export type SideJob = {
 id: string, 
 /**
  * `agent`, `shell` or `skill`. A skill run in the session has no end of its own: it is
- * `started` until a prompt or command after it shows its turn has ended; a forked one is
- * `done` once its call's result is read (see [`Skill`] for what it ran).
+ * `started` until a prompt, a command or a background job's notice after it shows its turn
+ * has ended; a forked one is `done` once its call's result is read (see [`Skill`] for what
+ * it ran).
  */
 kind: string, 
 /**
@@ -340,8 +341,8 @@ instructions: Preview | null,
  */
 items: Array<Item>, 
 /**
- * A prompt typed or a command after the call shows its turn has ended (one rule with the
- * skill's [`SideJob::state`]).
+ * A prompt typed, a command or a background job's notice written as a user line after the
+ * call shows its turn has ended (one rule with the skill's [`SideJob::state`]).
  */
 ended: boolean, };
 

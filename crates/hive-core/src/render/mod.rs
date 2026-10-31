@@ -375,8 +375,9 @@ pub struct SideJob {
     /// The tool call that started it.
     pub id: String,
     /// `agent`, `shell` or `skill`. A skill run in the session has no end of its own: it is
-    /// `started` until a prompt or command after it shows its turn has ended; a forked one is
-    /// `done` once its call's result is read (see [`Skill`] for what it ran).
+    /// `started` until a prompt, a command or a background job's notice after it shows its turn
+    /// has ended; a forked one is `done` once its call's result is read (see [`Skill`] for what
+    /// it ran).
     pub kind: String,
     /// The subagent type, the shell's command or the skill's name.
     pub name: String,
@@ -417,8 +418,8 @@ pub struct SkillTurn {
     /// The items from the reply that made the call to the end of its turn, from the asked
     /// position on.
     pub items: Vec<Item>,
-    /// A prompt typed or a command after the call shows its turn has ended (one rule with the
-    /// skill's [`SideJob::state`]).
+    /// A prompt typed, a command or a background job's notice written as a user line after the
+    /// call shows its turn has ended (one rule with the skill's [`SideJob::state`]).
     pub ended: bool,
 }
 

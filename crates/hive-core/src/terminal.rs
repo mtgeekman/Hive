@@ -150,8 +150,8 @@ impl Terminals {
         }
     }
 
-    /// Starts `project`'s terminal in `cwd`, its output going to `sink`. Refused while one runs;
-    /// a terminal that has ended is replaced (Restart).
+    /// Starts `project`'s terminal in `cwd`, its output going to `sink`. Refused while one runs or
+    /// is on its way; a terminal that has ended is replaced (Restart).
     pub fn start(&self, project: &str, cwd: &Path, size: Size, sink: Sink) -> io::Result<()> {
         let already = || {
             io::Error::new(

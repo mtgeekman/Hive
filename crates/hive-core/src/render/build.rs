@@ -1255,8 +1255,9 @@ impl Transcript {
         };
         // By the path as Windows compares it; an entry shows the newest casing, the first seen.
         let mut files: HashMap<String, usize> = HashMap::new();
-        // Read newest first: once a prompt or a command is passed, every earlier item is in a
-        // turn that has ended, and so is every skill it loaded.
+        // Read newest first: once an item that ends a turn (`ends_turn`: a prompt, a command or a
+        // background job's notice) is passed, every earlier item is in a turn that has ended, and
+        // so is every skill it loaded.
         let mut turn_over = false;
         // A compaction newer than every reply sets the context: the reply before it was given
         // the context it replaced (seen 2026-10-22: 403k shown after /compact).

@@ -1203,8 +1203,9 @@ impl LiveSession {
         }
     }
 
-    /// Fails Hive's requests that got no answer in `timeout`, and lets go of sent prompts whose
-    /// turn ended a while ago.
+    /// Fails Hive's requests that got no answer in `timeout`, in the order asked, and lets go of
+    /// sent prompts whose turn ended a while ago. A Remote Control request is only said to have no
+    /// answer: it is waited on until the process ends (item 90).
     pub fn tick(&mut self, now: Instant, timeout: Duration) {
         let mut late: Vec<String> = self
             .asked

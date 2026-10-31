@@ -14,8 +14,10 @@
 //! the cold open of the p90 and the largest transcript, the largest transcript's whole
 //! history, the live tick's rescan (with nothing changed, and with the newest sessions grown)
 //! and the Focus view's first read of a project (the busiest, and the one holding the largest
-//! transcript). The frontend's own marks (launch, switches, drags in the real window) are
-//! `cargo xtask launch-bench`.
+//! transcript), and what a session's calls sheet, right panel and thumbnails fetch (the largest
+//! transcript's calls and facts, the heaviest tool result's images; each reads its session once,
+//! untimed, before its runs: `Scenario::warm_up`). The frontend's own marks (launch, switches,
+//! drags in the real window) are `cargo xtask launch-bench`.
 //!
 //! The bench only reads. Files are opened with Rust's default sharing, so a `claude` process
 //! writing a transcript is never blocked.

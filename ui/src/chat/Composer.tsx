@@ -336,7 +336,8 @@ export function Composer({ session }: { session: string }) {
 
   /**
    * Makes a list's edit as the box's own, so Ctrl+Z takes it back; setting the box's value would
-   * clear what Ctrl+Z can undo. Set by hand only where the webview has no such command.
+   * clear what Ctrl+Z can undo. Set by hand only where the webview has no such command. The cursor
+   * goes where the edit says.
    */
   function applyList(box: HTMLTextAreaElement, edit: ListEdit) {
     box.setSelectionRange(edit.from, edit.to);
