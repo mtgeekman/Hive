@@ -82,7 +82,7 @@ pub enum PreviewTool {
     CloseTab {
         tab: u32,
     },
-    /// Shows tab `tab`: the one call that changes what the user sees.
+    /// Shows tab `tab` to the user.
     SwitchTab {
         tab: u32,
     },
@@ -486,8 +486,8 @@ fn tools() -> Value {
         }),
         json!({
             "name": "switch_tab",
-            "description": "Show a tab to the user: the one call that changes which tab they see. \
-                Refused for a tab on a host this session may not open.",
+            "description": "Show a tab to the user. Refused for a tab on a host this session may \
+                not open.",
             "inputSchema": {"type": "object", "properties": {"tab": id}, "required": ["tab"]},
         }),
     ]);
@@ -496,6 +496,12 @@ fn tools() -> Value {
 
 #[cfg(test)]
 mod tests {
+    /// Review finding 2: nor does the tool itself claim otherwise.
+    #[test]
+    fn switch_tab_does_not_claim_to_be_the_one_call() {
+        assert!(!super::tools().to_string().contains("the one call"));
+    }
+
     /// Item 77: `navigate` on the shown tab and a link's new window change the view too.
     #[test]
     fn the_instructions_say_all_that_changes_what_the_user_sees() {
