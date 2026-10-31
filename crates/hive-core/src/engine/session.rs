@@ -588,6 +588,9 @@ impl LiveSession {
                 self.state.notice = Some(why);
             }
             Reply::RemoteControl(info) => match request {
+                // The bridge said it ended before this reply came: over is over.
+                Request::RemoteControl { enabled: true, .. }
+                    if self.remote_off && self.state.remote.is_none() => {}
                 Request::RemoteControl { enabled: true, .. } => {
                     let remote = self.state.remote.get_or_insert_with(|| Remote {
                         state: "starting".into(),

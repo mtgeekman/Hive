@@ -156,6 +156,22 @@ fn a_bridge_word_after_its_end_is_ignored() {
     assert!(!s.slot().remote);
 }
 
+/// Third round: nor does the turn-on's own reply, if the end word beat it.
+#[test]
+fn a_turn_ons_reply_after_its_end_does_not_bring_it_back() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(bridge("policy_disabled"), now);
+    s.on_event(linked(&id), now);
+    assert_eq!(state(&s), None);
+    assert!(!s.slot().remote);
+    assert_eq!(
+        s.state.notice.as_deref(),
+        Some("Remote Control stopped: policy_disabled")
+    );
+}
+
 /// Re-review 5: an end word that beats the turn-off's own reply says nothing either.
 #[test]
 fn an_end_word_before_the_turn_offs_reply_says_nothing() {
