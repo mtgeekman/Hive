@@ -6,6 +6,7 @@
 // project's Focus view as last read; from Phase 7, each project's terminal and the dock.
 
 import { create } from "zustand";
+import { isCanvas } from "./chat/format";
 import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, needsYou, onWay, targetFor } from "./chat/live";
 import {
   type AttachmentRef,
@@ -397,6 +398,8 @@ export type HiveStore = {
   canPreview(url: string): boolean;
   /** Opens `url` in the preview pane beside the session in view, else in the browser. */
   openInPreview(url: string): void;
+  /** Opens a published artifact in a tab of its own, or the tab that holds it; at the cap, as any link. */
+  openCanvas(url: string): void;
   /** A plain click on a chat link: the browser, or the preview when the settings page says so. */
   followLink(url: string): void;
   /** Starts the session's process unless one runs or the session is live elsewhere. */
@@ -1550,8 +1553,26 @@ export const useHive = create<HiveStore>()((set, get) => {
         else if (shown.url !== url.trim()) await get().setPreviewTabUrl(project, shown.tab, url);
       })();
     },
+    openCanvas(url) {
+      const view = get().view;
+      if (view.kind !== "session") return;
+      set({ previewOpen: true });
+      const project = view.project;
+      const wanted = url.trim();
+      void (async () => {
+        if (!get().previewTabs[project]) await get().loadPreviewTabs(project);
+        const held = get().previewTabs[project];
+        const there = held?.tabs.find((t) => t.url === wanted);
+        if (there) await get().switchPreviewTab(project, there.id);
+        else if (held && shownTab(get(), project)?.url && held.tabs.length < held.cap) await get().openPreviewTab(project, wanted, true);
+        else get().openInPreview(wanted);
+      })();
+    },
     followLink(url) {
-      if (get().settings?.linkClick === "preview" && get().canPreview(url)) get().openInPreview(url);
+      // A published artifact opens beside the session whatever the setting says (decided
+      // 2026-10-30); the right-click menu still offers the browser.
+      if (isCanvas(url) && get().canPreview(url)) get().openCanvas(url);
+      else if (get().settings?.linkClick === "preview" && get().canPreview(url)) get().openInPreview(url);
       else get().openLink(url);
     },
 

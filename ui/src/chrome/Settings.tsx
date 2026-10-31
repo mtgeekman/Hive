@@ -229,7 +229,7 @@ export function SettingsPage() {
               <option value="preview">The preview beside the session</option>
             </select>
           </label>
-          <p className="settings-note">A right click on a link offers both. Links that are not web addresses, and links outside a session, open in the browser.</p>
+          <p className="settings-note">A right click on a link offers both. Links that are not web addresses, and links outside a session, open in the browser. A published artifact opens in the preview either way.</p>
 
           <label className="settings-row">
             <span>Preview tabs a project may hold</span>

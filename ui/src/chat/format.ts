@@ -33,6 +33,20 @@ export function tokens(count: number): string {
   return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}M tokens`;
 }
 
+/** Where a session's published artifacts live (Phase 7b.10, item 62, decided 2026-10-30). */
+export const CANVAS_HOST = "claude.ai";
+const CANVAS_PATHS = ["/artifact/", "/code/artifact/"];
+
+/** Whether a link is to a published artifact, which opens beside the session. */
+export function isCanvas(url: string): boolean {
+  try {
+    const { protocol, hostname, pathname } = new URL(url);
+    return protocol === "https:" && hostname === CANVAS_HOST && CANVAS_PATHS.some((path) => pathname.startsWith(path) && pathname.length > path.length);
+  } catch {
+    return false;
+  }
+}
+
 /** Whether two paths name one file as Windows compares them: core's `same_path`. */
 export function samePath(a: string, b: string): boolean {
   const fold = (path: string) => path.replaceAll("/", "\\").toLowerCase().replace(/\\+$/, "");

@@ -2,13 +2,16 @@
 // tools never act on (`preview_page.js`, the shell's, read here as text and evaluated in the test's
 // page); core's half is `crates/hive-core/tests/phase7b10.rs`.
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import pageScript from "../../src-tauri/src/preview_page.js?raw";
 import { App } from "./App";
+import { CANVAS_HOST, isCanvas } from "./chat/format";
+import { artifactCard } from "./chat/live";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -103,5 +106,110 @@ describe("the artifacts switch on the settings page", () => {
     fake.settingsState = { ...fake.settingsState, artifacts: true };
     await open();
     await waitFor(() => expect(box().checked).toBe(true));
+  });
+});
+
+/** A web address on `host`, built so no remote address sits in the frontend's source (the pillar 3 gate). */
+function web(host: string, path: string): string {
+  const url = new URL("https:/x");
+  url.hostname = host;
+  url.pathname = path;
+  return url.href;
+}
+
+const cinder = "E:\\dev\\cinder";
+const session = "cinder-s0";
+
+async function openCinder() {
+  render(<App />);
+  fireEvent.click(await findTile("cinder"));
+  await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+}
+
+const tabs = () => useHive.getState().previewTabs[cinder]?.tabs.map((t) => t.url) ?? [];
+const opened = () => fake.calls.filter((c) => c.startsWith("openLink"));
+
+describe("a link to a published artifact", () => {
+  const canvas = web(CANVAS_HOST, "/artifact/abc");
+  const design = web(CANVAS_HOST, "/code/artifact/abc");
+
+  test("is told from any other link", () => {
+    expect(isCanvas(canvas)).toBe(true);
+    expect(isCanvas(design)).toBe(true);
+    expect(isCanvas(web(CANVAS_HOST, "/settings"))).toBe(false);
+    expect(isCanvas(web(CANVAS_HOST, "/artifact"))).toBe(false);
+    expect(isCanvas(web(`not${CANVAS_HOST}`, "/artifact/abc"))).toBe(false);
+    expect(isCanvas(web(`${CANVAS_HOST}.docs.example`, "/artifact/abc"))).toBe(false);
+    expect(isCanvas(web("docs.example", `/${CANVAS_HOST}/artifact/abc`))).toBe(false);
+    expect(isCanvas("not an address")).toBe(false);
+  });
+
+  test("opens in the preview though links open in the browser", async () => {
+    await openCinder();
+    expect(useHive.getState().settings?.linkClick).toBe("browser");
+    useHive.getState().followLink(canvas);
+    await waitFor(() => expect(tabs()).toEqual([canvas]));
+    expect(useHive.getState().previewOpen).toBe(true);
+    expect(opened()).toEqual([]);
+  });
+
+  test("any other link still goes where the setting says", async () => {
+    await openCinder();
+    const other = web("docs.example", "/guide");
+    useHive.getState().followLink(other);
+    await waitFor(() => expect(opened()).toEqual([`openLink ${other}`]));
+    expect(useHive.getState().previewOpen).toBe(false);
+    expect(tabs()).toEqual([]);
+  });
+
+  test("takes a tab of its own, leaving the page up in the preview", async () => {
+    await openCinder();
+    await act(() => useHive.getState().openPreviewTab(cinder, "http://localhost:5173/", true));
+    useHive.getState().followLink(canvas);
+    await waitFor(() => expect(tabs()).toEqual(["http://localhost:5173/", canvas]));
+    const view = useHive.getState().previewTabs[cinder]!;
+    expect(view.tabs.find((t) => t.id === view.shown)?.url).toBe(canvas);
+  });
+
+  test("goes back to its tab when one holds it", async () => {
+    await openCinder();
+    await act(() => useHive.getState().openPreviewTab(cinder, canvas, true));
+    await act(() => useHive.getState().openPreviewTab(cinder, "http://localhost:5173/", true));
+    useHive.getState().followLink(canvas);
+    await waitFor(() => {
+      const view = useHive.getState().previewTabs[cinder]!;
+      expect(view.tabs.find((t) => t.id === view.shown)?.url).toBe(canvas);
+    });
+    expect(tabs()).toHaveLength(2);
+  });
+
+  test("at the cap takes the tab showing, as any link does", async () => {
+    fake.settingsState = { ...fake.settingsState, previewTabCap: 1 };
+    await openCinder();
+    await act(() => useHive.getState().openPreviewTab(cinder, "http://localhost:5173/", true));
+    useHive.getState().followLink(canvas);
+    await waitFor(() => expect(tabs()).toEqual([canvas]));
+  });
+
+  test("fills an empty tab rather than leave it beside the new one", async () => {
+    await openCinder();
+    await act(() => useHive.getState().openPreviewTab(cinder, "", true));
+    useHive.getState().followLink(canvas);
+    await waitFor(() => expect(tabs()).toEqual([canvas]));
+  });
+
+  test("outside a session goes to the browser", async () => {
+    render(<App />);
+    await findTile("cinder");
+    useHive.getState().followLink(canvas);
+    await waitFor(() => expect(opened()).toEqual([`openLink ${canvas}`]));
+  });
+
+  test("the right-click menu still offers the browser", async () => {
+    await openCinder();
+    act(() => useHive.getState().openLinkMenu(canvas, 10, 10));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open in browser" }));
+    await waitFor(() => expect(opened()).toEqual([`openLink ${canvas}`]));
+    expect(tabs()).toEqual([]);
   });
 });
