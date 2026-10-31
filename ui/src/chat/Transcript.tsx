@@ -162,6 +162,8 @@ export function Transcript({
   const extra = useMemo(() => liveRows(live, overlay, items ?? []), [live, overlay, items]);
   const lines = useMemo(() => (extra.length > 0 ? [...shown, ...extra] : shown), [shown, extra]);
 
+  // Its functions are not safe to memoize, and React Compiler is not used here, so nothing does.
+  // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: lines.length,
     getScrollElement: () => scroller.current,
