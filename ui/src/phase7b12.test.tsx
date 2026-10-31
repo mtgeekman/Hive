@@ -9,12 +9,13 @@ import pageScript from "../../src-tauri/src/preview_page.js?raw";
 import { App } from "./App";
 import { artifactCard } from "./chat/live";
 import { listEdit } from "./chat/lists";
-import { inOrder, PANE_CALL_MS, PANE_STUCK } from "./chat/Preview";
+import { inOrder } from "./chat/Preview";
+import { RemoteFact } from "./chat/Remote";
 import { useGrip } from "./chat/useGrip";
 import { createFake, type Fake } from "./fake";
-import type { CallRecord } from "./generated/core";
+import type { CallRecord, LiveState } from "./generated/core";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { PANE_CALL_MS, PANE_STUCK, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 /** A remote address, built from its parts: the pillar 3 gate reads the UI's source, tests included. */
@@ -175,6 +176,58 @@ describe("item 86: a new item moves on the numbers it would repeat", () => {
       delete (document as { execCommand?: unknown }).execCommand;
     }
   });
+
+  describe("review 3: a cursor set back from where the command ended", () => {
+    /** The webview's command, and every time the box lets go of the focus or takes it again. */
+    function watched() {
+      const seen: string[] = [];
+      document.execCommand = ((command: string, _ui?: boolean, words?: string) => {
+        const box = message();
+        seen.push(command);
+        box.setRangeText(words ?? "", box.selectionStart, box.selectionEnd, "end");
+        return true;
+      }) as typeof document.execCommand;
+      const box = message();
+      const { blur, focus } = box;
+      box.blur = () => {
+        seen.push(`blur at ${box.selectionStart}`);
+        blur.call(box);
+      };
+      box.focus = (options) => {
+        seen.push(`focus at ${box.selectionStart}`);
+        focus.call(box, options);
+      };
+      return seen;
+    }
+    const done = () => delete (document as { execCommand?: unknown }).execCommand;
+
+    test("takes the focus again from there, which is what shows a box's cursor", async () => {
+      await ready();
+      fireEvent.change(message(), { target: { value: "1. a\n2. b" } });
+      message().setSelectionRange(4, 4);
+      const seen = watched();
+      try {
+        fireEvent.keyDown(message(), { key: "Enter", shiftKey: true });
+        expect(seen).toEqual(["insertText", "blur at 8", "focus at 8"]);
+      } finally {
+        done();
+      }
+    });
+
+    test("one left where the command ended is shown already, and keeps its focus", async () => {
+      await ready();
+      fireEvent.change(message(), { target: { value: "1. a" } });
+      message().setSelectionRange(4, 4);
+      const seen = watched();
+      try {
+        fireEvent.keyDown(message(), { key: "Enter", shiftKey: true });
+        expect(seen).toEqual(["insertText"]);
+        expect(message().selectionStart).toBe(8);
+      } finally {
+        done();
+      }
+    });
+  });
 });
 
 describe("item 87: the publish card says the description", () => {
@@ -305,6 +358,38 @@ describe("item 94: a call the shell never answers holds the pane's queue only fo
     await vi.advanceTimersByTimeAsync(0);
     expect(ran).toEqual(["next"]);
     expect(useHive.getState().error).toBeNull();
+  });
+
+  test("review 5: a link's call the shell never answers holds the store's queue only as long", async () => {
+    useHive.setState({ view: { kind: "session", project: cinder, session: "cinder-s0" } });
+    await useHive.getState().loadPreviewTabs(cinder);
+    const open = fake.previewOpenTab.bind(fake);
+    let asked = 0;
+    fake.previewOpenTab = (...args) => {
+      asked += 1;
+      return asked === 1 ? new Promise(() => undefined) : open(...args);
+    };
+    useHive.getState().openInPreview("http://localhost:5173/stuck");
+    const opened = useHive.getState().newPreviewTab(cinder);
+    await vi.advanceTimersByTimeAsync(PANE_CALL_MS - 1);
+    expect(asked).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(opened).resolves.toBe(true);
+    expect(asked).toBe(2);
+    expect(useHive.getState().error).toBe(PANE_STUCK);
+  });
+
+  test("review 5: a load that fails says why, and the next still runs", async () => {
+    useHive.setState({
+      view: { kind: "session", project: cinder, session: "cinder-s0" },
+      previewTabs: {},
+      loadPreviewTabs: () => Promise.reject(new Error("no tabs")),
+    });
+    useHive.getState().openInPreview("http://localhost:5173/refused");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useHive.getState().error ?? "").toContain("no tabs");
+    useHive.setState({ loadPreviewTabs: initial.loadPreviewTabs });
+    await expect(useHive.getState().newPreviewTab(cinder)).resolves.toBe(true);
   });
 
   test("an answer that comes late still reaches its caller", async () => {
@@ -665,5 +750,20 @@ describe("item 93: a page with no host of its own is on the site that made it", 
       Object.assign(String.prototype, own);
       globalThis.URL = OwnURL;
     }
+  });
+});
+
+describe("review 2: Remote Control on with no link", () => {
+  const live = (state: string, url: string | null) => ({ process: { kind: "live" }, remote: { state, url, detail: null } }) as unknown as LiveState;
+  const link = site("claude.ai/code/x");
+
+  test("connected with no link says it has not come", () => {
+    render(<RemoteFact session="s" live={live("connected", null)} />);
+    expect(screen.getByText("On · the link has not come yet")).toBeTruthy();
+  });
+
+  test("connected with its link says to open it", () => {
+    render(<RemoteFact session="s" live={live("connected", link)} />);
+    expect(screen.getByText("On · open the link on another device")).toBeTruthy();
   });
 });

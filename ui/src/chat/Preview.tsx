@@ -16,7 +16,7 @@ import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from 
 import { Tip } from "../chrome/Tip";
 import { PREVIEW_WIDTH_DEFAULT, type TabView } from "../generated/core";
 import { ipc, type PreviewRect } from "../ipc";
-import { previewable, previewCovered, shownTab, useHive } from "../store";
+import { overOrStuck, previewable, previewCovered, shownTab, useHive } from "../store";
 import { PreviewGrip } from "./PreviewGrip";
 
 function rectOf(el: HTMLElement): PreviewRect {
@@ -25,25 +25,6 @@ function rectOf(el: HTMLElement): PreviewRect {
 }
 
 const sameRect = (a: PreviewRect, b: PreviewRect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-
-/** How long a call to the shell holds the ones after it, as long as the engine waits on the CLI. */
-export const PANE_CALL_MS = 30_000;
-export const PANE_STUCK = "The preview pane did not answer Hive within 30 s. Its later steps went ahead.";
-
-/** Settles when `call` has, or once it has held the queue for `PANE_CALL_MS`, which the banner says. */
-function overOrStuck(call: Promise<unknown>): Promise<void> {
-  return new Promise((done) => {
-    const timer = setTimeout(() => {
-      useHive.setState({ error: PANE_STUCK });
-      done();
-    }, PANE_CALL_MS);
-    const over = () => {
-      clearTimeout(timer);
-      done();
-    };
-    call.then(over, over);
-  });
-}
 
 /**
  * The pane's calls to the shell, one after another in the order made (review RV2): each runs as

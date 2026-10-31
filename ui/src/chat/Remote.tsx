@@ -19,7 +19,8 @@ function standing(live: LiveState | undefined): string {
     case "ready":
       return "Connecting to claude.ai…";
     case "connected":
-      return "On · open the link on another device";
+      // The link comes with the CLI's reply, which can come after the bridge's word, or late.
+      return remote.url ? "On · open the link on another device" : "On · the link has not come yet";
     case "failed":
       // Lost: the CLI may connect again (re-review RR1).
       return remote.detail ? `Lost · ${remote.detail}` : "Lost";

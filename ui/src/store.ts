@@ -559,6 +559,25 @@ export function projectName(state: HiveStore, project: string): string {
 
 const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "checking" } };
 
+/** How long a call to the shell holds the ones after it in a queue, as long as the engine waits on the CLI. */
+export const PANE_CALL_MS = 30_000;
+export const PANE_STUCK = "The preview pane did not answer Hive within 30 s. Its later steps went ahead.";
+
+/** Settles when `call` has, or once it has held its queue for `PANE_CALL_MS`, which the banner says. */
+export function overOrStuck(call: Promise<unknown>): Promise<void> {
+  return new Promise((done) => {
+    const timer = setTimeout(() => {
+      useHive.setState({ error: PANE_STUCK });
+      done();
+    }, PANE_CALL_MS);
+    const over = () => {
+      clearTimeout(timer);
+      done();
+    };
+    call.then(over, over);
+  });
+}
+
 export const useHive = create<HiveStore>()((set, get) => {
   /**
    * Each project's notes saves, counted: those sent, and the latest whose answer was taken, so an
@@ -912,9 +931,14 @@ export const useHive = create<HiveStore>()((set, get) => {
   /** The last link being opened in the preview, which the next waits for. */
   let previewLoads: Promise<unknown> = Promise.resolve();
 
-  /** Runs `load` after the one before, whose tab it may want: a double click opens one (item 70). */
+  /**
+   * Runs `load` after the one before, whose tab it may want: a double click opens one (item 70).
+   * One the shell never answers holds the rest only for a while, as the pane's queue does.
+   */
   function nextPreviewLoad(load: () => Promise<void>) {
-    previewLoads = previewLoads.then(load).catch((e: unknown) => set({ error: errorText(e) }));
+    const run = previewLoads.then(load);
+    void run.catch((e: unknown) => set({ error: errorText(e) }));
+    previewLoads = previewLoads.then(() => overOrStuck(run));
   }
 
   /** Takes the tab showing in `project` to `url`, or opens one there when none shows. */

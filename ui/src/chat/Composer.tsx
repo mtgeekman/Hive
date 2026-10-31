@@ -339,7 +339,13 @@ export function Composer({ session }: { session: string }) {
   function applyList(box: HTMLTextAreaElement, edit: ListEdit) {
     box.setSelectionRange(edit.from, edit.to);
     if (document.execCommand?.(edit.words ? "insertText" : "delete", false, edit.words)) {
-      box.setSelectionRange(edit.cursor, edit.cursor);
+      // The command shows where it ended. A cursor set back from there is not scrolled to by
+      // anything but taking the focus again.
+      if (box.selectionStart !== edit.cursor) {
+        box.setSelectionRange(edit.cursor, edit.cursor);
+        box.blur();
+        box.focus();
+      }
       return;
     }
     setText(text.slice(0, edit.from) + edit.words + text.slice(edit.to));
