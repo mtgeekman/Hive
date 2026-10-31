@@ -208,6 +208,7 @@ enum RecBody {
 struct CommandRec {
     name: String,
     args: String,
+    source: Option<String>,
 }
 
 #[derive(Debug)]
@@ -947,12 +948,14 @@ impl Transcript {
                     name: String::new(),
                     args: String::new(),
                     output: None,
+                    source: None,
                 };
                 for rec in &recs {
                     match &rec.body {
                         RecBody::Command(c) => {
                             command.name = c.name.clone();
                             command.args = c.args.clone();
+                            command.source = c.source.clone();
                         }
                         RecBody::CommandOutput(output) => {
                             command.output = Some(Preview::clone(output));
@@ -1471,8 +1474,10 @@ impl Transcript {
                     RecBody::Summary(text_of(&user.content).into_boxed_str())
                 } else {
                     let mut body = self.user_body(user.content, user.tool_use_result, &source);
-                    if let RecBody::Prompt(prompt) = &mut body {
-                        prompt.source = Some(m.uuid.clone());
+                    match &mut body {
+                        RecBody::Prompt(prompt) => prompt.source = Some(m.uuid.clone()),
+                        RecBody::Command(command) => command.source = Some(m.uuid.clone()),
+                        _ => {}
                     }
                     body
                 };
@@ -1686,6 +1691,7 @@ impl Transcript {
             return RecBody::Command(Box::new(CommandRec {
                 name: name.to_owned(),
                 args: args.to_owned(),
+                source: None,
             }));
         }
         if let Some(output) = command_output(&text) {

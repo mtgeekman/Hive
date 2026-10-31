@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import pageScript from "../../src-tauri/src/preview_page.js?raw";
 import { App } from "./App";
 import { CANVAS_HOST, isCanvas } from "./chat/format";
-import { artifactCard } from "./chat/live";
+import { artifactCard, onTheirWay } from "./chat/live";
 import { createFake, type Fake } from "./fake";
+import type { Item, LiveState } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -261,5 +262,20 @@ describe("a card for the CLI's Artifact tool", () => {
     expect(shown.textContent).not.toContain("__artifact");
     fireEvent.click(within(shown).getByRole("button", { name: "Allow once" }));
     await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("answer"))).toEqual([`answer ${session} ${card.requestId} allow`]));
+  });
+});
+
+describe("a slash command on its way", () => {
+  const sent = { uuid: "u1", text: "/cost", attachments: 0, sentMs: 0, joinedTurn: false };
+  const live = { sent: [sent] } as unknown as LiveState;
+  const row = (body: Item["body"]): Item => ({ id: "line:u1", pos: 0, time: null, abandoned: false, body });
+
+  test("is done with once its command row is read", () => {
+    expect(onTheirWay(live, [row({ kind: "command", name: "/usage", args: "", output: null, source: "u1" })])).toEqual([]);
+  });
+
+  test("not by another message's row, or a command the session did not send", () => {
+    expect(onTheirWay(live, [row({ kind: "command", name: "/usage", args: "", output: null, source: "u2" })])).toEqual([sent]);
+    expect(onTheirWay(live, [row({ kind: "command", name: "/usage", args: "", output: null, source: null })])).toEqual([sent]);
   });
 });

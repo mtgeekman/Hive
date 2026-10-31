@@ -101,7 +101,7 @@ export function onTheirWay(live: LiveState | undefined, items: Item[]): SentProm
   if (!live || live.sent.length === 0) return [];
   const landed = new Set<string>();
   for (const item of items) {
-    if (item.body.kind === "prompt" && item.body.source) landed.add(item.body.source);
+    if ((item.body.kind === "prompt" || item.body.kind === "command") && item.body.source) landed.add(item.body.source);
   }
   return live.sent.filter((prompt) => !landed.has(prompt.uuid));
 }

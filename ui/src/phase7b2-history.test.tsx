@@ -41,7 +41,7 @@ const command = (id: string, pos: number, name: string, args: string): Item => (
   pos,
   time: null,
   abandoned: false,
-  body: { kind: "command", name, args, output: null },
+  body: { kind: "command", name, args, output: null, source: null },
 });
 
 const ITEMS: Item[] = [

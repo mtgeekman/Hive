@@ -6,8 +6,10 @@ use std::fs;
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::preview_tabs;
 use hive_core::preview_tools::{Hosts, blocked, is_closed};
+use hive_core::render::ItemBody;
 use hive_core::settings::SETTINGS_VERSION;
 use hive_core::state::State;
+use hive_core::transcript::open::OpenTranscript;
 
 const CLOSED: &[&str] = &[
     "https://claude.ai/",
@@ -147,4 +149,26 @@ fn an_older_settings_file_reads_with_the_switch_off() {
     assert!(!state.settings().artifacts);
     assert_eq!(state.settings().preview_width, Some(620));
     assert_eq!(state.overview().layout_notice, None);
+}
+
+/// A slash command that runs in the CLI lands as a command row, with the id it was sent with, as
+/// the real CLI wrote `/cost` on 2.1.311 (2026-10-30), so the row Hive shows while it is on its way
+/// can find it.
+#[test]
+fn a_typed_commands_row_names_the_message_it_came_from() {
+    let tmp = tempfile::tempdir().unwrap();
+    let line = serde_json::json!({
+        "type": "user", "uuid": "sent-id", "parentUuid": null, "isSidechain": false,
+        "timestamp": "2026-10-30T10:00:00.000Z", "sessionId": "s",
+        "message": {"role": "user", "content": "<command-name>/usage</command-name>\n            <command-message>usage</command-message>\n            <command-args></command-args>"}
+    });
+    let path = tmp.path().join("s.jsonl");
+    fs::write(&path, format!("{line}\n")).unwrap();
+    let open = OpenTranscript::open(&path).unwrap();
+    let items = open.model().items();
+    let ItemBody::Command(command) = &items[0].body else {
+        panic!("{:?}", items[0])
+    };
+    assert_eq!(command.name, "/usage");
+    assert_eq!(command.source.as_deref(), Some("sent-id"));
 }

@@ -24,7 +24,7 @@ pub use search::{SEARCH_HITS_MAX, Search, SearchHit};
 pub const ERROR_CHARS: usize = 200;
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 10;
+pub const RENDER_MODEL_VERSION: u32 = 11;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -304,6 +304,9 @@ pub struct Command {
     pub name: String,
     pub args: String,
     pub output: Option<Preview>,
+    /// The id the message was sent with, as [`Prompt::source`] (Phase 7b.10): what the row Hive
+    /// shows while a typed command is on its way finds.
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
