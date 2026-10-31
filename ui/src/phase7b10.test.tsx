@@ -208,7 +208,21 @@ describe("a link to a published artifact", () => {
       expect(tabs()).toEqual([other]);
     });
 
-    // Re-review 7: the next two pass without the wait for the tab; they hold what must not change.
+    test("from the address bar open one tab too (third round)", async () => {
+      slowTabs();
+      await openCinder();
+      fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+      const other = "http://localhost:5173/guide";
+      fireEvent.change(await screen.findByRole("textbox", { name: "Address" }), { target: { value: other } });
+      const go = screen.getByRole("button", { name: "Go" });
+      fireEvent.click(go);
+      fireEvent.click(go);
+      await waitFor(() => expect(tabs()).toContain(other));
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+      expect(tabs()).toEqual([other]);
+    });
+
+    // Neither of the next two turns on loadInPreview's wait: they hold what must not change.
     test("open one tab beside a page", async () => {
       slowTabs();
       await openCinder();

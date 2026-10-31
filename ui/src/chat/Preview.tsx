@@ -162,7 +162,8 @@ export function PreviewPane({ project }: { project: string }) {
       return;
     }
     setRefused(null);
-    if (tab === null) void openPreviewTab(project, address, true);
+    // With no tab, in the store's queue: a second Go before the first's tab comes opens no other.
+    if (tab === null) useHive.getState().openInPreview(address);
     else void setPreviewTabUrl(project, tab, address);
   };
 
