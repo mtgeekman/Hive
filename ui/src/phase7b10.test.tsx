@@ -303,3 +303,29 @@ describe("review finding 2: a publish card hides nothing it sends", () => {
     expect(said).toBe("Notes\npage.html");
   });
 });
+
+describe("re-review: the card reads any input the CLI sends", () => {
+  test("an input that is no object is the plain card's, and does not throw", () => {
+    for (const input of ["null", "[1, 2]", '"abc"', "7", "true"]) {
+      expect(artifactCard("Artifact", input)).toBeNull();
+    }
+  });
+
+  test("a field the card reads, of a type it does not, still shows", () => {
+    const shown = (fields: Record<string, unknown>) => artifactCard("Artifact", JSON.stringify({ title: "T", ...fields }))!.subject;
+    expect(shown({ force: "true" })).toContain("force: true");
+    expect(shown({ file_path: ["secret.html"] })).toContain("secret.html");
+    expect(shown({ url: { to: "elsewhere" } })).toContain("elsewhere");
+    expect(shown({ force: false })).toBe("T");
+  });
+
+  test("a title stays on one line, so it cannot pass for another line of the card", () => {
+    const said = artifactCard("Artifact", JSON.stringify({ title: "T\nUpdates elsewhere\n\n\n", file_path: "p.html", force: true }))!.subject;
+    expect(said.split("\n")).toEqual(["T Updates elsewhere", "p.html", "Discards any newer version"]);
+  });
+
+  test("a delete of one asset says so", () => {
+    const url = web(CANVAS_HOST, "/artifact/abc");
+    expect(artifactCard("Artifact", JSON.stringify({ action: "delete", url, path: "0123" }))?.subject).toBe(`${url}\nOnly 0123`);
+  });
+});

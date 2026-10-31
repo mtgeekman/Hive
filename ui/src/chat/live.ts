@@ -258,7 +258,7 @@ export function cardSubject(input: string): string {
 }
 
 /** What a publish's card says itself, or leaves out as the tool's own bookkeeping. */
-const ARTIFACT_QUIET = new Set(["action", "title", "file_path", "url", "force", "icon", "description", "label"]);
+const ARTIFACT_QUIET = new Set(["action", "title", "file_path", "url", "icon", "description", "label"]);
 
 /**
  * The heading and subject of a card on the CLI's Artifact tool, when it publishes or deletes
@@ -268,23 +268,30 @@ const ARTIFACT_QUIET = new Set(["action", "title", "file_path", "url", "force", 
  */
 export function artifactCard(tool: string, input: string): { title: string; subject: string } | null {
   if (tool !== "Artifact") return null;
-  let value: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    value = JSON.parse(input) as Record<string, unknown>;
+    parsed = JSON.parse(input);
   } catch {
     return null;
   }
+  // The CLI's input is an object; anything else is not read here, and must not throw in a render.
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const value = parsed as Record<string, unknown>;
   const said = (key: string) => (typeof value[key] === "string" && value[key] ? value[key] : null);
   const url = said("url");
   const action = said("action") ?? "publish";
-  if (action === "delete") return { title: "Claude wants to delete from claude.ai", subject: url ?? input };
+  if (action === "delete") {
+    const only = said("path");
+    return { title: "Claude wants to delete from claude.ai", subject: [url ?? input, only && `Only ${only}`].filter((line) => line !== null).join("\n") };
+  }
   if (action !== "publish") return null;
   // Whatever else goes with it shows too, so a field the tool adds is not hidden (review finding 2).
+  // One the card reads shows here too when it is not the type the card reads.
   const others = Object.entries(value)
-    .filter(([key]) => !ARTIFACT_QUIET.has(key) && !key.startsWith("__"))
+    .filter(([key, field]) => !key.startsWith("__") && !(key === "force" ? typeof field === "boolean" : ARTIFACT_QUIET.has(key) && typeof field === "string"))
     .map(([key, field]) => `${key}: ${typeof field === "string" ? field : JSON.stringify(field).replaceAll("\\\\", "\\")}`);
   const force = value.force === true ? "Discards any newer version" : null;
-  const lines = [said("title"), said("file_path"), url && `Updates ${url}`, force, ...others].filter((line) => line !== null);
+  const lines = [said("title")?.replace(/\s+/g, " ").trim() ?? null, said("file_path"), url && `Updates ${url}`, force, ...others].filter((line) => line !== null);
   return { title: "Claude wants to publish to claude.ai", subject: lines.join("\n") || input };
 }
 
