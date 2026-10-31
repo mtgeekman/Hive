@@ -381,7 +381,7 @@ export function Composer({ session }: { session: string }) {
     .join(" · ");
 
   return (
-    <div className="composer-area" onDragOver={onDragOver} onDrop={onDrop}>
+    <div className="composer-area" onDragEnter={onDragOver} onDragOver={onDragOver} onDrop={onDrop}>
       {busy && live?.turn.kind === "working" && (
         <div className="working-line mono" role="status">
           <span className="pill-dot running pulse" aria-hidden="true" />

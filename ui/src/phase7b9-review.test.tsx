@@ -396,3 +396,15 @@ describe("third round: an image dragged from a page", () => {
     expect((await screen.findByRole("list", { name: "Attachments" })).textContent).toContain("photo.png");
   });
 });
+
+describe("third round: the drag's first moment over an element", () => {
+  test("is cancelled on the composer's toolbar", async () => {
+    await open("cinder");
+    expect(fireEvent.dragEnter(screen.getByRole("combobox", { name: "Model" }), link)).toBe(false);
+  });
+
+  test("is cancelled outside the composer", async () => {
+    await open("cinder");
+    expect(fireEvent.dragEnter(document.body, link)).toBe(false);
+  });
+});

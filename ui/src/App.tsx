@@ -63,16 +63,19 @@ export function App() {
   useEffect(() => start(), [start]);
 
   // Tauri's own drop handling is off so a file reaches the composer (7b.9, item 53). A file
-  // dropped anywhere else must not take the whole window to it.
+  // dropped anywhere else must not take the whole window to it. The drag's first moment over an
+  // element is a dragenter with no dragover, and a release then counts as not cancelled.
   useEffect(() => {
     const refuse = (e: DragEvent) => {
       if (e.target instanceof Element && e.target.closest(".composer-area")) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
     };
+    window.addEventListener("dragenter", refuse);
     window.addEventListener("dragover", refuse);
     window.addEventListener("drop", refuse);
     return () => {
+      window.removeEventListener("dragenter", refuse);
       window.removeEventListener("dragover", refuse);
       window.removeEventListener("drop", refuse);
     };
