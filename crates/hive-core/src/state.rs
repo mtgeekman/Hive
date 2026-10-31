@@ -1060,7 +1060,11 @@ impl Window {
         let file = file.ok_or_else(|| format!("there is no session {session}"))?;
         let (agent, path) = side_job::find_agent(&file, job)
             .map_err(|e| format!("cannot look for the subagent's transcript: {e}"))?
-            .ok_or("The CLI has written no transcript for this subagent yet.")?;
+            .ok_or(
+                "Hive cannot find this subagent's transcript. The CLI may not have written it \
+                 yet, or the subagent is an older one whose files do not name the call that \
+                 started it.",
+            )?;
         whole(cache.as_ref(), &format!("agent:{agent}"), &path)
     }
 
