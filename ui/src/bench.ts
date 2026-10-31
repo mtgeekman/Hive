@@ -22,8 +22,26 @@ type Memory = {
   processes: number;
   gone: number;
   rootBytes: number;
-  each: { pid: number; name: string; bytes: number }[];
+  each: { pid: number; name: string; bytes: number; part: string }[];
 };
+
+/** V8's heap as Chromium reports it, rounded, and the document's nodes, beside a memory reading. */
+function pageNow() {
+  const heap = (performance as unknown as { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory;
+  return {
+    jsHeapUsed: heap?.usedJSHeapSize ?? null,
+    jsHeapTotal: heap?.totalJSHeapSize ?? null,
+    nodes: document.getElementsByTagName("*").length,
+  };
+}
+
+/** What each of the store's fields would take as JSON, largest first; read after the last reading. */
+function storeSizes(): { field: string; chars: number }[] {
+  return Object.entries(useHive.getState())
+    .filter(([, value]) => typeof value !== "function")
+    .map(([field, value]) => ({ field, chars: JSON.stringify(value)?.length ?? 0 }))
+    .sort((a, b) => b.chars - a.chars);
+}
 
 /**
  * The largest session shown, of `candidates` (largest first): the bench opens it cold on its
@@ -354,10 +372,12 @@ export async function runBench(): Promise<void> {
 
   await sleep(SETTLE_MS);
   const memoryTen = await invoke<Memory>("bench_memory");
+  const pageTen = pageNow();
 
   // The worst case: the largest session on disk, opened cold, then read to its start.
   let largestOpenMs: number | null = null;
   let memoryLargest: Memory | null = null;
+  let pageLargest: ReturnType<typeof pageNow> | null = null;
   if (largest) {
     largestOpenMs = await coldOpen(largest.project, largest.session);
     await untilState(() => store.getState().sessions[largest.session]?.complete === true, 30_000);
@@ -365,6 +385,7 @@ export async function runBench(): Promise<void> {
     await nextPaint();
     await sleep(SETTLE_MS);
     memoryLargest = await invoke<Memory>("bench_memory");
+    pageLargest = pageNow();
   }
 
   // The live tick starts a process every few seconds on its own; pausing it lets the counter
@@ -402,6 +423,9 @@ export async function runBench(): Promise<void> {
       largestShown: largest !== null,
       largestOpenMs,
       memoryLargest,
+      pageTen,
+      pageLargest,
+      storeSizes: storeSizes(),
       switchMs,
       dragFrameMs: across.frames,
       dragEngaged: across.engaged,

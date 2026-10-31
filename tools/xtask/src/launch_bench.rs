@@ -86,11 +86,34 @@ pub struct Run {
     /// Every process each reading counted: its program's name and MB, largest first.
     pub memory_ten_each: Vec<(String, f64)>,
     pub memory_largest_each: Vec<(String, f64)>,
+    /// Each reading split by the part its processes play; `None` for a build that names no parts.
+    pub memory_ten_parts: Option<Parts>,
+    pub memory_largest_parts: Option<Parts>,
+    /// V8's heap in use beside each reading, and the document's nodes.
+    pub js_heap_ten_mb: Option<f64>,
+    pub js_heap_largest_mb: Option<f64>,
+    pub nodes_ten: Option<u64>,
+    pub nodes_largest: Option<u64>,
+    /// What the store's fields would take as JSON at the end of the run, in millions of
+    /// characters, largest first.
+    pub store_sizes: Vec<(String, f64)>,
     pub largest_open_ms: Option<f64>,
     /// Whether one of the largest sessions was among the projects shown (a hidden one is not
     /// opened), and which.
     pub largest_shown: bool,
     pub largest_id: Option<String>,
+}
+
+/// One memory reading, in MB, by the part each process plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Parts {
+    /// The app process: Rust's share, with Tauri and the webview's loader.
+    pub host: f64,
+    /// The renderers: the page's V8 heap, its document, layout and images.
+    pub page: f64,
+    pub gpu: f64,
+    /// WebView2's browser and utility processes.
+    pub rest: f64,
 }
 
 pub struct Summary {
@@ -175,6 +198,20 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             run.memory_largest_mb = mb(&value["memoryLargest"]);
             run.memory_ten_each = each(&value["memoryTen"]);
             run.memory_largest_each = each(&value["memoryLargest"]);
+            run.memory_ten_parts = parts(&value["memoryTen"]);
+            run.memory_largest_parts = parts(&value["memoryLargest"]);
+            let heap = |page: &Value| page["jsHeapUsed"].as_f64().map(|b| b / (1024.0 * 1024.0));
+            run.js_heap_ten_mb = heap(&value["pageTen"]);
+            run.js_heap_largest_mb = heap(&value["pageLargest"]);
+            run.nodes_ten = value["pageTen"]["nodes"].as_u64();
+            run.nodes_largest = value["pageLargest"]["nodes"].as_u64();
+            run.store_sizes = value["storeSizes"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|f| Some((f["field"].as_str()?.to_owned(), f["chars"].as_f64()? / 1e6)))
+                .collect();
             run.largest_open_ms = value["largestOpenMs"].as_f64();
             run.largest_shown = value["largestShown"] == true;
             run.largest_id = value["largest"].as_str().map(str::to_owned);
@@ -199,6 +236,32 @@ fn each(memory: &Value) -> Vec<(String, f64)> {
         .collect();
     each.sort_by(|a, b| b.1.total_cmp(&a.1));
     each
+}
+
+/// A reading by the part each process plays: everything under the app that is neither a renderer
+/// nor the GPU process is the rest. `None` when the build names no parts, as one before 7b.13 does.
+fn parts(memory: &Value) -> Option<Parts> {
+    let mb = |b: f64| b / (1024.0 * 1024.0);
+    let list = memory["each"].as_array()?;
+    let sum = |part: &str| -> Option<f64> {
+        let mut bytes = 0.0;
+        for process in list {
+            if process["part"].as_str()? == part {
+                bytes += process["bytes"].as_f64()?;
+            }
+        }
+        Some(bytes)
+    };
+    let page = sum("renderer")?;
+    let gpu = sum("gpu-process")?;
+    let total = memory["bytes"].as_f64()?;
+    let host = memory["rootBytes"].as_f64()?;
+    Some(Parts {
+        host: mb(host),
+        page: mb(page),
+        gpu: mb(gpu),
+        rest: mb(total - host - page - gpu),
+    })
 }
 
 /// One memory reading of a run, with the processes it counted.
@@ -508,6 +571,40 @@ mod tests {
                 ("hive-app.exe".to_owned(), 40.0)
             ]
         );
+    }
+
+    /// 7b.13, item 104: a reading splits by the part each process plays, and a build that names
+    /// no parts reports none, rather than a page of nothing.
+    #[test]
+    fn a_memory_reading_splits_by_the_part_each_process_plays() {
+        let named = DONE.replace(
+            r#""memoryTen":{"bytes":209715200,"processes":6,"gone":0}"#,
+            r#""memoryTen":{"bytes":209715200,"rootBytes":41943040,"processes":5,"gone":0,"each":[{"pid":4,"name":"hive-app.exe","bytes":41943040,"part":""},{"pid":8,"name":"msedgewebview2.exe","bytes":83886080,"part":"renderer"},{"pid":9,"name":"msedgewebview2.exe","bytes":20971520,"part":"renderer"},{"pid":10,"name":"msedgewebview2.exe","bytes":41943040,"part":"gpu-process"},{"pid":11,"name":"msedgewebview2.exe","bytes":20971520,"part":"utility"}],"unused":0},"pageTen":{"jsHeapUsed":52428800,"nodes":900}"#,
+        );
+        let mut run = Run::default();
+        take(&mut run, &named, 0.0).unwrap();
+        assert_eq!(
+            run.memory_ten_parts,
+            Some(Parts {
+                host: 40.0,
+                page: 100.0,
+                gpu: 40.0,
+                rest: 20.0
+            })
+        );
+        assert_eq!(run.js_heap_ten_mb, Some(50.0));
+        assert_eq!(run.nodes_ten, Some(900));
+        // DONE's largest reading lists no processes.
+        assert_eq!(run.memory_largest_parts, None);
+
+        // A build from before the split lists its processes with no parts.
+        let older = DONE.replace(
+            r#""memoryTen":{"bytes":209715200,"processes":6,"gone":0}"#,
+            r#""memoryTen":{"bytes":209715200,"rootBytes":41943040,"processes":1,"gone":0,"each":[{"pid":4,"name":"hive-app.exe","bytes":41943040}]}"#,
+        );
+        let mut run = Run::default();
+        take(&mut run, &older, 0.0).unwrap();
+        assert_eq!(run.memory_ten_parts, None);
     }
 
     /// Deferred from Phase 6: a reading far above the median is printed with its processes, and

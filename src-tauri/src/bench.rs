@@ -144,7 +144,7 @@ pub async fn bench_memory() -> Result<serde_json::Value, String> {
     let each: Vec<_> = memory
         .each
         .iter()
-        .map(|p| serde_json::json!({ "pid": p.pid, "name": p.name, "bytes": p.bytes }))
+        .map(|p| serde_json::json!({ "pid": p.pid, "name": p.name, "bytes": p.bytes, "part": p.part }))
         .collect();
     Ok(serde_json::json!({
         "bytes": memory.bytes,

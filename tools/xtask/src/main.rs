@@ -331,10 +331,78 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
             "MB, the app process's own share of memory-ten (the rest is WebView2's)",
         ),
         (
+            "memory-ten-page",
+            runs.iter()
+                .filter_map(|r| r.memory_ten_parts.map(|p| p.page))
+                .collect(),
+            None,
+            "MB, memory-ten's renderers: the page's heap, its document, layout and images",
+        ),
+        (
+            "memory-ten-gpu",
+            runs.iter()
+                .filter_map(|r| r.memory_ten_parts.map(|p| p.gpu))
+                .collect(),
+            None,
+            "MB, memory-ten's GPU process",
+        ),
+        (
+            "memory-ten-rest",
+            runs.iter()
+                .filter_map(|r| r.memory_ten_parts.map(|p| p.rest))
+                .collect(),
+            None,
+            "MB, memory-ten's WebView2 browser and utility processes",
+        ),
+        (
+            "js-heap-ten",
+            runs.iter().filter_map(|r| r.js_heap_ten_mb).collect(),
+            None,
+            "MB, V8's heap in use at memory-ten, as Chromium reports it, rounded",
+        ),
+        (
             "memory-largest",
             runs.iter().filter_map(|r| r.memory_largest_mb).collect(),
             Some(MEMORY_LARGEST_BUDGET_MB),
             "MB, the same with the largest session also open and read whole",
+        ),
+        (
+            "memory-large-host",
+            runs.iter()
+                .filter_map(|r| r.memory_largest_parts.map(|p| p.host))
+                .collect(),
+            None,
+            "MB, the app process's share of memory-largest",
+        ),
+        (
+            "memory-large-page",
+            runs.iter()
+                .filter_map(|r| r.memory_largest_parts.map(|p| p.page))
+                .collect(),
+            None,
+            "MB, memory-largest's renderers",
+        ),
+        (
+            "memory-large-gpu",
+            runs.iter()
+                .filter_map(|r| r.memory_largest_parts.map(|p| p.gpu))
+                .collect(),
+            None,
+            "MB, memory-largest's GPU process",
+        ),
+        (
+            "memory-large-rest",
+            runs.iter()
+                .filter_map(|r| r.memory_largest_parts.map(|p| p.rest))
+                .collect(),
+            None,
+            "MB, memory-largest's WebView2 browser and utility processes",
+        ),
+        (
+            "js-heap-largest",
+            runs.iter().filter_map(|r| r.js_heap_largest_mb).collect(),
+            None,
+            "MB, V8's heap in use at memory-largest",
         ),
         (
             "drag-frame",
@@ -389,6 +457,20 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
             s.p50, s.p90, s.max
         );
         println!("{:<18}{what}", "");
+    }
+    if let Some(last) = runs.last().filter(|r| !r.store_sizes.is_empty()) {
+        let fields: Vec<String> = last
+            .store_sizes
+            .iter()
+            .take(6)
+            .map(|(field, chars)| format!("{field} {chars:.2}"))
+            .collect();
+        println!(
+            "the page in the last run: {} nodes at memory-ten, {} at memory-largest; the store as JSON, in millions of characters: {}",
+            last.nodes_ten.unwrap_or(0),
+            last.nodes_largest.unwrap_or(0),
+            fields.join(", ")
+        );
     }
     let opened: u64 = runs.iter().map(|r| r.opened_during_switches).sum();
     let started: u64 = runs.iter().map(|r| r.started_during_switches).sum();

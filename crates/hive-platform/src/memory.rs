@@ -31,6 +31,18 @@ pub struct ProcessMemory {
     pub pid: u32,
     pub name: String,
     pub bytes: u64,
+    /// The `--type=` on its command line, the part a WebView2 process plays (`renderer`,
+    /// `gpu-process`, `utility`); empty when it names none, as the app and WebView2's browser
+    /// process do, or when the line cannot be read.
+    pub part: String,
+}
+
+/// The value of the `--type=` word in a command line, or nothing.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn part_in(line: &str) -> &str {
+    line.split_whitespace()
+        .find_map(|word| word.strip_prefix("--type="))
+        .unwrap_or_default()
 }
 
 /// The private working set of process `root` and every process below it.
@@ -43,7 +55,10 @@ mod imp {
     use std::io;
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
-    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessCommandLineInformation,
+    };
+    use windows_sys::Win32::Foundation::{HANDLE, UNICODE_STRING};
     use windows_sys::Win32::System::ProcessStatus::{
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
     };
@@ -64,14 +79,19 @@ mod imp {
         // A child that could not be read is counted as one that could not be (review R9).
         memory.gone += unreadable;
         for (pid, name) in tree {
-            match private_bytes(pid) {
-                Ok(bytes) => {
+            match read(pid) {
+                Ok((bytes, part)) => {
                     memory.bytes += bytes;
                     memory.processes += 1;
                     if pid == root {
                         memory.root_bytes = bytes;
                     }
-                    memory.each.push(ProcessMemory { pid, name, bytes });
+                    memory.each.push(ProcessMemory {
+                        pid,
+                        name,
+                        bytes,
+                        part,
+                    });
                 }
                 Err(_) if pid != root => memory.gone += 1,
                 Err(e) => return Err(e),
@@ -80,9 +100,9 @@ mod imp {
         Ok(memory)
     }
 
-    /// One process's private working set, in bytes.
+    /// One process's private working set, in bytes, and the part it plays.
     #[allow(unsafe_code)]
-    fn private_bytes(pid: u32) -> io::Result<u64> {
+    fn read(pid: u32) -> io::Result<(u64, String)> {
         // SAFETY: opening a process by id takes no pointers.
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if process.is_null() {
@@ -105,7 +125,53 @@ mod imp {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(counters.PrivateWorkingSetSize as u64)
+        let part =
+            command_line(handle).map_or_else(String::new, |line| super::part_in(&line).to_owned());
+        Ok((counters.PrivateWorkingSetSize as u64, part))
+    }
+
+    /// A process's command line; `None` when it cannot be read, which only leaves its part
+    /// unnamed.
+    #[allow(unsafe_code)]
+    fn command_line(process: HANDLE) -> Option<String> {
+        let mut size = 0u32;
+        // SAFETY: with no buffer the call only says how long a one it wants, through `size`.
+        unsafe {
+            NtQueryInformationProcess(
+                process,
+                ProcessCommandLineInformation,
+                std::ptr::null_mut(),
+                0,
+                &raw mut size,
+            )
+        };
+        if size == 0 {
+            return None;
+        }
+        // In u64s: the buffer begins with a UNICODE_STRING, which holds a pointer.
+        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+        // SAFETY: the buffer is writable for `size` bytes.
+        let status = unsafe {
+            NtQueryInformationProcess(
+                process,
+                ProcessCommandLineInformation,
+                buffer.as_mut_ptr().cast(),
+                size,
+                &raw mut size,
+            )
+        };
+        if status < 0 {
+            return None;
+        }
+        // SAFETY: a call that succeeded left a UNICODE_STRING at the buffer's start, its text
+        // later in the same buffer, and `buffer` outlives this read.
+        let text = unsafe { &*buffer.as_ptr().cast::<UNICODE_STRING>() };
+        if text.Buffer.is_null() {
+            return None;
+        }
+        // SAFETY: as above; `Length` is the text's length in bytes.
+        let line = unsafe { std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2) };
+        Some(String::from_utf16_lossy(line))
     }
 }
 
@@ -120,5 +186,28 @@ mod imp {
             io::ErrorKind::Unsupported,
             "reading a process tree's memory is built for Windows only",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::part_in;
+
+    #[test]
+    fn a_process_part_is_the_word_after_type() {
+        let renderer = r#""C:/Edge/msedgewebview2.exe" --type=renderer --lang=en-US"#;
+        assert_eq!(part_in(renderer), "renderer");
+        assert_eq!(
+            part_in("msedgewebview2.exe --flag --type=gpu-process"),
+            "gpu-process"
+        );
+        assert_eq!(
+            part_in("msedgewebview2.exe --embedded-browser-webview=1"),
+            ""
+        );
+        assert_eq!(part_in("hive-app.exe"), "");
+        // Only a word of its own is the flag.
+        assert_eq!(part_in("x --not--type=renderer"), "");
+        assert_eq!(part_in(""), "");
     }
 }
