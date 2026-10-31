@@ -193,15 +193,17 @@ function searchTexts(item: Item): string[] {
 export function searchItems(items: Item[], query: string, complete: boolean): Search {
   const hits: SearchHit[] = [];
   let total = 0;
-  const needle = query.toLowerCase();
-  if (needle) {
+  if (query) {
+    // In the text as it is, never in a lowercased copy, whose offsets differ where a character's
+    // lowercase is longer (review RV1).
+    const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
     for (const item of items) {
       for (const text of searchTexts(item)) {
-        const lower = text.toLowerCase();
-        for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, at + needle.length)) {
+        for (const match of text.matchAll(pattern)) {
           total += 1;
           if (hits.length < SEARCH_HITS_MAX) {
-            const end = at + needle.length;
+            const at = match.index;
+            const end = at + match[0].length;
             const from = Math.max(0, at - 40);
             const to = Math.min(text.length, end + 80);
             const line = (s: string) => s.replace(/\s/g, " ");
