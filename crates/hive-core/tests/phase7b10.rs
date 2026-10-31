@@ -5,7 +5,7 @@ use std::fs;
 
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::preview_tabs;
-use hive_core::preview_tools::{Hosts, blocked, is_closed};
+use hive_core::preview_tools::{Handled, Hosts, blocked, handle, is_closed};
 use hive_core::render::ItemBody;
 use hive_core::settings::SETTINGS_VERSION;
 use hive_core::state::State;
@@ -171,4 +171,40 @@ fn a_typed_commands_row_names_the_message_it_came_from() {
     };
     assert_eq!(command.name, "/usage");
     assert_eq!(command.source.as_deref(), Some("sent-id"));
+}
+
+/// Review finding 1: a session's call does not take a tab from a page on a closed site, which is
+/// the user's, with what they have not saved. It may take one from any other page, as it did.
+#[test]
+fn closed_a_page_there_is_not_replaced_or_closed() {
+    let why = preview_tabs::may_replace("https://claude.ai/artifact/x").unwrap_err();
+    assert!(why.contains("claude.ai"), "{why}");
+    assert!(why.contains("open_tab"), "{why}");
+    assert!(preview_tabs::may_replace("https://example.com/").is_ok());
+    assert!(preview_tabs::may_replace("http://localhost:5173/").is_ok());
+    assert!(preview_tabs::may_replace("about:blank").is_ok());
+}
+
+/// Review finding 6: the page script says a host with its port.
+#[test]
+fn closed_a_site_on_a_port_gets_the_same_word() {
+    assert!(blocked("claude.ai:8443").contains("link"));
+    assert!(blocked("example.com:8443").contains("call navigate"));
+}
+
+/// Review finding 7: what `tools/list` tells the model of the tools that open a page.
+#[test]
+fn closed_sites_are_named_by_the_tools_that_open_a_page() {
+    let asked = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let Handled::Reply(reply) = handle(&asked) else {
+        panic!("a reply")
+    };
+    let tools = reply["result"]["tools"].as_array().unwrap();
+    for name in ["navigate", "open_tab"] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        let said = tool["description"].as_str().unwrap();
+        for site in hive_core::preview_tools::CLOSED {
+            assert!(said.contains(site), "{name}: {said}");
+        }
+    }
 }

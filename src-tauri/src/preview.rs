@@ -658,6 +658,9 @@ async fn tab_tool(
         }
         PreviewTool::CloseTab { tab } => {
             let tab = *tab;
+            if let Err(why) = may_leave(app, project, tab) {
+                return Some(Err(why));
+            }
             match hive
                 .with_state(move |state| state.close_preview_tab(&key, tab))
                 .await
@@ -703,7 +706,9 @@ async fn tool(
     let existing = || tab.and_then(|t| page(app, project, t)).ok_or_else(none);
     match tool {
         PreviewTool::Navigate { url } => {
-            navigate_to(app, project, tab.ok_or_else(none)?, &url, hosts, true).await
+            let tab = tab.ok_or_else(none)?;
+            may_leave(app, project, tab)?;
+            navigate_to(app, project, tab, &url, hosts, true).await
         }
         PreviewTool::ReadPage { max_chars } => read_page(&existing()?, hosts, max_chars).await,
         PreviewTool::Click { target } => {
@@ -729,6 +734,15 @@ async fn tool(
         | PreviewTool::OpenTab { .. }
         | PreviewTool::CloseTab { .. }
         | PreviewTool::SwitchTab { .. } => Err("a tab tool is answered before a page's".into()),
+    }
+}
+
+/// Refuses a session's call that would take a tab from a page on a closed site, by WebView2's own
+/// address for it (`preview_tabs::may_replace`). A tab with no page yet holds nothing unsaved.
+fn may_leave(app: &AppHandle, project: &str, tab: u32) -> Result<(), String> {
+    match page(app, project, tab).and_then(|webview| webview.url().ok()) {
+        Some(here) => preview_tabs::may_replace(here.as_str()),
+        None => Ok(()),
     }
 }
 

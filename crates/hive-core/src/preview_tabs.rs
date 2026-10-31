@@ -121,6 +121,15 @@ pub fn may_wake(url: &str, hosts: &Hosts) -> Result<(), String> {
     }
 }
 
+/// Whether a session's call may take a tab from the page at `url`, by navigating it or closing it:
+/// not from a page on a closed site, which is the user's, with what they have not saved (7b.10
+/// review finding 1). Any other page, as before.
+pub fn may_replace(url: &str) -> Result<(), String> {
+    let open = Hosts::Any;
+    may_wake(url, &open)
+        .map_err(|why| format!("{why} That tab stays as it is: open_tab opens another page."))
+}
+
 /// What a page's request for a new window comes to (decided 2026-10-29): `Some(show)`, a new tab,
 /// showing only when the page that asked is the tab that shows, so a hidden page never changes
 /// the tab the user sees; `None` at the cap, when the page that asked loads the address itself. A

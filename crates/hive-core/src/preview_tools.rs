@@ -341,7 +341,9 @@ impl Hosts {
 
 /// What a session is told of a page on a host it may not open.
 pub fn blocked(host: &str) -> String {
-    if closed_host(host) {
+    // The page script says a host with its port.
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    if closed_host(name) {
         return format!(
             "{host} is closed to the preview tools: it is where the user's Anthropic account signs \
              in, so no session may act there, and the user cannot allow it. Give the user the page \
@@ -377,7 +379,8 @@ fn tools() -> Value {
             "description": "Open an http or https address in this project's preview page, beside \
                 the session in Hive, and wait for it to load (up to 30 s). Answers the address it \
                 ended at and the page's title. A local address (localhost, 127.0.0.1, [::1], \
-                *.localhost) opens at once; the first visit to any other host asks the user.",
+                *.localhost) opens at once; the first visit to any other host asks the user. \
+                claude.ai, claude.com and anthropic.com are refused: give the user a link.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"url": {"type": "string", "description": "The address to open."}},
@@ -461,7 +464,8 @@ fn tools() -> Value {
             "name": "open_tab",
             "description": "Open an http or https address in a new tab, behind the others: the \
                 user keeps seeing the tab they see. Waits for it to load (up to 30 s) and answers \
-                the new tab's id. Another host asks the user as navigate does. Refused when the \
+                the new tab's id. Another host asks the user as navigate does, and claude.ai, \
+                claude.com and anthropic.com are refused. Refused when the \
                 project holds its most tabs.",
             "inputSchema": {
                 "type": "object",
