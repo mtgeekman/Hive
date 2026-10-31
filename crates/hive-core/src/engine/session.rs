@@ -91,10 +91,10 @@ pub(super) struct LiveSession {
     /// ended: a late word from the bridge is not a turn-on. Otherwise a word still counts, an
     /// unanswered turn-on's among them, since that may yet be one.
     remote_off: bool,
-    /// Whether the Remote Control request the notice says has no answer yet asked for on, and what
-    /// the notice says: an answer to a request that asked the same ends it, and one to the other,
-    /// which is older, says nothing of it.
-    remote_unanswered_notice: Option<(bool, String)>,
+    /// Where the Remote Control request the notice says has no answer yet comes in the order asked,
+    /// and what the notice says: an answer to it or to a newer one ends it, and one to an older one
+    /// says nothing of it.
+    remote_unanswered_notice: Option<(u64, String)>,
     /// Preview tool calls the shell is running, by request id: the JSON-RPC id their result
     /// goes back under.
     previewing: HashMap<String, Value>,
@@ -388,6 +388,20 @@ impl LiveSession {
         vec![self.ask(Request::RemoteControl { enabled, name }, now)]
     }
 
+    /// An answer to the Remote Control request the notice says has none, or to a newer one, ends
+    /// that notice; a notice that has come since is another's.
+    fn remote_heard(&mut self, id: &str, request: &Request) {
+        if matches!(request, Request::RemoteControl { .. })
+            && let Some((asked, said)) = &self.remote_unanswered_notice
+            && Requests::order(id) >= *asked
+        {
+            if self.state.notice.as_ref() == Some(said) {
+                self.state.notice = None;
+            }
+            self.remote_unanswered_notice = None;
+        }
+    }
+
     /// A request to turn Remote Control on that failed leaves it off.
     fn remote_failed(&mut self, request: &Request) {
         if matches!(request, Request::RemoteControl { enabled: true, .. }) {
@@ -458,6 +472,7 @@ impl LiveSession {
             Event::ControlResponse(response) => {
                 self.asked.remove(&response.request_id);
                 if let Some(resolved) = self.requests.resolve(response) {
+                    self.remote_heard(&resolved.request_id, &resolved.request);
                     effects.extend(self.resolved(resolved.request, resolved.reply, now));
                 }
             }
@@ -546,15 +561,6 @@ impl LiveSession {
     ) -> Vec<Effect> {
         self.changed = true;
         self.settled(&request);
-        if let Request::RemoteControl { enabled, .. } = &request
-            && let Some((asked, said)) = &self.remote_unanswered_notice
-            && asked == enabled
-        {
-            if self.state.notice.as_ref() == Some(said) {
-                self.state.notice = None;
-            }
-            self.remote_unanswered_notice = None;
-        }
         let reply = match reply {
             Ok(reply) => reply,
             Err(e) => {
@@ -1200,12 +1206,14 @@ impl LiveSession {
     /// Fails Hive's requests that got no answer in `timeout`, and lets go of sent prompts whose
     /// turn ended a while ago.
     pub fn tick(&mut self, now: Instant, timeout: Duration) {
-        let late: Vec<String> = self
+        let mut late: Vec<String> = self
             .asked
             .iter()
             .filter(|(_, at)| now.saturating_duration_since(**at) >= timeout)
             .map(|(id, _)| id.clone())
             .collect();
+        // In the order asked: the notice left is the newest's.
+        late.sort_by_key(|id| Requests::order(id));
         for id in late {
             self.asked.remove(&id);
             // A late answer to Remote Control still says where it stands, and brings the link
@@ -1224,8 +1232,8 @@ impl LiveSession {
                     timeout.as_secs()
                 );
                 self.context_failed(&request, &why);
-                if let Request::RemoteControl { enabled, .. } = &request {
-                    self.remote_unanswered_notice = Some((*enabled, why.clone()));
+                if matches!(request, Request::RemoteControl { .. }) {
+                    self.remote_unanswered_notice = Some((Requests::order(&id), why.clone()));
                 }
                 self.state.notice = Some(why);
                 self.changed = true;

@@ -782,7 +782,7 @@ describe("review 2: Remote Control on with no link", () => {
 
   test("connected with no link says so, and promises none", () => {
     render(<RemoteFact session="s" live={live("connected", null)} />);
-    expect(screen.getByText("On · the CLI has given no link")).toBeTruthy();
+    expect(screen.getByText("On · Hive has no link")).toBeTruthy();
   });
 
   test("connected with its link says to open it", () => {

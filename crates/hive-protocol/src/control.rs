@@ -764,6 +764,14 @@ impl Requests {
         self.pending.len()
     }
 
+    /// Where `request_id` comes in the order of what was asked; 0 for an id not made here.
+    pub fn order(request_id: &str) -> u64 {
+        request_id
+            .strip_prefix("hive-")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0)
+    }
+
     /// The request `request_id` names, while it waits for its reply.
     pub fn get(&self, request_id: &str) -> Option<&Request> {
         self.pending.get(request_id)
@@ -787,6 +795,21 @@ impl Requests {
 mod tests {
     use super::*;
     use crate::event::{Event, parse};
+
+    #[test]
+    fn requests_are_ordered_as_they_were_asked() {
+        let mut requests = Requests::default();
+        let (first, _) = requests.send(Request::Interrupt);
+        for _ in 0..9 {
+            requests.send(Request::Interrupt);
+        }
+        let (eleventh, _) = requests.send(Request::Interrupt);
+        assert!(
+            Requests::order(&first) < Requests::order(&eleventh),
+            "by number, not as text"
+        );
+        assert_eq!(Requests::order("an id Hive never made"), 0);
+    }
 
     fn permission_request() -> CliRequest {
         let line = json!({

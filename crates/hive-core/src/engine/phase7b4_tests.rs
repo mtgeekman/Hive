@@ -223,6 +223,72 @@ fn a_late_turn_ons_reply_leaves_the_notice_of_a_turn_off_with_no_answer() {
     assert_eq!(state(&s), None);
 }
 
+/// Third round 1: a turn-off answered at once is a newer answer: the row reads off, and the notice
+/// that the turn-on had none goes with it.
+#[test]
+fn a_newer_answer_takes_away_the_notice_of_an_older_request() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    let mut s = LiveSession::new("s", now);
+    asked(&mut s, true, now);
+    s.on_event(bridge("connected"), now);
+    s.tick(later, Duration::from_secs(30));
+    assert!(s.state.notice.is_some());
+    let (off, _) = asked(&mut s, false, later);
+    s.on_event(
+        reply(&off, json!({"subtype": "success", "response": {}})),
+        later,
+    );
+    assert_eq!(state(&s), None);
+    assert_eq!(s.state.notice, None);
+}
+
+/// Third round 2: two that expire in one tick: the notice is the newer's, whatever order the map
+/// gives them, so the older's late reply leaves it. A map's order differs by the map, hence the runs.
+#[test]
+fn of_two_that_expire_together_the_notice_is_the_newers() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(60);
+    for _ in 0..64 {
+        let mut s = LiveSession::new("s", now);
+        let (on, _) = asked(&mut s, true, now);
+        s.on_event(bridge("connected"), now);
+        let (off, _) = asked(&mut s, false, now);
+        s.tick(later, Duration::from_secs(30));
+        s.on_event(linked(&on), later);
+        assert!(s.state.notice.is_some(), "the turn-off still has no answer");
+        s.on_event(
+            reply(&off, json!({"subtype": "success", "response": {}})),
+            later,
+        );
+        assert_eq!(s.state.notice, None);
+    }
+}
+
+/// Third round 2: the first of three, all unanswered, ends nothing the later two said.
+#[test]
+fn the_oldest_of_three_ends_no_notice_of_a_newer_one() {
+    let now = Instant::now();
+    let timeout = Duration::from_secs(30);
+    let at = |secs| now + Duration::from_secs(secs);
+    let mut s = LiveSession::new("s", now);
+    let (first, _) = asked(&mut s, true, now);
+    s.tick(at(31), timeout);
+    let (off, _) = asked(&mut s, false, at(31));
+    s.tick(at(62), timeout);
+    let (last, _) = asked(&mut s, true, at(62));
+    s.tick(at(93), timeout);
+    s.on_event(linked(&first), at(93));
+    assert!(s.state.notice.is_some());
+    s.on_event(
+        reply(&off, json!({"subtype": "success", "response": {}})),
+        at(93),
+    );
+    assert!(s.state.notice.is_some());
+    s.on_event(linked(&last), at(93));
+    assert_eq!(s.state.notice, None);
+}
+
 /// Review 6: a notice that has come since is another's, and stays.
 #[test]
 fn a_late_reply_leaves_a_newer_notice_alone() {
