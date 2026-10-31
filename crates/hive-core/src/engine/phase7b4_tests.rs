@@ -124,6 +124,56 @@ fn a_late_end_word_after_a_turn_off_says_nothing() {
     assert_eq!(s.state.notice, None);
 }
 
+/// Re-review 1: an unanswered turn-on may yet be one, so its bridge's word still counts.
+#[test]
+fn a_bridge_word_after_an_unanswered_turn_on_still_shows() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    asked(&mut s, true, now);
+    s.on_event(bridge("ready"), now);
+    s.tick(now + Duration::from_secs(60), Duration::from_secs(30));
+    assert_eq!(state(&s), None);
+    s.on_event(bridge("connected"), now);
+    assert_eq!(state(&s), Some(("connected".into(), None)));
+    assert!(s.slot().remote, "the warm pool keeps it");
+}
+
+/// Re-review 2: over is over, and a later word does not bring it back.
+#[test]
+fn a_bridge_word_after_its_end_is_ignored() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    s.on_event(bridge("policy_disabled"), now);
+    assert_eq!(
+        s.state.notice.as_deref(),
+        Some("Remote Control stopped: policy_disabled"),
+        "the first end says so"
+    );
+    s.on_event(bridge("disconnected"), now);
+    assert_eq!(state(&s), None);
+    assert!(!s.slot().remote);
+}
+
+/// Re-review 5: an end word that beats the turn-off's own reply says nothing either.
+#[test]
+fn an_end_word_before_the_turn_offs_reply_says_nothing() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    let (off, _) = asked(&mut s, false, now);
+    s.on_event(bridge("policy_disabled"), now);
+    assert_eq!(s.state.notice, None);
+    s.on_event(
+        reply(&off, json!({"subtype": "success", "response": {}})),
+        now,
+    );
+    assert_eq!(state(&s), None);
+    assert_eq!(s.state.notice, None);
+}
+
 /// Review finding 9: as `initialize` recorded it (p39), a command's aliases reach the composer.
 #[test]
 fn a_commands_aliases_reach_the_composers_list_as_recorded() {
