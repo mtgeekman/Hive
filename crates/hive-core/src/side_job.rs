@@ -165,12 +165,24 @@ mod tests {
         )
         .unwrap();
         fs::write(agents.join("agent-a3.meta.json"), "not json").unwrap();
+        // Item 79: a description cut mid-emoji, as the CLI's JSON.stringify writes it, breaks
+        // nothing here: a field Meta does not keep is skipped unread. Pinned, not fixed.
+        fs::write(
+            agents.join("agent-a4.meta.json"),
+            r#"{"description": "cut \ud83d", "toolUseId": "toolu_4"}"#,
+        )
+        .unwrap();
         fs::write(agents.join("agent-a2.jsonl"), "").unwrap();
         assert_eq!(
             find_agent(&transcript, "toolu_2").unwrap(),
             Some(("a2".into(), agents.join("agent-a2.jsonl")))
         );
         assert_eq!(find_agent(&transcript, "toolu_9").unwrap(), None);
+        assert_eq!(
+            find_agent(&transcript, "toolu_4").unwrap().unwrap().0,
+            "a4",
+            "a lone surrogate in the meta file"
+        );
         // A session with no subagents has no folder for them.
         let other = dir.path().join("E--p").join("s2.jsonl");
         assert_eq!(find_agent(&other, "toolu_1").unwrap(), None);
