@@ -38,6 +38,7 @@
   background: var(--coral-ground);
   color: var(--coral);
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .composer-notice > .button {
