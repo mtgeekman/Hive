@@ -125,6 +125,8 @@ export function Composer({ session }: { session: string }) {
   const [sending, setSending] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  /** The box is taking the focus again itself, which is not the user coming to it. */
+  const refocusing = useRef(false);
   // The message box's height: as its grip is being dragged, else as kept (item 36), else its own.
   const [dragged, setDragged] = useState<number | null>(null);
   const keptHeight = useHive((s) => s.settings?.composerHeight ?? null);
@@ -343,8 +345,10 @@ export function Composer({ session }: { session: string }) {
       // anything but taking the focus again.
       if (box.selectionStart !== edit.cursor) {
         box.setSelectionRange(edit.cursor, edit.cursor);
+        refocusing.current = true;
         box.blur();
         box.focus();
+        refocusing.current = false;
       }
       return;
     }
@@ -503,7 +507,7 @@ export function Composer({ session }: { session: string }) {
             onPaste={onPaste}
             onFocus={() => {
               setFocused(true);
-              warm(session);
+              if (!refocusing.current) warm(session);
             }}
             onBlur={() => setFocused(false)}
           />

@@ -179,7 +179,7 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
         Scenario {
             name: "images-heaviest",
             what: "a tool result's thumbnails as they load: each image read from disk, in the \
-                   result that costs the most, of the session with the most images"
+                   result that costs the most, of the session with the most images and some in tool results"
                 .into(),
             budget_ms: None,
             warm_up: true,
@@ -363,7 +363,9 @@ fn images_in(bytes: &[u8]) -> usize {
     bytes.windows(IMAGE.len()).filter(|w| *w == IMAGE).count()
 }
 
-/// The tool result an image's thumbnails cost the most in, of the session with the most images.
+/// The tool result an image's thumbnails cost the most in, of the session with the most images
+/// that has any in a tool result. The most is by count of every image, a pasted one's too, which
+/// is cheap to take from the file.
 struct HeaviestImages {
     open: OpenTranscript,
     images: Vec<AttachmentRef>,

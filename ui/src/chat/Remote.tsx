@@ -19,8 +19,9 @@ function standing(live: LiveState | undefined): string {
     case "ready":
       return "Connecting to claude.ai…";
     case "connected":
-      // The link comes with the CLI's reply, which can come after the bridge's word, or late.
-      return remote.url ? "On · open the link on another device" : "On · the link has not come yet";
+      // The link comes with the CLI's reply, which can come after the bridge's word, come late, or
+      // say none Hive can read, so this promises none.
+      return remote.url ? "On · open the link on another device" : "On · the CLI has given no link";
     case "failed":
       // Lost: the CLI may connect again (re-review RR1).
       return remote.detail ? `Lost · ${remote.detail}` : "Lost";

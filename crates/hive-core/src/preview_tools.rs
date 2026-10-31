@@ -331,7 +331,7 @@ impl Hosts {
     }
 
     /// The host of a page at `address` the session may not act on, or `None` when it may, or when
-    /// the address is not http or https: the shell's check of the page's address as WebView2
+    /// the address has no host, its own or, for a `blob:` page, its maker's: the shell's check of the page's address as WebView2
     /// holds it, before and after each call, which no script of the page can reach (7b.6
     /// re-review RR1). WebView2 says a failed load's own address for its error page, so an error
     /// page for a host the session may not open is refused too.

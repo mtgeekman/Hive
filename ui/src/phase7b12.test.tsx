@@ -214,6 +214,29 @@ describe("item 86: a new item moves on the numbers it would repeat", () => {
       }
     });
 
+    test("re-review 1: taking the focus again is not the user coming to the box, so it starts no process", async () => {
+      await ready();
+      message().focus();
+      fireEvent.change(message(), { target: { value: "1. a\n2. b" } });
+      message().setSelectionRange(4, 4);
+      const now = useHive.getState().live["cinder-s0"]!;
+      useHive.setState({ live: { ...useHive.getState().live, "cinder-s0": { ...now, process: { kind: "asleep" } } as LiveState } });
+      const warms = () => fake.calls.filter((c) => c.startsWith("warm")).length;
+      const before = warms();
+      watched();
+      try {
+        fireEvent.keyDown(message(), { key: "Enter", shiftKey: true });
+        expect(document.activeElement).toBe(message());
+        expect(warms()).toBe(before);
+      } finally {
+        done();
+      }
+      // The user coming back to the box still does.
+      message().blur();
+      message().focus();
+      await waitFor(() => expect(warms()).toBe(before + 1));
+    });
+
     test("one left where the command ended is shown already, and keeps its focus", async () => {
       await ready();
       fireEvent.change(message(), { target: { value: "1. a" } });
@@ -757,9 +780,9 @@ describe("review 2: Remote Control on with no link", () => {
   const live = (state: string, url: string | null) => ({ process: { kind: "live" }, remote: { state, url, detail: null } }) as unknown as LiveState;
   const link = site("claude.ai/code/x");
 
-  test("connected with no link says it has not come", () => {
+  test("connected with no link says so, and promises none", () => {
     render(<RemoteFact session="s" live={live("connected", null)} />);
-    expect(screen.getByText("On · the link has not come yet")).toBeTruthy();
+    expect(screen.getByText("On · the CLI has given no link")).toBeTruthy();
   });
 
   test("connected with its link says to open it", () => {

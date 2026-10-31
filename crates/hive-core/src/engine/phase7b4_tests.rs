@@ -1,6 +1,6 @@
 //! Phase 7b.4 in the engine: Remote Control on a live session (probe p35, 2.1.305). Turned on, it
 //! shows as starting, then as the CLI's bridge says (ready, connected) with the session's link;
-//! a failed or unanswered turn-on leaves it off; turned off, it goes once the CLI agrees, and it
+//! a failed turn-on leaves it off, and an unanswered one until the bridge or its late reply speaks; turned off, it goes once the CLI agrees, and it
 //! ends with the process. The warm pool never stops a process with it on. A turn started from the
 //! other device runs as any turn does.
 
@@ -196,24 +196,31 @@ fn a_late_reply_takes_away_the_notice_that_it_had_not_come() {
     );
     s.on_event(linked(&id), later);
     assert_eq!(s.state.notice, None);
+}
 
+/// Re-review 2: a turn-off with no answer stays on, saying so, and the older turn-on's late reply is
+/// no answer to it.
+#[test]
+fn a_late_turn_ons_reply_leaves_the_notice_of_a_turn_off_with_no_answer() {
+    let now = Instant::now();
+    let timeout = Duration::from_secs(30);
+    let (mid, later) = (now + Duration::from_secs(31), now + Duration::from_secs(62));
     let mut s = LiveSession::new("s", now);
-    let (id, _) = asked(&mut s, true, now);
-    let (off, _) = asked(&mut s, false, now);
-    s.tick(later, Duration::from_secs(30));
-    s.on_event(
-        reply(&id, json!({"subtype": "success", "response": {}})),
-        later,
-    );
-    assert_eq!(
-        s.state.notice, None,
-        "two asked, one notice, gone with either reply"
-    );
+    let (on, _) = asked(&mut s, true, now);
+    s.on_event(bridge("connected"), now);
+    s.tick(mid, timeout);
+    let (off, _) = asked(&mut s, false, mid);
+    s.tick(later, timeout);
+    let said = s.state.notice.clone().unwrap();
+    assert!(said.contains("did not answer"), "{said}");
+    s.on_event(linked(&on), later);
+    assert_eq!(s.state.notice.as_deref(), Some(said.as_str()));
     s.on_event(
         reply(&off, json!({"subtype": "success", "response": {}})),
         later,
     );
-    assert_eq!(s.state.notice, None);
+    assert_eq!(s.state.notice, None, "its own reply takes it away");
+    assert_eq!(state(&s), None);
 }
 
 /// Review 6: a notice that has come since is another's, and stays.
@@ -253,11 +260,18 @@ fn a_late_refusal_says_why() {
     let (id, _) = asked(&mut s, true, now);
     s.tick(later, Duration::from_secs(30));
     s.on_event(
-        reply(&id, json!({"subtype": "error", "error": "no"})),
+        reply(
+            &id,
+            json!({"subtype": "error", "error": "refused by policy"}),
+        ),
         later,
     );
     assert!(
-        s.state.notice.as_deref().unwrap_or("").contains("no"),
+        s.state
+            .notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("refused by policy"),
         "{:?}",
         s.state.notice
     );

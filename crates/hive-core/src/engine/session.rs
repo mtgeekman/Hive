@@ -91,8 +91,10 @@ pub(super) struct LiveSession {
     /// ended: a late word from the bridge is not a turn-on. Otherwise a word still counts, an
     /// unanswered turn-on's among them, since that may yet be one.
     remote_off: bool,
-    /// What the notice says of a Remote Control request with no answer yet, which its answer ends.
-    remote_unanswered_notice: Option<String>,
+    /// Whether the Remote Control request the notice says has no answer yet asked for on, and what
+    /// the notice says: an answer to a request that asked the same ends it, and one to the other,
+    /// which is older, says nothing of it.
+    remote_unanswered_notice: Option<(bool, String)>,
     /// Preview tool calls the shell is running, by request id: the JSON-RPC id their result
     /// goes back under.
     previewing: HashMap<String, Value>,
@@ -544,11 +546,14 @@ impl LiveSession {
     ) -> Vec<Effect> {
         self.changed = true;
         self.settled(&request);
-        if matches!(request, Request::RemoteControl { .. })
-            && let Some(said) = self.remote_unanswered_notice.take()
-            && self.state.notice.as_ref() == Some(&said)
+        if let Request::RemoteControl { enabled, .. } = &request
+            && let Some((asked, said)) = &self.remote_unanswered_notice
+            && asked == enabled
         {
-            self.state.notice = None;
+            if self.state.notice.as_ref() == Some(said) {
+                self.state.notice = None;
+            }
+            self.remote_unanswered_notice = None;
         }
         let reply = match reply {
             Ok(reply) => reply,
@@ -1219,8 +1224,8 @@ impl LiveSession {
                     timeout.as_secs()
                 );
                 self.context_failed(&request, &why);
-                if matches!(request, Request::RemoteControl { .. }) {
-                    self.remote_unanswered_notice = Some(why.clone());
+                if let Request::RemoteControl { enabled, .. } = &request {
+                    self.remote_unanswered_notice = Some((*enabled, why.clone()));
                 }
                 self.state.notice = Some(why);
                 self.changed = true;
