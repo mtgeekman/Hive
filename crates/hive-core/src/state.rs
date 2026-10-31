@@ -1147,7 +1147,8 @@ impl Window {
     /// rows come from the file (decided at the Phase 5 open), and the session engine says when
     /// it has probably grown. A session not open yet is opened, after a rescan when the index has
     /// not seen its transcript (a new session's file appears with its first message); until the
-    /// file exists this finds nothing. Reads without the state held.
+    /// file exists this finds nothing, and only looks for the file: it runs every 100 ms until then
+    /// (review R13). Reads without the state held.
     pub fn follow(&self, id: &str) -> Result<Grown, String> {
         if let Ok(shared) = self.with(|s| s.session(id)) {
             let changes = hold(&shared)
@@ -1160,6 +1161,7 @@ impl Window {
         }
         let (opening, overview) = self.with(|s| match s.opening(id) {
             Ok(opening) => (Some(opening), None),
+            Err(_) if !s.root.holds_transcript(id) => (None, None),
             Err(_) => {
                 let overview = s.rescan();
                 (s.opening(id).ok(), overview)

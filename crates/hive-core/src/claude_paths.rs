@@ -4,7 +4,7 @@
 //! is not under that directory: a background task's output, which the CLI writes in the temp
 //! folder's `claude` tree ([`task_output`]); the gate does not scan for that name.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -33,6 +33,17 @@ impl ClaudeRoot {
     /// `projects/`: one folder per project, holding its session transcripts.
     pub fn projects(&self) -> PathBuf {
         self.dir.join("projects")
+    }
+
+    /// Whether some project's folder holds session `id`'s transcript; a look at each folder, not
+    /// a read of any. No for an id no file could be named for, and for a `projects/` not there.
+    pub fn holds_transcript(&self, id: &str) -> bool {
+        plain(id)
+            && fs::read_dir(self.projects()).is_ok_and(|folders| {
+                folders
+                    .flatten()
+                    .any(|folder| folder.path().join(format!("{id}.jsonl")).is_file())
+            })
     }
 }
 
