@@ -180,6 +180,11 @@ fn closed_a_page_there_is_not_replaced_or_closed() {
     let why = preview_tabs::may_replace("https://claude.ai/artifact/x").unwrap_err();
     assert!(why.contains("claude.ai"), "{why}");
     assert!(why.contains("open_tab"), "{why}");
+    assert!(why.contains("switch_tab"), "{why}");
+    // A way out when the project's tabs are full, or all on such sites (re-review finding 2).
+    assert!(why.contains("ask the user"), "{why}");
+    // It is the page being left, not one the session asked for (re-review finding 7).
+    assert!(!why.contains("as a link"), "{why}");
     assert!(preview_tabs::may_replace("https://example.com/").is_ok());
     assert!(preview_tabs::may_replace("http://localhost:5173/").is_ok());
     assert!(preview_tabs::may_replace("about:blank").is_ok());
@@ -200,7 +205,7 @@ fn closed_sites_are_named_by_the_tools_that_open_a_page() {
         panic!("a reply")
     };
     let tools = reply["result"]["tools"].as_array().unwrap();
-    for name in ["navigate", "open_tab"] {
+    for name in ["navigate", "open_tab", "close_tab"] {
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         let said = tool["description"].as_str().unwrap();
         for site in hive_core::preview_tools::CLOSED {

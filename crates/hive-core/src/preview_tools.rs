@@ -42,7 +42,8 @@ const INSTRUCTIONS: &str = "These tools drive the preview pane beside this sessi
     refs for click and type; screenshot to see it drawn. They act on a page on this machine, or \
     on a host the user allowed this session: on any other host they are refused, and navigate \
     with the page's address asks the user. claude.ai, claude.com and anthropic.com are closed to \
-    them, whatever the user allowed: give the user such a page as a link instead. The preview holds \
+    them, whatever the user allowed: give the user such a page as a link instead, and a tab on one \
+    stays as it is. The preview holds \
     tabs: list_tabs names them, each \
     page tool takes a tab (else the one the user sees), open_tab opens one without taking the \
     user's view, and only switch_tab changes what the user sees.";
@@ -380,7 +381,8 @@ fn tools() -> Value {
                 the session in Hive, and wait for it to load (up to 30 s). Answers the address it \
                 ended at and the page's title. A local address (localhost, 127.0.0.1, [::1], \
                 *.localhost) opens at once; the first visit to any other host asks the user. \
-                claude.ai, claude.com and anthropic.com are refused: give the user a link.",
+                claude.ai, claude.com and anthropic.com are refused: give the user a link. A tab \
+                on one of them stays as it is: open_tab opens another page.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"url": {"type": "string", "description": "The address to open."}},
@@ -475,8 +477,9 @@ fn tools() -> Value {
         }),
         json!({
             "name": "close_tab",
-            "description": "Close a tab, the user's too. Closing the one they see shows the tab \
-                on its right, else on its left.",
+            "description": "Close a tab, the user's too, but not one on claude.ai, claude.com or \
+                anthropic.com, which stays. Closing the one they see shows the tab on its right, \
+                else on its left.",
             "inputSchema": {"type": "object", "properties": {"tab": id}, "required": ["tab"]},
         }),
         json!({

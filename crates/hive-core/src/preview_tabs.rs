@@ -125,9 +125,15 @@ pub fn may_wake(url: &str, hosts: &Hosts) -> Result<(), String> {
 /// not from a page on a closed site, which is the user's, with what they have not saved (7b.10
 /// review finding 1). Any other page, as before.
 pub fn may_replace(url: &str) -> Result<(), String> {
-    let open = Hosts::Any;
-    may_wake(url, &open)
-        .map_err(|why| format!("{why} That tab stays as it is: open_tab opens another page."))
+    match preview_tools::host(url) {
+        Some(host) if preview_tools::is_closed(url) => Err(format!(
+            "That tab is on {host}, a page of the user's Anthropic account, which the preview \
+             tools leave as it is, so this call changed nothing. open_tab opens another page \
+             behind it, and switch_tab shows that one. If the project's tabs are full, ask the \
+             user to close one."
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// What a page's request for a new window comes to (decided 2026-10-29): `Some(show)`, a new tab,
