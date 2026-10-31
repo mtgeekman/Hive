@@ -13,6 +13,7 @@
 //! | allow / deny / always | p11 / p12 / p13 | permission answers; always-allow saves a rule and stops the second prompt |
 //! | interrupt-tool / interrupt-text | p14b / p15b | Stop during a tool and during text; the process takes the next turn |
 //! | resume | p21 | `--session-id`, `--resume`, `--fork-session` |
+//! | artifacts | p10, p39 | a session has the CLI's Artifact tools with the settings page's variable, and none without it |
 //! | transcript-lag | p10 | every streamed line and the prompt land in the transcript within the engine's follow window |
 //!
 //! Against the real CLI the permission checks also look at the sandbox: the allowed file
@@ -140,6 +141,7 @@ pub async fn run_checks(
         "interrupt-tool",
         "interrupt-text",
         "resume",
+        "artifacts",
         "transcript-lag",
     ] {
         let outcome = match before_each() {
@@ -152,6 +154,7 @@ pub async fn run_checks(
                 "interrupt-tool" => check_interrupt_tool(target).await,
                 "interrupt-text" => check_interrupt_text(target).await,
                 "resume" => check_resume(target).await,
+                "artifacts" => check_artifacts(target).await,
                 _ => check_lag(target).await,
             },
         };
@@ -291,6 +294,39 @@ async fn check_interrupt(target: &Target, probe: &str, plan: Plan<'_>, reason: &
     expect_reply(&after, "after")?;
     s.close().await?;
     Ok(format!("{reason}, then the next turn ran"))
+}
+
+/// The settings page's switch rests on a variable the CLI's docs do not name (Phase 7b.10): with it
+/// a session has the Artifact tools and `/slides`, and without it none, so an update that drops it,
+/// or that gives the tools to every session past the switch, is seen here.
+async fn check_artifacts(target: &Target) -> Outcome {
+    let mut off = Session::start(target, "p10", "main", None).await?;
+    let turn = off.turn(Plan::say("Reply with exactly: ok")).await?;
+    expect_reply(&turn, "ok")?;
+    if off.tools.is_empty() {
+        return Err("system/init listed no tools".into());
+    }
+    if off.tools.iter().any(|tool| tool == "Artifact") {
+        return Err("a session without the variable has the Artifact tool".into());
+    }
+    // What p10 recorded: fake-claude replays its second turn too.
+    off.turn(Plan::say("Reply with exactly: two")).await?;
+    off.close().await?;
+
+    let variable = [(hive_protocol::child_env::ARTIFACTS.into(), "1".into())];
+    let mut on = Session::start_with(target, "p39-artifacts", "main", None, &variable).await?;
+    let turn = on.turn(Plan::say("Reply with exactly: ok")).await?;
+    expect_reply(&turn, "ok")?;
+    for tool in ["Artifact", "ArtifactComments", "ArtifactData"] {
+        if !on.tools.iter().any(|listed| listed == tool) {
+            return Err(format!("with the variable, no {tool} tool"));
+        }
+    }
+    if !on.commands.iter().any(|command| command == "slides") {
+        return Err("with the variable, no /slides".into());
+    }
+    on.close().await?;
+    Ok("the variable gives the Artifact tools and /slides; without it, none".into())
 }
 
 async fn check_resume(target: &Target) -> Outcome {
@@ -619,6 +655,9 @@ struct Session {
     unknown: Vec<String>,
     /// The id of each `assistant` and `user` line the stream carried, with when it arrived.
     streamed: Vec<(String, Instant)>,
+    /// What the session's latest `system/init` listed.
+    tools: Vec<String>,
+    commands: Vec<String>,
 }
 
 impl Session {
@@ -651,6 +690,8 @@ impl Session {
             session_id: None,
             unknown: Vec::new(),
             streamed: Vec::new(),
+            tools: Vec::new(),
+            commands: Vec::new(),
         };
         match s.request(Request::initialize()).await? {
             Reply::Initialize(_) => Ok(s),
@@ -689,6 +730,8 @@ impl Session {
     fn note(&mut self, event: &Event) {
         if let Event::System(System::Init(init)) = event {
             self.session_id = init.session_id.clone();
+            self.tools = init.tools.clone();
+            self.commands = init.slash_commands.clone();
         }
         let id = match event {
             Event::Assistant(line) => line.uuid.as_ref(),
@@ -844,7 +887,7 @@ mod tests {
     fn fake() -> Target {
         Target::Fake {
             program: fake_claude(),
-            fixtures: repo().join("fixtures/cli-2.1.296"),
+            fixtures: repo().join("fixtures/cli-2.1.311"),
         }
     }
 
@@ -871,6 +914,7 @@ mod tests {
                 "interrupt-tool",
                 "interrupt-text",
                 "resume",
+                "artifacts",
                 "transcript-lag"
             ]
         );
@@ -890,6 +934,62 @@ mod tests {
         });
         let error = outcome.unwrap_err();
         assert!(error.contains("exited early"), "{error}");
+    }
+
+    /// The artifacts check on recordings changed as a CLI update might change them.
+    fn artifacts_with(edit: impl Fn(&str, String) -> String) -> Outcome {
+        let tmp = tempfile::tempdir().unwrap();
+        let stream = tmp.path().join("stream");
+        fs::create_dir_all(&stream).unwrap();
+        let from = repo().join("fixtures/cli-2.1.311/stream");
+        for probe in ["p10", "p39-artifacts"] {
+            let name = format!("{probe}.jsonl");
+            let text = fs::read_to_string(from.join(&name)).unwrap();
+            fs::write(stream.join(&name), edit(probe, text)).unwrap();
+        }
+        let target = Target::Fake {
+            program: fake_claude(),
+            fixtures: tmp.path().to_path_buf(),
+        };
+        block_on(check_artifacts(&target))
+    }
+
+    #[test]
+    fn the_artifacts_check_passes_on_the_recordings_as_they_are() {
+        artifacts_with(|_, text| text).unwrap();
+    }
+
+    #[test]
+    fn the_artifacts_check_fails_when_every_session_has_the_tools() {
+        let error = artifacts_with(|probe, text| {
+            if probe == "p10" {
+                text.replace(r#""tools":["#, r#""tools":["Artifact","#)
+            } else {
+                text
+            }
+        })
+        .unwrap_err();
+        assert!(error.contains("without the variable"), "{error}");
+    }
+
+    #[test]
+    fn the_artifacts_check_fails_when_the_variable_stops_working() {
+        for (gone, says) in [
+            (r#""Artifact","#, "no Artifact tool"),
+            (r#""ArtifactData","#, "no ArtifactData tool"),
+            // Before `design-sync`, as the init line lists it: the name alone is in other lines too.
+            (r#""slides","design-sync","#, "no /slides"),
+        ] {
+            let error = artifacts_with(|probe, text| {
+                if probe == "p39-artifacts" {
+                    text.replace(gone, "")
+                } else {
+                    text
+                }
+            })
+            .unwrap_err();
+            assert!(error.contains(says), "{gone}: {error}");
+        }
     }
 
     #[test]
@@ -923,7 +1023,7 @@ mod tests {
     #[test]
     fn a_failed_reset_fails_each_check_without_running_it() {
         let outcomes = block_on(run_checks(&fake(), false, &|| Err("no sandbox".into())));
-        assert_eq!(outcomes.len(), 9);
+        assert_eq!(outcomes.len(), 10);
         assert!(outcomes[0].1.is_ok());
         assert!(
             outcomes[1..]
