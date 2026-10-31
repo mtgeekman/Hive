@@ -3,7 +3,8 @@
 
 use std::fs;
 
-use hive_core::preview_tabs::may_replace;
+use hive_core::preview_tabs::{may_replace, may_wake};
+use hive_core::preview_tools::Hosts;
 use hive_core::render::Skill;
 use hive_core::transcript::open::OpenTranscript;
 use serde_json::{Value, json};
@@ -206,4 +207,27 @@ fn a_blob_page_on_a_closed_site_is_left_as_its_site_is() {
     ] {
         assert_eq!(may_replace(free), Ok(()), "{free}");
     }
+}
+
+/// Review 1: the shell's own check reads a `blob:` address as the site that made it, as the page's
+/// gate does, so neither layer rests on the other.
+#[test]
+fn the_shells_check_of_a_blob_page_goes_by_the_site_that_made_it() {
+    let none = Hosts::Only(Default::default());
+    assert_eq!(
+        Hosts::Any.refuses("blob:https://claude.ai/0f3a").as_deref(),
+        Some("claude.ai")
+    );
+    assert_eq!(
+        none.refuses("blob:https://docs.example/0f3a").as_deref(),
+        Some("docs.example")
+    );
+    assert_eq!(none.refuses("blob:http://localhost:5173/0f3a"), None);
+    assert_eq!(Hosts::Any.refuses("blob:https://docs.example/0f3a"), None);
+    let allowed = Hosts::Only(["docs.example".to_owned()].into_iter().collect());
+    assert_eq!(allowed.refuses("blob:https://docs.example/0f3a"), None);
+    for no_site in ["blob:null/0f3a", "about:blank"] {
+        assert_eq!(none.refuses(no_site), None, "{no_site}");
+    }
+    assert!(may_wake("blob:https://claude.ai/0f3a", &Hosts::Any).is_err());
 }

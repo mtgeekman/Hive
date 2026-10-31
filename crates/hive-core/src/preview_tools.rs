@@ -279,6 +279,12 @@ pub fn is_local(address: &str) -> bool {
     })
 }
 
+/// The address a page is judged by: a `blob:` page has no host of its own, and is on the site that
+/// made it (item 93).
+pub fn page_address(address: &str) -> &str {
+    address.strip_prefix("blob:").unwrap_or(address)
+}
+
 /// The sites no session's preview tools act on, or any name under them (decided 2026-10-30, spec
 /// pillar 3): the user's Anthropic account signs in on them, a sign-in stays in the pane's WebView2
 /// profile, and a session there could act as the user across the whole account. No card asks, and
@@ -330,6 +336,7 @@ impl Hosts {
     /// re-review RR1). WebView2 says a failed load's own address for its error page, so an error
     /// page for a host the session may not open is refused too.
     pub fn refuses(&self, address: &str) -> Option<String> {
+        let address = page_address(address);
         let host = host(address)?;
         (!self.allows(address)).then_some(host)
     }
