@@ -150,6 +150,17 @@ describe("item 35: the terminal's key on the settings page", () => {
   }
   const keyCalls = () => fake.calls.filter((c) => c.startsWith("setTerminalKey"));
 
+  test("Ctrl+Alt is kept, with a word that it is AltGr on many layouts (item 73)", async () => {
+    const button = await settingsPage();
+    expect(screen.queryByText(/AltGr/)).toBeNull();
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "j", code: "KeyJ", ctrlKey: true, altKey: true });
+    await waitFor(() => expect(fake.settingsState.terminalKey).toBe("Ctrl+Alt+KeyJ"));
+    expect(await screen.findByText(/AltGr/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(screen.queryByText(/AltGr/)).toBeNull());
+  });
+
   test("shows Ctrl+` until another is chosen by pressing it", async () => {
     const button = await settingsPage();
     expect(button.textContent).toBe("Ctrl+`");

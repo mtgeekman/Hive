@@ -85,6 +85,11 @@ function TerminalKeyRow() {
           {refused}
         </p>
       )}
+      {chosen?.startsWith("Ctrl+Alt+") && (
+        <p className="settings-note warn">
+          On many keyboard layouts Ctrl+Alt is AltGr, so these keys may also type a character. If they do, choose others.
+        </p>
+      )}
       <p className="settings-note">
         Click the key, then press the combination you want. A program with a system-wide shortcut on the same keys takes them before Hive sees them.
       </p>
