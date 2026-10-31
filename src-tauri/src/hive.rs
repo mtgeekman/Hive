@@ -36,6 +36,11 @@ pub struct Hive {
     signals: mpsc::UnboundedSender<Signal>,
     /// Sessions whose history is being read.
     reading: Mutex<HashSet<String>>,
+    /// Held across a change of the settings and of the engine's copy of it: two awaited steps, so
+    /// two quick changes could otherwise reach the two in opposite orders (7b.10 review finding 4).
+    both_copies: tokio::sync::Mutex<()>,
+    /// Which sessions' growth is being read (Phase 7b.12).
+    follows: crate::engine::Follows,
 }
 
 /// A panic while a lock was held leaves what it guards as it was; keep using it.
@@ -67,6 +72,15 @@ impl Hive {
 
     pub fn terminals(&self) -> &Terminals {
         &self.terminals
+    }
+
+    pub fn follows(&self) -> &crate::engine::Follows {
+        &self.follows
+    }
+
+    /// Holds off any other change that has a copy in the engine until this is dropped.
+    pub async fn both_copies(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.both_copies.lock().await
     }
 
     /// Runs `f` on core's state off the async threads, once the state is ready.
@@ -166,6 +180,8 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         cli: Mutex::new(CliStatus::default()),
         signals,
         reading: Mutex::new(HashSet::new()),
+        both_copies: tokio::sync::Mutex::new(()),
+        follows: crate::engine::Follows::default(),
     });
     app.manage(hive.clone());
 

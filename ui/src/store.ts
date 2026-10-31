@@ -451,7 +451,7 @@ export type HiveStore = {
   /** Asks for a folder and opens a new session there; its tile appears once it is written. */
   addProject(): Promise<void>;
   checkWhereabouts(session: string): void;
-  /** Reads a session's growth now (its rows come as `session-grew`); settles once it is read. */
+  /** Reads a session's growth now (its rows come as `session-grew`); settles once it is read, or a read under way has taken it on. */
   followSession(session: string): Promise<void>;
   /** The answer to the close dialog. */
   answerClose(close: boolean): void;

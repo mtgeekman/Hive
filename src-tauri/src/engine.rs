@@ -2,9 +2,10 @@
 //! says has grown is read from its transcript, and the taskbar shows when a session needs the
 //! user (a flash while the window is in the background, and a badge; decided at the 5b open).
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
-use hive_core::engine::{Engine, EngineConfig, Update};
+use hive_core::engine::{Engine, EngineConfig, PlanUsage, Update};
 use hive_core::notes::ProjectNotes;
 use hive_core::render::Change;
 use hive_core::state::SessionPage;
@@ -59,12 +60,67 @@ struct Grew {
     error: Option<String>,
 }
 
-/// Forwards the engine's updates until the engine stops.
+/// Which sessions' growth is being read, and whether another read was asked for during it: one
+/// read at a time for each session, so two cannot answer out of order, and none is lost
+/// (the engine's hints and the UI's poll both ask, 5b's closing re-review).
+#[derive(Default)]
+pub struct Follows {
+    reading: Mutex<HashMap<String, bool>>,
+}
+
+impl Follows {
+    /// Whether the caller is to read `session` now; if not, the read under way goes round again.
+    fn begin(&self, session: &str) -> bool {
+        let mut reading = self.reading.lock().unwrap_or_else(|p| p.into_inner());
+        match reading.get_mut(session) {
+            Some(again) => {
+                *again = true;
+                false
+            }
+            None => {
+                reading.insert(session.to_owned(), false);
+                true
+            }
+        }
+    }
+
+    /// Whether the caller is to read `session` once more, asked for since it began; if not, it has
+    /// let go of the session.
+    fn finish(&self, session: &str) -> bool {
+        let mut reading = self.reading.lock().unwrap_or_else(|p| p.into_inner());
+        if reading.get(session) == Some(&true) {
+            reading.insert(session.to_owned(), false);
+            true
+        } else {
+            reading.remove(session);
+            false
+        }
+    }
+}
+
+/// Keeps the plan's usage for the next run's top bar, each in the order it came (7b.3 review RV7).
+async fn keep_usage(hive: Arc<Hive>, mut usages: mpsc::UnboundedReceiver<PlanUsage>) {
+    while let Some(usage) = usages.recv().await {
+        match hive
+            .with_state(move |state| state.set_plan_usage(usage))
+            .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) | Err(e) => eprintln!("hive: {e}"),
+        }
+    }
+}
+
+/// Forwards the engine's updates until the engine stops. A read or a save here would hold up what
+/// is said after it, a turn's streamed text and its cards among them (5b review R6), so each runs
+/// on its own.
 pub async fn forward(
     app: AppHandle,
     hive: Arc<Hive>,
     mut updates: mpsc::UnboundedReceiver<Update>,
 ) {
+    let (keep, usages) = mpsc::unbounded_channel();
+    tauri::async_runtime::spawn(keep_usage(hive.clone(), usages));
     let mut waiting = 0;
     while let Some(update) = updates.recv().await {
         match update {
@@ -79,7 +135,10 @@ pub async fn forward(
             Update::Text(delta) => {
                 let _ = app.emit(TEXT_EVENT, delta);
             }
-            Update::Grew { session } => follow(&app, &hive, session).await,
+            Update::Grew { session } => {
+                let (app, hive) = (app.clone(), hive.clone());
+                tauri::async_runtime::spawn(async move { follow(&app, &hive, session).await });
+            }
             Update::Context(breakdown) => {
                 let _ = app.emit(CONTEXT_EVENT, &*breakdown);
             }
@@ -92,14 +151,8 @@ pub async fn forward(
             }
             Update::Usage(usage) => {
                 let _ = app.emit(USAGE_EVENT, &usage);
-                // Kept for the next run's top bar; this run shows it either way.
-                match hive
-                    .with_state(move |state| state.set_plan_usage(usage))
-                    .await
-                {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) | Err(e) => eprintln!("hive: {e}"),
-                }
+                // This run shows it either way.
+                let _ = keep.send(usage);
             }
         }
     }
@@ -107,8 +160,21 @@ pub async fn forward(
 
 /// Reads what the session's transcript gained and sends it to the UI: on the engine's hint for
 /// Hive's own sessions, and on the UI's asking for a session live in another window, whose view
-/// follows its file (`follow_session`).
+/// follows its file (`follow_session`). One read at a time for each session: asked during one,
+/// this says nothing and that read goes round again.
 pub async fn follow(app: &AppHandle, hive: &Arc<Hive>, session: String) {
+    if !hive.follows().begin(&session) {
+        return;
+    }
+    loop {
+        read_growth(app, hive, session.clone()).await;
+        if !hive.follows().finish(&session) {
+            return;
+        }
+    }
+}
+
+async fn read_growth(app: &AppHandle, hive: &Arc<Hive>, session: String) {
     let id = session.clone();
     let grown = match hive.with_window(move |window| window.follow(&id)).await {
         Ok(Ok(grown)) => grown,
@@ -165,4 +231,46 @@ fn attention(app: &AppHandle, before: u32, now: u32) {
             eprintln!("hive: the taskbar badge was not set: {e}");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Follows;
+
+    #[test]
+    fn one_read_at_a_time_for_a_session_and_others_are_free() {
+        let follows = Follows::default();
+        assert!(follows.begin("a"));
+        assert!(!follows.begin("a"), "a read of it is under way");
+        assert!(follows.begin("b"), "another session's is not held up");
+    }
+
+    #[test]
+    fn a_read_asked_for_during_one_is_read_after_it_once() {
+        let follows = Follows::default();
+        assert!(follows.begin("a"));
+        assert!(!follows.begin("a"));
+        assert!(!follows.begin("a"), "two asks come to one more read");
+        assert!(follows.finish("a"), "once more");
+        assert!(!follows.finish("a"), "and no more");
+    }
+
+    #[test]
+    fn a_read_asked_for_during_the_read_after_goes_round_again() {
+        let follows = Follows::default();
+        assert!(follows.begin("a"));
+        assert!(!follows.begin("a"));
+        assert!(follows.finish("a"));
+        assert!(!follows.begin("a"));
+        assert!(follows.finish("a"));
+        assert!(!follows.finish("a"));
+    }
+
+    #[test]
+    fn a_read_finished_lets_go_of_the_session() {
+        let follows = Follows::default();
+        assert!(follows.begin("a"));
+        assert!(!follows.finish("a"));
+        assert!(follows.begin("a"), "the next read is free to begin");
+    }
 }

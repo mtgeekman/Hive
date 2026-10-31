@@ -592,6 +592,7 @@ pub async fn set_open_site(
     session: String,
     open: bool,
 ) -> Result<Settings, String> {
+    let _both = hive.both_copies().await;
     let (saved, sessions) = hive
         .with_state(move |state| {
             let saved = state.set_open_site(&session, open);
@@ -607,6 +608,7 @@ pub async fn set_open_site(
 /// be written, which the error says.
 #[tauri::command]
 pub async fn set_artifacts(hive: Hold<'_>, on: bool) -> Result<Settings, String> {
+    let _both = hive.both_copies().await;
     let saved = hive.with_state(move |state| state.set_artifacts(on)).await;
     hive.engine().artifacts(on).await?;
     saved?
@@ -697,7 +699,8 @@ pub async fn pick_folder(
 
 /// Reads what a session's transcript gained since the last read and sends it as `session-grew`:
 /// the chat asks every second while a session live in another window is in view and Hive has
-/// focus, so its read-only view follows the file (spec D9). A size check when nothing grew.
+/// focus, so its read-only view follows the file (spec D9). A size check when nothing grew. A read
+/// of the session already under way takes this one on, and this answers at once.
 #[tauri::command]
 pub async fn follow_session(app: AppHandle, hive: Hold<'_>, session: String) -> Result<(), String> {
     crate::engine::follow(&app, &hive, session).await;
