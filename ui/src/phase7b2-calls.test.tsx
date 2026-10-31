@@ -251,6 +251,40 @@ describe("the session's calls", () => {
     expect(await screen.findByRole("group", { name: "Timeline" })).toBeDefined();
   });
 
+  test("a running call's bar grows while the sheet is open (item 69)", async () => {
+    const started = new Date(Date.now() - 2000).toISOString();
+    await openWith([tool("t1", "Bash", { command: "sleep" }, null, { time: started })]);
+    act(() =>
+      fake.live.emitState({
+        session: "atlas-s0",
+        revision: 1,
+        process: { kind: "asleep" },
+        turn: { kind: "working", sinceMs: Date.parse(started) - 1000 },
+        model: null,
+        mode: null,
+        effort: null,
+        typedModel: null,
+        cards: [],
+        decisions: [],
+        sent: [],
+        spendUsd: 0,
+        turns: 0,
+        jobs: [],
+        overlay: null,
+        notice: null,
+        refused: null,
+        info: null,
+        sites: [],
+        proposals: [],
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
+    const timeline = await screen.findByRole("group", { name: "Timeline" });
+    const bar = within(timeline).getByRole("button", { name: /running$/ }) as HTMLElement;
+    const before = parseFloat(bar.style.width);
+    await waitFor(() => expect(parseFloat(bar.style.width)).toBeGreaterThan(before), { timeout: 2500 });
+  });
+
   test("the timeline opens at its newest end", async () => {
     // jsdom lays nothing out: the timeline is 5000 px of calls.
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(5000);

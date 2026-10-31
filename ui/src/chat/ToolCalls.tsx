@@ -4,6 +4,7 @@
 // inspector, whose Back returns here.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useNow } from "../clock";
 import type { CallRecord } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { type CallsView, useHive } from "../store";
@@ -157,7 +158,8 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
   const saved = useHive((s) => s.settings?.timelineZoom ?? null);
   const setZoom = useHive((s) => s.setTimelineZoom);
   const zoom: number = ZOOMS.find((z) => z === saved) ?? ZOOMS[1];
-  const [now] = useState(() => Date.now());
+  // A running call's bar runs to now, so it is drawn anew each second while a turn works (item 69).
+  const now = useNow(since === null ? 60_000 : 1000);
   const placed = useMemo(() => lanes(calls, now, since), [calls, now, since]);
   const { x, width, gaps } = useMemo(() => axis(placed, zoom, GAP_PX), [placed, zoom]);
   const rows = placed.reduce((most, p) => Math.max(most, p.lane + 1), 0);
