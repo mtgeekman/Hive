@@ -762,8 +762,9 @@ fn target_of(target: &Target) -> Value {
 
 /// Runs one of the page script's functions with `args` and answers its value, after the script's
 /// `gate` in the same evaluation: on a page on a host `hosts` does not allow, nothing of the call
-/// runs and the session is told to ask with navigate (7b.6 review finding 2). The shell checks the
-/// page's address too, before and after (re-review RR1).
+/// runs and the session is told to ask with navigate (7b.6 review finding 2), or that the site is
+/// closed to it (7b.10). The shell checks the page's address too, before and after (re-review
+/// RR1).
 async fn call(
     webview: &Webview,
     hosts: &Hosts,

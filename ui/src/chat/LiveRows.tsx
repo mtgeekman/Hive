@@ -191,8 +191,8 @@ export function CardRow({ session, card }: { session: string; card: PermissionCa
 /**
  * A session asked the preview to open a page on a host that is not this computer's (Phase 7b.6,
  * decided 2026-10-28): the first visit to each host waits for the user, and an allowed host stays
- * allowed until the session's process ends. Always allow lets the session open any site, kept
- * across restarts until the right panel's Stop (7b.6 review finding 2).
+ * allowed until the session's process ends. Always allow lets the session open any site but your
+ * Anthropic account's, kept across restarts until the right panel's Stop (7b.6 review finding 2).
  */
 export function SiteRow({ session, card }: { session: string; card: SiteCard }) {
   const answerSite = useHive((s) => s.answerSite);

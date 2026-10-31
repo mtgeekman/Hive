@@ -52,8 +52,9 @@ struct Owner {
     internal: mpsc::UnboundedSender<Internal>,
     revision: u64,
     last_pool: Instant,
-    /// The sessions whose preview may open any host (a site card's Always allow), as Hive's
-    /// settings hold them (7b.6 review finding 2): set on each session's state as it is made.
+    /// The sessions whose preview may open any host but a closed site (a site card's Always
+    /// allow), as Hive's settings hold them (7b.6 review finding 2): set on each session's state
+    /// as it is made.
     open_sites: BTreeSet<String>,
     /// Whether a process started now may publish artifacts, as Hive's settings hold it (Phase
     /// 7b.10, item 62).

@@ -318,9 +318,10 @@ impl State {
         Ok(self.settings())
     }
 
-    /// Lets a session's preview tools open any host, or takes it back (7b.6 review finding 2,
-    /// decided 2026-10-28: a site card's Always allow, kept across restarts by session id). The
-    /// change holds for this run even when the file cannot be written, which the error says.
+    /// Lets a session's preview tools open any host but a closed site, or takes it back (7b.6
+    /// review finding 2, decided 2026-10-28: a site card's Always allow, kept across restarts by
+    /// session id). The change holds for this run even when the file cannot be written, which the
+    /// error says.
     pub fn set_open_site(&mut self, session: &str, open: bool) -> Result<Settings, String> {
         let saved = self.settings.change(|s| {
             if open {

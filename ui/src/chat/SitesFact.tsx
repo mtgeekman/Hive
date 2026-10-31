@@ -1,7 +1,7 @@
 // The session's Always allow in the right panel (7b.6 review finding 2, decided 2026-10-28): a
-// site card's third answer lets the session's preview tools open any site, kept across restarts
-// by session id in Hive's settings. The row shows only while it is on, and Stop takes it back:
-// from then on the first visit to each host asks again.
+// site card's third answer lets the session's preview tools open any site but a closed one (your
+// Anthropic account's), kept across restarts by session id in Hive's settings. The row shows only
+// while it is on, and Stop takes it back: from then on the first visit to each host asks again.
 
 import { useHive } from "../store";
 

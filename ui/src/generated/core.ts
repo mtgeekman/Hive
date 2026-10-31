@@ -434,8 +434,8 @@ previewWidth: number | null,
 linkClick: LinkClick, 
 /**
  * Since version 4 (7b.6 review finding 2, decided 2026-10-28): the sessions whose preview
- * tools may open any host, by session id: a site card's Always allow, kept until the right
- * panel's Stop takes it back.
+ * tools may open any host but a closed site, by session id: a site card's Always allow, kept
+ * until the right panel's Stop takes it back.
  */
 openSites: Array<string>, 
 /**

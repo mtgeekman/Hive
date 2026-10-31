@@ -72,8 +72,8 @@ pub struct Settings {
     #[serde(default)]
     pub link_click: LinkClick,
     /// Since version 4 (7b.6 review finding 2, decided 2026-10-28): the sessions whose preview
-    /// tools may open any host, by session id: a site card's Always allow, kept until the right
-    /// panel's Stop takes it back.
+    /// tools may open any host but a closed site, by session id: a site card's Always allow, kept
+    /// until the right panel's Stop takes it back.
     #[serde(default)]
     pub open_sites: BTreeSet<String>,
     /// Since version 5 (Phase 7b.7, items 39 and 40, decided 2026-10-28: per project): what of

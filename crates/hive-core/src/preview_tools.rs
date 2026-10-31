@@ -15,7 +15,7 @@
 //!
 //! Where a session may go (decided 2026-10-28): any http or https address; a local one opens at
 //! once, the first visit to any other host asks the user (the engine's site card), and Always
-//! allow on a card lets the session go anywhere. Every tool acts only on a page on a host the
+//! allow on a card lets the session go anywhere but the closed sites below. Every tool acts only on a page on a host the
 //! session may open ([`Hosts`], review finding 2). Hosts are read as a browser reads them
 //! (WHATWG, the `url` crate), so an address cannot look local here and open elsewhere. A script of the session's own (`run_script`) runs on a local page only: on
 //! another host it could send the page's data anywhere, past the host rule. The user's Anthropic
@@ -301,7 +301,8 @@ pub fn is_closed(address: &str) -> bool {
 
 /// The hosts a session's preview tools may act on (7b.6 review finding 2, decided 2026-10-28):
 /// a page on this machine always; elsewhere a host the user allowed on a site card, or any host
-/// once the user chose Always allow for the session. Each call carries them, and the shell checks
+/// once the user chose Always allow for the session; never a closed site ([`CLOSED`]), whatever
+/// the user allowed. Each call carries them, and the shell checks
 /// the page against them in the page itself, so a click, a form or a script that took the page
 /// elsewhere gives the session nothing there.
 #[derive(Debug, Clone, PartialEq, Eq)]

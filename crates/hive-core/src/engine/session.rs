@@ -96,7 +96,7 @@ pub(super) struct LiveSession {
     /// rest of the run).
     allowed_hosts: HashSet<String>,
     /// The user chose Always allow for this session (7b.6 review finding 2): its preview opens
-    /// any host. The session's, kept in Hive's settings and set by the owner, so a process's end
+    /// any host but a closed site. The session's, kept in Hive's settings and set by the owner, so a process's end
     /// leaves it.
     pub any_host: bool,
     /// The project whose notes the project's tools read and propose, and the store they are kept
@@ -859,9 +859,9 @@ impl LiveSession {
     }
 
     /// The user's word on a site card. Allowed, the host is allowed for the rest of this run;
-    /// always allowed, any host is, for the session (review finding 2). Either way the card's page
-    /// opens, with every other page waiting on a host now allowed (review finding 7). Refused,
-    /// the session is told so, and only that card is answered.
+    /// always allowed, any host but a closed site is, for the session (review finding 2). Either
+    /// way the card's page opens, with every other page waiting on a host now allowed (review
+    /// finding 7). Refused, the session is told so, and only that card is answered.
     pub fn answer_site(
         &mut self,
         request_id: &str,

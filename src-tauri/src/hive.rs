@@ -171,8 +171,8 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
 
     let scanned = hive.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // The sessions whose preview may open any host, as the settings file keeps them (7b.6
-        // review finding 2), and the notes store the project's tools work on (Phase 7b.7) go to
+        // The sessions whose preview may open any host but a closed site, as the settings file
+        // keeps them (7b.6 review finding 2), and the notes store the project's tools work on (Phase 7b.7) go to
         // the engine before any session the UI starts can call a tool: before the state is
         // filled, since a warm or a send waits on the fill and would otherwise reach the engine
         // first, starting a process with no project tools for its life (7b.7 review F8).

@@ -48,7 +48,10 @@ export function CodeBlock({ code, language }: { code: string; language: string |
   );
 }
 
-/** A plain click: the browser, or the preview pane when the settings page says so (Phase 7b.6). */
+/**
+ * A plain click: the browser, or the preview pane when the settings page says so (Phase 7b.6); a
+ * published artifact's link opens in the preview whatever the page says (Phase 7b.10).
+ */
 function open(href: string | undefined) {
   if (href) useHive.getState().followLink(href);
 }

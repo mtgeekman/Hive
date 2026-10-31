@@ -226,7 +226,7 @@ export interface Ipc {
   answerProposal(session: string, requestId: string, accept: boolean): Promise<void>;
   /** A project's notes changed as the user accepted a session's proposal (Phase 7b.7). */
   onNotes(handler: (change: NotesChanged) => void): Promise<Unsubscribe>;
-  /** Lets a session's preview open any host, kept across restarts, or takes it back (7b.6 review). */
+  /** Lets a session's preview open any host but a closed site, kept across restarts, or takes it back (7b.6 review). */
   setOpenSite(session: string, open: boolean): Promise<Settings>;
   /** Folds or unfolds part of the chat's right panel in a project (Phase 7b.7). */
   setFolded(key: string, part: string, folded: boolean): Promise<Settings>;

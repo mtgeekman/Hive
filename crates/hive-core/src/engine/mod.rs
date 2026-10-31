@@ -393,7 +393,8 @@ pub enum SiteAnswer {
     Deny,
     /// The card's host, for the rest of the process's run.
     Allow,
-    /// Any host, for the session, kept across restarts in Hive's settings.
+    /// Any host but a closed site (claude.ai, claude.com, anthropic.com), for the session, kept
+    /// across restarts in Hive's settings.
     Always,
 }
 
@@ -840,7 +841,8 @@ enum Command {
         request_id: String,
         answer: SiteAnswer,
     },
-    /// The sessions whose preview may open any host, as Hive's settings hold them.
+    /// The sessions whose preview may open any host but a closed site, as Hive's settings hold
+    /// them.
     OpenSites(BTreeSet<String>),
     /// Whether a process started from now on may publish artifacts, as Hive's settings hold it.
     Artifacts(bool),
@@ -968,8 +970,8 @@ impl Engine {
     }
 
     /// The user's word on a site card: allowed, the page opens and the host is allowed for the
-    /// rest of the process's run; always allowed, any host is, for the session (the shell keeps it
-    /// in Hive's settings); refused, the session is told so.
+    /// rest of the process's run; always allowed, any host but a closed site is, for the session
+    /// (the shell keeps it in Hive's settings); refused, the session is told so.
     pub async fn answer_site(
         &self,
         session: &str,
@@ -984,8 +986,8 @@ impl Engine {
         .await
     }
 
-    /// The sessions whose preview may open any host (their site card's Always allow), as Hive's
-    /// settings hold them: given at the start and whenever the user changes one.
+    /// The sessions whose preview may open any host but a closed site (their site card's Always
+    /// allow), as Hive's settings hold them: given at the start and whenever the user changes one.
     pub async fn open_sites(&self, sessions: BTreeSet<String>) -> Result<(), String> {
         self.call(Command::OpenSites(sessions)).await
     }

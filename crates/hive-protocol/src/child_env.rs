@@ -4,7 +4,9 @@
 //! A Hive launched from inside a Claude Code session (a terminal in Desktop, during
 //! development) inherits about 30 such variables (`CLAUDECODE=1`, `CLAUDE_CODE_*`, the
 //! messaging socket, ...), and a `claude` started with them acts as that session's child. Phase
-//! 0 found the set; the spec's Defaults (child environment) list it.
+//! 0 found the set; the spec's Defaults (child environment) list it. A child gets one variable
+//! more than that, [`ARTIFACTS`], while the settings page's switch is on: the engine adds it to
+//! the child's own variables, which the driver sets after taking the host's out.
 
 use std::ffi::OsString;
 

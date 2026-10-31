@@ -400,7 +400,10 @@ export type HiveStore = {
   openInPreview(url: string): void;
   /** Opens a published artifact in a tab of its own, or the tab that holds it; at the cap, as any link. */
   openCanvas(url: string): void;
-  /** A plain click on a chat link: the browser, or the preview when the settings page says so. */
+  /**
+   * A plain click on a chat link: the browser, or the preview when the settings page says so; a
+   * published artifact's link (`isCanvas`) opens in the preview whatever the page says.
+   */
   followLink(url: string): void;
   /** Starts the session's process unless one runs or the session is live elsewhere. */
   warm(session: string): void;
@@ -414,7 +417,7 @@ export type HiveStore = {
   answerSite(session: string, requestId: string, answer: SiteAnswer): void;
   /** The user's Accept or Decline on a proposal to change the project's notes (Phase 7b.7). */
   answerProposal(session: string, requestId: string, accept: boolean): void;
-  /** Lets a session's preview open any host, or takes it back (the right panel's Stop). */
+  /** Lets a session's preview open any host but a closed site, or takes it back (the right panel's Stop). */
   setOpenSite(session: string, open: boolean): Promise<void>;
   /** Folds or unfolds part of the chat's right panel in a project, kept per project (Phase 7b.7). */
   setFolded(project: string, part: PanelPart, folded: boolean): Promise<void>;

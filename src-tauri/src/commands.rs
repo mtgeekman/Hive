@@ -517,8 +517,8 @@ pub async fn answer(
 }
 
 /// The user's word on a preview site card (Phase 7b.6): allowed, the page opens and its host is
-/// allowed for the rest of the process's run; always allowed, any host is, for the session, which
-/// the UI then keeps with `set_open_site` (7b.6 review finding 2).
+/// allowed for the rest of the process's run; always allowed, any host but a closed site is, for
+/// the session, which the UI then keeps with `set_open_site` (7b.6 review finding 2).
 #[tauri::command]
 pub async fn answer_site(
     hive: Hold<'_>,
@@ -583,8 +583,8 @@ pub async fn set_folded(
         .await?
 }
 
-/// Lets a session's preview open any host, kept across restarts, or takes it back (the right
-/// panel's Stop); the engine holds the same set at once. The change holds for this run even when
+/// Lets a session's preview open any host but a closed site, kept across restarts, or takes it
+/// back (the right panel's Stop); the engine holds the same set at once. The change holds for this run even when
 /// the file cannot be written, which the error says.
 #[tauri::command]
 pub async fn set_open_site(
