@@ -157,6 +157,9 @@ fn run(mut scenario: Scenario, runs: usize) -> Result<Outcome, String> {
     let mut samples = Vec::with_capacity(runs);
     let mut what = String::new();
     let mut peak = 0;
+    if scenario.warm_up {
+        (scenario.run)().map_err(|e| format!("{}: {e}", scenario.name))?;
+    }
     for _ in 0..runs {
         alloc::reset_peak();
         let before = alloc::current();

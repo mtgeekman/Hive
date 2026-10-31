@@ -1,7 +1,7 @@
 //! The timed scenarios. Each maps to one row of the spec's performance targets and carries
 //! the share of that row's budget that core's work gets, or no budget when the spec sets none
-//! (the history, the two rescans, which the live tick runs, and the two Focus view reads have no
-//! row).
+//! (the history, the two rescans, which the live tick runs, the two Focus view reads, and what a
+//! session's sheets and right panel fetch have no row).
 //!
 //! Core's shares, set at the Phase 3 open (2026-10-18; the spec states only the whole budgets):
 //! 100 ms of the 800 ms launch budget for the index and the layout (the empty Tauri shell took
@@ -16,8 +16,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::index::Index;
 use hive_core::layout::{Cell, LayoutStore};
+use hive_core::render::{AttachmentRef, Transcript};
 use hive_core::state::State;
-use hive_core::transcript::open::OpenTranscript;
+use hive_core::transcript::open::{OpenTranscript, Payload};
 
 use crate::alloc;
 
@@ -26,6 +27,9 @@ pub struct Scenario {
     pub what: String,
     /// `None`: reported, never over budget.
     pub budget_ms: Option<f64>,
+    /// Run once before the timed runs: what it times needs something read first, whose cost is not
+    /// the one measured.
+    pub warm_up: bool,
     pub run: Box<dyn FnMut() -> io::Result<String>>,
 }
 
@@ -70,12 +74,15 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
         .map(|p| p.key().to_owned());
     let busiest_layout = LayoutDir::new(&scanned)?;
     let largest_layout = LayoutDir::new(&scanned)?;
+    let whole_path = max_path.clone();
+    let every_path: Vec<PathBuf> = sessions.iter().map(|(path, _)| path.clone()).collect();
 
     Ok(vec![
         Scenario {
             name: "index",
             what: "launch, core's share: scan every project and session, load the layout".into(),
             budget_ms: Some(INDEX_BUDGET_MS),
+            warm_up: false,
             run: Box::new({
                 let claude = claude.clone();
                 move || index(&claude, &layout)
@@ -85,6 +92,7 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
             name: "cold-open-p90",
             what: "cold open, core's share: the p90 transcript's tail and its items as JSON".into(),
             budget_ms: Some(OPEN_BUDGET_MS),
+            warm_up: false,
             run: Box::new(move || cold_open(&p90_path)),
         },
         Scenario {
@@ -92,6 +100,7 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
             what: "cold open, core's share: the largest transcript's tail and its items as JSON"
                 .into(),
             budget_ms: Some(OPEN_BUDGET_MS),
+            warm_up: false,
             run: Box::new({
                 let path = max_path.clone();
                 move || cold_open(&path)
@@ -102,12 +111,14 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
             what: "the largest transcript's whole history behind its tail (off the UI thread)"
                 .into(),
             budget_ms: None,
+            warm_up: false,
             run: Box::new(move || history(&max_path)),
         },
         Scenario {
             name: "rescan",
             what: "the live tick: scan again, re-reading only sessions that changed since".into(),
             budget_ms: None,
+            warm_up: false,
             run: Box::new({
                 let claude = claude.clone();
                 move || rescan(&claude, &scanned)
@@ -119,6 +130,7 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
                    shown sessions' tails read side by side (with the index the state needs)"
                 .into(),
             budget_ms: None,
+            warm_up: false,
             run: Box::new({
                 let claude = claude.clone();
                 move || focus(&claude, &busiest_layout, busiest.as_deref())
@@ -130,6 +142,7 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
                    transcript (with the index the state needs)"
                 .into(),
             budget_ms: None,
+            warm_up: false,
             run: Box::new({
                 let claude = claude.clone();
                 move || focus(&claude, &largest_layout, largest.as_deref())
@@ -141,7 +154,36 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
                 "the live tick with the {GROWN} newest sessions grown: their heads and tails read again"
             ),
             budget_ms: None,
+            warm_up: false,
             run: Box::new(move || rescan(&claude, &grown)),
+        },
+        Scenario {
+            name: "calls-max",
+            what:
+                "a session's calls sheet, at each growth: the largest transcript's list of calls \
+                   as JSON (with the session read whole)"
+                    .into(),
+            budget_ms: None,
+            warm_up: true,
+            run: on_whole(whole_path.clone(), calls),
+        },
+        Scenario {
+            name: "facts-max",
+            what: "the right panel, at each growth: the largest transcript's facts as JSON (with \
+                   the session read whole)"
+                .into(),
+            budget_ms: None,
+            warm_up: true,
+            run: on_whole(whole_path, facts),
+        },
+        Scenario {
+            name: "images-heaviest",
+            what: "a tool result's thumbnails as they load: each image read from disk, in the \
+                   result that costs the most, of the session with the most images"
+                .into(),
+            budget_ms: None,
+            warm_up: true,
+            run: images(every_path),
         },
     ])
 }
@@ -270,6 +312,126 @@ fn rescan(claude: &ClaudeRoot, previous: &Index) -> io::Result<String> {
     ))
 }
 
+/// Reads the transcript at `path` to its start.
+fn whole(path: &Path) -> io::Result<OpenTranscript> {
+    let mut open = OpenTranscript::open(path)?;
+    while !open.history_done() {
+        open.read_history()?;
+    }
+    Ok(open)
+}
+
+/// `measure` on the transcript at `path`, read whole on the first run.
+fn on_whole(
+    path: PathBuf,
+    measure: fn(&Transcript) -> io::Result<String>,
+) -> Box<dyn FnMut() -> io::Result<String>> {
+    let mut read: Option<OpenTranscript> = None;
+    Box::new(move || {
+        let open = match &read {
+            Some(open) => open,
+            None => read.insert(whole(&path)?),
+        };
+        measure(open.model())
+    })
+}
+
+fn calls(model: &Transcript) -> io::Result<String> {
+    let calls = model.calls();
+    let json = serde_json::to_vec(&calls).map_err(io::Error::other)?;
+    Ok(format!(
+        "{} calls, {:.0} KiB of JSON",
+        calls.len(),
+        json.len() as f64 / 1024.0
+    ))
+}
+
+fn facts(model: &Transcript) -> io::Result<String> {
+    let facts = model.facts();
+    let json = serde_json::to_vec(&facts).map_err(io::Error::other)?;
+    Ok(format!(
+        "{} changed files, {} side jobs, {:.0} KiB of JSON",
+        facts.files.len(),
+        facts.jobs.len(),
+        json.len() as f64 / 1024.0
+    ))
+}
+
+/// How many images a transcript's bytes hold, each a block of this type.
+fn images_in(bytes: &[u8]) -> usize {
+    const IMAGE: &[u8] = b"\"type\":\"image\"";
+    bytes.windows(IMAGE.len()).filter(|w| *w == IMAGE).count()
+}
+
+/// The tool result an image's thumbnails cost the most in, of the session with the most images.
+struct HeaviestImages {
+    open: OpenTranscript,
+    images: Vec<AttachmentRef>,
+    in_session: usize,
+}
+
+impl HeaviestImages {
+    fn find(sessions: &[PathBuf]) -> io::Result<Option<Self>> {
+        let mut most = None;
+        for path in sessions {
+            let count = images_in(&fs::read(path)?);
+            if count > 0 && most.as_ref().is_none_or(|(_, n)| count > *n) {
+                most = Some((path, count));
+            }
+        }
+        let Some((path, _)) = most else {
+            return Ok(None);
+        };
+        let open = whole(path)?;
+        let results: Vec<Vec<AttachmentRef>> = open
+            .model()
+            .calls()
+            .iter()
+            .filter_map(|call| open.model().call(&call.id)?.result)
+            .map(|result| result.images)
+            .filter(|images| !images.is_empty())
+            .collect();
+        let in_session = results.iter().map(Vec::len).sum();
+        // Each image reads and parses its whole line: the count times the line's length.
+        let cost = |images: &Vec<AttachmentRef>| images.len() as u64 * images[0].source.len;
+        let Some(images) = results.into_iter().max_by_key(cost) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            open,
+            images,
+            in_session,
+        }))
+    }
+}
+
+fn images(sessions: Vec<PathBuf>) -> Box<dyn FnMut() -> io::Result<String>> {
+    let mut found: Option<Option<HeaviestImages>> = None;
+    Box::new(move || {
+        let heaviest = match &found {
+            Some(heaviest) => heaviest,
+            None => found.insert(HeaviestImages::find(&sessions)?),
+        };
+        let Some(heaviest) = heaviest else {
+            return Ok("no tool result holds an image".to_owned());
+        };
+        let mut base64_bytes = 0;
+        for image in &heaviest.images {
+            if let Payload::Data { base64, .. } = heaviest.open.payload(image.source)? {
+                base64_bytes += base64.len();
+            }
+        }
+        Ok(format!(
+            "{} images from a line of {:.0} KiB, {:.0} KiB of base64; {} images in tool results \
+             in the session",
+            heaviest.images.len(),
+            heaviest.images[0].source.len as f64 / 1024.0,
+            base64_bytes as f64 / 1024.0,
+            heaviest.in_session
+        ))
+    })
+}
+
 fn cold_open(path: &Path) -> io::Result<String> {
     let open = OpenTranscript::open(path)?;
     let items = open.model().items();
@@ -366,6 +528,90 @@ mod tests {
         tmp
     }
 
+    /// A session whose tool results hold `counts` images each.
+    fn with_images(dir: &Path, name: &str, counts: &[usize]) -> PathBuf {
+        let mut text = line("E:/p", "p1", None, "user", "take them");
+        let mut parent = "p1".to_owned();
+        for (n, count) in counts.iter().enumerate() {
+            let image = serde_json::json!({"type": "image", "source": {"type": "base64",
+                "media_type": "image/png", "data": "iVBORw0KGgo="}});
+            let reply = format!("a{n}");
+            let call = serde_json::json!({"type": "assistant", "uuid": reply, "parentUuid": parent,
+                "timestamp": "2026-10-18T10:00:00.000Z", "cwd": "E:/p",
+                "message": {"id": format!("m{n}"), "role": "assistant", "content": [
+                    {"type": "tool_use", "id": format!("t{n}"), "name": "shot", "input": {}}]}});
+            let result = serde_json::json!({"type": "user", "uuid": format!("r{n}"), "parentUuid": reply,
+                "timestamp": "2026-10-18T10:00:01.000Z", "cwd": "E:/p",
+                "sourceToolAssistantUUID": reply,
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": format!("t{n}"), "content": vec![image; *count]}]}});
+            text += &format!("{call}\n{result}\n");
+            parent = format!("r{n}");
+        }
+        let path = dir.join(name);
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_calls_and_the_facts_are_measured_on_a_session_read_whole() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let path = with_images(dir.path(), "s.jsonl", &[1, 2]);
+        let mut calling = on_whole(path.clone(), calls);
+        let said = calling().unwrap();
+        assert!(said.starts_with("2 calls, "), "{said}");
+        assert_eq!(calling().unwrap(), said, "read once, the same each run");
+        let said = on_whole(path, facts)().unwrap();
+        assert!(said.starts_with("0 changed files, 0 side jobs, "), "{said}");
+    }
+
+    #[test]
+    fn the_images_are_those_of_the_costliest_result_of_the_session_with_the_most() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let few = with_images(dir.path(), "few.jsonl", &[2]);
+        let most = with_images(dir.path(), "most.jsonl", &[1, 3, 2]);
+        let said = images(vec![few, most])().unwrap();
+        assert!(said.starts_with("3 images from a line of "), "{said}");
+        assert!(
+            said.ends_with("6 images in tool results in the session"),
+            "{said}"
+        );
+        // A result with none is no result to read.
+        let some = with_images(dir.path(), "some.jsonl", &[0, 2]);
+        let said = images(vec![some])().unwrap();
+        assert!(said.starts_with("2 images from a line of "), "{said}");
+    }
+
+    #[test]
+    fn with_no_image_anywhere_it_says_so() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let none = with_images(dir.path(), "none.jsonl", &[]);
+        assert_eq!(
+            images(vec![none])().unwrap(),
+            "no tool result holds an image"
+        );
+    }
+
+    #[test]
+    fn a_session_found_for_its_images_with_none_in_a_result_says_so() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        // An image a message carries is no thumbnail of a tool's.
+        let path = dir.path().join("prompted.jsonl");
+        let line = serde_json::json!({"type": "user", "uuid": "p1", "parentUuid": null,
+            "timestamp": "2026-10-18T10:00:00.000Z", "cwd": "E:/p",
+            "message": {"role": "user", "content": [{"type": "image", "source": {"type": "base64",
+                "media_type": "image/png", "data": "iVBORw0KGgo="}}]}});
+        fs::write(&path, format!("{line}\n")).unwrap();
+        assert_eq!(
+            images(vec![path])().unwrap(),
+            "no tool result holds an image"
+        );
+    }
+
     #[test]
     fn scenarios_pick_the_p90_and_largest_sessions() {
         let _serial = serial();
@@ -382,7 +628,10 @@ mod tests {
                 "rescan",
                 "focus-busiest",
                 "focus-largest",
-                "rescan-grown"
+                "rescan-grown",
+                "calls-max",
+                "facts-max",
+                "images-heaviest"
             ]
         );
         let budgets: Vec<_> = scenarios.iter().map(|s| s.budget_ms).collect();
@@ -396,9 +645,18 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
+                None,
+                None,
                 None
             ]
         );
+        let warmed: Vec<_> = scenarios
+            .iter()
+            .filter(|s| s.warm_up)
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(warmed, ["calls-max", "facts-max", "images-heaviest"]);
         // Three sessions: the nearest-rank p90 is the largest one.
         let p90 = (scenarios[1].run)().unwrap();
         let max = (scenarios[2].run)().unwrap();
