@@ -86,7 +86,8 @@ export function runTime(job: SideJob, nowMs: number): string | null {
 
 /**
  * The state and run time a job's hex and row show: "running · 2m 40s". A job that ended with no
- * end read (a skill, whose end is its turn's; one stopped with its process) shows no time.
+ * end read (a skill run in the session, whose end is its turn's; one stopped with its process)
+ * shows no time.
  */
 export function stateLine(job: SideJob, state: JobState, nowMs: number): string {
   let time: string | null = null;

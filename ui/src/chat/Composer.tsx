@@ -1,9 +1,10 @@
 // The composer, as the canvas draws it: the message, its attachments, the model and permission
 // mode selects, the context and spend readout, and Send that becomes Stop while a turn runs.
-// Enter sends and Shift+Enter starts a new line; a message sent while a turn runs joins it at the
-// CLI's next step (probe p23). Focusing it starts the session's process (pre-warm, D8). A slash
-// as the first word lists the commands the process said it takes (initialize's `commands`). Up
-// brings back what was sent, as in a shell (Phase 7b.2).
+// Enter sends and Shift+Enter starts a new line, or the next item after a numbered or lettered
+// one (`lists.ts`, Phase 7b.11); a message sent while a turn runs joins it at the CLI's next
+// step (probe p23). Focusing it starts the session's process (pre-warm, D8). A slash as the first
+// word lists the commands the process said it takes (initialize's `commands`), matched on their
+// aliases too. Up brings back what was sent, as in a shell (Phase 7b.2).
 
 import {
   type ClipboardEvent,

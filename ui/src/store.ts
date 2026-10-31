@@ -396,7 +396,10 @@ export type HiveStore = {
   closeLinkMenu(): void;
   /** Whether `url` can open in the preview pane now: a session shows and it is http or https. */
   canPreview(url: string): boolean;
-  /** Opens `url` in the preview pane beside the session in view, else in the browser. */
+  /**
+   * Opens `url` in the preview pane beside the session in view, else in the browser, once the link
+   * opened before it has its tab (`nextPreviewLoad`).
+   */
   openInPreview(url: string): void;
   /** Opens a published artifact in a tab of its own, or the tab that holds it; at the cap, as any link. */
   openCanvas(url: string): void;

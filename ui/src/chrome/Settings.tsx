@@ -1,7 +1,8 @@
 // The settings page (Phase 7b.5, enhancement settings-page), opened from the top bar over whatever
 // view shows; Esc or Close puts the view back as it was. It holds the conversation's font and
 // size, the conversation's background (decided 2026-10-27: the conversation only), where a link
-// clicked opens and the terminal dock's key (Phase 7b.6), the folder Add project opens in, and
+// clicked opens and the terminal dock's key (Phase 7b.6; a Ctrl+Alt key is warned of, not refused),
+// the folder Add project opens in, and
 // whether sessions may publish artifacts (Phase 7b.10).
 // Each choice shows at once and is kept in Hive's settings file; the fonts offered are the bundled
 // faces and those installed on the machine, listed by the shell, never fetched.

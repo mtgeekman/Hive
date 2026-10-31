@@ -2,8 +2,8 @@
 // as the chat's own rows show them, or a side job: a subagent's own transcript, shown as a
 // conversation, or a background shell's output. A job that runs is followed. Since Phase 7b.2 it
 // also shows one tool call in the inspector, and the session's calls as a table or a timeline;
-// since Phase 7b.3, what a skill did. Close, or Esc, takes the sheet away; the conversation is
-// under it.
+// since Phase 7b.3, what a skill did. A subagent's or a fork's head says the model it ran on
+// (Phase 7b.11). Close, or Esc, takes the sheet away; the conversation is under it.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Item, Preview, SideJob, ToolCall } from "../generated/core";
