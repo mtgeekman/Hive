@@ -6,7 +6,7 @@
 // under it.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Preview, SideJob, ToolCall } from "../generated/core";
+import type { Item, Preview, SideJob, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { type Sheet as Shown, type SkillShown, sourceKey, useHive } from "../store";
 import { relativePath, samePath } from "./format";
@@ -22,8 +22,26 @@ export const FOLLOW_MS = 1000;
 /** The most of a shell's output the sheet keeps, in characters: its end. */
 export const OUTPUT_KEPT = 200_000;
 
+/** The model of the newest reply among a subagent's rows, as the session's facts read theirs. */
+export function modelOf(items: Item[] | undefined): string | null {
+  for (const item of [...(items ?? [])].reverse()) {
+    if (item.body.kind === "reply" && item.body.apiError === null && item.body.model !== null && item.body.model !== "<synthetic>") {
+      return item.body.model;
+    }
+  }
+  return null;
+}
+
+/** What heads a subagent's rows: the job, not "this session" (item 66). */
+function startOf(job: SideJob): string {
+  return job.detail ? `${job.name}: ${job.detail}` : `The start of ${job.name}`;
+}
+
 export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
   const close = useHive((s) => s.closeSheet);
+  // The rows a job's own transcript is kept under, which say the model it runs on (item 64).
+  const [ownRows, setOwnRows] = useState<string | null>(null);
+  const model = useHive((s) => (ownRows ? modelOf(s.sessions[ownRows]?.items) : null));
   const openSheet = useHive((s) => s.openSheet);
   const history = useHive((s) => s.facts[sheet.session]?.jobs);
   const live = useHive((s) => s.live[sheet.session]);
@@ -49,6 +67,7 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
           <span className="sheet-title mono" title={sheet.kind === "file" ? sheet.path : (job?.detail ?? undefined)}>
             {title}
           </span>
+          {job && model && <span className="sheet-state mono">{model}</span>}
           {job && <span className="sheet-state mono">{job.state}</span>}
         </div>
         {sheet.kind === "call" && sheet.back && (
@@ -72,8 +91,8 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
       )}
       {sheet.kind === "call" && <Inspector key={sheet.call} session={sheet.session} id={sheet.call} root={root} />}
       {sheet.kind === "calls" && <Calls session={sheet.session} view={sheet.view} />}
-      {job?.kind === "agent" && <AgentTranscript key={job.id} session={sheet.session} job={job} root={root} />}
-      {job?.kind === "skill" && <SkillSheet key={job.id} session={sheet.session} job={job} root={root} />}
+      {job?.kind === "agent" && <AgentTranscript key={job.id} session={sheet.session} job={job} root={root} onRows={setOwnRows} />}
+      {job?.kind === "skill" && <SkillSheet key={job.id} session={sheet.session} job={job} root={root} onRows={setOwnRows} />}
       {job?.kind === "shell" && (
         <div className="sheet-body">
           {job.task ? (
@@ -133,12 +152,16 @@ function FileEdits({ session, path, root }: { session: string; path: string; roo
  * A subagent's own transcript, as the chat shows a session's: opened under its own id, and read
  * again as it grows while the subagent runs. One the CLI has not written yet is looked for again.
  */
-function AgentTranscript({ session, job, root }: { session: string; job: SideJob; root: string | null }) {
+function AgentTranscript({ session, job, root, onRows }: { session: string; job: SideJob; root: string | null; onRows: (id: string | null) => void }) {
   const openAgent = useHive((s) => s.openAgent);
   const followSession = useHive((s) => s.followSession);
   const [view, setView] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const running = job.state === "started";
+  useEffect(() => {
+    onRows(view);
+    return () => onRows(null);
+  }, [view, onRows]);
   useEffect(() => {
     if (view) return;
     let current = true;
@@ -172,7 +195,7 @@ function AgentTranscript({ session, job, root }: { session: string; job: SideJob
   }
   return (
     <div className="sheet-conversation">
-      <Transcript session={view} root={root} />
+      <Transcript session={view} root={root} start={startOf(job)} />
     </div>
   );
 }
@@ -184,7 +207,7 @@ function AgentTranscript({ session, job, root }: { session: string; job: SideJob
  * read after it), and whole once more when a read finds its end, since rows before where that
  * read began may have changed meanwhile.
  */
-function SkillSheet({ session, job, root }: { session: string; job: SideJob; root: string | null }) {
+function SkillSheet({ session, job, root, onRows }: { session: string; job: SideJob; root: string | null; onRows: (id: string | null) => void }) {
   const openSkill = useHive((s) => s.openSkill);
   const grown = useHive((s) => s.sessions[session]?.items);
   const [shown, setShown] = useState<SkillShown | null>(null);
@@ -228,6 +251,12 @@ function SkillSheet({ session, job, root }: { session: string; job: SideJob; roo
       follow.current = null;
     };
   }, [session, job.id, openSkill]);
+  // A fork is a subagent, with a model of its own; a turn's rows are the session's.
+  const fork = shown?.kind === "forked" ? shown.id : null;
+  useEffect(() => {
+    onRows(fork);
+    return () => onRows(null);
+  }, [fork, onRows]);
   // Only a change is a growth: not the rows the sheet opened over.
   const seen = useRef(grown);
   useEffect(() => {
@@ -245,7 +274,7 @@ function SkillSheet({ session, job, root }: { session: string; job: SideJob; roo
   if (shown.kind === "forked") {
     return (
       <div className="sheet-conversation">
-        <Transcript session={shown.id} root={root} />
+        <Transcript session={shown.id} root={root} start={startOf(job)} />
       </div>
     );
   }

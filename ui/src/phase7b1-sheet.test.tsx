@@ -87,6 +87,27 @@ describe("a side job", () => {
     expect(fake.calls.filter((c) => c.startsWith("openAgent"))).toHaveLength(1);
   });
 
+  test("its head says the model it runs on (item 64), and its rows start with the job (item 66)", async () => {
+    await openCinder();
+    fireEvent.click(await screen.findByRole("button", { name: /^Explore: see what it is doing$/ }));
+    const sheet = await screen.findByRole("region", { name: /^subagent Explore$/ });
+    await within(sheet).findByText("Working on it.");
+    expect(within(sheet).getByText("claude-haiku-5-5", { selector: ".sheet-state" })).toBeDefined();
+    expect(sheet.querySelector(".chat-start")?.textContent).toMatch(/^Explore: /);
+    expect(within(sheet).queryByText("The start of this session")).toBeNull();
+  });
+
+  test("the model goes with the sheet that showed it", async () => {
+    await openCinder();
+    fireEvent.click(await screen.findByRole("button", { name: /^Explore: see what it is doing$/ }));
+    const sheet = await screen.findByRole("region", { name: /^subagent Explore$/ });
+    await within(sheet).findByText("Working on it.");
+    fireEvent.click(within(sheet).getByRole("button", { name: /Close/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /: see its edits$/ }));
+    const edits = await screen.findByRole("region", { name: /^Edits to / });
+    expect(within(edits).queryByText("claude-haiku-5-5", { selector: ".sheet-state" })).toBeNull();
+  });
+
   test("a running shell shows its output, and what it adds", async () => {
     await openCinder();
     fireEvent.click(await screen.findByRole("button", { name: /^cargo test --watch: see what it is doing$/ }));
