@@ -218,7 +218,7 @@ impl Terminals {
 
     /// Ends `project`'s terminal: its shell is killed and its console closes, which ends the
     /// console programs attached to it. Nothing to do once it has ended. Returns once the
-    /// terminal has ended, or fails when it has not within [`END_WAIT`] (review R4): what the
+    /// terminal has ended, or fails when it has not within `END_WAIT` (review R4): what the
     /// killer answers says nothing, since portable-pty 0.9.0's Windows killer reports a kill that
     /// worked as an error and one that failed as success (it tests `TerminateProcess`'s result
     /// the wrong way round), so the terminal's own state is the answer.
