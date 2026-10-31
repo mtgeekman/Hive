@@ -930,7 +930,8 @@ export type PermissionCard = { requestId: string,
  */
 toolUseId: string | null, tool: string, title: string | null, description: string | null, 
 /**
- * The tool's input as JSON text, at most [`crate::render::PREVIEW_BYTES`].
+ * The tool's input as JSON text, at most [`crate::render::PREVIEW_BYTES`], or whole for the
+ * Artifact tool, whose card shows all it sends (Phase 7b.10).
  */
 input: string, 
 /**

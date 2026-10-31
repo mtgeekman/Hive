@@ -479,6 +479,15 @@ impl State {
             .map(|(_, v)| v)
     }
 
+    /// Closes preview tab `id` for a session's `close_tab`: not one on a closed site, which stays
+    /// whatever the pane has open (7b.10 third round).
+    pub fn close_preview_tab_for(&mut self, key: &str, id: u32) -> Result<TabsView, String> {
+        if let Some(tab) = self.preview_tabs(key).tabs.iter().find(|t| t.id == id) {
+            preview_tabs::may_replace(&tab.url)?;
+        }
+        self.close_preview_tab(key, id)
+    }
+
     /// Shows preview tab `id`.
     pub fn switch_preview_tab(&mut self, key: &str, id: u32) -> Result<TabsView, String> {
         self.change_tabs(key, |ids, s| ids.switch(s, key, id))

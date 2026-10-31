@@ -593,6 +593,10 @@ async fn aim(
             }
         })
         .await??;
+    if navigate {
+        // A tab with no page yet: the address core keeps (7b.10 third round).
+        preview_tabs::may_replace(&url)?;
+    }
     if let Some(tabs) = opened {
         tabs_changed(app, project, tabs, false);
     }
@@ -662,7 +666,7 @@ async fn tab_tool(
                 return Some(Err(why));
             }
             match hive
-                .with_state(move |state| state.close_preview_tab(&key, tab))
+                .with_state(move |state| state.close_preview_tab_for(&key, tab))
                 .await
                 .and_then(|r| r)
             {
@@ -738,7 +742,8 @@ async fn tool(
 }
 
 /// Refuses a session's call that would take a tab from a page on a closed site, by WebView2's own
-/// address for it (`preview_tabs::may_replace`). A tab with no page yet holds nothing unsaved.
+/// address for it, which can be ahead of what core keeps (`preview_tabs::may_replace`). A tab with
+/// no page is judged by what core keeps: `aim`, and `State::close_preview_tab_for`.
 fn may_leave(app: &AppHandle, project: &str, tab: u32) -> Result<(), String> {
     match page(app, project, tab).and_then(|webview| webview.url().ok()) {
         Some(here) => preview_tabs::may_replace(here.as_str()),

@@ -507,7 +507,8 @@ pub struct PermissionCard {
     pub tool: String,
     pub title: Option<String>,
     pub description: Option<String>,
-    /// The tool's input as JSON text, at most [`crate::render::PREVIEW_BYTES`].
+    /// The tool's input as JSON text, at most [`crate::render::PREVIEW_BYTES`], or whole for the
+    /// Artifact tool, whose card shows all it sends (Phase 7b.10).
     pub input: String,
     /// The rule "Always allow" would save, as the CLI suggested it (`Bash(git commit *)`);
     /// `None` when the CLI suggested none, and then "Always allow" is not offered.

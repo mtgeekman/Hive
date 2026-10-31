@@ -185,6 +185,8 @@ fn closed_a_page_there_is_not_replaced_or_closed() {
     assert!(why.contains("ask the user"), "{why}");
     // It is the page being left, not one the session asked for (re-review finding 7).
     assert!(!why.contains("as a link"), "{why}");
+    // Not every page under those sites is the user's account's; that it signs in there is so.
+    assert!(why.contains("signs in"), "{why}");
     assert!(preview_tabs::may_replace("https://example.com/").is_ok());
     assert!(preview_tabs::may_replace("http://localhost:5173/").is_ok());
     assert!(preview_tabs::may_replace("about:blank").is_ok());
@@ -212,4 +214,35 @@ fn closed_sites_are_named_by_the_tools_that_open_a_page() {
             assert!(said.contains(site), "{name}: {said}");
         }
     }
+}
+
+/// Third round finding 3: a tab with no page yet still holds its place. A session's close_tab reads
+/// the address core keeps, so a kept tab on a closed site stays, whatever the pane has open.
+#[test]
+fn closed_a_kept_tab_there_stays_through_a_sessions_close() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("claude").join("projects").join("E--a");
+    fs::create_dir_all(&dir).unwrap();
+    let line = serde_json::json!({"type": "user", "uuid": "u0", "parentUuid": null, "isSidechain": false,
+                                  "cwd": "E:\\a", "timestamp": "2026-10-30T10:00:00.000Z",
+                                  "message": {"role": "user", "content": "hello"}});
+    fs::write(dir.join("s1.jsonl"), format!("{line}\n")).unwrap();
+    let mut state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    );
+    let (canvas, _) = state
+        .open_preview_tab("E:\\a", "https://claude.ai/artifact/x", true)
+        .unwrap();
+    let (other, _) = state
+        .open_preview_tab("E:\\a", "http://localhost:1/", false)
+        .unwrap();
+    let why = state.close_preview_tab_for("E:\\a", canvas).unwrap_err();
+    assert!(why.contains("claude.ai"), "{why}");
+    assert_eq!(state.preview_tabs("E:\\a").tabs.len(), 2);
+    let view = state.close_preview_tab_for("E:\\a", other).unwrap();
+    assert_eq!(view.tabs.len(), 1);
+    assert!(state.close_preview_tab_for("E:\\a", 999).is_err());
+    // The user's own close is not asked.
+    assert!(state.close_preview_tab("E:\\a", canvas).is_ok());
 }

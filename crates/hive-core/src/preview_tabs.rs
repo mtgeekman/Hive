@@ -127,8 +127,8 @@ pub fn may_wake(url: &str, hosts: &Hosts) -> Result<(), String> {
 pub fn may_replace(url: &str) -> Result<(), String> {
     match preview_tools::host(url) {
         Some(host) if preview_tools::is_closed(url) => Err(format!(
-            "That tab is on {host}, a page of the user's Anthropic account, which the preview \
-             tools leave as it is, so this call changed nothing. open_tab opens another page \
+            "That tab is on {host}, where the user's Anthropic account signs in, and the preview \
+             tools leave it as it is, so this call changed nothing. open_tab opens another page \
              behind it, and switch_tab shows that one. If the project's tabs are full, ask the \
              user to close one."
         )),
