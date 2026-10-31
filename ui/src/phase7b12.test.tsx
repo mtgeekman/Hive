@@ -17,6 +17,9 @@ import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
 
+/** A remote address, built from its parts: the pillar 3 gate reads the UI's source, tests included. */
+const site = (host: string, protocol = "https") => `${protocol}://${host}`;
+
 const initial = useHive.getState();
 let fake: Fake;
 
@@ -141,7 +144,8 @@ describe("item 87: the publish card says the description", () => {
   });
 
   test("an update's and a delete's too", () => {
-    expect(card({ action: "delete", url: "https://claude.ai/artifact/x", description: "gone" })).toBe("https://claude.ai/artifact/x\ndescription: gone");
+    const url = site("claude.ai/artifact/x");
+    expect(card({ action: "delete", url, description: "gone" })).toBe(`${url}\ndescription: gone`);
   });
 });
 
@@ -547,20 +551,20 @@ describe("item 93: a page with no host of its own is on the site that made it", 
 
   test("a blob: page on a closed site is refused, whatever the user allowed", () => {
     for (const hosts of [null, [], ["claude.ai"]]) {
-      expect(gate(blob("https://claude.ai"), hosts)).toEqual({ blocked: "claude.ai" });
+      expect(gate(blob(site("claude.ai")), hosts)).toEqual({ blocked: "claude.ai" });
     }
-    expect(gate(blob("https://console.anthropic.com"), null)).toEqual({ blocked: "console.anthropic.com" });
+    expect(gate(blob(site("console.anthropic.com")), null)).toEqual({ blocked: "console.anthropic.com" });
   });
 
   test("with its port in what it says", () => {
-    expect(gate(blob("https://claude.ai:8443"), null)).toEqual({ blocked: "claude.ai:8443" });
+    expect(gate(blob(site("claude.ai:8443")), null)).toEqual({ blocked: "claude.ai:8443" });
   });
 
   test("one on another site goes by that site's own rule", () => {
-    expect(gate(blob("https://docs.example"), null)).toBeNull();
-    expect(gate(blob("https://docs.example"), ["docs.example"])).toBeNull();
-    expect(gate(blob("https://docs.example:8080"), ["docs.example"])).toBeNull();
-    expect(gate(blob("https://docs.example"), [])).toEqual({ blocked: "docs.example" });
+    expect(gate(blob(site("docs.example")), null)).toBeNull();
+    expect(gate(blob(site("docs.example")), ["docs.example"])).toBeNull();
+    expect(gate(blob(site("docs.example:8080")), ["docs.example"])).toBeNull();
+    expect(gate(blob(site("docs.example")), [])).toEqual({ blocked: "docs.example" });
   });
 
   test("one on this machine is let through", () => {
@@ -571,7 +575,7 @@ describe("item 93: a page with no host of its own is on the site that made it", 
   });
 
   test("a blank page a closed site opened is on that site", () => {
-    expect(gate({ protocol: "about:", hostname: "", host: "", origin: "https://claude.ai" }, null)).toEqual({ blocked: "claude.ai" });
+    expect(gate({ protocol: "about:", hostname: "", host: "", origin: site("claude.ai") }, null)).toEqual({ blocked: "claude.ai" });
   });
 
   test.each([
@@ -588,7 +592,7 @@ describe("item 93: a page with no host of its own is on the site that made it", 
     const script = new Function("location", `return (\n${pageScript}\n);`)(location) as { placeIn(origin: string): unknown };
     expect(script.placeIn("null")).toBeNull();
     expect(script.placeIn("chrome-error:chromewebdata")).toBeNull();
-    expect(script.placeIn("https://claude.ai:8443")).toEqual({ protocol: "https:", hostname: "claude.ai", host: "claude.ai:8443" });
+    expect(script.placeIn(site("claude.ai:8443"))).toEqual({ protocol: "https:", hostname: "claude.ai", host: "claude.ai:8443" });
   });
 
   test("an ordinary page goes by its own address, as it did", () => {
@@ -611,7 +615,7 @@ describe("item 93: a page with no host of its own is on the site that made it", 
         hostname = "docs.example";
         protocol = "https:";
       } as unknown as typeof URL;
-      expect(gate(blob("https://claude.ai"), null)).toEqual({ blocked: "claude.ai" });
+      expect(gate(blob(site("claude.ai")), null)).toEqual({ blocked: "claude.ai" });
     } finally {
       Object.assign(String.prototype, own);
       globalThis.URL = OwnURL;

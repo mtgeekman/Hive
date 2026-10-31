@@ -435,19 +435,11 @@ mod tests {
         )
     }
 
-    fn shell() -> Shell {
-        #[cfg(windows)]
-        let program = "cmd.exe";
-        #[cfg(not(windows))]
-        let program = "sh";
-        Shell {
-            program: program.into(),
-            args: Vec::new(),
-        }
-    }
-
     fn terms() -> Arc<Terminals> {
-        Arc::new(Terminals::new(shell(), Arc::new(|_| {})))
+        Arc::new(Terminals::new(
+            hive_platform::default_shell(),
+            Arc::new(|_| {}),
+        ))
     }
 
     fn start(terms: &Terminals, project: &str) -> io::Result<()> {
