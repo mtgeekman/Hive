@@ -45,8 +45,9 @@ const INSTRUCTIONS: &str = "These tools drive the preview pane beside this sessi
     them, whatever the user allowed: give the user such a page as a link instead, and a tab on one \
     stays as it is. The preview holds \
     tabs: list_tabs names them, each \
-    page tool takes a tab (else the one the user sees), open_tab opens one without taking the \
-    user's view, and only switch_tab changes what the user sees.";
+    page tool takes a tab (else the one the user sees), and open_tab opens one without taking the \
+    user's view. switch_tab changes what the user sees, and so does a navigate on the tab the user \
+    sees or a link on it that opens a new window.";
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
@@ -495,6 +496,19 @@ fn tools() -> Value {
 
 #[cfg(test)]
 mod tests {
+    /// Item 77: `navigate` on the shown tab and a link's new window change the view too.
+    #[test]
+    fn the_instructions_say_all_that_changes_what_the_user_sees() {
+        assert!(!super::INSTRUCTIONS.contains("only switch_tab"));
+        for word in [
+            "switch_tab",
+            "navigate on the tab the user sees",
+            "new window",
+        ] {
+            assert!(super::INSTRUCTIONS.contains(word), "{word}");
+        }
+    }
+
     use super::*;
 
     fn call(name: &str, arguments: Value) -> Handled {
