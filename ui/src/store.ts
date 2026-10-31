@@ -112,6 +112,7 @@ const NO_SETTINGS: Settings = {
   terminalKey: null,
   composerHeight: null,
   previewWidth: null,
+  artifacts: false,
   linkClick: "browser",
   openSites: [],
   folded: {},
@@ -359,6 +360,7 @@ export type HiveStore = {
   setComposerHeight(px: number | null): Promise<void>;
   /** The preview pane's share of the chat's width, one for all projects; `null` for its default. */
   setPreviewWidth(share: number | null): Promise<void>;
+  setArtifacts(on: boolean): Promise<void>;
   /** Clears the banner's notice, by its text, for this run. */
   dismissNotice(notice: string): Promise<void>;
   /** Where a plain click on a chat link opens it. */
@@ -1387,6 +1389,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setPreviewWidth(share) {
       pick({ previewWidth: share });
       await kept(["previewWidth"], () => ipc().setPreviewWidth(share));
+    },
+    async setArtifacts(on) {
+      pick({ artifacts: on });
+      await kept(["artifacts"], () => ipc().setArtifacts(on));
     },
     async dismissNotice(notice) {
       await overviewCommand(() => ipc().dismissNotice(notice));

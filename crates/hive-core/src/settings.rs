@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 7;
+pub const SETTINGS_VERSION: u32 = 8;
 const FILE: &str = "settings.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -98,6 +98,11 @@ pub struct Settings {
     /// ([`PREVIEW_TAB_CAPS`]); `None` is [`PREVIEW_TAB_CAP`].
     #[serde(default)]
     pub preview_tab_cap: Option<u32>,
+    /// Since version 8 (Phase 7b.10, item 62, decided 2026-10-30): whether a session's process,
+    /// when it next starts, may publish to claude.ai through the CLI's `Artifact` tools. Off until
+    /// the user turns it on, for all projects.
+    #[serde(default)]
+    pub artifacts: bool,
 }
 
 /// A project's preview tabs (Phase 7b.8, item 52): each tab's address, left to right, and which
@@ -415,7 +420,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 7);
+        assert_eq!(SETTINGS_VERSION, 8);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

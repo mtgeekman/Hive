@@ -111,6 +111,8 @@ struct Rig {
     previews: Vec<PreviewCall>,
     /// Each project's notes as an accepted proposal left them (Phase 7b.7).
     notes: Vec<(String, ProjectNotes)>,
+    /// The environment each process started with, in order (Phase 7b.10).
+    started_with: Arc<Mutex<Vec<Vec<(OsString, OsString)>>>>,
 }
 
 impl Rig {
@@ -141,6 +143,8 @@ impl Rig {
         let plan = Arc::new(Mutex::new(VecDeque::from(plan)));
         let dest = project.clone();
         let taken = tmp.path().join("taken");
+        let started_with = Arc::new(Mutex::new(Vec::new()));
+        let seen = started_with.clone();
         let mut config = EngineConfig::new(fake_claude().into());
         config.host_tools = host_tools;
         config.env = vec![(
@@ -148,6 +152,7 @@ impl Rig {
             agents_file.clone().into_os_string(),
         )];
         config.customize = Some(Arc::new(move |target: &Target, options| {
+            seen.lock().push(options.env.clone());
             let next = plan.lock().pop_front().expect("a replay for every start");
             let recorded = repo().join("fixtures").join(next.version);
             let stream = recorded.join(format!("stream/{}.jsonl", next.probe));
@@ -181,6 +186,7 @@ impl Rig {
             contexts: Vec::new(),
             previews: Vec::new(),
             notes: Vec::new(),
+            started_with,
         }
     }
 
@@ -1445,4 +1451,43 @@ async fn stop_leaves_a_waiting_message_to_run_as_its_own_turn() {
     })
     .await;
     assert_eq!(rig.state(session).notice, None);
+}
+
+/// Phase 7b.10: whether a process started with the variable that turns on the CLI's Artifact tools,
+/// after the switch was given each of `switches`, and the rig, still running that process.
+async fn started_after(switches: &[bool]) -> (Rig, bool) {
+    let mut rig = Rig::new(vec![replay("p10", "main", P10)], Some("[]"));
+    for &on in switches {
+        rig.engine.artifacts(on).await.unwrap();
+    }
+    rig.engine.warm(rig.target(P10, Start::New)).await.unwrap();
+    rig.until("initialize", |r| {
+        r.states.get(P10).is_some_and(|s| s.info.is_some())
+    })
+    .await;
+    let has = rig
+        .started_with
+        .lock()
+        .last()
+        .expect("a start")
+        .iter()
+        .any(|(name, value)| name == hive_protocol::child_env::ARTIFACTS && value == "1");
+    (rig, has)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_artifacts_switch_goes_with_a_process_at_its_start() {
+    assert!(!started_after(&[]).await.1, "off until it is turned on");
+    assert!(started_after(&[true]).await.1);
+    assert!(!started_after(&[true, false]).await.1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_artifacts_switch_leaves_a_running_process_alone() {
+    let (rig, has) = started_after(&[]).await;
+    assert!(!has);
+    let pids = rig.engine.pids();
+    rig.engine.artifacts(true).await.unwrap();
+    assert_eq!(rig.engine.pids(), pids, "nothing stopped or started");
+    assert_eq!(rig.started_with.lock().len(), 1);
 }

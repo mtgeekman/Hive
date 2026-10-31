@@ -55,6 +55,9 @@ struct Owner {
     /// The sessions whose preview may open any host (a site card's Always allow), as Hive's
     /// settings hold them (7b.6 review finding 2): set on each session's state as it is made.
     open_sites: BTreeSet<String>,
+    /// Whether a process started now may publish artifacts, as Hive's settings hold it (Phase
+    /// 7b.10, item 62).
+    artifacts: bool,
     /// The notes store the window state holds, once the shell gives it (Phase 7b.7): a process
     /// started with a project is served the project's tools on it.
     notes: Option<notes::Shared>,
@@ -80,6 +83,7 @@ pub(super) async fn run(
         revision: 0,
         last_pool: Instant::now(),
         open_sites: BTreeSet::new(),
+        artifacts: false,
         notes: None,
     };
     let mut tick = tokio::time::interval(TICK);
@@ -158,6 +162,10 @@ impl Owner {
                     entry.live.set_any_host(sessions.contains(session));
                 }
                 self.open_sites = sessions;
+                Ok(())
+            }
+            Command::Artifacts(on) => {
+                self.artifacts = on;
                 Ok(())
             }
             Command::ServeNotes(store) => {
@@ -332,7 +340,7 @@ impl Owner {
 
     fn spawn(&mut self, session: &str, now: Instant) -> Result<(), String> {
         let entry = self.entries.get_mut(session).expect("ensured");
-        let options = spawn_options(&self.config, &entry.target);
+        let options = spawn_options(&self.config, &entry.target, self.artifacts);
         let child = match self.driver.spawn(&options) {
             Ok(child) => child,
             Err(e) => {

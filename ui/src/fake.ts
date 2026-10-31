@@ -650,6 +650,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       terminalKey: null,
       composerHeight: null,
       previewWidth: null,
+      artifacts: false,
       linkClick: "browser",
       openSites: [],
       folded: {},
@@ -993,6 +994,11 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setPreviewWidth ${share}`);
       if (share !== null && (share < 100 || share > 900)) throw `${share} is not a width the preview pane keeps (100 to 900 thousandths)`;
       fake.settingsState = { ...fake.settingsState, version: 7, previewWidth: share };
+      return structuredClone(fake.settingsState);
+    },
+    async setArtifacts(on) {
+      fake.calls.push(`setArtifacts ${on}`);
+      fake.settingsState = { ...fake.settingsState, version: 8, artifacts: on };
       return structuredClone(fake.settingsState);
     },
     async dismissNotice(notice) {

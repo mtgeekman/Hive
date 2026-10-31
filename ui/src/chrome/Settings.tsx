@@ -1,7 +1,8 @@
 // The settings page (Phase 7b.5, enhancement settings-page), opened from the top bar over whatever
 // view shows; Esc or Close puts the view back as it was. It holds the conversation's font and
 // size, the conversation's background (decided 2026-10-27: the conversation only), where a link
-// clicked opens and the terminal dock's key (Phase 7b.6), and the folder Add project opens in.
+// clicked opens and the terminal dock's key (Phase 7b.6), the folder Add project opens in, and
+// whether sessions may publish artifacts (Phase 7b.10).
 // Each choice shows at once and is kept in Hive's settings file; the fonts offered are the bundled
 // faces and those installed on the machine, listed by the shell, never fetched.
 
@@ -101,6 +102,7 @@ export function SettingsPage() {
   const setProjectFolder = useHive((s) => s.setProjectFolder);
   const setLinkClick = useHive((s) => s.setLinkClick);
   const setPreviewTabCap = useHive((s) => s.setPreviewTabCap);
+  const setArtifacts = useHive((s) => s.setArtifacts);
   const tabCap = settings?.previewTabCap ?? 8;
   const chooseProjectFolder = useHive((s) => s.chooseProjectFolder);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -240,6 +242,15 @@ export function SettingsPage() {
             </select>
           </label>
           <p className="settings-note">Lowering it closes no tab: new ones wait until a project holds fewer.</p>
+
+          <label className="settings-row">
+            <span>Sessions may publish artifacts to claude.ai</span>
+            <input type="checkbox" checked={settings?.artifacts ?? false} onChange={(e) => void setArtifacts(e.target.checked)} />
+          </label>
+          <p className="settings-note">
+            Gives a session /design, /slides and the Artifact tools. Pages are private to your account until you share them. In auto mode a session can
+            publish without asking. A session already running gets this when its process next starts; a new session has it at once.
+          </p>
         </section>
 
         <section className="settings-section" aria-labelledby="settings-terminal">

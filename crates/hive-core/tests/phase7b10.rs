@@ -1,8 +1,13 @@
 //! Phase 7b.10: artifacts in Hive's own sessions. What the preview tools never act on, read as a
 //! browser reads an address, and the settings page's switch.
 
+use std::fs;
+
+use hive_core::claude_paths::ClaudeRoot;
 use hive_core::preview_tabs;
 use hive_core::preview_tools::{Hosts, blocked, is_closed};
+use hive_core::settings::SETTINGS_VERSION;
+use hive_core::state::State;
 
 const CLOSED: &[&str] = &[
     "https://claude.ai/",
@@ -87,4 +92,59 @@ fn closed_a_kept_tab_there_does_not_wake() {
     let why = preview_tabs::may_wake("https://claude.ai/artifact/x", &Hosts::Any).unwrap_err();
     assert!(why.contains("link"), "{why}");
     assert!(preview_tabs::may_wake("https://example.com/", &Hosts::Any).is_ok());
+}
+
+struct Root {
+    tmp: tempfile::TempDir,
+}
+
+impl Root {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("claude").join("projects")).unwrap();
+        fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+        Self { tmp }
+    }
+
+    fn open(&self) -> State {
+        State::open(
+            ClaudeRoot::at(self.tmp.path().join("claude")),
+            &self.tmp.path().join("Hive"),
+        )
+    }
+
+    fn settings_file(&self) -> std::path::PathBuf {
+        self.tmp.path().join("Hive").join("settings.json")
+    }
+}
+
+#[test]
+fn the_artifacts_switch_starts_off_and_is_kept_across_a_restart() {
+    let r = Root::new();
+    let mut state = r.open();
+    assert!(
+        !state.settings().artifacts,
+        "off until the user turns it on"
+    );
+    assert!(state.set_artifacts(true).unwrap().artifacts);
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(r.settings_file()).unwrap()).unwrap();
+    assert_eq!(file["artifacts"], true);
+    assert_eq!(file["version"], SETTINGS_VERSION);
+    drop(state);
+    let mut again = r.open();
+    assert!(again.settings().artifacts);
+    assert!(!again.set_artifacts(false).unwrap().artifacts);
+    drop(again);
+    assert!(!r.open().settings().artifacts);
+}
+
+#[test]
+fn an_older_settings_file_reads_with_the_switch_off() {
+    let r = Root::new();
+    fs::write(r.settings_file(), r#"{"version": 7, "previewWidth": 620}"#).unwrap();
+    let state = r.open();
+    assert!(!state.settings().artifacts);
+    assert_eq!(state.settings().preview_width, Some(620));
+    assert_eq!(state.overview().layout_notice, None);
 }

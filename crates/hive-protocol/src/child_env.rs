@@ -11,6 +11,12 @@ use std::ffi::OsString;
 const PREFIXES: &[&str] = &["CLAUDE", "MCP_SERVER_CONNECTION", "MCP_CONNECTION"];
 const EXACT: &[&str] = &["ANTHROPIC_BASE_URL", "DISABLE_MICROCOMPACT"];
 
+/// What turns on the CLI's `Artifact` tools, `/slides` and the real `/design` in a session, which
+/// one started as Hive starts it otherwise goes without (`sdk_default_off`; tested on 2.1.311,
+/// 2026-10-30). Hive sets it only while the settings page's switch is on (decided 2026-10-30). The
+/// CLI's docs do not name it, so the smoke script checks that it still does this.
+pub const ARTIFACTS: &str = "CLAUDE_CODE_ARTIFACT";
+
 /// Whether a child must not inherit variable `name`. Case-insensitive, as Windows names are.
 pub fn is_host_var(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();

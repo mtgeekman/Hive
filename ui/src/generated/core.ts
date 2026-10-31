@@ -459,7 +459,13 @@ previewTabs: { [key in string]: PreviewTabs },
  * Since version 6 (item 52): how many preview tabs a project may hold
  * ([`PREVIEW_TAB_CAPS`]); `None` is [`PREVIEW_TAB_CAP`].
  */
-previewTabCap: number | null, };
+previewTabCap: number | null, 
+/**
+ * Since version 8 (Phase 7b.10, item 62, decided 2026-10-30): whether a session's process,
+ * when it next starts, may publish to claude.ai through the CLI's `Artifact` tools. Off until
+ * the user turns it on, for all projects.
+ */
+artifacts: boolean, };
 
 export type LinkClick = "preview" | "browser";
 

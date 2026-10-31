@@ -85,6 +85,7 @@ fn main() {
                 commands::set_terminal_key,
                 commands::set_composer_height,
                 commands::set_preview_width,
+                commands::set_artifacts,
                 commands::dismiss_notice,
                 commands::set_link_click,
                 commands::installed_fonts,

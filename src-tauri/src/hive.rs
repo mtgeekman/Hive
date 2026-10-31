@@ -180,12 +180,16 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         scanned.state.fill(|| {
             let state = State::open(root, &layout_dir);
             let open = state.settings().open_sites;
+            let artifacts = state.settings().artifacts;
             let notes = state.notes_store();
             tauri::async_runtime::block_on(async {
                 if let Err(e) = engine.open_sites(open).await {
                     eprintln!(
                         "hive: the sessions allowed any site were not given to the engine: {e}"
                     );
+                }
+                if let Err(e) = engine.artifacts(artifacts).await {
+                    eprintln!("hive: the artifacts switch was not given to the engine: {e}");
                 }
                 if let Err(e) = engine.serve_notes(notes).await {
                     eprintln!(

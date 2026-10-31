@@ -602,6 +602,16 @@ pub async fn set_open_site(
     saved
 }
 
+/// Turns the artifacts switch on or off, kept across restarts; the engine holds it at once, for
+/// the processes that start from now on. The change holds for this run even when the file cannot
+/// be written, which the error says.
+#[tauri::command]
+pub async fn set_artifacts(hive: Hold<'_>, on: bool) -> Result<Settings, String> {
+    let saved = hive.with_state(move |state| state.set_artifacts(on)).await;
+    hive.engine().artifacts(on).await?;
+    saved?
+}
+
 /// Stops the running turn (Stop, or Esc while the session in view works).
 #[tauri::command]
 pub async fn interrupt(hive: Hold<'_>, session: String) -> Result<(), String> {

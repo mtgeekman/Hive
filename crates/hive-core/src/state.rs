@@ -510,6 +510,14 @@ impl State {
             .map(|(_, v)| v)
     }
 
+    /// Turns on or off whether a session's process, when it next starts, may publish artifacts
+    /// (Phase 7b.10, item 62). The change holds for this run even when the file cannot be written.
+    pub fn set_artifacts(&mut self, on: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.artifacts = on);
+        saved.map_err(|e| format!("the switch holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Sets how many preview tabs a project may hold (Phase 7b.8, item 52: 1 to 20); lowering it
     /// closes no tab. The change holds for this run even when the file cannot be written.
     pub fn set_preview_tab_cap(&mut self, cap: u32) -> Result<Settings, String> {
