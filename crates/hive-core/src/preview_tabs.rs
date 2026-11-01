@@ -167,9 +167,22 @@ pub fn may_take(view: &TabsView, named: Option<u32>) -> Result<(), String> {
     };
     match view.tabs.iter().find(|t| t.id == tab) {
         Some(kept) => may_replace(&kept.url),
-        None => Err(format!(
+        None if named.is_some() => Err(format!(
             "This project's preview has no tab {tab}: list_tabs names them."
         )),
+        None => Ok(()),
+    }
+}
+
+/// Whether an `open_tab` has room, before a site card asks (7b.14 re-review 4).
+pub fn may_open(view: &TabsView) -> Result<(), String> {
+    if view.tabs.len() < view.cap as usize {
+        Ok(())
+    } else {
+        Err(format!(
+            "This project's preview holds {} tabs, its most: close one first.",
+            view.cap
+        ))
     }
 }
 
@@ -603,6 +616,14 @@ mod tests {
         closed.tabs[0].url = "https://claude.ai/x".into();
         let id = closed.tabs[0].id;
         assert!(may_take(&closed, Some(id)).is_err(), "a closed site's page");
+    }
+
+    #[test]
+    fn an_open_tab_at_the_cap_asks_no_card() {
+        let view = two_tabs();
+        assert_eq!(may_open(&view), Ok(()));
+        let full = TabsView { cap: 2, ..view };
+        assert!(may_open(&full).unwrap_err().contains("its most"));
     }
 
     /// Item 135: a closed page's late request opened a tab, at the cap loading into nothing.

@@ -71,7 +71,7 @@ impl LiveSession {
             [
                 Effect::Preview {
                     request_id,
-                    tool: PreviewTool::MayLeave,
+                    tool: PreviewTool::MayLeave | PreviewTool::MayOpen,
                     ..
                 },
             ] => self

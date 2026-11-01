@@ -851,15 +851,20 @@ impl LiveSession {
                 }
                 // A navigate the shell would refuse asks no card: the user would answer for a
                 // page that never opens, and the grant would stay (item 130).
-                if let PreviewTool::Navigate { url } = &tool.tool
+                if let PreviewTool::Navigate { url } | PreviewTool::OpenTab { url } = &tool.tool
                     && !self.hosts().allows(url)
                     && preview_tools::host(url).is_some()
                 {
                     let tab = tool.tab;
+                    let check = if matches!(tool.tool, PreviewTool::OpenTab { .. }) {
+                        PreviewTool::MayOpen
+                    } else {
+                        PreviewTool::MayLeave
+                    };
                     self.leave_checks.insert(request_id.to_owned(), (id, tool));
                     return vec![Effect::Preview {
                         request_id: request_id.to_owned(),
-                        tool: PreviewTool::MayLeave,
+                        tool: check,
                         tab,
                         hosts: self.hosts(),
                     }];

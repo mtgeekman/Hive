@@ -56,6 +56,8 @@ pub enum PreviewTool {
     /// No tool of the server's: the engine asking the shell, before a navigate raises a site card,
     /// whether the shell would let the tab go (item 130). `Text` yes, `Error` the refusal.
     MayLeave,
+    /// The same before an `open_tab` raises one: whether the project has room for another tab.
+    MayOpen,
     Navigate {
         url: String,
     },

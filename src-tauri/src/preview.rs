@@ -580,8 +580,16 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
         .with_state(move |state| state.project_key_at(&cwd))
         .await
         .unwrap_or_else(|_| call.cwd.clone());
-    let outcome = if matches!(call.tool, PreviewTool::MayLeave) {
-        match can_leave(&app, &hive, &project, call.tab).await {
+    let outcome = if matches!(call.tool, PreviewTool::MayLeave | PreviewTool::MayOpen) {
+        let checked = if matches!(call.tool, PreviewTool::MayOpen) {
+            let key = project.clone();
+            hive.with_state(move |state| preview_tabs::may_open(&state.preview_tabs(&key)))
+                .await
+                .and_then(|r| r)
+        } else {
+            can_leave(&app, &hive, &project, call.tab).await
+        };
+        match checked {
             Ok(()) => Outcome::Text("It may be left.".to_owned()),
             Err(e) => Outcome::Error(e),
         }
@@ -824,7 +832,9 @@ async fn tool(
         | PreviewTool::OpenTab { .. }
         | PreviewTool::CloseTab { .. }
         | PreviewTool::SwitchTab { .. } => Err("a tab tool is answered before a page's".into()),
-        PreviewTool::MayLeave => Err("the check on a tab is answered before a page's".into()),
+        PreviewTool::MayLeave | PreviewTool::MayOpen => {
+            Err("the check on a tab is answered before a page's".into())
+        }
     }
 }
 
