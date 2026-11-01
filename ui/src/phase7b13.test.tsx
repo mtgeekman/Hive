@@ -1,6 +1,7 @@
 // Phase 7b.13, from the deferred pages: dropped text as an edit (item 105), a refused message kept
 // with what was typed since (item 106), the tab strip coming back on the user's own send (item 108),
-// a published artifact's tab found by its id (item 110), a time limit on two more queues (item 113).
+// a published artifact's tab found by its id (item 110), a time limit on two more queues (item 113),
+// a context's memory files, MCP tools and agents (item 116).
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -8,6 +9,7 @@ import { App } from "./App";
 import { forgetComposers } from "./chat/Composer";
 import { CANVAS_HOST, canvasId } from "./chat/format";
 import { createFake, type Fake } from "./fake";
+import type { ContextBreakdown } from "./generated/core";
 import { setIpc } from "./ipc";
 import { PANE_CALL_MS, PANE_STUCK, SESSION_STUCK, useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -442,6 +444,54 @@ describe("item 113: a call that never answers holds its queue for 30 s at most",
       await vi.advanceTimersByTimeAsync(PANE_CALL_MS * 2);
       expect(useHive.getState().error).toBeNull();
     });
+  });
+});
+
+describe("item 116: what else fills the context", () => {
+  const part = (name: string, tokens: number, kind = "used") => ({ name, tokens, kind });
+  const breakdown = (more: Partial<ContextBreakdown>): ContextBreakdown => ({
+    session: "cinder-s0",
+    total: 100,
+    max: 1000,
+    autoCompactAt: null,
+    parts: [],
+    messages: [],
+    skills: [],
+    memoryFiles: [],
+    mcpTools: [],
+    agents: [],
+    readMs: 1,
+    ...more,
+  });
+  /** The right panel's Context row open on cinder's live session, showing this breakdown. */
+  async function shown(more: Partial<ContextBreakdown>) {
+    fake.readContext = async () => fake.live.emitContext(breakdown(more));
+    await ready();
+    fireEvent.click(await screen.findByRole("button", { name: /^Context/ }));
+    await screen.findByRole("list", { name: "What fills the context" });
+  }
+
+  test("each list folds, says how many, and lists what the CLI named", async () => {
+    await shown({
+      memoryFiles: [part("CLAUDE.md", 25)],
+      mcpTools: [part("mcp__server__ping", 0, "deferred"), part("mcp__server__pong", 12)],
+      agents: [part("helper", 25)],
+    });
+    expect(screen.queryByRole("list", { name: "The memory files" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Memory files (1)" }));
+    expect(screen.getByRole("list", { name: "The memory files" }).textContent).toContain("CLAUDE.md");
+    fireEvent.click(screen.getByRole("button", { name: "MCP tools (2)" }));
+    expect(screen.getByRole("list", { name: "The MCP tools" }).textContent).toContain("mcp__server__ping");
+    fireEvent.click(screen.getByRole("button", { name: "Agents (1)" }));
+    expect(screen.getByRole("list", { name: "The agents" }).textContent).toContain("helper");
+  });
+
+  test("a list with nothing in it does not show", async () => {
+    await shown({ skills: [part("dataviz", 482)] });
+    await screen.findByRole("button", { name: "Skills listed (1)" });
+    expect(screen.queryByRole("button", { name: /Memory files/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /MCP tools/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Agents/ })).toBeNull();
   });
 });
 

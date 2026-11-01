@@ -413,6 +413,9 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         ],
         messages: [part("Attachments", 3800), part("Claude's replies", 7), part("Your messages", 6)],
         skills: [part("dataviz", 482), part("claude-api", 361), part("code-review", 331)],
+        memoryFiles: [],
+        mcpTools: [],
+        agents: [],
         readMs: Date.now(),
       };
       setTimeout(() => contextHandlers.forEach((h) => h(breakdown)), 0);

@@ -695,6 +695,12 @@ pub struct ContextBreakdown {
     pub messages: Vec<ContextPart>,
     /// The skills listed to the model, the largest first.
     pub skills: Vec<ContextPart>,
+    /// The memory files in the context, the largest first; each named by its path.
+    pub memory_files: Vec<ContextPart>,
+    /// The MCP tools, the largest first; one not loaded is `deferred`, and costs nothing yet.
+    pub mcp_tools: Vec<ContextPart>,
+    /// The custom agents listed, the largest first.
+    pub agents: Vec<ContextPart>,
     /// When Hive read it, in milliseconds since the Unix epoch.
     pub read_ms: u64,
 }
@@ -754,6 +760,36 @@ impl ContextBreakdown {
                     .listed
                     .iter()
                     .map(|s| part(&s.name, s.tokens))
+                    .collect(),
+            ),
+            memory_files: largest_first(
+                usage
+                    .memory_files
+                    .iter()
+                    .map(|f| part(&f.path, f.tokens))
+                    .collect(),
+            ),
+            mcp_tools: largest_first(
+                usage
+                    .mcp_tools
+                    .iter()
+                    .map(|t| ContextPart {
+                        name: t.name.clone(),
+                        tokens: t.tokens,
+                        // Loaded only when asked for, as the CLI's deferred tools are.
+                        kind: if t.is_loaded == Some(false) {
+                            "deferred".to_owned()
+                        } else {
+                            "used".to_owned()
+                        },
+                    })
+                    .collect(),
+            ),
+            agents: largest_first(
+                usage
+                    .agents
+                    .iter()
+                    .map(|a| part(&a.agent_type, a.tokens))
                     .collect(),
             ),
             read_ms,

@@ -85,7 +85,6 @@ export function ContextFact({ session, total, live }: { session: string; total: 
 }
 
 function Breakdown({ breakdown }: { breakdown: ContextBreakdown }) {
-  const [skills, setSkills] = useState(false);
   const { total, max, parts } = breakdown;
   return (
     <>
@@ -118,21 +117,31 @@ function Breakdown({ breakdown }: { breakdown: ContextBreakdown }) {
           </li>
         ))}
       </ul>
-      {breakdown.skills.length > 0 && (
-        <>
-          <button type="button" className="panel-more" aria-expanded={skills} onClick={() => setSkills(!skills)}>
-            Skills listed ({breakdown.skills.length})
-          </button>
-          {skills && (
-            <ul className="context-sub" aria-label="The skills listed">
-              {breakdown.skills.map((s, i) => (
-                <li key={i}>
-                  <Row part={s} max={max} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
+      <Listed name="Skills listed" label="The skills listed" items={breakdown.skills} max={max} />
+      <Listed name="Memory files" label="The memory files" items={breakdown.memoryFiles} max={max} />
+      <Listed name="MCP tools" label="The MCP tools" items={breakdown.mcpTools} max={max} />
+      <Listed name="Agents" label="The agents" items={breakdown.agents} max={max} />
+    </>
+  );
+}
+
+/** A list the breakdown names and folds, shown only when it has anything in it. */
+function Listed({ name, label, items, max }: { name: string; label: string; items: ContextPart[]; max: number }) {
+  const [open, setOpen] = useState(false);
+  if (items.length === 0) return null;
+  return (
+    <>
+      <button type="button" className="panel-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {name} ({items.length})
+      </button>
+      {open && (
+        <ul className="context-sub" aria-label={label}>
+          {items.map((item, i) => (
+            <li key={i}>
+              <Row part={item} max={max} />
+            </li>
+          ))}
+        </ul>
       )}
     </>
   );

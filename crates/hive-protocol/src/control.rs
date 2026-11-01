@@ -233,10 +233,10 @@ pub struct Applied {
 }
 
 /// What `get_context_usage` returns, typed for the right panel's breakdown (Phase 7b.3): the
-/// totals, the CLI's own parts, the messages part by kind and the skills listed. The rest (the
-/// grid, memory files, MCP tools and agents, which p34 recorded empty) is not read. Shape from
-/// probes p03 (2.1.296 and 2.1.305) and p34 (2.1.305). A list or a group that does not read is
-/// empty, and the totals still read.
+/// totals, the CLI's own parts, the messages part by kind, the skills listed, and the memory files,
+/// MCP tools and agents (Phase 7b.13, whose p42 is the first to record them not empty). The rest
+/// (the grid) is not read. Shape from probes p03 (2.1.296 and 2.1.305), p34 (2.1.305) and p42
+/// (2.1.311). A list or a group that does not read is empty, and the totals still read.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ContextUsage {
     #[serde(rename = "totalTokens")]
@@ -258,6 +258,48 @@ pub struct ContextUsage {
     pub message_breakdown: MessageBreakdown,
     #[serde(default, deserialize_with = "crate::json::or_default")]
     pub skills: ContextSkills,
+    #[serde(
+        default,
+        rename = "memoryFiles",
+        deserialize_with = "crate::json::or_default"
+    )]
+    pub memory_files: Vec<ContextMemoryFile>,
+    #[serde(
+        default,
+        rename = "mcpTools",
+        deserialize_with = "crate::json::or_default"
+    )]
+    pub mcp_tools: Vec<ContextMcpTool>,
+    #[serde(default, deserialize_with = "crate::json::or_default")]
+    pub agents: Vec<ContextAgent>,
+}
+
+/// A memory file in the context, as p42 recorded it: its path as the CLI gives it (relative to the
+/// session's folder when inside it) and its tokens.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ContextMemoryFile {
+    pub path: String,
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
+    pub tokens: u64,
+}
+
+/// An MCP tool in the context. One not loaded costs no tokens until it is asked for.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ContextMcpTool {
+    pub name: String,
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
+    pub tokens: u64,
+    #[serde(default, rename = "isLoaded")]
+    pub is_loaded: Option<bool>,
+}
+
+/// A custom agent listed in the context.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ContextAgent {
+    #[serde(rename = "agentType")]
+    pub agent_type: String,
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
+    pub tokens: u64,
 }
 
 /// One of the CLI's parts of the context: the system prompt, its tools, skills, messages, the
@@ -1013,6 +1055,9 @@ mod tests {
                 categories: Vec::new(),
                 message_breakdown: MessageBreakdown::default(),
                 skills: ContextSkills::default(),
+                memory_files: Vec::new(),
+                mcp_tools: Vec::new(),
+                agents: Vec::new(),
             }))
         );
         let (id2, _) = requests.send(Request::GetContextUsage);

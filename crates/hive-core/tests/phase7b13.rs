@@ -1,10 +1,12 @@
 //! Phase 7b.13 in core: a session's `close_tab` brings up a tab it may open (item 111), the newest
-//! overview holds what two reads at once found (item 112), and a page with no tab is told from
-//! one with (item 114).
+//! overview holds what two reads at once found (item 112), a page with no tab is told from one
+//! with (item 114), and a context's memory files, MCP tools and agents as p42 recorded them
+//! (item 116).
 
 use std::fs;
 
 use hive_core::claude_paths::ClaudeRoot;
+use hive_core::engine::ContextBreakdown;
 use hive_core::preview_tabs;
 use hive_core::preview_tools::Hosts;
 use hive_core::state::{State, Window};
@@ -244,4 +246,50 @@ fn a_page_whose_tab_was_closed_is_told_from_the_others() {
     // A project with no tabs left holds none of them.
     let view = state.close_preview_tab(PROJECT, ids[0]).unwrap();
     assert_eq!(preview_tabs::without_tab(&view, [ids[0]]), [ids[0]]);
+}
+
+/// Item 116: p42 is the first recording whose context has these lists not empty.
+#[test]
+fn a_contexts_memory_files_mcp_tools_and_agents_read_as_p42_recorded() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/cli-2.1.311/stream/p42-context-full.jsonl"
+    );
+    let answer = fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|row| row["msg"]["response"]["request_id"] == "c1")
+        .expect("the probe asks before its turn");
+    let usage: hive_protocol::control::ContextUsage =
+        serde_json::from_value(answer["msg"]["response"]["response"].clone()).unwrap();
+    let breakdown = ContextBreakdown::read("s", &usage, 1);
+
+    let memory = &breakdown.memory_files;
+    assert_eq!(memory.len(), 1);
+    assert!(memory[0].name.ends_with("CLAUDE.md"), "{memory:?}");
+    assert!(memory[0].tokens > 0);
+
+    let tools = &breakdown.mcp_tools;
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "mcp__hive-slow__ping");
+    assert_eq!(tools[0].kind, "deferred", "not loaded, so nothing yet");
+
+    let agents = &breakdown.agents;
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].name, "probe-helper");
+    assert!(agents[0].tokens > 0);
+}
+
+/// Item 116: p34's lists were empty, so an older recording, or a version that drops them, reads as
+/// none, and the totals still read.
+#[test]
+fn a_context_without_those_lists_reads_as_none() {
+    let usage: hive_protocol::control::ContextUsage =
+        serde_json::from_value(json!({"totalTokens": 5, "maxTokens": 10})).unwrap();
+    let breakdown = ContextBreakdown::read("s", &usage, 1);
+    assert!(breakdown.memory_files.is_empty());
+    assert!(breakdown.mcp_tools.is_empty());
+    assert!(breakdown.agents.is_empty());
+    assert_eq!(breakdown.total, 5);
 }

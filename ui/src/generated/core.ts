@@ -611,6 +611,18 @@ messages: Array<ContextPart>,
  */
 skills: Array<ContextPart>, 
 /**
+ * The memory files in the context, the largest first; each named by its path.
+ */
+memoryFiles: Array<ContextPart>, 
+/**
+ * The MCP tools, the largest first; one not loaded is `deferred`, and costs nothing yet.
+ */
+mcpTools: Array<ContextPart>, 
+/**
+ * The custom agents listed, the largest first.
+ */
+agents: Array<ContextPart>, 
+/**
  * When Hive read it, in milliseconds since the Unix epoch.
  */
 readMs: number, };

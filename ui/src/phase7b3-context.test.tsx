@@ -41,6 +41,9 @@ function breakdown(messages: number): ContextBreakdown {
     ],
     messages: messages > 10 ? [part("Attachments", 3000), part("Your messages", 6)] : [],
     skills: [part("dataviz", 482), part("loop", 115)],
+    memoryFiles: [],
+    mcpTools: [],
+    agents: [],
     readMs: Date.now(),
   };
 }

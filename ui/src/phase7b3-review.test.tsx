@@ -84,6 +84,9 @@ function breakdown(): ContextBreakdown {
     parts: [part("System prompt", 3276), part("System tools (deferred)", 15_502, "deferred"), part("Messages", 10), part("Autocompact buffer", 33_000, "buffer"), part("Free space", 946_568, "free")],
     messages: [],
     skills: [],
+    memoryFiles: [],
+    mcpTools: [],
+    agents: [],
     readMs: NOW,
   };
 }
