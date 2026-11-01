@@ -86,6 +86,8 @@ pub(super) struct LiveSession {
     /// `/model` was typed: `get_settings` says what runs (probe p38), read at this many more turn
     /// ends, the last being its own, or until it is found (p40).
     model_typed: u32,
+    /// A message was sent whose turn has not ended: from its send to its `init`, `working` says no.
+    turn_owed: bool,
     /// The `get_settings` on its way was asked for a typed `/model`.
     reading_typed_model: bool,
     /// Hive last asked for Remote Control off, the CLI refused to turn it on, or the bridge said it
@@ -140,6 +142,7 @@ impl LiveSession {
             reading_context: false,
             effort_typed: 0,
             model_typed: 0,
+            turn_owed: false,
             reading_typed_model: false,
             remote_off: false,
             remote_unanswered_notice: None,
@@ -219,11 +222,12 @@ impl LiveSession {
         let uuid = input.uuid.clone().unwrap_or_default();
         // A command typed while a turn runs runs after that turn's result, with a result of its
         // own (p40): what it changed reads only at that one, past any message sent before it.
-        let results = if self.working() {
+        let results = if self.working() || self.turn_owed {
             2 + self.state.sent.iter().filter(|s| s.joined_turn).count() as u32
         } else {
             1
         };
+        self.turn_owed = true;
         if input.text.trim_start().starts_with("/effort") {
             self.effort_typed = results;
         }
@@ -514,15 +518,15 @@ impl LiveSession {
         }
         if ends_turn {
             self.turn_ended(now);
-            // A typed `/effort` changed the level in force (p30).
-            if self.effort_typed > 0 {
-                self.effort_typed -= 1;
-                effects.extend(self.read_effort(now));
-            }
-            // So did a typed `/model` the model (p38). `/model` with no change reads as before.
-            if self.model_typed > 0 {
-                self.model_typed -= 1;
-                self.reading_typed_model = true;
+            // A typed `/effort` changed the level in force (p30), and a typed `/model` the model
+            // (p38; with no change it reads as before). A read already on its way may have been
+            // answered before the command ran, so it spends neither: the next turn's end asks.
+            if (self.effort_typed > 0 || self.model_typed > 0) && !self.reading_effort {
+                self.effort_typed = self.effort_typed.saturating_sub(1);
+                if self.model_typed > 0 {
+                    self.model_typed -= 1;
+                    self.reading_typed_model = true;
+                }
                 effects.extend(self.read_effort(now));
             }
         }
@@ -531,6 +535,7 @@ impl LiveSession {
 
     fn turn_ended(&mut self, now: Instant) {
         self.state.turn = Turn::Idle;
+        self.turn_owed = false;
         self.state.turns += 1;
         // A request the CLI made in this turn is no longer waited on; one from a subagent still
         // running in the background is (review R4).
@@ -1299,6 +1304,7 @@ impl LiveSession {
         self.reading_context = false;
         self.effort_typed = 0;
         self.model_typed = 0;
+        self.turn_owed = false;
         self.reading_typed_model = false;
         self.state.typed_model = None;
         // Remote Control ran in the process: its remote session ended with it.

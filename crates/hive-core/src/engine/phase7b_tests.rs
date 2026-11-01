@@ -345,6 +345,78 @@ fn a_model_found_ends_the_reads_a_message_before_it_allowed_for() {
     assert!(requests(&s.on_event(parse(result), now)).is_empty());
 }
 
+/// Review finding 2: from a message's send to its `init` no turn reads as running, yet the command
+/// typed then still comes after that message's result.
+#[test]
+fn a_model_typed_before_the_turn_says_it_began_is_read_after_its_own_result() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    s.prompt(hive_protocol::UserInput::text("Count"), now);
+    assert!(!s.working());
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-sonnet-5"),
+        now,
+    );
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    let first = requests(&s.on_event(parse(result), now));
+    s.on_event(
+        control_reply(&first[0].1, Some(running("claude-haiku-5-5"))),
+        now,
+    );
+    let second = requests(&s.on_event(parse(result), now));
+    assert_eq!(second[0].0, "get_settings", "its own result is read");
+    s.on_event(
+        control_reply(&second[0].1, Some(running("claude-sonnet-5"))),
+        now,
+    );
+    assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
+}
+
+/// Review finding 2: once a turn has ended, a command typed at rest is one read again.
+#[test]
+fn a_model_typed_after_a_turn_has_ended_is_read_once() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    s.prompt(hive_protocol::UserInput::text("Count"), now);
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    s.on_event(parse(result), now);
+    typed_model(&mut s, "/model claude-haiku-5-5", "claude-haiku-5-5", now);
+    assert!(requests(&s.on_event(parse(result), now)).is_empty());
+}
+
+/// Review finding 6: a read already on its way may have been answered before the command ran, so it
+/// does not spend the command's read: the next turn's end asks.
+#[test]
+fn a_read_already_on_its_way_does_not_spend_a_typed_models_read() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    let earlier = requests(&s.read_effort(now));
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-sonnet-5"),
+        now,
+    );
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    assert!(
+        requests(&s.on_event(parse(result), now)).is_empty(),
+        "one is on its way"
+    );
+    s.on_event(
+        control_reply(&earlier[0].1, Some(running("claude-haiku-5-5"))),
+        now,
+    );
+    assert_eq!(s.state.typed_model, None);
+    let again = requests(&s.on_event(parse(result), now));
+    assert_eq!(again[0].0, "get_settings");
+    s.on_event(
+        control_reply(&again[0].1, Some(running("claude-sonnet-5"))),
+        now,
+    );
+    assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
+}
+
 /// 7b.13, item 116: the reads stop when the command's turn has passed, found or not: a `/model`
 /// that changes nothing does not read at every turn after it.
 #[test]
