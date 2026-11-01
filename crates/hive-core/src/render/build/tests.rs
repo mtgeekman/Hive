@@ -1187,3 +1187,37 @@ fn a_forked_skills_job_is_done_when_its_result_is_read() {
     assert_eq!(ended.state, "done", "the turn has not ended, the fork has");
     assert_eq!(ended.ended.as_deref(), Some("2026-10-31T10:00:00.000Z"));
 }
+
+/// 7b.13, item 104: the table's text is one string, so each name must come back whole, as itself,
+/// past a rehash and the shrink at the end of a read, and an empty one must not run into its
+/// neighbours.
+#[test]
+fn a_name_comes_back_as_itself_from_the_table_that_holds_them_all_in_one_string() {
+    let mut names = Names::default();
+    let spelled: Vec<String> = (0..5_000).map(|i| format!("toolu_{i:x}")).collect();
+    let ids: Vec<u32> = spelled.iter().map(|name| names.id(name)).collect();
+    let empty = names.id("");
+    let accented = names.id("café-uuid");
+    let after = names.id("after");
+
+    assert_eq!(ids[0], 0, "the first name's id starts the text");
+    for (name, &id) in spelled.iter().zip(&ids) {
+        assert_eq!(names.name(id), name);
+        assert_eq!(names.id(name), id, "{name} is kept once");
+        assert_eq!(names.get(name), Some(id));
+    }
+    assert_eq!(names.name(empty), "");
+    assert_eq!(names.name(accented), "café-uuid");
+    assert_eq!(names.name(after), "after");
+    assert_eq!(names.get("never-seen"), None);
+    assert_eq!(names.get("toolu_"), None, "part of a name is no name");
+
+    names.shrink();
+    for (name, &id) in spelled.iter().zip(&ids) {
+        assert_eq!(names.get(name), Some(id), "{name} after the shrink");
+        assert_eq!(names.name(id), name);
+    }
+    assert_eq!(names.id("after"), after);
+    let more = names.id("one-more");
+    assert_eq!(names.name(more), "one-more");
+}

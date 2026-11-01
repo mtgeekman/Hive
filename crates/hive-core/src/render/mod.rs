@@ -173,7 +173,7 @@ pub struct ToolCall {
     /// The input as JSON text.
     pub input: Preview,
     /// `None` until the tool's result has been read (or if it never came).
-    pub result: Option<ToolOutcome>,
+    pub result: Option<Box<ToolOutcome>>,
     /// The reports the subagent this call started handed back, oldest first: one, or one more
     /// each time it was resumed. Its result only points at them.
     pub reports: Vec<Report>,

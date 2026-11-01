@@ -21,7 +21,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::hash::{BuildHasher, RandomState};
 
 use hive_protocol::message::{ContentBlock, ToolResultContent, UserContent};
 use serde::Serialize;
@@ -39,6 +39,7 @@ use super::{
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
 use crate::transcript::tool_result::ToolUseResult;
+use hashbrown::HashTable;
 
 /// Counts of what was read and what could not be, for diagnostics; never shown as rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
@@ -115,36 +116,59 @@ impl SessionMeta {
     }
 }
 
-/// Interned identities: uuids, message ids and tool-use ids, each stored once.
+/// Interned identities: uuids, message ids, tool-use ids and models, each stored once. The largest
+/// session has about 75,000, so their text is one string rather than an allocation each.
 #[derive(Default)]
 struct Names {
-    ids: HashMap<Arc<str>, u32>,
-    names: Vec<Arc<str>>,
+    /// Every name's text, one after another.
+    text: String,
+    /// Where each name ends in `text`, by id; it starts where the one before it ends.
+    ends: Vec<u32>,
+    /// The ids, found by the hash of their text.
+    ids: HashTable<u32>,
+    hasher: RandomState,
+}
+
+/// The name `id` holds in `text`, by `ends` (see [`Names`]).
+fn name_at<'a>(text: &'a str, ends: &[u32], id: u32) -> &'a str {
+    let id = id as usize;
+    let start = if id == 0 { 0 } else { ends[id - 1] as usize };
+    &text[start..ends[id] as usize]
 }
 
 impl Names {
     fn id(&mut self, name: &str) -> u32 {
-        if let Some(&id) = self.ids.get(name) {
+        let hash = self.hasher.hash_one(name);
+        let found = self
+            .ids
+            .find(hash, |&id| name_at(&self.text, &self.ends, id) == name);
+        if let Some(&id) = found {
             return id;
         }
-        let id = self.names.len() as u32;
-        let shared: Arc<str> = name.into();
-        self.names.push(shared.clone());
-        self.ids.insert(shared, id);
+        let id = self.ends.len() as u32;
+        self.text.push_str(name);
+        self.ends.push(self.text.len() as u32);
+        self.ids.insert_unique(hash, id, |&other| {
+            self.hasher.hash_one(name_at(&self.text, &self.ends, other))
+        });
         id
     }
 
     fn shrink(&mut self) {
-        self.ids.shrink_to_fit();
-        self.names.shrink_to_fit();
+        self.text.shrink_to_fit();
+        self.ends.shrink_to_fit();
+        self.ids
+            .shrink_to_fit(|&other| self.hasher.hash_one(name_at(&self.text, &self.ends, other)));
     }
 
     fn get(&self, name: &str) -> Option<u32> {
-        self.ids.get(name).copied()
+        self.ids
+            .find(self.hasher.hash_one(name), |&id| self.name(id) == name)
+            .copied()
     }
 
     fn name(&self, id: u32) -> &str {
-        &self.names[id as usize]
+        name_at(&self.text, &self.ends, id)
     }
 }
 
@@ -213,7 +237,7 @@ struct CommandRec {
 
 #[derive(Debug)]
 struct ReplyRec {
-    model: Option<String>,
+    model: Option<u32>,
     blocks: Vec<ReplyBlock>,
     api_error: Option<String>,
     /// Tokens in the context the model was given (`message.usage`).
@@ -954,7 +978,9 @@ impl Transcript {
                 };
                 for rec in &recs {
                     if let RecBody::Reply(line) = &rec.body {
-                        reply.model = reply.model.or_else(|| line.model.clone());
+                        reply.model = reply
+                            .model
+                            .or_else(|| line.model.map(|m| self.names.name(m).to_owned()));
                         reply.api_error = reply.api_error.or_else(|| line.api_error.clone());
                         reply.blocks.extend(
                             line.blocks
@@ -1044,11 +1070,13 @@ impl Transcript {
         };
         let mut call = call.clone();
         call.time = time.map(str::to_owned);
-        call.result = self.result_of(&call.id).map(|(outcome, time)| ToolOutcome {
-            time: time.map(str::to_owned),
-            ..outcome.clone()
+        call.result = self.result_of(&call.id).map(|(outcome, time)| {
+            Box::new(ToolOutcome {
+                time: time.map(str::to_owned),
+                ..outcome.clone()
+            })
         });
-        let job = self.job(&call, call.result.as_ref());
+        let job = self.job(&call, call.result.as_deref());
         call.job = job.map(|(kind, _)| kind.to_owned());
         call.job_state = job.map(|(_, state)| state.to_owned());
         call.reports = self.reports(&call.id);
@@ -1292,7 +1320,10 @@ impl Transcript {
                 let time = self.recs[r].time.as_deref();
                 if facts.model.is_none()
                     && reply.api_error.is_none()
-                    && let Some(model) = reply.model.as_deref().filter(|m| *m != "<synthetic>")
+                    && let Some(model) = reply
+                        .model
+                        .map(|m| self.names.name(m))
+                        .filter(|m| *m != "<synthetic>")
                 {
                     facts.model = Some(model.to_owned());
                     if !context_known {
@@ -1454,7 +1485,11 @@ impl Transcript {
                 continue;
             };
             // The CLI's own replies (an API error, "No response requested.") are not the model's.
-            if reply.api_error.is_some() || reply.model.as_deref() == Some("<synthetic>") {
+            if reply.api_error.is_some()
+                || reply
+                    .model
+                    .is_some_and(|m| self.names.name(m) == "<synthetic>")
+            {
                 continue;
             }
             for block in &reply.blocks {
@@ -1572,7 +1607,7 @@ impl Transcript {
                     });
                 }
                 let body = RecBody::Reply(Box::new(ReplyRec {
-                    model: a.model,
+                    model: a.model.as_deref().map(|m| self.names.id(m)),
                     blocks,
                     api_error: a.api_error,
                     context: a.usage.map(|u| u.context()),
