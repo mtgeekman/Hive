@@ -4,11 +4,11 @@
 // scrolling and fetching more rows re-render only rows whose item changed.
 
 import { memo } from "react";
-import type { Item, ReplyBlock } from "../generated/core";
-import { rowKey, useHive } from "../store";
+import type { Item, Preview, ReplyBlock } from "../generated/core";
+import { rowKey, sourceKey, useHive } from "../store";
 import { imageLabel, Thumbnail } from "./Images";
 import { Markdown } from "./Markdown";
-import { HandbackRow, ToolRow } from "./ToolRow";
+import { HandbackRow, ToolRow, utf8Bytes } from "./ToolRow";
 
 type Props = { session: string; item: Item; root: string | null };
 
@@ -98,8 +98,8 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
           <span className="mono">
             {body.name} {body.args}
           </span>
-          {body.output && <pre className="command-output">{body.output.text}</pre>}
-          {body.errors && <pre className="command-output failed">{body.errors.text}</pre>}
+          {body.output && <CommandOutput session={session} preview={body.output} failed={false} />}
+          {body.errors && <CommandOutput session={session} preview={body.errors} failed={true} />}
         </div>
       );
     case "compaction":
@@ -126,6 +126,25 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
       );
   }
 });
+
+/** A command's output, and the whole of it on request when the row holds only its start. */
+function CommandOutput({ session, preview, failed }: { session: string; preview: Preview; failed: boolean }) {
+  const whole = useHive((s) => s.payloads[sourceKey(session, preview.source)]);
+  const loadPayload = useHive((s) => s.loadPayload);
+  const text = whole?.state === "done" && whole.value.kind === "text" ? whole.value.text : null;
+  const cut = text === null && preview.fullLen > utf8Bytes(preview.text);
+  return (
+    <>
+      <pre className={`command-output${failed ? " failed" : ""}`}>{text ?? preview.text}</pre>
+      {cut && (
+        <button type="button" className="tool-more" disabled={whole?.state === "loading"} onClick={() => loadPayload(session, preview.source)}>
+          {whole?.state === "loading" ? "Reading it\u2026" : `Show all of it (${preview.fullLen.toLocaleString()} bytes)`}
+        </button>
+      )}
+      {whole?.state === "failed" && <div className="tool-error">{whole.error}</div>}
+    </>
+  );
+}
 
 function Compaction({ session, item }: { session: string; item: Item }) {
   const key = rowKey(session, item.id);

@@ -1,12 +1,13 @@
 // Phase 7b.15. Item 146: a `!` command run in the CLI is one row, and Up does not bring it back.
 // Item 147: Run on a proposed command's card types the line and never presses Enter.
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { ItemRow } from "./chat/ItemRow";
 import { history } from "./chat/live";
 import { ProposalRow } from "./chat/LiveRows";
 import type { Item, Preview, ProjectCommand, ProposalCard, Proposed } from "./generated/core";
+import { type Ipc, setIpc } from "./ipc";
 import { useHive } from "./store";
 
 const initial = useHive.getState();
@@ -41,6 +42,25 @@ describe("a ! command (item 146)", () => {
     expect(errors?.classList.contains("failed")).toBe(true);
   });
 
+  test("output past its preview says so, and shows whole on request (review 2)", async () => {
+    const text = "x".repeat(10);
+    const cut = { text, fullLen: 5000, source: { offset: 9, len: 1, block: 0 } };
+    useHive.setState({ payloads: {} });
+    setIpc({ payload: async () => ({ kind: "text", text: "the whole of it" }) } as unknown as Ipc);
+    const item = command("!", "git log", null, null);
+    if (item.body.kind === "command") item.body.output = cut;
+    const { container } = render(<ItemRow session="s" root={null} item={item} />);
+    expect(container.querySelector(".command-output")?.textContent).toBe(text);
+    fireEvent.click(screen.getByRole("button", { name: "Show all of it (5,000 bytes)" }));
+    await waitFor(() => expect(container.querySelector(".command-output")?.textContent).toBe("the whole of it"));
+    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+  });
+
+  test("output that is whole offers nothing more", () => {
+    render(<ItemRow session="s" root={null} item={command("!", "ls", "short", null)} />);
+    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+  });
+
   test("Up leaves it out, and keeps a slash command", () => {
     const items = [command("/model", "haiku", null, null), command("!", "git push", null, null)];
     expect(history(items, undefined)).toEqual(["/model haiku"]);
@@ -62,6 +82,16 @@ describe("Run on a proposed command's card (item 147)", () => {
     expect(run?.data).toBe("cargo test --workspace");
     expect(useHive.getState().dockOpen).toBe(true);
     expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
+  });
+
+  test("a second click types nothing more: the line would run on from the first (review 8)", () => {
+    show({ kind: "command", name: "test", before: was, after });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    const first = useHive.getState().terminalRun?.serial;
+    const typed = screen.getByRole("button", { name: "Typed" }) as HTMLButtonElement;
+    expect(typed.disabled).toBe(true);
+    fireEvent.click(typed);
+    expect(useHive.getState().terminalRun?.serial).toBe(first);
   });
 
   test("a new command has it, and a removal, the notes and the link do not", () => {

@@ -245,6 +245,8 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
   // none of the CLI's permission rules, so Run only types it, whatever the project's "Run presses
   // Enter" says, and the user presses Enter in the terminal (the user, 2026-11-01).
   const toRun = change.kind === "command" ? change.after?.command : undefined;
+  // Once: with no Enter pressed, a second click would run on from the first.
+  const [typed, setTyped] = useState(false);
   const title = proposalTitle(change);
   const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : "No such command";
   // A command shows its name, the line Run in terminal would type and what it is for, each
@@ -294,8 +296,16 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
       <div className="card-actions">
         {toRun !== undefined && (
           <Tip text="Type this line in the project's terminal, to try it. You press Enter">
-            <button type="button" className="button" onClick={() => runCommand(card.project, toRun, false)}>
-              Run
+            <button
+              type="button"
+              className="button"
+              disabled={typed}
+              onClick={() => {
+                setTyped(true);
+                runCommand(card.project, toRun, false);
+              }}
+            >
+              {typed ? "Typed" : "Run"}
             </button>
           </Tip>
         )}
