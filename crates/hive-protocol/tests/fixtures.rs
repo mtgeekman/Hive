@@ -117,8 +117,9 @@ fn recorded_permission_requests_are_read_whole() {
 
 #[test]
 fn mcp_messages_are_read_whole() {
-    let mut asked: Vec<String> = Vec::new();
+    let mut versions = 0;
     for dir in fixture_dirs() {
+        let mut asked: Vec<String> = Vec::new();
         for row in rows(&dir).iter().filter(|r| r.dir == "out") {
             let Event::ControlRequest(request) = parse(&row.msg.to_string()) else {
                 continue;
@@ -128,28 +129,35 @@ fn mcp_messages_are_read_whole() {
                 asked.push(format!("{server} {}", message["method"].as_str().unwrap()));
             }
         }
+        if asked.is_empty() {
+            continue;
+        }
+        versions += 1;
+        // p36: the handshake (whose notification the CLI also waits on), the tools, and a call to
+        // each of the two tools. p37: two servers' handshakes and tool lists asked at once, each
+        // step in the order initialize named them, then two calls to hive-project's tools.
+        assert_eq!(
+            asked,
+            [
+                "hive-preview initialize",
+                "hive-preview notifications/initialized",
+                "hive-preview tools/list",
+                "hive-preview tools/call",
+                "hive-preview tools/call",
+                "hive-preview initialize",
+                "hive-project initialize",
+                "hive-preview notifications/initialized",
+                "hive-project notifications/initialized",
+                "hive-preview tools/list",
+                "hive-project tools/list",
+                "hive-project tools/call",
+                "hive-project tools/call",
+            ],
+            "{}",
+            dir.display()
+        );
     }
-    // p36 on 2.1.311: the handshake (whose notification the CLI also waits on), the tools, and a
-    // call to each of the two tools. p37: two servers' handshakes and tool lists asked at once,
-    // each step in the order initialize named them, then two calls to hive-project's tools.
-    assert_eq!(
-        asked,
-        [
-            "hive-preview initialize",
-            "hive-preview notifications/initialized",
-            "hive-preview tools/list",
-            "hive-preview tools/call",
-            "hive-preview tools/call",
-            "hive-preview initialize",
-            "hive-project initialize",
-            "hive-preview notifications/initialized",
-            "hive-project notifications/initialized",
-            "hive-preview tools/list",
-            "hive-project tools/list",
-            "hive-project tools/call",
-            "hive-project tools/call",
-        ]
-    );
+    assert_eq!(versions, 2, "p36 and p37 are on 2.1.311 and 2.1.316");
 }
 
 /// What Hive's encoder writes for the message a recorded in line carried, with the recorded

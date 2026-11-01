@@ -590,7 +590,7 @@ mod tests {
             panic!()
         };
         assert_eq!(version, "9.9.9");
-        assert_eq!(tested, ["2.1.296", "2.1.305", "2.1.311"]);
+        assert_eq!(tested, ["2.1.296", "2.1.305", "2.1.311", "2.1.316"]);
         assert_eq!(
             LoginState::from(&Login::Unavailable("x".into())),
             LoginState::Unavailable { reason: "x".into() }

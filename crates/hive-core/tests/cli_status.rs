@@ -94,7 +94,12 @@ async fn an_untested_version_and_a_logged_out_cli_each_show() {
         status.version,
         VersionState::Untested {
             version: "2.1.300".into(),
-            tested: vec!["2.1.296".into(), "2.1.305".into(), "2.1.311".into()]
+            tested: vec![
+                "2.1.296".into(),
+                "2.1.305".into(),
+                "2.1.311".into(),
+                "2.1.316".into()
+            ]
         }
     );
     assert_eq!(status.login, LoginState::LoggedOut);
