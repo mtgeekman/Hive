@@ -39,7 +39,7 @@ function status(s: SessionSummary, live: LiveState | undefined, now: number): { 
 function processText(s: SessionSummary | undefined, live: LiveState | undefined): string {
   if (live?.process.kind === "live") return `Live · pid ${live.process.pid}`;
   if (live?.process.kind === "starting") return "Starting";
-  if (s && s.live !== "notLive") return "Running outside Hive";
+  if (s && (s.live === "busy" || s.live === "idle")) return "Running outside Hive";
   return "Asleep · resumes on send";
 }
 
