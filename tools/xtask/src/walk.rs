@@ -48,7 +48,9 @@ fn collect(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) -> io::Result<()> 
 ///   since in JSX text it is part of a link, and a false alarm is the safe side.
 /// - In CSS only `/* */` is a comment, and in HTML and SVG only `<!-- -->`: a line starting with `*`
 ///   or `//` there is code (the universal selector, a protocol-relative URL).
-/// - A `/*` right after a word's character, a slash or a `[` is not a comment (`part_of_a_word`).
+/// - A `/*` right after a word's character, a slash or a `[` is not a comment (`part_of_a_word`), and
+///   one that does not close on its line opens a comment only if it starts the line
+///   (`starts_the_line`).
 /// - A block comment never closed leaves its lines as code.
 pub fn code_lines(text: &str, ext: &str) -> Vec<String> {
     let (open, close, source) = match ext {
@@ -150,8 +152,12 @@ impl Lexer {
                     }
                 }
                 State::Code => {
-                    let opens = !source || !part_of_a_word(line[..i].chars().next_back());
-                    if rest.starts_with(open) && opens {
+                    let opens = rest.starts_with(open)
+                        && (!source
+                            || (!part_of_a_word(line[..i].chars().next_back())
+                                && (starts_the_line(&line[..i])
+                                    || rest[open.len()..].contains(close))));
+                    if opens {
                         self.state = State::Comment;
                         self.depth = 1;
                         self.opened_on = n;
@@ -208,6 +214,14 @@ impl Lexer {
         out.push_str(&rest[..width]);
         width
     }
+}
+
+/// Whether a comment opened after `before` may run past its line: only one that starts the line (or
+/// JSX's `{/*`). One later on a line that does not close there is taken as code, a false alarm at
+/// worst: a regular expression's `/[^/*]+/` or JSX text's `globs: /*.ts` must not hide what follows.
+fn starts_the_line(before: &str) -> bool {
+    let before = before.trim();
+    before.is_empty() || before == "{"
 }
 
 /// Whether a `/*` after `before` is part of something else, not a comment: a path's `src/*.tsx`, a
@@ -426,6 +440,27 @@ mod tests {
             assert_eq!(lines[1], "https://scanned", "{text}");
             assert_eq!(lines[2], "", "{text}");
         }
+    }
+
+    /// 7b.14 re-review 2: any other `/*` in a line's middle hides nothing past that line.
+    #[test]
+    fn a_comment_opener_mid_line_that_does_not_close_hides_no_line() {
+        for text in [
+            "const r = /[^/*]+/;\n'https://scanned'\n/** doc */",
+            "<code>/*.tsx</code>\n'https://scanned'\n/** doc */",
+            "<code>(src)/*.tsx</code>\n'https://scanned'\n/** doc */",
+            "<p>globs: /*.ts</p>\n'https://scanned'\n/** doc */",
+        ] {
+            let lines = code_lines(text, "tsx");
+            assert_eq!(lines[1], "'https://scanned'", "{text}");
+        }
+    }
+
+    /// One that starts its line runs on, JSX's too.
+    #[test]
+    fn a_comment_that_starts_its_line_runs_on() {
+        assert_eq!(code_lines("  /* a\nb */ c", "ts"), ["  ", " c"]);
+        assert_eq!(code_lines("{/* a\nb */} c", "tsx"), ["{", "} c"]);
     }
 
     /// A comment still opens after anything a comment follows in code.
