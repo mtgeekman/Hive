@@ -171,6 +171,32 @@ describe("the dialog", () => {
     await waitFor(() => expect(saved()).toEqual(["-/free", "Test/c", "Build/a", "Build/b"]));
   });
 
+  test("what lands in a folded section opens it, so it does not vanish (review 7)", async () => {
+    fake = createFake({ now: Date.now() });
+    setIpc(fake);
+    fake.settingsState = { ...fake.settingsState, folded: { [PROJECT]: ["commands:Test"] } };
+    const box = await dialog();
+    // Bands with Test folded: free 0, Build 1, a 2, b 3, Test 4: past Test's middle is the end.
+    dragTo(within(box).getByRole("button", { name: "Drag free to reorder" }), ROW / 2, 4 * ROW + 30);
+    await waitFor(() => expect(saved()).toContain("Test/free"));
+    await waitFor(() => expect(shown(box)).toContain("row:free"));
+    await waitFor(() => expect(fake.settingsState.folded[PROJECT]).toBeUndefined());
+  });
+
+  test("a saved form's folded section opens too", async () => {
+    fake = createFake({ now: Date.now() });
+    setIpc(fake);
+    fake.settingsState = { ...fake.settingsState, folded: { [PROJECT]: ["commands:Test"] } };
+    const box = await dialog();
+    fireEvent.click(within(box).getByRole("button", { name: "Add command" }));
+    const form = within(box).getByRole("form", { name: "New command" });
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "one" } });
+    fireEvent.change(within(form).getByLabelText("Command line"), { target: { value: "npm test" } });
+    fireEvent.change(within(form).getByLabelText("Section"), { target: { value: "Test" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(shown(box)).toContain("row:one"));
+  });
+
   test("a row's Move stays inside its section", async () => {
     const box = await dialog();
     fireEvent.click(within(box).getByRole("button", { name: "More for a" }));

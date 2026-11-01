@@ -191,7 +191,15 @@ function Dialog({ project, name }: { project: string; name: string }) {
     const made = inSection({ name: d.name.trim(), command: d.command.trim(), description: d.description.trim() }, d.section.trim() || null);
     const at = d.was === null ? -1 : ordered.findIndex((c) => c.name === d.was);
     const next = at < 0 ? [...ordered, made] : ordered.map((c, i) => (i === at ? made : c));
-    if (await save(next, pressEnter)) setDraft(null);
+    if (await save(next, pressEnter)) {
+      setDraft(null);
+      opened(made);
+    }
+  };
+  /** What lands in a folded section opens it, or it would vanish as it lands. */
+  const opened = (command: ProjectCommand | undefined) => {
+    const section = command && sectionOf(command);
+    if (section && folded.includes(`${COMMANDS_FOLD}${section}`)) void setFolded(project, `${COMMANDS_FOLD}${section}`, false);
   };
   const move = (command: string, by: number) => {
     const at = ordered.findIndex((c) => c.name === command);
@@ -206,7 +214,16 @@ function Dialog({ project, name }: { project: string; name: string }) {
     reorder(sectionMoved(commands, section, before));
   };
   const closeMenu = () => setMenu(null);
-  const rowDrag = useRowDrag(list, "[data-drop]", (dragged, before) => reorder(commandDropped(commands, dragged, before)), closeMenu);
+  const rowDrag = useRowDrag(
+    list,
+    "[data-drop]",
+    (dragged, before) => {
+      const next = commandDropped(commands, dragged, before);
+      reorder(next);
+      opened(next.find((c) => c.name === dragged));
+    },
+    closeMenu,
+  );
   const sectionDrag = useRowDrag(
     list,
     ".command-section",
