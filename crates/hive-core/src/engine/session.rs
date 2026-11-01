@@ -595,7 +595,9 @@ impl LiveSession {
         now: Instant,
     ) -> Vec<Effect> {
         self.changed = true;
-        let for_typed_model = self.reading_typed_model && matches!(request, Request::GetSettings);
+        let is_settings = matches!(request, Request::GetSettings);
+        let for_typed_model = is_settings && self.reading_typed_model;
+        let read_again = is_settings && self.read_again;
         self.settled(&request);
         let reply = match reply {
             Ok(reply) => reply,
@@ -605,7 +607,11 @@ impl LiveSession {
                 self.remote_failed(&request);
                 self.remote_off |= matches!(request, Request::RemoteControl { enabled: true, .. });
                 self.state.notice = Some(why);
-                return Vec::new();
+                return if read_again {
+                    self.read_typed(now)
+                } else {
+                    Vec::new()
+                };
             }
         };
         match reply {
@@ -667,7 +673,7 @@ impl LiveSession {
                     // Found: the turns after it need no read.
                     self.model_typed = 0;
                 }
-                if std::mem::take(&mut self.read_again) {
+                if read_again {
                     return self.read_typed(now);
                 }
             }
@@ -687,6 +693,9 @@ impl LiveSession {
                 // A yes all the same, though what came with it cannot be read (item 91).
                 self.remote_answered(&request, None);
                 self.state.notice = Some(why);
+                if read_again {
+                    return self.read_typed(now);
+                }
             }
             Reply::RemoteControl(info) => self.remote_answered(&request, info.session_url),
             Reply::ContextUsage(usage) => return vec![Effect::Context(Box::new(usage))],
@@ -1248,8 +1257,10 @@ impl LiveSession {
         match request {
             Request::GetSettings => {
                 self.reading_effort = false;
-                // What it was asked for goes with it, answered or not.
+                // What it was asked for goes with it, answered or not. One that timed out has no
+                // way to send the read waiting on it, and leaves that to the next turn's end.
                 self.reading_typed_model = false;
+                self.read_again = false;
             }
             Request::GetContextUsage => self.reading_context = false,
             _ => {}

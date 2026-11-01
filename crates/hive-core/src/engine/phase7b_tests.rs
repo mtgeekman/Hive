@@ -418,6 +418,71 @@ fn a_read_already_on_its_way_is_followed_by_one_for_the_typed_model() {
     assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
 }
 
+/// Third round finding 1: a read that fails is answered too, so the one waiting on it goes.
+#[test]
+fn a_read_on_its_way_that_fails_is_followed_by_one_for_the_typed_model() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    let earlier = requests(&s.read_effort(now));
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-sonnet-5"),
+        now,
+    );
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    assert!(requests(&s.on_event(parse(result), now)).is_empty());
+    let failed = json!({"type": "control_response", "response": {
+        "subtype": "error", "request_id": earlier[0].1, "error": "no"}});
+    let again = requests(&s.on_event(parse(&failed.to_string()), now));
+    assert_eq!(again[0].0, "get_settings");
+    s.on_event(
+        control_reply(&again[0].1, Some(running("claude-sonnet-5"))),
+        now,
+    );
+    assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
+}
+
+/// Third round finding 2: a read that timed out has no way to send one, and leaves no word that one
+/// is owed for a later read to act on, which would spend a later command's read before it ran.
+#[test]
+fn a_read_on_its_way_that_times_out_leaves_nothing_for_a_later_read() {
+    let now = Instant::now();
+    let later = now + std::time::Duration::from_secs(60);
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    s.read_effort(now);
+    s.prompt(hive_protocol::UserInput::text("/model claude-opus-5"), now);
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    assert!(requests(&s.on_event(parse(result), now)).is_empty());
+    s.tick(later, std::time::Duration::from_secs(30));
+
+    // That command's count is spent at the next turn's end, as a read at rest.
+    s.prompt(hive_protocol::UserInput::text("Count"), later);
+    s.on_event(
+        parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#),
+        later,
+    );
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-sonnet-5"),
+        later,
+    );
+    let first = requests(&s.on_event(parse(result), later));
+    let after = s.on_event(
+        control_reply(&first[0].1, Some(running("claude-haiku-5-5"))),
+        later,
+    );
+    assert!(
+        requests(&after).is_empty(),
+        "no read before the command has run"
+    );
+    let second = requests(&s.on_event(parse(result), later));
+    s.on_event(
+        control_reply(&second[0].1, Some(running("claude-sonnet-5"))),
+        later,
+    );
+    assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
+}
+
 /// Re-review finding 9: a read that failed takes its purpose with it, so the next read, for something
 /// else, is not taken for the typed model's.
 #[test]
