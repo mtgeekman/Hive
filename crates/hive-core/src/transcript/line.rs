@@ -137,8 +137,9 @@ pub struct Assistant {
 pub struct Attachment {
     /// `attachment.type`: 44 kinds seen, most of them reminders and context.
     pub kind: String,
-    /// On a `queued_command`: the message the user queued while the session was busy.
-    pub prompt: Option<String>,
+    /// On a `queued_command`: the message the user queued while the session was busy, as a list
+    /// of blocks when it holds an image (5 lines in the user's transcripts, 2026-08).
+    pub prompt: Option<UserContent>,
     /// On a `queued_command`: the id the message was sent with.
     pub source_uuid: Option<String>,
     /// On a `queued_command` a subagent's `SubagentHandback` call wrote: its report.
@@ -318,6 +319,36 @@ fn string_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::
     })
 }
 
+/// A queued message: text, or a list of blocks. Any other shape counts as missing rather than
+/// failing the line, and is counted as a changed shape; an attachment's `prompt` is small enough
+/// to read whole first.
+fn prompt_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<UserContent>, D::Error> {
+    let value = Value::deserialize(d)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    let read = match value {
+        Value::String(s) => Some(UserContent::Text(s)),
+        // A list with nothing to show, of blocks of no known kind, is no message.
+        Value::Array(_) => serde_json::from_value::<Vec<ContentBlock>>(value)
+            .ok()
+            .filter(|blocks| {
+                blocks.iter().any(|b| {
+                    matches!(
+                        b,
+                        ContentBlock::Text(_) | ContentBlock::Image(_) | ContentBlock::Document(_)
+                    )
+                })
+            })
+            .map(UserContent::Blocks),
+        _ => None,
+    };
+    if read.is_none() {
+        hive_protocol::json::changed_shape("a transcript line's text");
+    }
+    Ok(read)
+}
+
 /// A count that is not a whole number counts as missing rather than failing the line, and is counted
 /// the same way.
 fn count_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
@@ -495,8 +526,8 @@ impl RawMessage {
 struct AttachmentBody {
     #[serde(rename = "type")]
     kind: String,
-    #[serde(default, deserialize_with = "string_or_none")]
-    prompt: Option<String>,
+    #[serde(default, deserialize_with = "prompt_or_none")]
+    prompt: Option<UserContent>,
     #[serde(default, deserialize_with = "string_or_none")]
     source_uuid: Option<String>,
     /// Who queued the message, when not the user: read whole, since only a peer's hand-back has
@@ -782,7 +813,7 @@ mod tests {
             m.body,
             Body::Attachment(Attachment {
                 kind: "queued_command".into(),
-                prompt: Some("also this".into()),
+                prompt: Some(UserContent::Text("also this".into())),
                 source_uuid: Some("u-sent".into()),
                 handback: None,
             })

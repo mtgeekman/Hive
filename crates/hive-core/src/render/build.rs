@@ -1626,15 +1626,18 @@ impl Transcript {
                             report: handback.report,
                         }))
                     }
-                    ("queued_command", Some(prompt), None) => match self.task_notice(&prompt) {
-                        Some(notice) => notice,
-                        None => RecBody::Prompt(Box::new(Prompt {
-                            text: prompt,
-                            attachments: Vec::new(),
-                            queued: true,
-                            source: att.source_uuid,
-                        })),
-                    },
+                    ("queued_command", Some(prompt), None) => {
+                        let words = text_of(&prompt);
+                        match self.task_notice(&words) {
+                            Some(notice) => notice,
+                            None => RecBody::Prompt(Box::new(Prompt {
+                                text: words,
+                                attachments: self.attachments_of(&prompt, &source),
+                                queued: true,
+                                source: att.source_uuid,
+                            })),
+                        }
+                    }
                     (kind, _, _) => self.hide(&format!("attachment: {kind}")),
                 };
                 (Role::Attachment, body)
@@ -1789,8 +1792,23 @@ impl Transcript {
         if let Some(notice) = self.task_notice(&text) {
             return notice;
         }
+        let attachments = self.attachments_of(&content, source);
+        RecBody::Prompt(Box::new(Prompt {
+            text,
+            attachments,
+            queued: false,
+            source: None,
+        }))
+    }
+
+    /// The images and documents a message holds, whether typed or queued.
+    fn attachments_of(
+        &mut self,
+        content: &UserContent,
+        source: &dyn Fn(usize) -> PayloadRef,
+    ) -> Vec<AttachmentRef> {
         let mut attachments = Vec::new();
-        if let UserContent::Blocks(blocks) = &content {
+        if let UserContent::Blocks(blocks) = content {
             for (j, block) in blocks.iter().enumerate() {
                 match block {
                     ContentBlock::Image(image) => attachments.push(AttachmentRef {
@@ -1810,12 +1828,7 @@ impl Transcript {
                 }
             }
         }
-        RecBody::Prompt(Box::new(Prompt {
-            text,
-            attachments,
-            queued: false,
-            source: None,
-        }))
+        attachments
     }
 
     /// A background task's report, whether the CLI wrote it as a user line or queued it while

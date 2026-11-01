@@ -219,6 +219,11 @@ impl OpenTranscript {
                 UserContent::Text(text) if block == 0 => return Ok(whole_text(text)),
                 UserContent::Text(_) => return Err(bad("no such block")),
             },
+            // A queued message that holds an image keeps its blocks in `attachment.prompt`.
+            Body::Attachment(line::Attachment {
+                prompt: Some(UserContent::Blocks(blocks)),
+                ..
+            }) => blocks,
             // A slash command's output can come as a `system` line; its text is block 0.
             Body::System(s) if block == 0 => {
                 return s
