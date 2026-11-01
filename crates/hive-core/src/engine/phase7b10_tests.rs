@@ -143,6 +143,35 @@ fn a_publish_cards_input_is_not_cut() {
     assert_eq!(kept, input);
 }
 
+/// 7b.14, item 140: past what a card can hold no card asks; the session and the user are told why.
+#[test]
+fn a_publish_too_large_for_its_card_is_refused_with_no_card() {
+    let now = Instant::now();
+    let (mut s, _) = live(false, now);
+    let path = "x".repeat(super::session::ARTIFACT_CARD_MAX);
+    let effects = s.on_event(asks("Artifact", json!({ "file_path": path })), now);
+    assert!(s.state.cards.is_empty());
+    assert!(!s.state.needs_you());
+    let notice = s.state.notice.clone().unwrap();
+    assert!(notice.contains("more than its card can show"), "{notice}");
+    let (_, body) = super::phase7b6_tests::answered(&effects);
+    let text = format!("{body:?}");
+    assert!(text.contains("Deny"), "{text}");
+}
+
+/// One just under it still asks, whole.
+#[test]
+fn a_publish_under_the_limit_still_asks() {
+    let now = Instant::now();
+    let (mut s, _) = live(false, now);
+    let path = "x".repeat(super::session::ARTIFACT_CARD_MAX - 100);
+    assert!(
+        s.on_event(asks("Artifact", json!({ "file_path": path })), now)
+            .is_empty()
+    );
+    assert_eq!(s.state.cards.len(), 1);
+}
+
 /// A pin on what stays: any other tool's input is cut as it was.
 #[test]
 fn another_tools_card_input_is_still_cut() {

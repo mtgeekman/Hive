@@ -24,6 +24,10 @@ use crate::preview_tools::{self, Aimed, Handled, Hosts, Outcome, PreviewTool};
 use crate::project_tools::{self, ProjectTool};
 use crate::render::PREVIEW_BYTES;
 
+/// The most an Artifact card holds of its input, in bytes: over twice what the CLI's schema allows
+/// at its maximums, about 400 KB (an estimate, 7b.10), so a card never carries what cannot be read.
+pub(super) const ARTIFACT_CARD_MAX: usize = 1024 * 1024;
+
 /// The bridge states that end Remote Control (the 2.1.305 CLI's): an organization's policy turning
 /// it off. Any other word means it is on, `failed` included: the CLI keeps a failed bridge and may
 /// connect it again (re-review RR1).
@@ -764,6 +768,18 @@ impl LiveSession {
             CliRequestKind::CanUseTool(permission) => {
                 let questions = self.questions(permission);
                 let mut input = serde_json::to_string(&permission.input).unwrap_or_default();
+                // A publish's card shows all it sends, so past what a card can hold no card can ask
+                // (item 140). The session is told, and the user hears why nothing was asked.
+                if permission.tool_name == "Artifact" && input.len() > ARTIFACT_CARD_MAX {
+                    let why = format!(
+                        "Hive did not ask the user: this call's input is {} bytes, more than its card can show ({ARTIFACT_CARD_MAX}).",
+                        input.len()
+                    );
+                    self.state.notice = Some(why.clone());
+                    self.changed = true;
+                    let answer = Answer::permission(&request, PermissionAnswer::deny(why));
+                    return vec![Effect::Send(Outbound::Answer(answer))];
+                }
                 // A publish's card shows all it sends (7b.10 review finding 2): a cut one could not
                 // say so, and its input names files, not their contents.
                 if permission.tool_name != "Artifact" && input.len() > PREVIEW_BYTES {
