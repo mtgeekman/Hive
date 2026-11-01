@@ -482,8 +482,8 @@ impl State {
 
     /// Closes preview tab `id` for a session's `close_tab`: not one on a closed site, which stays
     /// whatever the pane has open (7b.10 third round). The tab that showed gives way to the nearest
-    /// the session may open, since one on another host would load with no site card; with none,
-    /// to an empty tab, which loads nothing (7b.13, item 111).
+    /// the session may open, since one on another host would load with no site card; with none, it
+    /// stays, emptied, and loads nothing (7b.13, item 111). The shell closes its page either way.
     pub fn close_preview_tab_for(
         &mut self,
         key: &str,
@@ -496,15 +496,13 @@ impl State {
         }
         let shown = view.shown == Some(id);
         let next = preview_tabs::nearest_open(&view, id, hosts);
-        self.change_tabs(key, |ids, s| {
-            ids.close(s, key, id)?;
-            match next {
-                Some(tab) if shown => ids.switch(s, key, tab),
-                None if shown && s.preview_tabs.contains_key(key) => {
-                    ids.open(s, key, "", true).map(drop)
-                }
-                _ => Ok(()),
+        self.change_tabs(key, |ids, s| match next {
+            Some(tab) if shown => {
+                ids.close(s, key, id)?;
+                ids.switch(s, key, tab)
             }
+            None if shown && view.tabs.len() > 1 => ids.set_url(s, key, id, ""),
+            _ => ids.close(s, key, id),
         })
         .map(|(_, v)| v)
     }

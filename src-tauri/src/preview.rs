@@ -493,16 +493,18 @@ async fn sweep(app: &AppHandle, project: &str) {
     let Some(hive) = app.try_state::<Arc<Hive>>().map(|h| h.inner().clone()) else {
         return;
     };
-    let key = project.to_owned();
-    let Ok(view) = hive.with_state(move |state| state.preview_tabs(&key)).await else {
-        return;
-    };
+    // The pages before the tabs: a tab opened between the two reads has no page in this list, where
+    // the other way round its new page would read as one with no tab.
     let held: Vec<u32> = pages(app)
         .labels
         .keys()
         .filter(|(p, _)| p == project)
         .map(|(_, t)| *t)
         .collect();
+    let key = project.to_owned();
+    let Ok(view) = hive.with_state(move |state| state.preview_tabs(&key)).await else {
+        return;
+    };
     for tab in preview_tabs::without_tab(&view, held) {
         eprintln!("hive: closing the page of preview tab {tab}, which was closed as it was made");
         if let Err(e) = close_page(app, project, tab) {
@@ -713,9 +715,18 @@ async fn tab_tool(
                 .and_then(|r| r)
             {
                 Ok(tabs) => {
+                    let emptied = tabs.tabs.iter().any(|t| t.id == tab);
                     tabs_changed(app, project, tabs, false);
-                    close_page(app, project, tab)
-                        .map(|()| Outcome::Text(format!("Closed tab {tab}.")))
+                    close_page(app, project, tab).map(|()| {
+                        Outcome::Text(if emptied {
+                            format!(
+                                "Emptied tab {tab}: every other tab is on a host this session may \
+                                 not open, so it stays, showing nothing."
+                            )
+                        } else {
+                            format!("Closed tab {tab}.")
+                        })
+                    })
                 }
                 Err(e) => Err(e),
             }
@@ -936,11 +947,11 @@ async fn navigate_to(
         drove(app, project, tab, &target);
     }
     if !matches!(tokio::time::timeout(LOAD_WAIT, rx).await, Ok(Ok(_))) {
-        if let Some(webview) = page(app, project, tab) {
-            let label = webview.label().to_owned();
-            if let Some(nav) = pages(app).navs.get_mut(&label) {
-                nav.give_up(&target);
-            }
+        // A wait ended with no page: the tab closed as it loaded, and no 30 s has passed.
+        let webview = page(app, project, tab).ok_or("the preview was closed while it loaded")?;
+        let label = webview.label().to_owned();
+        if let Some(nav) = pages(app).navs.get_mut(&label) {
+            nav.give_up(&target);
         }
         return Ok(Outcome::Error(
             "The page did not finish loading in 30 s; read_page or screenshot shows where it is."
