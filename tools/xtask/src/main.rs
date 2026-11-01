@@ -174,6 +174,12 @@ fn run_no_write(source: Option<PathBuf>, copy: Option<PathBuf>, keep: bool) -> E
     for line in changed_shape_lines(&hive_protocol::json::changed_shapes()) {
         println!("no-write: {line}");
     }
+    for (version, count) in &report.by_version {
+        println!(
+            "no-write: CLI {version}: {} sessions, {} with lines Hive could not fully read",
+            count.sessions, count.not_fully_read
+        );
+    }
     for line in &report.corpus {
         println!("corpus: {line}");
     }

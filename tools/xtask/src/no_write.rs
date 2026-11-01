@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
@@ -61,6 +61,15 @@ pub struct Report {
     pub failures: Vec<String>,
     /// Sessions with lines Hive could not fully read, and what.
     pub corpus: Vec<String>,
+    /// By the CLI version that last wrote a session (7b.13, item 119): how many it wrote, and how
+    /// many of those have lines Hive could not fully read.
+    pub by_version: BTreeMap<String, VersionCount>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct VersionCount {
+    pub sessions: usize,
+    pub not_fully_read: usize,
 }
 
 impl Report {
@@ -142,10 +151,14 @@ fn exercise(root: &Path) -> Report {
                     report.items += read.items;
                     report.payloads += read.payloads;
                     report.patches += read.patches;
+                    let version = written_by(&file);
+                    let count = report.by_version.entry(version.clone()).or_default();
+                    count.sessions += 1;
                     if let Some(problems) = read.problems {
+                        count.not_fully_read += 1;
                         report
                             .corpus
-                            .push(format!("{}: {problems}", file.display()));
+                            .push(format!("{version} {}: {problems}", file.display()));
                     }
                 }
                 Ok(Err(e)) => report.failures.push(format!("{}: {e}", file.display())),
@@ -217,6 +230,35 @@ fn first_preview(items: &[hive_core::render::Item]) -> Option<PayloadRef> {
             _ => None,
         }),
         _ => None,
+    })
+}
+
+/// What to read of a session's end for the version that wrote it: its lines say, and the last few
+/// are small but for a tool's result.
+const VERSION_TAIL: u64 = 1 << 20;
+
+/// The CLI version that last wrote a session, as its newest line that names one says; `unknown` when
+/// the file's end holds none.
+fn written_by(file: &Path) -> String {
+    let read = || -> io::Result<Vec<u8>> {
+        let mut opened = fs::File::open(file)?;
+        let len = opened.metadata()?.len();
+        opened.seek(SeekFrom::Start(len.saturating_sub(VERSION_TAIL)))?;
+        let mut tail = Vec::new();
+        opened.read_to_end(&mut tail)?;
+        Ok(tail)
+    };
+    read()
+        .ok()
+        .and_then(|tail| version_in(&String::from_utf8_lossy(&tail)))
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+/// The newest line's own `version`: one nested in what a line holds is not the CLI's.
+fn version_in(tail: &str) -> Option<String> {
+    tail.lines().rev().find_map(|line| {
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        value["version"].as_str().map(str::to_owned)
     })
 }
 
@@ -408,6 +450,40 @@ mod tests {
         assert_eq!(report.state_sessions, STATE_SESSIONS, "{report:?}");
         assert!(report.corpus.is_empty(), "{:?}", report.corpus);
         assert!(!tmp.path().join("copy").exists(), "the copy is removed");
+        // Each session under the version that last wrote it, the fixtures' own among them.
+        let counted: usize = report.by_version.values().map(|c| c.sessions).sum();
+        assert_eq!(counted, report.sessions, "{:?}", report.by_version);
+        let recorded = &report.by_version["2.1.296"];
+        assert!(recorded.sessions >= 15, "{:?}", report.by_version);
+        assert_eq!(recorded.not_fully_read, 0);
+    }
+
+    /// 7b.13, item 119.
+    #[test]
+    fn a_session_goes_under_the_version_its_newest_line_names() {
+        let lines = |versions: &[&str]| -> String {
+            versions
+                .iter()
+                .map(|v| format!("{{\"type\":\"user\",\"version\":\"{v}\"}}\n"))
+                .collect()
+        };
+        assert_eq!(
+            version_in(&lines(&["2.1.296", "2.1.311"])).as_deref(),
+            Some("2.1.311")
+        );
+        // Lines that name none come after it, as a title does.
+        let titled = lines(&["2.1.311"]) + "{\"type\":\"ai-title\",\"aiTitle\":\"x\"}\n";
+        assert_eq!(version_in(&titled).as_deref(), Some("2.1.311"));
+        // One nested in what a tool returned is not the CLI's.
+        let nested = lines(&["2.1.311"]) + r#"{"type":"user","toolUseResult":{"version":"9.9.9"}}"#;
+        assert_eq!(version_in(&nested).as_deref(), Some("2.1.311"));
+        // The tail's first line, cut, does not read.
+        assert_eq!(
+            version_in(&format!("{}\n{}", r#"on":"1.0.0"}"#, lines(&["2.1.305"]))).as_deref(),
+            Some("2.1.305")
+        );
+        assert_eq!(version_in("not json\n"), None);
+        assert_eq!(version_in(""), None);
     }
 
     #[test]
