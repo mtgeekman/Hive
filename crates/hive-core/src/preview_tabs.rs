@@ -158,6 +158,21 @@ pub fn may_replace(url: &str) -> Result<(), String> {
     }
 }
 
+/// Whether a navigate may take the tab it names, or the one that shows, from the address core keeps
+/// (item 130): before a site card asks, so no card asks for a page that could never open. A tab it
+/// names that is not there is refused as `aim` refuses it; with no tab, a new one takes nothing.
+pub fn may_take(view: &TabsView, named: Option<u32>) -> Result<(), String> {
+    let Some(tab) = named.or(view.shown) else {
+        return Ok(());
+    };
+    match view.tabs.iter().find(|t| t.id == tab) {
+        Some(kept) => may_replace(&kept.url),
+        None => Err(format!(
+            "This project's preview has no tab {tab}: list_tabs names them."
+        )),
+    }
+}
+
 /// What a page's request for a new window comes to (decided 2026-10-29).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewWindow {
@@ -569,6 +584,25 @@ mod tests {
         );
         let full = TabsView { cap: 2, ..view };
         assert_eq!(new_window(&full, 7), NewWindow::Itself, "at the cap");
+    }
+
+    /// 7b.14 review 5: a navigate naming no tab asks no card, for a page that could never open.
+    #[test]
+    fn a_navigate_is_checked_against_the_tab_it_would_take() {
+        let view = two_tabs();
+        assert!(may_take(&view, Some(99)).unwrap_err().contains("no tab 99"));
+        assert_eq!(may_take(&view, Some(3)), Ok(()));
+        assert_eq!(may_take(&view, None), Ok(()), "the tab that shows");
+        let none = TabsView {
+            tabs: Vec::new(),
+            shown: None,
+            ..two_tabs()
+        };
+        assert_eq!(may_take(&none, None), Ok(()), "a new tab takes nothing");
+        let mut closed = two_tabs();
+        closed.tabs[0].url = "https://claude.ai/x".into();
+        let id = closed.tabs[0].id;
+        assert!(may_take(&closed, Some(id)).is_err(), "a closed site's page");
     }
 
     /// Item 135: a closed page's late request opened a tab, at the cap loading into nothing.

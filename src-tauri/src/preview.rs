@@ -618,13 +618,11 @@ async fn can_leave(
     let view = hive
         .with_state(move |state| state.preview_tabs(&key))
         .await?;
-    let Some(tab) = named.or(view.shown) else {
-        return Ok(());
-    };
-    if let Some(kept) = view.tabs.iter().find(|t| t.id == tab) {
-        preview_tabs::may_replace(&kept.url)?;
+    preview_tabs::may_take(&view, named)?;
+    match named.or(view.shown) {
+        Some(tab) => may_leave(app, project, tab),
+        None => Ok(()),
     }
-    may_leave(app, project, tab)
 }
 
 /// Tells the UI a project's tabs changed.
