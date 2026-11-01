@@ -115,6 +115,18 @@ describe("the dialog", () => {
     expect(within(box).getByRole("group", { name: "Section Build" }).textContent).toContain("2");
   });
 
+  test("a section's commands are inset, its form too, and those with none are not", async () => {
+    const box = await dialog();
+    const inset = (name: string) => within(box).getByRole("group", { name: `Command ${name}` }).classList.contains("in-section");
+    expect(inset("a")).toBe(true);
+    expect(inset("c")).toBe(true);
+    expect(inset("free")).toBe(false);
+    fireEvent.click(within(box).getByRole("button", { name: "More for a" }));
+    fireEvent.click(within(box).getByRole("menuitem", { name: "Edit" }));
+    const form = within(box).getByRole("form", { name: "Edit a" });
+    expect(form.closest("li")?.classList.contains("in-section")).toBe(true);
+  });
+
   test("a header folds its commands and keeps that per project in the settings", async () => {
     const box = await dialog();
     fireEvent.click(within(box).getByRole("button", { name: /^Build/ }));

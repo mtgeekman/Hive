@@ -156,6 +156,11 @@
   opacity: 0.45;
 }
 
+/* A section's commands sit in from its header, so they read as its. */
+.commands-rows > .in-section {
+  margin-left: 24px;
+}
+
 .command-section.dragging .command-handle {
   cursor: grabbing;
 }

@@ -238,15 +238,16 @@ function Dialog({ project, name }: { project: string; name: string }) {
       return next;
     });
 
-  const row = (c: ProjectCommand, group: ProjectCommand[], at: number) =>
-    draft !== null && draft.was === c.name ? (
-      <li key={rowKey(c.name)}>
+  const row = (c: ProjectCommand, group: ProjectCommand[], at: number) => {
+    const inset = sectionOf(c) === null ? "" : "in-section";
+    return draft !== null && draft.was === c.name ? (
+      <li key={rowKey(c.name)} className={inset}>
         <CommandForm draft={draft} sections={sections} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
       </li>
     ) : (
       <li
         key={rowKey(c.name)}
-        className={`command-row${rowDrag.drag?.name === c.name || sectionDrag.drag?.name === sectionOf(c) ? " dragging" : ""}${landing === rowKey(c.name) ? " drop-before" : ""}`}
+        className={`command-row ${inset}${rowDrag.drag?.name === c.name || sectionDrag.drag?.name === sectionOf(c) ? " dragging" : ""}${landing === rowKey(c.name) ? " drop-before" : ""}`}
         role="group"
         aria-label={`Command ${c.name}`}
         data-name={c.name}
@@ -300,6 +301,7 @@ function Dialog({ project, name }: { project: string; name: string }) {
         {c.description && unfolded.has(c.name) && <p className="command-description">{c.description}</p>}
       </li>
     );
+  };
 
   const header = (section: string, count: number, open: boolean) => {
     const at = sections.indexOf(section);
