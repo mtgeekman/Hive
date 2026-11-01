@@ -107,6 +107,9 @@ pub(super) struct LiveSession {
     previewing: HashMap<String, Value>,
     /// Navigations waiting on a site card, by request id: the JSON-RPC id and the call.
     site_waiting: HashMap<String, (Value, Aimed)>,
+    /// Navigations to a host not yet allowed, waiting on the shell's word that their tab may be left
+    /// before a site card asks (item 130).
+    leave_checks: HashMap<String, (Value, Aimed)>,
     /// Hosts the user allowed this process's preview calls to open (decided 2026-10-28: for the
     /// rest of the run).
     allowed_hosts: HashSet<String>,
@@ -152,6 +155,7 @@ impl LiveSession {
             remote_lost_notice: None,
             previewing: HashMap::new(),
             site_waiting: HashMap::new(),
+            leave_checks: HashMap::new(),
             allowed_hosts: HashSet::new(),
             any_host: false,
             notes_at: None,
@@ -575,6 +579,7 @@ impl LiveSession {
         if !agents_run {
             self.state.sites.clear();
             self.site_waiting.clear();
+            self.leave_checks.clear();
             self.state.proposals.clear();
             self.proposing.clear();
         }
@@ -785,6 +790,7 @@ impl LiveSession {
             Handled::Reply(value) => vec![reply(value)],
             Handled::Cancelled { reply: value, id } => {
                 self.previewing.retain(|_, waiting| *waiting != id);
+                self.leave_checks.retain(|_, (waiting, _)| *waiting != id);
                 let before = self.site_waiting.len();
                 self.site_waiting.retain(|_, (waiting, _)| *waiting != id);
                 if self.site_waiting.len() != before {
@@ -805,29 +811,49 @@ impl LiveSession {
                     let refused = Outcome::Error(preview_tools::blocked(&host));
                     return vec![reply(preview_tools::result(&id, &refused))];
                 }
-                if let PreviewTool::Navigate { url } | PreviewTool::OpenTab { url } = &tool.tool
+                // A navigate the shell would refuse asks no card: the user would answer for a
+                // page that never opens, and the grant would stay (item 130).
+                if let PreviewTool::Navigate { url } = &tool.tool
                     && !self.hosts().allows(url)
-                    && let Some(host) = preview_tools::host(url)
+                    && preview_tools::host(url).is_some()
                 {
-                    self.state.sites.push(SiteCard {
+                    let tab = tool.tab;
+                    self.leave_checks.insert(request_id.to_owned(), (id, tool));
+                    return vec![Effect::Preview {
                         request_id: request_id.to_owned(),
-                        host,
-                        url: url.clone(),
-                        since_ms: now_ms(),
-                    });
-                    self.site_waiting.insert(request_id.to_owned(), (id, tool));
-                    self.changed = true;
-                    return Vec::new();
+                        tool: PreviewTool::MayLeave,
+                        tab,
+                        hosts: self.hosts(),
+                    }];
                 }
-                self.previewing.insert(request_id.to_owned(), id);
-                vec![Effect::Preview {
-                    request_id: request_id.to_owned(),
-                    tool: tool.tool,
-                    tab: tool.tab,
-                    hosts: self.hosts(),
-                }]
+                self.card_or_call(request_id, id, tool)
             }
         }
+    }
+
+    /// A call whose host is not yet allowed waits on a site card; any other goes to the shell.
+    fn card_or_call(&mut self, request_id: &str, id: Value, tool: Aimed) -> Vec<Effect> {
+        if let PreviewTool::Navigate { url } | PreviewTool::OpenTab { url } = &tool.tool
+            && !self.hosts().allows(url)
+            && let Some(host) = preview_tools::host(url)
+        {
+            self.state.sites.push(SiteCard {
+                request_id: request_id.to_owned(),
+                host,
+                url: url.clone(),
+                since_ms: now_ms(),
+            });
+            self.site_waiting.insert(request_id.to_owned(), (id, tool));
+            self.changed = true;
+            return Vec::new();
+        }
+        self.previewing.insert(request_id.to_owned(), id);
+        vec![Effect::Preview {
+            request_id: request_id.to_owned(),
+            tool: tool.tool,
+            tab: tool.tab,
+            hosts: self.hosts(),
+        }]
     }
 
     /// A message for the project's tool server (Phase 7b.7): the notes are read at once; a
@@ -953,6 +979,13 @@ impl LiveSession {
         request_id: &str,
         outcome: &Outcome,
     ) -> Result<Vec<Effect>, String> {
+        if let Some((id, tool)) = self.leave_checks.remove(request_id) {
+            if matches!(outcome, Outcome::Error(_)) {
+                let answer = Answer::mcp(request_id, preview_tools::result(&id, outcome));
+                return Ok(vec![Effect::Send(Outbound::Answer(answer))]);
+            }
+            return Ok(self.card_or_call(request_id, id, tool));
+        }
         let id = self
             .previewing
             .remove(request_id)
@@ -1327,6 +1360,7 @@ impl LiveSession {
         // for its run.
         self.state.sites.clear();
         self.previewing.clear();
+        self.leave_checks.clear();
         self.site_waiting.clear();
         self.allowed_hosts.clear();
         self.state.proposals.clear();

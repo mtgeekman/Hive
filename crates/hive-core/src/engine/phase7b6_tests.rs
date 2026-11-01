@@ -62,6 +62,26 @@ pub(super) fn replied(effects: &[Effect], request_id: &str) -> Value {
     }
 }
 
+/// A call, with the shell saying yes to the check on a navigate's tab (item 130), which these
+/// tests are not about.
+impl LiveSession {
+    pub(super) fn on_call(&mut self, event: Event, now: Instant) -> Vec<Effect> {
+        let effects = self.on_event(event, now);
+        match effects.as_slice() {
+            [
+                Effect::Preview {
+                    request_id,
+                    tool: PreviewTool::MayLeave,
+                    ..
+                },
+            ] => self
+                .preview_done(request_id, &Outcome::Text("It may be left.".into()))
+                .unwrap(),
+            _ => effects,
+        }
+    }
+}
+
 pub(super) fn preview(effects: &[Effect]) -> (String, PreviewTool) {
     match effects {
         [
@@ -159,7 +179,7 @@ fn hives_own_tools_are_allowed_with_no_card_and_a_same_named_server_elsewhere_st
 fn a_call_goes_to_the_shell_and_its_outcome_comes_back_once() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    let effects = s.on_event(
+    let effects = s.on_call(
         call(
             "c1",
             2,
@@ -191,7 +211,7 @@ fn a_call_goes_to_the_shell_and_its_outcome_comes_back_once() {
             .is_err()
     );
 
-    let shot = s.on_event(call("c2", 3, "screenshot", json!({})), now);
+    let shot = s.on_call(call("c2", 3, "screenshot", json!({})), now);
     assert_eq!(preview(&shot).1, PreviewTool::Screenshot);
     let image = s
         .preview_done(
@@ -212,7 +232,7 @@ fn a_call_goes_to_the_shell_and_its_outcome_comes_back_once() {
 fn a_call_whose_arguments_do_not_read_is_answered_with_why_and_reaches_no_shell() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    let effects = s.on_event(
+    let effects = s.on_call(
         call("c1", 2, "navigate", json!({"url": "file:///c:/x"})),
         now,
     );
@@ -226,7 +246,7 @@ fn another_host_waits_on_a_site_card_once_for_the_run() {
     let (mut s, _) = live(true, now);
     let url = "https://docs.example.com/guide";
     assert!(
-        s.on_event(call("c1", 2, "navigate", json!({ "url": url })), now)
+        s.on_call(call("c1", 2, "navigate", json!({ "url": url })), now)
             .is_empty()
     );
     assert_eq!(s.state.sites.len(), 1);
@@ -242,7 +262,7 @@ fn another_host_waits_on_a_site_card_once_for_the_run() {
         .unwrap();
 
     // The same host again, another page: no card.
-    let again = s.on_event(
+    let again = s.on_call(
         call(
             "c2",
             3,
@@ -253,7 +273,7 @@ fn another_host_waits_on_a_site_card_once_for_the_run() {
     );
     assert_eq!(preview(&again).0, "c2");
     // A local page never asks.
-    let local = s.on_event(
+    let local = s.on_call(
         call(
             "c3",
             4,
@@ -277,7 +297,7 @@ fn open_tab_to_another_host_waits_on_a_site_card_and_a_calls_tab_goes_with_it() 
     let (mut s, _) = live(true, now);
     let url = "https://docs.example.com/guide";
     assert!(
-        s.on_event(call("c1", 2, "open_tab", json!({ "url": url })), now)
+        s.on_call(call("c1", 2, "open_tab", json!({ "url": url })), now)
             .is_empty()
     );
     assert_eq!(s.state.sites.len(), 1);
@@ -287,14 +307,14 @@ fn open_tab_to_another_host_waits_on_a_site_card_and_a_calls_tab_goes_with_it() 
         ("c1".into(), PreviewTool::OpenTab { url: url.into() })
     );
 
-    let shot = s.on_event(call("c2", 3, "screenshot", json!({"tab": 4})), now);
+    let shot = s.on_call(call("c2", 3, "screenshot", json!({"tab": 4})), now);
     let [Effect::Preview { tab, tool, .. }] = shot.as_slice() else {
         panic!("one preview call: {shot:?}")
     };
     assert_eq!((*tab, tool), (Some(4), &PreviewTool::Screenshot));
     // A navigate that waited on a card keeps its tab.
     let other = "https://other.example.net/";
-    s.on_event(
+    s.on_call(
         call("c3", 4, "navigate", json!({"url": other, "tab": 2})),
         now,
     );
@@ -309,7 +329,7 @@ fn open_tab_to_another_host_waits_on_a_site_card_and_a_calls_tab_goes_with_it() 
 fn a_refused_site_tells_the_session_and_allows_nothing() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    s.on_event(
+    s.on_call(
         call("c1", 2, "navigate", json!({"url": "https://example.com/"})),
         now,
     );
@@ -322,7 +342,7 @@ fn a_refused_site_tells_the_session_and_allows_nothing() {
     );
     assert!(s.state.sites.is_empty());
     assert!(
-        s.on_event(
+        s.on_call(
             call("c2", 3, "navigate", json!({"url": "https://example.com/"})),
             now
         )
@@ -336,11 +356,11 @@ fn a_refused_site_tells_the_session_and_allows_nothing() {
 fn a_cancel_drops_the_card_or_the_call_it_names() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    s.on_event(
+    s.on_call(
         call("c1", 2, "navigate", json!({"url": "https://example.com/"})),
         now,
     );
-    s.on_event(call("c2", 3, "screenshot", json!({})), now);
+    s.on_call(call("c2", 3, "screenshot", json!({})), now);
     let cancel = |id: u64| {
         mcp(
             "n1",
@@ -366,12 +386,12 @@ fn a_cancel_drops_the_card_or_the_call_it_names() {
 fn the_process_ending_clears_the_cards_the_calls_and_the_hosts_allowed() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    s.on_event(
+    s.on_call(
         call("c1", 2, "navigate", json!({"url": "https://a.example/"})),
         now,
     );
     s.answer_site("c1", SiteAnswer::Allow).unwrap();
-    s.on_event(
+    s.on_call(
         call("c2", 3, "navigate", json!({"url": "https://b.example/"})),
         now,
     );
@@ -380,7 +400,7 @@ fn the_process_ending_clears_the_cards_the_calls_and_the_hosts_allowed() {
     assert!(s.preview_done("c1", &Outcome::Text("late".into())).is_err());
     let (_, _) = (s.spawned(8, true, now), ());
     assert!(
-        s.on_event(
+        s.on_call(
             call("c3", 2, "navigate", json!({"url": "https://a.example/"})),
             now
         )

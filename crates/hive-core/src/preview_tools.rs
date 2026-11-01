@@ -53,6 +53,9 @@ const INSTRUCTIONS: &str = "These tools drive the preview pane beside this sessi
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PreviewTool {
+    /// No tool of the server's: the engine asking the shell, before a navigate raises a site card,
+    /// whether the shell would let the tab go (item 130). `Text` yes, `Error` the refusal.
+    MayLeave,
     Navigate {
         url: String,
     },

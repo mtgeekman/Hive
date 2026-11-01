@@ -23,7 +23,7 @@ fn error_of(effects: &[Effect], request_id: &str) -> String {
 fn closed_a_navigate_there_is_refused_and_no_card_asks() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    let effects = s.on_event(
+    let effects = s.on_call(
         call(
             "c1",
             2,
@@ -42,7 +42,7 @@ fn closed_a_navigate_there_is_refused_and_no_card_asks() {
 fn closed_an_open_tab_there_is_refused_too() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    let effects = s.on_event(
+    let effects = s.on_call(
         call(
             "c1",
             2,
@@ -60,7 +60,7 @@ fn closed_always_allow_does_not_reach_them() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
     s.set_any_host(true);
-    let effects = s.on_event(
+    let effects = s.on_call(
         call(
             "c1",
             2,
@@ -71,7 +71,7 @@ fn closed_always_allow_does_not_reach_them() {
     );
     error_of(&effects, "c1");
     // Any other host still goes straight through, as it did.
-    let effects = s.on_event(
+    let effects = s.on_call(
         call("c2", 3, "navigate", json!({"url": "https://example.com/"})),
         now,
     );
@@ -83,7 +83,7 @@ fn closed_always_allow_does_not_reach_them() {
 fn closed_a_card_allowed_always_leaves_them_shut() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    s.on_event(
+    s.on_call(
         call("c1", 2, "navigate", json!({"url": "https://example.com/"})),
         now,
     );
@@ -92,7 +92,7 @@ fn closed_a_card_allowed_always_leaves_them_shut() {
         preview(&s.answer_site("c1", SiteAnswer::Always).unwrap()).0,
         "c1"
     );
-    let effects = s.on_event(
+    let effects = s.on_call(
         call("c2", 3, "navigate", json!({"url": "https://claude.com/"})),
         now,
     );
@@ -104,7 +104,7 @@ fn closed_a_card_allowed_always_leaves_them_shut() {
 fn closed_another_host_still_asks() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    let effects = s.on_event(
+    let effects = s.on_call(
         call("c1", 2, "navigate", json!({"url": "https://notclaude.ai/"})),
         now,
     );

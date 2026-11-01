@@ -44,7 +44,7 @@ fn agent_starts(id: &str, background: bool) -> hive_protocol::Event {
 fn rv1_a_site_card_ends_with_its_turn() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    s.on_event(
+    s.on_call(
         call("c1", 2, "navigate", json!({"url": "https://example.com/"})),
         now,
     );
@@ -66,7 +66,7 @@ fn rv1_a_site_card_stays_while_a_background_agent_runs() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
     s.on_event(agent_starts("a1", true), now);
-    s.on_event(
+    s.on_call(
         call("c1", 2, "navigate", json!({"url": "https://example.com/"})),
         now,
     );
@@ -88,7 +88,7 @@ fn rv7_allowing_a_host_opens_every_page_waiting_on_it() {
         ("c2", 3, "https://other.example/"),
         ("c3", 4, "https://docs.example/b"),
     ] {
-        s.on_event(call(request, id, "navigate", json!({ "url": url })), now);
+        s.on_call(call(request, id, "navigate", json!({ "url": url })), now);
     }
     assert_eq!(s.state.sites.len(), 3);
     let opened = s.answer_site("c1", SiteAnswer::Allow).unwrap();
@@ -119,9 +119,9 @@ fn rv7_allowing_a_host_opens_every_page_waiting_on_it() {
 fn rv2_every_call_carries_the_hosts_the_session_may_act_on() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    let shot = s.on_event(call("c1", 2, "screenshot", json!({})), now);
+    let shot = s.on_call(call("c1", 2, "screenshot", json!({})), now);
     assert_eq!(hosts_of(&shot), [only(&[])]);
-    s.on_event(
+    s.on_call(
         call(
             "c2",
             3,
@@ -132,7 +132,7 @@ fn rv2_every_call_carries_the_hosts_the_session_may_act_on() {
     );
     let opened = s.answer_site("c2", SiteAnswer::Allow).unwrap();
     assert_eq!(hosts_of(&opened), [only(&["docs.example"])]);
-    let read = s.on_event(call("c3", 4, "read_page", json!({})), now);
+    let read = s.on_call(call("c3", 4, "read_page", json!({})), now);
     assert_eq!(hosts_of(&read), [only(&["docs.example"])]);
 }
 
@@ -147,12 +147,12 @@ fn rv2_always_allow_opens_every_waiting_page_and_asks_no_more() {
         ("c1", 2, "https://docs.example/a"),
         ("c2", 3, "https://other.example/"),
     ] {
-        s.on_event(call(request, id, "navigate", json!({ "url": url })), now);
+        s.on_call(call(request, id, "navigate", json!({ "url": url })), now);
     }
     let opened = s.answer_site("c1", SiteAnswer::Always).unwrap();
     assert_eq!(hosts_of(&opened), [Hosts::Any, Hosts::Any]);
     assert!(s.state.sites.is_empty() && !s.state.needs_you());
-    let third = s.on_event(
+    let third = s.on_call(
         call(
             "c3",
             4,
@@ -164,7 +164,7 @@ fn rv2_always_allow_opens_every_waiting_page_and_asks_no_more() {
     assert_eq!(preview(&third).0, "c3", "no card");
     s.exited(None, now);
     s.spawned(8, true, now);
-    let after = s.on_event(
+    let after = s.on_call(
         call(
             "c4",
             2,
@@ -182,19 +182,19 @@ fn rv2_always_allow_opens_every_waiting_page_and_asks_no_more() {
 fn rv2_any_host_turned_off_asks_again() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
-    s.on_event(
+    s.on_call(
         call("c1", 2, "navigate", json!({"url": "https://docs.example/"})),
         now,
     );
     s.answer_site("c1", SiteAnswer::Allow).unwrap();
     s.set_any_host(true);
     assert_eq!(
-        hosts_of(&s.on_event(call("c2", 3, "console", json!({})), now)),
+        hosts_of(&s.on_call(call("c2", 3, "console", json!({})), now)),
         [Hosts::Any]
     );
     s.set_any_host(false);
     assert!(
-        s.on_event(
+        s.on_call(
             call(
                 "c3",
                 4,
@@ -206,7 +206,7 @@ fn rv2_any_host_turned_off_asks_again() {
         .is_empty(),
         "a card again"
     );
-    let docs = s.on_event(
+    let docs = s.on_call(
         call(
             "c4",
             5,

@@ -577,14 +577,21 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
         .with_state(move |state| state.project_key_at(&cwd))
         .await
         .unwrap_or_else(|_| call.cwd.clone());
-    let outcome = match tab_tool(&app, &hive, &project, &call.tool, &call.hosts).await {
-        Some(done) => done.unwrap_or_else(Outcome::Error),
-        None => match aim(&app, &hive, &project, &call.tool, call.tab, &call.hosts).await {
-            Ok(tab) => tool(&app, &project, tab, call.tool, &call.hosts)
-                .await
-                .unwrap_or_else(Outcome::Error),
+    let outcome = if matches!(call.tool, PreviewTool::MayLeave) {
+        match can_leave(&app, &hive, &project, call.tab).await {
+            Ok(()) => Outcome::Text("It may be left.".to_owned()),
             Err(e) => Outcome::Error(e),
-        },
+        }
+    } else {
+        match tab_tool(&app, &hive, &project, &call.tool, &call.hosts).await {
+            Some(done) => done.unwrap_or_else(Outcome::Error),
+            None => match aim(&app, &hive, &project, &call.tool, call.tab, &call.hosts).await {
+                Ok(tab) => tool(&app, &project, tab, call.tool, &call.hosts)
+                    .await
+                    .unwrap_or_else(Outcome::Error),
+                Err(e) => Outcome::Error(e),
+            },
+        }
     };
     if let Err(e) = hive
         .engine()
@@ -593,6 +600,28 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
     {
         eprintln!("hive: a preview call's outcome was not taken: {e}");
     }
+}
+
+/// Whether a navigate may take the tab it names, or the one that shows, from what it holds: the
+/// shell's own word, by the address core keeps and WebView2's (item 130). Nothing is opened or
+/// loaded to say so; `aim` and `tool` ask again when the navigate itself runs.
+async fn can_leave(
+    app: &AppHandle,
+    hive: &Arc<Hive>,
+    project: &str,
+    named: Option<u32>,
+) -> Result<(), String> {
+    let key = project.to_owned();
+    let view = hive
+        .with_state(move |state| state.preview_tabs(&key))
+        .await?;
+    let Some(tab) = named.or(view.shown) else {
+        return Ok(());
+    };
+    if let Some(kept) = view.tabs.iter().find(|t| t.id == tab) {
+        preview_tabs::may_replace(&kept.url)?;
+    }
+    may_leave(app, project, tab)
 }
 
 /// Tells the UI a project's tabs changed.
@@ -794,6 +823,7 @@ async fn tool(
         | PreviewTool::OpenTab { .. }
         | PreviewTool::CloseTab { .. }
         | PreviewTool::SwitchTab { .. } => Err("a tab tool is answered before a page's".into()),
+        PreviewTool::MayLeave => Err("the check on a tab is answered before a page's".into()),
     }
 }
 
