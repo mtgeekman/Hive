@@ -104,16 +104,25 @@ pub struct EngineConfig {
 
 /// The pids `claude agents --json` may list a process of Hive's under: `started`, and for a CLI run
 /// through a batch file, what that started. npm's `claude.cmd` runs `node`, which the listing names,
-/// so Hive would read its own session as live elsewhere (7b.14 review 1). A process that has ended
-/// has nothing below it to add.
+/// so Hive would read its own session as live elsewhere (7b.14 review 1). Only the batch file's direct
+/// children: a `claude` a session's own tool started further down is another's (re-review 8).
 pub(crate) fn own_pids(started: HashSet<u32>, program: &std::ffi::OsStr) -> HashSet<u32> {
+    own_pids_with(started, program, |roots| {
+        hive_platform::processes_started_by(roots).unwrap_or_default()
+    })
+}
+
+fn own_pids_with(
+    started: HashSet<u32>,
+    program: &std::ffi::OsStr,
+    children: impl Fn(&[u32]) -> Vec<u32>,
+) -> HashSet<u32> {
     if !through_a_batch_file(program) {
         return started;
     }
-    let mut own = started.clone();
-    for pid in started {
-        own.extend(hive_platform::processes_below(pid).unwrap_or_default());
-    }
+    let roots: Vec<u32> = started.iter().copied().collect();
+    let mut own = started;
+    own.extend(children(&roots));
     own
 }
 

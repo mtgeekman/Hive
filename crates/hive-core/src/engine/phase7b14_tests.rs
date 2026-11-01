@@ -26,7 +26,7 @@ fn a_navigate_the_shell_will_refuse_raises_no_card_and_grants_nothing() {
     assert_eq!(replied(&done, "c1")["result"]["isError"], json!(true));
     assert!(replied(&done, "c1").to_string().contains(why));
     // Nothing was allowed: a later visit from another tab still asks.
-    let again = s.on_event(call("c2", 3, "open_tab", json!({ "url": url })), now);
+    let again = s.on_call(call("c2", 3, "open_tab", json!({ "url": url })), now);
     assert!(again.is_empty());
     assert_eq!(s.state.sites.len(), 1);
 }
@@ -95,9 +95,32 @@ fn a_cancel_drops_a_check_on_its_way() {
     assert!(s.state.sites.is_empty());
 }
 
-/// open_tab replaces nothing, and a host allowed needs no check.
+/// 7b.14 re-review 4: open_tab at the cap asks no card either.
 #[test]
-fn only_a_navigate_to_a_host_not_allowed_is_checked() {
+fn an_open_tab_the_shell_will_refuse_raises_no_card() {
+    let now = Instant::now();
+    let (mut s, _) = live(true, now);
+    let asked = s.on_event(
+        call(
+            "c1",
+            2,
+            "open_tab",
+            json!({ "url": "https://example.com/" }),
+        ),
+        now,
+    );
+    let (id, tool) = preview(&asked);
+    assert_eq!(tool, PreviewTool::MayOpen);
+    let done = s
+        .preview_done(&id, &Outcome::Error("at the cap".into()))
+        .unwrap();
+    assert!(s.state.sites.is_empty());
+    assert_eq!(replied(&done, "c1")["result"]["isError"], json!(true));
+}
+
+/// A host allowed needs no check.
+#[test]
+fn only_a_call_to_a_host_not_allowed_is_checked() {
     let now = Instant::now();
     let (mut s, _) = live(true, now);
     let on_this_machine = s.on_event(
@@ -113,7 +136,7 @@ fn only_a_navigate_to_a_host_not_allowed_is_checked() {
         preview(&on_this_machine).1,
         PreviewTool::Navigate { .. }
     ));
-    let opened = s.on_event(
+    let opened = s.on_call(
         call(
             "c2",
             3,
@@ -132,20 +155,16 @@ fn own_pids_looks_below_a_batch_file_only() {
     use std::collections::HashSet;
     use std::ffi::OsStr;
 
-    let started: HashSet<u32> = [u32::MAX].into();
-    // A pid that has ended, as this one has, adds nothing, and costs no failure.
-    assert_eq!(
-        super::own_pids(started.clone(), OsStr::new("x/claude.cmd")),
-        started
-    );
-    assert_eq!(
-        super::own_pids(started.clone(), OsStr::new("claude")),
-        started
-    );
-    assert!(super::through_a_batch_file(OsStr::new("C:/n/claude.CMD")));
-    assert!(super::through_a_batch_file(OsStr::new("claude.bat")));
-    assert!(!super::through_a_batch_file(OsStr::new("claude.exe")));
-    assert!(!super::through_a_batch_file(OsStr::new("claude")));
+    let started: HashSet<u32> = [5].into();
+    let children = |roots: &[u32]| {
+        assert_eq!(roots, [5]);
+        vec![6]
+    };
+    let own = |program: &str| super::own_pids_with(started.clone(), OsStr::new(program), children);
+    assert_eq!(own("x/claude.cmd"), [5, 6].into());
+    assert_eq!(own("x/claude.BAT"), [5, 6].into());
+    assert_eq!(own("claude.exe"), started);
+    assert_eq!(own("claude"), started);
 }
 
 /// Item 124: how long a card waited on the user, which history does not record.

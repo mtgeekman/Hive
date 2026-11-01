@@ -17,9 +17,10 @@ pub fn console_programs(root: u32) -> io::Result<Vec<u32>> {
     imp::console_programs(root)
 }
 
-/// `root` and every running process below it, parents before their children.
-pub fn processes_below(root: u32) -> io::Result<Vec<u32>> {
-    imp::tree(root).map(|(found, _)| found.into_iter().map(|(pid, _)| pid).collect())
+/// The running processes `roots` started directly, read from one snapshot. A process whose parent's
+/// id has been reused by one of them, created before it, is left out.
+pub fn processes_started_by(roots: &[u32]) -> io::Result<Vec<u32>> {
+    imp::processes_started_by(roots)
 }
 
 /// The ids of the running processes with one of these program names, without regard to case.
@@ -107,6 +108,23 @@ pub(crate) mod imp {
         let name = |pid: u32| snapshot.names.get(&pid).cloned().unwrap_or_default();
         let found = walk.found.into_iter().map(|pid| (pid, name(pid))).collect();
         Ok((found, walk.unreadable))
+    }
+
+    /// See [`super::processes_started_by`].
+    pub(crate) fn processes_started_by(roots: &[u32]) -> io::Result<Vec<u32>> {
+        let snapshot = snapshot()?;
+        let mut found = Vec::new();
+        for root in roots {
+            let (Ok(born), Some(children)) = (created(*root), snapshot.children.get(root)) else {
+                continue;
+            };
+            found.extend(
+                children
+                    .iter()
+                    .filter(|pid| created(**pid).is_ok_and(|at| at >= born)),
+            );
+        }
+        Ok(found)
     }
 
     /// See [`super::processes_named`].
@@ -272,6 +290,10 @@ pub(crate) mod imp {
         tree(root).map(|_| Vec::new())
     }
 
+    pub(crate) fn processes_started_by(_roots: &[u32]) -> io::Result<Vec<u32>> {
+        tree(0).map(|_| Vec::new())
+    }
+
     pub(crate) fn processes_named(_names: &[&str]) -> io::Result<Vec<u32>> {
         tree(0).map(|_| Vec::new())
     }
@@ -284,7 +306,7 @@ mod tests {
     /// 7b.14 review 1: what a batch file started is below the process Hive started.
     #[cfg(windows)]
     #[test]
-    fn the_processes_a_batch_file_started_are_below_it() {
+    fn the_processes_a_batch_file_started_are_its_direct_children() {
         use std::process::{Command, Stdio};
 
         let dir = std::env::temp_dir().join(format!("hive-below-{}", std::process::id()));
@@ -300,14 +322,14 @@ mod tests {
         let root = child.id();
         let mut below = Vec::new();
         for _ in 0..50 {
-            below = processes_below(root).unwrap();
-            if below.len() >= 2 {
+            below = processes_started_by(&[root]).unwrap();
+            if !below.is_empty() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        assert_eq!(below[0], root, "{below:?}");
-        assert!(below.len() >= 2, "{below:?}");
+        assert!(!below.is_empty(), "{below:?}");
+        assert!(!below.contains(&root), "{below:?}");
         let _ = Command::new("taskkill")
             .args(["/T", "/F", "/PID", &root.to_string()])
             .output();
