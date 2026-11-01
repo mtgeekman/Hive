@@ -564,12 +564,13 @@ const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "che
 /** How long a call to the shell holds the ones after it in a queue, as long as the engine waits on the CLI. */
 export const PANE_CALL_MS = 30_000;
 export const PANE_STUCK = "The preview pane did not answer Hive within 30 s. Its later steps went ahead.";
+export const SESSION_STUCK = "Reading a session did not answer within 30 s. Its later steps went ahead.";
 
 /** Settles when `call` has, or once it has held its queue for `PANE_CALL_MS`, which the banner says. */
-export function overOrStuck(call: Promise<unknown>): Promise<void> {
+export function overOrStuck(call: Promise<unknown>, stuck = PANE_STUCK): Promise<void> {
   return new Promise((done) => {
     const timer = setTimeout(() => {
-      useHive.setState({ error: PANE_STUCK });
+      useHive.setState({ error: stuck });
       done();
     }, PANE_CALL_MS);
     const over = () => {
@@ -688,8 +689,13 @@ export const useHive = create<HiveStore>()((set, get) => {
   const queues = new Map<string, Promise<void>>();
 
   function queued(session: string, task: () => Promise<void>): Promise<void> {
-    const run = (queues.get(session) ?? Promise.resolve()).then(task);
-    queues.set(session, run);
+    const before = queues.get(session) ?? Promise.resolve();
+    const run = before.then(task);
+    // A call that never answers holds what follows for 30 s at most, from when it begins (item 113).
+    queues.set(
+      session,
+      before.then(() => overOrStuck(run, SESSION_STUCK)),
+    );
     return run;
   }
 
@@ -1387,18 +1393,27 @@ export const useHive = create<HiveStore>()((set, get) => {
       const running = addressSaves.has(key);
       addressSaves.set(key, trimmed);
       if (running) return;
-      try {
-        for (let sent = addressSaves.get(key); sent !== undefined; sent = addressSaves.get(key)) {
-          const tabs = await ipc().previewTabUrl(project, tab, sent);
-          if (addressSaves.get(key) === sent) addressSaves.delete(key);
-          takeTabs(project, tabs);
-        }
-      } catch (e) {
-        addressSaves.delete(key);
-        // What was shown at once was refused: the tabs go back to what core holds. A tab closed
-        // meanwhile refuses its save, and there is nothing to say.
-        await get().loadPreviewTabs(project);
-        if (tabUrl(get(), project, tab) !== undefined) set({ error: errorText(e) });
+      for (let sent = addressSaves.get(key); sent !== undefined; sent = addressSaves.get(key)) {
+        const saving = sent;
+        const saved = ipc()
+          .previewTabUrl(project, tab, saving)
+          .then(
+            (tabs) => {
+              if (addressSaves.get(key) === saving) addressSaves.delete(key);
+              takeTabs(project, tabs);
+            },
+            async (e: unknown) => {
+              addressSaves.delete(key);
+              // What was shown at once was refused: the tabs go back to what core holds. A tab
+              // closed meanwhile refuses its save, and there is nothing to say.
+              await get().loadPreviewTabs(project);
+              if (tabUrl(get(), project, tab) !== undefined) set({ error: errorText(e) });
+            },
+          );
+        // A save that never answers holds the tab's later ones for 30 s at most (item 113); a late
+        // answer is still taken, `takeTabs` keeping the newest.
+        await overOrStuck(saved);
+        if (addressSaves.get(key) === saving) addressSaves.delete(key);
       }
     },
     async setPreviewTabCap(cap) {

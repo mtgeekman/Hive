@@ -1,6 +1,6 @@
 // Phase 7b.13, from the deferred pages: dropped text as an edit (item 105), a refused message kept
 // with what was typed since (item 106), the tab strip coming back on the user's own send (item 108),
-// a published artifact's tab found by its id (item 110).
+// a published artifact's tab found by its id (item 110), a time limit on two more queues (item 113).
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -9,7 +9,7 @@ import { forgetComposers } from "./chat/Composer";
 import { CANVAS_HOST, canvasId } from "./chat/format";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { PANE_CALL_MS, PANE_STUCK, SESSION_STUCK, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -314,6 +314,134 @@ describe("item 110: a published artifact's tab is found by its id", () => {
     useHive.getState().followLink(canvas);
     await waitFor(() => expect(shown()).toBe(canvas));
     expect(tabs()).toEqual([canvas, "http://localhost:5173/"]);
+  });
+});
+
+describe("item 113: a call that never answers holds its queue for 30 s at most", () => {
+  const never = () => new Promise<never>(() => {});
+  const project = () => (useHive.getState().view as { project: string }).project;
+  const saves = () => fake.calls.filter((c) => c.startsWith("previewTabUrl"));
+
+  describe("a tab's address saves", () => {
+    async function aTab() {
+      await ready();
+      const made = await useHive.getState().openPreviewTab(project(), "http://localhost:3000/", true);
+      return made!;
+    }
+
+    test("the next save goes when its time is up, and the banner says so", async () => {
+      const tab = await aTab();
+      const save = fake.previewTabUrl.bind(fake);
+      fake.previewTabUrl = (...args) => {
+        fake.calls.push(`previewTabUrl ${args[2]}`);
+        return args[2].endsWith("/first") ? never() : save(...args);
+      };
+      vi.useFakeTimers();
+      void useHive.getState().setPreviewTabUrl(project(), tab, "http://localhost:3000/first");
+      void useHive.getState().setPreviewTabUrl(project(), tab, "http://localhost:3000/second");
+      await vi.advanceTimersByTimeAsync(PANE_CALL_MS - 1);
+      expect(saves().map((c) => c.split(" ")[1])).toEqual(["http://localhost:3000/first"]);
+      expect(useHive.getState().error).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(useHive.getState().error).toBe(PANE_STUCK);
+      expect(saves().map((c) => c.split(" ")[1])).toContain("http://localhost:3000/second");
+    });
+
+    test("it asks for no save twice once its time is up", async () => {
+      const tab = await aTab();
+      fake.previewTabUrl = (...args) => {
+        fake.calls.push(`previewTabUrl ${args[2]}`);
+        return never();
+      };
+      vi.useFakeTimers();
+      void useHive.getState().setPreviewTabUrl(project(), tab, "http://localhost:3000/only");
+      await vi.advanceTimersByTimeAsync(PANE_CALL_MS * 3);
+      expect(saves()).toHaveLength(1);
+    });
+
+    test("saves that answer say nothing, and the last is what core holds", async () => {
+      const tab = await aTab();
+      vi.useFakeTimers();
+      void useHive.getState().setPreviewTabUrl(project(), tab, "http://localhost:3000/one");
+      void useHive.getState().setPreviewTabUrl(project(), tab, "http://localhost:3000/two");
+      await vi.advanceTimersByTimeAsync(PANE_CALL_MS * 2);
+      expect(useHive.getState().error).toBeNull();
+      const held = await fake.previewTabs(project());
+      expect(held.tabs.find((t) => t.id === tab)?.url).toBe("http://localhost:3000/two");
+    });
+
+    test("one refused still goes back to what core holds, and says why", async () => {
+      const tab = await aTab();
+      fake.previewTabUrl = () => Promise.reject(new Error("refused"));
+      await act(async () => {
+        await useHive.getState().setPreviewTabUrl(project(), tab, "http://localhost:3000/no");
+      });
+      expect(useHive.getState().error).toContain("refused");
+      expect(useHive.getState().previewTabs[project()]!.tabs.find((t) => t.id === tab)?.url).toBe("http://localhost:3000/");
+    });
+  });
+
+  describe("a session's reads", () => {
+    /** A session open in the store with the next call on it held, and what comes after it. */
+    async function held() {
+      await ready();
+      const session = "cinder-s1";
+      fake.openSession = never;
+      vi.useFakeTimers();
+      useHive.getState().openSession(project(), session);
+      await vi.advanceTimersByTimeAsync(0);
+      act(() => fake.emitHistory({ session, error: "the later step" }));
+      return session;
+    }
+    const sessionError = (session: string) => useHive.getState().sessions[session]?.error ?? null;
+
+    test("what comes after runs when its time is up, and the banner says so", async () => {
+      const session = await held();
+      await vi.advanceTimersByTimeAsync(PANE_CALL_MS - 1);
+      expect(sessionError(session)).toBeNull();
+      expect(useHive.getState().error).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sessionError(session)).toBe("the later step");
+      expect(useHive.getState().error).toBe(SESSION_STUCK);
+    });
+
+    test("the time runs from when a read begins, not from when it was asked for", async () => {
+      await ready();
+      const session = "cinder-s0";
+      fake.latest = never;
+      vi.useFakeTimers();
+      act(() => fake.emitHistory({ session, error: null }));
+      await vi.advanceTimersByTimeAsync(PANE_CALL_MS - 1000);
+      act(() => fake.emitHistory({ session, error: null }));
+      act(() => fake.emitHistory({ session, error: "the later step" }));
+      await vi.advanceTimersByTimeAsync(PANE_CALL_MS);
+      expect(sessionError(session)).toBeNull();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sessionError(session)).toBe("the later step");
+    });
+
+    test("calls that answer run in order, and nothing is said after them", async () => {
+      await ready();
+      const session = "cinder-s1";
+      let answer: (page: never) => void = () => {};
+      const open = fake.openSession.bind(fake);
+      fake.openSession = async (...args) => {
+        const page = await open(...args);
+        await new Promise<void>((done) => (answer = done as never));
+        return page;
+      };
+      vi.useFakeTimers();
+      useHive.getState().openSession(project(), session);
+      await vi.advanceTimersByTimeAsync(0);
+      act(() => fake.emitHistory({ session, error: "the later step" }));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sessionError(session)).toBeNull();
+      answer(undefined as never);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sessionError(session)).toBe("the later step");
+      await vi.advanceTimersByTimeAsync(PANE_CALL_MS * 2);
+      expect(useHive.getState().error).toBeNull();
+    });
   });
 });
 
