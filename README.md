@@ -1,0 +1,146 @@
+# Hive
+
+**A Windows desktop GUI for [Claude Code](https://claude.com/product/claude-code).** Every project you have worked on is a tile on a honeycomb, and every session opens as a chat you can read, steer and approve from one window, without a terminal for each.
+
+![The Hive view: projects as hex tiles on a honeycomb, coloured by project, with live sessions glowing](.github/assets/hive.png)
+
+Hive doesn't reimplement Claude Code. It runs your own `claude` CLI as child processes and gives it a better front end, so your login, settings, permission rules, skills and MCP servers all work as they already do.
+
+> **Status:** version 0.1.0, in daily use by its author and still changing quickly. There are no installers or releases yet, so for now you build it from source. It is Windows only.
+
+## What it does
+
+### See everything at a glance
+
+Hive finds your projects from Claude Code's own session files, so there is nothing to import. Arrange the tiles and group them into painted regions, or let Hive tidy them by activity. Live sessions glow, and a badge on the taskbar tells you when one needs you. `Ctrl+K` jumps to any project or session.
+
+### A chat built for long sessions
+
+![A session in the chat: the conversation, a permission card asking to run cargo test, and a right panel with the session's side jobs, tool calls and changed files](.github/assets/chat.png)
+
+- **Permission cards** with Deny, Allow once and Always allow, and **Stop** whenever you need it.
+- **Side jobs** (subagents, skills and background shells) listed beside the conversation, each opening to show what it did.
+- **Resume or fork** any session, and pick the model, effort and permission mode from the message box.
+- **Search the whole session** with `Ctrl+F`, not only the rows on screen, even in transcripts hundreds of megabytes long.
+- **Attachments**: drop files or images on the message box, with thumbnails in the conversation.
+- **Your plan's usage limits** in the top bar, and a breakdown of what fills the context.
+
+### Questions you can answer properly
+
+![A question card: Claude asks which error a missing stash should return, with options, a code preview of the option and a box for your own answer](.github/assets/question.png)
+
+When Claude asks you something, you get a real card with the options, a preview of each and room for your own answer.
+
+### Every tool call, on the record
+
+![The tool calls sheet: totals by tool, a filter bar and a table of the session's calls with their timing and outcome](.github/assets/calls.png)
+
+Open any tool call to read it whole, see a session's calls as a table or a timeline, filter them, and follow a changed file through each of its edits.
+
+### Watch a project's sessions together
+
+![The Focus view: a project's sessions as large hexes, each ringed by its side jobs, with details of the selected session](.github/assets/focus.png)
+
+The Focus view puts all of one project's sessions side by side, each ringed by its side jobs, so you can tell at a glance what is running, what has finished and what is waiting on you.
+
+### The commands that matter, one click away
+
+![The Commands dialog: a project's commands grouped into sections that fold, each with Copy and Run buttons](.github/assets/commands.png)
+
+Keep each project's commands in sections you can fold and drag, and run them in that project's built-in terminal. Sessions can propose new commands, and nothing changes until you accept. A proposed command can be typed into the terminal for you to try, but Hive never presses Enter on it.
+
+### And also
+
+- **A built-in terminal** for each project, on `` Ctrl+` ``.
+- **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. Sites other than your own machine need your approval on a card.
+- **Project notes and a wiki link**, which sessions can read, and can change only if you accept.
+- **Remote Control** for a session Hive runs, so you can carry on from your phone. A permission you answer there clears from Hive at once.
+- **A settings page** for the conversation's font, size and background, the terminal's key and more.
+
+## How it treats your data
+
+- **The CLI is the engine.** Hive never touches the agent loop, tools or context. It never writes Claude Code's transcripts, settings or permission rules: the CLI does every such write, and a test checks that Hive leaves those files unchanged.
+- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`.
+- **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do. A page you open in the preview pane is your own browsing.
+- **Switching views costs nothing.** Changing view or project never starts or stops a process, and never parses an already read transcript again.
+
+## Performance
+
+Hive is meant to stay quick with thousands of sessions on disk, and it has budgets that a bench holds it to. Measured on the author's machine, on their real data, at 2560 x 1400:
+
+| | Measured (p90) | Budget |
+| --- | --- | --- |
+| Launch to interactive | 456 ms | 800 ms |
+| Switching view | 42 ms | 50 ms |
+| Opening a session, to its newest row | 118 ms | 300 ms |
+| Memory with 10 sessions open | 235 MB | 400 MB |
+
+## Getting started
+
+### You'll need
+
+- Windows, with the WebView2 runtime. Hive is developed on Windows 11, which includes it, and hasn't been tried on Windows 10
+- [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311 and 2.1.316, and shows a banner on any other version
+- [Rust](https://rustup.rs) with the MSVC Build Tools. The repository pins the toolchain, so run `rustup toolchain install` once in the clone
+- [Node.js](https://nodejs.org) 24
+
+### Build and run
+
+```powershell
+git clone https://github.com/mtgeekman/Hive.git
+cd Hive/ui
+npm ci --ignore-scripts
+npm run tauri -- build --no-bundle
+```
+
+That builds `target\release\hive-app.exe`. To run it from a stable location, so that later builds don't have to replace a running copy:
+
+```powershell
+cargo xtask promote    # copies it to %LOCALAPPDATA%\Programs\Hive\hive-app.exe
+```
+
+To try a build beside the Hive you already use, with its own copy of your layout, settings and notes:
+
+```powershell
+cargo xtask try
+```
+
+### Develop
+
+```powershell
+cd ui
+npm run dev            # the UI in a plain browser, against a fake backend with demo projects
+npm run tauri -- dev   # the whole app, with live reload
+```
+
+| Check | Command |
+| --- | --- |
+| Rust tests | `cargo test --workspace` |
+| UI tests | `npm test` in `ui/` |
+| Typecheck and lint | `npm run typecheck` and `npm run lint` in `ui/` |
+| The project's rule gates | `cargo xtask gates` |
+| A session against the real CLI (spends a little usage) | `cargo xtask smoke` |
+
+Tests never call the real CLI. They replay recordings of it through a stand-in, `fake-claude`.
+
+## How it is built
+
+Hive is a Rust core with a React and TypeScript UI, on [Tauri 2](https://tauri.app).
+
+| Path | What it holds |
+| --- | --- |
+| `crates/hive-protocol` | The CLI's stream-json and control-channel types, and the process driver |
+| `crates/hive-core` | Session index, transcript reader, session engine, layout, settings and notes. Headless, with no Tauri |
+| `crates/hive-platform` | All the Windows-only code: process trees, the taskbar badge, the folder picker |
+| `src-tauri` | The thin shell that turns the core into commands and events |
+| `ui` | The React front end |
+| `tools` | Dev tools: `fake-claude`, the benches, the fixture recorder and the gates |
+| `fixtures` | Sanitized recordings of real CLI sessions, one folder per tested version |
+
+The CLI's stream format isn't a documented API and changes between versions, so every parser has a catch-all for what it doesn't recognize and never panics on it. New CLI versions are recorded and replayed before they join the tested list.
+
+## Notes
+
+The screenshots use the app's built-in demo data. This is an independent project, not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code" are Anthropic's names for its products.
+
+No license has been chosen yet, so all rights are reserved for now.
