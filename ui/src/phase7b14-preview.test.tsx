@@ -1,0 +1,116 @@
+// Phase 7b.14, item 134: a store load over 30 s, as a stalled shell makes one: the banner said the
+// pane did not answer though the tab came, and the load overtook the one after it.
+
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { App } from "./App";
+import { createFake, type Fake } from "./fake";
+import { setIpc } from "./ipc";
+import { PANE_CALL_MS, PANE_STUCK, useHive } from "./store";
+import { findTile } from "./testTiles";
+
+const initial = useHive.getState();
+const cinder = "E:\\dev\\cinder";
+const A = "http://localhost:5173/a";
+const B = "http://localhost:5173/b";
+let fake: Fake;
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+  fake = createFake({ now: Date.now() });
+  setIpc(fake);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** Cinder's session with no tabs, whose first new tab waits until the test lets it go. */
+async function stalled() {
+  render(<App />);
+  fireEvent.click(await findTile("cinder"));
+  await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+  act(() => useHive.getState().setPreviewOpen(true));
+  await waitFor(() => expect(useHive.getState().previewTabs[cinder]).toBeDefined());
+  const open = fake.previewOpenTab.bind(fake);
+  let letGo: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (letGo = r));
+  let first = true;
+  fake.previewOpenTab = async (...args) => {
+    if (first) {
+      first = false;
+      await gate;
+    }
+    return open(...args);
+  };
+  vi.useFakeTimers();
+  return () => letGo();
+}
+
+const shownUrl = () => {
+  const view = useHive.getState().previewTabs[cinder]!;
+  return view.tabs.find((t) => t.id === view.shown)?.url;
+};
+
+describe("item 134: a load over 30 s", () => {
+  test("its late answer ends the banner that said it had not answered", async () => {
+    const letGo = await stalled();
+    act(() => useHive.getState().openInPreview(A));
+    await act(() => vi.advanceTimersByTimeAsync(PANE_CALL_MS));
+    expect(useHive.getState().error).toBe(PANE_STUCK);
+    letGo();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(useHive.getState().error).toBeNull();
+    expect(shownUrl()).toBe(A);
+  });
+
+  test("another's banner is left alone", async () => {
+    const letGo = await stalled();
+    act(() => useHive.getState().openInPreview(A));
+    await act(() => vi.advanceTimersByTimeAsync(PANE_CALL_MS));
+    act(() => useHive.setState({ error: "something else" }));
+    letGo();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(useHive.getState().error).toBe("something else");
+  });
+
+  test("the link opened after it still ends up showing", async () => {
+    const letGo = await stalled();
+    act(() => useHive.getState().openInPreview(A));
+    act(() => useHive.getState().openInPreview(B));
+    await act(() => vi.advanceTimersByTimeAsync(PANE_CALL_MS + 10));
+    expect(shownUrl()).toBe(B);
+    // A's tab comes now, and shows: B goes back in front.
+    letGo();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(shownUrl()).toBe(B);
+  });
+
+  test("a load in time goes in order, and nothing runs twice", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    act(() => useHive.getState().openInPreview(A));
+    act(() => useHive.getState().openInPreview(B));
+    await waitFor(() => expect(shownUrl()).toBe(B));
+    expect(fake.calls.filter((c) => c.startsWith("previewOpenTab")).length).toBe(1);
+    expect(useHive.getState().error).toBeNull();
+  });
+
+  test("the new tab button is not run again", async () => {
+    const letGo = await stalled();
+    const before = () => useHive.getState().previewTabs[cinder]!.tabs.length;
+    void act(() => void useHive.getState().newPreviewTab(cinder));
+    await act(() => vi.advanceTimersByTimeAsync(PANE_CALL_MS));
+    act(() => useHive.getState().openInPreview(B));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    const made = before();
+    letGo();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    // The stalled "+" came late, and that one tab is all it adds.
+    expect(before()).toBe(made + 1);
+    expect(screen.queryAllByRole("region", { name: "Preview" }).length).toBeGreaterThan(0);
+  });
+});

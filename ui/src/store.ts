@@ -950,14 +950,37 @@ export const useHive = create<HiveStore>()((set, get) => {
   /** The last link being opened in the preview, which the next waits for. */
   let previewLoads: Promise<unknown> = Promise.resolve();
 
+  /** How many links have been opened in the preview, and the newest that says where to end up. */
+  let previewLoadCount = 0;
+  let newestPlace: (() => Promise<void>) | null = null;
+
   /**
    * Runs `load` after the one before, whose tab it may want: a double click opens one (item 70).
-   * One the shell never answers holds the rest only for a while, as the pane's queue does.
+   * One the shell never answers holds the rest only for a while, as the pane's queue does. When it
+   * does answer, late, the banner that said it had not is over, and what it did may have overtaken a
+   * newer link, which goes again (item 134). `place` says `load` may run twice: it takes the pane to
+   * an address, and does nothing more if the pane is there. A double click on a stalled shell can
+   * still leave two tabs: which of them it asked for cannot be told by then.
    */
-  function nextPreviewLoad(load: () => Promise<void>) {
+  function nextPreviewLoad(load: () => Promise<void>, place = false) {
+    const order = ++previewLoadCount;
+    newestPlace = place ? load : null;
     const run = previewLoads.then(load);
     void run.catch((e: unknown) => set({ error: errorText(e) }));
-    previewLoads = previewLoads.then(() => overOrStuck(run));
+    let answered = false;
+    let late = false;
+    const settle = () => {
+      answered = true;
+      if (!late) return;
+      if (get().error === PANE_STUCK) set({ error: null });
+      if (order !== previewLoadCount && newestPlace) nextPreviewLoad(newestPlace, true);
+    };
+    run.then(settle, settle);
+    previewLoads = previewLoads.then(() =>
+      overOrStuck(run).then(() => {
+        late = !answered;
+      }),
+    );
   }
 
   /** Takes the tab showing in `project` to `url`, or opens one there when none shows. */
@@ -1624,7 +1647,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       }
       set({ previewOpen: true });
       const project = view.project;
-      nextPreviewLoad(() => loadInPreview(project, url));
+      nextPreviewLoad(() => loadInPreview(project, url), true);
     },
     openCanvas(url) {
       const view = get().view;
@@ -1640,7 +1663,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         if (there) await get().switchPreviewTab(project, there.id);
         else if (held && shownTab(get(), project)?.url && held.tabs.length < held.cap) await get().openPreviewTab(project, wanted, true);
         else await loadInPreview(project, wanted);
-      });
+      }, canvasId(wanted) !== null);
     },
     newPreviewTab(project) {
       return new Promise((opened) => {
