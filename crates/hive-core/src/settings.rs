@@ -133,12 +133,15 @@ pub const PANEL_PARTS: &[&str] = &["panel", "session", "jobs", "calls", "files"]
 /// What starts a Commands dialog's section in [`Settings::folded`] (item 145).
 pub const COMMANDS_FOLD: &str = "commands:";
 
-/// Whether a project's `folded` may hold `part`: a part of the panel, or a section's name as
-/// [`crate::notes::check_section`] keeps one.
+/// The longest section name [`folds`] takes: past what the form allows, since a name typed by hand
+/// in `notes.json` shows a header too, and short of filling the settings file.
+const FOLD_NAME_MAX_CHARS: usize = 500;
+
+/// Whether a project's `folded` may hold `part`: a part of the panel, or any section's name.
 pub fn folds(part: &str) -> bool {
     PANEL_PARTS.contains(&part)
         || part.strip_prefix(COMMANDS_FOLD).is_some_and(|section| {
-            matches!(crate::notes::check_section(section), Ok(Some(kept)) if kept == section)
+            !section.is_empty() && section.chars().count() <= FOLD_NAME_MAX_CHARS
         })
 }
 

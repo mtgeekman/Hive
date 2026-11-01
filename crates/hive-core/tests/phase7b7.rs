@@ -74,12 +74,12 @@ fn only_a_project_and_a_part_the_panel_has_fold() {
     let s = state.set_folded("E:\\a", "commands:Build", false).unwrap();
     assert!(!s.folded.contains_key("E:\\a"));
     assert!(state.set_folded("E:\\a", "commands:", true).is_err());
-    assert!(
-        state
-            .set_folded("E:\\a", "commands: spaced ", true)
-            .is_err()
-    );
-    assert!(state.set_folded("E:\\a", "commands:a\nb", true).is_err());
+    let long = format!("commands:{}", "s".repeat(501));
+    assert!(state.set_folded("E:\\a", &long, true).is_err());
+    // A name by hand in notes.json, which the dialog's form would refuse, still folds (review 9).
+    let hand = "commands:a name by hand, past forty characters and with\ta tab";
+    state.set_folded("E:\\a", hand, true).unwrap();
+    state.set_folded("E:\\a", hand, false).unwrap();
     let refused = state.set_folded("E:\\a", "sidebar", true).unwrap_err();
     assert!(refused.contains("sidebar"), "{refused}");
     assert!(state.settings().folded.is_empty());

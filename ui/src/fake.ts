@@ -1054,7 +1054,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       // As core refuses them.
       if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
       const section = part.startsWith(COMMANDS_FOLD) ? part.slice(COMMANDS_FOLD.length) : null;
-      const isSection = section !== null && section !== "" && section === section.trim() && !/[\r\n]/.test(section);
+      const isSection = section !== null && section !== "" && section.length <= 500;
       if (!isSection && !(PANEL_PARTS as readonly string[]).includes(part)) throw `the right panel has no part ${part}`;
       const { [key]: was = [], ...others } = fake.settingsState.folded;
       const parts = was.filter((p) => p !== part);
