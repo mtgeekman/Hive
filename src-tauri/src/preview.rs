@@ -715,16 +715,17 @@ async fn tab_tool(
                 .and_then(|r| r)
             {
                 Ok(tabs) => {
-                    let emptied = tabs.tabs.iter().any(|t| t.id == tab);
+                    // What the user sees now, when it holds nothing, is worth saying.
+                    let empty = tabs
+                        .tabs
+                        .iter()
+                        .find(|t| Some(t.id) == tabs.shown && t.url.is_empty())
+                        .map(|t| t.id);
                     tabs_changed(app, project, tabs, false);
                     close_page(app, project, tab).map(|()| {
-                        Outcome::Text(if emptied {
-                            format!(
-                                "Emptied tab {tab}: every other tab is on a host this session may \
-                                 not open, so it stays, showing nothing."
-                            )
-                        } else {
-                            format!("Closed tab {tab}.")
+                        Outcome::Text(match empty {
+                            Some(shown) => format!("Closed tab {tab}. Tab {shown}, empty, shows."),
+                            None => format!("Closed tab {tab}."),
                         })
                     })
                 }

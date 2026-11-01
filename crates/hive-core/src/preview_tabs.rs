@@ -277,6 +277,23 @@ impl Ids {
         Ok(())
     }
 
+    /// Puts an empty tab in tab `id`'s place, with an id of its own: what is heard late of
+    /// the old one then finds no tab, as it does of any closed. One step, so it cannot half happen,
+    /// and no more tabs than there were, so the cap has no say. Answers the new id.
+    pub fn empty_in_place(
+        &mut self,
+        settings: &mut Settings,
+        project: &str,
+        id: u32,
+    ) -> Result<u32, String> {
+        let at = self.at(settings, project, id)?;
+        let fresh = self.fresh();
+        self.by_project.entry(project.to_owned()).or_default()[at] = fresh;
+        let tabs = settings.preview_tabs.entry(project.to_owned()).or_default();
+        tabs.pages[at] = String::new();
+        Ok(fresh)
+    }
+
     /// Shows tab `id`.
     pub fn switch(
         &mut self,

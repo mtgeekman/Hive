@@ -125,7 +125,7 @@ mod a_sessions_close_of_the_tab_showing {
     }
 
     #[test]
-    fn with_nothing_it_may_open_empties_the_tab_where_it_stands_and_loads_nothing() {
+    fn with_nothing_it_may_open_an_empty_tab_takes_its_place_and_loads_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = state(&tmp);
         let ids = tabs(&mut state, &[LOCAL, BANK, SHOP], 0);
@@ -134,13 +134,31 @@ mod a_sessions_close_of_the_tab_showing {
             .unwrap();
         let urls: Vec<&str> = view.tabs.iter().map(|t| t.url.as_str()).collect();
         assert_eq!(urls, ["", BANK, SHOP], "the kept tabs stay");
-        assert_eq!(view.shown, Some(ids[0]));
+        assert_eq!(view.shown, Some(view.tabs[0].id));
+    }
+
+    /// Re-review finding 1: the empty tab is another tab. What was heard late of the closed one, a
+    /// load's address, a save on its way, a page still being made, finds no tab, as it does of any
+    /// tab closed, rather than putting its address back.
+    #[test]
+    fn the_empty_tab_is_a_new_one_so_a_late_word_of_the_closed_one_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = state(&tmp);
+        let ids = tabs(&mut state, &[LOCAL, BANK], 0);
+        let view = state
+            .close_preview_tab_for(PROJECT, ids[0], &none())
+            .unwrap();
+        assert_ne!(view.tabs[0].id, ids[0]);
+        assert!(state.set_preview_tab_url(PROJECT, ids[0], LOCAL).is_err());
+        let held = state.preview_tabs(PROJECT);
+        assert_eq!(held.tabs[0].url, "");
+        assert!(preview_tabs::without_tab(&held, [ids[0]]) == [ids[0]]);
     }
 
     /// Review finding 1: with the cap lowered below what the project holds, no tab could be opened,
     /// so the close failed after it had taken the tab from the ids, which then named the wrong pages.
     #[test]
-    fn under_a_lowered_cap_it_empties_the_tab_and_the_ids_still_name_their_pages() {
+    fn under_a_lowered_cap_an_empty_tab_takes_its_place_and_the_ids_still_name_their_pages() {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = state(&tmp);
         let ids = tabs(&mut state, &[LOCAL, BANK, SHOP], 0);
@@ -162,21 +180,21 @@ mod a_sessions_close_of_the_tab_showing {
         assert_eq!(url_of(ids[2]), SHOP);
     }
 
-    /// Review finding 1: an empty tab closed again stays the one empty tab, no new tab each time.
+    /// Review finding 1: an empty tab closed again leaves one empty tab, not one more each time.
     #[test]
-    fn closing_the_empty_tab_again_changes_nothing() {
+    fn closing_the_empty_tab_again_leaves_one_empty_tab() {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = state(&tmp);
         let ids = tabs(&mut state, &[LOCAL, BANK], 0);
-        state
-            .close_preview_tab_for(PROJECT, ids[0], &none())
-            .unwrap();
         let view = state
             .close_preview_tab_for(PROJECT, ids[0], &none())
             .unwrap();
+        let view = state
+            .close_preview_tab_for(PROJECT, view.shown.unwrap(), &none())
+            .unwrap();
         let urls: Vec<&str> = view.tabs.iter().map(|t| t.url.as_str()).collect();
         assert_eq!(urls, ["", BANK]);
-        assert_eq!(view.shown, Some(ids[0]));
+        assert_eq!(view.shown, Some(view.tabs[0].id));
     }
 
     #[test]

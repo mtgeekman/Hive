@@ -489,8 +489,9 @@ fn tools() -> Value {
         json!({
             "name": "close_tab",
             "description": "Close a tab, the user's too, but not one on claude.ai, claude.com or \
-                anthropic.com, which stays. Closing the one they see shows the tab on its right, \
-                else on its left.",
+                anthropic.com, which stays. Closing the one they see shows the nearest tab this \
+                session may open, those on its right first; with none, an empty tab takes its \
+                place.",
             "inputSchema": {"type": "object", "properties": {"tab": id}, "required": ["tab"]},
         }),
         json!({
