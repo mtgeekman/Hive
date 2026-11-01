@@ -130,7 +130,7 @@ function Listed({ name, label, items, max }: { name: string; label: string; item
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;
   return (
-    <>
+    <div className="context-listed">
       <button type="button" className="panel-more" aria-expanded={open} onClick={() => setOpen(!open)}>
         {name} ({items.length})
       </button>
@@ -143,7 +143,7 @@ function Listed({ name, label, items, max }: { name: string; label: string; item
           ))}
         </ul>
       )}
-    </>
+    </div>
   );
 }
 

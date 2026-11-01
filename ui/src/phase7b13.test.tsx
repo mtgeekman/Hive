@@ -488,6 +488,22 @@ describe("item 116: what else fills the context", () => {
     expect(screen.getByRole("list", { name: "The agents" }).textContent).toContain("helper");
   });
 
+  test("the user's check: each list has a line of its own, not one row between them", async () => {
+    await shown({
+      skills: [part("dataviz", 482)],
+      memoryFiles: [part("CLAUDE.md", 25)],
+      mcpTools: [part("mcp__server__ping", 12)],
+      agents: [part("helper", 25)],
+    });
+    const blocks = ["Skills listed (1)", "Memory files (1)", "MCP tools (1)", "Agents (1)"].map(
+      (name) => screen.getByRole("button", { name }).closest(".context-listed"),
+    );
+    expect(blocks.every((block) => block?.tagName === "DIV")).toBe(true);
+    expect(new Set(blocks).size).toBe(4);
+    // A plain block, so nothing in the stylesheet puts them back on one line.
+    expect(chatCss).not.toMatch(/\.context-listed \{[^}]*display: (inline|flex|grid)/);
+  });
+
   test("a list with nothing in it does not show", async () => {
     await shown({ skills: [part("dataviz", 482)] });
     await screen.findByRole("button", { name: "Skills listed (1)" });
