@@ -1,10 +1,11 @@
-//! Phase 7b.13 in core: a session's `close_tab` brings up a tab it may open (item 111).
+//! Phase 7b.13 in core: a session's `close_tab` brings up a tab it may open (item 111), and the
+//! newest overview holds what two reads at once found (item 112).
 
 use std::fs;
 
 use hive_core::claude_paths::ClaudeRoot;
 use hive_core::preview_tools::Hosts;
-use hive_core::state::State;
+use hive_core::state::{State, Window};
 use serde_json::json;
 
 const LOCAL: &str = "http://localhost:1/";
@@ -179,4 +180,50 @@ fn the_users_own_close_is_not_asked() {
     let ids = tabs(&mut state, &[LOCAL, BANK], 0);
     let view = state.close_preview_tab(PROJECT, ids[0]).unwrap();
     assert_eq!(view.shown, Some(ids[1]), "the user may open what they kept");
+}
+
+/// Item 112, a pin of the rule that makes an overview's arrival order harmless, no fix: 7b.12's
+/// finding that reads of different sessions could leave the older overview last was read, not
+/// reproduced, and does not hold. A rescan is stamped under the state's lock, so the highest
+/// revision has seen everything an earlier one had, and the UI keeps the highest (Phase 4's F2).
+#[test]
+fn of_two_new_sessions_read_at_once_the_newest_overview_holds_both() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("claude").join("projects").join("E--a");
+    let window = Window::new(state(&tmp));
+    let line = json!({"type": "user", "uuid": "u1", "parentUuid": null, "isSidechain": false,
+                      "cwd": PROJECT, "timestamp": "2026-10-31T11:00:00.000Z",
+                      "message": {"role": "user", "content": "hello"}})
+    .to_string();
+    for round in 0..20 {
+        let names = [format!("a{round}"), format!("b{round}")];
+        let overviews = std::thread::scope(|scope| {
+            let reads: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    let (dir, line, window) = (&dir, &line, &window);
+                    scope.spawn(move || {
+                        fs::write(dir.join(format!("{name}.jsonl")), format!("{line}\n")).unwrap();
+                        window.follow(name).unwrap().overview
+                    })
+                })
+                .collect();
+            reads
+                .into_iter()
+                .filter_map(|read| read.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let newest = overviews
+            .iter()
+            .max_by_key(|o| o.revision)
+            .expect("a new file changes the overview");
+        let listed: Vec<&str> = newest
+            .tiles
+            .iter()
+            .flat_map(|t| t.sessions.iter().map(|s| s.id.as_str()))
+            .collect();
+        for name in &names {
+            assert!(listed.contains(&name.as_str()), "{name} in {listed:?}");
+        }
+    }
 }
