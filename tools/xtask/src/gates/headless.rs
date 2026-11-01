@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{Violation, list, read, rel};
-use crate::walk::code_part;
+use crate::walk::code_lines;
 
 pub const GATE: &str = "headless-core";
 const PLATFORM: &str = "crates/hive-platform";
@@ -115,11 +115,7 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
 /// `cfg_attr(...)` (so `windows_subsystem = "windows"` in its second argument is not one). A
 /// predicate may span lines; comment lines are blanked first.
 fn windows_predicates(source: &str) -> Vec<(usize, String)> {
-    let code: String = source
-        .lines()
-        .map(|l| code_part(l, "rs").unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let code: String = code_lines(source, "rs").join("\n");
     let mut out = Vec::new();
     for m in CFG.captures_iter(&code) {
         let whole = m.get(0).expect("match");

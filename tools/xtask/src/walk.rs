@@ -36,42 +36,210 @@ fn collect(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) -> io::Result<()> 
     Ok(())
 }
 
-/// The part of a source line a gate should scan, or `None` for a comment line, so docs may name
-/// what the code must not do. `ext` is the file's extension.
+/// What a gate should scan of a file, one entry for each of its lines: the line without its
+/// comments, empty when nothing else is on it, so docs may name what the code must not do. `ext` is
+/// the file's extension.
 ///
-/// Skipped: `//` lines and block-comment continuation lines (` * text`, ` *`, ` **bold**`) in
-/// Rust and TypeScript, and a line that is only a `/* */` or `<!-- -->` comment. Code after a
-/// comment that closes on the line (`/* a */ code`, ` */ code`) is scanned, and so is a Rust
-/// deref (`*dir = x`); a double deref (`**dir = x`) reads as a comment continuation and is not.
-/// In CSS, HTML and SVG a line starting with `*` or `//` is code (the
-/// universal selector, a protocol-relative URL), so a comment continuation line there is
-/// scanned too: a false alarm is the safe side. Line by line, so a block comment opened on an
-/// earlier line is not tracked (deferred: it needs a lexer).
-pub fn code_part<'a>(line: &'a str, ext: &str) -> Option<&'a str> {
-    let t = line.trim_start();
-    let markup = matches!(ext, "css" | "html" | "svg");
-    for (open, close) in [("/*", "*/"), ("<!--", "-->")] {
-        if let Some(rest) = t.strip_prefix(open) {
-            return rest
-                .split_once(close)
-                .map(|(_, after)| after)
-                .filter(|after| !after.trim().is_empty());
+/// A small lexer (Phase 7b.14, item 144), so a block comment opened on an earlier line is tracked and
+/// a Rust double deref (`**dir = x`) is code. It knows strings only so that a `/*` or a quote in one
+/// opens nothing (a glob's `"**/*.ts"`), and it errs on the side of scanning:
+///
+/// - Only a line that starts with `//` is skipped in Rust and TypeScript. A `//` after code stays,
+///   since in JSX text it is part of a link, and a false alarm is the safe side.
+/// - In CSS only `/* */` is a comment, and in HTML and SVG only `<!-- -->`: a line starting with `*`
+///   or `//` there is code (the universal selector, a protocol-relative URL).
+/// - A block comment never closed leaves its lines as code.
+pub fn code_lines(text: &str, ext: &str) -> Vec<String> {
+    let (open, close, source) = match ext {
+        "css" => ("/*", "*/", false),
+        "html" | "svg" => ("<!--", "-->", false),
+        _ => ("/*", "*/", true),
+    };
+    let rust = ext == "rs";
+    let originals: Vec<&str> = text.lines().collect();
+    let mut out = Vec::with_capacity(originals.len());
+    let mut lexer = Lexer {
+        state: State::Code,
+        depth: 0,
+        opened_on: 0,
+    };
+    for (n, line) in originals.iter().enumerate() {
+        out.push(lexer.line(line, n, open, close, source, rust));
+    }
+    if matches!(lexer.state, State::Comment) {
+        for n in lexer.opened_on..originals.len() {
+            out[n] = originals[n].to_owned();
         }
     }
-    if !markup {
-        if t.starts_with("//") {
-            return None;
+    out
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Code,
+    Comment,
+    /// A string that goes on until its closer, past line ends where the language allows it: a Rust
+    /// `"`, a TypeScript `` ` ``, and a raw string's `"` and hashes.
+    Long {
+        close: char,
+        hashes: usize,
+    },
+}
+
+struct Lexer {
+    state: State,
+    /// How many block comments are open: Rust's nest.
+    depth: u32,
+    opened_on: usize,
+}
+
+impl Lexer {
+    fn line(
+        &mut self,
+        line: &str,
+        n: usize,
+        open: &str,
+        close: &str,
+        source: bool,
+        rust: bool,
+    ) -> String {
+        let mut out = String::with_capacity(line.len());
+        if source && self.state == State::Code && line.trim_start().starts_with("//") {
+            return out;
         }
-        // The closing line of a block comment: whatever follows the closer is code.
-        if let Some(after) = t.strip_prefix("*/") {
-            return Some(after).filter(|after| !after.trim().is_empty());
+        let mut i = 0;
+        while i < line.len() {
+            let rest = &line[i..];
+            let ch = rest.chars().next().expect("not at the end");
+            match self.state {
+                State::Comment => {
+                    if rust && rest.starts_with(open) {
+                        self.depth += 1;
+                        i += open.len();
+                    } else if rest.starts_with(close) {
+                        self.depth -= 1;
+                        i += close.len();
+                        if self.depth == 0 {
+                            self.state = State::Code;
+                        }
+                    } else {
+                        i += ch.len_utf8();
+                    }
+                }
+                State::Long { close, hashes } => {
+                    let closes = rest.starts_with(close)
+                        && rest[close.len_utf8()..]
+                            .bytes()
+                            .take_while(|b| *b == b'#')
+                            .count()
+                            >= hashes;
+                    let width = if closes {
+                        close.len_utf8() + hashes
+                    } else if ch == '\\' && hashes == 0 {
+                        // An escaped character, whatever it is, closes nothing.
+                        ch.len_utf8() + rest[1..].chars().next().map_or(0, char::len_utf8)
+                    } else {
+                        ch.len_utf8()
+                    };
+                    out.push_str(&rest[..width]);
+                    i += width;
+                    if closes {
+                        self.state = State::Code;
+                    }
+                }
+                State::Code => {
+                    if rest.starts_with(open) {
+                        self.state = State::Comment;
+                        self.depth = 1;
+                        self.opened_on = n;
+                        i += open.len();
+                    } else if source && rest.starts_with("//") {
+                        // Past here nothing opens anything; the text stays, to be scanned.
+                        out.push_str(rest);
+                        return out;
+                    } else if source && ch == '\\' {
+                        // A regular expression's `\/*` opens no comment.
+                        let width =
+                            ch.len_utf8() + rest[1..].chars().next().map_or(0, char::len_utf8);
+                        out.push_str(&rest[..width]);
+                        i += width;
+                    } else if source {
+                        let width = self.string_start(rest, rust, &mut out);
+                        i += width;
+                    } else {
+                        out.push(ch);
+                        i += ch.len_utf8();
+                    }
+                }
+            }
         }
-        // A continuation line (` * text`, a bare ` *`, ` **bold**`); `*dir = x` is code.
-        if t == "*" || t.starts_with("* ") || t.starts_with("**") {
-            return None;
+        out
+    }
+
+    /// Takes one token of code from the start of `rest` into `out`, and says its width: a string of
+    /// one line whole, the start of one that may go on, else one character.
+    fn string_start(&mut self, rest: &str, rust: bool, out: &mut String) -> usize {
+        let ch = rest.chars().next().expect("not at the end");
+        let raw = rust.then(|| raw_opener(rest)).flatten();
+        let width = if let Some((width, hashes)) = raw {
+            self.state = State::Long { close: '"', hashes };
+            width
+        } else if ch == '"' && rust || ch == '`' && !rust {
+            self.state = State::Long {
+                close: ch,
+                hashes: 0,
+            };
+            1
+        } else if ch == '"' || ch == '\'' && !rust {
+            one_line_string(rest, ch)
+        } else if ch == '\'' {
+            char_literal(rest).unwrap_or(1)
+        } else {
+            ch.len_utf8()
+        };
+        out.push_str(&rest[..width]);
+        width
+    }
+}
+
+/// A Rust raw string's opener at the start of `rest` (`r"`, `r#"`, `br##"`): its width and hashes.
+fn raw_opener(rest: &str) -> Option<(usize, usize)> {
+    let after = rest.strip_prefix("br").or_else(|| rest.strip_prefix('r'))?;
+    let hashes = after.bytes().take_while(|b| *b == b'#').count();
+    after[hashes..]
+        .starts_with('"')
+        .then_some((rest.len() - after.len() + hashes + 1, hashes))
+}
+
+/// The width of a string that ends with its line at the latest, as TypeScript's quotes do.
+fn one_line_string(rest: &str, quote: char) -> usize {
+    let mut chars = rest.char_indices().skip(1);
+    while let Some((at, ch)) = chars.next() {
+        if ch == '\\' {
+            chars.next();
+        } else if ch == quote {
+            return at + ch.len_utf8();
         }
     }
-    Some(line)
+    rest.len()
+}
+
+/// The width of a Rust char literal at the start of `rest`; `None` for a lifetime's quote.
+fn char_literal(rest: &str) -> Option<usize> {
+    let mut chars = rest.char_indices().skip(1);
+    let (_, first) = chars.next()?;
+    if first == '\\' {
+        chars.next();
+        // `'\n'`, `'\''`, `'\u{1F600}'`.
+        for (at, ch) in chars {
+            if ch == '\'' {
+                return Some(at + 1);
+            }
+        }
+        return None;
+    }
+    let (at, second) = chars.next()?;
+    (second == '\'').then_some(at + 1)
 }
 
 #[cfg(test)]
@@ -113,51 +281,140 @@ mod tests {
         assert!(files(&tmp.path().join("nope"), &["rs"]).is_err());
     }
 
+    /// The one line's code; empty when it holds nothing else.
+    fn code(line: &str, ext: &str) -> String {
+        code_lines(line, ext).remove(0)
+    }
+
     #[test]
     fn comment_lines_are_recognised() {
-        for line in [
-            "// x",
-            "  /// doc",
-            "//! crate",
-            "/* a */",
-            " * cont",
-            "<!-- c -->",
-        ] {
-            assert_eq!(code_part(line, "ts"), None, "{line}");
+        for line in ["// x", "  /// doc", "//! crate", "/* a */", "<!-- c -->"] {
+            let ext = if line.starts_with('<') { "html" } else { "ts" };
+            assert_eq!(code(line, ext), "", "{line}");
         }
         for line in ["let x = 1; // trailing", "\"//not\""] {
-            assert_eq!(code_part(line, "rs"), Some(line), "{line}");
+            assert_eq!(code(line, "rs"), line, "{line}");
         }
     }
 
     #[test]
     fn r1_rust_deref_lines_and_code_after_a_closer_are_code() {
         let deref = "    *dir = home.join(\".claude\");";
-        assert_eq!(code_part(deref, "rs"), Some(deref));
-        assert_eq!(
-            code_part(" */ const u = \"https://evil.example\";", "ts"),
-            Some(" const u = \"https://evil.example\";")
+        assert_eq!(code(deref, "rs"), deref);
+        let lines = code_lines(
+            "/* opens\n * See the docs.\n *\n  **bold** in a doc block\n */ const u = \"https://evil.example\";",
+            "ts",
         );
-        for comment in [" * See the docs.", " *", " */", "  **bold** in a doc block"] {
-            assert_eq!(code_part(comment, "ts"), None, "{comment}");
-        }
+        assert_eq!(lines[..4], ["", "", "", ""]);
+        assert_eq!(lines[4], " const u = \"https://evil.example\";");
     }
 
     #[test]
     fn code_after_a_closed_comment_and_markup_star_lines_are_code() {
         assert_eq!(
-            code_part("/* fonts */ @import url(x);", "css"),
-            Some(" @import url(x);")
+            code("/* fonts */ @import url(x);", "css"),
+            " @import url(x);"
         );
-        assert_eq!(
-            code_part("<!-- c --> <link href=x>", "html"),
-            Some(" <link href=x>")
+        assert_eq!(code("<!-- c --> <link href=x>", "html"), " <link href=x>");
+        assert_eq!(code("* { margin: 0 }", "css"), "* { margin: 0 }");
+        assert_eq!(code("//fonts.example.com", "css"), "//fonts.example.com");
+        assert_eq!(code("//fonts.example.com", "html"), "//fonts.example.com");
+    }
+
+    /// Item 144: what the line-by-line reading could not see.
+    #[test]
+    fn a_block_comment_over_several_lines_is_tracked() {
+        let lines = code_lines(
+            "a();\n/* opens\nhttps://in.comment\ncloses */ b();\nc();",
+            "ts",
         );
-        assert_eq!(code_part("* { margin: 0 }", "css"), Some("* { margin: 0 }"));
-        assert_eq!(
-            code_part("//fonts.example.com", "css"),
-            Some("//fonts.example.com")
+        assert_eq!(lines, ["a();", "", "", " b();", "c();"]);
+        let css = code_lines("a {}\n/* opens\nurl(https://in.comment)\n*/ b {}", "css");
+        assert_eq!(css, ["a {}", "", "", " b {}"]);
+        let html = code_lines("<a>\n<!-- opens\n<link href=x>\n--><b>", "html");
+        assert_eq!(html, ["<a>", "", "", "<b>"]);
+    }
+
+    #[test]
+    fn a_double_deref_is_code_outside_a_comment() {
+        assert_eq!(code("    **dir = x;", "rs"), "    **dir = x;");
+        assert_eq!(code("* cont", "rs"), "* cont");
+    }
+
+    #[test]
+    fn rust_block_comments_nest_and_typescript_ones_do_not() {
+        let rust = code_lines("/* a /* b */ still */ code", "rs");
+        assert_eq!(rust, [" code"]);
+        let ts = code_lines("/* a /* b */ code", "ts");
+        assert_eq!(ts, [" code"]);
+    }
+
+    /// A comment opener in a string opens nothing: the next lines must still be scanned.
+    #[test]
+    fn a_string_opens_no_comment() {
+        for (text, ext) in [
+            ("let g = \"**/*.rs\";\nscan();", "rs"),
+            ("let g = r#\"**/*.rs\"#;\nscan();", "rs"),
+            ("let c = '\"'; let g = \"/*\";\nscan();", "rs"),
+            ("fn f<'a>(x: &'a str) { \"/*\"; }\nscan();", "rs"),
+            ("const g = '**/*.ts';\nscan();", "ts"),
+            ("const g = \"**/*.ts\";\nscan();", "ts"),
+            ("const g = `**/*.ts`;\nscan();", "ts"),
+            ("const r = /\\/*x/;\nscan();", "ts"),
+        ] {
+            let lines = code_lines(text, ext);
+            assert_eq!(lines[1], "scan();", "{text}");
+            assert_eq!(lines[0], text.lines().next().unwrap(), "{text}");
+        }
+    }
+
+    /// A string over several lines hides no comment and is no comment.
+    #[test]
+    fn a_long_string_goes_on_over_its_lines() {
+        let rust = code_lines(
+            "let s = \"one\n/* not a comment\n// nor this\ntwo\"; /* c */ d();",
+            "rs",
         );
-        assert_eq!(code_part("/* opens", "css"), None);
+        assert_eq!(rust[1], "/* not a comment");
+        assert_eq!(rust[2], "// nor this");
+        assert_eq!(rust[3], "two\";  d();");
+        let raw = code_lines("let s = r#\"a\"b\n/* no\n\"#; /* c */ d();", "rs");
+        assert_eq!(raw[1], "/* no");
+        assert_eq!(raw[2], "\"#;  d();");
+        let template = code_lines("const s = `a\n/* no\n`; /* c */ d();", "ts");
+        assert_eq!(template[1], "/* no");
+        assert_eq!(template[2], "`;  d();");
+    }
+
+    /// A quote in JSX text, which is no string, costs only its one line.
+    #[test]
+    fn a_stray_quote_ends_with_its_line_in_typescript() {
+        let lines = code_lines("<p>Don't</p>\n/* c */ x();", "tsx");
+        assert_eq!(lines[1], " x();");
+    }
+
+    /// A `//` after code is kept: in JSX text it is a link's, and a quote after it opens nothing.
+    #[test]
+    fn a_trailing_comment_stays_to_be_scanned_and_opens_nothing() {
+        let lines = code_lines(
+            "<a>https://remote.example</a>\nx(); // don't /* really\ny();",
+            "tsx",
+        );
+        assert_eq!(lines[0], "<a>https://remote.example</a>");
+        assert_eq!(lines[1], "x(); // don't /* really");
+        assert_eq!(lines[2], "y();");
+    }
+
+    #[test]
+    fn a_comment_never_closed_leaves_its_lines_as_code() {
+        let lines = code_lines("a();\n/* opens\nhttps://never.closed", "ts");
+        assert_eq!(lines, ["a();", "/* opens", "https://never.closed"]);
+    }
+
+    #[test]
+    fn a_lines_multibyte_text_survives() {
+        assert_eq!(code("let s = \"é/*\"; // ü", "rs"), "let s = \"é/*\"; // ü");
+        let lines = code_lines("/* é\nü */ ñ();", "ts");
+        assert_eq!(lines, ["", " ñ();"]);
     }
 }

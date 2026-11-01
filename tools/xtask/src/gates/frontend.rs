@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{Violation, host_is_local, list, read, rel, url_host};
-use crate::walk::code_part;
+use crate::walk::code_lines;
 
 pub const GATE: &str = "pillar-3-frontend-network";
 const EXTS: &[&str] = &[
@@ -63,10 +63,7 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or_default();
-        for (n, line) in read(&file)?.lines().enumerate() {
-            let Some(code) = code_part(line, ext) else {
-                continue;
-            };
+        for (n, code) in code_lines(&read(&file)?, ext).iter().enumerate() {
             for m in URL.find_iter(code) {
                 let url = m.as_str().trim_start_matches(['"', '\'', '`']);
                 let url = url.strip_prefix("url(").map_or(url, str::trim_start);

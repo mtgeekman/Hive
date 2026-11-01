@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{Violation, list, read, rel};
-use crate::walk::code_part;
+use crate::walk::code_lines;
 
 pub const GATE: &str = "pillar-1-claude-paths";
 const ALLOWED_FILE: &str = "claude_paths.rs";
@@ -25,8 +25,10 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
             if file.file_name().is_some_and(|n| n == ALLOWED_FILE) {
                 continue;
             }
-            for (n, line) in read(&file)?.lines().enumerate() {
-                if code_part(line, "rs").is_some_and(|code| CLAUDE_DIR.is_match(code)) {
+            let text = read(&file)?;
+            let code = code_lines(&text, "rs");
+            for (n, line) in text.lines().enumerate() {
+                if CLAUDE_DIR.is_match(&code[n]) {
                     found.push(Violation {
                         gate: GATE,
                         path: rel(root, &file),
