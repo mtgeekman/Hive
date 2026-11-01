@@ -1022,7 +1022,7 @@ impl Transcript {
                         }
                         RecBody::BashOutput(bash) => {
                             command.output = bash.output.clone();
-                            command.errors = bash.errors.clone();
+                            command.errors = bash.errors.clone().map(Box::new);
                         }
                         _ => {}
                     }

@@ -306,7 +306,7 @@ pub struct Command {
     pub args: String,
     pub output: Option<Preview>,
     /// What a `!` command wrote to stderr, and its exit code when not 0; a slash command has none.
-    pub errors: Option<Preview>,
+    pub errors: Option<Box<Preview>>,
     /// The id the message was sent with, as [`Prompt::source`] (Phase 7b.10): what the row Hive
     /// shows while a typed command is on its way finds.
     pub source: Option<String>,
