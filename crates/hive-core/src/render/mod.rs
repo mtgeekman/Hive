@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use build::{Diagnostics, SessionMeta, Transcript};
-pub(crate) use build::{command_output, patch_lines, text_of, tool_result_text};
+pub(crate) use build::{bash_output, command_output, patch_lines, text_of, tool_result_text};
 pub use messages::{MESSAGE_LINE_CHARS, UserMessage};
 pub use search::{SEARCH_HITS_MAX, Search, SearchHit};
 
@@ -300,10 +300,13 @@ pub struct PayloadRef {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Command {
-    /// As typed, with its slash: `/model`.
+    /// As typed, with its slash: `/model`; a `!` command is named `!`, its line the args (item
+    /// 146).
     pub name: String,
     pub args: String,
     pub output: Option<Preview>,
+    /// What a `!` command wrote to stderr, and its exit code when not 0; a slash command has none.
+    pub errors: Option<Preview>,
     /// The id the message was sent with, as [`Prompt::source`] (Phase 7b.10): what the row Hive
     /// shows while a typed command is on its way finds.
     pub source: Option<String>,

@@ -200,9 +200,14 @@ part?: number, };
 
 export type Command = { 
 /**
- * As typed, with its slash: `/model`.
+ * As typed, with its slash: `/model`; a `!` command is named `!`, its line the args (item
+ * 146).
  */
 name: string, args: string, output: Preview | null, 
+/**
+ * What a `!` command wrote to stderr, and its exit code when not 0; a slash command has none.
+ */
+errors: Preview | null, 
 /**
  * The id the message was sent with, as [`Prompt::source`] (Phase 7b.10): what the row Hive
  * shows while a typed command is on its way finds.

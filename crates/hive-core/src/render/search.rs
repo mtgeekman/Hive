@@ -91,6 +91,7 @@ fn texts(item: &Item) -> Vec<&str> {
             out.push(&command.name);
             out.push(&command.args);
             out.extend(command.output.as_ref().map(|o| o.text.as_str()));
+            out.extend(command.errors.as_ref().map(|o| o.text.as_str()));
         }
         ItemBody::Compaction(compaction) => out.extend(compaction.summary.as_deref()),
         ItemBody::Notice(notice) => out.push(&notice.text),

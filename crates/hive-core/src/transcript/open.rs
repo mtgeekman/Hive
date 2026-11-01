@@ -16,7 +16,8 @@ use ts_rs::TS;
 
 use crate::claude_paths;
 use crate::render::{
-    Change, PayloadRef, Transcript, command_output, patch_lines, text_of, tool_result_text,
+    Change, PayloadRef, Transcript, bash_output, command_output, patch_lines, text_of,
+    tool_result_text,
 };
 use crate::transcript::line::{self, Body, Line};
 use crate::transcript::read::{Backward, CHUNK, Forward, Growth, MAX_LINE};
@@ -321,9 +322,19 @@ fn bad(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why.to_owned())
 }
 
-/// A line's whole text as its preview showed it: a slash command's output without the tags
-/// around it.
+/// A line's whole text as its preview showed it: a slash command's or a `!` command's output
+/// without the tags around it.
 fn whole_text(text: String) -> Payload {
+    if let Some(bash) = bash_output(&text) {
+        let parts = [bash.output, bash.errors];
+        let text = parts
+            .iter()
+            .filter(|part| !part.is_empty())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Payload::Text { text };
+    }
     match command_output(&text) {
         Some(output) => Payload::Text {
             text: output.to_owned(),

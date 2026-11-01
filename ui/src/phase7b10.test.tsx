@@ -347,12 +347,12 @@ describe("a slash command on its way", () => {
   const row = (body: Item["body"]): Item => ({ id: "line:u1", pos: 0, time: null, abandoned: false, body });
 
   test("is done with once its command row is read", () => {
-    expect(onTheirWay(live, [row({ kind: "command", name: "/usage", args: "", output: null, source: "u1" })])).toEqual([]);
+    expect(onTheirWay(live, [row({ kind: "command", name: "/usage", args: "", output: null, errors: null, source: "u1" })])).toEqual([]);
   });
 
   test("not by another message's row, or a command the session did not send", () => {
-    expect(onTheirWay(live, [row({ kind: "command", name: "/usage", args: "", output: null, source: "u2" })])).toEqual([sent]);
-    expect(onTheirWay(live, [row({ kind: "command", name: "/usage", args: "", output: null, source: null })])).toEqual([sent]);
+    expect(onTheirWay(live, [row({ kind: "command", name: "/usage", args: "", output: null, errors: null, source: "u2" })])).toEqual([sent]);
+    expect(onTheirWay(live, [row({ kind: "command", name: "/usage", args: "", output: null, errors: null, source: null })])).toEqual([sent]);
   });
 });
 

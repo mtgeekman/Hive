@@ -109,7 +109,8 @@ export function onTheirWay(live: LiveState | undefined, items: Item[]): SentProm
 /**
  * What the composer's Up brings back, newest first: messages on their way, then the session's
  * own messages and typed slash commands as read (decided 2026-10-23), with a message repeated
- * in a row there once. Attachments do not come back, only the text.
+ * in a row there once. Attachments do not come back, only the text. A `!` command run in the CLI
+ * does not: sent from here it would go to the model as words (item 146).
  */
 export function history(items: Item[], live: LiveState | undefined): string[] {
   const out: string[] = onTheirWay(live, items)
@@ -117,6 +118,7 @@ export function history(items: Item[], live: LiveState | undefined): string[] {
     .reverse();
   for (let i = items.length - 1; i >= 0; i--) {
     const body = items[i]!.body;
+    if (body.kind === "command" && body.name === "!") continue;
     const text = body.kind === "prompt" ? body.text : body.kind === "command" ? `${body.name} ${body.args}`.trim() : null;
     if (text !== null && text.trim() !== "" && out[out.length - 1] !== text) out.push(text);
   }

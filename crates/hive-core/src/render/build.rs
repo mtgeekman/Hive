@@ -217,6 +217,8 @@ enum RecBody {
     Prompt(Box<Prompt>),
     Command(Box<CommandRec>),
     CommandOutput(Box<Preview>),
+    /// What a `!` command printed (item 146).
+    BashOutput(Box<BashRec>),
     ToolResults(Box<[(u32, ToolOutcome)]>),
     Reply(Box<ReplyRec>),
     Boundary(Box<BoundaryRec>),
@@ -227,6 +229,12 @@ enum RecBody {
     /// where they are.
     Instructions(Box<(u32, Preview)>),
     Hidden,
+}
+
+#[derive(Debug)]
+struct BashRec {
+    output: Option<Preview>,
+    errors: Option<Preview>,
 }
 
 #[derive(Debug)]
@@ -570,7 +578,9 @@ impl Transcript {
         let key = match &rec.body {
             RecBody::Prompt(_) => Some(Key::Line(rec.uuid)),
             RecBody::Command(_) => Some(Key::Command(rec.uuid)),
-            RecBody::CommandOutput(_) => Some(Key::Command(rec.parent.unwrap_or(rec.uuid))),
+            RecBody::CommandOutput(_) | RecBody::BashOutput(_) => {
+                Some(Key::Command(rec.parent.unwrap_or(rec.uuid)))
+            }
             RecBody::Reply(_) => Some(Key::Reply(rec.msg.unwrap_or(rec.uuid))),
             RecBody::Boundary(_) => Some(Key::Compaction(rec.uuid)),
             RecBody::Summary(_) => Some(Key::Compaction(rec.parent.unwrap_or(rec.uuid))),
@@ -997,6 +1007,7 @@ impl Transcript {
                     name: String::new(),
                     args: String::new(),
                     output: None,
+                    errors: None,
                     source: None,
                 };
                 for rec in &recs {
@@ -1008,6 +1019,10 @@ impl Transcript {
                         }
                         RecBody::CommandOutput(output) => {
                             command.output = Some(Preview::clone(output));
+                        }
+                        RecBody::BashOutput(bash) => {
+                            command.output = bash.output.clone();
+                            command.errors = bash.errors.clone();
                         }
                         _ => {}
                     }
@@ -1794,6 +1809,21 @@ impl Transcript {
             return RecBody::ToolResults(results.into_boxed_slice());
         }
         let text = text_of(&content);
+        // A `!` command, which the CLI writes as two user lines (item 146).
+        if let Some(line) = bash_input(&text) {
+            return RecBody::Command(Box::new(CommandRec {
+                name: BASH_NAME.to_owned(),
+                args: line,
+                source: None,
+            }));
+        }
+        if let Some(bash) = bash_output(&text) {
+            let at = source(first_text_block(&content));
+            return RecBody::BashOutput(Box::new(BashRec {
+                output: (!bash.output.is_empty()).then(|| preview(&bash.output, at)),
+                errors: (!bash.errors.is_empty()).then(|| preview(&bash.errors, at)),
+            }));
+        }
         let trimmed = text.trim_start();
         if trimmed.starts_with("<command-name>") || trimmed.starts_with("<command-message>") {
             let name = tag(&text, "command-name")
@@ -2204,6 +2234,84 @@ pub(crate) fn command_output(text: &str) -> Option<&str> {
     } else {
         None
     }
+}
+
+/// A `!` command's [`Command::name`]; its line is the args.
+pub const BASH_NAME: &str = "!";
+
+/// The line of a `!` command, if `text` is only its `<bash-input>` tag: a prompt that merely
+/// starts with one, or mentions one, stays a prompt.
+fn bash_input(text: &str) -> Option<String> {
+    let inner = text
+        .trim()
+        .strip_prefix("<bash-input>")?
+        .strip_suffix("</bash-input>")?;
+    (!inner.contains("</bash-input>")).then(|| unescaped(inner.trim()))
+}
+
+/// What a `!` command printed, read back from the CLI's tags.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct BashOutput {
+    pub(crate) output: String,
+    pub(crate) errors: String,
+}
+
+/// A `!` command's output, if `text` is nothing but its tags: `<bash-stdout>`, `<bash-stderr>` and
+/// `<bash-exit-code>`, each optional. A prompt with words beside a tag stays a prompt.
+pub(crate) fn bash_output(text: &str) -> Option<BashOutput> {
+    let mut read = BashOutput::default();
+    let mut exit: Option<String> = None;
+    let mut rest = text.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    while !rest.is_empty() {
+        let (name, after) = ["bash-stdout", "bash-stderr", "bash-exit-code"]
+            .iter()
+            .find_map(|n| Some((*n, rest.strip_prefix(&format!("<{n}>"))?)))?;
+        let close = format!("</{name}>");
+        let end = after.find(&close)?;
+        let inner = unescaped(after[..end].trim());
+        match name {
+            "bash-stdout" => read.output = inner,
+            "bash-stderr" => read.errors = inner,
+            _ => exit = Some(inner),
+        }
+        rest = after[end + close.len()..].trim_start();
+    }
+    if let Some(code) = exit.filter(|code| code != "0" && !code.is_empty()) {
+        if !read.errors.is_empty() {
+            read.errors.push('\n');
+        }
+        read.errors.push_str(&format!("Exit code {code}"));
+    }
+    Some(read)
+}
+
+/// The text the CLI escaped to put it in a tag: `&gt;`, `&lt;` and `&amp;`, in one pass, so an
+/// escaped `&amp;gt;` reads back as the `&gt;` it was.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let entity = [("&gt;", '>'), ("&lt;", '<'), ("&amp;", '&')]
+            .iter()
+            .find(|(name, _)| rest.starts_with(name));
+        match entity {
+            Some((name, c)) => {
+                out.push(*c);
+                rest = &rest[name.len()..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn block_name(block: &ContentBlock) -> &'static str {

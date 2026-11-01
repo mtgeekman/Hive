@@ -242,6 +242,97 @@ fn payloads_come_back_whole() {
     assert!(open.payload(missing).is_err());
 }
 
+/// Item 146: a `!` command, from a real 2.1.316 session's two lines, is one row with its output
+/// read back and is none of the user's messages.
+#[test]
+fn a_bang_command_is_one_row_and_not_a_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user = |uuid: &str, parent: Option<&str>, content: &str| {
+        let mut l = envelope("user", uuid, parent);
+        l["message"] = json!({"role": "user", "content": content});
+        line(l)
+    };
+    let text = [
+        user("b1", None, "<bash-input>git push -u origin main</bash-input>"),
+        user(
+            "b2",
+            Some("b1"),
+            "<bash-stdout>To https://gitlab.example/x.git\n   a2900b5..fdd6cd1  main -&gt; main</bash-stdout><bash-stderr></bash-stderr>",
+        ),
+        user("b3", Some("b2"), "<bash-input>false &gt; x</bash-input>"),
+        user(
+            "b4",
+            Some("b3"),
+            "<bash-stdout></bash-stdout><bash-stderr>a &lt;b&gt; &amp;gt;</bash-stderr><bash-exit-code>1</bash-exit-code>",
+        ),
+        user("b5", Some("b4"), "<bash-input>true</bash-input>"),
+        user(
+            "b6",
+            Some("b5"),
+            "<bash-stdout>fine</bash-stdout><bash-stderr></bash-stderr><bash-exit-code>0</bash-exit-code>",
+        ),
+    ]
+    .concat();
+    let path = write(tmp.path(), &text);
+    let open = OpenTranscript::open(&path).unwrap();
+    let bodies: Vec<serde_json::Value> = open
+        .model()
+        .items()
+        .into_iter()
+        .map(|item| serde_json::to_value(&item.body).unwrap())
+        .collect();
+    assert_eq!(bodies.len(), 3, "{bodies:?}");
+    assert_eq!(bodies[0]["kind"], "command");
+    assert_eq!(bodies[0]["name"], "!");
+    assert_eq!(bodies[0]["args"], "git push -u origin main");
+    assert_eq!(
+        bodies[0]["output"]["text"],
+        "To https://gitlab.example/x.git\n   a2900b5..fdd6cd1  main -> main"
+    );
+    assert!(bodies[0]["errors"].is_null());
+    assert!(bodies[1]["output"].is_null());
+    assert_eq!(bodies[1]["args"], "false > x");
+    assert_eq!(bodies[1]["errors"]["text"], "a <b> &gt;\nExit code 1");
+    assert_eq!(bodies[2]["output"]["text"], "fine");
+    assert!(
+        bodies[2]["errors"].is_null(),
+        "an exit code of 0 is not said"
+    );
+    assert!(open.model().user_messages().is_empty());
+    // The whole payload reads as the row does, without its tags.
+    let items = open.model().items();
+    let ItemBody::Command(first) = &items[0].body else {
+        panic!("not a command");
+    };
+    let output = first.output.clone().unwrap();
+    assert_eq!(
+        open.payload(output.source).unwrap(),
+        Payload::Text { text: output.text }
+    );
+}
+
+/// Item 146: a prompt that holds such a tag with words beside it, or an open one, stays a prompt.
+#[test]
+fn a_prompt_mentioning_a_bang_tag_stays_a_prompt() {
+    for typed in [
+        "<bash-input>ls</bash-input> what does this do?",
+        "what is <bash-input>ls</bash-input>",
+        "<bash-input>never closed",
+        "<bash-stdout>x</bash-stdout> why did this print?",
+        "<bash-stdout>never closed",
+        "<bash-stdout>x</bash-stdout><other>y</other>",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut l = envelope("user", "p1", None);
+        l["message"] = json!({"role": "user", "content": typed});
+        let path = write(tmp.path(), &line(l));
+        let open = OpenTranscript::open(&path).unwrap();
+        let items = open.model().items();
+        assert_eq!(items.len(), 1, "{typed}");
+        assert!(matches!(items[0].body, ItemBody::Prompt(_)), "{typed}");
+    }
+}
+
 /// Found by the no-write check: a slash command's output written as a `system` line had a
 /// payload reference that `payload` refused, and output in a user line came back with its
 /// tags while the preview showed it without.

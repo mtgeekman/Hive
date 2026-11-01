@@ -99,6 +99,7 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
             {body.name} {body.args}
           </span>
           {body.output && <pre className="command-output">{body.output.text}</pre>}
+          {body.errors && <pre className="command-output failed">{body.errors.text}</pre>}
         </div>
       );
     case "compaction":

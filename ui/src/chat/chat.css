@@ -1367,6 +1367,10 @@
   font-size: 12px;
 }
 
+.command-output.failed {
+  color: var(--coral);
+}
+
 /* Tool rows. */
 
 .tool {

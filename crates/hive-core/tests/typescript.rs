@@ -73,6 +73,7 @@ fn no_body_field_collides_with_the_tag() {
             name: "/x".into(),
             args: String::new(),
             output: Some(preview()),
+            errors: None,
             source: Some("u".into()),
         }),
         ItemBody::Compaction(Compaction {
