@@ -386,10 +386,11 @@ fn a_model_typed_after_a_turn_has_ended_is_read_once() {
     assert!(requests(&s.on_event(parse(result), now)).is_empty());
 }
 
-/// Review finding 6: a read already on its way may have been answered before the command ran, so it
-/// does not spend the command's read: the next turn's end asks.
+/// Review finding 6 and re-review finding 2: a read already on its way may have been answered before
+/// the command ran, so it spends nothing, and another goes as soon as it is answered: waiting for
+/// the next turn's end would be too late, its `init` having already named the new model.
 #[test]
-fn a_read_already_on_its_way_does_not_spend_a_typed_models_read() {
+fn a_read_already_on_its_way_is_followed_by_one_for_the_typed_model() {
     let now = Instant::now();
     let mut s = LiveSession::new("s", now);
     s.state.model = Some("claude-haiku-5-5".into());
@@ -403,18 +404,56 @@ fn a_read_already_on_its_way_does_not_spend_a_typed_models_read() {
         requests(&s.on_event(parse(result), now)).is_empty(),
         "one is on its way"
     );
-    s.on_event(
+    let again = requests(&s.on_event(
         control_reply(&earlier[0].1, Some(running("claude-haiku-5-5"))),
         now,
-    );
-    assert_eq!(s.state.typed_model, None);
-    let again = requests(&s.on_event(parse(result), now));
+    ));
     assert_eq!(again[0].0, "get_settings");
-    s.on_event(
+    assert_eq!(s.state.typed_model, None);
+    let after = s.on_event(
         control_reply(&again[0].1, Some(running("claude-sonnet-5"))),
         now,
     );
+    assert!(requests(&after).is_empty(), "found, so no more");
     assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
+}
+
+/// Re-review finding 9: a read that failed takes its purpose with it, so the next read, for something
+/// else, is not taken for the typed model's.
+#[test]
+fn a_typed_models_read_that_fails_does_not_mark_the_next_read() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-sonnet-5"),
+        now,
+    );
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    let read = requests(&s.on_event(parse(result), now));
+    assert_eq!(read[0].0, "get_settings");
+    let failed = json!({"type": "control_response", "response": {
+        "subtype": "error", "request_id": read[0].1, "error": "no"}});
+    s.on_event(parse(&failed.to_string()), now);
+    let next = requests(&s.read_effort(now));
+    s.on_event(
+        control_reply(&next[0].1, Some(running("claude-opus-5"))),
+        now,
+    );
+    assert_eq!(s.state.typed_model, None, "this read was not the command's");
+}
+
+/// Re-review finding 7: a message refused has no turn to come, so a command typed next is at rest.
+#[test]
+fn a_refusal_leaves_no_turn_owed() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    s.prompt(hive_protocol::UserInput::text("Count"), now);
+    s.refused("no".to_owned(), None);
+    typed_model(&mut s, "/model claude-haiku-5-5", "claude-haiku-5-5", now);
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    assert!(requests(&s.on_event(parse(result), now)).is_empty());
 }
 
 /// 7b.13, item 116: the reads stop when the command's turn has passed, found or not: a `/model`

@@ -88,6 +88,8 @@ pub(super) struct LiveSession {
     model_typed: u32,
     /// A message was sent whose turn has not ended: from its send to its `init`, `working` says no.
     turn_owed: bool,
+    /// A typed command's read found one on its way: another goes when that one is answered.
+    read_again: bool,
     /// The `get_settings` on its way was asked for a typed `/model`.
     reading_typed_model: bool,
     /// Hive last asked for Remote Control off, the CLI refused to turn it on, or the bridge said it
@@ -143,6 +145,7 @@ impl LiveSession {
             effort_typed: 0,
             model_typed: 0,
             turn_owed: false,
+            read_again: false,
             reading_typed_model: false,
             remote_off: false,
             remote_unanswered_notice: None,
@@ -215,6 +218,10 @@ impl LiveSession {
         self.state.process = Process::Asleep;
         self.state.notice = Some(why);
         self.state.refused = refusal;
+        // Nothing sent to it will have a turn.
+        self.turn_owed = false;
+        self.effort_typed = 0;
+        self.model_typed = 0;
         self.changed = true;
     }
 
@@ -518,19 +525,29 @@ impl LiveSession {
         }
         if ends_turn {
             self.turn_ended(now);
-            // A typed `/effort` changed the level in force (p30), and a typed `/model` the model
-            // (p38; with no change it reads as before). A read already on its way may have been
-            // answered before the command ran, so it spends neither: the next turn's end asks.
-            if (self.effort_typed > 0 || self.model_typed > 0) && !self.reading_effort {
-                self.effort_typed = self.effort_typed.saturating_sub(1);
-                if self.model_typed > 0 {
-                    self.model_typed -= 1;
-                    self.reading_typed_model = true;
-                }
-                effects.extend(self.read_effort(now));
-            }
+            effects.extend(self.read_typed(now));
         }
         effects
+    }
+
+    /// A typed `/effort` changed the level in force (p30), and a typed `/model` the model (p38; with
+    /// no change it reads as before). A read already on its way may have been answered before the
+    /// command ran, so it spends neither, and another goes when it is answered: by the next turn's
+    /// end that turn's `init` has named the new model, and the read would find nothing typed.
+    fn read_typed(&mut self, now: Instant) -> Vec<Effect> {
+        if self.effort_typed == 0 && self.model_typed == 0 {
+            return Vec::new();
+        }
+        if self.reading_effort {
+            self.read_again = true;
+            return Vec::new();
+        }
+        self.effort_typed = self.effort_typed.saturating_sub(1);
+        if self.model_typed > 0 {
+            self.model_typed -= 1;
+            self.reading_typed_model = true;
+        }
+        self.read_effort(now)
     }
 
     fn turn_ended(&mut self, now: Instant) {
@@ -578,6 +595,7 @@ impl LiveSession {
         now: Instant,
     ) -> Vec<Effect> {
         self.changed = true;
+        let for_typed_model = self.reading_typed_model && matches!(request, Request::GetSettings);
         self.settled(&request);
         let reply = match reply {
             Ok(reply) => reply,
@@ -640,7 +658,7 @@ impl LiveSession {
                 if settings.applied.effort.is_some() {
                     self.state.effort = settings.applied.effort;
                 }
-                if std::mem::take(&mut self.reading_typed_model)
+                if for_typed_model
                     && let Some(model) = settings.applied.model
                     && !self.runs(&model)
                 {
@@ -648,6 +666,9 @@ impl LiveSession {
                     self.state.typed_model = Some(model);
                     // Found: the turns after it need no read.
                     self.model_typed = 0;
+                }
+                if std::mem::take(&mut self.read_again) {
+                    return self.read_typed(now);
                 }
             }
             Reply::PermissionMode { mode } => {
@@ -1225,7 +1246,11 @@ impl LiveSession {
     /// waiting on it goes again.
     fn settled(&mut self, request: &Request) {
         match request {
-            Request::GetSettings => self.reading_effort = false,
+            Request::GetSettings => {
+                self.reading_effort = false;
+                // What it was asked for goes with it, answered or not.
+                self.reading_typed_model = false;
+            }
             Request::GetContextUsage => self.reading_context = false,
             _ => {}
         }
@@ -1305,6 +1330,7 @@ impl LiveSession {
         self.effort_typed = 0;
         self.model_typed = 0;
         self.turn_owed = false;
+        self.read_again = false;
         self.reading_typed_model = false;
         self.state.typed_model = None;
         // Remote Control ran in the process: its remote session ended with it.
