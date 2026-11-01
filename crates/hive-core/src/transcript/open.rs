@@ -214,10 +214,13 @@ impl OpenTranscript {
                 UserContent::Blocks(blocks)
                     if matches!(blocks.get(block), Some(ContentBlock::Text(_))) =>
                 {
-                    return Ok(whole_text(text_of(&UserContent::Blocks(blocks))));
+                    return Ok(whole_text(
+                        text_of(&UserContent::Blocks(blocks)),
+                        source.part,
+                    ));
                 }
                 UserContent::Blocks(blocks) => blocks,
-                UserContent::Text(text) if block == 0 => return Ok(whole_text(text)),
+                UserContent::Text(text) if block == 0 => return Ok(whole_text(text, source.part)),
                 UserContent::Text(_) => return Err(bad("no such block")),
             },
             // A queued message that holds an image keeps its blocks in `attachment.prompt`.
@@ -229,7 +232,7 @@ impl OpenTranscript {
             Body::System(s) if block == 0 => {
                 return s
                     .content
-                    .map(whole_text)
+                    .map(|text| whole_text(text, None))
                     .ok_or_else(|| bad("the payload's line has no content"));
             }
             _ => return Err(bad("the payload's line has no content blocks")),
@@ -322,17 +325,15 @@ fn bad(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why.to_owned())
 }
 
-/// A line's whole text as its preview showed it: a slash command's or a `!` command's output
-/// without the tags around it.
-fn whole_text(text: String) -> Payload {
+/// A line's whole text as its preview showed it: a slash command's output without the tags around
+/// it, or a `!` command's stdout, or with a `part` its stderr.
+fn whole_text(text: String, part: Option<u32>) -> Payload {
     if let Some(bash) = bash_output(&text) {
-        let parts = [bash.output, bash.errors];
-        let text = parts
-            .iter()
-            .filter(|part| !part.is_empty())
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = if part.is_some() {
+            bash.errors
+        } else {
+            bash.output
+        };
         return Payload::Text { text };
     }
     match command_output(&text) {

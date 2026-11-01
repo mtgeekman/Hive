@@ -1821,7 +1821,14 @@ impl Transcript {
             let at = source(first_text_block(&content));
             return RecBody::BashOutput(Box::new(BashRec {
                 output: (!bash.output.is_empty()).then(|| preview(&bash.output, at)),
-                errors: (!bash.errors.is_empty()).then(|| preview(&bash.errors, at)),
+                // Its own whole: `part` says which of the line's two a payload is.
+                errors: (!bash.errors.is_empty()).then(|| {
+                    let source = PayloadRef {
+                        part: Some(1),
+                        ..at
+                    };
+                    preview(&bash.errors, source)
+                }),
             }));
         }
         let trimmed = text.trim_start();
@@ -2240,14 +2247,16 @@ pub(crate) fn command_output(text: &str) -> Option<&str> {
 pub const BASH_NAME: &str = "!";
 
 /// The line of a `!` command, if `text` is only its `<bash-input>` tag: a prompt that merely
-/// starts with one, or mentions one, stays a prompt.
+/// starts with one, or mentions one, stays a prompt. The CLI writes the line as typed, unescaped.
 fn bash_input(text: &str) -> Option<String> {
     let inner = text
         .trim()
         .strip_prefix("<bash-input>")?
         .strip_suffix("</bash-input>")?;
-    (!inner.contains("</bash-input>")).then(|| unescaped(inner.trim()))
+    Some(inner.trim().to_owned())
 }
+
+const LINE_BREAKS: [char; 2] = ['\r', '\n'];
 
 /// What a `!` command printed, read back from the CLI's tags.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -2257,7 +2266,10 @@ pub(crate) struct BashOutput {
 }
 
 /// A `!` command's output, if `text` is nothing but its tags: `<bash-stdout>`, `<bash-stderr>` and
-/// `<bash-exit-code>`, each optional. A prompt with words beside a tag stays a prompt.
+/// `<bash-exit-code>`, each optional. A prompt with words beside a tag stays a prompt. The CLI
+/// escapes what it puts in them, but for a `<persisted-output>` too large for the line, whose
+/// preview may hold anything: so a tag ends at its last closing, and that one is not unescaped.
+/// Only line breaks go from each end, since a first line's indent is the output's.
 pub(crate) fn bash_output(text: &str) -> Option<BashOutput> {
     let mut read = BashOutput::default();
     let mut exit: Option<String> = None;
@@ -2270,8 +2282,16 @@ pub(crate) fn bash_output(text: &str) -> Option<BashOutput> {
             .iter()
             .find_map(|n| Some((*n, rest.strip_prefix(&format!("<{n}>"))?)))?;
         let close = format!("</{name}>");
-        let end = after.find(&close)?;
-        let inner = unescaped(after[..end].trim());
+        let end = after.rfind(&close)?;
+        let raw = after[..end].trim_matches(LINE_BREAKS);
+        let inner = match raw.strip_prefix("<persisted-output>") {
+            Some(kept) => kept
+                .strip_suffix("</persisted-output>")
+                .unwrap_or(kept)
+                .trim_matches(LINE_BREAKS)
+                .to_owned(),
+            None => unescaped(raw),
+        };
         match name {
             "bash-stdout" => read.output = inner,
             "bash-stderr" => read.errors = inner,
@@ -2279,11 +2299,10 @@ pub(crate) fn bash_output(text: &str) -> Option<BashOutput> {
         }
         rest = after[end + close.len()..].trim_start();
     }
+    // First, so that a long stderr's cut cannot take it.
     if let Some(code) = exit.filter(|code| code != "0" && !code.is_empty()) {
-        if !read.errors.is_empty() {
-            read.errors.push('\n');
-        }
-        read.errors.push_str(&format!("Exit code {code}"));
+        let sep = if read.errors.is_empty() { "" } else { "\n" };
+        read.errors = format!("Exit code {code}{sep}{}", read.errors);
     }
     Some(read)
 }

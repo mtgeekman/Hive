@@ -298,7 +298,10 @@ fn read_session(file: &Path) -> io::Result<SessionRead> {
                 }
             }
             ItemBody::Prompt(prompt) => sources.extend(prompt.attachments.iter().map(|a| a.source)),
-            ItemBody::Command(command) => sources.extend(command.output.as_ref().map(|o| o.source)),
+            ItemBody::Command(command) => {
+                sources.extend(command.output.as_ref().map(|o| o.source));
+                sources.extend(command.errors.as_ref().map(|o| o.source));
+            }
             _ => {}
         }
     }

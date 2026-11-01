@@ -259,7 +259,7 @@ fn a_bang_command_is_one_row_and_not_a_message() {
             Some("b1"),
             "<bash-stdout>To https://gitlab.example/x.git\n   a2900b5..fdd6cd1  main -&gt; main</bash-stdout><bash-stderr></bash-stderr>",
         ),
-        user("b3", Some("b2"), "<bash-input>false &gt; x</bash-input>"),
+        user("b3", Some("b2"), "<bash-input>false > x</bash-input>"),
         user(
             "b4",
             Some("b3"),
@@ -292,7 +292,7 @@ fn a_bang_command_is_one_row_and_not_a_message() {
     assert!(bodies[0]["errors"].is_null());
     assert!(bodies[1]["output"].is_null());
     assert_eq!(bodies[1]["args"], "false > x");
-    assert_eq!(bodies[1]["errors"]["text"], "a <b> &gt;\nExit code 1");
+    assert_eq!(bodies[1]["errors"]["text"], "Exit code 1\na <b> &gt;");
     assert_eq!(bodies[2]["output"]["text"], "fine");
     assert!(
         bodies[2]["errors"].is_null(),
@@ -308,6 +308,66 @@ fn a_bang_command_is_one_row_and_not_a_message() {
     assert_eq!(
         open.payload(output.source).unwrap(),
         Payload::Text { text: output.text }
+    );
+}
+
+/// Review 1, 3, 5, 6: the lines as the CLI's own writer makes them (2.1.316's source): the input
+/// raw; stdout and stderr escaped, but a persisted output's stdout not; each block's first line
+/// keeping its indent; and stdout and stderr each with a whole of its own.
+#[test]
+fn a_bang_commands_lines_read_as_the_cli_writes_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user = |uuid: &str, parent: Option<&str>, content: &str| {
+        let mut l = envelope("user", uuid, parent);
+        l["message"] = json!({"role": "user", "content": content});
+        line(l)
+    };
+    let text = [
+        user("a1", None, "<bash-input>grep '&gt;' page.html</bash-input>"),
+        user("a2", Some("a1"), "<bash-stdout> M a.rs\n M b.rs\n</bash-stdout><bash-stderr></bash-stderr>"),
+        user("b1", Some("a2"), "<bash-input>grep '</bash-input>' x</bash-input>"),
+        user(
+            "b2",
+            Some("b1"),
+            "<bash-stdout><persisted-output>\nOutput too large, saved.\nPreview: a &lt; b </bash-stdout> c\n</persisted-output></bash-stdout><bash-stderr>warned</bash-stderr>",
+        ),
+    ]
+    .concat();
+    let path = write(tmp.path(), &text);
+    let open = OpenTranscript::open(&path).unwrap();
+    let items = open.model().items();
+    assert_eq!(items.len(), 2, "{items:?}");
+    let command = |at: usize| match &items[at].body {
+        ItemBody::Command(c) => c.clone(),
+        other => panic!("not a command: {other:?}"),
+    };
+    let (first, second) = (command(0), command(1));
+    assert_eq!(
+        first.args, "grep '&gt;' page.html",
+        "the input is not escaped"
+    );
+    assert_eq!(
+        first.output.unwrap().text,
+        " M a.rs\n M b.rs",
+        "its indent stays"
+    );
+    assert_eq!(second.args, "grep '</bash-input>' x");
+    let output = second.output.unwrap();
+    assert_eq!(
+        output.text, "Output too large, saved.\nPreview: a &lt; b </bash-stdout> c",
+        "a persisted output is not unescaped, and its wrapper goes"
+    );
+    let errors = second.errors.unwrap();
+    assert_eq!(errors.text, "warned");
+    assert_eq!(
+        open.payload(output.source).unwrap(),
+        Payload::Text { text: output.text },
+        "stdout's whole is stdout"
+    );
+    assert_eq!(
+        open.payload(errors.source).unwrap(),
+        Payload::Text { text: errors.text },
+        "stderr's whole is stderr"
     );
 }
 
