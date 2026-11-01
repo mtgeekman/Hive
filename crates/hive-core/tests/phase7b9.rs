@@ -87,20 +87,24 @@ fn a_failed_save_dismissed_says_so_again_at_the_next_failure() {
         ),
     )
     .unwrap();
-    let blocker = r.tmp.path().join("blocker");
-    fs::write(&blocker, "a file where a folder should be").unwrap();
-    let mut state = State::open(
-        ClaudeRoot::at(r.tmp.path().join("claude")),
-        &blocker.join("Hive"),
-    );
-    let notice = state.overview().layout_notice.expect("a notice");
+    // Opened with its folder there, then a file in the folder's place: only the saves fail. A file
+    // there from the start would fail the load too, which Linux tells from a folder not yet made
+    // (ENOTDIR, not NotFound), so that the layout would open refusing to save and never try.
+    let folder = r.tmp.path().join("Hive-gone");
+    let mut state = State::open(ClaudeRoot::at(r.tmp.path().join("claude")), &folder);
+    assert_eq!(state.overview().layout_notice, None);
+    fs::remove_dir_all(&folder).unwrap();
+    fs::write(&folder, "a file where a folder should be").unwrap();
+    let notice = state.set_hidden("E:\\p", true).layout_notice;
+    let notice = notice.expect("the save failed");
+    assert!(notice.contains("could not be saved"), "{notice}");
     let mut again = state.dismiss_notice(&notice);
     while let Some(next) = again.layout_notice.clone() {
         again = state.dismiss_notice(&next);
     }
     assert_eq!(again.layout_notice, None);
     // The next change's save fails too.
-    let notice = state.set_hidden("E:\\p", true).layout_notice;
+    let notice = state.set_hidden("E:\\p", false).layout_notice;
     assert!(notice.is_some_and(|n| n.contains("could not be saved")));
 }
 
