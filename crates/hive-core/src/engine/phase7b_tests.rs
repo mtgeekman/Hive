@@ -272,6 +272,142 @@ fn a_typed_model_command_is_read_when_its_turn_ends() {
     assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
 }
 
+/// 7b.13, item 116: as p40 recorded it (2.1.311), a `/model` typed while a turn runs is run after
+/// that turn's result, with a result of its own: read at the first, `get_settings` still says the
+/// old model, so the read goes on to the next.
+#[test]
+fn a_model_typed_during_a_turn_is_read_after_its_own_result() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    s.prompt(hive_protocol::UserInput::text("Count"), now);
+    s.on_event(
+        parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#),
+        now,
+    );
+    assert!(s.working());
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-sonnet-5"),
+        now,
+    );
+
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    let first = requests(&s.on_event(parse(result), now));
+    assert_eq!(first[0].0, "get_settings");
+    s.on_event(
+        control_reply(&first[0].1, Some(running("claude-haiku-5-5"))),
+        now,
+    );
+    assert_eq!(s.state.typed_model, None, "the command has not run yet");
+
+    let second = requests(&s.on_event(parse(result), now));
+    assert_eq!(second[0].0, "get_settings");
+    s.on_event(
+        control_reply(&second[0].1, Some(running("claude-sonnet-5"))),
+        now,
+    );
+    assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
+    assert_eq!(s.state.model.as_deref(), Some("claude-sonnet-5"));
+
+    // Read and found: the next turn's end asks nothing.
+    assert!(requests(&s.on_event(parse(result), now)).is_empty());
+}
+
+/// 7b.13, item 116: a message sent before it may or may not have a turn of its own, so the reads
+/// allow for one; once the model is found, the turns after it are not read.
+#[test]
+fn a_model_found_ends_the_reads_a_message_before_it_allowed_for() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    s.prompt(hive_protocol::UserInput::text("Count"), now);
+    s.on_event(
+        parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#),
+        now,
+    );
+    s.prompt(hive_protocol::UserInput::text("and more"), now);
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-sonnet-5"),
+        now,
+    );
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    let first = requests(&s.on_event(parse(result), now));
+    s.on_event(
+        control_reply(&first[0].1, Some(running("claude-haiku-5-5"))),
+        now,
+    );
+    let second = requests(&s.on_event(parse(result), now));
+    s.on_event(
+        control_reply(&second[0].1, Some(running("claude-sonnet-5"))),
+        now,
+    );
+    assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
+    assert!(requests(&s.on_event(parse(result), now)).is_empty());
+}
+
+/// 7b.13, item 116: the reads stop when the command's turn has passed, found or not: a `/model`
+/// that changes nothing does not read at every turn after it.
+#[test]
+fn a_model_typed_during_a_turn_that_changes_nothing_stops_being_read() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    s.prompt(hive_protocol::UserInput::text("Count"), now);
+    s.on_event(
+        parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#),
+        now,
+    );
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-haiku-5-5"),
+        now,
+    );
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    for _ in 0..2 {
+        let read = requests(&s.on_event(parse(result), now));
+        assert_eq!(read[0].0, "get_settings");
+        s.on_event(
+            control_reply(&read[0].1, Some(running("claude-haiku-5-5"))),
+            now,
+        );
+    }
+    assert!(requests(&s.on_event(parse(result), now)).is_empty());
+    assert_eq!(s.state.typed_model, None);
+}
+
+/// 7b.13, item 116: typed when nothing runs, its own result is the next, and one read does, as p38.
+#[test]
+fn a_model_typed_at_rest_is_read_once() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    typed_model(&mut s, "/model claude-haiku-5-5", "claude-haiku-5-5", now);
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    assert!(requests(&s.on_event(parse(result), now)).is_empty());
+}
+
+/// 7b.13, item 116: `/effort` shares the read, and the same timing.
+#[test]
+fn an_effort_typed_during_a_turn_is_read_after_its_own_result() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.prompt(hive_protocol::UserInput::text("Count"), now);
+    s.on_event(
+        parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#),
+        now,
+    );
+    s.prompt(hive_protocol::UserInput::text("/effort high"), now);
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    let settings = |effort: &str| json!({"effective": {}, "sources": [], "applied": {"model": null, "effort": effort}});
+    let first = requests(&s.on_event(parse(result), now));
+    s.on_event(control_reply(&first[0].1, Some(settings("medium"))), now);
+    assert_eq!(s.state.effort.as_deref(), Some("medium"));
+    let second = requests(&s.on_event(parse(result), now));
+    assert_eq!(second[0].0, "get_settings", "the command's own result");
+    s.on_event(control_reply(&second[0].1, Some(settings("high"))), now);
+    assert_eq!(s.state.effort.as_deref(), Some("high"));
+    assert!(requests(&s.on_event(parse(result), now)).is_empty());
+}
+
 #[test]
 fn only_the_model_command_reads_the_model_back() {
     let now = Instant::now();

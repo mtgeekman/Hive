@@ -39,6 +39,10 @@ use crate::layout::folder_name;
 const SKILL: &str = "---\nname: hive-probe\ndescription: Probe skill for the Hive Phase 0 spike. \
 Use when asked to run hive-probe.\n---\n\nReply with exactly: PROBE-SKILL-OK\n";
 
+/// The memory file p42 loads, so its context breakdown has one to list.
+const PROBE_MEMORY: &str = "This project is a sandbox for Hive's recordings.
+";
+
 /// The slow stand-in MCP server p26 starts from the sandbox (`node hive-slow-mcp.mjs`).
 const SLOW_MCP: &str = include_str!("../../../probes/assets/hive-slow-mcp.mjs");
 
@@ -442,7 +446,12 @@ pub(crate) fn prepare_sandbox(sandbox: &Path) -> Result<(), String> {
     let path = skill_dir.join("SKILL.md");
     fs::write(&path, SKILL).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     let path = sandbox.join("hive-slow-mcp.mjs");
-    fs::write(&path, SLOW_MCP).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    fs::write(&path, SLOW_MCP).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    // A memory file only p42 loads, by `--add-dir`: the other probes' sessions never see it.
+    let memory = sandbox.join("probe-memory");
+    fs::create_dir_all(&memory).map_err(|e| format!("cannot create {}: {e}", memory.display()))?;
+    let path = memory.join("CLAUDE.md");
+    fs::write(&path, PROBE_MEMORY).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 pub(crate) fn reset_sandbox(sandbox: &Path) -> Result<(), String> {
@@ -936,7 +945,7 @@ mod tests {
     fn probe_selection_and_the_whole_folder_rule() {
         let dir = repo().join("tools/probes");
         let all = select_probes(&dir, None).unwrap();
-        assert_eq!(all.len(), 32);
+        assert_eq!(all.len(), 35);
         // The newest tested version is recorded with every probe; an older one may lack the
         // probes added after it (2.1.296 has none from p27 on).
         let newest = hive_protocol::TESTED.iter().max().unwrap();

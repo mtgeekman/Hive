@@ -757,6 +757,72 @@ async fn remote_control_runs_as_p35_recorded_and_never_starts_a_process() {
     );
 }
 
+/// p40 (Phase 7b.13, item 116): a `/model` typed while a turn runs is run after that turn's result,
+/// and Hive's reads come in the order the recording's did; fake-claude ends on any other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_typed_during_a_turn_is_read_back_as_p40_recorded() {
+    let session = "675b7440-a34f-40da-897c-17fa901aec6f";
+    let mut rig = Rig::new(vec![replay_311("p40-model-mid-turn", session)], Some("[]"));
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(
+            target.clone(),
+            message("Count from 1 to 40, one number per line, with nothing else."),
+        )
+        .await
+        .unwrap();
+    rig.until("the turn to run", |r| {
+        r.states.get(session).is_some_and(|s| s.turn != Turn::Idle)
+    })
+    .await;
+    rig.engine
+        .send(target.clone(), message("/model claude-haiku-4-5-20251001"))
+        .await
+        .unwrap();
+    rig.until("the model read back", |r| {
+        r.states
+            .get(session)
+            .is_some_and(|s| s.typed_model.is_some())
+    })
+    .await;
+    assert_eq!(
+        rig.state(session).typed_model.as_deref(),
+        Some("claude-haiku-4-5-20251001")
+    );
+    assert_eq!(
+        rig.state(session).notice,
+        None,
+        "fake-claude saw the recorded order"
+    );
+}
+
+/// p41 (Phase 7b.13, item 116): the context asked for while a turn streams answers within it, and
+/// the turn ends as it would have.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_context_read_during_a_turn_answers_as_p41_recorded() {
+    let session = "7ddae124-09b9-4a1a-a18e-8e8c7715099f";
+    let mut rig = Rig::new(
+        vec![replay_311("p41-context-mid-turn", session)],
+        Some("[]"),
+    );
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(
+            target,
+            message("Count from 1 to 300, one number per line, with nothing else."),
+        )
+        .await
+        .unwrap();
+    rig.until("the turn to run", |r| {
+        r.states.get(session).is_some_and(|s| s.turn != Turn::Idle)
+    })
+    .await;
+    rig.engine.read_context(session).await.unwrap();
+    rig.until("the breakdown", |r| !r.contexts.is_empty()).await;
+    rig.until("the turn's end", |r| r.turns(session) == 1).await;
+    assert_eq!(rig.state(session).notice, None);
+}
+
 /// p38 (Phase 7b.9, item 55): a typed `/model` ends a turn of its own, Hive asks `get_settings`
 /// as the recording did, and the session on says which model it moved to.
 #[tokio::test(flavor = "multi_thread")]

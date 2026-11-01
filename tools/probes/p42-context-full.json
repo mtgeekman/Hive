@@ -1,0 +1,107 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--mcp-config",
+    "{\"mcpServers\":{\"hive-slow\":{\"command\":\"node\",\"args\":[\"hive-slow-mcp.mjs\"]}}}",
+    "--agents",
+    "{\"probe-helper\":{\"description\":\"A helper the probe names and never starts.\",\"prompt\":\"You help.\"}}",
+    "--add-dir",
+    "probe-memory",
+    "--setting-sources",
+    "project,local"
+  ],
+  "env": {
+    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1"
+  },
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "Phase 7b.13, item 116, from deferred/phase-07b3 item 7: a context whose memory files, MCP tools and agents are not empty, to record their shapes. The tool server takes 10 s to answer."
+    },
+    {
+      "sleep_ms": 12000
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "c1",
+        "request": {
+          "subtype": "get_context_usage"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "c1"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with the word: ok"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 120000,
+      "as": "r1"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "c2",
+        "request": {
+          "subtype": "get_context_usage"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "c2"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

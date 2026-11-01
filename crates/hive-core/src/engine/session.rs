@@ -81,10 +81,11 @@ pub(super) struct LiveSession {
     reading_effort: bool,
     /// A `get_context_usage` is on its way: another ask waits for its answer.
     reading_context: bool,
-    /// A message of this turn typed `/effort`: the level is read once the turn ends.
-    effort_typed: bool,
-    /// A typed `/model` was sent; when its turn ends, `get_settings` says what runs (probe p38).
-    model_typed: bool,
+    /// `/effort` was typed: the level is read at this many more turn ends, the last being its own.
+    effort_typed: u32,
+    /// `/model` was typed: `get_settings` says what runs (probe p38), read at this many more turn
+    /// ends, the last being its own, or until it is found (p40).
+    model_typed: u32,
     /// The `get_settings` on its way was asked for a typed `/model`.
     reading_typed_model: bool,
     /// Hive last asked for Remote Control off, the CLI refused to turn it on, or the bridge said it
@@ -137,8 +138,8 @@ impl LiveSession {
             changed: true,
             reading_effort: false,
             reading_context: false,
-            effort_typed: false,
-            model_typed: false,
+            effort_typed: 0,
+            model_typed: 0,
             reading_typed_model: false,
             remote_off: false,
             remote_unanswered_notice: None,
@@ -216,11 +217,18 @@ impl LiveSession {
 
     pub fn prompt(&mut self, input: hive_protocol::UserInput, now: Instant) -> Vec<Effect> {
         let uuid = input.uuid.clone().unwrap_or_default();
+        // A command typed while a turn runs runs after that turn's result, with a result of its
+        // own (p40): what it changed reads only at that one, past any message sent before it.
+        let results = if self.working() {
+            2 + self.state.sent.iter().filter(|s| s.joined_turn).count() as u32
+        } else {
+            1
+        };
         if input.text.trim_start().starts_with("/effort") {
-            self.effort_typed = true;
+            self.effort_typed = results;
         }
         if input.text.split_whitespace().next() == Some("/model") {
-            self.model_typed = true;
+            self.model_typed = results;
         }
         self.state.sent.push(SentPrompt {
             uuid,
@@ -507,11 +515,13 @@ impl LiveSession {
         if ends_turn {
             self.turn_ended(now);
             // A typed `/effort` changed the level in force (p30).
-            if std::mem::take(&mut self.effort_typed) {
+            if self.effort_typed > 0 {
+                self.effort_typed -= 1;
                 effects.extend(self.read_effort(now));
             }
             // So did a typed `/model` the model (p38). `/model` with no change reads as before.
-            if std::mem::take(&mut self.model_typed) {
+            if self.model_typed > 0 {
+                self.model_typed -= 1;
                 self.reading_typed_model = true;
                 effects.extend(self.read_effort(now));
             }
@@ -631,6 +641,8 @@ impl LiveSession {
                 {
                     self.state.model = Some(model.clone());
                     self.state.typed_model = Some(model);
+                    // Found: the turns after it need no read.
+                    self.model_typed = 0;
                 }
             }
             Reply::PermissionMode { mode } => {
@@ -1285,8 +1297,8 @@ impl LiveSession {
         self.state.effort = None;
         self.reading_effort = false;
         self.reading_context = false;
-        self.effort_typed = false;
-        self.model_typed = false;
+        self.effort_typed = 0;
+        self.model_typed = 0;
         self.reading_typed_model = false;
         self.state.typed_model = None;
         // Remote Control ran in the process: its remote session ended with it.
