@@ -303,6 +303,8 @@ impl SettingsStore {
         if settings.version < 6 {
             upgrade_previews(&mut settings);
         }
+        // A tab by now, or a project's that has gone; the next save writes none of it (item 118).
+        settings.previews.clear();
         let store = SettingsStore {
             dir: dir.to_owned(),
             settings,
@@ -455,6 +457,32 @@ mod tests {
         );
         assert!(s.hidden_sessions["p"].contains("s3"));
         assert_eq!(s.preview_tab_cap, Some(12));
+    }
+
+    /// 7b.13, item 118: what the old map held is a tab by now, or a project's that has gone, so it
+    /// is not kept, and the next save writes none of it.
+    #[test]
+    fn the_old_preview_addresses_go_once_read() {
+        for (version, kept) in [(5, 1), (6, 0), (8, 0)] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(
+                dir.path().join(FILE),
+                format!(r#"{{"version": {version}, "previews": {{"p": "http://localhost:1/"}}}}"#),
+            )
+            .unwrap();
+            let (mut store, _) = SettingsStore::load(dir.path());
+            assert!(store.settings().previews.is_empty(), "version {version}");
+            assert_eq!(
+                store.settings().preview_tabs.len(),
+                kept,
+                "version {version}"
+            );
+            store.change(|s| s.rail_open = true).unwrap();
+            let file: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(dir.path().join(FILE)).unwrap()).unwrap();
+            assert_eq!(file["previews"], serde_json::json!({}), "version {version}");
+            assert_eq!(file["previewTabs"].as_object().unwrap().len(), kept);
+        }
     }
 
     #[test]
