@@ -1205,6 +1205,50 @@ async fn stop_while_text_streams() {
     assert_eq!(rig.state(session).notice, None);
 }
 
+/// 7b.14, item 131: a UI that reloads in the middle of a stream reads the state from here, and went on
+/// from the last publish, so all the text since it was missing until the row landed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_state_a_reload_reads_holds_the_text_streamed_so_far() {
+    let session = "b2f13092-cd0b-4a3f-a2c8-a8bb314cc178";
+    let mut rig = Rig::new(vec![replay("p15b", "main", session)], Some("[]"));
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(target, message("Write a long story."))
+        .await
+        .unwrap();
+    rig.until("several deltas", |r| {
+        r.texts
+            .iter()
+            .filter(|d| d.session == session && !d.text.is_empty())
+            .count()
+            >= 3
+    })
+    .await;
+    let heard: String = rig
+        .texts
+        .iter()
+        .filter(|d| d.session == session && d.kind == "text")
+        .map(|d| d.text.as_str())
+        .collect();
+    let read = rig
+        .engine
+        .states()
+        .into_iter()
+        .find(|s| s.session == session)
+        .expect("its state");
+    let overlay = read.overlay.expect("a reply being written");
+    let text: String = overlay
+        .blocks
+        .iter()
+        .filter(|b| b.kind == "text")
+        .map(|b| b.text.as_str())
+        .collect();
+    assert!(
+        text.starts_with(&heard),
+        "read {text:?}, and {heard:?} had been streamed"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn images_text_files_and_pdfs_go_as_attachments() {
     let session = "2e7218f8-38d9-4661-900e-293067fac44a";

@@ -624,6 +624,32 @@ pub struct TextDelta {
     pub text: String,
 }
 
+impl TextDelta {
+    /// `overlay` with this delta in it, as the UI's `applyDeltas` has it: another reply's starts afresh.
+    fn apply(&self, overlay: &mut Option<Overlay>) {
+        let current = overlay.get_or_insert_with(|| Overlay {
+            message_id: self.message_id.clone(),
+            blocks: Vec::new(),
+        });
+        if current.message_id != self.message_id {
+            current.message_id = self.message_id.clone();
+            current.blocks.clear();
+        }
+        match current.blocks.iter_mut().find(|b| b.index == self.index) {
+            Some(block) => block.text.push_str(&self.text),
+            None => {
+                current.blocks.push(OverlayBlock {
+                    index: self.index,
+                    kind: self.kind.clone(),
+                    text: self.text.clone(),
+                    tool: self.tool.clone(),
+                });
+                current.blocks.sort_by_key(|b| b.index);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
