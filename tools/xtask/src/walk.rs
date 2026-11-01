@@ -368,6 +368,31 @@ mod tests {
         }
     }
 
+    /// A raw string's own quote closes nothing, and a comment opener after it is in the string.
+    #[test]
+    fn a_raw_strings_quote_closes_nothing() {
+        let lines = code_lines("let g = r#\"a\"/*\"#; x();\nscan(); /* c */", "rs");
+        assert_eq!(lines[0], "let g = r#\"a\"/*\"#; x();");
+        assert_eq!(lines[1], "scan(); ");
+    }
+
+    /// A lifetime's quote is no string, so a comment after it on the line is one.
+    #[test]
+    fn a_lifetime_hides_no_comment() {
+        assert_eq!(
+            code("fn f<'a>() { /* c */ x(); }", "rs"),
+            "fn f<'a>() {  x(); }"
+        );
+    }
+
+    /// A regular expression's `\/*` opens no comment, though a later `*/` would close one.
+    #[test]
+    fn an_escape_in_code_opens_no_comment() {
+        let lines = code_lines("const r = /\\/*x/;\nscan(); /* c */", "ts");
+        assert_eq!(lines[0], "const r = /\\/*x/;");
+        assert_eq!(lines[1], "scan(); ");
+    }
+
     /// A string over several lines hides no comment and is no comment.
     #[test]
     fn a_long_string_goes_on_over_its_lines() {
