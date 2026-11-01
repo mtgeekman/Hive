@@ -6,11 +6,14 @@
 // it under the line. Run types the line into the project's terminal, pressing Enter or not as the
 // dialog's "Run presses Enter" switch says for the project, and closes the dialog so the terminal shows. Esc closes
 // the row's menu, then the dialog, after anything over the window. A session proposes the same
-// changes through Hive's project tools.
+// changes through Hive's project tools. A handle on the row's left drags it to a new place (item
+// 122); the keyboard moves a row through the menu, so the handle takes no Tab stop.
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { movedPins, pinDrop } from "../chat/railRules";
 import { CopyButton } from "./CopyButton";
 import type { ProjectCommand } from "../generated/core";
+import { DRAG_THRESHOLD } from "../hive/geometry";
 import { useHive } from "../store";
 import { Tip } from "./Tip";
 import "./notes.css";
@@ -32,6 +35,85 @@ export function CommandsButton({ project }: { project: string }) {
 type Draft = { was: string | null; name: string; command: string; description: string };
 
 const NO_COMMANDS: ProjectCommand[] = [];
+
+/** A row's drag: `before` is the row it would land before, `null` the end, unset until it moves. */
+type RowDrag = { name: string; pointerId: number; startY: number; moved: boolean; before: string | null | undefined };
+
+/** How near the dialog's top or bottom a drag scrolls it, and how far each step. */
+const EDGE = 32;
+const EDGE_STEP = 12;
+const EDGE_EVERY_MS = 30;
+
+/** What a drag at height `y` scrolls a box from `top` to `bottom` by, at each step. */
+export function edgeStep(y: number, top: number, bottom: number): number {
+  if (y < top + EDGE) return -EDGE_STEP;
+  return y > bottom - EDGE ? EDGE_STEP : 0;
+}
+
+/**
+ * A row's handle drags it among the rows. Pointer events, as the rail and the tabs: HTML5 drag
+ * tests pass where the real window behaves otherwise. A row in the edit form is no place to land
+ * but is passed over, and rows move by name, which core keeps unique, so a change that arrives
+ * during the drag leaves the drop acting on the list as it then is.
+ */
+function useRowDrag(onDrop: (name: string, before: string | null) => void, onPress: () => void) {
+  const list = useRef<HTMLUListElement>(null);
+  const lastY = useRef(0);
+  const [drag, setDrag] = useState<RowDrag | null>(null);
+  const moved = drag?.moved === true;
+
+  const place = (y: number) => {
+    const rows = [...(list.current?.querySelectorAll<HTMLElement>(".command-row") ?? [])].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { key: el.dataset.name!, mid: r.top + r.height / 2 };
+    });
+    const before = pinDrop(rows, y);
+    setDrag((d) => (d && (!d.moved || d.before !== before) ? { ...d, moved: true, before } : d));
+  };
+
+  // The pointer may rest at the edge, where no event comes, so the scroll runs on a timer.
+  useEffect(() => {
+    if (!moved) return;
+    const box = list.current?.closest<HTMLElement>(".commands-dialog");
+    if (!box) return;
+    const tick = window.setInterval(() => {
+      const r = box.getBoundingClientRect();
+      const step = edgeStep(lastY.current, r.top, r.bottom);
+      if (step === 0) return;
+      box.scrollTop += step;
+      place(lastY.current);
+    }, EDGE_EVERY_MS);
+    return () => window.clearInterval(tick);
+  }, [moved]);
+
+  const handle = (name: string) => ({
+    onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
+      if (e.button !== 0) return;
+      onPress();
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // A synthetic pointer cannot be captured; the drag still follows its events.
+      }
+      setDrag({ name, pointerId: e.pointerId, startY: e.clientY, moved: false, before: undefined });
+    },
+    onPointerMove: (e: PointerEvent<HTMLButtonElement>) => {
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      lastY.current = e.clientY;
+      if (!drag.moved && Math.abs(e.clientY - drag.startY) < DRAG_THRESHOLD) return;
+      place(e.clientY);
+    },
+    onPointerUp: (e: PointerEvent<HTMLButtonElement>) => {
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      setDrag(null);
+      if (drag.moved && drag.before !== undefined) onDrop(drag.name, drag.before);
+    },
+    onPointerCancel: (e: PointerEvent<HTMLButtonElement>) => {
+      if (drag?.pointerId === e.pointerId) setDrag(null);
+    },
+  });
+  return { list, drag: moved ? drag : null, handle };
+}
 
 /**
  * The dialog, while it is open on `project`, over the window. Until the notes are read it only
@@ -102,6 +184,18 @@ function Dialog({ project, name }: { project: string; name: string }) {
     next.splice(at + by, 0, moved!);
     void save(next, pressEnter);
   };
+  const { list, drag, handle } = useRowDrag(
+    (dragged, before) => {
+      const order = commands.map((c) => c.name);
+      const next = movedPins(order, dragged, before);
+      if (next.every((n, i) => n === order[i])) return;
+      void save(
+        next.map((n) => commands.find((c) => c.name === n)!),
+        pressEnter,
+      );
+    },
+    () => setMenu(null),
+  );
   const fold = (command: string) =>
     setUnfolded((was) => {
       const next = new Set(was);
@@ -123,15 +217,22 @@ function Dialog({ project, name }: { project: string; name: string }) {
     >
       {problem !== null && <p className="notes-problem">{problem}</p>}
       {commands.length === 0 && draft?.was !== null && <p className="notes-empty">No commands yet.</p>}
-      <ul className="commands-rows" aria-label="Commands">
+      <ul ref={list} className={`commands-rows${drag?.before === null ? " drop-end" : ""}`} aria-label="Commands">
         {commands.map((c, i) =>
           draft !== null && draft.was === c.name ? (
             <li key={c.name}>
               <CommandForm draft={draft} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
             </li>
           ) : (
-            <li key={c.name} className="command-row" role="group" aria-label={`Command ${c.name}`}>
+            <li
+              key={c.name}
+              className={`command-row${drag?.name === c.name ? " dragging" : ""}${drag?.before === c.name ? " drop-before" : ""}`}
+              role="group"
+              aria-label={`Command ${c.name}`}
+              data-name={c.name}
+            >
               <div className="command-main">
+                <button type="button" className="command-handle" tabIndex={-1} aria-label={`Drag ${c.name} to reorder`} {...handle(c.name)} />
                 {c.description ? (
                   <Tip text={c.description}>
                     <button
