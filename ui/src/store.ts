@@ -1403,7 +1403,8 @@ export const useHive = create<HiveStore>()((set, get) => {
               takeTabs(project, tabs);
             },
             async (e: unknown) => {
-              addressSaves.delete(key);
+              // Past the limit a newer save may hold the tab's turn, which this one has no say in.
+              if (addressSaves.get(key) === saving) addressSaves.delete(key);
               // What was shown at once was refused: the tabs go back to what core holds. A tab
               // closed meanwhile refuses its save, and there is nothing to say.
               await get().loadPreviewTabs(project);

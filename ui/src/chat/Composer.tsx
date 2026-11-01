@@ -69,7 +69,7 @@ const showing = new Map<string, (holding: boolean) => void>();
 function giveBack(session: string, text: string, attached: Attached[]) {
   const holding = !typed.has(session);
   const since = typed.get(session);
-  typed.set(session, since ? `${text}\n\n${since}` : text);
+  typed.set(session, [text, since].filter(Boolean).join("\n\n"));
   if (attached.length > 0) kept.set(session, [...attached, ...(kept.get(session) ?? [])]);
   showing.get(session)?.(holding);
 }

@@ -155,6 +155,22 @@ describe("item 106: a refused message stays with what was typed since", () => {
     await waitFor(() => expect(attachments()).toMatch(/shot\.txt.*later\.txt/));
   });
 
+  test("review 5: a refused message that was only a file leaves no blank lines before the newer text", async () => {
+    let refuse = () => {};
+    fake.send = () => new Promise((_, no) => (refuse = () => no(new Error("no process"))));
+    await ready();
+    fireEvent.change(screen.getByLabelText("Attach files"), {
+      target: { files: [new File(["x"], "shot.txt", { type: "text/plain" })] },
+    });
+    await screen.findByRole("list", { name: "Attachments" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await away();
+    fireEvent.change(message(), { target: { value: "newer" } });
+    await act(async () => refuse());
+    await waitFor(() => expect(attachments()).toContain("shot.txt"));
+    expect(message().value).toBe("newer");
+  });
+
   test("with nothing typed since, the box holds the message alone", async () => {
     const refuse = await held();
     await away();
@@ -361,6 +377,25 @@ describe("item 113: a call that never answers holds its queue for 30 s at most",
       void useHive.getState().setPreviewTabUrl(project(), tab, "http://localhost:3000/only");
       await vi.advanceTimersByTimeAsync(PANE_CALL_MS * 3);
       expect(saves()).toHaveLength(1);
+    });
+
+    test("review 7: a refusal past the limit leaves the newer save's turn alone", async () => {
+      const tab = await aTab();
+      let refuse = (_: Error) => {};
+      fake.previewTabUrl = (...args) => {
+        fake.calls.push(`previewTabUrl ${args[2]}`);
+        return args[2].endsWith("/first") ? new Promise((_, no) => (refuse = no)) : never();
+      };
+      vi.useFakeTimers();
+      void useHive.getState().setPreviewTabUrl(project(), tab, "http://localhost:3000/first");
+      void useHive.getState().setPreviewTabUrl(project(), tab, "http://localhost:3000/second");
+      await vi.advanceTimersByTimeAsync(PANE_CALL_MS);
+      expect(saves().map((c) => c.split(" ")[1])).toContain("http://localhost:3000/second");
+      refuse(new Error("refused"));
+      await vi.advanceTimersByTimeAsync(0);
+      void useHive.getState().setPreviewTabUrl(project(), tab, "http://localhost:3000/third");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(saves().map((c) => c.split(" ")[1])).not.toContain("http://localhost:3000/third");
     });
 
     test("saves that answer say nothing, and the last is what core holds", async () => {
