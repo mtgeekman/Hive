@@ -14,6 +14,7 @@
 stages:
   - check
   - bench
+  - publish
 
 variables:
   RUST_IMAGE: docker.io/library/rust:1.95.0
@@ -93,3 +94,34 @@ check:windows:
     # A debug build reuses the test build's dependencies; it proves the shell builds and embeds
     # the frontend. Bundling (MSI, NSIS) is off.
     - npm run tauri -- build --debug --no-bundle
+
+# Pushes the history to GitHub with CLAUDE.md and .claude/ taken out of every commit, once every
+# job above has passed. It needs GH_TOKEN, a masked CI/CD variable: a GitHub token with write access
+# to the repository's contents. filter-repo gives the same commits the same ids on each run, so
+# each push adds to the last, and --prune deletes a branch or tag GitHub holds that GitLab does not.
+# git and python3 are on llama's host. No checkout: filter-repo works on a fresh mirror of its own,
+# in a folder that goes with the job.
+mirror:github:
+  stage: publish
+  tags: [fedora, podman]
+  resource_group: github-mirror
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+  variables:
+    GIT_STRATEGY: none
+    FILTER_REPO_VERSION: "2.47.0"
+    GITHUB_REPO: github.com/mtgeekman/Hive.git
+  script:
+    - |
+      set -euo pipefail
+      : "${GH_TOKEN:?GH_TOKEN is not set for this pipeline}"
+      scratch="$(mktemp -d)"
+      trap 'rm -rf "$scratch"' EXIT
+      python3 -m venv "$scratch/venv"
+      "$scratch/venv/bin/pip" install --quiet "git-filter-repo==$FILTER_REPO_VERSION"
+      git clone --mirror "$CI_REPOSITORY_URL" "$scratch/work"
+      cd "$scratch/work"
+      "$scratch/venv/bin/git-filter-repo" --invert-paths --path CLAUDE.md --path-glob '*/CLAUDE.md' --path .claude/
+      git push --prune "https://x-access-token:${GH_TOKEN}@${GITHUB_REPO}" \
+        'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
