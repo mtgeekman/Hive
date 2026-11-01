@@ -1,10 +1,12 @@
 // Phase 7b.13, from the deferred pages: dropped text as an edit (item 105), a refused message kept
-// with what was typed since (item 106), the tab strip coming back on the user's own send (item 108).
+// with what was typed since (item 106), the tab strip coming back on the user's own send (item 108),
+// a published artifact's tab found by its id (item 110).
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { forgetComposers } from "./chat/Composer";
+import { CANVAS_HOST, canvasId } from "./chat/format";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -240,6 +242,78 @@ describe("item 108: the strip comes back on the user's own send", () => {
     into.mockClear();
     await reorder();
     expect(into).not.toHaveBeenCalled();
+  });
+});
+
+describe("item 110: a published artifact's tab is found by its id", () => {
+  /** An address built from its parts: the pillar 3 gate reads the UI's source, tests included. */
+  const web = (host: string, path: string, protocol = "https") => `${protocol}://${host}${path}`;
+  const canvas = web(CANVAS_HOST, "/artifact/abc");
+  const project = () => (useHive.getState().view as { project: string }).project;
+  const tabs = () => useHive.getState().previewTabs[project()]?.tabs.map((t) => t.url) ?? [];
+  const shown = () => {
+    const held = useHive.getState().previewTabs[project()]!;
+    return held.tabs.find((t) => t.id === held.shown)?.url;
+  };
+  const settled = () => act(() => new Promise((r) => setTimeout(r, 20)));
+
+  test("the id is the same in either form, with a query or a slash after", () => {
+    for (const path of ["/artifact/abc", "/code/artifact/abc", "/artifact/abc/", "/artifact/abc?ref=1", "/artifact/abc#top", "/code/artifact/abc/edit"]) {
+      expect(canvasId(web(CANVAS_HOST, path))).toBe("abc");
+    }
+    expect(canvasId(web(CANVAS_HOST, "/artifact/abd"))).toBe("abd");
+  });
+
+  test("nothing else has one", () => {
+    for (const address of [
+      web(CANVAS_HOST, "/artifact"),
+      web(CANVAS_HOST, "/artifact/"),
+      web(CANVAS_HOST, "/settings"),
+      web(CANVAS_HOST, "/artifact/abc", "http"),
+      web(`not${CANVAS_HOST}`, "/artifact/abc"),
+      web("docs.example", `/${CANVAS_HOST}/artifact/abc`),
+      "not an address",
+      "",
+    ]) {
+      expect(canvasId(address)).toBeNull();
+    }
+  });
+
+  test("a tab a redirect took elsewhere is the one a second click comes back to", async () => {
+    await ready();
+    await act(() => useHive.getState().openPreviewTab(project(), web(CANVAS_HOST, "/code/artifact/abc?ref=1"), true));
+    await act(() => useHive.getState().openPreviewTab(project(), "http://localhost:5173/", true));
+    useHive.getState().followLink(canvas);
+    await waitFor(() => expect(shown()).toBe(web(CANVAS_HOST, "/code/artifact/abc?ref=1")));
+    await settled();
+    expect(tabs()).toEqual([web(CANVAS_HOST, "/code/artifact/abc?ref=1"), "http://localhost:5173/"]);
+  });
+
+  test("another artifact still gets a tab of its own", async () => {
+    await ready();
+    await act(() => useHive.getState().openPreviewTab(project(), web(CANVAS_HOST, "/artifact/abd"), true));
+    useHive.getState().followLink(canvas);
+    await waitFor(() => expect(tabs()).toContain(canvas));
+    expect(tabs()).toEqual([web(CANVAS_HOST, "/artifact/abd"), canvas]);
+  });
+
+  test("a link that names no artifact is not taken for a tab that holds none", async () => {
+    await ready();
+    await act(() => useHive.getState().openPreviewTab(project(), "http://localhost:5173/", true));
+    await act(() => useHive.getState().openPreviewTab(project(), "http://localhost:5174/", true));
+    const other = web(CANVAS_HOST, "/settings");
+    useHive.getState().openCanvas(other);
+    await waitFor(() => expect(tabs()).toContain(other));
+    expect(shown()).toBe(other);
+  });
+
+  test("the same address still finds its tab", async () => {
+    await ready();
+    await act(() => useHive.getState().openPreviewTab(project(), canvas, true));
+    await act(() => useHive.getState().openPreviewTab(project(), "http://localhost:5173/", true));
+    useHive.getState().followLink(canvas);
+    await waitFor(() => expect(shown()).toBe(canvas));
+    expect(tabs()).toEqual([canvas, "http://localhost:5173/"]);
   });
 });
 

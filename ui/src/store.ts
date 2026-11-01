@@ -6,7 +6,7 @@
 // project's Focus view as last read; from Phase 7, each project's terminal and the dock.
 
 import { create } from "zustand";
-import { isCanvas } from "./chat/format";
+import { canvasId, isCanvas } from "./chat/format";
 import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, needsYou, onWay, targetFor } from "./chat/live";
 import {
   type AttachmentRef,
@@ -1608,7 +1608,8 @@ export const useHive = create<HiveStore>()((set, get) => {
       nextPreviewLoad(async () => {
         if (!get().previewTabs[project]) await get().loadPreviewTabs(project);
         const held = get().previewTabs[project];
-        const there = held?.tabs.find((t) => t.url === wanted);
+        const artifact = canvasId(wanted);
+        const there = artifact === null ? undefined : held?.tabs.find((t) => canvasId(t.url) === artifact);
         if (there) await get().switchPreviewTab(project, there.id);
         else if (held && shownTab(get(), project)?.url && held.tabs.length < held.cap) await get().openPreviewTab(project, wanted, true);
         else await loadInPreview(project, wanted);

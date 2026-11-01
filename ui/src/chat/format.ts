@@ -37,14 +37,24 @@ export function tokens(count: number): string {
 export const CANVAS_HOST = "claude.ai";
 const CANVAS_PATHS = ["/artifact/", "/code/artifact/"];
 
-/** Whether a link is to a published artifact, which opens beside the session. */
-export function isCanvas(url: string): boolean {
+/**
+ * The published artifact a link names, in whichever form it takes, or `null` when it names none. A
+ * tab holds where its page ended up, which a redirect may have changed (7b.13, item 110).
+ */
+export function canvasId(url: string): string | null {
   try {
     const { protocol, hostname, pathname } = new URL(url);
-    return protocol === "https:" && hostname === CANVAS_HOST && CANVAS_PATHS.some((path) => pathname.startsWith(path) && pathname.length > path.length);
+    if (protocol !== "https:" || hostname !== CANVAS_HOST) return null;
+    const path = CANVAS_PATHS.find((p) => pathname.startsWith(p));
+    return path === undefined ? null : pathname.slice(path.length).split("/")[0] || null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Whether a link is to a published artifact, which opens beside the session. */
+export function isCanvas(url: string): boolean {
+  return canvasId(url) !== null;
 }
 
 /** Whether two paths name one file as Windows compares them: core's `same_path`. */
