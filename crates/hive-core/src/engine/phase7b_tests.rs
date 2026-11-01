@@ -508,6 +508,109 @@ fn a_typed_models_read_that_fails_does_not_mark_the_next_read() {
     assert_eq!(s.state.typed_model, None, "this read was not the command's");
 }
 
+/// 7b.14, item 137: as p43 recorded it (2.1.316), two messages sent before the first `init` each have
+/// a result of their own, so a command after them is read at the third.
+#[test]
+fn a_model_typed_after_two_messages_before_init_is_read_at_its_own_result() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    s.prompt(hive_protocol::UserInput::text("first"), now);
+    s.prompt(hive_protocol::UserInput::text("second"), now);
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-sonnet-5"),
+        now,
+    );
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    for _ in 0..2 {
+        let read = requests(&s.on_event(parse(result), now));
+        assert_eq!(read[0].0, "get_settings");
+        s.on_event(
+            control_reply(&read[0].1, Some(running("claude-haiku-5-5"))),
+            now,
+        );
+    }
+    assert_eq!(s.state.typed_model, None, "it has not run yet");
+    let own = requests(&s.on_event(parse(result), now));
+    assert_eq!(own[0].0, "get_settings", "its own result is read");
+    s.on_event(
+        control_reply(&own[0].1, Some(running("claude-sonnet-5"))),
+        now,
+    );
+    assert_eq!(s.state.typed_model.as_deref(), Some("claude-sonnet-5"));
+    assert!(requests(&s.on_event(parse(result), now)).is_empty());
+}
+
+/// 7b.14, item 136: a `/effort` typed between a turn's result and a queued `/model`'s own still has
+/// that one result to come before its own (p43).
+#[test]
+fn an_effort_typed_in_the_gap_before_a_queued_models_result_is_read_at_its_own() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.prompt(hive_protocol::UserInput::text("Count"), now);
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-sonnet-5"),
+        now,
+    );
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    let first = requests(&s.on_event(parse(result), now));
+    s.on_event(control_reply(&first[0].1, Some(settings("high"))), now);
+    s.prompt(hive_protocol::UserInput::text("/effort low"), now);
+    let second = requests(&s.on_event(parse(result), now));
+    s.on_event(control_reply(&second[0].1, Some(settings("high"))), now);
+    let own = requests(&s.on_event(parse(result), now));
+    assert_eq!(own[0].0, "get_settings", "its own result is read");
+    s.on_event(control_reply(&own[0].1, Some(settings("low"))), now);
+    assert_eq!(s.state.effort.as_deref(), Some("low"));
+}
+
+/// A turn Hive did not start, from the other device: the command still waits for that turn's result.
+#[test]
+fn a_model_typed_during_a_turn_hive_did_not_start_is_read_after_its_own_result() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    s.on_event(
+        parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#),
+        now,
+    );
+    assert!(s.working());
+    s.prompt(
+        hive_protocol::UserInput::text("/model claude-sonnet-5"),
+        now,
+    );
+    let result = r#"{"type":"result","subtype":"success"}"#;
+    let first = requests(&s.on_event(parse(result), now));
+    s.on_event(
+        control_reply(&first[0].1, Some(running("claude-haiku-5-5"))),
+        now,
+    );
+    let own = requests(&s.on_event(parse(result), now));
+    assert_eq!(own[0].0, "get_settings");
+}
+
+/// Stop ends what runs, and what was queued behind it may never have a result: what is owed goes down
+/// to that one, so a later command is not read at turns long past it.
+#[test]
+fn a_stop_leaves_one_result_owed_at_most() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.prompt(hive_protocol::UserInput::text("one"), now);
+    s.on_event(
+        parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#),
+        now,
+    );
+    s.prompt(hive_protocol::UserInput::text("two"), now);
+    s.prompt(hive_protocol::UserInput::text("three"), now);
+    s.interrupt(now).unwrap();
+    let result = r#"{"type":"result","subtype":"error_during_execution"}"#;
+    s.on_event(parse(result), now);
+    s.state.model = Some("claude-haiku-5-5".into());
+    typed_model(&mut s, "/model claude-haiku-5-5", "claude-haiku-5-5", now);
+    let done = r#"{"type":"result","subtype":"success"}"#;
+    assert!(requests(&s.on_event(parse(done), now)).is_empty());
+}
+
 /// Re-review finding 7: a message refused has no turn to come, so a command typed next is at rest.
 #[test]
 fn a_refusal_leaves_no_turn_owed() {

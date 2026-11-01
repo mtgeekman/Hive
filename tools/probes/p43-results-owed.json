@@ -1,0 +1,141 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "Phase 7b.14, item 137, from deferred/phase-07b13 item 2: two messages sent before the first init. Does each have a result of its own?"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with the word: first"
+        }
+      }
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with the word: second"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 120000,
+      "as": "cold1"
+    },
+    {
+      "sleep_ms": 15000
+    },
+    {
+      "note": "Item 136, from deferred/phase-07b13 item 1: a /effort typed in the gap between a turn's result and a queued /model's own. How many results follow?"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Count from 1 to 40, one number per line, with nothing else."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "stream_event"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "/model claude-haiku-4-5-20251001"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 120000,
+      "as": "gap1"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "/effort low"
+        }
+      }
+    },
+    {
+      "sleep_ms": 8000
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "s1",
+        "request": {
+          "subtype": "get_settings"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "s1"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

@@ -86,8 +86,9 @@ pub(super) struct LiveSession {
     /// `/model` was typed: `get_settings` says what runs (probe p38), read at this many more turn
     /// ends, the last being its own, or until it is found (p40).
     model_typed: u32,
-    /// A message was sent whose turn has not ended: from its send to its `init`, `working` says no.
-    turn_owed: bool,
+    /// The results still to come of messages sent: each has one of its own, sent before the first
+    /// `init` or during a turn (p40, p43). From a send to its `init`, `working` says no.
+    results_owed: u32,
     /// A typed command's read found one on its way: another goes when that one is answered.
     read_again: bool,
     /// The `get_settings` on its way was asked for a typed `/model`.
@@ -147,7 +148,7 @@ impl LiveSession {
             reading_context: false,
             effort_typed: 0,
             model_typed: 0,
-            turn_owed: false,
+            results_owed: 0,
             read_again: false,
             reading_typed_model: false,
             remote_off: false,
@@ -223,7 +224,7 @@ impl LiveSession {
         self.state.notice = Some(why);
         self.state.refused = refusal;
         // Nothing sent to it will have a turn.
-        self.turn_owed = false;
+        self.results_owed = 0;
         self.effort_typed = 0;
         self.model_typed = 0;
         self.changed = true;
@@ -232,13 +233,13 @@ impl LiveSession {
     pub fn prompt(&mut self, input: hive_protocol::UserInput, now: Instant) -> Vec<Effect> {
         let uuid = input.uuid.clone().unwrap_or_default();
         // A command typed while a turn runs runs after that turn's result, with a result of its
-        // own (p40): what it changed reads only at that one, past any message sent before it.
-        let results = if self.working() || self.turn_owed {
-            2 + self.state.sent.iter().filter(|s| s.joined_turn).count() as u32
-        } else {
-            1
-        };
-        self.turn_owed = true;
+        // own (p40): what it changed reads only at that one, past any message sent before it (p43).
+        // A turn Hive did not start, from the other device, owes one too.
+        if self.working() {
+            self.results_owed = self.results_owed.max(1);
+        }
+        self.results_owed += 1;
+        let results = self.results_owed;
         if input.text.trim_start().starts_with("/effort") {
             self.effort_typed = results;
         }
@@ -337,6 +338,8 @@ impl LiveSession {
             return Err("Nothing is running.".into());
         }
         self.last_used = now;
+        // What runs ends; what was queued behind it may never have a result.
+        self.results_owed = self.results_owed.min(1);
         Ok(vec![self.ask(Request::Interrupt, now)])
     }
 
@@ -556,7 +559,7 @@ impl LiveSession {
 
     fn turn_ended(&mut self, now: Instant) {
         self.state.turn = Turn::Idle;
-        self.turn_owed = false;
+        self.results_owed = self.results_owed.saturating_sub(1);
         self.state.turns += 1;
         // A request the CLI made in this turn is no longer waited on; one from a subagent still
         // running in the background is (review R4).
@@ -1374,7 +1377,7 @@ impl LiveSession {
         self.reading_context = false;
         self.effort_typed = 0;
         self.model_typed = 0;
-        self.turn_owed = false;
+        self.results_owed = 0;
         self.read_again = false;
         self.reading_typed_model = false;
         self.state.typed_model = None;
