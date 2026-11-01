@@ -152,6 +152,14 @@ export function viewProject(view: View): string | null {
 }
 
 /** The key a payload or patch is kept under: its session and where it is on disk. */
+/** The cards that have typed their line: a run not yet typed, about to be replaced or dropped, has not. */
+function withoutPending(state: Pick<HiveStore, "terminalRun" | "typedCards">): Record<string, true> {
+  const typedCards = { ...state.typedCards };
+  const card = state.terminalRun?.card;
+  if (card !== undefined) delete typedCards[card];
+  return typedCards;
+}
+
 export function sourceKey(session: string, source: PayloadRef): string {
   const part = source.part === undefined ? "" : `|${source.part}`;
   return `${session}|${source.offset}|${source.block}${part}`;
@@ -1904,7 +1912,11 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     runCommand(project, line, pressEnter) {
       const data = pressEnter ? `${line}\r` : line;
-      set({ dockOpen: true, terminalRun: { project, data, serial: ++runs, started: false } });
+      set({
+        dockOpen: true,
+        terminalRun: { project, data, serial: ++runs, started: false },
+        typedCards: withoutPending(get()),
+      });
     },
     setTop(session, pos) {
       if (get().tops[session] !== pos) set({ tops: { ...get().tops, [session]: pos } });
@@ -1941,15 +1953,13 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({
         dockOpen: true,
         terminalRun: { project, data: line, serial: ++runs, started: false, card },
-        typedCards: { ...get().typedCards, [card]: true },
+        typedCards: { ...withoutPending(get()), [card]: true },
       });
     },
     runFailed(serial) {
       const run = get().terminalRun;
       if (run?.serial !== serial) return;
-      const typedCards = { ...get().typedCards };
-      if (run.card !== undefined) delete typedCards[run.card];
-      set({ terminalRun: null, typedCards });
+      set({ terminalRun: null, typedCards: withoutPending(get()) });
     },
   };
 });

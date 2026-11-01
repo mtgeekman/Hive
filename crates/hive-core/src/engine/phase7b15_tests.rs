@@ -37,8 +37,13 @@ fn a_permission_answered_on_the_other_device_takes_its_card_away() {
     assert!(s.state.needs_you());
     let request_id = s.state.cards[0].request_id.clone();
     let cancel = &recorded("control_cancel_request")[0];
+    s.changed = false;
     s.on_event(hive_protocol::parse(cancel), now);
     assert!(s.state.cards.is_empty(), "withdrawn");
+    assert!(
+        s.changed,
+        "and said: the UI and the badge read what is published"
+    );
     assert!(!s.state.needs_you());
     let late = s.answer(&request_id, Choice::Allow, now);
     assert!(late.is_err(), "a late click sends the CLI nothing");

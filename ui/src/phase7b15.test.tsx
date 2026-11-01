@@ -105,6 +105,24 @@ describe("Run on a proposed command's card (item 147)", () => {
     expect(useHive.getState().terminalRun).toBeNull();
   });
 
+  test("a run replaced before it was typed gives its card's Run back (third round 3)", () => {
+    show({ kind: "command", name: "test", before: was, after });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    act(() => useHive.getState().runCard("E:\\p", "other line", "r2"));
+    expect(screen.getByRole("button", { name: "Run" })).toBeTruthy();
+    expect(useHive.getState().typedCards).toEqual({ r2: true });
+    act(() => useHive.getState().runCommand("E:\\p", "from the dialog", true));
+    expect(useHive.getState().typedCards).toEqual({});
+  });
+
+  test("a run already typed keeps its card's Typed when another follows", () => {
+    show({ kind: "command", name: "test", before: was, after });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    act(() => useHive.getState().runDone(useHive.getState().terminalRun!.serial));
+    act(() => useHive.getState().runCard("E:\\p", "other line", "r2"));
+    expect(screen.getByRole("button", { name: "Typed" })).toBeTruthy();
+  });
+
   test("a new command has it, and a removal, the notes and the link do not", () => {
     const has = (change: Proposed) => {
       const { unmount } = show(change);

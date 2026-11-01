@@ -533,6 +533,7 @@ impl LiveSession {
             Event::ControlCancel { request_id } => {
                 self.state.cards.retain(|c| c.request_id != request_id);
                 self.waiting.remove(&request_id);
+                self.changed = true;
             }
             Event::System(system) => self.system(system, now),
             Event::Stream(line) if line.parent_tool_use_id.is_none() => {
