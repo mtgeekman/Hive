@@ -237,6 +237,61 @@ fn cmd(name: &str, line: &str) -> crate::notes::ProjectCommand {
         name: name.into(),
         command: line.into(),
         description: String::new(),
+        section: None,
+    }
+}
+
+/// Item 145: a change that names no section keeps the command's, one that names any takes it, and
+/// `list_commands` says it.
+#[test]
+fn a_proposal_with_no_section_keeps_the_commands() {
+    let (_dir, mut s, _, store) = with_notes("# Marigold");
+    let built = crate::notes::ProjectCommand {
+        section: Some("Build".into()),
+        ..cmd("build", "cargo build")
+    };
+    store
+        .lock()
+        .keep_commands(PROJECT, vec![built.clone()], true)
+        .unwrap();
+    let now = Instant::now();
+    let listed = s.on_event(project_call("c1", 2, "list_commands", json!({})), now);
+    assert!(
+        text_of(&replied(&listed, "c1")).contains(
+            "cargo build
+  Section: Build"
+        ),
+        "{listed:?}"
+    );
+    for (id, at, args, section) in [
+        (
+            "c2",
+            3,
+            json!({"name": "build", "command": "cargo b"}),
+            Some("Build"),
+        ),
+        (
+            "c3",
+            4,
+            json!({"name": "build", "command": "cargo b", "section": "Ship"}),
+            Some("Ship"),
+        ),
+        (
+            "c4",
+            5,
+            json!({"name": "build", "command": "cargo b", "section": ""}),
+            None,
+        ),
+        ("c5", 6, json!({"name": "new", "command": "x"}), None),
+    ] {
+        s.on_event(project_call(id, at, "propose_command", args), now);
+        let Some(Proposed::Command {
+            after: Some(after), ..
+        }) = s.state.proposals.last().map(|c| c.change.clone())
+        else {
+            panic!("no card for {id}");
+        };
+        assert_eq!(after.section.as_deref(), section, "{id}");
     }
 }
 

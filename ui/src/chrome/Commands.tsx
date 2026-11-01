@@ -7,12 +7,16 @@
 // dialog's "Run presses Enter" switch says for the project, and closes the dialog so the terminal shows. Esc closes
 // the row's menu, then the dialog, after anything over the window. A session proposes the same
 // changes through Hive's project tools. A handle on the row's left drags it to a new place (item
-// 122); the keyboard moves a row through the menu, so the handle takes no Tab stop.
+// 122); the keyboard moves a row through the menu, so the handle takes no Tab stop. Commands group
+// under sections (item 145, `commandGroups.ts`): a header folds, kept per project in the settings,
+// and drags and moves as a row does. A command changes section by a drag or by its form.
 
-import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { movedPins, pinDrop } from "../chat/railRules";
+import { type PointerEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { pinDrop } from "../chat/railRules";
+import { commandDropped, groupsOf, inOrder, inSection, rowKey, sectionKey, sectionMoved, sectionOf, sectionsOf } from "./commandGroups";
 import { CopyButton } from "./CopyButton";
 import type { ProjectCommand } from "../generated/core";
+import { COMMANDS_FOLD } from "../generated/core";
 import { DRAG_THRESHOLD } from "../hive/geometry";
 import { useHive } from "../store";
 import { Tip } from "./Tip";
@@ -32,9 +36,10 @@ export function CommandsButton({ project }: { project: string }) {
   );
 }
 
-type Draft = { was: string | null; name: string; command: string; description: string };
+type Draft = { was: string | null; name: string; command: string; description: string; section: string };
 
 const NO_COMMANDS: ProjectCommand[] = [];
+const NOTHING_FOLDED: string[] = [];
 
 /** A row's drag: `before` is the row it would land before, `null` the end, unset until it moves. */
 type RowDrag = { name: string; pointerId: number; startY: number; moved: boolean; before: string | null | undefined };
@@ -54,18 +59,18 @@ export function edgeStep(y: number, top: number, bottom: number): number {
  * A row's handle drags it among the rows. Pointer events, as the rail and the tabs: HTML5 drag
  * tests pass where the real window behaves otherwise. A row in the edit form is no place to land
  * but is passed over, and rows move by name, which core keeps unique, so a change that arrives
- * during the drag leaves the drop acting on the list as it then is.
+ * during the drag leaves the drop acting on the list as it then is. `places` picks what it may land
+ * before, each by its `data-drop`: a row's drag takes rows and headers, a section's only headers.
  */
-function useRowDrag(onDrop: (name: string, before: string | null) => void, onPress: () => void) {
-  const list = useRef<HTMLUListElement>(null);
+function useRowDrag(list: RefObject<HTMLUListElement | null>, places: string, onDrop: (name: string, before: string | null) => void, onPress: () => void) {
   const lastY = useRef(0);
   const [drag, setDrag] = useState<RowDrag | null>(null);
   const moved = drag?.moved === true;
 
   const place = (y: number) => {
-    const rows = [...(list.current?.querySelectorAll<HTMLElement>(".command-row") ?? [])].map((el) => {
+    const rows = [...(list.current?.querySelectorAll<HTMLElement>(places) ?? [])].map((el) => {
       const r = el.getBoundingClientRect();
-      return { key: el.dataset.name!, mid: r.top + r.height / 2 };
+      return { key: el.dataset.drop!, mid: r.top + r.height / 2 };
     });
     const before = pinDrop(rows, y);
     setDrag((d) => (d && (!d.moved || d.before !== before) ? { ...d, moved: true, before } : d));
@@ -84,7 +89,7 @@ function useRowDrag(onDrop: (name: string, before: string | null) => void, onPre
       place(lastY.current);
     }, EDGE_EVERY_MS);
     return () => window.clearInterval(tick);
-  }, [moved]);
+  }, [moved, list]);
 
   const handle = (name: string) => ({
     onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
@@ -112,7 +117,7 @@ function useRowDrag(onDrop: (name: string, before: string | null) => void, onPre
       if (drag?.pointerId === e.pointerId) setDrag(null);
     },
   });
-  return { list, drag: moved ? drag : null, handle };
+  return { drag: moved ? drag : null, handle };
 }
 
 /**
@@ -159,43 +164,56 @@ function Frame({ name, head, children }: { name: string; head?: ReactNode; child
 function Dialog({ project, name }: { project: string; name: string }) {
   const commands = useHive((s) => s.notes?.[project]?.commands) ?? NO_COMMANDS;
   const pressEnter = useHive((s) => s.notes?.[project]?.pressEnter ?? true);
+  const folded = useHive((s) => s.settings?.folded[project]) ?? NOTHING_FOLDED;
   const saveCommands = useHive((s) => s.saveCommands);
   const runCommand = useHive((s) => s.runCommand);
   const closeCommands = useHive((s) => s.closeCommands);
+  const setFolded = useHive((s) => s.setFolded);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [draft, setDraft] = useState<Draft | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const groups = groupsOf(commands);
+  const ordered = inOrder(groups);
+  const sections = sectionsOf(commands);
 
   const save = async (next: ProjectCommand[], enter: boolean) => {
     const refused = await saveCommands(project, next, enter);
     setProblem(refused);
     return refused === null;
   };
+  /** Saves an order, unless it is the one the dialog already shows. */
+  const reorder = (next: ProjectCommand[]) => {
+    if (JSON.stringify(next) !== JSON.stringify(ordered)) void save(next, pressEnter);
+  };
   const commit = async (d: Draft) => {
-    const made = { name: d.name.trim(), command: d.command.trim(), description: d.description.trim() };
-    const at = d.was === null ? -1 : commands.findIndex((c) => c.name === d.was);
-    const next = at < 0 ? [...commands, made] : commands.map((c, i) => (i === at ? made : c));
+    const made = inSection({ name: d.name.trim(), command: d.command.trim(), description: d.description.trim() }, d.section.trim() || null);
+    const at = d.was === null ? -1 : ordered.findIndex((c) => c.name === d.was);
+    const next = at < 0 ? [...ordered, made] : ordered.map((c, i) => (i === at ? made : c));
     if (await save(next, pressEnter)) setDraft(null);
   };
-  const move = (at: number, by: number) => {
-    const next = [...commands];
+  const move = (command: string, by: number) => {
+    const at = ordered.findIndex((c) => c.name === command);
+    const next = [...ordered];
     const [moved] = next.splice(at, 1);
     next.splice(at + by, 0, moved!);
     void save(next, pressEnter);
   };
-  const { list, drag, handle } = useRowDrag(
-    (dragged, before) => {
-      const order = commands.map((c) => c.name);
-      const next = movedPins(order, dragged, before);
-      if (next.every((n, i) => n === order[i])) return;
-      void save(
-        next.map((n) => commands.find((c) => c.name === n)!),
-        pressEnter,
-      );
-    },
-    () => setMenu(null),
+  const moveSection = (section: string, by: number) => {
+    const at = sections.indexOf(section);
+    const before = by < 0 ? sections[at - 1]! : (sections[at + 2] ?? null);
+    reorder(sectionMoved(commands, section, before));
+  };
+  const closeMenu = () => setMenu(null);
+  const rowDrag = useRowDrag(list, "[data-drop]", (dragged, before) => reorder(commandDropped(commands, dragged, before)), closeMenu);
+  const sectionDrag = useRowDrag(
+    list,
+    ".command-section",
+    (dragged, before) => reorder(sectionMoved(commands, dragged, before === null ? null : before.slice(sectionKey("").length))),
+    closeMenu,
   );
+  const landing = rowDrag.drag ? rowDrag.drag.before : sectionDrag.drag?.before;
   const fold = (command: string) =>
     setUnfolded((was) => {
       const next = new Set(was);
@@ -203,13 +221,104 @@ function Dialog({ project, name }: { project: string; name: string }) {
       return next;
     });
 
+  const row = (c: ProjectCommand, group: ProjectCommand[], at: number) =>
+    draft !== null && draft.was === c.name ? (
+      <li key={rowKey(c.name)}>
+        <CommandForm draft={draft} sections={sections} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
+      </li>
+    ) : (
+      <li
+        key={rowKey(c.name)}
+        className={`command-row${rowDrag.drag?.name === c.name || sectionDrag.drag?.name === sectionOf(c) ? " dragging" : ""}${landing === rowKey(c.name) ? " drop-before" : ""}`}
+        role="group"
+        aria-label={`Command ${c.name}`}
+        data-name={c.name}
+        data-drop={rowKey(c.name)}
+      >
+        <div className="command-main">
+          <button type="button" className="command-handle" tabIndex={-1} aria-label={`Drag ${c.name} to reorder`} {...rowDrag.handle(c.name)} />
+          {c.description ? (
+            <Tip text={c.description}>
+              <button type="button" className="command-chip mono" aria-expanded={unfolded.has(c.name)} onClick={() => fold(c.name)}>
+                {c.name}
+              </button>
+            </Tip>
+          ) : (
+            <span className="command-chip mono plain">{c.name}</span>
+          )}
+          <div className="command-line">
+            <pre className="card-subject mono" aria-label="Command line">
+              {c.command}
+            </pre>
+            <CopyCommand command={c.command} />
+          </div>
+          <Tip text="Run in the project's terminal">
+            <button
+              type="button"
+              className="button accent"
+              onClick={() => {
+                closeCommands();
+                runCommand(project, c.command, pressEnter);
+              }}
+            >
+              Run
+            </button>
+          </Tip>
+          <RowMenu
+            name={c.name}
+            open={menu === rowKey(c.name)}
+            setOpen={(on) => setMenu(on ? rowKey(c.name) : null)}
+            first={at === 0}
+            last={at === group.length - 1}
+            onEdit={() => setDraft({ was: c.name, name: c.name, command: c.command, description: c.description, section: sectionOf(c) ?? "" })}
+            onRemove={() => {
+              void save(
+                ordered.filter((other) => other.name !== c.name),
+                pressEnter,
+              );
+            }}
+            onMove={(by) => move(c.name, by)}
+          />
+        </div>
+        {c.description && unfolded.has(c.name) && <p className="command-description">{c.description}</p>}
+      </li>
+    );
+
+  const header = (section: string, count: number, open: boolean) => {
+    const at = sections.indexOf(section);
+    return (
+      <li
+        key={sectionKey(section)}
+        className={`command-section${sectionDrag.drag?.name === section ? " dragging" : ""}${landing === sectionKey(section) ? " drop-before" : ""}`}
+        role="group"
+        aria-label={`Section ${section}`}
+        data-section={section}
+        data-drop={sectionKey(section)}
+      >
+        <button type="button" className="command-handle" tabIndex={-1} aria-label={`Drag section ${section} to reorder`} {...sectionDrag.handle(section)} />
+        <button type="button" className="command-section-fold" aria-expanded={open} onClick={() => void setFolded(project, `${COMMANDS_FOLD}${section}`, open)}>
+          {section}
+          <span className="command-section-count">{count}</span>
+        </button>
+        <RowMenu
+          name={`section ${section}`}
+          open={menu === sectionKey(section)}
+          setOpen={(on) => setMenu(on ? sectionKey(section) : null)}
+          first={at === 0}
+          last={at === sections.length - 1}
+          onMove={(by) => moveSection(section, by)}
+        />
+      </li>
+    );
+  };
+
   return (
     <Frame
       name={name}
       head={
         <Tip text="Run types the command; with this on it also presses Enter">
           <label className="commands-enter">
-            <input type="checkbox" checked={pressEnter} onChange={(e) => void save(commands, e.target.checked)} />
+            <input type="checkbox" checked={pressEnter} onChange={(e) => void save(ordered, e.target.checked)} />
             Run presses Enter
           </label>
         </Tip>
@@ -217,79 +326,20 @@ function Dialog({ project, name }: { project: string; name: string }) {
     >
       {problem !== null && <p className="notes-problem">{problem}</p>}
       {commands.length === 0 && draft?.was !== null && <p className="notes-empty">No commands yet.</p>}
-      <ul ref={list} className={`commands-rows${drag?.before === null ? " drop-end" : ""}`} aria-label="Commands">
-        {commands.map((c, i) =>
-          draft !== null && draft.was === c.name ? (
-            <li key={c.name}>
-              <CommandForm draft={draft} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
-            </li>
-          ) : (
-            <li
-              key={c.name}
-              className={`command-row${drag?.name === c.name ? " dragging" : ""}${drag?.before === c.name ? " drop-before" : ""}`}
-              role="group"
-              aria-label={`Command ${c.name}`}
-              data-name={c.name}
-            >
-              <div className="command-main">
-                <button type="button" className="command-handle" tabIndex={-1} aria-label={`Drag ${c.name} to reorder`} {...handle(c.name)} />
-                {c.description ? (
-                  <Tip text={c.description}>
-                    <button
-                      type="button"
-                      className="command-chip mono"
-                      aria-expanded={unfolded.has(c.name)}
-                      onClick={() => fold(c.name)}
-                    >
-                      {c.name}
-                    </button>
-                  </Tip>
-                ) : (
-                  <span className="command-chip mono plain">{c.name}</span>
-                )}
-                <div className="command-line">
-                  <pre className="card-subject mono" aria-label="Command line">
-                    {c.command}
-                  </pre>
-                  <CopyCommand command={c.command} />
-                </div>
-                <Tip text="Run in the project's terminal">
-                  <button
-                    type="button"
-                    className="button accent"
-                    onClick={() => {
-                      closeCommands();
-                      runCommand(project, c.command, pressEnter);
-                    }}
-                  >
-                    Run
-                  </button>
-                </Tip>
-                <RowMenu
-                  name={c.name}
-                  open={menu === c.name}
-                  setOpen={(on) => setMenu(on ? c.name : null)}
-                  first={i === 0}
-                  last={i === commands.length - 1}
-                  onEdit={() => setDraft({ was: c.name, ...c })}
-                  onRemove={() => {
-                    void save(
-                      commands.filter((other) => other.name !== c.name),
-                      pressEnter,
-                    );
-                  }}
-                  onMove={(by) => move(i, by)}
-                />
-              </div>
-              {c.description && unfolded.has(c.name) && <p className="command-description">{c.description}</p>}
-            </li>
-          ),
-        )}
+      <ul ref={list} className={`commands-rows${landing === null ? " drop-end" : ""}`} aria-label="Commands">
+        {groups.flatMap((g) => {
+          const editing = draft !== null && g.commands.some((c) => c.name === draft.was);
+          const open = g.section === null || editing || !folded.includes(`${COMMANDS_FOLD}${g.section}`);
+          return [
+            ...(g.section === null ? [] : [header(g.section, g.commands.length, open)]),
+            ...(open ? g.commands.map((c, i) => row(c, g.commands, i)) : []),
+          ];
+        })}
       </ul>
       {draft !== null && draft.was === null ? (
-        <CommandForm draft={draft} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
+        <CommandForm draft={draft} sections={sections} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
       ) : (
-        <button type="button" className="button commands-add" onClick={() => setDraft({ was: null, name: "", command: "", description: "" })}>
+        <button type="button" className="button commands-add" onClick={() => setDraft({ was: null, name: "", command: "", description: "", section: "" })}>
           Add command
         </button>
       )}
@@ -304,8 +354,8 @@ function RowMenu(props: {
   setOpen: (open: boolean) => void;
   first: boolean;
   last: boolean;
-  onEdit: () => void;
-  onRemove: () => void;
+  onEdit?: () => void;
+  onRemove?: () => void;
   onMove: (by: number) => void;
 }) {
   const { open, setOpen } = props;
@@ -345,15 +395,15 @@ function RowMenu(props: {
   );
   return (
     <div className="command-more" ref={box}>
-      <Tip text="Edit, remove or move">
+      <Tip text={props.onEdit ? "Edit, remove or move" : "Move"}>
         <button type="button" className="button bare" aria-label={`More for ${props.name}`} aria-expanded={open} onClick={() => setOpen(!open)}>
           ...
         </button>
       </Tip>
       {open && (
-        <div className={`command-menu${props.last && !props.first ? " up" : ""}`} role="menu" aria-label={`Command ${props.name}`}>
-          {item("Edit", props.onEdit)}
-          {item("Remove", props.onRemove)}
+        <div className={`command-menu${props.last && !props.first ? " up" : ""}`} role="menu" aria-label={props.onEdit ? `Command ${props.name}` : props.name}>
+          {props.onEdit && item("Edit", props.onEdit)}
+          {props.onRemove && item("Remove", props.onRemove)}
           {item("Move up", () => props.onMove(-1), props.first)}
           {item("Move down", () => props.onMove(1), props.last)}
         </div>
@@ -373,11 +423,13 @@ function CopyCommand({ command }: { command: string }) {
 
 function CommandForm({
   draft,
+  sections,
   onChange,
   onSave,
   onCancel,
 }: {
   draft: Draft;
+  sections: string[];
   onChange: (draft: Draft) => void;
   onSave: () => void;
   onCancel: () => void;
@@ -403,6 +455,15 @@ function CommandForm({
           value={draft.command}
           onChange={(e) => onChange({ ...draft, command: e.target.value })}
         />
+      </label>
+      <label>
+        <span>Section</span>
+        <input list="command-sections" placeholder="None" value={draft.section} onChange={(e) => onChange({ ...draft, section: e.target.value })} />
+        <datalist id="command-sections">
+          {sections.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
       </label>
       <label>
         <span>What it is for</span>

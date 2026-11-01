@@ -336,13 +336,14 @@ impl State {
 
     /// Folds or unfolds part of the chat's right panel in a project (Phase 7b.7, items 39 and 40):
     /// the whole pane or one section ([`settings::PANEL_PARTS`]), kept per project across
-    /// restarts. Refused for a key that names no project or a part the panel lacks. The change
-    /// holds for this run even when the file cannot be written, which the error says.
+    /// restarts; or a section of the Commands dialog (item 145, [`settings::folds`]). Refused for a
+    /// key that names no project or a part neither has. The change holds for this run even when
+    /// the file cannot be written, which the error says.
     pub fn set_folded(&mut self, key: &str, part: &str, folded: bool) -> Result<Settings, String> {
         if !self.present().iter().any(|p| p == key) {
             return Err(format!("there is no project {key}"));
         }
-        if !settings::PANEL_PARTS.contains(&part) {
+        if !settings::folds(part) {
             return Err(format!("the right panel has no part {part}"));
         }
         let saved = self.settings.change(|s| {

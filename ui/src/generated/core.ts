@@ -15,6 +15,7 @@ export const COMPOSER_MAX = 2000;
 export const PREVIEW_WIDTH_MIN = 100;
 export const PREVIEW_WIDTH_MAX = 900;
 export const PREVIEW_WIDTH_DEFAULT = 450;
+export const COMMANDS_FOLD = "commands:";
 export const PANEL_PARTS = ["panel","session","jobs","calls","files"] as const;
 export type PanelPart = (typeof PANEL_PARTS)[number];
 
@@ -449,7 +450,8 @@ openSites: Array<string>,
 /**
  * Since version 5 (Phase 7b.7, items 39 and 40, decided 2026-10-28: per project): what of
  * the chat's right panel each project keeps folded, by project key: `panel`, the whole pane,
- * or one of its sections ([`PANEL_PARTS`]). A project with nothing folded is not listed.
+ * or one of its sections ([`PANEL_PARTS`]); or `commands:` and a section of the Commands
+ * dialog's name (item 145, [`folds`]). A project with nothing folded is not listed.
  */
 folded: { [key in string]: Array<string> }, 
 /**
@@ -541,7 +543,13 @@ commands: Array<ProjectCommand>,
  */
 pressEnter: boolean, };
 
-export type ProjectCommand = { name: string, command: string, description: string, };
+export type ProjectCommand = { name: string, command: string, description: string, 
+/**
+ * The section it shows under in the Commands dialog (version 3, item 145): free text, with
+ * none for a command at the top, under no header. A section is only this name on its
+ * commands, so one with no commands left is gone.
+ */
+section?: string, };
 
 export type Search = { hits: Array<SearchHit>, total: number, 
 /**

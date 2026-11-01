@@ -79,7 +79,8 @@ pub struct Settings {
     pub open_sites: BTreeSet<String>,
     /// Since version 5 (Phase 7b.7, items 39 and 40, decided 2026-10-28: per project): what of
     /// the chat's right panel each project keeps folded, by project key: `panel`, the whole pane,
-    /// or one of its sections ([`PANEL_PARTS`]). A project with nothing folded is not listed.
+    /// or one of its sections ([`PANEL_PARTS`]); or `commands:` and a section of the Commands
+    /// dialog's name (item 145, [`folds`]). A project with nothing folded is not listed.
     #[serde(default)]
     pub folded: BTreeMap<String, BTreeSet<String>>,
     /// Since version 6 (Phase 7b.8, item 46, decided 2026-10-29): each project's pinned session
@@ -128,6 +129,18 @@ pub const PREVIEW_TAB_CAP: u32 = 8;
 /// What of the chat's right panel folds (Phase 7b.7): the whole pane, then each of its sections
 /// (This session, Side jobs, Tool calls, Changed files).
 pub const PANEL_PARTS: &[&str] = &["panel", "session", "jobs", "calls", "files"];
+
+/// What starts a Commands dialog's section in [`Settings::folded`] (item 145).
+pub const COMMANDS_FOLD: &str = "commands:";
+
+/// Whether a project's `folded` may hold `part`: a part of the panel, or a section's name as
+/// [`crate::notes::check_section`] keeps one.
+pub fn folds(part: &str) -> bool {
+    PANEL_PARTS.contains(&part)
+        || part.strip_prefix(COMMANDS_FOLD).is_some_and(|section| {
+            matches!(crate::notes::check_section(section), Ok(Some(kept)) if kept == section)
+        })
+}
 
 /// Where a plain click on a link in the chat opens it (Phase 7b.6, item 38; decided 2026-10-28:
 /// the browser unless the settings page says otherwise). The link's menu offers both either way.

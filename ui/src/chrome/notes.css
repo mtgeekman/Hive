@@ -139,8 +139,62 @@
   opacity: 0.45;
 }
 
-.command-row.drop-before {
+.command-row.drop-before,
+.command-section.drop-before {
   box-shadow: 0 -4px 0 -2px var(--blue);
+}
+
+/* A section's header (item 145): it folds its commands, and drags and moves as a row does. */
+.command-section {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.command-section.dragging {
+  opacity: 0.45;
+}
+
+.command-section.dragging .command-handle {
+  cursor: grabbing;
+}
+
+.command-section-fold {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1px solid var(--edge);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.command-section-fold::before {
+  content: "";
+  flex: none;
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--text-faint);
+  transition: transform 80ms;
+}
+
+.command-section-fold[aria-expanded="false"]::before {
+  transform: rotate(-90deg);
+}
+
+.command-section-count {
+  color: var(--text-faint);
+  font-weight: 400;
 }
 
 .commands-rows.drop-end::after {

@@ -258,6 +258,12 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
           <dd>{value.name}</dd>
           <dt>Command</dt>
           <dd className="mono">{value.command}</dd>
+          {value.section && (
+            <>
+              <dt>Section</dt>
+              <dd>{value.section}</dd>
+            </>
+          )}
           {value.description && (
             <>
               <dt>Description</dt>

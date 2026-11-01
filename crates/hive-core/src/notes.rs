@@ -14,7 +14,8 @@
 //!
 //! Version 2 (Phase 7b.7, item 44) adds each project's commands, the ones that matter for it,
 //! and whether Run in terminal presses Enter after typing one; a version 1 file reads with no
-//! commands and Enter on.
+//! commands and Enter on. Version 3 (Phase 7b.15, item 145) adds a command's section; a version 2
+//! file reads with every command in none.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -29,7 +30,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const NOTES_VERSION: u32 = 2;
+pub const NOTES_VERSION: u32 = 3;
 const FILE: &str = "notes.json";
 /// The longest note kept, in characters: far past a page of notes, short of a pasted log.
 pub const NOTE_MAX_CHARS: usize = 100_000;
@@ -38,6 +39,8 @@ pub const COMMANDS_MAX: usize = 200;
 pub const COMMAND_NAME_MAX_CHARS: usize = 80;
 pub const COMMAND_MAX_CHARS: usize = 4_000;
 pub const COMMAND_DESCRIPTION_MAX_CHARS: usize = 2_000;
+/// The longest section name.
+pub const COMMAND_SECTION_MAX_CHARS: usize = 40;
 
 /// One project's notes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -82,6 +85,12 @@ pub struct ProjectCommand {
     pub command: String,
     #[serde(default)]
     pub description: String,
+    /// The section it shows under in the Commands dialog (version 3, item 145): free text, with
+    /// none for a command at the top, under no header. A section is only this name on its
+    /// commands, so one with no commands left is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub section: Option<String>,
 }
 
 /// Whether a character in a command line is one the user cannot see as the shell will get it:
@@ -188,7 +197,32 @@ pub fn check_command(
         name: name.to_owned(),
         command: command.to_owned(),
         description: description.to_owned(),
+        section: None,
     })
+}
+
+/// A section's name as kept: trimmed, and none when empty, one line within its length, holding
+/// no character the dialog does not show.
+pub fn check_section(section: &str) -> Result<Option<String>, String> {
+    let section = section.trim();
+    if section.is_empty() {
+        return Ok(None);
+    }
+    if section.contains(['\r', '\n']) {
+        return Err("a section's name must be one line".into());
+    }
+    if let Some(c) = first_unseen(section) {
+        return Err(format!(
+            "the section {section} holds a character a card cannot show, U+{:04X}",
+            c as u32
+        ));
+    }
+    if section.chars().count() > COMMAND_SECTION_MAX_CHARS {
+        return Err(format!(
+            "a section's name is at most {COMMAND_SECTION_MAX_CHARS} characters"
+        ));
+    }
+    Ok(Some(section.to_owned()))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -263,7 +297,8 @@ impl NotesStore {
     /// Replaces a project's commands and whether Run in terminal presses Enter (Phase 7b.7):
     /// each new or changed command checked by [`check_command`], each name kept once, at most
     /// [`COMMANDS_MAX`]. One stored as it is passes unchecked: a line the check refuses that is
-    /// already in the file (a hand edit, or from before a stricter check) blocks no other save.
+    /// already in the file (a hand edit, or from before a stricter check) blocks no other save,
+    /// and moving it to another section checks only the section.
     /// Its notes and link stay as they are. A change holds for this run even when the file cannot
     /// be written, which the error says.
     pub fn keep_commands(
@@ -281,7 +316,16 @@ impl NotesStore {
             let c = if stored.contains(c) {
                 c.clone()
             } else {
-                check_command(&c.name, &c.command, &c.description)?
+                let same_line = stored.iter().any(|s| {
+                    s.name == c.name && s.command == c.command && s.description == c.description
+                });
+                let mut checked = if same_line {
+                    c.clone()
+                } else {
+                    check_command(&c.name, &c.command, &c.description)?
+                };
+                checked.section = check_section(c.section.as_deref().unwrap_or(""))?;
+                checked
             };
             if checked.iter().any(|kept| kept.name == c.name) {
                 return Err(format!("there are two commands named {}", c.name));
@@ -356,6 +400,7 @@ mod tests {
             name: name.into(),
             command: line.into(),
             description: String::new(),
+            section: None,
         }
     }
 
@@ -372,7 +417,7 @@ mod tests {
             .keep_commands("E:\\a", vec![command("test", "cargo test")], false)
             .unwrap();
         let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"version\": 3"), "{text}");
     }
 
     #[test]
@@ -398,6 +443,89 @@ mod tests {
         // No notes, no link, no commands and Enter on: nothing to keep.
         store.keep("E:\\a", String::new(), "").unwrap();
         assert!(NotesStore::load(dir.path()).0.all().is_empty());
+    }
+
+    /// Item 145: a version 2 file reads with no sections, and a command in none writes no field.
+    #[test]
+    fn a_version_2_file_reads_with_no_sections_and_none_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let v2 = r#"{"version": 2, "projects": {"E:\\a": {"commands":
+            [{"name": "t", "command": "cargo test", "description": ""}], "pressEnter": true}}}"#;
+        fs::write(dir.path().join(FILE), v2).unwrap();
+        let (mut store, notice) = NotesStore::load(dir.path());
+        assert_eq!(notice, None);
+        assert_eq!(store.get("E:\\a").commands, [command("t", "cargo test")]);
+        store
+            .keep_commands("E:\\a", vec![command("t", "cargo test")], true)
+            .unwrap();
+        let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(!text.contains("section"), "{text}");
+    }
+
+    /// Item 145: a section is kept trimmed, empty is none, and it is read back by the next run.
+    #[test]
+    fn a_commands_section_is_checked_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = NotesStore::load(dir.path());
+        let with = |section: &str| ProjectCommand {
+            section: Some(section.into()),
+            ..command("t", "cargo test")
+        };
+        let kept = store
+            .keep_commands("E:\\a", vec![with(" Test ")], true)
+            .unwrap();
+        assert_eq!(kept.commands[0].section.as_deref(), Some("Test"));
+        assert_eq!(NotesStore::load(dir.path()).0.get("E:\\a"), kept);
+        let none = store
+            .keep_commands("E:\\a", vec![with("  ")], true)
+            .unwrap();
+        assert_eq!(none.commands[0].section, None);
+        for bad in [
+            "two\nlines".to_owned(),
+            "te\u{200B}st".to_owned(),
+            "s".repeat(COMMAND_SECTION_MAX_CHARS + 1),
+        ] {
+            assert!(
+                store
+                    .keep_commands("E:\\a", vec![with(&bad)], true)
+                    .is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(
+            check_section(&"s".repeat(COMMAND_SECTION_MAX_CHARS)).is_ok(),
+            "at its length"
+        );
+    }
+
+    /// Item 145: a stored line the check now refuses still moves to a section, and the section is
+    /// still checked.
+    #[test]
+    fn a_refused_stored_line_can_change_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = NotesStore::load(dir.path());
+        let bad = command("bad", "cargo\ttest");
+        let stored = ProjectNotes {
+            commands: vec![bad.clone()],
+            ..ProjectNotes::default()
+        };
+        store.set("E:\\p", stored).unwrap();
+        let moved = ProjectCommand {
+            section: Some("Build".into()),
+            ..bad.clone()
+        };
+        let kept = store.keep_commands("E:\\p", vec![moved], true).unwrap();
+        assert_eq!(kept.commands[0].command, "cargo\ttest");
+        assert_eq!(kept.commands[0].section.as_deref(), Some("Build"));
+        let bad_section = ProjectCommand {
+            section: Some("a\nb".into()),
+            ..bad
+        };
+        assert!(
+            store
+                .keep_commands("E:\\p", vec![bad_section], true)
+                .is_err()
+        );
     }
 
     /// Item 74: a command already stored that the check now refuses blocks nothing else.
@@ -482,7 +610,8 @@ mod tests {
             Ok(ProjectCommand {
                 name: "t".into(),
                 command: "cargo test".into(),
-                description: "Runs the tests.".into()
+                description: "Runs the tests.".into(),
+                section: None,
             })
         );
         assert!(check_command("", "x", "").is_err());
@@ -521,7 +650,7 @@ mod tests {
         assert_eq!(again.all()["E:\\a"], wiki);
         assert_eq!(notice, None);
         let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"version\": 3"), "{text}");
     }
 
     #[test]

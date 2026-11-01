@@ -26,7 +26,7 @@ import type {
   Search,
   SearchHit,
 } from "./generated/core";
-import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX } from "./generated/core";
+import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
 import type { TabsView } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
@@ -925,7 +925,12 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setCommands ${key} ${JSON.stringify(commands)} ${pressEnter}`);
       if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
       // As core checks them: a name and one command line each, each name once.
-      const kept = commands.map((c) => ({ name: c.name.trim(), command: c.command.trim(), description: c.description.trim() }));
+      const kept = commands.map((c) => ({
+        name: c.name.trim(),
+        command: c.command.trim(),
+        description: c.description.trim(),
+        ...(c.section?.trim() ? { section: c.section.trim() } : {}),
+      }));
       for (const c of kept) {
         if (!c.name) throw "a command needs a name";
         if (!c.command) throw `the command ${c.name} needs a command line`;
@@ -1048,7 +1053,9 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setFolded ${key} ${part} ${folded}`);
       // As core refuses them.
       if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
-      if (!(PANEL_PARTS as readonly string[]).includes(part)) throw `the right panel has no part ${part}`;
+      const section = part.startsWith(COMMANDS_FOLD) ? part.slice(COMMANDS_FOLD.length) : null;
+      const isSection = section !== null && section !== "" && section === section.trim() && !/[\r\n]/.test(section);
+      if (!isSection && !(PANEL_PARTS as readonly string[]).includes(part)) throw `the right panel has no part ${part}`;
       const { [key]: was = [], ...others } = fake.settingsState.folded;
       const parts = was.filter((p) => p !== part);
       if (folded) parts.push(part);

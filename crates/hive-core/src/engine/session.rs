@@ -942,15 +942,24 @@ impl LiveSession {
                 let text = project_tools::commands_text(&now);
                 return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
             }
-            ProjectTool::ProposeCommand { command } => Proposed::Command {
-                name: command.name.clone(),
-                before: now
+            ProjectTool::ProposeCommand {
+                mut command,
+                keep_section,
+            } => {
+                let before = now
                     .commands
                     .iter()
                     .find(|c| c.name == command.name)
-                    .cloned(),
-                after: Some(command),
-            },
+                    .cloned();
+                if keep_section && let Some(before) = &before {
+                    command.section = before.section.clone();
+                }
+                Proposed::Command {
+                    name: command.name.clone(),
+                    before,
+                    after: Some(command),
+                }
+            }
             ProjectTool::ProposeRemoveCommand { name } => {
                 let Some(before) = now.commands.iter().find(|c| c.name == name).cloned() else {
                     let none = Outcome::Error(format!("There is no command named {name}."));

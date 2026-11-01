@@ -67,6 +67,19 @@ fn only_a_project_and_a_part_the_panel_has_fold() {
     let r = Root::two();
     let mut state = r.open();
     assert!(state.set_folded("E:\\nowhere", "panel", true).is_err());
+    // A section of the Commands dialog folds the same way (item 145); no name, or one a section
+    // could not have, does not.
+    let s = state.set_folded("E:\\a", "commands:Build", true).unwrap();
+    assert!(s.folded["E:\\a"].contains("commands:Build"));
+    let s = state.set_folded("E:\\a", "commands:Build", false).unwrap();
+    assert!(!s.folded.contains_key("E:\\a"));
+    assert!(state.set_folded("E:\\a", "commands:", true).is_err());
+    assert!(
+        state
+            .set_folded("E:\\a", "commands: spaced ", true)
+            .is_err()
+    );
+    assert!(state.set_folded("E:\\a", "commands:a\nb", true).is_err());
     let refused = state.set_folded("E:\\a", "sidebar", true).unwrap_err();
     assert!(refused.contains("sidebar"), "{refused}");
     assert!(state.settings().folded.is_empty());

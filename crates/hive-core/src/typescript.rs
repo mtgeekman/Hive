@@ -28,8 +28,8 @@ use crate::render::{
     SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable, UserMessage,
 };
 use crate::settings::{
-    COMPOSER_HEIGHTS, LinkClick, PANEL_PARTS, PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTHS, PreviewTabs,
-    Settings, TERMINAL_KEY,
+    COMMANDS_FOLD, COMPOSER_HEIGHTS, LinkClick, PANEL_PARTS, PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTHS,
+    PreviewTabs, Settings, TERMINAL_KEY,
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
@@ -168,6 +168,7 @@ pub fn typescript() -> String {
         PREVIEW_WIDTHS.start(),
         PREVIEW_WIDTHS.end()
     );
+    out += &format!("export const COMMANDS_FOLD = {COMMANDS_FOLD:?};\n");
     out += &format!(
         "export const PANEL_PARTS = {} as const;\nexport type PanelPart = (typeof PANEL_PARTS)[number];\n",
         serde_json::to_string(&PANEL_PARTS).expect("strings serialize")

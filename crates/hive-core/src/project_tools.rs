@@ -15,6 +15,7 @@ use crate::engine::Proposed;
 use crate::host_server::{self, Outcome, Server};
 use crate::notes::{
     NOTE_MAX_CHARS, NotesStore, ProjectCommand, ProjectNotes, check_command, check_link,
+    check_section,
 };
 
 /// The server's name: its tools are `mcp__hive-project__<tool>`.
@@ -41,9 +42,11 @@ pub enum ProjectTool {
         link: Option<String>,
     },
     ListCommands,
-    /// A command to add, or to change the one of its name.
+    /// A command to add, or to change the one of its name. With no section in the call, a change
+    /// keeps the one the command has (item 145), which only the engine can read.
     ProposeCommand {
         command: ProjectCommand,
+        keep_section: bool,
     },
     /// The name of a command to remove.
     ProposeRemoveCommand {
@@ -95,8 +98,13 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
         "list_commands" => ProjectTool::ListCommands,
         "propose_command" => {
             let description = args.get("description").and_then(Value::as_str);
+            let section = args.get("section").and_then(Value::as_str);
+            let mut command =
+                check_command(text("name")?, text("command")?, description.unwrap_or(""))?;
+            command.section = check_section(section.unwrap_or(""))?;
             ProjectTool::ProposeCommand {
-                command: check_command(text("name")?, text("command")?, description.unwrap_or(""))?,
+                command,
+                keep_section: section.is_none(),
             }
         }
         "propose_remove_command" => ProjectTool::ProposeRemoveCommand {
@@ -130,6 +138,9 @@ pub fn commands_text(notes: &ProjectNotes) -> String {
     };
     for c in &notes.commands {
         out.push_str(&format!("\n\n{}\n  {}", c.name, c.command));
+        if let Some(section) = &c.section {
+            out.push_str(&format!("\n  Section: {section}"));
+        }
         if !c.description.is_empty() {
             out.push_str(&format!("\n  {}", c.description));
         }
@@ -277,7 +288,7 @@ fn tools() -> Value {
         {
             "name": "list_commands",
             "description": "The commands that matter for this project, each with its name, its \
-                command line and what it is for, and whether Run in terminal presses Enter after \
+                command line, its section if it has one and what it is for, and whether Run in terminal presses Enter after \
                 typing one.",
             "inputSchema": {"type": "object", "properties": {}},
         },
@@ -285,7 +296,9 @@ fn tools() -> Value {
             "name": "propose_command",
             "description": "Propose a command for the project's list: a new one, or a change to \
                 the one of the same name. The command line is one line, as it would be typed in \
-                the project's terminal (PowerShell), run from the project's folder. The user \
+                the project's terminal (PowerShell), run from the project's folder. It may name a \
+                section, such as Build or Test, to group it with others; use a name list_commands \
+                shows where one fits. A change that names none keeps the section it has. The user \
                 accepts or declines it on a card in Hive; the call answers which.",
             "inputSchema": {
                 "type": "object",
@@ -293,6 +306,7 @@ fn tools() -> Value {
                     "name": {"type": "string", "description": "A short name for the command."},
                     "command": {"type": "string", "description": "The command line, one line."},
                     "description": {"type": "string", "description": "What it is for, and when to run it."},
+                    "section": {"type": "string", "description": "The section it shows under; empty for none."},
                 },
                 "required": ["name", "command"],
             },
@@ -497,6 +511,7 @@ mod tests {
             name: name.into(),
             command: line.into(),
             description: description.into(),
+            section: None,
         }
     }
 
@@ -510,7 +525,8 @@ mod tests {
             Handled::Call {
                 id: json!(9),
                 tool: ProjectTool::ProposeCommand {
-                    command: cmd("test", "cargo test --workspace", "All but the UI.")
+                    command: cmd("test", "cargo test --workspace", "All but the UI."),
+                    keep_section: true,
                 }
             }
         );
@@ -519,9 +535,46 @@ mod tests {
             Handled::Call {
                 id: json!(9),
                 tool: ProjectTool::ProposeCommand {
-                    command: cmd("t", "x", "")
+                    command: cmd("t", "x", ""),
+                    keep_section: true,
                 }
             }
+        );
+        // A section named is kept trimmed; an empty one takes the command out of any.
+        let Handled::Call { tool, .. } = call(
+            "propose_command",
+            json!({"name": "t", "command": "x", "section": " Test "}),
+        ) else {
+            panic!("not a call");
+        };
+        let ProjectTool::ProposeCommand {
+            command,
+            keep_section,
+        } = tool
+        else {
+            panic!("not a proposal");
+        };
+        assert_eq!(command.section.as_deref(), Some("Test"));
+        assert!(!keep_section);
+        let Handled::Call { tool, .. } = call(
+            "propose_command",
+            json!({"name": "t", "command": "x", "section": ""}),
+        ) else {
+            panic!("not a call");
+        };
+        assert_eq!(
+            tool,
+            ProjectTool::ProposeCommand {
+                command: cmd("t", "x", ""),
+                keep_section: false,
+            }
+        );
+        assert!(
+            refused(call(
+                "propose_command",
+                json!({"name": "t", "command": "x", "section": "a\nb"})
+            ))
+            .contains("one line")
         );
         assert!(
             refused(call(

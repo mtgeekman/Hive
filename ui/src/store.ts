@@ -428,7 +428,7 @@ export type HiveStore = {
   /** Lets a session's preview open any host but a closed site, or takes it back (the right panel's Stop). */
   setOpenSite(session: string, open: boolean): Promise<void>;
   /** Folds or unfolds part of the chat's right panel in a project, kept per project (Phase 7b.7). */
-  setFolded(project: string, part: PanelPart, folded: boolean): Promise<void>;
+  setFolded(project: string, part: PanelPart | `commands:${string}`, folded: boolean): Promise<void>;
   /** Sets a project's pinned session tabs, the whole list in the strip's order (Phase 7b.8, item 46). */
   setSessionPins(project: string, sessions: string[]): Promise<void>;
   /** Hides or shows a session's tab in a project (item 47); hiding unpins it, pinning shows it. */
