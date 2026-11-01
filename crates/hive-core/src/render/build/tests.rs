@@ -1269,3 +1269,42 @@ fn a_notice_line_after_a_reply_still_ends_the_turn() {
     let job = t.facts().jobs.into_iter().find(|j| j.id == "s1").unwrap();
     assert_eq!(job.state, "done");
 }
+
+/// 7b.14 review 6: a line hidden from the chat between the result and the notice leaves the turn open.
+#[test]
+fn a_notice_line_after_a_hidden_line_after_a_tools_result_does_not_end_the_turn() {
+    let lines: Vec<String> = [
+        prompt("p1", None, "reconcile the docs"),
+        reply("a1", "p1", "m1", json!([skill("s1", "doc-reconcile")])),
+        result("r1", "a1", "a1", "s1", "Launching skill: doc-reconcile"),
+        instructions("i1", "r1", "s1", "Read every page."),
+        reply("a2", "i1", "m2", json!([tool("t1", "Bash")])),
+        result("r2", "a2", "a2", "t1", "ok"),
+        attachment("h1", "r2", json!({"type": "hook_additional_context"})),
+        attachment("h2", "h1", json!({"type": "total_tokens_reminder"})),
+        notice_line("n1", "h2"),
+    ]
+    .iter()
+    .map(|l| serde_json::to_string(l).unwrap())
+    .collect();
+    let t = forward(&lines);
+    assert!(!turn_of(&t, "s1", None).ended);
+}
+
+/// A line hidden after a finished reply still lets the notice end the turn.
+#[test]
+fn a_notice_line_after_a_hidden_line_after_a_reply_still_ends_the_turn() {
+    let lines: Vec<String> = [
+        prompt("p1", None, "reconcile the docs"),
+        reply("a1", "p1", "m1", json!([skill("s1", "doc-reconcile")])),
+        result("r1", "a1", "a1", "s1", "Launching skill: doc-reconcile"),
+        reply("a2", "r1", "m2", json!([text("Done.")])),
+        attachment("h1", "a2", json!({"type": "total_tokens_reminder"})),
+        notice_line("n1", "h1"),
+    ]
+    .iter()
+    .map(|l| serde_json::to_string(l).unwrap())
+    .collect();
+    let t = forward(&lines);
+    assert!(turn_of(&t, "s1", None).ended);
+}

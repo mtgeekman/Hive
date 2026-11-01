@@ -1423,15 +1423,34 @@ impl Transcript {
             // One right after a tool's result (44 of the 1,459) came with the model's turn still
             // open, so it joins that turn too (item 129).
             (Key::Line(_), RecBody::Notice(notice)) => {
-                let after_result = self.recs[first]
-                    .parent
-                    .and_then(|parent| self.by_uuid.get(&parent))
-                    .is_some_and(|&r| matches!(self.recs[r].body, RecBody::ToolResults(_)));
-                notice.kind == "task" && self.recs[first].role == Role::User && !after_result
+                notice.kind == "task"
+                    && self.recs[first].role == Role::User
+                    && !self.follows_a_result(first)
             }
             (Key::Command(_), _) => true,
             _ => false,
         }
+    }
+
+    /// Whether the line at `rec` follows a tool's result, past the lines the chat hides (reminders,
+    /// hooks' context), which the CLI may write between them.
+    fn follows_a_result(&self, rec: usize) -> bool {
+        let mut at = rec;
+        // A parent that loops would be a broken file; it is read as following nothing.
+        for _ in 0..self.recs.len() {
+            let Some(&parent) = self.recs[at]
+                .parent
+                .and_then(|parent| self.by_uuid.get(&parent))
+            else {
+                return false;
+            };
+            match self.recs[parent].body {
+                RecBody::ToolResults(_) => return true,
+                RecBody::Hidden | RecBody::Instructions(_) => at = parent,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// The earliest line still read holding the instructions Skill call `tool` loaded.
