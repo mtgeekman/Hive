@@ -1,13 +1,15 @@
 // Phase 7b.13, from the deferred pages: dropped text as an edit (item 105), a refused message kept
 // with what was typed since (item 106), the tab strip coming back on the user's own send (item 108),
 // a published artifact's tab found by its id (item 110), a time limit on two more queues (item 113),
-// a context's memory files, MCP tools and agents (item 116).
+// a context's memory files, MCP tools and agents (item 116), the pane's limits in one place (item 117).
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { forgetComposers } from "./chat/Composer";
 import { CANVAS_HOST, canvasId } from "./chat/format";
+import chatCss from "./chat/chat.css?raw";
+import { PANE_LIMITS } from "./chat/PreviewGrip";
 import { createFake, type Fake } from "./fake";
 import type { ContextBreakdown } from "./generated/core";
 import { setIpc } from "./ipc";
@@ -492,6 +494,33 @@ describe("item 116: what else fills the context", () => {
     expect(screen.queryByRole("button", { name: /Memory files/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /MCP tools/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Agents/ })).toBeNull();
+  });
+});
+
+describe("item 117: the preview pane's limits are in one place", () => {
+  test("the chat hands the stylesheet the two limits the divider goes by", async () => {
+    await ready();
+    const view = document.querySelector<HTMLElement>(".chat-view")!;
+    expect(view.style.getPropertyValue("--preview-min")).toBe("320px");
+    expect(view.style.getPropertyValue("--chat-min")).toBe("360px");
+    expect(PANE_LIMITS).toEqual({ "--preview-min": "320px", "--chat-min": "360px" });
+  });
+
+  test("the pane says its width whatever the settings hold, so the stylesheet keeps no default", async () => {
+    await ready();
+    act(() => useHive.getState().setPreviewOpen(true));
+    const pane = await screen.findByRole("region", { name: "Preview" });
+    expect(pane.style.getPropertyValue("--preview-width")).toBe("45%");
+  });
+
+  test("the stylesheet repeats none of them", () => {
+    const rule = (selector: string) => {
+      const at = chatCss.indexOf(`${selector} {`);
+      expect(at).toBeGreaterThanOrEqual(0);
+      return chatCss.slice(at, chatCss.indexOf("}", at));
+    };
+    expect(rule(".preview")).not.toMatch(/320px|45%/);
+    expect(rule(".chat-view:has(.preview) .chat-main")).not.toMatch(/360px/);
   });
 });
 

@@ -14,6 +14,7 @@ import { RightPanel } from "./RightPanel";
 import { CommandsDialog } from "../chrome/Commands";
 import { Tip } from "../chrome/Tip";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
+import { PANE_LIMITS } from "./PreviewGrip";
 import { PreviewPane } from "./Preview";
 import { Rail } from "./Rail";
 import { SearchBar } from "./Search";
@@ -150,7 +151,7 @@ export function ChatView() {
     .join(" · ");
 
   return (
-    <div className="chat-view">
+    <div className="chat-view" style={PANE_LIMITS}>
       <Rail current={view.project} />
       <section className="chat-main" aria-label="Chat">
         <div className="project-head">

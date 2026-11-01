@@ -3,15 +3,20 @@
 // chat's width, one for all projects; a double click puts the default back, and Left and Right do
 // the same as a drag from the keyboard.
 
+import type { CSSProperties } from "react";
+
 import { Tip } from "../chrome/Tip";
 import { PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTH_MAX, PREVIEW_WIDTH_MIN } from "../generated/core";
 import { useHive } from "../store";
 import { useGrip } from "./useGrip";
 
-/** The pane's least width while the window has room, as in `.preview`. */
+/** The pane's least width while the window has room. The stylesheet has it as `--preview-min`. */
 const PANE_MIN = 320;
-/** The conversation's least width beside the pane, as in `.chat-view:has(.preview) .chat-main`. */
+/** The conversation's least width beside the pane. The stylesheet has it as `--chat-min`. */
 const CHAT_MIN = 360;
+
+/** The two limits as `.chat-view` hands them to the stylesheet (7b.13, item 117): this is their one copy. */
+export const PANE_LIMITS = { "--preview-min": `${PANE_MIN}px`, "--chat-min": `${CHAT_MIN}px` } as CSSProperties;
 /** How far Left or Right moves the divider, in thousandths of the chat's width. */
 export const GRIP_STEP = 20;
 

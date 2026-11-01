@@ -2211,10 +2211,11 @@
    over. The page is a native surface, so the surface only holds its place (and a word when no
    address is kept). */
 .preview {
-  /* The width as dragged (PreviewGrip), never under 320px while the window has room. Only the
-     pane gives way when it has not: the conversation keeps its 360px below. */
+  /* The width as dragged or core's default, never under its least while the window has room. Only
+     the pane gives way when it has not: the conversation keeps its least below. The limits and the
+     width come from the code (PANE_LIMITS, --preview-width), which holds their one copy. */
   position: relative;
-  flex: 0 1 max(320px, var(--preview-width, 45%));
+  flex: 0 1 max(var(--preview-min), var(--preview-width));
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -2223,8 +2224,8 @@
 }
 
 .chat-view:has(.preview) .chat-main {
-  flex: 1 1 360px;
-  min-width: 360px;
+  flex: 1 1 var(--chat-min);
+  min-width: var(--chat-min);
 }
 
 /* Out of the divider's way: it neither shrinks nor grows, so what the pane gives or takes is the
