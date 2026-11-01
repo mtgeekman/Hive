@@ -1,6 +1,7 @@
-// Phase 7b.13, from the deferred pages: dropped text as an edit (item 105).
+// Phase 7b.13, from the deferred pages: dropped text as an edit (item 105), a refused message kept
+// with what was typed since (item 106).
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { forgetComposers } from "./chat/Composer";
@@ -101,5 +102,89 @@ describe("item 105: dropped text is an edit like any other", () => {
     } finally {
       done();
     }
+  });
+});
+
+describe("item 106: a refused message stays with what was typed since", () => {
+  /** The composer with a message and a file in it, its send held until `refuse`. */
+  async function held() {
+    let refuse = () => {};
+    fake.send = () => new Promise((_, no) => (refuse = () => no(new Error("no process"))));
+    await ready();
+    fireEvent.change(message(), { target: { value: "first" } });
+    fireEvent.change(screen.getByLabelText("Attach files"), {
+      target: { files: [new File(["x"], "shot.txt", { type: "text/plain" })] },
+    });
+    await screen.findByRole("list", { name: "Attachments" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    return () => act(async () => refuse());
+  }
+
+  const attachments = () => screen.queryByRole("list", { name: "Attachments" })?.textContent ?? "";
+
+  async function away() {
+    fireEvent.click(screen.getByRole("tab", { name: /cinder session 2/ }));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s1" }));
+    fireEvent.click(screen.getByRole("tab", { name: /cinder session 1/ }));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s0" }));
+  }
+
+  test("refused after the return, the message comes back ahead of the newer text", async () => {
+    const refuse = await held();
+    await away();
+    fireEvent.change(message(), { target: { value: "newer" } });
+    await refuse();
+    await waitFor(() => expect(message().value).toBe("first\n\nnewer"));
+    expect(attachments()).toContain("shot.txt");
+  });
+
+  test("its files come back ahead of the ones attached since", async () => {
+    const refuse = await held();
+    await away();
+    fireEvent.change(screen.getByLabelText("Attach files"), {
+      target: { files: [new File(["y"], "later.txt", { type: "text/plain" })] },
+    });
+    await waitFor(() => expect(attachments()).toContain("later.txt"));
+    await refuse();
+    await waitFor(() => expect(attachments()).toMatch(/shot\.txt.*later\.txt/));
+  });
+
+  test("with nothing typed since, the box holds the message alone", async () => {
+    const refuse = await held();
+    await away();
+    expect(message().value).toBe("");
+    await refuse();
+    await waitFor(() => expect(message().value).toBe("first"));
+  });
+
+  test("a box that never let go of the message keeps what it shows, with no second copy", async () => {
+    const refuse = await held();
+    fireEvent.change(message(), { target: { value: "first and more" } });
+    await refuse();
+    await act(async () => {});
+    expect(message().value).toBe("first and more");
+    expect(attachments().match(/shot\.txt/g)).toHaveLength(1);
+  });
+
+  test("a box that never let go of the message keeps a file added during the send", async () => {
+    const refuse = await held();
+    fireEvent.change(screen.getByLabelText("Attach files"), {
+      target: { files: [new File(["y"], "later.txt", { type: "text/plain" })] },
+    });
+    await waitFor(() => expect(attachments()).toContain("later.txt"));
+    await refuse();
+    await act(async () => {});
+    expect(attachments()).toMatch(/shot\.txt.*later\.txt/);
+    expect(attachments().match(/shot\.txt/g)).toHaveLength(1);
+  });
+
+  test("the switch away and back after it keeps them together", async () => {
+    const refuse = await held();
+    await away();
+    fireEvent.change(message(), { target: { value: "newer" } });
+    await refuse();
+    await waitFor(() => expect(message().value).toBe("first\n\nnewer"));
+    await away();
+    expect(message().value).toBe("first\n\nnewer");
   });
 });

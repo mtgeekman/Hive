@@ -58,13 +58,20 @@ const typed = new Map<string, string>();
 const kept = new Map<string, Attached[]>();
 
 /** The composer showing each session: what gives it back a message refused. */
-const showing = new Map<string, () => void>();
+const showing = new Map<string, (holding: boolean) => void>();
 
-/** A message refused goes back to the box, unless the box holds something newer. */
+/**
+ * A message refused goes back to the box, ahead of what was typed or attached since (7b.13, item
+ * 106), so neither is lost. A box whose send never let go of the message has no `typed` entry, since
+ * a send drops it and none is kept while one goes: that box still shows the message and keeps what
+ * it shows.
+ */
 function giveBack(session: string, text: string, attached: Attached[]) {
-  if (!typed.get(session)) typed.set(session, text);
-  if (attached.length > 0 && !kept.has(session)) kept.set(session, attached);
-  showing.get(session)?.();
+  const holding = !typed.has(session);
+  const since = typed.get(session);
+  typed.set(session, since ? `${text}\n\n${since}` : text);
+  if (attached.length > 0) kept.set(session, [...attached, ...(kept.get(session) ?? [])]);
+  showing.get(session)?.(holding);
 }
 
 /** Forgets what the composers keep, for a test's fresh start. */
@@ -167,9 +174,11 @@ export function Composer({ session }: { session: string }) {
 
   // A refusal heard after the user came back reaches the box they see (re-review RR6).
   useEffect(() => {
-    const give = () => {
-      setText((now) => now || (typed.get(session) ?? ""));
-      setAttached((now) => (now.length > 0 ? now : (kept.get(session) ?? [])));
+    const give = (holding: boolean) => {
+      const text = typed.get(session) ?? "";
+      const files = kept.get(session) ?? [];
+      setText((now) => (holding && now ? now : text));
+      setAttached((now) => (holding && now.length > 0 ? now : files));
     };
     showing.set(session, give);
     return () => {
@@ -227,7 +236,7 @@ export function Composer({ session }: { session: string }) {
     if ((message === "" && attached.length === 0) || sending || !allowed) return;
     setSending(true);
     // What is on its way is not kept for a return while it goes, or Send would send it twice
-    // (review F10); a refusal puts it back, unless the box holds something newer.
+    // (review F10); a refusal puts it back, ahead of anything newer.
     typed.delete(session);
     kept.delete(session);
     // Before the send answers: the process can be live by then, and a refusal can come after it.

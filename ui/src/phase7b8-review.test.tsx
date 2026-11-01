@@ -365,7 +365,7 @@ describe("RR4 and RR6: what happens to the box around a send", () => {
     expect(message()).toBe("first and more");
   });
 
-  test("RR6: refused after the return, what was typed since stays", async () => {
+  test("RR6, changed by 7b.13's item 106: refused after the return, what was typed since stays, behind the message", async () => {
     let refuse = () => {};
     fake.send = () => new Promise((_, no) => (refuse = () => no(new Error("no process"))));
     await composerOn();
@@ -375,7 +375,7 @@ describe("RR4 and RR6: what happens to the box around a send", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "newer" } });
     await act(async () => refuse());
     await act(async () => {});
-    expect(message()).toBe("newer");
+    expect(message()).toBe("first\n\nnewer");
   });
 });
 
