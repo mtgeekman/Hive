@@ -327,7 +327,7 @@ impl Listing {
                     },
                 };
             }
-            Some(Live::Unavailable(why)) => {
+            Some(Live::Unavailable(why) | Live::Guessed { why, .. }) => {
                 return Self {
                     sessions: None,
                     count: LiveCount {

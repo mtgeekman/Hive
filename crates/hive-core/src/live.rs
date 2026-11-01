@@ -7,9 +7,13 @@
 //! it read-only and offers a fork (spec D9). The same listing gives idle or busy for sessions
 //! started outside Hive.
 //!
-//! When the command cannot be run or its output cannot be read, the answer is
-//! [`Live::Unavailable`]: live status unknown. The spec's fallback (recent transcript writes
-//! plus the process list) is deferred until the command actually changes (decided 2026-10-18).
+//! When the command cannot be run or its output cannot be read, live status is unknown, and the
+//! spec's fallback says what it can (item 138). The process list is [`Live::Guessed`]: with no
+//! program of the kind that runs the CLI but Hive's own, nothing else can hold a session, so it is
+//! not live. A session written in the last [`RECENT_WRITE_MS`] with one running elsewhere is taken
+//! as live there. Anything between stays unknown, for the user to decide. A CLI run by Node or Bun
+//! shows only as that program, so any such program counts: wrongly thinking one is not live would
+//! have two processes write one transcript. [`Live::Unavailable`] is the list itself failing.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -50,7 +54,15 @@ pub enum Live {
     Listed(Vec<Agent>),
     /// Why live status is unknown.
     Unavailable(String),
+    /// Why the listing failed, and the processes that could be running the CLI.
+    Guessed { why: String, runners: Vec<u32> },
 }
+
+/// The programs a `claude` runs as: the native one, or under npm's Node or Bun.
+const RUNNERS: [&str; 3] = ["claude.exe", "node.exe", "bun.exe"];
+
+/// How recently a session's transcript must have been written to be taken as live elsewhere.
+pub const RECENT_WRITE_MS: u64 = 30_000;
 
 /// Where a session is live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -70,8 +82,16 @@ pub enum Whereabouts {
 impl Live {
     /// Where `session` is live, given the pids of the processes Hive spawned.
     pub fn whereabouts(&self, session: &str, hive_pids: &HashSet<u32>) -> Whereabouts {
-        let Live::Listed(agents) = self else {
-            return Whereabouts::Unknown;
+        let agents = match self {
+            Live::Listed(agents) => agents,
+            Live::Unavailable(_) => return Whereabouts::Unknown,
+            Live::Guessed { runners, .. } => {
+                return if runners.iter().all(|pid| hive_pids.contains(pid)) {
+                    Whereabouts::NotLive
+                } else {
+                    Whereabouts::Unknown
+                };
+            }
         };
         let listed: Vec<&Agent> = agents.iter().filter(|a| a.session_id == session).collect();
         let foreign: Vec<&&Agent> = listed
@@ -87,6 +107,44 @@ impl Live {
         } else {
             Whereabouts::InHive
         }
+    }
+}
+
+impl Live {
+    /// [`Live::whereabouts`], with how many milliseconds ago the session's transcript was written:
+    /// the spec's other half of the fallback.
+    pub fn whereabouts_written(
+        &self,
+        session: &str,
+        hive_pids: &HashSet<u32>,
+        written_ago_ms: Option<u64>,
+    ) -> Whereabouts {
+        let found = self.whereabouts(session, hive_pids);
+        let recent = written_ago_ms.is_some_and(|ago| ago <= RECENT_WRITE_MS);
+        if matches!(self, Live::Guessed { .. }) && found == Whereabouts::Unknown && recent {
+            return Whereabouts::Elsewhere { busy: true };
+        }
+        found
+    }
+
+    /// Why live status is not known, when it is not.
+    pub fn unavailable(&self) -> Option<&str> {
+        match self {
+            Live::Listed(_) => None,
+            Live::Unavailable(why) | Live::Guessed { why, .. } => Some(why),
+        }
+    }
+}
+
+/// `live`, with what the process list can say if the listing failed. The shell asks for it, since
+/// what it finds is the machine's: a test on fake-claude keeps to the listing.
+pub fn guess(live: Live) -> Live {
+    let Live::Unavailable(why) = live else {
+        return live;
+    };
+    match hive_platform::processes_named(&RUNNERS) {
+        Ok(runners) => Live::Guessed { why, runners },
+        Err(_) => Live::Unavailable(why),
     }
 }
 
@@ -160,9 +218,14 @@ pub struct LiveWatch {
 }
 
 impl LiveWatch {
-    /// Starts polling every `every` on the current tokio runtime, beginning now. The task ends
-    /// when the watch is dropped.
-    pub fn start(program: OsString, env: Vec<(OsString, OsString)>, every: Duration) -> Self {
+    /// Starts polling every `every` on the current tokio runtime, beginning now, each answer through
+    /// [`guess`] when `guessing`. The task ends when the watch is dropped.
+    pub fn start(
+        program: OsString,
+        env: Vec<(OsString, OsString)>,
+        every: Duration,
+        guessing: bool,
+    ) -> Self {
         let (tx, latest) = watch::channel(None);
         let (control, mut commands) = mpsc::unbounded_channel();
         tokio::spawn(async move {
@@ -170,7 +233,9 @@ impl LiveWatch {
             let mut due = true;
             loop {
                 if due {
-                    if tx.send(Some(poll(&program, &env).await)).is_err() {
+                    let live = poll(&program, &env).await;
+                    let live = if guessing { guess(live) } else { live };
+                    if tx.send(Some(live)).is_err() {
                         return;
                     }
                     due = false;

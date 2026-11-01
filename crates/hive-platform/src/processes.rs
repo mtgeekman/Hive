@@ -17,6 +17,11 @@ pub fn console_programs(root: u32) -> io::Result<Vec<u32>> {
     imp::console_programs(root)
 }
 
+/// The ids of the running processes with one of these program names, without regard to case.
+pub fn processes_named(names: &[&str]) -> io::Result<Vec<u32>> {
+    imp::processes_named(names)
+}
+
 /// What a walk of the tree below a process found.
 // Off Windows there are no process trees to walk; the tests still run.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -97,6 +102,18 @@ pub(crate) mod imp {
         let name = |pid: u32| snapshot.names.get(&pid).cloned().unwrap_or_default();
         let found = walk.found.into_iter().map(|pid| (pid, name(pid))).collect();
         Ok((found, walk.unreadable))
+    }
+
+    /// See [`super::processes_named`].
+    pub(crate) fn processes_named(names: &[&str]) -> io::Result<Vec<u32>> {
+        let mut found: Vec<u32> = snapshot()?
+            .names
+            .iter()
+            .filter(|(_, name)| names.iter().any(|n| n.eq_ignore_ascii_case(name)))
+            .map(|(pid, _)| *pid)
+            .collect();
+        found.sort_unstable();
+        Ok(found)
     }
 
     /// See [`super::console_programs`].
@@ -249,11 +266,29 @@ pub(crate) mod imp {
     pub(crate) fn console_programs(root: u32) -> io::Result<Vec<u32>> {
         tree(root).map(|_| Vec::new())
     }
+
+    pub(crate) fn processes_named(_names: &[&str]) -> io::Result<Vec<u32>> {
+        tree(0).map(|_| Vec::new())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_is_found_by_its_programs_name_in_any_case() {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_str().unwrap().to_uppercase();
+        let found = processes_named(&[&name]).unwrap();
+        assert!(found.contains(&std::process::id()), "{found:?}");
+        assert!(
+            processes_named(&["no-such-program.exe"])
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     fn children(pairs: &[(u32, &[u32])]) -> HashMap<u32, Vec<u32>> {
         pairs.iter().map(|(p, c)| (*p, c.to_vec())).collect()

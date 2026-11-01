@@ -36,6 +36,7 @@ pub fn start() -> (Engine, mpsc::UnboundedReceiver<Update>) {
     config.customize = crate::bench::replays();
     // Each process gets the preview pane's tools (Phase 7b.6), which `preview::run` carries out.
     config.host_tools = true;
+    config.guess_live = true;
     // The engine's owner task runs on Tauri's runtime.
     tauri::async_runtime::block_on(async move { Engine::start(config) })
 }

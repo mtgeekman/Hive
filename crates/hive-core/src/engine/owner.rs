@@ -294,9 +294,11 @@ impl Owner {
         if entry.target.start == Start::Resume && self.config.check_before_resume {
             let program = self.config.program.clone();
             let env = self.config.env.clone();
+            let guessing = self.config.guess_live;
             let internal = self.internal.clone();
             tokio::spawn(async move {
                 let live = live::poll(&program, &env).await;
+                let live = if guessing { live::guess(live) } else { live };
                 let _ = internal.send(Internal::Checked { session, live });
             });
             return Ok(());

@@ -91,6 +91,9 @@ pub struct EngineConfig {
     /// Runs `claude agents --json` before resuming a session, and refuses to resume one that is
     /// live elsewhere.
     pub check_before_resume: bool,
+    /// When that listing fails, the process list says what it can (`live::guess`). The shell turns
+    /// it on; a test on fake-claude keeps to the listing, since what it finds is the machine's.
+    pub guess_live: bool,
     /// Last say over a child's options, for tests (which fixture fake-claude replays).
     pub customize: Option<Customize>,
     /// Serves Hive's tool servers to each process: the preview tools (Phase 7b.6) and, for a
@@ -110,6 +113,7 @@ impl EngineConfig {
             pool: pool::Limits::default(),
             request_timeout: REQUEST_TIMEOUT,
             check_before_resume: true,
+            guess_live: false,
             customize: None,
             host_tools: false,
         }

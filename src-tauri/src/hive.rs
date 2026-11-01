@@ -280,7 +280,7 @@ pub async fn pause_for_bench(app: &AppHandle, paused: bool) -> Result<(), String
 }
 
 async fn tick(app: AppHandle, hive: Arc<Hive>, mut signals: mpsc::UnboundedReceiver<Signal>) {
-    let mut live = LiveWatch::start(program(), Vec::new(), POLL_EVERY);
+    let mut live = LiveWatch::start(program(), Vec::new(), POLL_EVERY, true);
     let mut focus_now = Focus::new();
     let mut timer = rescan_timer(POLL_EVERY);
     loop {
