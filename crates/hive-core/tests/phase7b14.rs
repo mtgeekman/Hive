@@ -143,3 +143,125 @@ fn a_queued_prompt_of_another_shape_stays_hidden() {
         assert_eq!(prompts(&items).len(), 1, "{odd}");
     }
 }
+
+fn from_origin(uuid: &str, parent: &str, prompt: &str, origin: Value) -> Value {
+    envelope(
+        "attachment",
+        uuid,
+        Some(parent),
+        json!({"attachment": {"type": "queued_command", "prompt": prompt, "origin": origin}}),
+    )
+}
+
+fn notices(items: &[Item]) -> Vec<(&str, &str)> {
+    items
+        .iter()
+        .filter_map(|i| match &i.body {
+            ItemBody::Notice(n) => Some((n.subtype.as_str(), n.text.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Item 125: 2 peer messages and 28 from a parent session in the user's subagent transcripts,
+/// 2026-11-01, each read as a message the user typed.
+#[test]
+fn a_message_from_another_session_is_not_the_users() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        &dir,
+        &[
+            prompt("p1", "first"),
+            from_origin(
+                "q1",
+                "p1",
+                "<agent-message from=\"a1\">\nAdding one more.\n</agent-message>",
+                json!({"kind": "peer", "from": "a1", "name": "general-purpose",
+                       "senderTaskId": "a1", "body": "Adding one more."}),
+            ),
+            from_origin(
+                "q2",
+                "q1",
+                "Harness update.",
+                json!({"kind": "coordinator"}),
+            ),
+        ],
+    );
+    let open = OpenTranscript::open(&path).unwrap();
+    let items = open.model().items();
+    assert_eq!(prompts(&items).len(), 1, "{items:?}");
+    assert_eq!(
+        notices(&items),
+        vec![
+            ("message", "From general-purpose: Adding one more."),
+            ("message", "From the parent session: Harness update."),
+        ]
+    );
+}
+
+#[test]
+fn a_peer_with_no_name_or_body_is_named_by_its_id_and_shows_its_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        &dir,
+        &[
+            prompt("p1", "first"),
+            from_origin("q1", "p1", "hello", json!({"kind": "peer", "from": "a1"})),
+            from_origin("q2", "q1", "again", json!({"kind": "peer"})),
+        ],
+    );
+    let open = OpenTranscript::open(&path).unwrap();
+    let items = open.model().items();
+    assert_eq!(
+        notices(&items),
+        vec![
+            ("message", "From a1: hello"),
+            ("message", "From another session: again"),
+        ]
+    );
+}
+
+/// A message the user typed says so, or says nothing; a kind Hive has not seen reads as before.
+#[test]
+fn a_human_origin_and_an_unknown_one_stay_the_users() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        &dir,
+        &[
+            prompt("p1", "first"),
+            from_origin("q1", "p1", "typed", json!({"kind": "human"})),
+            from_origin("q2", "q1", "other", json!({"kind": "something-new"})),
+        ],
+    );
+    let open = OpenTranscript::open(&path).unwrap();
+    let items = open.model().items();
+    assert_eq!(prompts(&items).len(), 3, "{items:?}");
+    assert!(notices(&items).is_empty());
+}
+
+/// A hand-back is still filed as one: the peer it comes from has `handback` set.
+#[test]
+fn a_hand_back_is_not_a_message_from_another_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        &dir,
+        &[
+            prompt("p1", "first"),
+            from_origin(
+                "q1",
+                "p1",
+                "<agent-message>",
+                json!({"kind": "peer", "handback": true, "from": "a1", "handbackReportText": "done"}),
+            ),
+        ],
+    );
+    let open = OpenTranscript::open(&path).unwrap();
+    let items = open.model().items();
+    assert!(notices(&items).is_empty(), "{items:?}");
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(i.body, ItemBody::Handback(_))),
+        "{items:?}"
+    );
+}

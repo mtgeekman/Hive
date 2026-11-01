@@ -144,6 +144,18 @@ pub struct Attachment {
     pub source_uuid: Option<String>,
     /// On a `queued_command` a subagent's `SubagentHandback` call wrote: its report.
     pub handback: Option<Handback>,
+    /// On a `queued_command` another session or the parent session sent: who, and its words.
+    pub from_other: Option<FromOther>,
+}
+
+/// A message queued by someone other than the user, and not a hand-back: `origin.kind` is `peer`
+/// or `coordinator` (2 and 28 in the user's subagent transcripts, 2026-11-01).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FromOther {
+    /// Who it is from, to read in a sentence.
+    pub who: String,
+    /// `origin.body`: the words without the frame the `prompt` has round them.
+    pub body: Option<String>,
 }
 
 /// A subagent's report, handed back to the session that started it. The CLI files it as a
@@ -482,6 +494,7 @@ impl RawMessage {
                     prompt: attachment.prompt,
                     source_uuid: attachment.source_uuid,
                     handback: attachment.origin.as_ref().and_then(handback),
+                    from_other: attachment.origin.as_ref().and_then(from_other),
                 })
             }
             _ => Body::System(System {
@@ -540,6 +553,25 @@ struct AttachmentBody {
 /// indented two spaces (every hand-back in the user's transcripts, 2.1.280 to 2.1.305; where
 /// `handbackReportText` is written too, the two agree exactly).
 const REPORT_FOLLOWS: &str = "The report follows:\n";
+
+/// Who else an `origin` says queued the message, if not the user and not a hand-back; a kind Hive
+/// has not seen reads as the user's, as every message did before.
+fn from_other(origin: &Value) -> Option<FromOther> {
+    let text = |name: &str| origin.get(name).and_then(Value::as_str).map(str::to_owned);
+    let who = match text("kind").as_deref() {
+        Some("peer") if origin.get("handback").and_then(Value::as_bool) != Some(true) => {
+            text("name")
+                .or(text("from"))
+                .unwrap_or_else(|| "another session".to_owned())
+        }
+        Some("coordinator") => "the parent session".to_owned(),
+        _ => return None,
+    };
+    Some(FromOther {
+        who,
+        body: text("body"),
+    })
+}
 
 /// The hand-back an `origin` describes, if it describes one; a field of another type reads as
 /// absent.
@@ -816,6 +848,7 @@ mod tests {
                 prompt: Some(UserContent::Text("also this".into())),
                 source_uuid: Some("u-sent".into()),
                 handback: None,
+                from_other: None,
             })
         );
         let Line::Message(m) = line(with(
@@ -825,7 +858,7 @@ mod tests {
             panic!()
         };
         assert!(
-            matches!(m.body, Body::Attachment(Attachment { ref kind, prompt: None, source_uuid: None, handback: None }) if kind == "hook_additional_context")
+            matches!(m.body, Body::Attachment(Attachment { ref kind, prompt: None, source_uuid: None, handback: None, from_other: None }) if kind == "hook_additional_context")
         );
     }
 

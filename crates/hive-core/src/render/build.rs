@@ -1626,18 +1626,26 @@ impl Transcript {
                             report: handback.report,
                         }))
                     }
-                    ("queued_command", Some(prompt), None) => {
-                        let words = text_of(&prompt);
-                        match self.task_notice(&words) {
-                            Some(notice) => notice,
-                            None => RecBody::Prompt(Box::new(Prompt {
-                                text: words,
-                                attachments: self.attachments_of(&prompt, &source),
-                                queued: true,
-                                source: att.source_uuid,
-                            })),
+                    ("queued_command", Some(prompt), None) => match att.from_other {
+                        // Another session's message, or the parent's: not one the user typed.
+                        Some(other) => {
+                            let words = other.body.unwrap_or_else(|| text_of(&prompt));
+                            let text = format!("From {}: {words}", other.who);
+                            notice("message".into(), None, text, Vec::new())
                         }
-                    }
+                        None => {
+                            let words = text_of(&prompt);
+                            match self.task_notice(&words) {
+                                Some(notice) => notice,
+                                None => RecBody::Prompt(Box::new(Prompt {
+                                    text: words,
+                                    attachments: self.attachments_of(&prompt, &source),
+                                    queued: true,
+                                    source: att.source_uuid,
+                                })),
+                            }
+                        }
+                    },
                     (kind, _, _) => self.hide(&format!("attachment: {kind}")),
                 };
                 (Role::Attachment, body)
