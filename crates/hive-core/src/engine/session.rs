@@ -95,6 +95,8 @@ pub(super) struct LiveSession {
     /// and what the notice says: an answer to it or to a newer one ends it, and one to an older one
     /// says nothing of it.
     remote_unanswered_notice: Option<(u64, String)>,
+    /// The notice a failed bridge last set, which its return ends (7b.13, item 109).
+    remote_lost_notice: Option<String>,
     /// Preview tool calls the shell is running, by request id: the JSON-RPC id their result
     /// goes back under.
     previewing: HashMap<String, Value>,
@@ -140,6 +142,7 @@ impl LiveSession {
             reading_typed_model: false,
             remote_off: false,
             remote_unanswered_notice: None,
+            remote_lost_notice: None,
             previewing: HashMap::new(),
             site_waiting: HashMap::new(),
             allowed_hosts: HashSet::new(),
@@ -1061,7 +1064,15 @@ impl LiveSession {
                         .detail
                         .clone()
                         .unwrap_or_else(|| bridge.state.clone());
-                    self.state.notice = Some(format!("Remote Control lost its connection: {why}"));
+                    let said = format!("Remote Control lost its connection: {why}");
+                    self.state.notice = Some(said.clone());
+                    self.remote_lost_notice = Some(said);
+                } else if matches!(bridge.state.as_str(), "ready" | "connected")
+                    && let Some(said) = self.remote_lost_notice.take()
+                    && self.state.notice.as_ref() == Some(&said)
+                {
+                    // Back, so the word of its loss goes; a notice that has come since is another's.
+                    self.state.notice = None;
                 }
                 remote.state = bridge.state;
             }
@@ -1282,6 +1293,7 @@ impl LiveSession {
         self.state.remote = None;
         self.remote_off = false;
         self.remote_unanswered_notice = None;
+        self.remote_lost_notice = None;
         // Its side jobs ran in its process tree, which is gone now (review R3).
         for job in &mut self.state.jobs {
             if job.state == "started" {

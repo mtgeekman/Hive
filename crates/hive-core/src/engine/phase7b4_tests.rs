@@ -691,3 +691,64 @@ fn a_turn_started_on_the_other_device_runs_and_ends_as_any_turn() {
     assert_eq!(s.state.turn, Turn::Idle);
     assert_eq!(s.state.turns, 1);
 }
+
+/// 7b.13, item 109: the word of a lost connection goes once the bridge is back.
+#[test]
+fn a_failed_bridges_notice_goes_when_it_connects_again() {
+    let now = Instant::now();
+    for back in ["connected", "ready"] {
+        let mut s = LiveSession::new("s", now);
+        let (id, _) = asked(&mut s, true, now);
+        s.on_event(linked(&id), now);
+        s.on_event(bridge("failed"), now);
+        assert!(
+            s.state
+                .notice
+                .as_deref()
+                .unwrap()
+                .contains("lost its connection"),
+            "{:?}",
+            s.state.notice
+        );
+        s.on_event(bridge(back), now);
+        assert_eq!(s.state.notice, None, "{back}");
+        assert_eq!(state(&s).unwrap().0, back);
+    }
+}
+
+/// 7b.13, item 109: a word that is not "back" leaves it, and a second loss says so again.
+#[test]
+fn a_failed_bridges_notice_stays_until_it_is_back_and_comes_again_with_a_second_loss() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    s.on_event(bridge("failed"), now);
+    let said = s.state.notice.clone();
+    s.on_event(bridge("reconnecting"), now);
+    assert_eq!(s.state.notice, said);
+    s.on_event(bridge("connected"), now);
+    assert_eq!(s.state.notice, None);
+    // Back with nothing to end: a notice of another's that came meanwhile is not its to clear.
+    s.state.notice = Some("something else".to_owned());
+    s.on_event(bridge("connected"), now);
+    assert_eq!(s.state.notice.as_deref(), Some("something else"));
+    s.on_event(bridge("failed"), now);
+    assert_eq!(s.state.notice, said);
+    s.on_event(bridge("connected"), now);
+    assert_eq!(s.state.notice, None);
+}
+
+/// 7b.13, item 109: a notice that has come since the loss is another's, and the bridge's return
+/// leaves it.
+#[test]
+fn a_notice_since_the_loss_stays_when_the_bridge_is_back() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    s.on_event(bridge("failed"), now);
+    s.state.notice = Some("something else".to_owned());
+    s.on_event(bridge("connected"), now);
+    assert_eq!(s.state.notice.as_deref(), Some("something else"));
+}
