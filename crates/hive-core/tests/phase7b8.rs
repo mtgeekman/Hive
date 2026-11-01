@@ -245,3 +245,123 @@ fn rr2_switch_tab_is_refused_for_a_tab_on_a_host_the_session_may_not_open() {
     assert_eq!(view.shown, Some(local));
     assert!(state.switch_preview_tab_for("E:\\a", 999, &none).is_err());
 }
+
+// Item 149: the decisions of the shell's tab paths, which moved here so a test can reach them.
+
+mod tab_paths {
+    use hive_core::preview_tabs::{at_pages, closed_text};
+
+    use super::*;
+
+    #[test]
+    fn a_call_aims_at_the_tab_it_names_else_the_one_that_shows() {
+        let r = Root::two();
+        let mut state = r.open();
+        let (one, _) = state
+            .open_preview_tab("E:\\a", "http://localhost:1/", true)
+            .unwrap();
+        let (two, _) = state
+            .open_preview_tab("E:\\a", "http://localhost:2/", false)
+            .unwrap();
+        let shown = state.aim_preview_tab("E:\\a", None, false).unwrap();
+        assert_eq!(
+            (shown.tab, shown.url.as_str()),
+            (Some(one), "http://localhost:1/")
+        );
+        assert_eq!(shown.opened, None);
+        let named = state.aim_preview_tab("E:\\a", Some(two), true).unwrap();
+        assert_eq!(
+            (named.tab, named.url.as_str()),
+            (Some(two), "http://localhost:2/")
+        );
+        let none = state
+            .aim_preview_tab("E:\\a", Some(999), false)
+            .unwrap_err();
+        assert!(none.contains("no tab 999"), "{none}");
+    }
+
+    #[test]
+    fn with_no_tabs_only_a_navigate_opens_one() {
+        let r = Root::two();
+        let mut state = r.open();
+        let page = state.aim_preview_tab("E:\\a", None, false).unwrap();
+        assert_eq!((page.tab, page.opened), (None, None));
+        assert!(
+            state.preview_tabs("E:\\a").tabs.is_empty(),
+            "nothing opened"
+        );
+        let go = state.aim_preview_tab("E:\\a", None, true).unwrap();
+        let tab = go.tab.expect("a tab");
+        let opened = go.opened.expect("the UI is told");
+        assert_eq!(opened.shown, Some(tab), "it shows");
+        assert_eq!(go.url, "");
+    }
+
+    #[test]
+    fn a_navigate_is_refused_from_a_kept_closed_site_and_another_call_is_not() {
+        let r = Root::two();
+        let mut state = r.open();
+        let (tab, _) = state
+            .open_preview_tab("E:\\a", "https://claude.ai/x", true)
+            .unwrap();
+        for named in [None, Some(tab)] {
+            assert!(
+                state.aim_preview_tab("E:\\a", named, true).is_err(),
+                "{named:?}"
+            );
+            assert!(
+                state.aim_preview_tab("E:\\a", named, false).is_ok(),
+                "{named:?}"
+            );
+        }
+        assert_eq!(state.preview_tabs("E:\\a").tabs.len(), 1, "none opened");
+    }
+
+    #[test]
+    fn a_tab_reads_where_its_page_is_and_one_with_no_page_what_core_keeps() {
+        let r = Root::two();
+        let mut state = r.open();
+        let (one, _) = state
+            .open_preview_tab("E:\\a", "http://localhost:1/", true)
+            .unwrap();
+        let (two, view) = state
+            .open_preview_tab("E:\\a", "http://localhost:2/", false)
+            .unwrap();
+        let read = at_pages(view, |id| {
+            (id == one).then(|| "http://localhost:9/moved".to_owned())
+        });
+        let url = |id| read.tabs.iter().find(|t| t.id == id).unwrap().url.as_str();
+        assert_eq!(url(one), "http://localhost:9/moved");
+        assert_eq!(url(two), "http://localhost:2/");
+    }
+
+    #[test]
+    fn closing_says_so_and_says_when_what_shows_is_empty() {
+        let r = Root::two();
+        let mut state = r.open();
+        let only_this_machine = hive_core::preview_tools::Hosts::Only(Default::default());
+        let (one, _) = state
+            .open_preview_tab("E:\\a", "http://localhost:1/", true)
+            .unwrap();
+        let (kept, _) = state
+            .open_preview_tab("E:\\a", "https://bank.example/", false)
+            .unwrap();
+        let (two, _) = state
+            .open_preview_tab("E:\\a", "http://localhost:2/", false)
+            .unwrap();
+        let tabs = state
+            .close_preview_tab_for("E:\\a", two, &only_this_machine)
+            .unwrap();
+        assert_eq!(closed_text(&tabs, two), format!("Closed tab {two}."));
+        // What shows goes, and the session may not wake the one left: an empty tab takes its place.
+        let tabs = state
+            .close_preview_tab_for("E:\\a", one, &only_this_machine)
+            .unwrap();
+        let shown = tabs.shown.expect("an empty tab in its place");
+        assert_ne!(shown, kept);
+        assert_eq!(
+            closed_text(&tabs, one),
+            format!("Closed tab {one}. Tab {shown}, empty, shows.")
+        );
+    }
+}

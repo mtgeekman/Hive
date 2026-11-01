@@ -945,7 +945,8 @@ async fn p37_proposes(rig: &mut Rig) -> (ProposalCard, notes::Shared) {
         .lock()
         .keep(&key, P37_NOTES.into(), "https://wiki.example.com/marigold")
         .unwrap();
-    rig.engine.serve_notes(store.clone()).await.unwrap();
+    let copies = rig.window.with(|state| state.for_engine());
+    assert_eq!(copies.give(&rig.engine).await, Vec::<String>::new());
     let mut target = rig.target(P37, Start::New);
     target.project = Some(key);
     rig.engine.warm(target.clone()).await.unwrap();
@@ -1586,6 +1587,29 @@ async fn started_after(switches: &[bool]) -> (Rig, bool) {
         .iter()
         .any(|(name, value)| name == hive_protocol::child_env::ARTIFACTS && value == "1");
     (rig, has)
+}
+
+/// 7b.7 review F8, item 149: what the settings hold reaches the engine by what the shell's start
+/// gives it, before a process starts. (The notes go the same way: `p37_proposes`.)
+#[tokio::test(flavor = "multi_thread")]
+async fn the_state_gives_the_engine_its_copy_of_the_artifacts_switch() {
+    let mut rig = Rig::new(vec![replay("p10", "main", P10)], Some("[]"));
+    rig.window.with(|state| state.set_artifacts(true)).unwrap();
+    let copies = rig.window.with(|state| state.for_engine());
+    assert_eq!(copies.give(&rig.engine).await, Vec::<String>::new());
+    rig.engine.warm(rig.target(P10, Start::New)).await.unwrap();
+    rig.until("initialize", |r| {
+        r.states.get(P10).is_some_and(|s| s.info.is_some())
+    })
+    .await;
+    let has = rig
+        .started_with
+        .lock()
+        .last()
+        .expect("a start")
+        .iter()
+        .any(|(name, value)| name == hive_protocol::child_env::ARTIFACTS && value == "1");
+    assert!(has);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -102,3 +102,34 @@ pub fn rescan_timer(every: Duration) -> Interval {
     timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
     timer
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    /// 7b.7 review F8, item 149: whoever waits on the value finds done all that `make` does, which
+    /// is why the shell gives the engine its copies inside it: a warm or a send waits here.
+    #[tokio::test]
+    async fn a_waiter_finds_done_all_that_making_the_value_did() {
+        let ready = Arc::new(Ready::<Result<u32, String>>::new());
+        let given = Arc::new(AtomicBool::new(false));
+        let (filling, given_in) = (ready.clone(), given.clone());
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let filler = std::thread::spawn(move || {
+            filling.fill(|| {
+                wait.recv().unwrap();
+                given_in.store(true, Ordering::SeqCst);
+                Ok(7)
+            });
+        });
+        assert!(ready.now().is_none(), "not until `make` has finished");
+        go.send(()).unwrap();
+        let value = ready.get().await;
+        assert_eq!(value, &Ok(7));
+        assert!(given.load(Ordering::SeqCst));
+        filler.join().unwrap();
+    }
+}

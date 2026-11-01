@@ -75,6 +75,30 @@ pub fn checked(url: &str) -> Result<String, String> {
     Ok(notes::check_link(url)?.unwrap_or_default())
 }
 
+/// The tabs with each address replaced by where its page is, as WebView2 says through `page_at`:
+/// that can be ahead of what core keeps, and a title or a gate must read the same page as the
+/// address beside it (7b.8 re-review RR3). A tab with no page keeps what core keeps.
+pub fn at_pages(mut view: TabsView, page_at: impl Fn(u32) -> Option<String>) -> TabsView {
+    for tab in &mut view.tabs {
+        if let Some(at) = page_at(tab.id) {
+            tab.url = at;
+        }
+    }
+    view
+}
+
+/// What a session is told of its `close_tab`: when what the user now sees holds nothing, that too.
+pub fn closed_text(after: &TabsView, closed: u32) -> String {
+    let empty = after
+        .tabs
+        .iter()
+        .find(|t| Some(t.id) == after.shown && t.url.is_empty());
+    match empty {
+        Some(shown) => format!("Closed tab {closed}. Tab {}, empty, shows.", shown.id),
+        None => format!("Closed tab {closed}."),
+    }
+}
+
 /// `list_tabs`'s answer: a line a tab, its id, title and address, the one the user sees marked,
 /// and the count against the cap. Of a tab on a host the session may not open it says only the
 /// host, as a page tool refused there does (7b.6 review finding 2): its address and title are the

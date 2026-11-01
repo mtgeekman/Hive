@@ -32,6 +32,7 @@ use base64::Engine as _;
 use hive_core::engine::PreviewCall;
 use hive_core::preview_tabs::{self, NewWindow, TabsView};
 use hive_core::preview_tools::{CLOSED, Hosts, Outcome, PreviewTool, Target, blocked};
+use hive_core::state::Aimed;
 use hive_platform::Captured;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -657,29 +658,9 @@ async fn aim(
 ) -> Result<Option<u32>, String> {
     let key = project.to_owned();
     let navigate = matches!(tool, PreviewTool::Navigate { .. });
-    let (tab, url, opened) = hive
-        .with_state(move |state| {
-            let view = state.preview_tabs(&key);
-            let url_of = |id: u32| view.tabs.iter().find(|t| t.id == id).map(|t| t.url.clone());
-            match (named, view.shown) {
-                (Some(id), _) => match url_of(id) {
-                    Some(url) => Ok((Some(id), url, None)),
-                    None => Err(format!(
-                        "This project's preview has no tab {id}: list_tabs names them."
-                    )),
-                },
-                (None, Some(id)) => Ok((Some(id), url_of(id).unwrap_or_default(), None)),
-                (None, None) if navigate => state
-                    .open_preview_tab(&key, "", true)
-                    .map(|(id, view)| (Some(id), String::new(), Some(view))),
-                (None, None) => Ok((None, String::new(), None)),
-            }
-        })
+    let Aimed { tab, url, opened } = hive
+        .with_state(move |state| state.aim_preview_tab(&key, named, navigate))
         .await??;
-    if navigate {
-        // A tab with no page yet: the address core keeps (7b.10 third round).
-        preview_tabs::may_replace(&url)?;
-    }
     if let Some(tabs) = opened {
         tabs_changed(app, project, tabs, false);
     }
@@ -706,18 +687,14 @@ async fn tab_tool(
     let key = project.to_owned();
     Some(match tool {
         PreviewTool::ListTabs => {
-            let mut view = match hive.with_state(move |state| state.preview_tabs(&key)).await {
+            let view = match hive.with_state(move |state| state.preview_tabs(&key)).await {
                 Ok(view) => view,
                 Err(e) => return Some(Err(e)),
             };
-            // Where each page is by WebView2's own word, not the address last kept: the title
-            // beside it is the page's, and the gate in `listed` must read the same page
-            // (re-review RR3).
-            for t in &mut view.tabs {
-                if let Some(at) = page(app, project, t.id).and_then(|w| w.url().ok()) {
-                    t.url = at.to_string();
-                }
-            }
+            let view = preview_tabs::at_pages(view, |id| {
+                let at = page(app, project, id).and_then(|w| w.url().ok())?;
+                Some(at.to_string())
+            });
             let titles = pages(app).titles.clone();
             let title = |id| titles.get(&(project.to_owned(), id)).cloned();
             Ok(Outcome::Text(preview_tabs::listed(&view, title, hosts)))
@@ -755,19 +732,9 @@ async fn tab_tool(
                 .and_then(|r| r)
             {
                 Ok(tabs) => {
-                    // What the user sees now, when it holds nothing, is worth saying.
-                    let empty = tabs
-                        .tabs
-                        .iter()
-                        .find(|t| Some(t.id) == tabs.shown && t.url.is_empty())
-                        .map(|t| t.id);
+                    let text = preview_tabs::closed_text(&tabs, tab);
                     tabs_changed(app, project, tabs, false);
-                    close_page(app, project, tab).map(|()| {
-                        Outcome::Text(match empty {
-                            Some(shown) => format!("Closed tab {tab}. Tab {shown}, empty, shows."),
-                            None => format!("Closed tab {tab}."),
-                        })
-                    })
+                    close_page(app, project, tab).map(|()| Outcome::Text(text))
                 }
                 Err(e) => Err(e),
             }
@@ -1181,6 +1148,27 @@ fn capture(_: &Webview, _: oneshot::Sender<Captured>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Item 149: `reveal` on the wire, which the store reads by these names.
+    #[test]
+    fn the_tabs_event_says_its_project_its_tabs_and_reveal() {
+        let view = hive_core::preview_tabs::TabsView {
+            tabs: Vec::new(),
+            shown: None,
+            revision: 0,
+            cap: 8,
+            unsaved: None,
+        };
+        let said = serde_json::to_value(Tabs {
+            project: "E:\\p".into(),
+            tabs: view,
+            reveal: true,
+        })
+        .unwrap();
+        assert_eq!(said["project"], "E:\\p");
+        assert_eq!(said["reveal"], true);
+        assert!(said["tabs"]["tabs"].is_array());
+    }
 
     #[test]
     fn rv1_only_hives_own_page_may_call_its_commands() {

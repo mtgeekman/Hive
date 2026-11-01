@@ -100,15 +100,30 @@ impl Follows {
 }
 
 /// Keeps the plan's usage for the next run's top bar, each in the order it came (7b.3 review RV7).
-async fn keep_usage(hive: Arc<Hive>, mut usages: mpsc::UnboundedReceiver<PlanUsage>) {
-    while let Some(usage) = usages.recv().await {
-        match hive
-            .with_state(move |state| state.set_plan_usage(usage))
-            .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) | Err(e) => eprintln!("hive: {e}"),
+async fn keep_usage(hive: Arc<Hive>, usages: mpsc::UnboundedReceiver<PlanUsage>) {
+    one_at_a_time(usages, move |usage| {
+        let hive = hive.clone();
+        async move {
+            match hive
+                .with_state(move |state| state.set_plan_usage(usage))
+                .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) | Err(e) => eprintln!("hive: {e}"),
+            }
         }
+    })
+    .await;
+}
+
+/// Does `act` on each thing in the order it came, each done before the next begins, until the
+/// sender is gone.
+async fn one_at_a_time<T, F: Future<Output = ()>>(
+    mut things: mpsc::UnboundedReceiver<T>,
+    mut act: impl FnMut(T) -> F,
+) {
+    while let Some(thing) = things.recv().await {
+        act(thing).await;
     }
 }
 
@@ -237,6 +252,43 @@ fn attention(app: &AppHandle, before: u32, now: u32) {
 #[cfg(test)]
 mod tests {
     use super::Follows;
+
+    /// Item 149: the first takes longest, and the saves still end in the order they came.
+    #[tokio::test(start_paused = true)]
+    async fn saves_run_in_the_order_they_came_each_done_before_the_next() {
+        use std::sync::Arc as Shared;
+        use std::time::Duration;
+
+        use super::{Mutex, mpsc, one_at_a_time};
+
+        let (send, things) = mpsc::unbounded_channel();
+        for (name, ms) in [("first", 30_u64), ("second", 20), ("third", 10)] {
+            send.send((name, ms)).unwrap();
+        }
+        drop(send);
+        let log = Shared::new(Mutex::new(Vec::new()));
+        let saw = log.clone();
+        one_at_a_time(things, move |(name, ms)| {
+            let saw = saw.clone();
+            async move {
+                saw.lock().unwrap().push(format!("{name} begins"));
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                saw.lock().unwrap().push(format!("{name} ends"));
+            }
+        })
+        .await;
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                "first begins",
+                "first ends",
+                "second begins",
+                "second ends",
+                "third begins",
+                "third ends"
+            ]
+        );
+    }
 
     #[test]
     fn one_read_at_a_time_for_a_session_and_others_are_free() {

@@ -18,7 +18,7 @@ use ts_rs::TS;
 
 use crate::cache::{MemoryCache, Shared, TranscriptCache, hold};
 use crate::claude_paths::{self, ClaudeRoot};
-use crate::engine::PlanUsage;
+use crate::engine::{Engine, PlanUsage};
 use crate::focus::{self, Focus, FocusFacts, FocusSession, Placement};
 use crate::index::Index;
 use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
@@ -37,6 +37,49 @@ use crate::settings::{
 };
 use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
+
+/// What [`State::aim_preview_tab`] came to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Aimed {
+    /// The tab; none where a call other than a navigate has none to act on.
+    pub tab: Option<u32>,
+    /// The address core keeps for it.
+    pub url: String,
+    /// The project's tabs, when a tab was opened for the call.
+    pub opened: Option<TabsView>,
+}
+
+/// What [`State::for_engine`] holds.
+pub struct ForEngine {
+    open_sites: std::collections::BTreeSet<String>,
+    artifacts: bool,
+    notes: notes::Shared,
+}
+
+impl ForEngine {
+    /// Gives the engine its copies: awaited inside the state's fill, since a warm or a send waits
+    /// on the fill and would otherwise reach the engine first, starting a process with no project
+    /// tools for its life (7b.7 review F8). Answers what could not be given.
+    pub async fn give(self, engine: &Engine) -> Vec<String> {
+        let mut problems = Vec::new();
+        if let Err(e) = engine.open_sites(self.open_sites).await {
+            problems.push(format!(
+                "the sessions allowed any site were not given to the engine: {e}"
+            ));
+        }
+        if let Err(e) = engine.artifacts(self.artifacts).await {
+            problems.push(format!(
+                "the artifacts switch was not given to the engine: {e}"
+            ));
+        }
+        if let Err(e) = engine.serve_notes(self.notes).await {
+            problems.push(format!(
+                "the notes were not given to the engine, so no project tools: {e}"
+            ));
+        }
+        problems
+    }
+}
 
 /// Items in one page of a session: the first screen, and each "earlier" step after it.
 pub const PAGE_ITEMS: usize = 50;
@@ -440,6 +483,62 @@ impl State {
     /// A project's preview tabs (Phase 7b.8, item 52).
     pub fn preview_tabs(&mut self, key: &str) -> TabsView {
         self.tabs.view(self.settings.settings(), key)
+    }
+
+    /// The tab a session's call acts on (Phase 7b.8; here since item 149): the one it names, else
+    /// the one that shows. A navigate in a project with no tabs opens one, showing; another call
+    /// there has none to act on. A navigate is refused from a tab that holds a closed site's page,
+    /// by the address core keeps, before it opens anything.
+    pub fn aim_preview_tab(
+        &mut self,
+        key: &str,
+        named: Option<u32>,
+        navigate: bool,
+    ) -> Result<Aimed, String> {
+        let view = self.preview_tabs(key);
+        let url_of = |id: u32| view.tabs.iter().find(|t| t.id == id).map(|t| t.url.clone());
+        let aimed = match (named, view.shown) {
+            (Some(id), _) => Aimed {
+                tab: Some(id),
+                url: url_of(id).ok_or_else(|| {
+                    format!("This project's preview has no tab {id}: list_tabs names them.")
+                })?,
+                opened: None,
+            },
+            (None, Some(id)) => Aimed {
+                tab: Some(id),
+                url: url_of(id).unwrap_or_default(),
+                opened: None,
+            },
+            (None, None) if navigate => {
+                let (id, tabs) = self.open_preview_tab(key, "", true)?;
+                Aimed {
+                    tab: Some(id),
+                    url: String::new(),
+                    opened: Some(tabs),
+                }
+            }
+            (None, None) => Aimed {
+                tab: None,
+                url: String::new(),
+                opened: None,
+            },
+        };
+        if navigate {
+            preview_tabs::may_replace(&aimed.url)?;
+        }
+        Ok(aimed)
+    }
+
+    /// The settings and the store the engine keeps a copy of or works on, to give it before any
+    /// session can start (7b.7 review F8; item 149).
+    pub fn for_engine(&self) -> ForEngine {
+        let settings = self.settings();
+        ForEngine {
+            open_sites: settings.open_sites,
+            artifacts: settings.artifacts,
+            notes: self.notes_store(),
+        }
     }
 
     /// Changes a project's preview tabs by `edit` and keeps them: refused for a key that names
