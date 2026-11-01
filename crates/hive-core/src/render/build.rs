@@ -1420,8 +1420,14 @@ impl Transcript {
             // one queued while the session was busy joins the turn running (1,397 of 1,459 such
             // lines follow a finished turn, and 1,094 of 1,164 queued ones a tool's result, in the
             // user's transcripts on 2026-10-31).
+            // One right after a tool's result (44 of the 1,459) came with the model's turn still
+            // open, so it joins that turn too (item 129).
             (Key::Line(_), RecBody::Notice(notice)) => {
-                notice.kind == "task" && self.recs[first].role == Role::User
+                let after_result = self.recs[first]
+                    .parent
+                    .and_then(|parent| self.by_uuid.get(&parent))
+                    .is_some_and(|&r| matches!(self.recs[r].body, RecBody::ToolResults(_)));
+                notice.kind == "task" && self.recs[first].role == Role::User && !after_result
             }
             (Key::Command(_), _) => true,
             _ => false,

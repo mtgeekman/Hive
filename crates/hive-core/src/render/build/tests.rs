@@ -1221,3 +1221,51 @@ fn a_name_comes_back_as_itself_from_the_table_that_holds_them_all_in_one_string(
     let more = names.id("one-more");
     assert_eq!(names.name(more), "one-more");
 }
+
+/// A task notice written as a line of the user's, under `parent`.
+fn notice_line(uuid: &str, parent: &str) -> Value {
+    prompt(
+        uuid,
+        Some(parent),
+        "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Done</summary>\n</task-notification>",
+    )
+}
+
+fn skill_then_notice(after: &str) -> Vec<String> {
+    let mut lines = vec![
+        prompt("p1", None, "reconcile the docs"),
+        reply("a1", "p1", "m1", json!([skill("s1", "doc-reconcile")])),
+        result("r1", "a1", "a1", "s1", "Launching skill: doc-reconcile"),
+        instructions("i1", "r1", "s1", "Read every page."),
+        reply("a2", "i1", "m2", json!([tool("t1", "Bash")])),
+        result("r2", "a2", "a2", "t1", "ok"),
+    ];
+    if after == "a3" {
+        lines.push(reply("a3", "r2", "m3", json!([text("Reconciled.")])));
+    }
+    lines.push(notice_line("n1", after));
+    lines
+        .iter()
+        .map(|l| serde_json::to_string(l).unwrap())
+        .collect()
+}
+
+/// Item 129: 44 of 1,459 such notices follow a tool's result, where the model still has the turn, and
+/// a skill read done early on them.
+#[test]
+fn a_notice_line_right_after_a_tools_result_does_not_end_the_turn() {
+    let t = forward(&skill_then_notice("r2"));
+    let turn = turn_of(&t, "s1", None);
+    assert!(!turn.ended);
+    let job = t.facts().jobs.into_iter().find(|j| j.id == "s1").unwrap();
+    assert_eq!(job.state, "started");
+}
+
+/// The other 1,415 follow a finished turn, and start a turn of their own as before.
+#[test]
+fn a_notice_line_after_a_reply_still_ends_the_turn() {
+    let t = forward(&skill_then_notice("a3"));
+    assert!(turn_of(&t, "s1", None).ended);
+    let job = t.facts().jobs.into_iter().find(|j| j.id == "s1").unwrap();
+    assert_eq!(job.state, "done");
+}
