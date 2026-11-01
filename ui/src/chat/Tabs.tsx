@@ -106,6 +106,7 @@ export function Tabs({
   const pinned = useHive((s) => s.settings?.pinnedSessions?.[project] ?? NO_IDS);
   const hiddenIds = useHive((s) => s.settings?.hiddenSessions?.[project] ?? NO_IDS);
   const live = useHive((s) => s.live);
+  const sends = useHive((s) => s.sends);
   const now = useNow();
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -118,15 +119,15 @@ export function Tabs({
   const { shown, pins, older, hidden } = tabsFor(sessions, current, pinned, hiddenIds);
 
   // The tab showing stays in view, the scrollbar being hidden: when it changes, when the pins move
-  // it, and when the strip narrows, as the preview's divider makes it (review finding 7). When the
-  // tabs reorder too, as the user's own send does, unless the user has wheeled the strip away,
+  // it, when the user sends a message, and when the strip narrows, as the preview's divider makes
+  // it (review finding 7). When the tabs reorder too, unless the user has wheeled the strip away,
   // which background activity would undo (re-review RR2, third round).
   const pinOrder = pinned.join();
   const order = shown.map((s) => s.id).join();
   useEffect(() => {
     wheeled.current = false;
     inView(strip.current);
-  }, [current, pinOrder]);
+  }, [current, pinOrder, sends]);
   useEffect(() => {
     if (!wheeled.current) inView(strip.current);
   }, [order]);

@@ -414,6 +414,8 @@ export type HiveStore = {
   warm(session: string): void;
   /** Sends a message; false when it could not be sent (the reason is shown). */
   send(session: string, text: string, attachments: OutgoingAttachment[], resumeUnknown?: boolean): Promise<boolean>;
+  /** How many messages the user has sent this run: each brings the tab strip back (item 108). */
+  sends: number;
   answer(session: string, requestId: string, choice: Choice): void;
   /**
    * The user's word on a preview site card (Phase 7b.6). Always allow is also kept for the session
@@ -1075,6 +1077,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     commandsOpen: null,
     search: null,
     versionDismissed: false,
+    sends: 0,
     error: null,
     view: { kind: "hive" },
     sessions: {},
@@ -1643,6 +1646,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         return false;
       }
       const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown);
+      set({ sends: get().sends + 1 });
       try {
         await ipc().send(target, { uuid: crypto.randomUUID(), text, attachments });
         return true;

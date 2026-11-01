@@ -1,5 +1,5 @@
 // Phase 7b.13, from the deferred pages: dropped text as an edit (item 105), a refused message kept
-// with what was typed since (item 106).
+// with what was typed since (item 106), the tab strip coming back on the user's own send (item 108).
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -188,3 +188,58 @@ describe("item 106: a refused message stays with what was typed since", () => {
     expect(message().value).toBe("first\n\nnewer");
   });
 });
+
+describe("item 108: the strip comes back on the user's own send", () => {
+  const strip = () => screen.getByRole("tablist", { name: "Sessions in this project" });
+  const current = () => strip().querySelector(".tab.current");
+  const send = async (words: string) => {
+    fireEvent.change(message(), { target: { value: words } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(message().value).toBe(""));
+  };
+
+  /** Reverses the project's tabs, as a send does once its transcript grows. */
+  async function reorder() {
+    const shown = useHive.getState().overview!;
+    act(() =>
+      fake.emitOverview({
+        ...shown,
+        revision: shown.revision + 1,
+        tiles: shown.tiles.map((t) => (t.name === "cinder" ? { ...t, sessions: [...t.sessions].reverse() } : t)),
+      }),
+    );
+    await act(async () => {});
+  }
+
+  test("a send brings the tab showing back into view", async () => {
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    await ready();
+    fireEvent.wheel(strip(), { deltaY: 100 });
+    into.mockClear();
+    await send("hello");
+    expect(into.mock.instances).toContain(current());
+  });
+
+  test("and ends the wheel's hold, so the reorder it causes follows the tab", async () => {
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    await ready();
+    fireEvent.wheel(strip(), { deltaY: 100 });
+    await send("hello");
+    into.mockClear();
+    await reorder();
+    expect(into.mock.instances).toContain(current());
+  });
+
+  test("activity elsewhere still leaves a wheeled strip where it is", async () => {
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    await ready();
+    fireEvent.wheel(strip(), { deltaY: 100 });
+    into.mockClear();
+    await reorder();
+    expect(into).not.toHaveBeenCalled();
+  });
+});
+
