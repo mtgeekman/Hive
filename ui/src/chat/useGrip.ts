@@ -16,7 +16,7 @@ export type Grip<Start> = {
   /** A release that moved the value. */
   keep: (value: number) => void;
   /** A release that moved nothing (each half of a double click is one). */
-  still?: (grip: HTMLDivElement) => void;
+  still?: (grip: HTMLDivElement, e: PointerEvent<HTMLDivElement>) => void;
 };
 
 export function useGrip<Start>(grip: Grip<Start>) {
@@ -56,7 +56,7 @@ export function useGrip<Start>(grip: Grip<Start>) {
       if (d?.pointer !== e.pointerId) return;
       const value = grip.value(d.start, e);
       if (value !== grip.from(d.start)) grip.keep(value);
-      else grip.still?.(e.currentTarget);
+      else grip.still?.(e.currentTarget, e);
       end();
     },
     onPointerCancel: end,

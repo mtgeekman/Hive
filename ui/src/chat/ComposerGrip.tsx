@@ -32,6 +32,13 @@ export function ComposerGrip({ input, onDrag }: { input: RefObject<HTMLTextAreaE
     from: (d) => fit(d.height),
     onDrag,
     keep: (px) => void setComposerHeight(px),
+    // A press takes no focus (no text is selected on the way), so a click gives it. The band overlaps
+    // the box's top, where a click means to type (item 127).
+    still: (grip, e) => {
+      const box = input.current;
+      if (box && e.clientY >= box.getBoundingClientRect().top) box.focus({ preventScroll: true });
+      else grip.focus({ preventScroll: true });
+    },
   });
 
   return (
