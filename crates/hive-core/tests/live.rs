@@ -66,10 +66,9 @@ async fn a_failed_command_or_bad_output_is_unavailable() {
     assert!(why.starts_with("cannot run"), "{why}");
 }
 
-/// Item 138: what the process list and the transcript's last write can say when the listing fails.
+/// Item 138: what the process list can say when the listing fails.
 #[test]
 fn the_fallback_says_only_what_it_can_tell() {
-    use hive_core::live::RECENT_WRITE_MS;
     use std::collections::HashSet;
 
     let guessed = |runners: &[u32]| Live::Guessed {
@@ -77,30 +76,20 @@ fn the_fallback_says_only_what_it_can_tell() {
         runners: runners.to_vec(),
     };
     let hive: HashSet<u32> = [7].into();
-    let (recent, old) = (Some(1000), Some(RECENT_WRITE_MS + 1));
-    let at = |live: &Live, written| live.whereabouts_written("s", &hive, written);
-
-    // Nothing but Hive's own: nothing else can hold it, however recently it was written.
-    assert_eq!(at(&guessed(&[]), recent), Whereabouts::NotLive);
-    assert_eq!(at(&guessed(&[7]), recent), Whereabouts::NotLive);
-    // One elsewhere and a recent write: taken as live there, so read only, with Fork.
-    assert_eq!(
-        at(&guessed(&[7, 9]), recent),
-        Whereabouts::Elsewhere { busy: true }
-    );
-    assert_eq!(
-        at(&guessed(&[9]), Some(RECENT_WRITE_MS)),
-        Whereabouts::Elsewhere { busy: true }
-    );
-    // One elsewhere and no recent write, or no transcript: the user decides, as before.
-    assert_eq!(at(&guessed(&[9]), old), Whereabouts::Unknown);
-    assert_eq!(at(&guessed(&[9]), None), Whereabouts::Unknown);
-    // The list itself failing says nothing.
-    let unavailable = Live::Unavailable("down".into());
-    assert_eq!(at(&unavailable, recent), Whereabouts::Unknown);
-    // The engine, which has no transcript to ask about, keeps to what the list says.
-    assert_eq!(guessed(&[9]).whereabouts("s", &hive), Whereabouts::Unknown);
+    // Nothing but Hive's own: nothing else can hold it.
+    assert_eq!(guessed(&[]).whereabouts("s", &hive), Whereabouts::NotLive);
     assert_eq!(guessed(&[7]).whereabouts("s", &hive), Whereabouts::NotLive);
+    // One elsewhere: the user decides, as before, whatever the transcript's last write.
+    assert_eq!(guessed(&[9]).whereabouts("s", &hive), Whereabouts::Unknown);
+    assert_eq!(
+        guessed(&[7, 9]).whereabouts("s", &hive),
+        Whereabouts::Unknown
+    );
+    // The list itself failing says nothing.
+    assert_eq!(
+        Live::Unavailable("down".into()).whereabouts("s", &hive),
+        Whereabouts::Unknown
+    );
 }
 
 /// A listing is left alone, and one that failed keeps why it did. Which processes run here is the
@@ -113,16 +102,6 @@ fn a_guess_keeps_a_listing_and_says_why_it_guessed() {
     assert!(
         matches!(guessed, Live::Guessed { .. } | Live::Unavailable(_)),
         "{guessed:?}"
-    );
-}
-
-/// A listing that works is read as ever, whatever the transcript's write says.
-#[test]
-fn a_listing_is_not_second_guessed_by_a_recent_write() {
-    let none = std::collections::HashSet::new();
-    assert_eq!(
-        Live::Listed(Vec::new()).whereabouts_written("s", &none, Some(0)),
-        Whereabouts::NotLive
     );
 }
 

@@ -8,12 +8,13 @@
 //! started outside Hive.
 //!
 //! When the command cannot be run or its output cannot be read, live status is unknown, and the
-//! spec's fallback says what it can (item 138). The process list is [`Live::Guessed`]: with no
-//! program of the kind that runs the CLI but Hive's own, nothing else can hold a session, so it is
-//! not live. A session written in the last [`RECENT_WRITE_MS`] with one running elsewhere is taken
-//! as live there. Anything between stays unknown, for the user to decide. A CLI run by Node or Bun
-//! shows only as that program, so any such program counts: wrongly thinking one is not live would
-//! have two processes write one transcript. [`Live::Unavailable`] is the list itself failing.
+//! process list says what it can (item 138): [`Live::Guessed`]. With no program of the kind that
+//! runs the CLI but Hive's own, nothing else can hold a session, so it is not live. With one, the
+//! user decides, as before. A CLI run by Node or Bun shows only as that program, so any such program
+//! counts: wrongly thinking one is not live would have two processes write one transcript.
+//! [`Live::Unavailable`] is the list itself failing. The spec's other half, a recent write taken as
+//! live elsewhere, was built and taken out in review: a session Hive runs writes too, so its own
+//! chat went read only, and nothing asked again when the time had passed (decided 2026-11-01).
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -60,9 +61,6 @@ pub enum Live {
 
 /// The programs a `claude` runs as: the native one, or under npm's Node or Bun.
 const RUNNERS: [&str; 3] = ["claude.exe", "node.exe", "bun.exe"];
-
-/// How recently a session's transcript must have been written to be taken as live elsewhere.
-pub const RECENT_WRITE_MS: u64 = 30_000;
 
 /// Where a session is live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -111,22 +109,6 @@ impl Live {
 }
 
 impl Live {
-    /// [`Live::whereabouts`], with how many milliseconds ago the session's transcript was written:
-    /// the spec's other half of the fallback.
-    pub fn whereabouts_written(
-        &self,
-        session: &str,
-        hive_pids: &HashSet<u32>,
-        written_ago_ms: Option<u64>,
-    ) -> Whereabouts {
-        let found = self.whereabouts(session, hive_pids);
-        let recent = written_ago_ms.is_some_and(|ago| ago <= RECENT_WRITE_MS);
-        if matches!(self, Live::Guessed { .. }) && found == Whereabouts::Unknown && recent {
-            return Whereabouts::Elsewhere { busy: true };
-        }
-        found
-    }
-
     /// Why live status is not known, when it is not.
     pub fn unavailable(&self) -> Option<&str> {
         match self {

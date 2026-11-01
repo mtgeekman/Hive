@@ -728,23 +728,12 @@ impl State {
 
     /// Where session `id` is live by the last listing, given the pids of Hive's own processes:
     /// the chat opens a session live elsewhere read-only, with Fork (spec D9). Unknown before
-    /// the first listing, and while listings fail unless the process list and the transcript's
-    /// last write can say (item 138).
+    /// the first listing, and while listings fail unless the process list can say (item 138).
     pub fn whereabouts(&self, id: &str, hive_pids: &HashSet<u32>) -> Whereabouts {
-        let Some(live) = &self.live else {
-            return Whereabouts::Unknown;
-        };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let written = self
-            .index
-            .projects
-            .iter()
-            .flat_map(|p| &p.sessions)
-            .find(|s| s.id == id)
-            .map(|s| now.saturating_sub(s.modified_ms));
-        live.whereabouts_written(id, hive_pids, written)
+        match &self.live {
+            Some(live) => live.whereabouts(id, hive_pids),
+            None => Whereabouts::Unknown,
+        }
     }
 
     /// The last page of session `id`, opening (parsing) its transcript only the first time;
