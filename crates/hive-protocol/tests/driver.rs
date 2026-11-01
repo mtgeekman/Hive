@@ -163,6 +163,10 @@ async fn replay(options: &SpawnOptions, mut script: VecDeque<Value>) -> Outcome 
                 ));
                 asked.push_back(request);
             }
+            // Answered on the other device (p44): no answer is owed.
+            ChildEventKind::Event(Event::ControlCancel { request_id }) => {
+                asked.retain(|request| request.request_id != request_id);
+            }
             ChildEventKind::Event(Event::ControlResponse(response)) => {
                 let reply = requests
                     .resolve(response)

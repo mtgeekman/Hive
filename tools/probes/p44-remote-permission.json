@@ -1,0 +1,88 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "Phase 7b.15, item 148: Remote Control on, as Hive's switch asks it"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "rc1",
+        "request": {
+          "subtype": "remote_control",
+          "enabled": true,
+          "name": "Hive probe p44"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "rc1"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "the user, from the session's link, asks for a Bash command: which side is asked"
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool"
+      },
+      "as": "asked",
+      "timeout_ms": 300000
+    },
+    {
+      "note": "the host does not answer: the user answers on the other device, if it offers that"
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "as": "remote",
+      "timeout_ms": 180000
+    },
+    {
+      "note": "the process ends with Remote Control still on and no flag: the user looks at the session on the other device"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

@@ -43,13 +43,15 @@ fn every_recorded_cli_line_parses_to_a_known_event() {
     }
     // Every type recorded is modeled and was exercised here: Phase 0's on 2.1.296, and
     // system/task_progress (p27), command_lifecycle (p28), system/bridge_state and
-    // system/post_turn_summary (p35), first recorded on 2.1.305.
+    // system/post_turn_summary (p35), first recorded on 2.1.305; control_cancel_request and
+    // system/task_summary (p44), on 2.1.316.
     let kinds: Vec<&str> = seen.keys().map(String::as_str).collect();
     assert_eq!(
         kinds,
         [
             "assistant",
             "command_lifecycle",
+            "control_cancel_request",
             "control_request",
             "control_response",
             "rate_limit_event",
@@ -63,6 +65,7 @@ fn every_recorded_cli_line_parses_to_a_known_event() {
             "system/task_notification",
             "system/task_progress",
             "system/task_started",
+            "system/task_summary",
             "system/task_updated",
             "system/thinking_tokens",
             "user",
@@ -90,7 +93,7 @@ fn recorded_permission_requests_are_read_whole() {
             // say so. p36's and p37's tools are their host servers', and say which.
             let (rules, asks) = match permission.tool_name.as_str() {
                 "Bash" => (true, false),
-                "Monitor" => (false, false),
+                "Monitor" | "Write" => (false, false),
                 "AskUserQuestion" => (false, true),
                 "mcp__hive-preview__navigate" | "mcp__hive-preview__screenshot" => (true, false),
                 "mcp__hive-project__read_notes" | "mcp__hive-project__propose_notes" => {
@@ -205,6 +208,11 @@ fn hive_writes_what_the_recordings_sent() {
         // The CLI's requests by id: p37 recorded two asked at once, each answered by its id.
         let mut asked: HashMap<String, CliRequest> = HashMap::new();
         for row in rows(&dir) {
+            // p45 asks with keep_session_on_exit to see what it does, which Hive does not send:
+            // the session stays listed but disconnected (item 148, 2026-11-01).
+            if row.probe.ends_with("p45-remote-keep-session") {
+                continue;
+            }
             if row.dir == "out" {
                 if let Event::ControlRequest(request) = parse(&row.msg.to_string()) {
                     let key = format!("{}/{}/{}", row.probe, row.proc_name, request.request_id);

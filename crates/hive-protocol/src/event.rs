@@ -31,6 +31,11 @@ pub enum Event {
     CommandLifecycle(CommandLifecycle),
     /// The CLI asks Hive something (a permission). Every one needs an answer.
     ControlRequest(CliRequest),
+    /// The CLI no longer waits on a request it made (probe p44, 2.1.316): one the other device
+    /// answered, under Remote Control.
+    ControlCancel {
+        request_id: String,
+    },
     /// The CLI answers one of Hive's control requests.
     ControlResponse(ControlResponse),
     Unknown(Unknown),
@@ -78,6 +83,9 @@ pub enum System {
     /// The CLI's own one-line summary of a turn just ended: where the work stands and what it
     /// needs (2.1.305; seen first in p35, after a turn started remotely).
     PostTurnSummary(PostTurnSummary),
+    /// The CLI's one-line note of what a turn is doing (2.1.316; seen first in p44). Hive shows
+    /// nothing of it.
+    TaskSummary(TaskSummary),
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -177,6 +185,12 @@ pub struct BackgroundTask {
     pub description: Option<String>,
     #[serde(default)]
     pub subagent_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TaskSummary {
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -433,6 +447,12 @@ fn from_value(value: Value) -> Event {
             Some(request) => Ok(Event::ControlRequest(request)),
             None => Err("a control_request needs a string request_id and request.subtype".into()),
         },
+        Some("control_cancel_request") => match value.get("request_id").and_then(Value::as_str) {
+            Some(id) => Ok(Event::ControlCancel {
+                request_id: id.to_owned(),
+            }),
+            None => Err("a control_cancel_request needs a string request_id".into()),
+        },
         Some("control_response") => match ControlResponse::from_value(&value) {
             Ok(Some(response)) => Ok(Event::ControlResponse(response)),
             Ok(None) => return new_type(value),
@@ -461,6 +481,7 @@ fn system(value: Value) -> Event {
         Some("task_progress") => typed(&value, System::TaskProgress),
         Some("bridge_state") => typed(&value, System::BridgeState),
         Some("post_turn_summary") => typed(&value, System::PostTurnSummary),
+        Some("task_summary") => typed(&value, System::TaskSummary),
         _ => return new_type(value),
     };
     match parsed {
@@ -596,6 +617,7 @@ impl Event {
             Self::System(System::TaskProgress(_)) => "system/task_progress",
             Self::System(System::BridgeState(_)) => "system/bridge_state",
             Self::System(System::PostTurnSummary(_)) => "system/post_turn_summary",
+            Self::System(System::TaskSummary(_)) => "system/task_summary",
             Self::Assistant(_) => "assistant",
             Self::User(_) => "user",
             Self::Stream(_) => "stream_event",
@@ -603,6 +625,7 @@ impl Event {
             Self::RateLimit(_) => "rate_limit_event",
             Self::CommandLifecycle(_) => "command_lifecycle",
             Self::ControlRequest(_) => "control_request",
+            Self::ControlCancel { .. } => "control_cancel_request",
             Self::ControlResponse(_) => "control_response",
             Self::Unknown(_) => "unknown",
             Self::NotJson { .. } => "not_json",

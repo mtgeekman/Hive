@@ -529,6 +529,11 @@ impl LiveSession {
                 }
             }
             Event::ControlRequest(request) => effects.extend(self.asked_by_cli(request)),
+            // Answered on the other device (p44): nothing is left to answer here.
+            Event::ControlCancel { request_id } => {
+                self.state.cards.retain(|c| c.request_id != request_id);
+                self.waiting.remove(&request_id);
+            }
             Event::System(system) => self.system(system, now),
             Event::Stream(line) if line.parent_tool_use_id.is_none() => {
                 effects.extend(self.stream(line.event).map(Effect::Text));
@@ -1212,7 +1217,8 @@ impl LiveSession {
             System::BackgroundTasksChanged(_)
             | System::ThinkingTokens(_)
             | System::TaskProgress(_)
-            | System::PostTurnSummary(_) => return,
+            | System::PostTurnSummary(_)
+            | System::TaskSummary(_) => return,
         }
         self.changed = true;
     }
