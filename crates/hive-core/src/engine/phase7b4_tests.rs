@@ -429,7 +429,9 @@ fn a_turn_ons_reply_of_a_changed_shape_is_on_with_no_link_and_says_why() {
         reply(&id, json!({"subtype": "success", "response": 7})),
         now,
     );
-    assert_eq!(state(&s), Some(("ready".into(), None)));
+    // Item 133: the CLI said yes with no bridge word, so it reads as on with no link, not as
+    // connecting for as long as the bridge says nothing.
+    assert_eq!(state(&s), Some(("connected".into(), None)));
     assert!(s.slot().remote);
     assert!(
         s.state
@@ -751,4 +753,48 @@ fn a_notice_since_the_loss_stays_when_the_bridge_is_back() {
     s.state.notice = Some("something else".to_owned());
     s.on_event(bridge("connected"), now);
     assert_eq!(s.state.notice.as_deref(), Some("something else"));
+}
+
+/// Item 133: a yes with its link and no bridge word yet still waits on the bridge, and a word that
+/// came first is kept.
+#[test]
+fn a_yes_with_a_link_still_reads_as_connecting_until_the_bridge_says() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let (id, _) = asked(&mut s, true, now);
+    s.on_event(linked(&id), now);
+    assert_eq!(state(&s).unwrap().0, "ready");
+    s.on_event(bridge("connected"), now);
+    assert_eq!(state(&s).unwrap().0, "connected");
+
+    let mut t = LiveSession::new("t", now);
+    let (id, _) = asked(&mut t, true, now);
+    t.on_event(bridge("ready"), now);
+    t.on_event(
+        reply(&id, json!({"subtype": "success", "response": 7})),
+        now,
+    );
+    assert_eq!(state(&t), Some(("ready".into(), None)));
+}
+
+/// Item 132: a lost bridge serves no device, so it no longer holds the process for good. Its idle
+/// time starts at the loss, so a bridge that comes back in time keeps it.
+#[test]
+fn a_lost_bridge_holds_the_process_only_for_the_idle_time_from_its_loss() {
+    let start = Instant::now();
+    let later = start + std::time::Duration::from_secs(3600);
+    let mut s = LiveSession::new("s", start);
+    let (id, _) = asked(&mut s, true, start);
+    s.on_event(linked(&id), start);
+    s.on_event(bridge("connected"), start);
+    assert!(s.slot().remote);
+
+    s.on_event(bridge("failed"), later);
+    let slot = s.slot();
+    assert!(!slot.remote, "the warm pool may stop it");
+    assert_eq!(slot.last_used, later, "its idle time starts at the loss");
+    assert_eq!(state(&s).unwrap().0, "failed", "and it still says Lost");
+
+    s.on_event(bridge("connected"), later);
+    assert!(s.slot().remote, "back, it is kept again");
 }

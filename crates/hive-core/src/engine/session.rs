@@ -180,8 +180,14 @@ impl LiveSession {
             jobs: self.state.jobs.iter().any(|j| {
                 j.state == "started" && (j.kind == "shell" || self.background.contains(&j.task_id))
             }),
-            // Stopping it would end the remote session the user may be on (Phase 7b.4).
-            remote: self.state.remote.is_some(),
+            // Stopping it would end the remote session the user may be on (Phase 7b.4). A lost
+            // bridge serves no device: it holds the process only as any idle one is held, from the
+            // loss on (item 132), and its return holds it again.
+            remote: self
+                .state
+                .remote
+                .as_ref()
+                .is_some_and(|r| r.state != "failed"),
         }
     }
 
@@ -466,9 +472,15 @@ impl LiveSession {
                 });
                 remote.url = url.filter(|url| !url.is_empty());
                 // The bridge says ready before the reply comes (p35); without it, the link in hand
-                // is ready.
+                // is ready. A yes Hive cannot read has no link to wait on: it is on, with none
+                // (item 133), which the bridge's next word corrects.
                 if remote.state == "starting" {
-                    remote.state = "ready".into();
+                    remote.state = if remote.url.is_some() {
+                        "ready"
+                    } else {
+                        "connected"
+                    }
+                    .into();
                 }
             }
             Request::RemoteControl { enabled: false, .. } => self.state.remote = None,
@@ -1150,6 +1162,7 @@ impl LiveSession {
                     let said = format!("Remote Control lost its connection: {why}");
                     self.state.notice = Some(said.clone());
                     self.remote_lost_notice = Some(said);
+                    self.last_used = now;
                 } else if matches!(bridge.state.as_str(), "ready" | "connected")
                     && let Some(said) = self.remote_lost_notice.take()
                     && self.state.notice.as_ref() == Some(&said)

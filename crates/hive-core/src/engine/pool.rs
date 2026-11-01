@@ -5,7 +5,8 @@
 //! recently used idle ones are stopped. A working process (a turn running), a blocked one (a
 //! permission card waiting), one whose side job still runs (stopping it would kill the job;
 //! decided 2026-10-21) or one with Remote Control on (stopping it would end the remote session;
-//! decided 2026-10-25) is never stopped, so the cap can be passed while every process is busy;
+//! decided 2026-10-25; a lost bridge, which serves no device, does not count: item 132) is never
+//! stopped, so the cap can be passed while every process is busy;
 //! the extra ones go as soon as they are idle.
 //!
 //! Pure: the caller passes the time, so tests run on a fake clock.
