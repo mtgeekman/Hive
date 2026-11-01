@@ -15,6 +15,7 @@ import type {
   SentPrompt,
   SiteCard,
 } from "../generated/core";
+import { Tip } from "../chrome/Tip";
 import { useHive } from "../store";
 import { answerText, artifactCard, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
@@ -237,8 +238,13 @@ export function SiteRow({ session, card }: { session: string; card: SiteCard }) 
  */
 export function ProposalRow({ session, card }: { session: string; card: ProposalCard }) {
   const answerProposal = useHive((s) => s.answerProposal);
+  const runCommand = useHive((s) => s.runCommand);
   const now = useNow(1000);
   const change = card.change;
+  // A line to try before accepting it (item 147). It came from the session and has been through
+  // none of the CLI's permission rules, so Run only types it, whatever the project's "Run presses
+  // Enter" says, and the user presses Enter in the terminal (the user, 2026-11-01).
+  const toRun = change.kind === "command" ? change.after?.command : undefined;
   const title = proposalTitle(change);
   const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : "No such command";
   // A command shows its name, the line Run in terminal would type and what it is for, each
@@ -280,6 +286,13 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
         The session proposed this through Hive's project tools. Nothing changes until you accept.
       </div>
       <div className="card-actions">
+        {toRun !== undefined && (
+          <Tip text="Type this line in the project's terminal, to try it. You press Enter">
+            <button type="button" className="button" onClick={() => runCommand(card.project, toRun, false)}>
+              Run
+            </button>
+          </Tip>
+        )}
         <button type="button" className="button" onClick={() => answerProposal(session, card.requestId, false)}>
           Decline
         </button>

@@ -1,11 +1,17 @@
 // Phase 7b.15. Item 146: a `!` command run in the CLI is one row, and Up does not bring it back.
+// Item 147: Run on a proposed command's card types the line and never presses Enter.
 
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { ItemRow } from "./chat/ItemRow";
 import { history } from "./chat/live";
-import type { Item, Preview } from "./generated/core";
+import { ProposalRow } from "./chat/LiveRows";
+import type { Item, Preview, ProjectCommand, ProposalCard, Proposed } from "./generated/core";
+import { useHive } from "./store";
 
+const initial = useHive.getState();
+
+beforeEach(() => useHive.setState(initial, true));
 afterEach(() => cleanup());
 
 const preview = (text: string): Preview => ({ text, fullLen: text.length, source: { offset: 0, len: 1, block: 0 } });
@@ -38,5 +44,36 @@ describe("a ! command (item 146)", () => {
   test("Up leaves it out, and keeps a slash command", () => {
     const items = [command("/model", "haiku", null, null), command("!", "git push", null, null)];
     expect(history(items, undefined)).toEqual(["/model haiku"]);
+  });
+});
+
+describe("Run on a proposed command's card (item 147)", () => {
+  const was: ProjectCommand = { name: "test", command: "cargo test", description: "" };
+  const after: ProjectCommand = { name: "test", command: "cargo test --workspace", description: "" };
+  const card = (change: Proposed): ProposalCard => ({ requestId: "r1", project: "E:\\p", change, sinceMs: 0 });
+  const show = (change: Proposed) => render(<ProposalRow session="s" card={card(change)} />);
+
+  test("types the proposed line without Enter, whatever the project's switch says, and the card stays", () => {
+    useHive.setState({ notes: { "E:\\p": { text: "", link: null, commands: [], pressEnter: true } } });
+    show({ kind: "command", name: "test", before: was, after });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    const run = useHive.getState().terminalRun;
+    expect(run?.project).toBe("E:\\p");
+    expect(run?.data).toBe("cargo test --workspace");
+    expect(useHive.getState().dockOpen).toBe(true);
+    expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
+  });
+
+  test("a new command has it, and a removal, the notes and the link do not", () => {
+    const has = (change: Proposed) => {
+      const { unmount } = show(change);
+      const found = screen.queryByRole("button", { name: "Run" }) !== null;
+      unmount();
+      return found;
+    };
+    expect(has({ kind: "command", name: "test", before: null, after })).toBe(true);
+    expect(has({ kind: "command", name: "test", before: was, after: null })).toBe(false);
+    expect(has({ kind: "notes", before: "", after: "cargo test" })).toBe(false);
+    expect(has({ kind: "link", before: null, after: "https://wiki.hive.localhost/p" })).toBe(false);
   });
 });
