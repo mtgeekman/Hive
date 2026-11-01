@@ -32,7 +32,7 @@ pub(super) fn call(request_id: &str, id: u64, name: &str, arguments: Value) -> E
 }
 
 /// The permission ask p36 recorded for one of the server's tools.
-fn ask(request_id: &str, tool: &str, source: &str) -> Event {
+pub(super) fn ask(request_id: &str, tool: &str, source: &str) -> Event {
     parse(
         &json!({"type": "control_request", "request_id": request_id, "request": {
             "subtype": "can_use_tool", "tool_name": format!("mcp__{SERVER}__{tool}"),

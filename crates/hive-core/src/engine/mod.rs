@@ -562,6 +562,8 @@ pub struct Decision {
     pub choice: String,
     /// The rule saved by `always`.
     pub rule: Option<String>,
+    /// How long the card waited on the user, in milliseconds (item 124). History does not record it.
+    pub waited_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

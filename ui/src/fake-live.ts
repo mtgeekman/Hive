@@ -295,6 +295,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         tool: card.tool,
         choice: names[choice.kind],
         rule: choice.kind === "always" ? card.rule : null,
+        waitedMs: Math.max(0, Date.now() - card.sinceMs),
       });
       emit(session);
       if (options.autoReply && choice.kind === "answers") {

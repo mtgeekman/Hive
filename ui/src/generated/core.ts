@@ -1013,7 +1013,11 @@ choice: string,
 /**
  * The rule saved by `always`.
  */
-rule: string | null, };
+rule: string | null, 
+/**
+ * How long the card waited on the user, in milliseconds (item 124). History does not record it.
+ */
+waitedMs: number, };
 
 export type SentPrompt = { uuid: string, text: string, attachments: number, sentMs: number, 
 /**

@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::json;
 
 use super::SiteAnswer;
-use super::phase7b6_tests::{call, live, preview, replied};
+use super::phase7b6_tests::{ask, call, live, preview, replied};
 use super::session::Effect;
 use crate::preview_tools::{Outcome, PreviewTool};
 
@@ -124,4 +124,17 @@ fn only_a_navigate_to_a_host_not_allowed_is_checked() {
     );
     assert!(opened.is_empty());
     assert_eq!(s.state.sites.len(), 1);
+}
+
+/// Item 124: how long a card waited on the user, which history does not record.
+#[test]
+fn a_decision_says_how_long_its_card_waited() {
+    let now = Instant::now();
+    let mut s = super::session::LiveSession::new("s", now);
+    s.on_event(ask("r1", "Bash", "stdio"), now);
+    assert_eq!(s.state.cards.len(), 1);
+    s.state.cards[0].since_ms -= 5_000;
+    s.answer("r1", super::Choice::Allow, now).unwrap();
+    let waited = s.state.decisions[0].waited_ms;
+    assert!((5_000..60_000).contains(&waited), "{waited}");
 }

@@ -322,12 +322,19 @@ impl LiveSession {
             ),
             Choice::Answers { .. } => (answered.expect("built above"), "answered", None),
         };
+        let asked = self
+            .state
+            .cards
+            .iter()
+            .find(|c| c.request_id == request_id)
+            .map(|c| c.since_ms);
         self.state.cards.retain(|c| c.request_id != request_id);
         self.state.decisions.push(Decision {
             tool_use_id: permission.tool_use_id.clone(),
             tool: permission.tool_name.clone(),
             choice: choice_name.to_owned(),
             rule: saved,
+            waited_ms: asked.map_or(0, |since| now_ms().saturating_sub(since)),
         });
         if self.state.decisions.len() > DECISIONS_KEPT {
             self.state.decisions.remove(0);
