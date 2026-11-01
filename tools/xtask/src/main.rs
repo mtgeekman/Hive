@@ -11,7 +11,11 @@
 //!   real data (see [`launch_bench`]).
 //! - `live-bench`: the scripted run of the real app's live chat on fake-claude and of a project's
 //!   terminal on the real shell (see [`live_bench`]).
+//! - `promote`: put the release build in the folder the user runs Hive from (see [`beside`]).
+//! - `try`: start the release build in a window of its own beside the user's Hive, for a hand
+//!   check (see [`beside`]).
 
+mod beside;
 mod gates;
 mod launch_bench;
 mod layout;
@@ -127,6 +131,23 @@ enum Command {
         /// Give the window the screen's work area (the default is 1280 x 800).
         #[arg(long)]
         maximized: bool,
+    },
+    /// Put the release build in the folder the user runs Hive from; a Hive running there carries on
+    /// with the old build until it is restarted.
+    Promote {
+        /// The build to put there; defaults to the workspace's release build.
+        #[arg(long)]
+        exe: Option<PathBuf>,
+    },
+    /// Start the release build beside the user's Hive, for a hand check: an ordinary window with
+    /// its own WebView2 profile and a copy of their layout, settings and notes.
+    Try {
+        /// The app to run; defaults to the workspace's release build.
+        #[arg(long)]
+        exe: Option<PathBuf>,
+        /// Take a new copy of the user's files first; otherwise the last check's copy is kept.
+        #[arg(long)]
+        fresh: bool,
     },
     /// Run hive-core over a read-only copy of a Claude data root and check nothing changed.
     NoWrite {
@@ -278,11 +299,24 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
         );
     }
     let sizes: std::collections::HashMap<String, u64> = largest.iter().cloned().collect();
+    let apart = match beside::for_launch_bench() {
+        Ok(apart) => apart,
+        Err(e) => {
+            eprintln!("launch-bench: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "on a copy of your layout, settings and notes in {}, with the WebView2 profile in {}",
+        apart.data.display(),
+        apart.profile.display()
+    );
     let args = launch_bench::Args {
         exe,
         runs: runs.max(1),
         largest: largest.into_iter().map(|(id, _)| id).collect(),
         maximized,
+        apart,
     };
     let runs = match launch_bench::run(&args) {
         Ok(runs) => runs,
@@ -533,6 +567,67 @@ fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+fn release_build() -> PathBuf {
+    workspace_root().join(format!(
+        "target/release/hive-app{}",
+        std::env::consts::EXE_SUFFIX
+    ))
+}
+
+fn run_promote(exe: PathBuf) -> ExitCode {
+    let done = beside::program_folder().and_then(|folder| beside::promote(&exe, &folder));
+    let done = match done {
+        Ok(done) => done,
+        Err(e) => {
+            eprintln!("promote: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("{} is now this build.", done.path.display());
+    if !done.replaced {
+        println!("Start Hive from there from now on, and point any shortcut at it.");
+    }
+    if done.still_running > 0 {
+        println!("A Hive that is open keeps the old build until you restart it.");
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_try(exe: PathBuf, fresh: bool) -> ExitCode {
+    if !exe.is_file() {
+        eprintln!(
+            "try: {} is missing; build it with `npm run tauri -- build --no-bundle` in ui/",
+            exe.display()
+        );
+        return ExitCode::FAILURE;
+    }
+    let apart = match beside::for_try(fresh) {
+        Ok(apart) => apart,
+        Err(e) => {
+            eprintln!("try: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut command = std::process::Command::new(&exe);
+    apart.apply(&mut command);
+    // Nothing is left attached, so a session that ran this gets its call back at once.
+    let started = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Err(e) = started {
+        eprintln!("try: cannot start {}: {e}", exe.display());
+        return ExitCode::FAILURE;
+    }
+    println!(
+        "Started {} as \"Hive (trying a build)\", on the files in {}.",
+        exe.display(),
+        apart.data.display()
+    );
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Gates { root } => run_gates(root.unwrap_or_else(workspace_root)),
@@ -541,8 +636,7 @@ fn main() -> ExitCode {
             let root = workspace_root();
             let exe_suffix = std::env::consts::EXE_SUFFIX;
             let args = live_bench::Args {
-                exe: exe
-                    .unwrap_or_else(|| root.join(format!("target/release/hive-app{exe_suffix}"))),
+                exe: exe.unwrap_or_else(release_build),
                 fake: fake
                     .unwrap_or_else(|| root.join(format!("target/debug/fake-claude{exe_suffix}"))),
                 repo: root,
@@ -554,17 +648,9 @@ fn main() -> ExitCode {
             runs,
             check,
             maximized,
-        } => run_launch_bench(
-            exe.unwrap_or_else(|| {
-                workspace_root().join(format!(
-                    "target/release/hive-app{}",
-                    std::env::consts::EXE_SUFFIX
-                ))
-            }),
-            runs,
-            check,
-            maximized,
-        ),
+        } => run_launch_bench(exe.unwrap_or_else(release_build), runs, check, maximized),
+        Command::Promote { exe } => run_promote(exe.unwrap_or_else(release_build)),
+        Command::Try { exe, fresh } => run_try(exe.unwrap_or_else(release_build), fresh),
         Command::NoWrite { source, copy, keep } => run_no_write(source, copy, keep),
         Command::Synth {
             out,

@@ -8,8 +8,12 @@
 //! and gives each process it starts the next recording in `HIVE_BENCH_REPLAYS` (`stream>transcript`
 //! pairs joined by `;`), writing its transcript into `HIVE_BENCH_TRANSCRIPTS`. Nothing of the
 //! user's Claude data is read or touched.
+//!
+//! `HIVE_DATA`, from `cargo xtask launch-bench` and `try`, is not only for bench mode: it names the
+//! folder a build keeps its layout, settings and notes in while it runs beside the user's Hive.
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -20,6 +24,8 @@ use hive_core::engine::Customize;
 use tauri::{AppHandle, Manager};
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
+
+const DATA_VAR: &str = "HIVE_DATA";
 
 /// Notes when `main` began; called first thing.
 pub fn mark_start() {
@@ -68,6 +74,29 @@ pub fn shape_window(app: &AppHandle) {
         let area = *monitor.work_area();
         let _ = window.set_position(area.position);
         let _ = window.set_size(area.size);
+    }
+}
+
+/// The folder of the layout, settings and notes: `own`, unless `HIVE_DATA` names another.
+pub fn data_folder(own: PathBuf) -> PathBuf {
+    chosen_folder(own, std::env::var_os(DATA_VAR))
+}
+
+fn chosen_folder(own: PathBuf, asked: Option<OsString>) -> PathBuf {
+    asked
+        .filter(|dir| !dir.is_empty())
+        .map_or(own, PathBuf::from)
+}
+
+/// Says in the title bar that a window is a build being tried on a copy of the user's files, since
+/// it looks just like the Hive beside it, whose sessions closing the wrong one would end.
+pub fn mark_tried(app: &AppHandle) {
+    if !enabled()
+        && std::env::var_os(DATA_VAR).is_some_and(|dir| !dir.is_empty())
+        && let Some(window) = app.get_webview_window("main")
+    {
+        // A title that does not take leaves a window that works, so nothing is reported.
+        let _ = window.set_title("Hive (trying a build)");
     }
 }
 
@@ -190,6 +219,17 @@ pub fn bench_line(app: AppHandle, mut line: serde_json::Value, last: bool) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_beside_the_users_hive_keeps_its_files_in_the_folder_it_is_told() {
+        let own = PathBuf::from("own");
+        assert_eq!(chosen_folder(own.clone(), None), own, "the user's Hive");
+        assert_eq!(
+            chosen_folder(own.clone(), Some(OsString::from("the copy"))),
+            PathBuf::from("the copy")
+        );
+        assert_eq!(chosen_folder(own.clone(), Some(OsString::new())), own);
+    }
 
     #[test]
     fn the_benchs_windows_stay_out_of_the_way() {

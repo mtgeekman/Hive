@@ -26,6 +26,7 @@ fn main() {
         .manage(preview::Pages::default())
         .setup(|app| {
             bench::shape_window(app.handle());
+            bench::mark_tried(app.handle());
             Ok(hive::start(app.handle())?)
         })
         .on_window_event(|window, event| match event {

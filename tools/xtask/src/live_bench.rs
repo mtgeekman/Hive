@@ -12,7 +12,8 @@
 //! only: CI runners have no desktop session.
 //!
 //! The scratch root is `%LOCALAPPDATA%\Hive\bench-live`, Hive's own cache folder (pillar 1),
-//! made afresh on every run.
+//! made afresh on every run. The app has the benches' WebView2 profile, so it runs beside any Hive
+//! the user has open (see [`crate::beside`]).
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::beside;
 use crate::launch_bench::{Summary, summarize};
 use crate::layout::folder_name;
 
@@ -185,12 +187,7 @@ pub fn run(args: &Args) -> Result<Report, String> {
             ));
         }
     }
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Hive")
-        .join("bench-live");
-    let scratch = Scratch::make(&base)?;
+    let scratch = Scratch::make(&scratch_base())?;
     let fixtures = args.repo.join("fixtures").join("cli-2.1.296");
     let replay = |probe: &str| -> Result<String, String> {
         let stream = fixtures.join("stream").join(format!("{probe}.jsonl"));
@@ -200,29 +197,18 @@ pub fn run(args: &Args) -> Result<Report, String> {
     let replays = [replay("p15b")?, replay("p11-permission-allow")?].join(";");
 
     let started = Instant::now();
-    let mut child = Command::new(&args.exe)
-        .env("HIVE_BENCH", "1")
-        .env("HIVE_BENCH_SCENARIO", "live")
-        .env("HIVE_BENCH_ROOT", &scratch.claude)
-        .env("HIVE_BENCH_LAYOUT", &scratch.layout)
-        .env("HIVE_BENCH_TRANSCRIPTS", &scratch.project)
-        .env("HIVE_BENCH_REPLAYS", replays)
-        .env("HIVE_CLAUDE", &args.fake)
-        // For `--version`, `agents --json` and `auth status`, which every fake-claude answers.
-        .env(
-            "FAKE_CLAUDE_FIXTURE",
-            fixtures.join("stream").join("p15b.jsonl"),
-        )
-        .env("FAKE_CLAUDE_AGENTS", &scratch.agents)
-        .env("FAKE_CLAUDE_AUTH", &scratch.auth)
-        // Real-time pacing, so the reply streams as the CLI streamed it; rows land 100 ms late.
-        .env("FAKE_CLAUDE_SPEED", "1")
-        .env("FAKE_CLAUDE_TRANSCRIPT_LAG_MS", "100")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("cannot start {}: {e}", args.exe.display()))?;
+    let mut child = app_command(
+        args,
+        &scratch,
+        &replays,
+        &fixtures,
+        &beside::bench_profile(),
+    )
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .map_err(|e| format!("cannot start {}: {e}", args.exe.display()))?;
     let stdout = child.stdout.take().expect("piped above");
     let (tx, lines) = mpsc::channel();
     std::thread::spawn(move || {
@@ -251,6 +237,42 @@ pub fn run(args: &Args) -> Result<Report, String> {
     }
     let _ = child.wait();
     result
+}
+
+/// The folder made afresh for each run.
+pub fn scratch_base() -> PathBuf {
+    beside::local_hive().join("bench-live")
+}
+
+/// The app as the run starts it.
+fn app_command(
+    args: &Args,
+    scratch: &Scratch,
+    replays: &str,
+    fixtures: &Path,
+    profile: &Path,
+) -> Command {
+    let mut command = Command::new(&args.exe);
+    command
+        .env("HIVE_BENCH", "1")
+        .env("HIVE_BENCH_SCENARIO", "live")
+        .env("HIVE_BENCH_ROOT", &scratch.claude)
+        .env("HIVE_BENCH_LAYOUT", &scratch.layout)
+        .env("HIVE_BENCH_TRANSCRIPTS", &scratch.project)
+        .env("HIVE_BENCH_REPLAYS", replays)
+        .env("HIVE_CLAUDE", &args.fake)
+        .env(beside::PROFILE_VAR, profile)
+        // For `--version`, `agents --json` and `auth status`, which every fake-claude answers.
+        .env(
+            "FAKE_CLAUDE_FIXTURE",
+            fixtures.join("stream").join("p15b.jsonl"),
+        )
+        .env("FAKE_CLAUDE_AGENTS", &scratch.agents)
+        .env("FAKE_CLAUDE_AUTH", &scratch.auth)
+        // Real-time pacing, so the reply streams as the CLI streamed it; rows land 100 ms late.
+        .env("FAKE_CLAUDE_SPEED", "1")
+        .env("FAKE_CLAUDE_TRANSCRIPT_LAG_MS", "100");
+    command
 }
 
 /// The scratch Claude root: one project, holding one short session, whose folder is where the
@@ -322,6 +344,26 @@ pub fn only_transcript(dir: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_has_the_profile_it_is_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = Scratch::make(dir.path()).unwrap();
+        let args = Args {
+            exe: PathBuf::from("hive"),
+            fake: PathBuf::from("fake"),
+            repo: PathBuf::from("repo"),
+        };
+        let command = app_command(
+            &args,
+            &scratch,
+            "",
+            Path::new("fixtures"),
+            Path::new("the profile"),
+        );
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs.contains(&(beside::PROFILE_VAR.as_ref(), Some("the profile".as_ref()))));
+    }
 
     fn line(patch: Value) -> Value {
         let mut all = json!({"event": "live", "frameMs": [16.7, 16.6, 17.0], "decision": "allowed",

@@ -16,6 +16,9 @@
 //!
 //! The first run is not counted: it warms the WebView2 profile and the file cache, as the Phase 0
 //! measurement of the empty shell did.
+//!
+//! The app runs beside any Hive the user has open: it reads their Claude data, but on a copy of
+//! their layout, settings and notes, with a WebView2 profile of its own (see [`crate::beside`]).
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -24,6 +27,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+
+use crate::beside::Apart;
 
 /// Spec Performance targets.
 pub const LAUNCH_BUDGET_MS: f64 = 800.0;
@@ -49,6 +54,8 @@ pub struct Args {
     pub largest: Vec<String>,
     /// Gives the window the screen's work area.
     pub maximized: bool,
+    /// The run's data and browser profile, apart from the user's.
+    pub apart: Apart,
 }
 
 /// What one run reported.
@@ -386,17 +393,23 @@ pub fn run(args: &Args) -> Result<Vec<Run>, String> {
     Ok(runs)
 }
 
-fn one(args: &Args) -> Result<Run, String> {
-    let started = Instant::now();
+/// The app as one run starts it.
+fn app_command(args: &Args) -> Command {
     let mut command = Command::new(&args.exe);
     command.env("HIVE_BENCH", "1");
+    args.apart.apply(&mut command);
     if args.maximized {
         command.env("HIVE_BENCH_MAXIMIZED", "1");
     }
     if !args.largest.is_empty() {
         command.env("HIVE_BENCH_LARGEST", args.largest.join(","));
     }
-    let mut child = command
+    command
+}
+
+fn one(args: &Args) -> Result<Run, String> {
+    let started = Instant::now();
+    let mut child = app_command(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -647,15 +660,33 @@ mod tests {
         assert!(outliers(&[]).is_empty());
     }
 
-    #[test]
-    fn a_missing_app_says_how_to_build_it() {
-        let args = Args {
+    fn args() -> Args {
+        Args {
             exe: PathBuf::from("no-such-hive.exe"),
             runs: 1,
             largest: Vec::new(),
             maximized: false,
-        };
-        let error = run(&args).err().unwrap();
+            apart: Apart {
+                data: PathBuf::from("the copy"),
+                profile: PathBuf::from("the profile"),
+            },
+        }
+    }
+
+    #[test]
+    fn a_missing_app_says_how_to_build_it() {
+        let error = run(&args()).err().unwrap();
         assert!(error.contains("tauri -- build"), "{error}");
+    }
+
+    #[test]
+    fn a_run_keeps_apart_from_the_users_hive() {
+        let command = app_command(&args());
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs.contains(&(crate::beside::DATA_VAR.as_ref(), Some("the copy".as_ref()))));
+        assert!(envs.contains(&(
+            crate::beside::PROFILE_VAR.as_ref(),
+            Some("the profile".as_ref())
+        )));
     }
 }

@@ -159,10 +159,11 @@ impl History {
 
 /// Starts the scan, the CLI check and the tick; called once from Tauri's setup.
 pub fn start(app: &AppHandle) -> Result<(), String> {
-    let layout_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("cannot find Hive's settings folder: {e}"))?;
+    let layout_dir = crate::bench::data_folder(
+        app.path()
+            .app_data_dir()
+            .map_err(|e| format!("cannot find Hive's settings folder: {e}"))?,
+    );
     let (root, layout_dir) = match crate::bench::scratch_root() {
         Some(scratch) => scratch,
         None => (
