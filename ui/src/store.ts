@@ -7,6 +7,7 @@
 
 import { create } from "zustand";
 import { canvasId, isCanvas } from "./chat/format";
+import { processUp } from "./focus/ring";
 import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, needsYou, onWay, targetFor } from "./chat/live";
 import {
   type AttachmentRef,
@@ -564,7 +565,11 @@ const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "che
 /** How long a call to the shell holds the ones after it in a queue, as long as the engine waits on the CLI. */
 export const PANE_CALL_MS = 30_000;
 export const PANE_STUCK = "The preview pane did not answer Hive within 30 s. Its later steps went ahead.";
+export const LOAD_STUCK = "A link in the preview pane did not answer Hive within 30 s. Its later steps went ahead.";
 export const SESSION_STUCK = "Reading a session did not answer within 30 s. Its later steps went ahead.";
+
+/** Where a link opened in the preview takes the pane. */
+type LoadPlace = { project: string; url: string };
 
 /** Settles when `call` has, or once it has held its queue for `PANE_CALL_MS`, which the banner says. */
 export function overOrStuck(call: Promise<unknown>, stuck = PANE_STUCK): Promise<void> {
@@ -583,13 +588,13 @@ export function overOrStuck(call: Promise<unknown>, stuck = PANE_STUCK): Promise
 
 /** Whether a process runs a session now, in Hive or elsewhere, as far as Hive can tell. */
 export function processRuns(s: Pick<HiveStore, "live" | "overview">, session: string): boolean {
-  const kind = s.live[session]?.process.kind;
-  if (kind === "live" || kind === "starting") return true;
+  const live = s.live[session];
   for (const tile of s.overview?.tiles ?? []) {
     const found = tile.sessions.find((one) => one.id === session);
-    if (found) return found.live !== "notLive";
+    if (found) return processUp(found, live);
   }
-  return false;
+  const kind = live?.process.kind;
+  return kind === "live" || kind === "starting";
 }
 
 export const useHive = create<HiveStore>()((set, get) => {
@@ -952,19 +957,20 @@ export const useHive = create<HiveStore>()((set, get) => {
 
   /** How many links have been opened in the preview, and the newest that says where to end up. */
   let previewLoadCount = 0;
-  let newestPlace: (() => Promise<void>) | null = null;
+  let newestPlace: { load: () => Promise<void>; place: LoadPlace } | null = null;
 
   /**
    * Runs `load` after the one before, whose tab it may want: a double click opens one (item 70).
    * One the shell never answers holds the rest only for a while, as the pane's queue does. When it
-   * does answer, late, the banner that said it had not is over, and what it did may have overtaken a
-   * newer link, which goes again (item 134). `place` says `load` may run twice: it takes the pane to
-   * an address, and does nothing more if the pane is there. A double click on a stalled shell can
-   * still leave two tabs: which of them it asked for cannot be told by then.
+   * does answer, late, the banner that said it had not is over, and if what shows now is where it
+   * went, it overtook a newer link, which goes again (item 134). Where the pane shows anything else,
+   * the user has moved on since, and it stays (review 4). `place` says where `load` takes the pane,
+   * which also says it may run twice: it does nothing more if the pane is there. A double click on a
+   * stalled shell can still leave two tabs: which of them it asked for cannot be told by then.
    */
-  function nextPreviewLoad(load: () => Promise<void>, place = false) {
+  function nextPreviewLoad(load: () => Promise<void>, place: LoadPlace | null = null) {
     const order = ++previewLoadCount;
-    newestPlace = place ? load : null;
+    newestPlace = place && { load, place };
     const run = previewLoads.then(load);
     void run.catch((e: unknown) => set({ error: errorText(e) }));
     let answered = false;
@@ -972,12 +978,13 @@ export const useHive = create<HiveStore>()((set, get) => {
     const settle = () => {
       answered = true;
       if (!late) return;
-      if (get().error === PANE_STUCK) set({ error: null });
-      if (order !== previewLoadCount && newestPlace) nextPreviewLoad(newestPlace, true);
+      if (get().error === LOAD_STUCK) set({ error: null });
+      const overtook = place !== null && shownTab(get(), place.project)?.url === place.url;
+      if (order !== previewLoadCount && overtook && newestPlace) nextPreviewLoad(newestPlace.load, newestPlace.place);
     };
     run.then(settle, settle);
     previewLoads = previewLoads.then(() =>
-      overOrStuck(run).then(() => {
+      overOrStuck(run, LOAD_STUCK).then(() => {
         late = !answered;
       }),
     );
@@ -1647,7 +1654,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       }
       set({ previewOpen: true });
       const project = view.project;
-      nextPreviewLoad(() => loadInPreview(project, url), true);
+      nextPreviewLoad(() => loadInPreview(project, url), { project, url: url.trim() });
     },
     openCanvas(url) {
       const view = get().view;
@@ -1663,7 +1670,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         if (there) await get().switchPreviewTab(project, there.id);
         else if (held && shownTab(get(), project)?.url && held.tabs.length < held.cap) await get().openPreviewTab(project, wanted, true);
         else await loadInPreview(project, wanted);
-      }, canvasId(wanted) !== null);
+      }, canvasId(wanted) === null ? null : { project, url: wanted });
     },
     newPreviewTab(project) {
       return new Promise((opened) => {

@@ -2,7 +2,8 @@
 // with the task lines' state and times for jobs started this run.
 
 import { describe, expect, test } from "vitest";
-import type { LiveJob, LiveState, SessionLive, SideJob } from "../generated/core";
+import { processUp } from "../focus/ring";
+import type { LiveJob, LiveState, SessionLive, SessionSummary, SideJob } from "../generated/core";
 import { processRuns } from "../store";
 import { jobKind, sideJobs } from "./RightPanel";
 
@@ -80,6 +81,12 @@ describe("side jobs", () => {
       expect(processRuns(store([tile("s1", "busy")]), "s1")).toBe(true);
       expect(processRuns(store([tile("s1", "idle")]), "s1")).toBe(true);
       expect(processRuns(store([tile("s1", "unknown")]), "s1")).toBe(true);
+    });
+
+    test("review 10: the Focus view reads it alike", () => {
+      const summary = (state: SessionLive) => ({ id: "s1", live: state }) as SessionSummary;
+      for (const state of ["busy", "idle", "unknown"] as const) expect(processUp(summary(state), undefined)).toBe(true);
+      expect(processUp(summary("notLive"), undefined)).toBe(false);
     });
 
     test("a session listed as not live, or not listed, has none", () => {

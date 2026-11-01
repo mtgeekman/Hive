@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
-import { PANE_CALL_MS, PANE_STUCK, useHive } from "./store";
+import { LOAD_STUCK, PANE_CALL_MS, PANE_STUCK, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -59,7 +59,7 @@ describe("item 134: a load over 30 s", () => {
     const letGo = await stalled();
     act(() => useHive.getState().openInPreview(A));
     await act(() => vi.advanceTimersByTimeAsync(PANE_CALL_MS));
-    expect(useHive.getState().error).toBe(PANE_STUCK);
+    expect(useHive.getState().error).toBe(LOAD_STUCK);
     letGo();
     await act(() => vi.advanceTimersByTimeAsync(10));
     expect(useHive.getState().error).toBeNull();
@@ -111,5 +111,46 @@ describe("item 134: a load over 30 s", () => {
     // A's tab came late, and that one tab is all that is added.
     expect(tabs()).toBe(made + 1);
     expect(screen.queryAllByRole("region", { name: "Preview" }).length).toBeGreaterThan(0);
+  });
+
+  test("review 4: a late refusal takes nothing from a user who has moved on", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    act(() => useHive.getState().setPreviewOpen(true));
+    await waitFor(() => expect(useHive.getState().previewTabs[cinder]).toBeDefined());
+    const open = fake.previewOpenTab.bind(fake);
+    let refuse: () => void = () => undefined;
+    const gate = new Promise<void>((_, no) => (refuse = () => no(new Error("at the cap"))));
+    let first = true;
+    fake.previewOpenTab = async (...args) => {
+      if (first) {
+        first = false;
+        await gate;
+      }
+      return open(...args);
+    };
+    vi.useFakeTimers();
+    act(() => useHive.getState().openInPreview(A));
+    act(() => useHive.getState().openInPreview(B));
+    await act(() => vi.advanceTimersByTimeAsync(PANE_CALL_MS + 10));
+    expect(shownUrl()).toBe(B);
+    // The user goes elsewhere on that tab, and only then is A refused.
+    const elsewhere = "http://localhost:5173/elsewhere";
+    const view = useHive.getState().previewTabs[cinder]!;
+    await act(() => useHive.getState().setPreviewTabUrl(cinder, view.shown!, elsewhere));
+    refuse();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(shownUrl()).toBe(elsewhere);
+  });
+
+  test("review 8: a late load leaves the pane queue's own banner alone", async () => {
+    const letGo = await stalled();
+    act(() => useHive.getState().openInPreview(A));
+    await act(() => vi.advanceTimersByTimeAsync(PANE_CALL_MS));
+    act(() => useHive.setState({ error: PANE_STUCK }));
+    letGo();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(useHive.getState().error).toBe(PANE_STUCK);
   });
 });

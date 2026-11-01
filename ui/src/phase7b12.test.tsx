@@ -15,7 +15,7 @@ import { useGrip } from "./chat/useGrip";
 import { createFake, type Fake } from "./fake";
 import type { CallRecord, LiveState } from "./generated/core";
 import { setIpc } from "./ipc";
-import { PANE_CALL_MS, PANE_STUCK, useHive } from "./store";
+import { LOAD_STUCK, PANE_CALL_MS, PANE_STUCK, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 /** A remote address, built from its parts: the pillar 3 gate reads the UI's source, tests included. */
@@ -399,7 +399,7 @@ describe("item 94: a call the shell never answers holds the pane's queue only fo
     await vi.advanceTimersByTimeAsync(1);
     await expect(opened).resolves.toBe(true);
     expect(asked).toBe(2);
-    expect(useHive.getState().error).toBe(PANE_STUCK);
+    expect(useHive.getState().error).toBe(LOAD_STUCK);
   });
 
   test("review 5: a load that fails says why, and the next still runs", async () => {
