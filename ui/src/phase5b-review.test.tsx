@@ -140,4 +140,29 @@ describe("phase 5b review", () => {
     const row = rows.map((r) => r.closest(".job-row")!).find((r) => r.textContent?.includes("stopped"));
     expect(row).toBeDefined();
   });
+
+  test("item 126: a side job the history never saw end reads stopped once no process runs the session", async () => {
+    const session = await openCinder();
+    const items = useHive.getState().sessions[session]!.items;
+    const job = items.find((i) => i.body.kind === "reply" && i.body.blocks.some((b) => b.kind === "tool" && b.job !== null))!;
+    if (job.body.kind !== "reply") throw new Error("not a reply");
+    const call = job.body.blocks.find((b) => b.kind === "tool" && b.job !== null)!;
+    if (call.kind !== "tool") throw new Error("not a tool");
+    const started = { ...job, body: { ...job.body, blocks: job.body.blocks.map((b) => (b === call ? { ...call, jobState: "started", result: null } : b)) } };
+    const stateOfRow = async () => {
+      const rows = await screen.findAllByText(/as a side job/);
+      return rows.map((r) => r.closest(".job-row")!).find((r) => r.textContent?.includes(call.subject ?? ""))?.querySelector(".job-state")?.textContent;
+    };
+    // No process: stopped, with nothing from the task lines to say so.
+    act(() => {
+      useHive.setState({
+        sessions: { ...useHive.getState().sessions, [session]: { ...useHive.getState().sessions[session]!, items: items.map((i) => (i === job ? started : i)) } },
+      });
+    });
+    expect(useHive.getState().live[session]?.process.kind ?? "none").not.toBe("live");
+    expect(await stateOfRow()).toBe("stopped");
+    // A process up: it may still be running.
+    act(() => fake.live.emitState(refusedState(session, { revision: 931, process: { kind: "live", pid: 1 } })));
+    await waitFor(async () => expect(await stateOfRow()).toBe("started"));
+  });
 });

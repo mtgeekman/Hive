@@ -8,7 +8,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Item, Preview, SideJob, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
-import { type Sheet as Shown, type SkillShown, sourceKey, useHive } from "../store";
+import { processRuns, type Sheet as Shown, type SkillShown, sourceKey, useHive } from "../store";
 import { relativePath, samePath } from "./format";
 import { callName, Inspector } from "./Inspector";
 import { jobKind, sideJobs } from "./RightPanel";
@@ -45,11 +45,12 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
   const openSheet = useHive((s) => s.openSheet);
   const history = useHive((s) => s.facts[sheet.session]?.jobs);
   const live = useHive((s) => s.live[sheet.session]);
+  const up = useHive((s) => processRuns(s, sheet.session));
   // A job's state as it is now, not as it was when the sheet opened.
   const job = useMemo(() => {
     if (sheet.kind !== "job") return null;
-    return sideJobs(history ?? [], live).find((j) => j.id === sheet.job.id) ?? sheet.job;
-  }, [sheet, history, live]);
+    return sideJobs(history ?? [], live, up).find((j) => j.id === sheet.job.id) ?? sheet.job;
+  }, [sheet, history, live, up]);
   const what = job ? jobKind(job.kind) : sheet.kind === "call" ? "Tool call" : sheet.kind === "calls" ? "Tool calls" : "Edits to";
   const title =
     sheet.kind === "file"

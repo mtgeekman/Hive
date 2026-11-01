@@ -581,6 +581,17 @@ export function overOrStuck(call: Promise<unknown>, stuck = PANE_STUCK): Promise
   });
 }
 
+/** Whether a process runs a session now, in Hive or elsewhere, as far as Hive can tell. */
+export function processRuns(s: Pick<HiveStore, "live" | "overview">, session: string): boolean {
+  const kind = s.live[session]?.process.kind;
+  if (kind === "live" || kind === "starting") return true;
+  for (const tile of s.overview?.tiles ?? []) {
+    const found = tile.sessions.find((one) => one.id === session);
+    if (found) return found.live !== "notLive";
+  }
+  return false;
+}
+
 export const useHive = create<HiveStore>()((set, get) => {
   /**
    * Each project's notes saves, counted: those sent, and the latest whose answer was taken, so an

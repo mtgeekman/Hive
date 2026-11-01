@@ -11,7 +11,7 @@ import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
 import type { LiveState, PanelPart, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
-import { useHive } from "../store";
+import { processRuns, useHive } from "../store";
 import { relativePath, samePath } from "./format";
 import { dollars, MODES, needsYou } from "./live";
 import { sessionName } from "./Tabs";
@@ -45,9 +45,17 @@ function processText(s: SessionSummary | undefined, live: LiveState | undefined)
 
 /**
  * The side jobs to list: the history's, with a job's state from the task lines when they know
- * more, and jobs started this run whose rows are not written yet first.
+ * more, and jobs started this run whose rows are not written yet first. With `up` false no process
+ * runs the session, so a job the history never saw end was stopped with it (item 126), as the
+ * Focus view reads it through `jobState`.
  */
-export function sideJobs(history: SideJob[], live: LiveState | undefined): SideJob[] {
+export function sideJobs(history: SideJob[], live: LiveState | undefined, up = true): SideJob[] {
+  const jobs = withTaskLines(history, live);
+  if (up) return jobs;
+  return jobs.map((job) => (job.kind !== "skill" && job.state === "started" ? { ...job, state: "stopped" } : job));
+}
+
+function withTaskLines(history: SideJob[], live: LiveState | undefined): SideJob[] {
   if (!live || live.jobs.length === 0) return history;
   const byCall = new Map(live.jobs.filter((j) => j.toolUseId).map((j) => [j.toolUseId!, j]));
   const merged = history.map((job) => {
@@ -121,13 +129,14 @@ export function RightPanel({
   const setFolded = useHive((s) => s.setFolded);
   const facts = useHive((s) => s.facts[session]);
   const live = useHive((s) => s.live[session]);
+  const up = useHive((s) => processRuns(s, session));
   const sheet = useHive((s) => (s.sheet?.session === session ? s.sheet : null));
   const openSheet = useHive((s) => s.openSheet);
   const now = useNow();
   const [allJobs, setAllJobs] = useState(false);
   const [allFiles, setAllFiles] = useState(false);
   const shown = summary ? status(summary, live, now) : null;
-  const everyJob = sideJobs(facts?.jobs ?? [], live);
+  const everyJob = sideJobs(facts?.jobs ?? [], live, up);
   const jobs = allJobs ? everyJob : everyJob.slice(0, JOBS_SHOWN);
   const mode = live?.mode ? (MODES.find((m) => m.value === live.mode)?.label ?? live.mode) : null;
   const files = facts ? (allFiles ? facts.files : facts.files.slice(0, FILES_SHOWN)) : [];

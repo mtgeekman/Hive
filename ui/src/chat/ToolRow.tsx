@@ -7,7 +7,7 @@
 import { createContext, memo, type ReactNode, useContext } from "react";
 import { Tip } from "../chrome/Tip";
 import type { SideJob, ToolCall } from "../generated/core";
-import { rowKey, sourceKey, useHive } from "../store";
+import { processRuns, rowKey, sourceKey, useHive } from "../store";
 import { stillRunning } from "./calls";
 import { duration, headLines, relativePath, toolMeta } from "./format";
 import { Thumbnails } from "./Images";
@@ -30,11 +30,13 @@ export function utf8Bytes(text: string): number {
 /**
  * A side job's state as core gives it; when the transcript has no end for it, the task lines'
  * state (`live`) is used, as the right panel does, so a job whose process ended reads stopped
- * (third round T5).
+ * (third round T5). With no process running the session and no line to say, it was stopped with
+ * its process (item 126).
  */
-function jobState(call: ToolCall, live: string | undefined): string {
+function jobState(call: ToolCall, live: string | undefined, up: boolean): string {
   const told = call.jobState ?? "started";
-  return told === "started" && live ? live : told;
+  if (told !== "started") return told;
+  return live ?? (up ? told : "stopped");
 }
 
 /**
@@ -128,8 +130,9 @@ function ResultReport({ session, call }: { session: string; call: ToolCall }) {
 function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
   const agent = call.job === "agent";
   const live = useHive((s) => s.live[session]?.jobs.find((j) => j.toolUseId === call.id)?.state);
+  const up = useHive((s) => processRuns(s, session));
   const openSheet = useHive((s) => s.openSheet);
-  const state = jobState(call, live);
+  const state = jobState(call, live, up);
   const failed = state === "failed";
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>
