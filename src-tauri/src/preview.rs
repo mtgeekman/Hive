@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use hive_core::engine::PreviewCall;
-use hive_core::preview_tabs::{self, TabsView};
+use hive_core::preview_tabs::{self, NewWindow, TabsView};
 use hive_core::preview_tools::{CLOSED, Hosts, Outcome, PreviewTool, Target, blocked};
 use hive_platform::Captured;
 use serde::Serialize;
@@ -336,7 +336,8 @@ pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartSc
      --js-flags=\"--max-semi-space-size=8 --initial-old-space-size=16 --heap-growing-percent=30\"";
 
 /// A page asked for a new window at `to`: a new tab there, unless the project holds its cap of
-/// tabs, when the page it came from loads it instead (`preview_tabs::new_window`).
+/// tabs, when the page it came from loads it instead, or its tab has closed since, when nothing
+/// opens (`preview_tabs::new_window`).
 async fn opened(app: &AppHandle, project: &str, from: u32, to: Url) {
     let Some(hive) = app.try_state::<Arc<Hive>>().map(|h| h.inner().clone()) else {
         return;
@@ -346,21 +347,23 @@ async fn opened(app: &AppHandle, project: &str, from: u32, to: Url) {
     let made = hive
         .with_state(move |state| {
             let view = state.preview_tabs(&key);
-            let Some(show) = preview_tabs::new_window(&view, from) else {
-                return Ok(None);
+            let asked = preview_tabs::new_window(&view, from);
+            let NewWindow::Tab { show } = asked else {
+                return Ok((asked, None));
             };
             state
                 .open_preview_tab(&key, &address, show)
-                .map(|(_, tabs)| Some(tabs))
+                .map(|(_, tabs)| (asked, Some(tabs)))
         })
         .await;
     match made {
-        Ok(Ok(Some(tabs))) => tabs_changed(app, project, tabs, false),
-        Ok(Ok(None)) => {
+        Ok(Ok((_, Some(tabs)))) => tabs_changed(app, project, tabs, false),
+        Ok(Ok((NewWindow::Itself, _))) => {
             if let Some(webview) = page(app, project, from) {
                 let _ = webview.navigate(to);
             }
         }
+        Ok(Ok((_, None))) => eprintln!("hive: a closed preview tab's new window was not opened"),
         Ok(Err(e)) | Err(e) => eprintln!("hive: a preview page's new window was not opened: {e}"),
     }
 }

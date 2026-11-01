@@ -158,13 +158,30 @@ pub fn may_replace(url: &str) -> Result<(), String> {
     }
 }
 
-/// What a page's request for a new window comes to (decided 2026-10-29): `Some(show)`, a new tab,
-/// showing only when the page that asked is the tab that shows, so a hidden page never changes
-/// the tab the user sees; `None` at the cap, when the page that asked loads the address itself. A
-/// session's click on the tab that shows opens its tab showing too: WebView2 does not tell it
-/// from the user's own (re-review RR5).
-pub fn new_window(view: &TabsView, from: u32) -> Option<bool> {
-    (view.tabs.len() < view.cap as usize).then_some(view.shown == Some(from))
+/// What a page's request for a new window comes to (decided 2026-10-29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewWindow {
+    /// A new tab, showing only when the page that asked is the tab that shows, so a hidden page
+    /// never changes the tab the user sees. A session's click on the tab that shows opens its tab
+    /// showing too: WebView2 does not tell it from the user's own (re-review RR5).
+    Tab { show: bool },
+    /// At the cap: the page that asked loads the address itself.
+    Itself,
+    /// The page's tab has closed since it asked: nothing opens (item 135).
+    Gone,
+}
+
+pub fn new_window(view: &TabsView, from: u32) -> NewWindow {
+    if !view.tabs.iter().any(|t| t.id == from) {
+        return NewWindow::Gone;
+    }
+    if view.tabs.len() < view.cap as usize {
+        NewWindow::Tab {
+            show: view.shown == Some(from),
+        }
+    } else {
+        NewWindow::Itself
+    }
 }
 
 impl Ids {
@@ -540,10 +557,27 @@ mod tests {
     #[test]
     fn f5_a_new_window_shows_only_when_the_page_that_asked_shows() {
         let view = two_tabs();
-        assert_eq!(new_window(&view, 7), Some(true), "the tab the user sees");
-        assert_eq!(new_window(&view, 3), Some(false), "a hidden tab");
+        assert_eq!(
+            new_window(&view, 7),
+            NewWindow::Tab { show: true },
+            "the tab the user sees"
+        );
+        assert_eq!(
+            new_window(&view, 3),
+            NewWindow::Tab { show: false },
+            "a hidden tab"
+        );
         let full = TabsView { cap: 2, ..view };
-        assert_eq!(new_window(&full, 7), None, "at the cap");
+        assert_eq!(new_window(&full, 7), NewWindow::Itself, "at the cap");
+    }
+
+    /// Item 135: a closed page's late request opened a tab, at the cap loading into nothing.
+    #[test]
+    fn a_new_window_from_a_tab_that_has_closed_opens_nothing() {
+        let view = two_tabs();
+        assert_eq!(new_window(&view, 99), NewWindow::Gone);
+        let full = TabsView { cap: 2, ..view };
+        assert_eq!(new_window(&full, 99), NewWindow::Gone);
     }
 
     #[test]
