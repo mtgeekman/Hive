@@ -308,7 +308,7 @@ impl Owner {
 
     fn internal(&mut self, message: Internal) {
         let Internal::Checked { session, live } = message;
-        let pids = self.shared.pids.lock().clone();
+        let pids = super::own_pids(self.shared.pids.lock().clone(), &self.config.program);
         let Some(entry) = self.entries.get_mut(&session) else {
             return;
         };

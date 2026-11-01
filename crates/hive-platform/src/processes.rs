@@ -17,6 +17,11 @@ pub fn console_programs(root: u32) -> io::Result<Vec<u32>> {
     imp::console_programs(root)
 }
 
+/// `root` and every running process below it, parents before their children.
+pub fn processes_below(root: u32) -> io::Result<Vec<u32>> {
+    imp::tree(root).map(|(found, _)| found.into_iter().map(|(pid, _)| pid).collect())
+}
+
 /// The ids of the running processes with one of these program names, without regard to case.
 pub fn processes_named(names: &[&str]) -> io::Result<Vec<u32>> {
     imp::processes_named(names)
@@ -275,6 +280,40 @@ pub(crate) mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 7b.14 review 1: what a batch file started is below the process Hive started.
+    #[cfg(windows)]
+    #[test]
+    fn the_processes_a_batch_file_started_are_below_it() {
+        use std::process::{Command, Stdio};
+
+        let dir = std::env::temp_dir().join(format!("hive-below-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cmd = dir.join("waits.cmd");
+        std::fs::write(&cmd, "@ping -n 8 127.0.0.1 > nul\r\n").unwrap();
+        let mut child = Command::new(&cmd)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let root = child.id();
+        let mut below = Vec::new();
+        for _ in 0..50 {
+            below = processes_below(root).unwrap();
+            if below.len() >= 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(below[0], root, "{below:?}");
+        assert!(below.len() >= 2, "{below:?}");
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &root.to_string()])
+            .output();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[cfg(windows)]
     #[test]

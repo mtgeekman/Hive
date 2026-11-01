@@ -102,6 +102,29 @@ pub struct EngineConfig {
     pub host_tools: bool,
 }
 
+/// The pids `claude agents --json` may list a process of Hive's under: `started`, and for a CLI run
+/// through a batch file, what that started. npm's `claude.cmd` runs `node`, which the listing names,
+/// so Hive would read its own session as live elsewhere (7b.14 review 1). A process that has ended
+/// has nothing below it to add.
+pub(crate) fn own_pids(started: HashSet<u32>, program: &std::ffi::OsStr) -> HashSet<u32> {
+    if !through_a_batch_file(program) {
+        return started;
+    }
+    let mut own = started.clone();
+    for pid in started {
+        own.extend(hive_platform::processes_below(pid).unwrap_or_default());
+    }
+    own
+}
+
+/// Whether `program` is a batch file, run through `cmd.exe`.
+fn through_a_batch_file(program: &std::ffi::OsStr) -> bool {
+    std::path::Path::new(program)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+}
+
 /// Changes a child's options just before it starts.
 pub type Customize = Arc<dyn Fn(&Target, &mut SpawnOptions) + Send + Sync>;
 
@@ -940,6 +963,8 @@ pub struct Engine {
 struct Shared {
     states: Mutex<HashMap<String, LiveState>>,
     pids: Mutex<HashSet<u32>>,
+    /// The `claude` the processes are, as `own_pids` reads it.
+    program: OsString,
 }
 
 impl Engine {
@@ -947,7 +972,10 @@ impl Engine {
     pub fn start(config: EngineConfig) -> (Self, mpsc::UnboundedReceiver<Update>) {
         let (calls, received) = mpsc::unbounded_channel();
         let (updates, updates_rx) = mpsc::unbounded_channel();
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            program: config.program.clone(),
+            ..Shared::default()
+        });
         tokio::spawn(owner::run(config, received, updates, shared.clone()));
         (Self { calls, shared }, updates_rx)
     }
@@ -1123,7 +1151,7 @@ impl Engine {
 
     /// The pids of the processes Hive runs, which are never collisions.
     pub fn pids(&self) -> HashSet<u32> {
-        self.shared.pids.lock().clone()
+        own_pids(self.shared.pids.lock().clone(), &self.shared.program)
     }
 
     /// How many sessions wait on the user (a permission card), counted without copying their

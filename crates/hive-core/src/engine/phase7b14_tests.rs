@@ -126,6 +126,28 @@ fn only_a_navigate_to_a_host_not_allowed_is_checked() {
     assert_eq!(s.state.sites.len(), 1);
 }
 
+/// 7b.14 review 1: the processes a batch file started are Hive's own; a `claude.exe`'s need no look.
+#[test]
+fn own_pids_looks_below_a_batch_file_only() {
+    use std::collections::HashSet;
+    use std::ffi::OsStr;
+
+    let started: HashSet<u32> = [u32::MAX].into();
+    // A pid that has ended, as this one has, adds nothing, and costs no failure.
+    assert_eq!(
+        super::own_pids(started.clone(), OsStr::new("x/claude.cmd")),
+        started
+    );
+    assert_eq!(
+        super::own_pids(started.clone(), OsStr::new("claude")),
+        started
+    );
+    assert!(super::through_a_batch_file(OsStr::new("C:/n/claude.CMD")));
+    assert!(super::through_a_batch_file(OsStr::new("claude.bat")));
+    assert!(!super::through_a_batch_file(OsStr::new("claude.exe")));
+    assert!(!super::through_a_batch_file(OsStr::new("claude")));
+}
+
 /// Item 124: how long a card waited on the user, which history does not record.
 #[test]
 fn a_decision_says_how_long_its_card_waited() {
