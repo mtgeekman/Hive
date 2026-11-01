@@ -24,7 +24,7 @@ pub use search::{SEARCH_HITS_MAX, Search, SearchHit};
 pub const ERROR_CHARS: usize = 200;
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 11;
+pub const RENDER_MODEL_VERSION: u32 = 12;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
