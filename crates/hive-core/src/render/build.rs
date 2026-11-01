@@ -122,15 +122,16 @@ impl SessionMeta {
 struct Names {
     /// Every name's text, one after another.
     text: String,
-    /// Where each name ends in `text`, by id; it starts where the one before it ends.
-    ends: Vec<u32>,
+    /// Where each name ends in `text`, by id; it starts where the one before it ends. Each is a
+    /// `u64`: lines are not capped by what they name, so `text` is not capped at a `u32`.
+    ends: Vec<u64>,
     /// The ids, found by the hash of their text.
     ids: HashTable<u32>,
     hasher: RandomState,
 }
 
 /// The name `id` holds in `text`, by `ends` (see [`Names`]).
-fn name_at<'a>(text: &'a str, ends: &[u32], id: u32) -> &'a str {
+fn name_at<'a>(text: &'a str, ends: &[u64], id: u32) -> &'a str {
     let id = id as usize;
     let start = if id == 0 { 0 } else { ends[id - 1] as usize };
     &text[start..ends[id] as usize]
@@ -147,7 +148,7 @@ impl Names {
         }
         let id = self.ends.len() as u32;
         self.text.push_str(name);
-        self.ends.push(self.text.len() as u32);
+        self.ends.push(self.text.len() as u64);
         self.ids.insert_unique(hash, id, |&other| {
             self.hasher.hash_one(name_at(&self.text, &self.ends, other))
         });

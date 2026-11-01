@@ -10,8 +10,9 @@ use std::io;
 
 /// The running programs below `root` that the end of its console would end: those it started,
 /// directly or through a console program of its that still runs. A program built for Windows's GUI
-/// subsystem is left out, and what it started with it: those keep running. One that cannot be told
-/// counts. Empty when none runs.
+/// subsystem is left out, and what it started with it: those keep running. One whose program cannot
+/// be told counts; one that cannot be opened at all, gone by the time it is read, is not there to
+/// count. Empty when none runs.
 pub fn console_programs(root: u32) -> io::Result<Vec<u32>> {
     imp::console_programs(root)
 }
