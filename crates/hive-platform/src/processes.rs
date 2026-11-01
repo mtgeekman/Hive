@@ -8,10 +8,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::io;
 
-/// The running processes that `root` started, directly or through a child of it that still
-/// runs. Empty when it has started nothing still running.
-pub fn descendants(root: u32) -> io::Result<Vec<u32>> {
-    imp::tree(root).map(|(tree, _)| tree.into_iter().skip(1).map(|(pid, _)| pid).collect())
+/// The running programs below `root` that the end of its console would end: those it started,
+/// directly or through a console program of its that still runs. A program built for Windows's GUI
+/// subsystem is left out, and what it started with it: those keep running. One that cannot be told
+/// counts. Empty when none runs.
+pub fn console_programs(root: u32) -> io::Result<Vec<u32>> {
+    imp::console_programs(root)
 }
 
 /// What a walk of the tree below a process found.
@@ -37,6 +39,18 @@ pub(crate) fn walk(
     children: &HashMap<u32, Vec<u32>>,
     created: impl Fn(u32) -> Option<u64>,
 ) -> Walk {
+    walk_keeping(root, born, children, created, |_| true)
+}
+
+/// [`walk`], leaving out each child `keep` refuses, and everything below it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn walk_keeping(
+    root: u32,
+    born: u64,
+    children: &HashMap<u32, Vec<u32>>,
+    created: impl Fn(u32) -> Option<u64>,
+    keep: impl Fn(u32) -> bool,
+) -> Walk {
     let mut walk = Walk {
         found: vec![root],
         unreadable: 0,
@@ -48,7 +62,7 @@ pub(crate) fn walk(
                 walk.unreadable += 1;
                 continue;
             };
-            if child_born >= parent_born && !walk.found.contains(&child) {
+            if child_born >= parent_born && !walk.found.contains(&child) && keep(child) {
                 walk.found.push(child);
                 queue.push_back((child, child_born));
             }
@@ -63,6 +77,7 @@ pub(crate) mod imp {
     use std::io;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessImageInformation};
     use windows_sys::Win32::Foundation::{FILETIME, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -81,6 +96,61 @@ pub(crate) mod imp {
         let name = |pid: u32| snapshot.names.get(&pid).cloned().unwrap_or_default();
         let found = walk.found.into_iter().map(|pid| (pid, name(pid))).collect();
         Ok((found, walk.unreadable))
+    }
+
+    /// See [`super::console_programs`].
+    pub(crate) fn console_programs(root: u32) -> io::Result<Vec<u32>> {
+        let born = created(root)?;
+        let snapshot = snapshot()?;
+        let walk = super::walk_keeping(
+            root,
+            born,
+            &snapshot.children,
+            |pid| created(pid).ok(),
+            |pid| !built_for_gui(pid),
+        );
+        Ok(walk.found.into_iter().skip(1).collect())
+    }
+
+    /// The start of `SECTION_IMAGE_INFORMATION`, which `windows-sys` does not name: what the loader
+    /// read from a process's image, so the program's file need not be readable, as a Store app's
+    /// is not.
+    #[repr(C)]
+    struct ImageInformation {
+        transfer_address: *mut core::ffi::c_void,
+        zero_bits: u32,
+        maximum_stack: usize,
+        committed_stack: usize,
+        subsystem: u32,
+        rest: [u32; 7],
+    }
+    const _: () = assert!(size_of::<ImageInformation>() == 64);
+
+    const IMAGE_SUBSYSTEM_WINDOWS_GUI: u32 = 2;
+
+    /// Whether a process's program is built for the GUI subsystem; `false` when that cannot be read.
+    #[allow(unsafe_code)]
+    fn built_for_gui(pid: u32) -> bool {
+        // SAFETY: opening a process by id takes no pointers.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return false;
+        }
+        // SAFETY: the handle is open and this is its only owner.
+        let process = unsafe { OwnedHandle::from_raw_handle(process) };
+        // SAFETY: all zeroes is a valid value of these integers and this null pointer.
+        let mut image: ImageInformation = unsafe { std::mem::zeroed() };
+        // SAFETY: the handle is open, and the call writes at most the size it is told into `image`.
+        let status = unsafe {
+            NtQueryInformationProcess(
+                process.as_raw_handle() as HANDLE,
+                ProcessImageInformation,
+                (&raw mut image).cast(),
+                size_of::<ImageInformation>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        status >= 0 && image.subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI
     }
 
     /// Every process's children, by parent id, and every process's program name, from one
@@ -174,6 +244,10 @@ pub(crate) mod imp {
             "reading a process's descendants is built for Windows only",
         ))
     }
+
+    pub(crate) fn console_programs(root: u32) -> io::Result<Vec<u32>> {
+        tree(root).map(|_| Vec::new())
+    }
 }
 
 #[cfg(test)]
@@ -206,6 +280,14 @@ mod tests {
 
         assert_eq!(walk.found, [8, 12]);
         assert_eq!(walk.unreadable, 1);
+    }
+
+    /// 7b.13, item 107: a program left out takes what it started with it; its neighbour stays.
+    #[test]
+    fn a_child_refused_is_left_out_with_what_is_below_it() {
+        let tree = children(&[(8, &[12, 16]), (12, &[20]), (16, &[24])]);
+        let walk = walk_keeping(8, 100, &tree, |_| Some(100), |pid| pid != 12);
+        assert_eq!(walk.found, [8, 16, 24]);
     }
 
     #[test]

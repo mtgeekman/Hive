@@ -1,5 +1,5 @@
 //! Process trees on Windows: a child that starts a grandchild, killed as one, and read as one
-//! (`descendants`, which the terminal's quit check uses).
+//! (`console_programs`, which the terminal's quit check uses).
 //!
 //! The processes are this test binary run again with `ROLE` set (see [`role`]): a parent that
 //! starts a sleeper and prints its pid, and the sleeper.
@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hive_platform::{ProcessTree, descendants, prepare};
+use hive_platform::{ProcessTree, console_programs, prepare};
 
 const ROLE: &str = "HIVE_PLATFORM_TREE_ROLE";
 const SLEEP: Duration = Duration::from_secs(60);
@@ -160,7 +160,7 @@ fn a_prepared_child_runs_only_once_adopted() {
 }
 
 #[test]
-fn a_childs_descendants_are_the_processes_it_started() {
+fn a_childs_console_programs_are_the_ones_it_started() {
     let (mut child, lines) = spawn_parent();
     let tree = ProcessTree::adopt(child.id()).unwrap();
     let sleeper = sleeper_pid(&lines, Duration::from_secs(20))
@@ -168,10 +168,10 @@ fn a_childs_descendants_are_the_processes_it_started() {
 
     // The child also holds its own console's host, `conhost.exe`, below it; the sleeper shares
     // the child's console and has nothing below it.
-    let below = descendants(child.id()).unwrap();
+    let below = console_programs(child.id()).unwrap();
     assert!(below.contains(&sleeper), "{below:?}");
-    assert_eq!(descendants(sleeper).unwrap(), Vec::<u32>::new());
-    let mine = descendants(std::process::id()).unwrap();
+    assert_eq!(console_programs(sleeper).unwrap(), Vec::<u32>::new());
+    let mine = console_programs(std::process::id()).unwrap();
     assert!(
         mine.contains(&child.id()) && mine.contains(&sleeper),
         "{mine:?}"
@@ -182,9 +182,9 @@ fn a_childs_descendants_are_the_processes_it_started() {
 }
 
 #[test]
-fn a_missing_process_has_no_descendants_to_read() {
+fn a_missing_process_has_no_programs_to_read() {
     // Process ids are multiples of 4, so this one cannot exist.
-    assert!(descendants(u32::MAX - 2).is_err());
+    assert!(console_programs(u32::MAX - 2).is_err());
 }
 
 #[test]

@@ -434,7 +434,7 @@ fn ending_a_terminal_ends_the_console_program_running_in_it() {
         String::from_utf8_lossy(out.drain())
     );
     // Off Windows a shell's processes cannot be read, and no terminal counts as busy.
-    if hive_platform::descendants(std::process::id()).is_ok() {
+    if hive_platform::console_programs(std::process::id()).is_ok() {
         assert_eq!(terms.running_commands(), vec!["p".to_owned()]);
     }
 

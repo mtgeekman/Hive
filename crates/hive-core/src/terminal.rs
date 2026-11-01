@@ -290,15 +290,16 @@ impl Terminals {
         list
     }
 
-    /// The projects whose terminal runs a command: its shell has a process below it. A terminal
-    /// whose processes cannot be read counts, so quitting asks rather than ending it unasked; off
-    /// Windows, where they cannot be read at all, none counts.
+    /// The projects whose terminal runs a command: its shell has a console program below it, which
+    /// ending the terminal would end; a GUI program it started keeps running, so it does not count
+    /// (7b.13, item 107). A terminal whose processes cannot be read counts, so quitting asks rather
+    /// than ending it unasked; off Windows, where they cannot be read at all, none counts.
     pub fn running_commands(&self) -> Vec<String> {
         let terms: Vec<_> = self.terms.lock().values().cloned().collect();
         let mut busy: Vec<_> = terms
             .iter()
             .filter(|t| t.running())
-            .filter(|t| match t.pid.map(hive_platform::descendants) {
+            .filter(|t| match t.pid.map(hive_platform::console_programs) {
                 Some(Ok(below)) => !below.is_empty(),
                 Some(Err(e)) => e.kind() != io::ErrorKind::Unsupported,
                 None => false,
