@@ -402,7 +402,9 @@ pub async fn preview_show(
             .entry(label.clone())
             .or_default()
             .ask(url.clone(), None, None);
-        return make(&app, &project, tab, &label, url, at, true).map(|_| true);
+        let made = make(&app, &project, tab, &label, url, at, true).map(|_| true);
+        sweep(&app, &project).await;
+        return made;
     };
     let here = webview.url().ok();
     let (heading, elsewhere) = pages(&app)
@@ -481,6 +483,31 @@ fn close_page(app: &AppHandle, project: &str, tab: u32) -> Result<(), String> {
             .close()
             .map_err(|e| format!("the preview could not be closed: {e}")),
         None => Ok(()),
+    }
+}
+
+/// Closes `project`'s pages whose tab core no longer holds: a tab can close while its page is being
+/// made, whose close then found no page to close (7b.13, item 114). Run after a page is made: core
+/// forgets a tab before its page closes, so whichever comes last, this or that close, sees it gone.
+async fn sweep(app: &AppHandle, project: &str) {
+    let Some(hive) = app.try_state::<Arc<Hive>>().map(|h| h.inner().clone()) else {
+        return;
+    };
+    let key = project.to_owned();
+    let Ok(view) = hive.with_state(move |state| state.preview_tabs(&key)).await else {
+        return;
+    };
+    let held: Vec<u32> = pages(app)
+        .labels
+        .keys()
+        .filter(|(p, _)| p == project)
+        .map(|(_, t)| *t)
+        .collect();
+    for tab in preview_tabs::without_tab(&view, held) {
+        eprintln!("hive: closing the page of preview tab {tab}, which was closed as it was made");
+        if let Err(e) = close_page(app, project, tab) {
+            eprintln!("hive: {e}");
+        }
     }
 }
 
@@ -902,6 +929,7 @@ async fn navigate_to(
                 .ask(target.clone(), None, Some(tx));
             let at = pages(app).placed.unwrap_or(HIDDEN_AT);
             make(app, project, tab, &label, target.clone(), at, false)?;
+            sweep(app, project).await;
         }
     }
     if say {

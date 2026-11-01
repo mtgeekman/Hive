@@ -1,9 +1,11 @@
-//! Phase 7b.13 in core: a session's `close_tab` brings up a tab it may open (item 111), and the
-//! newest overview holds what two reads at once found (item 112).
+//! Phase 7b.13 in core: a session's `close_tab` brings up a tab it may open (item 111), the newest
+//! overview holds what two reads at once found (item 112), and a page with no tab is told from
+//! one with (item 114).
 
 use std::fs;
 
 use hive_core::claude_paths::ClaudeRoot;
+use hive_core::preview_tabs;
 use hive_core::preview_tools::Hosts;
 use hive_core::state::{State, Window};
 use serde_json::json;
@@ -226,4 +228,20 @@ fn of_two_new_sessions_read_at_once_the_newest_overview_holds_both() {
             assert!(listed.contains(&name.as_str()), "{name} in {listed:?}");
         }
     }
+}
+
+/// Item 114: the rule the shell's sweep goes by; the shell has no harness for the page itself.
+#[test]
+fn a_page_whose_tab_was_closed_is_told_from_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = state(&tmp);
+    let ids = tabs(&mut state, &[LOCAL, OTHER_LOCAL], 0);
+    let gone = ids[1];
+    let view = state.close_preview_tab(PROJECT, gone).unwrap();
+    assert_eq!(preview_tabs::without_tab(&view, [ids[0], gone]), [gone]);
+    assert!(preview_tabs::without_tab(&view, [ids[0]]).is_empty());
+    assert!(preview_tabs::without_tab(&view, []).is_empty());
+    // A project with no tabs left holds none of them.
+    let view = state.close_preview_tab(PROJECT, ids[0]).unwrap();
+    assert_eq!(preview_tabs::without_tab(&view, [ids[0]]), [ids[0]]);
 }

@@ -121,6 +121,15 @@ pub fn may_wake(url: &str, hosts: &Hosts) -> Result<(), String> {
     }
 }
 
+/// Of the tabs with a page, those core no longer holds: a page made while its tab was being closed
+/// (7b.13, item 114).
+pub fn without_tab(view: &TabsView, pages: impl IntoIterator<Item = u32>) -> Vec<u32> {
+    pages
+        .into_iter()
+        .filter(|page| !view.tabs.iter().any(|t| t.id == *page))
+        .collect()
+}
+
 /// The tab nearest tab `id` that a session may wake, those on its right first; `None` when it may
 /// wake none of the others.
 pub fn nearest_open(view: &TabsView, id: u32, hosts: &Hosts) -> Option<u32> {
