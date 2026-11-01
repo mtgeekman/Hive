@@ -237,12 +237,20 @@ fn closed_a_kept_tab_there_stays_through_a_sessions_close() {
     let (other, _) = state
         .open_preview_tab("E:\\a", "http://localhost:1/", false)
         .unwrap();
-    let why = state.close_preview_tab_for("E:\\a", canvas).unwrap_err();
+    let why = state
+        .close_preview_tab_for("E:\\a", canvas, &Hosts::Any)
+        .unwrap_err();
     assert!(why.contains("claude.ai"), "{why}");
     assert_eq!(state.preview_tabs("E:\\a").tabs.len(), 2);
-    let view = state.close_preview_tab_for("E:\\a", other).unwrap();
+    let view = state
+        .close_preview_tab_for("E:\\a", other, &Hosts::Any)
+        .unwrap();
     assert_eq!(view.tabs.len(), 1);
-    assert!(state.close_preview_tab_for("E:\\a", 999).is_err());
+    assert!(
+        state
+            .close_preview_tab_for("E:\\a", 999, &Hosts::Any)
+            .is_err()
+    );
     // The user's own close is not asked.
     assert!(state.close_preview_tab("E:\\a", canvas).is_ok());
 }

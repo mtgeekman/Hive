@@ -1,0 +1,182 @@
+//! Phase 7b.13 in core: a session's `close_tab` brings up a tab it may open (item 111).
+
+use std::fs;
+
+use hive_core::claude_paths::ClaudeRoot;
+use hive_core::preview_tools::Hosts;
+use hive_core::state::State;
+use serde_json::json;
+
+const LOCAL: &str = "http://localhost:1/";
+const OTHER_LOCAL: &str = "http://localhost:2/";
+const BANK: &str = "https://bank.example/account";
+const SHOP: &str = "https://shop.example/";
+const PROJECT: &str = "E:\\a";
+
+fn state(tmp: &tempfile::TempDir) -> State {
+    let dir = tmp.path().join("claude").join("projects").join("E--a");
+    fs::create_dir_all(&dir).unwrap();
+    let line = json!({"type": "user", "uuid": "u0", "parentUuid": null, "isSidechain": false,
+                      "cwd": PROJECT, "timestamp": "2026-10-31T10:00:00.000Z",
+                      "message": {"role": "user", "content": "hello"}});
+    fs::write(dir.join("s1.jsonl"), format!("{line}\n")).unwrap();
+    State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+}
+
+/// The project's tabs at these addresses, left to right, the one at `shown` showing.
+fn tabs(state: &mut State, urls: &[&str], shown: usize) -> Vec<u32> {
+    let ids: Vec<u32> = urls
+        .iter()
+        .map(|url| state.open_preview_tab(PROJECT, url, false).unwrap().0)
+        .collect();
+    state.switch_preview_tab(PROJECT, ids[shown]).unwrap();
+    ids
+}
+
+fn none() -> Hosts {
+    Hosts::Only(Default::default())
+}
+
+mod a_sessions_close_of_the_tab_showing {
+    use super::*;
+
+    #[test]
+    fn passes_over_a_right_neighbour_it_may_not_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = state(&tmp);
+        let ids = tabs(&mut state, &[LOCAL, OTHER_LOCAL, BANK, SHOP], 1);
+        let view = state
+            .close_preview_tab_for(PROJECT, ids[1], &none())
+            .unwrap();
+        assert_eq!(view.shown, Some(ids[0]), "the left is the nearest allowed");
+        assert_eq!(view.tabs.len(), 3, "the kept tabs stay");
+    }
+
+    #[test]
+    fn takes_the_next_on_the_right_past_one_it_may_not_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = state(&tmp);
+        let ids = tabs(
+            &mut state,
+            &[LOCAL, OTHER_LOCAL, BANK, "http://localhost:3/"],
+            1,
+        );
+        let view = state
+            .close_preview_tab_for(PROJECT, ids[1], &none())
+            .unwrap();
+        assert_eq!(view.shown, Some(ids[3]));
+    }
+
+    #[test]
+    fn takes_the_nearest_on_the_left_when_none_on_the_right_will_do() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = state(&tmp);
+        let ids = tabs(&mut state, &[LOCAL, OTHER_LOCAL, SHOP, BANK], 2);
+        let view = state
+            .close_preview_tab_for(PROJECT, ids[2], &none())
+            .unwrap();
+        assert_eq!(view.shown, Some(ids[1]));
+    }
+
+    #[test]
+    fn takes_its_right_neighbour_as_before_when_it_may_open_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = state(&tmp);
+        let ids = tabs(&mut state, &[LOCAL, OTHER_LOCAL, BANK], 0);
+        let view = state
+            .close_preview_tab_for(PROJECT, ids[0], &none())
+            .unwrap();
+        assert_eq!(view.shown, Some(ids[1]));
+    }
+
+    #[test]
+    fn takes_a_host_the_user_allowed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = state(&tmp);
+        let ids = tabs(&mut state, &[LOCAL, OTHER_LOCAL, BANK], 1);
+        let allowed = Hosts::Only(["bank.example".to_owned()].into());
+        let view = state
+            .close_preview_tab_for(PROJECT, ids[1], &allowed)
+            .unwrap();
+        assert_eq!(view.shown, Some(ids[2]));
+    }
+
+    #[test]
+    fn never_wakes_a_closed_site_whatever_the_session_may_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = state(&tmp);
+        let ids = tabs(
+            &mut state,
+            &[LOCAL, OTHER_LOCAL, "https://claude.ai/artifact/x"],
+            1,
+        );
+        let view = state
+            .close_preview_tab_for(PROJECT, ids[1], &Hosts::Any)
+            .unwrap();
+        assert_eq!(view.shown, Some(ids[0]));
+    }
+
+    #[test]
+    fn with_nothing_it_may_open_shows_an_empty_tab_and_loads_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = state(&tmp);
+        let ids = tabs(&mut state, &[LOCAL, BANK, SHOP], 0);
+        let view = state
+            .close_preview_tab_for(PROJECT, ids[0], &none())
+            .unwrap();
+        let urls: Vec<&str> = view.tabs.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(urls, [BANK, SHOP, ""], "the kept tabs stay");
+        assert_eq!(view.shown, view.tabs.last().map(|t| t.id));
+    }
+
+    #[test]
+    fn at_the_cap_it_still_closes_with_an_empty_tab_in_its_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = state(&tmp);
+        state.set_preview_tab_cap(2).unwrap();
+        let ids = tabs(&mut state, &[LOCAL, BANK], 0);
+        let view = state
+            .close_preview_tab_for(PROJECT, ids[0], &none())
+            .unwrap();
+        assert_eq!(view.tabs.len(), 2);
+        assert_eq!(view.tabs[0].url, BANK);
+        assert_eq!(view.tabs[1].url, "");
+        assert_eq!(view.shown, Some(view.tabs[1].id));
+    }
+
+    #[test]
+    fn leaves_no_tab_when_it_closes_the_last() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = state(&tmp);
+        let ids = tabs(&mut state, &[LOCAL], 0);
+        let view = state
+            .close_preview_tab_for(PROJECT, ids[0], &none())
+            .unwrap();
+        assert!(view.tabs.is_empty());
+        assert_eq!(view.shown, None);
+    }
+}
+
+#[test]
+fn a_sessions_close_of_another_tab_leaves_the_one_showing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = state(&tmp);
+    let ids = tabs(&mut state, &[BANK, LOCAL, OTHER_LOCAL], 0);
+    let view = state
+        .close_preview_tab_for(PROJECT, ids[2], &none())
+        .unwrap();
+    assert_eq!(view.shown, Some(ids[0]), "the user's own tab stays in view");
+    assert_eq!(view.tabs.len(), 2);
+}
+
+#[test]
+fn the_users_own_close_is_not_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = state(&tmp);
+    let ids = tabs(&mut state, &[LOCAL, BANK], 0);
+    let view = state.close_preview_tab(PROJECT, ids[0]).unwrap();
+    assert_eq!(view.shown, Some(ids[1]), "the user may open what they kept");
+}

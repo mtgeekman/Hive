@@ -679,8 +679,9 @@ async fn tab_tool(
             if let Err(why) = may_leave(app, project, tab) {
                 return Some(Err(why));
             }
+            let may = hosts.clone();
             match hive
-                .with_state(move |state| state.close_preview_tab_for(&key, tab))
+                .with_state(move |state| state.close_preview_tab_for(&key, tab, &may))
                 .await
                 .and_then(|r| r)
             {

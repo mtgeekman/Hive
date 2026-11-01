@@ -121,6 +121,18 @@ pub fn may_wake(url: &str, hosts: &Hosts) -> Result<(), String> {
     }
 }
 
+/// The tab nearest tab `id` that a session may wake, those on its right first; `None` when it may
+/// wake none of the others.
+pub fn nearest_open(view: &TabsView, id: u32, hosts: &Hosts) -> Option<u32> {
+    let at = view.tabs.iter().position(|t| t.id == id)?;
+    let (left, right) = view.tabs.split_at(at);
+    right[1..]
+        .iter()
+        .chain(left.iter().rev())
+        .find(|t| may_wake(&t.url, hosts).is_ok())
+        .map(|t| t.id)
+}
+
 /// Whether a session's call may take a tab from the page at `url`, by navigating it or closing it:
 /// not from a page on a closed site, which is the user's, with what they have not saved (7b.10
 /// review finding 1). Any other page, as before.
