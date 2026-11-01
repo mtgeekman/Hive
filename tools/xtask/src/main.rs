@@ -171,6 +171,9 @@ fn run_no_write(source: Option<PathBuf>, copy: Option<PathBuf>, keep: bool) -> E
         report.state_sessions,
         started.elapsed().as_secs_f64()
     );
+    for line in changed_shape_lines(&hive_protocol::json::changed_shapes()) {
+        println!("no-write: {line}");
+    }
     for line in &report.corpus {
         println!("corpus: {line}");
     }
@@ -647,12 +650,27 @@ fn run_smoke(sandbox: PathBuf, program: String, allow_untested: bool, dry_run: b
             }
         }
     }
+    for line in changed_shape_lines(&hive_protocol::json::changed_shapes()) {
+        println!("smoke: {line}");
+    }
     if failed > 0 {
         eprintln!("smoke: {failed} of {} checks failed", outcomes.len());
         return ExitCode::FAILURE;
     }
     println!("smoke: all {} checks passed", outcomes.len());
     ExitCode::SUCCESS
+}
+
+/// What a run says of the fields it read as absent because their shape changed (7b.13, item 115):
+/// that none did, or each one's type and how many.
+fn changed_shape_lines(changed: &[(&str, u64)]) -> Vec<String> {
+    if changed.is_empty() {
+        return vec!["no field of a changed shape".to_owned()];
+    }
+    changed
+        .iter()
+        .map(|(field, count)| format!("{count} of a changed shape where {field} was expected"))
+        .collect()
 }
 
 /// fake-claude from the build xtask runs from.
@@ -726,5 +744,25 @@ fn run_synth(out: PathBuf, profile: &str, seed: u64, force: bool) -> ExitCode {
             );
             ExitCode::SUCCESS
         }
+    }
+}
+
+#[cfg(test)]
+mod changed_shapes {
+    use super::changed_shape_lines;
+
+    #[test]
+    fn a_run_says_that_none_did_or_which_and_how_many() {
+        assert_eq!(
+            changed_shape_lines(&[]),
+            ["no field of a changed shape".to_owned()]
+        );
+        assert_eq!(
+            changed_shape_lines(&[("alloc::string::String", 2), ("u64", 1)]),
+            [
+                "2 of a changed shape where alloc::string::String was expected".to_owned(),
+                "1 of a changed shape where u64 was expected".to_owned(),
+            ]
+        );
     }
 }

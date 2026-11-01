@@ -6,6 +6,9 @@
 //! first; only when that fails does it replace each lone surrogate escape with `\ufffd` and try
 //! again, and it reports how many it replaced so callers can count the repair.
 
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
@@ -20,19 +23,52 @@ where
 }
 
 /// For `#[serde(default, deserialize_with = "or_none")]`: a value that does not read as `T` reads
-/// as none, and the line around it still reads.
+/// as none, and the line around it still reads; it is counted (see [`changed_shapes`]).
 pub fn or_none<'de, D: Deserializer<'de>, T: DeserializeOwned>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
-    Ok(T::deserialize(serde_json::Value::deserialize(d)?).ok())
+    Ok(lenient(serde_json::Value::deserialize(d)?))
 }
 
 /// For `#[serde(default, deserialize_with = "or_default")]` on a list or a group of counts: one
-/// that does not read as `T` reads as the default, and the reply around it still reads.
+/// that does not read as `T` reads as the default, and the reply around it still reads; it is
+/// counted (see [`changed_shapes`]).
 pub fn or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
     d: D,
 ) -> Result<T, D::Error> {
-    Ok(T::deserialize(serde_json::Value::deserialize(d)?).unwrap_or_default())
+    Ok(lenient(serde_json::Value::deserialize(d)?).unwrap_or_default())
+}
+
+/// The fields read as absent because their shape changed, this run: each one's type, and how many
+/// (7b.13, item 115). `cargo xtask smoke` and `no-write` report them.
+pub fn changed_shapes() -> Vec<(&'static str, u64)> {
+    let changed = CHANGED.lock().unwrap_or_else(|e| e.into_inner());
+    changed
+        .iter()
+        .map(|(name, count)| (*name, *count))
+        .collect()
+}
+
+static CHANGED: Mutex<BTreeMap<&'static str, u64>> = Mutex::new(BTreeMap::new());
+
+/// `value` as `T`; of another shape it reads as nothing, and leaves a trace, with a line on stderr
+/// the first time for its type. `null` is no change of shape: JavaScript writes it for a missing
+/// value. What the value held stays out of the line.
+fn lenient<T: DeserializeOwned>(value: serde_json::Value) -> Option<T> {
+    if value.is_null() {
+        return None;
+    }
+    let read = T::deserialize(value).ok();
+    if read.is_none() {
+        let name = std::any::type_name::<T>();
+        let mut changed = CHANGED.lock().unwrap_or_else(|e| e.into_inner());
+        let count = changed.entry(name).or_default();
+        *count += 1;
+        if *count == 1 {
+            eprintln!("hive: a CLI field no longer reads as {name}: its shape has changed");
+        }
+    }
+    read
 }
 
 /// Parses `line` as `T`; on failure, retries with lone surrogate escapes replaced. Returns the
@@ -111,6 +147,80 @@ fn is_low(unit: u16) -> bool {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    /// 7b.13, item 115: a field of a changed shape leaves a trace. Each test has a type of its own,
+    /// as the count is the whole process's and the tests run at once.
+    mod a_changed_shape {
+        use super::*;
+        use serde::Deserialize;
+
+        fn count_of<T>() -> u64 {
+            let name = std::any::type_name::<T>();
+            changed_shapes()
+                .into_iter()
+                .find(|(field, _)| *field == name)
+                .map_or(0, |(_, count)| count)
+        }
+
+        #[derive(Deserialize, Debug, PartialEq)]
+        struct Counted(u32);
+        #[derive(Deserialize, Debug, Default)]
+        struct Listed(Vec<u32>);
+        #[derive(Deserialize, Debug, PartialEq)]
+        struct Fine(u32);
+        #[derive(Deserialize, Debug, PartialEq)]
+        struct Nulled(u32);
+        #[derive(Deserialize, Debug, Default)]
+        struct NulledList(Vec<u32>);
+
+        #[derive(Deserialize)]
+        struct Reply<T: serde::de::DeserializeOwned> {
+            #[serde(default = "none", deserialize_with = "or_none")]
+            field: Option<T>,
+        }
+        fn none<T>() -> Option<T> {
+            None
+        }
+        #[derive(Deserialize)]
+        struct Replies<T: serde::de::DeserializeOwned + Default> {
+            #[serde(default, deserialize_with = "or_default")]
+            field: T,
+        }
+
+        #[test]
+        fn is_counted_by_or_none_and_the_reply_around_it_still_reads() {
+            let reply: Reply<Counted> = serde_json::from_str(r#"{"field":"text"}"#).unwrap();
+            assert_eq!(reply.field, None);
+            assert_eq!(count_of::<Counted>(), 1);
+            let _: Reply<Counted> = serde_json::from_str(r#"{"field":[]}"#).unwrap();
+            assert_eq!(count_of::<Counted>(), 2);
+        }
+
+        #[test]
+        fn is_counted_by_or_default() {
+            let reply: Replies<Listed> = serde_json::from_str(r#"{"field":{"a":1}}"#).unwrap();
+            assert!(reply.field.0.is_empty());
+            assert_eq!(count_of::<Listed>(), 1);
+        }
+
+        #[test]
+        fn a_field_that_reads_leaves_none() {
+            let reply: Reply<Fine> = serde_json::from_str(r#"{"field":7}"#).unwrap();
+            assert_eq!(reply.field, Some(Fine(7)));
+            let _: Reply<Fine> = serde_json::from_str("{}").unwrap();
+            assert_eq!(count_of::<Fine>(), 0);
+        }
+
+        #[test]
+        fn null_is_no_change_of_shape_javascript_writes_it_for_missing() {
+            let reply: Reply<Nulled> = serde_json::from_str(r#"{"field":null}"#).unwrap();
+            assert_eq!(reply.field, None);
+            assert_eq!(count_of::<Nulled>(), 0);
+            let reply: Replies<NulledList> = serde_json::from_str(r#"{"field":null}"#).unwrap();
+            assert!(reply.field.0.is_empty());
+            assert_eq!(count_of::<NulledList>(), 0);
+        }
+    }
 
     fn repaired(line: &str) -> Option<(String, usize)> {
         repair_lone_surrogates(line)
