@@ -103,7 +103,7 @@ function OptionPreview({ q, label }: { q: Question; label: string }) {
  */
 function QuestionCard({ session, card }: { session: string; card: PermissionCard }) {
   const answer = useHive((s) => s.answer);
-  const now = useNow();
+  const now = useNow(1000);
   const [picked, setPicked] = useState<Picked[]>(() => card.questions.map(() => NOTHING_PICKED));
   const [shown, setShown] = useState<(string | null)[]>(() => card.questions.map(firstPreview));
   const show = (i: number, label: string) => setShown((all) => all.map((s, j) => (j === i ? label : s)));
@@ -196,7 +196,7 @@ export function CardRow({ session, card }: { session: string; card: PermissionCa
  */
 export function SiteRow({ session, card }: { session: string; card: SiteCard }) {
   const answerSite = useHive((s) => s.answerSite);
-  const now = useNow();
+  const now = useNow(1000);
   const title = `Open ${card.host} in the preview?`;
   return (
     <section className="permission-card" aria-label={title}>
@@ -237,7 +237,7 @@ export function SiteRow({ session, card }: { session: string; card: SiteCard }) 
  */
 export function ProposalRow({ session, card }: { session: string; card: ProposalCard }) {
   const answerProposal = useHive((s) => s.answerProposal);
-  const now = useNow();
+  const now = useNow(1000);
   const change = card.change;
   const title = proposalTitle(change);
   const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : "No such command";
@@ -305,7 +305,7 @@ function proposalTitle(change: Proposed): string {
 
 function PermissionRow({ session, card }: { session: string; card: PermissionCard }) {
   const answer = useHive((s) => s.answer);
-  const now = useNow();
+  const now = useNow(1000);
   const artifact = artifactCard(card.tool, card.input);
   const title = artifact?.title ?? cardTitle(card.tool);
   const subject = artifact?.subject ?? cardSubject(card.input);
