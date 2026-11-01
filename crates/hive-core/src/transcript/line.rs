@@ -305,17 +305,28 @@ struct Head {
     kind: Option<String>,
 }
 
-/// A `type` that is not a string counts as missing rather than failing the head.
+/// A `type` that is not a string counts as missing rather than failing the head, and is counted as
+/// a changed shape (7b.13, item 115); `null` is how JavaScript writes a missing one.
 fn string_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(match Value::deserialize(d)? {
         Value::String(s) => Some(s),
-        _ => None,
+        Value::Null => None,
+        _ => {
+            hive_protocol::json::changed_shape("a transcript line's text");
+            None
+        }
     })
 }
 
-/// A count that is not a whole number counts as missing rather than failing the line.
+/// A count that is not a whole number counts as missing rather than failing the line, and is counted
+/// the same way.
 fn count_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
-    Ok(Value::deserialize(d)?.as_u64())
+    let value = Value::deserialize(d)?;
+    let count = value.as_u64();
+    if count.is_none() && !value.is_null() {
+        hive_protocol::json::changed_shape("a transcript line's count");
+    }
+    Ok(count)
 }
 
 /// Every field Hive reads from the four conversation line types, in one struct: one pass over

@@ -60,15 +60,20 @@ fn lenient<T: DeserializeOwned>(value: serde_json::Value) -> Option<T> {
     }
     let read = T::deserialize(value).ok();
     if read.is_none() {
-        let name = std::any::type_name::<T>();
-        let mut changed = CHANGED.lock().unwrap_or_else(|e| e.into_inner());
-        let count = changed.entry(name).or_default();
-        *count += 1;
-        if *count == 1 {
-            eprintln!("hive: a CLI field no longer reads as {name}: its shape has changed");
-        }
+        changed_shape(std::any::type_name::<T>());
     }
     read
+}
+
+/// Counts a field of what `name` says that no longer reads as that, with a line on stderr the first
+/// time for each; for a reader that does not go through [`or_none`], as a transcript line's do.
+pub fn changed_shape(name: &'static str) {
+    let mut changed = CHANGED.lock().unwrap_or_else(|e| e.into_inner());
+    let count = changed.entry(name).or_default();
+    *count += 1;
+    if *count == 1 {
+        eprintln!("hive: a CLI field no longer reads as {name}: its shape has changed");
+    }
 }
 
 /// Parses `line` as `T`; on failure, retries with lone surrogate escapes replaced. Returns the
