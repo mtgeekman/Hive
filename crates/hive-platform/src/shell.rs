@@ -24,6 +24,22 @@ pub fn find_on_path(name: &str, path: &OsStr) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// The `claude` in the folders `path` lists, as Windows would pick it from a folder: the native
+/// `claude.exe`, else the `claude.cmd` npm installs, which a bare name does not find, since Rust
+/// looks only for an `.exe` (deferred/phase-02). The first folder holding either wins. `None` when
+/// none does, or off Windows, where the name alone finds it.
+pub fn claude_on_path(path: &OsStr) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    std::env::split_paths(path).find_map(|folder| {
+        ["claude.exe", "claude.cmd"]
+            .iter()
+            .map(|name| folder.join(name))
+            .find(|candidate| candidate.is_file())
+    })
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -83,6 +99,61 @@ mod tests {
 
         assert_eq!(find_on_path("tool.exe", &path), None);
         std::fs::remove_dir_all(a).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn claude_is_the_exe_or_the_cmd_of_the_first_folder_holding_either() {
+        let (a, b, c) = (
+            tempfile_dir("claude-a"),
+            tempfile_dir("claude-b"),
+            tempfile_dir("claude-c"),
+        );
+        let path = std::env::join_paths([&a, &b, &c]).unwrap();
+        assert_eq!(claude_on_path(&path), None);
+        std::fs::write(c.join("claude.exe"), b"").unwrap();
+        assert_eq!(claude_on_path(&path), Some(c.join("claude.exe")));
+        // An earlier folder's npm install is what a terminal there would run.
+        std::fs::write(b.join("claude.cmd"), b"").unwrap();
+        assert_eq!(claude_on_path(&path), Some(b.join("claude.cmd")));
+        // In one folder the native one goes first.
+        std::fs::write(b.join("claude.exe"), b"").unwrap();
+        assert_eq!(claude_on_path(&path), Some(b.join("claude.exe")));
+        for dir in [a, b, c] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// A batch file by its whole path runs as a program does: its arguments, its output and its
+    /// input, which is all the driver asks of `claude`.
+    #[cfg(windows)]
+    #[test]
+    fn a_cmd_found_this_way_runs_with_its_arguments_and_pipes() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let dir = tempfile_dir("claude-run");
+        let cmd = dir.join("claude.cmd");
+        std::fs::write(&cmd, "@echo %1\r\n@more\r\n").unwrap();
+        let path = std::env::join_paths([&dir]).unwrap();
+        let found = claude_on_path(&path).unwrap();
+        let mut child = Command::new(found)
+            .arg("--version")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"from stdin\r\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("--version"), "{text}");
+        assert!(text.contains("from stdin"), "{text}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

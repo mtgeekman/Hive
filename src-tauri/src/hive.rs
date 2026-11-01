@@ -50,10 +50,16 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The `claude` Hive runs: `HIVE_CLAUDE` when set (fake-claude, in development), else `claude`
-/// on PATH.
+/// The `claude` Hive runs: `HIVE_CLAUDE` when set (fake-claude, in development), else the one on
+/// PATH, an npm install's `claude.cmd` too (item 139). With none there yet, the bare name, which
+/// finds one installed later and otherwise says it found none.
 pub fn program() -> OsString {
-    std::env::var_os("HIVE_CLAUDE").unwrap_or_else(|| "claude".into())
+    std::env::var_os("HIVE_CLAUDE")
+        .or_else(|| {
+            let path = std::env::var_os("PATH")?;
+            hive_platform::claude_on_path(&path).map(Into::into)
+        })
+        .unwrap_or_else(|| "claude".into())
 }
 
 impl Hive {
