@@ -381,7 +381,7 @@ describe("item 113: a call that never answers holds its queue for 30 s at most",
 
     test("review 7: a refusal past the limit leaves the newer save's turn alone", async () => {
       const tab = await aTab();
-      let refuse = (_: Error) => {};
+      let refuse: (why: Error) => void = () => {};
       fake.previewTabUrl = (...args) => {
         fake.calls.push(`previewTabUrl ${args[2]}`);
         return args[2].endsWith("/first") ? new Promise((_, no) => (refuse = no)) : never();
