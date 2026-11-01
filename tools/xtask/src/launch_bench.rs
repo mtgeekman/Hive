@@ -4,7 +4,8 @@
 //! hive, as the UI reports it), switches between views already in memory (to the next painted
 //! frame), cold opens to the painted frame showing the session's newest row, the largest
 //! session's cold open, and Hive's memory (private working set of the app and its WebView2
-//! processes) with those sessions open; plus frame times during drags for reference (across the
+//! processes) with those sessions open, split by the part each process plays, with V8's heap in
+//! use beside it; plus frame times during drags for reference (across the
 //! hive, at its edge, and in the busiest project's Focus view), and a check that a row in view
 //! stays in place when earlier rows arrive. A memory reading far above the runs' median is
 //! printed with every process it counted, so it can be explained. `--maximized` gives the window

@@ -21,8 +21,8 @@ pub struct TreeMemory {
     pub processes: usize,
     /// Processes in the snapshot that could not be read (most likely gone by then).
     pub gone: usize,
-    /// Each process read, root first: its id, program name and private working set, so a
-    /// reading far from the usual can be explained.
+    /// Each process read, root first: its id, program name, private working set and the part it
+    /// plays, so a reading far from the usual can be explained.
     pub each: Vec<ProcessMemory>,
 }
 

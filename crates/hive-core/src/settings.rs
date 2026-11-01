@@ -52,7 +52,8 @@ pub struct Settings {
     pub project_folder: Option<String>,
     /// Version 3 to 5: the preview pane's one address in each project, by project key (Phase
     /// 7b.5). Read only, to give an older file's project its first tab (`preview_tabs`); since
-    /// version 6 nothing writes it.
+    /// version 6 nothing writes it, and it is emptied when the file loads, so the next save
+    /// writes none of it.
     #[serde(default)]
     pub previews: BTreeMap<String, String>,
     /// Since version 4 (Phase 7b.6, item 35): the combination that opens and closes the terminal

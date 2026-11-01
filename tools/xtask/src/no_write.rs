@@ -10,7 +10,8 @@
 //! created, tidy, a rescan, and the newest sessions opened, read and paged back to their start
 //! through it, with their facts). It
 //! fails if any file changed, appeared or disappeared, if any read failed, or if anything
-//! panicked. The corpus report lists every session with lines Hive could not fully read.
+//! panicked. The corpus report lists every session with lines Hive could not fully read, each
+//! under the CLI version that last wrote it, and counts the sessions by that version.
 //!
 //! The manifest comparison is the check. The read-only marking only makes a write into a file
 //! fail at the moment it is tried, where the operating system enforces it: on Windows, and for

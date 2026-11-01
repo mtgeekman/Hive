@@ -411,7 +411,8 @@ projectFolder: string | null,
 /**
  * Version 3 to 5: the preview pane's one address in each project, by project key (Phase
  * 7b.5). Read only, to give an older file's project its first tab (`preview_tabs`); since
- * version 6 nothing writes it.
+ * version 6 nothing writes it, and it is emptied when the file loads, so the next save
+ * writes none of it.
  */
 previews: { [key in string]: string }, 
 /**
