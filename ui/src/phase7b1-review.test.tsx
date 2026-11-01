@@ -11,7 +11,7 @@ import { createFake, type Fake } from "./fake";
 import type { TaskOutput } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
-import { findTile } from "./testTiles";
+import { findTile, markRunning } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -68,6 +68,7 @@ function shell(answer: (from: number | null) => TaskOutput, froms: (number | nul
 }
 
 async function openShell() {
+  markRunning("cinder-s0");
   fireEvent.click(await screen.findByRole("button", { name: /^cargo test --watch: see what it is doing$/ }));
   return screen.findByRole("region", { name: /^background shell / });
 }

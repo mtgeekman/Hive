@@ -509,7 +509,8 @@ describe("item 100: one drag for the two dividers", () => {
     press(el);
     fireEvent.pointerUp(el, { pointerId: 1, clientX: 10 });
     expect(keep).not.toHaveBeenCalled();
-    expect(still).toHaveBeenCalledWith(el);
+    expect(still).toHaveBeenCalledTimes(1);
+    expect(still.mock.calls[0]?.[0]).toBe(el);
     expect(el.className).toBe("");
   });
 

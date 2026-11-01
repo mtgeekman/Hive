@@ -13,7 +13,7 @@ import type { Item } from "./generated/core";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
-import { findTile } from "./testTiles";
+import { findTile, markRunning } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -145,6 +145,7 @@ describe("a side job", () => {
 
   test("a running shell shows its output, and what it adds", async () => {
     await openCinder();
+    markRunning("cinder-s0");
     fireEvent.click(await screen.findByRole("button", { name: /^cargo test --watch: see what it is doing$/ }));
     const sheet = await screen.findByRole("region", { name: /^background shell cargo test --watch$/ });
     expect(await within(sheet).findByText(/build started/)).toBeDefined();
