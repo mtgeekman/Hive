@@ -308,7 +308,9 @@ export type HiveStore = {
    * opens, starts the terminal if none runs (`started`), and types it once the shell runs. Kept
    * here, not in the dock, so a dock shown again neither starts a second shell nor types it twice.
    */
-  terminalRun: { project: string; data: string; serial: number; started: boolean } | null;
+  terminalRun: { project: string; data: string; serial: number; started: boolean; card?: string } | null;
+  /** The proposal cards whose Run has typed their line (item 147), by request id. */
+  typedCards: Record<string, true>;
 
   start(): Unsubscribe;
   place(key: string, cell: Cell): Promise<void>;
@@ -477,6 +479,10 @@ export type HiveStore = {
    * then Enter when `pressEnter`, or leaves it for the user to run.
    */
   runCommand(project: string, line: string, pressEnter: boolean): void;
+  /** Run on a proposal's card: types `line` with no Enter, once for the card while the shell runs. */
+  runCard(project: string, line: string, card: string): void;
+  /** The project's shell did not start for this run: nothing was typed. */
+  runFailed(serial: number): void;
   /** The row at the top of a session's view is now the item at file offset `pos`. */
   setTop(session: string, pos: number): void;
   /** Goes to a message of the user's: its page loaded if it is above the rows shown, then its row at the top. */
@@ -1182,6 +1188,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     dockHeight: DOCK_HEIGHT,
     terminalAsked: 0,
     terminalRun: null,
+    typedCards: {},
     messages: {},
     tops: {},
     jump: null,
@@ -1929,6 +1936,20 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     runDone(serial) {
       if (get().terminalRun?.serial === serial) set({ terminalRun: null });
+    },
+    runCard(project, line, card) {
+      set({
+        dockOpen: true,
+        terminalRun: { project, data: line, serial: ++runs, started: false, card },
+        typedCards: { ...get().typedCards, [card]: true },
+      });
+    },
+    runFailed(serial) {
+      const run = get().terminalRun;
+      if (run?.serial !== serial) return;
+      const typedCards = { ...get().typedCards };
+      if (run.card !== undefined) delete typedCards[run.card];
+      set({ terminalRun: null, typedCards });
     },
   };
 });

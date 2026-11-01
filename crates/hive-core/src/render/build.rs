@@ -1820,9 +1820,9 @@ impl Transcript {
         if let Some(bash) = bash_output(&text) {
             let at = source(first_text_block(&content));
             return RecBody::BashOutput(Box::new(BashRec {
-                output: (!bash.output.is_empty()).then(|| preview(&bash.output, at)),
+                output: (!bash.output.trim().is_empty()).then(|| preview(&bash.output, at)),
                 // Its own whole: `part` says which of the line's two a payload is.
-                errors: (!bash.errors.is_empty()).then(|| {
+                errors: (!bash.errors.trim().is_empty()).then(|| {
                     let source = PayloadRef {
                         part: Some(1),
                         ..at
@@ -2266,7 +2266,8 @@ pub(crate) struct BashOutput {
 }
 
 /// A `!` command's output, if `text` is nothing but its tags: `<bash-stdout>`, `<bash-stderr>` and
-/// `<bash-exit-code>`, each optional. A prompt with words beside a tag stays a prompt. The CLI
+/// `<bash-exit-code>`, each optional. A prompt with words beside a tag stays a prompt, though one
+/// that starts and ends with the same tag reads as a command, as the CLI itself reads it. The CLI
 /// escapes what it puts in them, but for a `<persisted-output>` too large for the line, whose
 /// preview may hold anything: so a tag ends at its last closing, and that one is not unescaped.
 /// Only line breaks go from each end, since a first line's indent is the output's.

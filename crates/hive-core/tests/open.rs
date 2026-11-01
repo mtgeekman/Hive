@@ -325,7 +325,9 @@ fn a_bang_commands_lines_read_as_the_cli_writes_them() {
     let text = [
         user("a1", None, "<bash-input>grep '&gt;' page.html</bash-input>"),
         user("a2", Some("a1"), "<bash-stdout> M a.rs\n M b.rs\n</bash-stdout><bash-stderr></bash-stderr>"),
-        user("b1", Some("a2"), "<bash-input>grep '</bash-input>' x</bash-input>"),
+        user("c1", Some("a2"), "<bash-input>true</bash-input>"),
+        user("c2", Some("c1"), "<bash-stdout>   \n</bash-stdout><bash-stderr>\t</bash-stderr>"),
+        user("b1", Some("c2"), "<bash-input>grep '</bash-input>' x</bash-input>"),
         user(
             "b2",
             Some("b1"),
@@ -336,12 +338,16 @@ fn a_bang_commands_lines_read_as_the_cli_writes_them() {
     let path = write(tmp.path(), &text);
     let open = OpenTranscript::open(&path).unwrap();
     let items = open.model().items();
-    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(items.len(), 3, "{items:?}");
     let command = |at: usize| match &items[at].body {
         ItemBody::Command(c) => c.clone(),
         other => panic!("not a command: {other:?}"),
     };
-    let (first, second) = (command(0), command(1));
+    let (first, blank, second) = (command(0), command(1), command(2));
+    assert!(
+        blank.output.is_none() && blank.errors.is_none(),
+        "{blank:?}"
+    );
     assert_eq!(
         first.args, "grep '&gt;' page.html",
         "the input is not escaped"

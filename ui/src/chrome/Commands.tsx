@@ -219,8 +219,8 @@ function Dialog({ project, name }: { project: string; name: string }) {
     "[data-drop]",
     (dragged, before) => {
       const next = commandDropped(commands, dragged, before);
-      reorder(next);
-      opened(next.find((c) => c.name === dragged));
+      if (JSON.stringify(next) === JSON.stringify(ordered)) return;
+      void save(next, pressEnter).then((kept) => kept && opened(next.find((c) => c.name === dragged)));
     },
     closeMenu,
   );

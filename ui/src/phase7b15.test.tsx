@@ -1,7 +1,7 @@
 // Phase 7b.15. Item 146: a `!` command run in the CLI is one row, and Up does not bring it back.
 // Item 147: Run on a proposed command's card types the line and never presses Enter.
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { ItemRow } from "./chat/ItemRow";
 import { history } from "./chat/live";
@@ -92,6 +92,17 @@ describe("Run on a proposed command's card (item 147)", () => {
     expect(typed.disabled).toBe(true);
     fireEvent.click(typed);
     expect(useHive.getState().terminalRun?.serial).toBe(first);
+  });
+
+  test("once outlasts the row, and a shell that did not start gives it back (re-review 1)", () => {
+    const { unmount } = show({ kind: "command", name: "test", before: was, after });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    unmount();
+    show({ kind: "command", name: "test", before: was, after });
+    expect((screen.getByRole("button", { name: "Typed" }) as HTMLButtonElement).disabled).toBe(true);
+    act(() => useHive.getState().runFailed(useHive.getState().terminalRun!.serial));
+    expect((screen.getByRole("button", { name: "Run" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(useHive.getState().terminalRun).toBeNull();
   });
 
   test("a new command has it, and a removal, the notes and the link do not", () => {

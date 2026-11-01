@@ -104,6 +104,7 @@ export function TerminalDock({ project }: { project: string }) {
   const run = useHive((s) => (s.terminalRun?.project === project ? s.terminalRun : null));
   const runStarted = useHive((s) => s.runStarted);
   const runDone = useHive((s) => s.runDone);
+  const runFailed = useHive((s) => s.runFailed);
   useEffect(() => {
     const now = useHive.getState().terminalRun;
     if (run === null || now === null || now.project !== project || !open) return;
@@ -114,13 +115,13 @@ export function TerminalDock({ project }: { project: string }) {
         // One that lost to another start of this terminal is no problem, and the run waits for
         // the shell that won (begin).
         const serial = now.serial;
-        void begin().then((problem) => problem !== null && runDone(serial));
+        void begin().then((problem) => problem !== null && runFailed(serial));
       }
       return;
     }
     runDone(now.serial);
     void input(project, now.data).then(() => focus(project));
-  }, [run, open, running, cwd, project, begin, runStarted, runDone]);
+  }, [run, open, running, cwd, project, begin, runStarted, runDone, runFailed]);
 
   // The shell's size follows the dock's.
   useEffect(() => {
