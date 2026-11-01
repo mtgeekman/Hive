@@ -77,16 +77,16 @@ describe("side jobs", () => {
       expect(processRuns(store([], "asleep"), "s1")).toBe(false);
     });
 
-    test("so does one elsewhere, and an unknown might", () => {
+    test("so does one elsewhere; unknown is not live, as core has it", () => {
       expect(processRuns(store([tile("s1", "busy")]), "s1")).toBe(true);
       expect(processRuns(store([tile("s1", "idle")]), "s1")).toBe(true);
-      expect(processRuns(store([tile("s1", "unknown")]), "s1")).toBe(true);
+      expect(processRuns(store([tile("s1", "unknown")]), "s1")).toBe(false);
     });
 
     test("review 10: the Focus view reads it alike", () => {
       const summary = (state: SessionLive) => ({ id: "s1", live: state }) as SessionSummary;
-      for (const state of ["busy", "idle", "unknown"] as const) expect(processUp(summary(state), undefined)).toBe(true);
-      expect(processUp(summary("notLive"), undefined)).toBe(false);
+      for (const state of ["busy", "idle"] as const) expect(processUp(summary(state), undefined)).toBe(true);
+      for (const state of ["notLive", "unknown"] as const) expect(processUp(summary(state), undefined)).toBe(false);
     });
 
     test("a session listed as not live, or not listed, has none", () => {

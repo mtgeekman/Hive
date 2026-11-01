@@ -571,6 +571,21 @@ export const SESSION_STUCK = "Reading a session did not answer within 30 s. Its 
 /** Where a link opened in the preview takes the pane. */
 type LoadPlace = { project: string; url: string };
 
+/** Whether the pane's address is where a load went; a redirect may have moved a published artifact's. */
+export function samePlace(shown: string | null | undefined, wanted: string): boolean {
+  if (shown === wanted) return true;
+  const artifact = canvasId(wanted);
+  return artifact !== null && !!shown && canvasId(shown) === artifact;
+}
+
+/**
+ * Whether the newest link goes again once a load has answered late: only when what the pane shows is
+ * where that load went, so it overtook the link, and in that load's own project (7b.14 re-review 3).
+ */
+export function goesAgain(late: LoadPlace | null, shown: string | null | undefined, newest: LoadPlace): boolean {
+  return late !== null && newest.project === late.project && samePlace(shown, late.url);
+}
+
 /** Settles when `call` has, or once it has held its queue for `PANE_CALL_MS`, which the banner says. */
 export function overOrStuck(call: Promise<unknown>, stuck = PANE_STUCK): Promise<void> {
   return new Promise((done) => {
@@ -979,8 +994,10 @@ export const useHive = create<HiveStore>()((set, get) => {
       answered = true;
       if (!late) return;
       if (get().error === LOAD_STUCK) set({ error: null });
-      const overtook = place !== null && shownTab(get(), place.project)?.url === place.url;
-      if (order !== previewLoadCount && overtook && newestPlace) nextPreviewLoad(newestPlace.load, newestPlace.place);
+      const shown = place && shownTab(get(), place.project)?.url;
+      if (order !== previewLoadCount && newestPlace && goesAgain(place, shown, newestPlace.place)) {
+        nextPreviewLoad(newestPlace.load, newestPlace.place);
+      }
     };
     run.then(settle, settle);
     previewLoads = previewLoads.then(() =>

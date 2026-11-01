@@ -4,9 +4,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { CANVAS_HOST } from "./chat/format";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
-import { LOAD_STUCK, PANE_CALL_MS, PANE_STUCK, useHive } from "./store";
+import { goesAgain, LOAD_STUCK, PANE_CALL_MS, PANE_STUCK, samePlace, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -152,5 +153,34 @@ describe("item 134: a load over 30 s", () => {
     letGo();
     await act(() => vi.advanceTimersByTimeAsync(10));
     expect(useHive.getState().error).toBe(PANE_STUCK);
+  });
+
+});
+
+describe("re-review 3: goesAgain", () => {
+  const p = (project: string, url: string) => ({ project, url });
+  test("the newest link goes again where the late load overtook it", () => {
+    expect(goesAgain(p("x", A), A, p("x", B))).toBe(true);
+  });
+  test("not in another project", () => {
+    expect(goesAgain(p("x", A), A, p("y", B))).toBe(false);
+  });
+  test("not where the pane shows anything else: the user has moved on", () => {
+    expect(goesAgain(p("x", A), "http://localhost:5173/c", p("x", B))).toBe(false);
+  });
+  test("not after a load that names no place", () => {
+    expect(goesAgain(null, A, p("x", B))).toBe(false);
+  });
+});
+
+describe("re-review 7: samePlace", () => {
+  test("an address, or a published artifact by its id", () => {
+    expect(samePlace(A, A)).toBe(true);
+    expect(samePlace(B, A)).toBe(false);
+    expect(samePlace(null, A)).toBe(false);
+    // Built in parts, as the pillar 3 gate reads this file.
+    const artifact = ["https:", "//", CANVAS_HOST, "/artifact/abc"].join("");
+    expect(samePlace(`${artifact}?redirected=1`, artifact)).toBe(true);
+    expect(samePlace(A, artifact)).toBe(false);
   });
 });

@@ -22,13 +22,10 @@ export function sessionState(summary: SessionSummary, live: LiveState | undefine
   return { tone: "asleep", label: "Asleep" };
 }
 
-/**
- * Whether a process may run the session now, in Hive or elsewhere. With live status unknown one might,
- * so a job with no end is not called stopped on a failed listing's word.
- */
+/** Whether a process runs the session now, in Hive or elsewhere. Unknown is not live, as core has it. */
 export function processUp(summary: SessionSummary, live: LiveState | undefined): boolean {
   const kind = live?.process.kind;
-  return kind === "live" || kind === "starting" || summary.live !== "notLive";
+  return kind === "live" || kind === "starting" || summary.live === "busy" || summary.live === "idle";
 }
 
 /** Whether the session's turn runs now, in Hive or elsewhere. */
