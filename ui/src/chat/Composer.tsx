@@ -329,17 +329,17 @@ export function Composer({ session }: { session: string }) {
       const edit = listEdit(text, e.currentTarget.selectionStart);
       if (edit) {
         e.preventDefault();
-        applyList(e.currentTarget, edit);
+        applyEdit(e.currentTarget, edit);
       }
     }
   }
 
   /**
-   * Makes a list's edit as the box's own, so Ctrl+Z takes it back; setting the box's value would
-   * clear what Ctrl+Z can undo. Set by hand only where the webview has no such command. The cursor
-   * goes where the edit says.
+   * Makes an edit as the box's own, so Ctrl+Z takes it back; setting the box's value would clear
+   * what Ctrl+Z can undo. Set by hand only where the webview has no such command. The cursor goes
+   * where the edit says.
    */
-  function applyList(box: HTMLTextAreaElement, edit: ListEdit) {
+  function applyEdit(box: HTMLTextAreaElement, edit: ListEdit) {
     box.setSelectionRange(edit.from, edit.to);
     if (document.execCommand?.(edit.words ? "insertText" : "delete", false, edit.words)) {
       // The command shows where it ended. A cursor set back from there is not scrolled to by
@@ -386,10 +386,10 @@ export function Composer({ session }: { session: string }) {
     // With the line ends the box counts, as typing and a paste give it (third round).
     const words = dropped.replace(/\r\n?/g, "\n");
     if (!box || !words) return;
-    const at = box.selectionStart + words.length;
-    setText(text.slice(0, box.selectionStart) + words + text.slice(box.selectionEnd));
+    // Focused first: the box's own command acts on the box that has the focus (item 105).
     box.focus();
-    requestAnimationFrame(() => box.setSelectionRange(at, at));
+    const { selectionStart: from, selectionEnd: to } = box;
+    applyEdit(box, { from, to, words, cursor: from + words.length });
   }
 
   function onDragOver(e: DragEvent<HTMLDivElement>) {
