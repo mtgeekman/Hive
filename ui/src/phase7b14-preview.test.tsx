@@ -99,18 +99,17 @@ describe("item 134: a load over 30 s", () => {
     expect(useHive.getState().error).toBeNull();
   });
 
-  test("the new tab button is not run again", async () => {
+  test("the new tab button, the newest when one before it answers late, is not run again", async () => {
     const letGo = await stalled();
-    const before = () => useHive.getState().previewTabs[cinder]!.tabs.length;
+    const tabs = () => useHive.getState().previewTabs[cinder]!.tabs.length;
+    act(() => useHive.getState().openInPreview(A));
     void act(() => void useHive.getState().newPreviewTab(cinder));
-    await act(() => vi.advanceTimersByTimeAsync(PANE_CALL_MS));
-    act(() => useHive.getState().openInPreview(B));
-    await act(() => vi.advanceTimersByTimeAsync(10));
-    const made = before();
+    await act(() => vi.advanceTimersByTimeAsync(PANE_CALL_MS + 10));
+    const made = tabs();
     letGo();
     await act(() => vi.advanceTimersByTimeAsync(100));
-    // The stalled "+" came late, and that one tab is all it adds.
-    expect(before()).toBe(made + 1);
+    // A's tab came late, and that one tab is all that is added.
+    expect(tabs()).toBe(made + 1);
     expect(screen.queryAllByRole("region", { name: "Preview" }).length).toBeGreaterThan(0);
   });
 });
