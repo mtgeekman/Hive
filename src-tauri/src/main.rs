@@ -175,7 +175,7 @@ mod config {
         );
         for argument in [
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
-            "--max-semi-space-size=4",
+            "--max-semi-space-size=8",
             "--initial-old-space-size=16",
             "--heap-growing-percent=30",
         ] {

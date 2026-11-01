@@ -327,11 +327,13 @@ const OFF_WINDOW: f64 = 64.0;
 ///
 /// The rest is V8's (7b.13, item 104). Most of the page's memory was memory it had finished with:
 /// young objects, and a heap V8 leaves to grow while it is small, which keeps the DOM's heap from
-/// being swept too. With these it collects sooner: the launch bench's readings fell by 40 MB, and
-/// the high ones went, with switches, cold opens and frames unchanged. `--optimize-for-size` saved
-/// 60 MB but took switches over budget.
+/// being swept too. With these it collects sooner: at the user's 2560 x 1400 the launch bench's
+/// readings fell by 60 to 75 MB, and the high ones went, with switches a p90 of 44.4 ms against
+/// 40.7 and a budget of 50. A semi-space of 4 MB saved 3 MB more but took switches to 50.4, and
+/// `--optimize-for-size` over budget too. The old space's start without the growth's limit kept
+/// the high readings.
 pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-     --js-flags=\"--max-semi-space-size=4 --initial-old-space-size=16 --heap-growing-percent=30\"";
+     --js-flags=\"--max-semi-space-size=8 --initial-old-space-size=16 --heap-growing-percent=30\"";
 
 /// A page asked for a new window at `to`: a new tab there, unless the project holds its cap of
 /// tabs, when the page it came from loads it instead (`preview_tabs::new_window`).
