@@ -48,6 +48,7 @@ fn collect(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) -> io::Result<()> 
 ///   since in JSX text it is part of a link, and a false alarm is the safe side.
 /// - In CSS only `/* */` is a comment, and in HTML and SVG only `<!-- -->`: a line starting with `*`
 ///   or `//` there is code (the universal selector, a protocol-relative URL).
+/// - A `/*` right after a word's character, a slash or a `[` is not a comment (`part_of_a_word`).
 /// - A block comment never closed leaves its lines as code.
 pub fn code_lines(text: &str, ext: &str) -> Vec<String> {
     let (open, close, source) = match ext {
@@ -79,10 +80,11 @@ enum State {
     Code,
     Comment,
     /// A string that goes on until its closer, past line ends where the language allows it: a Rust
-    /// `"`, a TypeScript `` ` ``, and a raw string's `"` and hashes.
+    /// `"`, a TypeScript `` ` ``, and a raw string's `"` and hashes, where a backslash escapes nothing.
     Long {
         close: char,
         hashes: usize,
+        raw: bool,
     },
 }
 
@@ -126,7 +128,7 @@ impl Lexer {
                         i += ch.len_utf8();
                     }
                 }
-                State::Long { close, hashes } => {
+                State::Long { close, hashes, raw } => {
                     let closes = rest.starts_with(close)
                         && rest[close.len_utf8()..]
                             .bytes()
@@ -135,7 +137,7 @@ impl Lexer {
                             >= hashes;
                     let width = if closes {
                         close.len_utf8() + hashes
-                    } else if ch == '\\' && hashes == 0 {
+                    } else if ch == '\\' && !raw {
                         // An escaped character, whatever it is, closes nothing.
                         ch.len_utf8() + rest[1..].chars().next().map_or(0, char::len_utf8)
                     } else {
@@ -148,7 +150,8 @@ impl Lexer {
                     }
                 }
                 State::Code => {
-                    if rest.starts_with(open) {
+                    let opens = !source || !part_of_a_word(line[..i].chars().next_back());
+                    if rest.starts_with(open) && opens {
                         self.state = State::Comment;
                         self.depth = 1;
                         self.opened_on = n;
@@ -182,12 +185,17 @@ impl Lexer {
         let ch = rest.chars().next().expect("not at the end");
         let raw = rust.then(|| raw_opener(rest)).flatten();
         let width = if let Some((width, hashes)) = raw {
-            self.state = State::Long { close: '"', hashes };
+            self.state = State::Long {
+                close: '"',
+                hashes,
+                raw: true,
+            };
             width
         } else if ch == '"' && rust || ch == '`' && !rust {
             self.state = State::Long {
                 close: ch,
                 hashes: 0,
+                raw: false,
             };
             1
         } else if ch == '"' || ch == '\'' && !rust {
@@ -200,6 +208,15 @@ impl Lexer {
         out.push_str(&rest[..width]);
         width
     }
+}
+
+/// Whether a `/*` after `before` is part of something else, not a comment: a path's `src/*.tsx`, a
+/// regular expression's class `[/*]`, a glob. Code hidden by a comment that is none is what a gate
+/// must not do, and a comment read as code is only a false alarm.
+fn part_of_a_word(before: Option<char>) -> bool {
+    before.is_some_and(|c| {
+        c.is_alphanumeric() || matches!(c, '_' | '.' | '-' | '[' | '/' | '\\' | '*')
+    })
 }
 
 /// A Rust raw string's opener at the start of `rest` (`r"`, `r#"`, `br##"`): its width and hashes.
@@ -391,6 +408,47 @@ mod tests {
         let lines = code_lines("const r = /\\/*x/;\nscan(); /* c */", "ts");
         assert_eq!(lines[0], "const r = /\\/*x/;");
         assert_eq!(lines[1], "scan(); ");
+    }
+
+    /// 7b.14 review 7: a `/*` that is part of something else opens no comment, or the lines up to the
+    /// next `*/` would go unscanned, past what the line-by-line reading let through.
+    #[test]
+    fn a_comment_opener_in_a_path_or_a_class_opens_nothing() {
+        for (text, ext) in [
+            (
+                "<code>ui/src/*.tsx</code>\nhttps://scanned\n/** doc */",
+                "tsx",
+            ),
+            ("const r = /[/*]/;\nhttps://scanned\n/** doc */", "ts"),
+            ("let g = a/*b;\nhttps://scanned\n/** doc */", "rs"),
+        ] {
+            let lines = code_lines(text, ext);
+            assert_eq!(lines[1], "https://scanned", "{text}");
+            assert_eq!(lines[2], "", "{text}");
+        }
+    }
+
+    /// A comment still opens after anything a comment follows in code.
+    #[test]
+    fn a_comment_opens_after_code_that_is_not_part_of_a_word() {
+        for (line, code_left) in [
+            ("foo(/* a */ b);", "foo( b);"),
+            ("x = 1; /* a */", "x = 1; "),
+            ("{/* a */}", "{}"),
+            ("a /* c */ b", "a  b"),
+        ] {
+            assert_eq!(code(line, "tsx"), code_left, "{line}");
+        }
+    }
+
+    /// 7b.14 review 9: a backslash escapes nothing in a raw string with no hashes.
+    #[test]
+    fn a_raw_string_ends_at_its_quote_after_a_backslash() {
+        let lines = code_lines("let p = r\"C:\\\"; /* c */ x();\nscan();", "rs");
+        assert_eq!(lines[0], "let p = r\"C:\\\";  x();");
+        assert_eq!(lines[1], "scan();");
+        let rest = code_lines("let p = \"a\\\"b\"; /* c */ x();", "rs");
+        assert_eq!(rest[0], "let p = \"a\\\"b\";  x();");
     }
 
     /// A string over several lines hides no comment and is no comment.
