@@ -186,6 +186,8 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
   // Only the bars near the view are drawn, so a session's thousands of calls cost what its view
   // holds (item 98). None until the view is measured: the field has its width without them.
   const [drawn, setDrawn] = useState<Stretch | null>(null);
+  // The bar with focus stays drawn wherever the view goes, or the focus would leave with it (item 128).
+  const [focused, setFocused] = useState<string | null>(null);
   const measure = (el: HTMLElement) => {
     const [left, view] = [el.scrollLeft, el.clientWidth];
     setDrawn((now) => drawnNear(now, left, view));
@@ -243,7 +245,7 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
             .map((g) => (
               <span key={g.x} className="timeline-gap" style={{ left: g.x + GAP_PX / 2 }} title={`${span(g.seconds)} with no call running`} />
             ))}
-          {bars.filter((b) => drawn !== null && b.left + b.width >= drawn.from && b.left <= drawn.to).map(({ p, left, width: wide }) => {
+          {bars.filter((b) => b.p.call.id === focused || (drawn !== null && b.left + b.width >= drawn.from && b.left <= drawn.to)).map(({ p, left, width: wide }) => {
             const ms = took(p.call.started, p.call.ended);
             const outcome = ms !== null ? span(ms / 1000) : stillRunning(p.call.started, since) ? "running" : "no result";
             const label = `${callName(p.call.name)}${p.call.subject ? ` ${p.call.subject}` : ""}, ${outcome}`;
@@ -256,6 +258,8 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
                 title={label}
                 aria-label={label}
                 onClick={() => open(p.call)}
+                onFocus={() => setFocused(p.call.id)}
+                onBlur={() => setFocused((was) => (was === p.call.id ? null : was))}
               >
                 {callName(p.call.name)}
               </button>

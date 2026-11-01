@@ -603,6 +603,22 @@ describe("item 98: the timeline draws only the bars near its view", () => {
     expect(bars(el).length).toBeLessThan(120);
   });
 
+  test("7b.14 item 128: the bar with focus stays drawn, and keeps it, far out of view", async () => {
+    const el = await timeline(thousands);
+    await waitFor(() => expect(bars(el).length).toBeGreaterThan(0));
+    const newest = bars(el).at(-1)!;
+    newest.focus();
+    fireEvent.focus(newest);
+    scrollTo(el, 0);
+    await waitFor(() => expect(Math.min(...lefts(el))).toBe(0));
+    expect(document.activeElement).toBe(newest);
+    expect(newest.isConnected).toBe(true);
+    // The rest of what was near it has gone: only the one bar is kept.
+    expect(lefts(el).filter((left) => left > 2000)).toEqual([4999 * 20]);
+    fireEvent.blur(newest);
+    await waitFor(() => expect(Math.max(...lefts(el))).toBeLessThanOrEqual(2000));
+  });
+
   test("a scroll well inside what is drawn draws nothing anew", async () => {
     const el = await timeline(thousands);
     scrollTo(el, 50000);
