@@ -162,4 +162,27 @@ mod config {
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(config["app"]["windows"][0]["dragDropEnabled"], false);
     }
+
+    /// 7b.13, item 104: a preview page asking for other arguments than the main window's cannot be
+    /// made, so the two say the same; and naming any replaces Tauri's own, so those are named too.
+    #[test]
+    fn the_window_and_a_preview_page_start_one_browser() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(
+            config["app"]["windows"][0]["additionalBrowserArgs"],
+            crate::preview::BROWSER_ARGS
+        );
+        for argument in [
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+            "--max-semi-space-size=4",
+            "--initial-old-space-size=16",
+            "--heap-growing-percent=30",
+        ] {
+            assert!(
+                crate::preview::BROWSER_ARGS.contains(argument),
+                "{argument}"
+            );
+        }
+    }
 }

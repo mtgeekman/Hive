@@ -233,6 +233,7 @@ fn make(
     let naming = app.clone();
     let named = project.to_owned();
     let builder = WebviewBuilder::new(label, WebviewUrl::External(url))
+        .additional_browser_args(BROWSER_ARGS)
         .on_navigation(may_go)
         // A link or script that opens a new window opens a new tab instead (decided 2026-10-29),
         // the user's clicks and a session's alike; never a window of WebView2's own.
@@ -318,6 +319,19 @@ fn made_at(at: Rect, shown: bool) -> Rect {
 
 /// How far outside the window's left edge a page made hidden sits.
 const OFF_WINDOW: f64 = 64.0;
+
+/// What the main window and every preview page start their browser with. One browser process serves
+/// them all, and a webview that asks for other arguments cannot be made, so this equals the main
+/// window's `additionalBrowserArgs` in `tauri.conf.json` (held by a test in `main.rs`). Naming any
+/// arguments replaces Tauri's own, the `--disable-features` part.
+///
+/// The rest is V8's (7b.13, item 104). Most of the page's memory was memory it had finished with:
+/// young objects, and a heap V8 leaves to grow while it is small, which keeps the DOM's heap from
+/// being swept too. With these it collects sooner: the launch bench's readings fell by 40 MB, and
+/// the high ones went, with switches, cold opens and frames unchanged. `--optimize-for-size` saved
+/// 60 MB but took switches over budget.
+pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+     --js-flags=\"--max-semi-space-size=4 --initial-old-space-size=16 --heap-growing-percent=30\"";
 
 /// A page asked for a new window at `to`: a new tab there, unless the project holds its cap of
 /// tabs, when the page it came from loads it instead (`preview_tabs::new_window`).

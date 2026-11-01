@@ -10,7 +10,15 @@
     "frontendDist": "../ui/dist"
   },
   "app": {
-    "windows": [{ "title": "Hive", "width": 1280, "height": 800, "dragDropEnabled": false }],
+    "windows": [
+      {
+        "title": "Hive",
+        "width": 1280,
+        "height": 800,
+        "dragDropEnabled": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --js-flags=\"--max-semi-space-size=4 --initial-old-space-size=16 --heap-growing-percent=30\""
+      }
+    ],
     "security": {
       "csp": {
         "default-src": "'self'",
