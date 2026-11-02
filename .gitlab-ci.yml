@@ -119,10 +119,12 @@ build:release:
     paths: [target/release/hive-app.exe]
     expire_in: 7 days
 
-# Pushes the history to GitHub with CLAUDE.md and .claude/ taken out of every commit, once every
+# Pushes the history to GitHub with CLAUDE.md, .claude/ and spike/ taken out of every commit, once every
 # job above has passed. It needs GH_TOKEN, a masked CI/CD variable: a GitHub token with write access
 # to the repository's contents; being protected, it reaches main and the protected tags, v*. filter-repo gives the same commits the same ids on each run, so
 # each push adds to the last, and --prune deletes a branch or tag GitHub holds that GitLab does not.
+# The pushes are forced (+) because GitHub is only a copy: a change to what is filtered rewrites its
+# commits, and anything made only on GitHub is overwritten.
 # git and python3 are on llama's host. No checkout: filter-repo works on a fresh mirror of its own,
 # in a folder that goes with the job.
 mirror:github:
@@ -146,9 +148,9 @@ mirror:github:
       "$scratch/venv/bin/pip" install --quiet "git-filter-repo==$FILTER_REPO_VERSION"
       git clone --mirror "$CI_REPOSITORY_URL" "$scratch/work"
       cd "$scratch/work"
-      "$scratch/venv/bin/git-filter-repo" --invert-paths --path CLAUDE.md --path-glob '*/CLAUDE.md' --path .claude/
+      "$scratch/venv/bin/git-filter-repo" --invert-paths --path CLAUDE.md --path-glob '*/CLAUDE.md' --path .claude/ --path spike/
       git push --prune "https://x-access-token:${GH_TOKEN}@${GITHUB_REPO}" \
-        'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+        '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
 
 # The GitHub release for a version tag: its notes and the exe. After mirror:github, since the tag must
 # be there first. GH_TOKEN's write access to contents covers releases.
