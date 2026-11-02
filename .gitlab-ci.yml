@@ -121,7 +121,7 @@ build:release:
 
 # Pushes the history to GitHub with CLAUDE.md and .claude/ taken out of every commit, once every
 # job above has passed. It needs GH_TOKEN, a masked CI/CD variable: a GitHub token with write access
-# to the repository's contents. filter-repo gives the same commits the same ids on each run, so
+# to the repository's contents; being protected, it reaches main and the protected tags, v*. filter-repo gives the same commits the same ids on each run, so
 # each push adds to the last, and --prune deletes a branch or tag GitHub holds that GitLab does not.
 # git and python3 are on llama's host. No checkout: filter-repo works on a fresh mirror of its own,
 # in a folder that goes with the job.
