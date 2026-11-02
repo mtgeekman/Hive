@@ -112,12 +112,18 @@ function keep(screen: Screen, e: KeyboardEvent): boolean {
 }
 
 /**
- * Types `data` into the project's terminal for the user (Run in terminal): in order with what the
- * screen typed. It is not the screen's answer to old output, so a replay being taken in does not
- * drop it (review F5). Core clears a line left unsent at the prompt first, so a Run never runs
- * on with it (item 152).
+ * Types `data` into the project's terminal, in order with what the screen typed. It is not the
+ * screen's answer to old output, so a replay being taken in does not drop it (review F5).
  */
 export async function input(project: string, data: string): Promise<void> {
+  queue(await instance(project), data);
+}
+
+/**
+ * The user's Run in terminal: as `input`, but core first clears a line left unsent at the prompt,
+ * so a Run never runs on with it (item 152). Not for what must follow what is at the prompt.
+ */
+export async function run(project: string, data: string): Promise<void> {
   const inst = await instance(project);
   await inst.drained;
   try {

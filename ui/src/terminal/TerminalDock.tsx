@@ -10,7 +10,7 @@ import type { TerminalInfo } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { DOCK_MIN, projectFolder, projectName, useHive } from "../store";
 import { keyLabel, terminalKey } from "./shortcut";
-import { attach, fit, focus, hide, input, NO_WEBGL, show, start } from "./terminals";
+import { attach, fit, focus, hide, NO_WEBGL, run as runLine, show, start } from "./terminals";
 import "./terminal.css";
 
 function stateLabel(info: TerminalInfo | undefined): string {
@@ -120,7 +120,7 @@ export function TerminalDock({ project }: { project: string }) {
       return;
     }
     runDone(now.serial);
-    void input(project, now.data).then(() => focus(project));
+    void runLine(project, now.data).then(() => focus(project));
   }, [run, open, running, cwd, project, begin, runStarted, runDone, runFailed]);
 
   // The shell's size follows the dock's.
