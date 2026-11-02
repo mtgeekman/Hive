@@ -127,7 +127,7 @@
 
 .usage-bar > .usage-room {
   inset: 0 auto 0 auto;
-  background: var(--green);
+  background: var(--goal-room);
 }
 
 .usage-bar > .usage-over {
@@ -137,6 +137,11 @@
 
 .chip.usage.stale .usage-bar > span {
   opacity: 0.55;
+}
+
+/* The goal is today's, however old the report: it stays bright beside a dimmed fill. */
+.chip.usage.stale .usage-bar > .usage-room {
+  opacity: 1;
 }
 
 /* Wide enough for 100% so the chip keeps its width as the numbers change. */
