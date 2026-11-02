@@ -330,7 +330,8 @@ function FindingRow({ session, id, found, root }: { session: string; id: string;
   const openSheet = useHive((s) => s.openSheet);
   const path = found.file === null ? null : inProject(found.file, root);
   const where = found.file === null ? null : `${path ?? found.file}${found.line === null ? "" : `:${found.line}`}`;
-  const hasMore = found.shortSummary !== null ? found.summary !== null || found.failureScenario !== null : found.failureScenario !== null;
+  const hasMore =
+    (found.shortSummary !== null && found.summary !== null) || found.failureScenario !== null || found.category !== null || found.verdict !== null;
   return (
     <li className="finding">
       <div className="finding-line">
@@ -390,11 +391,13 @@ function FindingsRow({ session, call, root }: Props) {
       </div>
       {open && (
         <div className="tool-body">
-          <ol className="findings">
-            {detail.findings.map((found, i) => (
-              <FindingRow key={i} session={session} id={`${call.id}#finding${i}`} found={found} root={root} />
-            ))}
-          </ol>
+          {detail.findings.length > 0 && (
+            <ol className="findings">
+              {detail.findings.map((found, i) => (
+                <FindingRow key={i} session={session} id={`${call.id}#finding${i}`} found={found} root={root} />
+              ))}
+            </ol>
+          )}
           {detail.leftOut > 0 && (
             <div className="tool-meta">
               {detail.leftOut} more could not be read. Open shows the call whole.

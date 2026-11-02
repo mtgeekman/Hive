@@ -1996,7 +1996,8 @@ fn subject(name: &str, input: &Value) -> Option<String> {
 
 /// A tool result's summary, from the shape of its structured copy.
 fn detail(r: &ToolUseResult) -> Option<ToolDetail> {
-    if !r.findings.is_empty() || r.findings_left_out > 0 {
+    // Both, since another tool's result may well hold `findings` (7b.17 review 5).
+    if r.findings_listed && r.level.is_some() {
         let findings = r
             .findings
             .iter()

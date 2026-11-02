@@ -28,7 +28,8 @@ with their reasons. Cut what the code, the tests or the docs already say, along 
 anything stale, and check a fact against the code before keeping it. Read the file with the \
 claude_md tools and propose your changes one section at a time.";
 
-/// The longest prompt the setting holds, in bytes.
+/// The longest prompt the setting holds, in characters: the box's `maxLength` counts UTF-16 units,
+/// never fewer, so what the box takes core takes.
 pub const OPTIMIZE_PROMPT_MAX: usize = 8000;
 const FILE: &str = "settings.json";
 

@@ -144,3 +144,19 @@ describe("the prompt in Settings", () => {
     expect(box.value).toBe(DEFAULT_OPTIMIZE_PROMPT);
   });
 });
+
+describe("the 7b.17 review's findings", () => {
+  test("rv3: a page opened before the settings arrive never overwrites the saved prompt", async () => {
+    act(() => useHive.setState({ settings: null }));
+    const view = render(<SettingsPage />);
+    act(() => useHive.setState({ settings: { ...fake.settingsState, optimizePrompt: "Mine" } }));
+    const box = (await screen.findByRole("textbox", { name: "What Optimize asks the session" })) as HTMLTextAreaElement;
+    expect(box.value).toBe("Mine");
+    fireEvent.blur(box);
+    view.unmount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fake.calls.some((c) => c.startsWith("setOptimizePrompt"))).toBe(false);
+  });
+});

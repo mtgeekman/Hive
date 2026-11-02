@@ -1308,3 +1308,41 @@ fn a_notice_line_after_a_hidden_line_after_a_reply_still_ends_the_turn() {
     let t = forward(&lines);
     assert!(turn_of(&t, "s1", None).ended);
 }
+
+/// 7b.17 review: what makes a result a review's report.
+fn detail_of(result: Value) -> Option<ToolDetail> {
+    let read: crate::transcript::tool_result::Lenient<
+        crate::transcript::tool_result::ToolUseResult,
+    > = serde_json::from_value(result).unwrap();
+    super::detail(&read.0.unwrap())
+}
+
+#[test]
+fn rv5_another_tools_findings_are_no_review() {
+    assert_eq!(detail_of(json!({"findings": ["x", "y"]})), None);
+    assert_eq!(
+        detail_of(json!({"findings": [{"summary": "looks like one"}]})),
+        None
+    );
+}
+
+#[test]
+fn rv6_a_clean_review_is_a_review_with_nothing_found() {
+    assert_eq!(
+        detail_of(json!({"count": 0, "level": "high", "findings": []})),
+        Some(ToolDetail::Findings {
+            level: Some("high".into()),
+            findings: Vec::new(),
+            left_out: 0,
+        })
+    );
+}
+
+#[test]
+fn rv5_a_level_with_no_findings_list_is_no_review() {
+    assert_eq!(detail_of(json!({"level": "high"})), None);
+    assert_eq!(
+        detail_of(json!({"level": "high", "findings": "none"})),
+        None
+    );
+}

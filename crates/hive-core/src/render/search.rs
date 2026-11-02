@@ -7,7 +7,7 @@
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::{Item, ItemBody, ReplyBlock, Transcript};
+use super::{Item, ItemBody, ReplyBlock, ToolDetail, Transcript};
 
 /// The most matches a search returns; the count goes on past it.
 pub const SEARCH_HITS_MAX: usize = 1000;
@@ -77,7 +77,20 @@ fn texts(item: &Item) -> Vec<&str> {
                     ReplyBlock::Tool(call) => {
                         out.push(&call.name);
                         out.extend(call.subject.as_deref());
-                        out.push(&call.input.text);
+                        let findings = match call.result.as_ref().and_then(|r| r.detail.as_ref()) {
+                            Some(ToolDetail::Findings { findings, .. }) => Some(findings),
+                            _ => None,
+                        };
+                        // A report's row shows its findings, not its input.
+                        if findings.is_none() {
+                            out.push(&call.input.text);
+                        }
+                        for found in findings.into_iter().flatten() {
+                            out.extend(found.short_summary.as_deref());
+                            out.extend(found.file.as_deref());
+                            out.extend(found.summary.as_deref());
+                            out.extend(found.failure_scenario.as_deref());
+                        }
                         out.extend(call.result.as_ref().map(|r| r.text.text.as_str()));
                         out.extend(call.reports.iter().map(|r| r.text.as_str()));
                     }

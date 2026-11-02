@@ -699,10 +699,10 @@ impl State {
         let prompt = prompt.filter(|text| !text.trim().is_empty());
         if prompt
             .as_ref()
-            .is_some_and(|text| text.len() > settings::OPTIMIZE_PROMPT_MAX)
+            .is_some_and(|text| text.chars().count() > settings::OPTIMIZE_PROMPT_MAX)
         {
             return Err(format!(
-                "the prompt is longer than {} bytes",
+                "the prompt is longer than {} characters",
                 settings::OPTIMIZE_PROMPT_MAX
             ));
         }

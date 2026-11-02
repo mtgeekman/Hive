@@ -343,7 +343,8 @@ export function SettingsPage() {
           </p>
         </section>
 
-        <OptimizePrompt />
+        {/* Not before the settings arrive: it starts from them, and writes what it holds when it goes. */}
+        {settings && <OptimizePrompt />}
 
         <Licences />
 

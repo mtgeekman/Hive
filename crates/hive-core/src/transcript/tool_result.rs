@@ -54,6 +54,8 @@ pub struct ToolUseResult {
     pub answers: Vec<(String, String)>,
     /// ReportFindings: the review's level.
     pub level: Option<String>,
+    /// ReportFindings: its `findings` list was there, empty or not.
+    pub findings_listed: bool,
     /// ReportFindings: its findings as ranked, and how many could not be read.
     pub findings: Vec<Finding>,
     pub findings_left_out: u32,
@@ -409,6 +411,7 @@ impl Shape for ToolUseResult {
                 "level" => r.level = map.next_value::<Lenient<String>>()?.0,
                 "findings" => {
                     if let Some(findings) = map.next_value::<Lenient<Findings>>()?.0 {
+                        r.findings_listed = true;
                         r.findings = findings.read;
                         r.findings_left_out = findings.left_out;
                     }

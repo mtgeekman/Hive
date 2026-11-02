@@ -111,7 +111,7 @@ describe("a review's report", () => {
   });
 
   test("a finding with only a summary shows it, with nothing more to open", () => {
-    render(<ToolRow session="s" call={call([finding({ shortSummary: null, failureScenario: null })])} root={ROOT} />);
+    render(<ToolRow session="s" call={call([finding({ shortSummary: null, failureScenario: null, category: null })])} root={ROOT} />);
     expect(screen.getByText("The whole summary").tagName).toBe("SPAN");
   });
 
@@ -119,5 +119,19 @@ describe("a review's report", () => {
     render(<ToolRow session="s" call={call([finding({})], 2)} root={ROOT} />);
     expect(screen.getByRole("button", { name: /Review 3 findings/ })).toBeDefined();
     expect(screen.getByText(/2 more could not be read/)).toBeDefined();
+  });
+});
+
+describe("the 7b.17 review's findings", () => {
+  test("rv6: a clean review reads as a review with nothing found, and no empty list", () => {
+    render(<ToolRow session="s" call={call([])} root={ROOT} />);
+    expect(screen.getByRole("button", { name: /Review 0 findings · high/ })).toBeDefined();
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  test("rv10: a finding with only a category still opens to show it", () => {
+    render(<ToolRow session="s" call={call([finding({ summary: null, failureScenario: null })])} root={ROOT} />);
+    fireEvent.click(screen.getByRole("button", { name: "The guard is bypassed" }));
+    expect(screen.getByText("correctness")).toBeDefined();
   });
 });
