@@ -9,12 +9,14 @@
 //! | `pillar-3-http-deps` | No HTTP client crate in a product crate's resolved dependencies |
 //! | `pillar-3-frontend-network` | No remote URL in the frontend's source or assets, the shell's Rust sources or its capability files |
 //! | `headless-core` | Windows code only in `hive-platform`; no Tauri in `crates/` |
+//! | `licence-notices` | `THIRD-PARTY-NOTICES.md` lists what ships, under licences someone has read |
 
 mod claude_paths;
 mod csp;
 mod deps;
 mod frontend;
 mod headless;
+pub mod notices;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -45,6 +47,7 @@ const GATES: &[(&str, Gate)] = &[
     (deps::GATE, deps::check),
     (frontend::GATE, frontend::check),
     (headless::GATE, headless::check),
+    (notices::GATE, notices::check),
 ];
 
 pub const GATE_COUNT: usize = GATES.len();

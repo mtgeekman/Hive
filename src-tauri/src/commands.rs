@@ -701,6 +701,13 @@ pub async fn set_open_site(
     saved
 }
 
+/// The licences of what ships in this exe (item 166), for the settings page. Read only on request,
+/// though held in the exe, since a single portable file has to carry them.
+#[tauri::command]
+pub fn third_party_notices() -> &'static str {
+    include_str!("../../THIRD-PARTY-NOTICES.md")
+}
+
 /// Sets what the CLAUDE.md pane's Optimize button asks, or `None` for the default (item 165).
 #[tauri::command]
 pub async fn set_optimize_prompt(

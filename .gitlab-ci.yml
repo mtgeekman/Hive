@@ -148,7 +148,7 @@ mirror:github:
       "$scratch/venv/bin/pip" install --quiet "git-filter-repo==$FILTER_REPO_VERSION"
       git clone --mirror "$CI_REPOSITORY_URL" "$scratch/work"
       cd "$scratch/work"
-      "$scratch/venv/bin/git-filter-repo" --invert-paths --path CLAUDE.md --path-glob '*/CLAUDE.md' --path .claude/ --path spike/
+      "$scratch/venv/bin/git-filter-repo" --invert-paths --path CLAUDE.md --path-glob '*/CLAUDE.md' --path .claude/ --path spike/ --path fixtures/
       git push --prune "https://x-access-token:${GH_TOKEN}@${GITHUB_REPO}" \
         '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
 

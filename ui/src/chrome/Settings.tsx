@@ -10,6 +10,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
 import { DEFAULT_OPTIMIZE_PROMPT, OPTIMIZE_PROMPT_MAX } from "../generated/core";
+import { errorText, ipc } from "../ipc";
 import { useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
 import "./settings.css";
@@ -139,6 +140,35 @@ function OptimizePrompt() {
         />
       </label>
       <p className="settings-note">Hive adds which file the pane is showing. Empty the box to go back to the default.</p>
+    </section>
+  );
+}
+
+/** Hive's licence, and those of what ships in it, read only when asked for (item 166). */
+function Licences() {
+  const [text, setText] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <section className="settings-section" aria-labelledby="settings-licences">
+      <h2 id="settings-licences">Licences</h2>
+      <p className="settings-note">Hive is under the MIT licence. It ships with other people's work, each under its own.</p>
+      {text === null ? (
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            setProblem(null);
+            ipc().thirdPartyNotices().then(setText, (e: unknown) => setProblem(errorText(e)));
+          }}
+        >
+          Show third-party notices
+        </button>
+      ) : (
+        <pre className="settings-notices" tabIndex={0}>
+          {text}
+        </pre>
+      )}
+      {problem !== null && <p className="settings-note warn">{problem}</p>}
     </section>
   );
 }
@@ -314,6 +344,8 @@ export function SettingsPage() {
         </section>
 
         <OptimizePrompt />
+
+        <Licences />
 
         <section className="settings-section" aria-labelledby="settings-goal">
           <h2 id="settings-goal">Usage</h2>

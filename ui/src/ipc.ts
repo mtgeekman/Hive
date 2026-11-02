@@ -194,6 +194,7 @@ export interface Ipc {
   readFile(root: string, relative: string): Promise<FileShown>;
   setArtifacts(on: boolean): Promise<Settings>;
   setOptimizePrompt(prompt: string | null): Promise<Settings>;
+  thirdPartyNotices(): Promise<string>;
   dismissNotice(notice: string): Promise<Overview>;
   /** Where a plain click on a chat link opens it. */
   setLinkClick(click: LinkClick): Promise<Settings>;
@@ -372,6 +373,7 @@ export const tauriIpc: Ipc = {
   readFile: (root, relative) => invoke("read_file", { root, relative }),
   setArtifacts: (on) => invoke("set_artifacts", { on }),
   setOptimizePrompt: (prompt) => invoke("set_optimize_prompt", { prompt }),
+  thirdPartyNotices: () => invoke("third_party_notices"),
   dismissNotice: (notice) => invoke("dismiss_notice", { notice }),
   setLinkClick: (click) => invoke("set_link_click", { click }),
   installedFonts: () => invoke("installed_fonts"),

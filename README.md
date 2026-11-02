@@ -129,7 +129,7 @@ npm run tauri -- dev   # the whole app, with live reload
 | The project's rule gates | `cargo xtask gates` |
 | A session against the real CLI (spends a little usage) | `cargo xtask smoke` |
 
-Tests never call the real CLI. They replay recordings of it through a stand-in, `fake-claude`.
+Tests never call the real CLI. They replay recordings of it through a stand-in, `fake-claude`. Those recordings hold Claude Code's own text, so they aren't in this repository, and the tests that need them fail here; the full suite runs in the private repository this one is mirrored from. Building and running Hive doesn't need them.
 
 ## How it is built
 
@@ -143,7 +143,6 @@ Hive is a Rust core with a React and TypeScript UI, on [Tauri 2](https://tauri.a
 | `src-tauri` | The thin shell that turns the core into commands and events |
 | `ui` | The React front end |
 | `tools` | Dev tools: `fake-claude`, the benches, the fixture recorder and the gates |
-| `fixtures` | Sanitized recordings of real CLI sessions, one folder per tested version |
 
 The CLI's stream format isn't a documented API and changes between versions, so every parser has a catch-all for what it doesn't recognize and never panics on it. New CLI versions are recorded and replayed before they join the tested list.
 
@@ -151,4 +150,4 @@ The CLI's stream format isn't a documented API and changes between versions, so 
 
 The screenshots use the app's built-in demo data. This is an independent project, not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code" are Anthropic's names for its products.
 
-No license has been chosen yet, so all rights are reserved for now.
+Hive is under the [MIT licence](LICENSE). What ships with it is listed, with each licence, in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and on the settings page.

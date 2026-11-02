@@ -1061,6 +1061,9 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`readFile ${root} ${relative}`);
       return { text: `the text of ${relative}`, fullLen: 12 + relative.length, binary: false };
     },
+    async thirdPartyNotices() {
+      return "# Third-party notices\n\n- a 1.0.0 (MIT)\n";
+    },
     async setOptimizePrompt(prompt) {
       fake.calls.push(`setOptimizePrompt ${JSON.stringify(prompt)}`);
       fake.settingsState = { ...fake.settingsState, version: 10, optimizePrompt: prompt };

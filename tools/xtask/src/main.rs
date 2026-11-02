@@ -51,6 +51,8 @@ enum Command {
         #[arg(long)]
         root: Option<PathBuf>,
     },
+    /// Write THIRD-PARTY-NOTICES.md from the licence files of what ships.
+    Notices,
     /// Write a synthetic Claude data root: <out>/projects/... and <out>/synth.json.
     Synth {
         /// Output folder; it becomes the bench's --root.
@@ -631,6 +633,16 @@ fn run_try(exe: PathBuf, fresh: bool) -> ExitCode {
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Gates { root } => run_gates(root.unwrap_or_else(workspace_root)),
+        Command::Notices => match gates::notices::write(&workspace_root()) {
+            Ok(said) => {
+                println!("{said}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("notices: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Ts => run_ts(),
         Command::LiveBench { exe, fake, check } => {
             let root = workspace_root();

@@ -47,7 +47,7 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
     Ok(found)
 }
 
-fn cargo_metadata(root: &Path, target: &str) -> Result<Value, String> {
+pub(super) fn cargo_metadata(root: &Path, target: &str) -> Result<Value, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let out = Command::new(cargo)
         .args([
