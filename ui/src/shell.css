@@ -132,15 +132,16 @@
 
 .usage-bar > .usage-over {
   inset: 0 auto 0 auto;
-  background: var(--coral);
+  background: var(--goal-over);
 }
 
 .chip.usage.stale .usage-bar > span {
   opacity: 0.55;
 }
 
-/* The goal is today's, however old the report: it stays bright beside a dimmed fill. */
-.chip.usage.stale .usage-bar > .usage-room {
+/* The goal's colours stay bright beside a dimmed fill, however old the report. */
+.chip.usage.stale .usage-bar > .usage-room,
+.chip.usage.stale .usage-bar > .usage-over {
   opacity: 1;
 }
 
