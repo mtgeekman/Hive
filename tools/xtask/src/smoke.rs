@@ -313,7 +313,7 @@ async fn check_artifacts(target: &Target) -> Outcome {
         return Err("system/init listed no tools".into());
     }
     if off.tools.iter().any(|tool| tool == "Artifact") {
-        return Err("a session without the variable has the Artifact tool".into());
+        return Err("a session with the variable at 0 has the Artifact tool".into());
     }
     // What p10 recorded: fake-claude replays its second turn too.
     off.turn(Plan::say("Reply with exactly: two")).await?;
@@ -332,7 +332,17 @@ async fn check_artifacts(target: &Target) -> Outcome {
         return Err("with the variable, no /slides".into());
     }
     on.close().await?;
-    Ok("the variable gives the Artifact tools and /slides; without it, none".into())
+    // What any other login runs: the CLI's own name, with the variable at 1 (7b.17 review 8).
+    let variables = hive_protocol::child_env::session_vars(false, true);
+    let mut default =
+        Session::start_with(target, "p39-artifacts", "main", None, &variables).await?;
+    let turn = default.turn(Plan::say("Reply with exactly: ok")).await?;
+    expect_reply(&turn, "ok")?;
+    if !default.tools.iter().any(|tool| tool == "Artifact") {
+        return Err("under the CLI's own name, the variable gave no Artifact tool".into());
+    }
+    default.close().await?;
+    Ok("the variable gives the Artifact tools and /slides under either name; at 0, none".into())
 }
 
 async fn check_resume(target: &Target) -> Outcome {
@@ -990,7 +1000,7 @@ mod tests {
             }
         })
         .unwrap_err();
-        assert!(error.contains("without the variable"), "{error}");
+        assert!(error.contains("with the variable at 0"), "{error}");
     }
 
     #[test]

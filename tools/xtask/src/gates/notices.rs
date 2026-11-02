@@ -50,6 +50,8 @@ struct Package {
     licence: String,
     /// The package's folder, where its licence files are.
     dir: PathBuf,
+    /// Lockfile's word: another platform's package, which need not be installed.
+    optional: bool,
 }
 
 impl Package {
@@ -121,6 +123,7 @@ fn rust_packages(metadata: &Value) -> Result<Vec<Package>, String> {
                 .parent()
                 .map(Path::to_owned)
                 .unwrap_or_default(),
+            optional: false,
         });
     }
     Ok(out)
@@ -144,6 +147,7 @@ fn npm_packages(root: &Path, lock: &str) -> Result<Vec<Package>, String> {
             version: p["version"].as_str().unwrap_or("?").to_owned(),
             licence: p["license"].as_str().unwrap_or("not declared").to_owned(),
             dir: root.join("ui").join(path),
+            optional: p["optional"] == true,
         });
     }
     Ok(out)
@@ -228,9 +232,14 @@ fn is_licence_file(name: &str) -> bool {
         .any(|start| upper.starts_with(start))
 }
 
-fn licence_files(dir: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
+/// A package's licence texts. A folder or file that cannot be read is an error, never read as a
+/// package with no licence file, but for an optional package that is not installed.
+fn texts_of(package: &Package) -> Result<Vec<String>, String> {
+    let why = |e: std::io::Error| format!("{} {}: {e}", package.name, package.version);
+    let entries = match fs::read_dir(&package.dir) {
+        Ok(entries) => entries,
+        Err(_) if package.optional => return Ok(Vec::new()),
+        Err(e) => return Err(why(e)),
     };
     let mut names: Vec<(String, PathBuf)> = entries
         .flatten()
@@ -241,12 +250,12 @@ fn licence_files(dir: &Path) -> Vec<String> {
     names.sort();
     names
         .into_iter()
-        .filter_map(|(_, path)| fs::read(path).ok())
-        .map(|bytes| {
-            String::from_utf8_lossy(&bytes)
+        .map(|(_, path)| {
+            let bytes = fs::read(path).map_err(why)?;
+            Ok(String::from_utf8_lossy(&bytes)
                 .replace("\r\n", "\n")
                 .trim()
-                .to_owned()
+                .to_owned())
         })
         .collect()
 }
@@ -301,13 +310,10 @@ pub fn write(root: &Path) -> Result<String, String> {
         return Err("ui/node_modules is missing: run `npm ci --ignore-scripts` in ui/".to_owned());
     }
     let all = packages(root)?;
-    let with_texts: Vec<(Package, Vec<String>)> = all
+    let with_texts = all
         .into_iter()
-        .map(|p| {
-            let files = licence_files(&p.dir);
-            (p, files)
-        })
-        .collect();
+        .map(|p| texts_of(&p).map(|files| (p, files)))
+        .collect::<Result<Vec<_>, _>>()?;
     let text = render(&with_texts);
     let without = with_texts.iter().filter(|(_, f)| f.is_empty()).count();
     fs::write(root.join(FILE), &text).map_err(|e| format!("cannot write {FILE}: {e}"))?;
@@ -328,6 +334,7 @@ mod tests {
             version: "1.0.0".into(),
             licence: licence.into(),
             dir: PathBuf::new(),
+            optional: false,
         }
     }
 
@@ -422,6 +429,23 @@ mod tests {
                 "- c 3.0.0 (not declared)"
             ]
         );
+    }
+
+    #[test]
+    fn rv9_a_folder_that_cannot_be_read_is_an_error_not_a_package_with_no_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut gone = package("a", "MIT");
+        gone.dir = tmp.path().join("not installed");
+        assert!(texts_of(&gone).unwrap_err().contains("a 1.0.0"));
+
+        gone.optional = true;
+        assert_eq!(texts_of(&gone).unwrap(), Vec::<String>::new());
+
+        let mut there = package("b", "MIT");
+        there.dir = tmp.path().to_owned();
+        assert_eq!(texts_of(&there).unwrap(), Vec::<String>::new());
+        std::fs::write(tmp.path().join("LICENSE"), "the text\r\n").unwrap();
+        assert_eq!(texts_of(&there).unwrap(), ["the text"]);
     }
 
     #[test]
