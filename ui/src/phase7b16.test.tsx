@@ -2,9 +2,10 @@
 // Item 152: Run on a reply's code block.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { FilePane, SourceFile } from "./chat/FilePane";
 import { aboutTokens, ClaudeMdDialog, ClaudeMdPane, difference, editorState } from "./chrome/ClaudeMd";
+import { HISTORY_MAX, historyKey, NO_HISTORY, recorded, redone, TYPING_GAP_MS, undone } from "./chrome/editHistory";
 import { Spend } from "./chrome/Spend";
 import { Usage } from "./chrome/Usage";
 import { goalNotice, goalNow, goalParts, goalText } from "./chrome/usageGoal";
@@ -688,5 +689,187 @@ describe("working with a session in the CLAUDE.md editor (items 160 and 161)", (
     unmount();
     render(<ProposalRow session="s" card={card("global")} />);
     expect(screen.getByRole("region", { name: /the global CLAUDE.md/ })).toBeTruthy();
+  });
+});
+
+describe("undo and redo in the CLAUDE.md editor (item 162)", () => {
+  let fake: Fake;
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  const open = async () => {
+    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, claudeMdEdit: null, overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never }));
+    render(<ClaudeMdPane project={PROJECT} name="p" />);
+    await screen.findByRole("heading", { name: "The project" });
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^Global/ }).textContent).toContain("about"));
+    fireEvent.click(button("Edit"));
+    return (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+  };
+  /** Typing as steps of their own: each with a longer pause before it than joins them. */
+  const type = (box: HTMLTextAreaElement, words: string) => {
+    act(() => {
+      vi.advanceTimersByTime(TYPING_GAP_MS + 1);
+    });
+    fireEvent.change(box, { target: { value: words } });
+  };
+  const ORIGINAL = "# The project\n";
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000);
+    fake = createFake({ now: Date.now() });
+    setIpc(fake);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  test("the buttons step back and forward, and are off with nothing to do", async () => {
+    const box = await open();
+    expect(button("Undo").disabled).toBe(true);
+    expect(button("Redo").disabled).toBe(true);
+    type(box, "one");
+    vi.setSystemTime(Date.now() + TYPING_GAP_MS + 1);
+    type(box, "two");
+    fireEvent.click(button("Undo"));
+    expect(box.value).toBe("one");
+    expect(button("Redo").disabled).toBe(false);
+    fireEvent.click(button("Undo"));
+    expect(box.value).toBe(ORIGINAL);
+    expect(button("Undo").disabled).toBe(true);
+    fireEvent.click(button("Redo"));
+    fireEvent.click(button("Redo"));
+    expect(box.value).toBe("two");
+    expect(button("Redo").disabled).toBe(true);
+  });
+
+  test("Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z work from the box, and the browser's own undo stays out", async () => {
+    const box = await open();
+    type(box, "one");
+    expect(fireEvent.keyDown(box, { key: "z", ctrlKey: true })).toBe(false);
+    expect(box.value).toBe(ORIGINAL);
+    fireEvent.keyDown(box, { key: "y", ctrlKey: true });
+    expect(box.value).toBe("one");
+    fireEvent.keyDown(box, { key: "z", ctrlKey: true });
+    fireEvent.keyDown(box, { key: "Z", ctrlKey: true, shiftKey: true });
+    expect(box.value).toBe("one");
+  });
+
+  test("the box's menu's Undo comes here too", async () => {
+    const box = await open();
+    type(box, "one");
+    const asked = new InputEvent("beforeinput", { inputType: "historyUndo", bubbles: true, cancelable: true });
+    act(() => {
+      box.dispatchEvent(asked);
+    });
+    expect(asked.defaultPrevented).toBe(true);
+    expect(box.value).toBe(ORIGINAL);
+  });
+
+  test("each file has its own, kept across a switch of file and the formatted view", async () => {
+    const box = await open();
+    type(box, "project text");
+    fireEvent.click(screen.getByRole("tab", { name: /^Global/ }));
+    const global = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    expect(button("Undo").disabled).toBe(true);
+    type(global, "global text");
+    fireEvent.click(screen.getByRole("tab", { name: /^This project/ }));
+    fireEvent.click(button("Formatted"));
+    fireEvent.click(button("Undo"));
+    fireEvent.click(button("Edit"));
+    expect(((await screen.findByRole("textbox")) as HTMLTextAreaElement).value).toBe(ORIGINAL);
+    fireEvent.click(screen.getByRole("tab", { name: /^Global/ }));
+    expect(((await screen.findByRole("textbox")) as HTMLTextAreaElement).value).toBe("global text");
+  });
+
+  test("a session's accepted change is one step to undo", async () => {
+    const box = await open();
+    act(() => useHive.setState({ claudeMdEdit: { project: PROJECT, file: "project", text: "from the session", serial: 9 } }));
+    await waitFor(() => expect(box.value).toBe("from the session"));
+    fireEvent.click(button("Undo"));
+    expect(box.value).toBe(ORIGINAL);
+    expect(fake.calls.filter((c) => c.startsWith("claudeMdSave"))).toEqual([]);
+  });
+
+  test("undoing back to what is saved leaves nothing to save, and undo outlasts a Save", async () => {
+    const box = await open();
+    type(box, "one");
+    expect(button("Save").disabled).toBe(false);
+    fireEvent.click(button("Undo"));
+    expect(button("Save").disabled).toBe(true);
+    expect(screen.queryByRole("tab", { name: /\*/ })).toBeNull();
+    fireEvent.click(button("Redo"));
+    fireEvent.click(button("Save"));
+    await screen.findByText("Saved");
+    fireEvent.click(button("Undo"));
+    expect(box.value).toBe(ORIGINAL);
+    expect(button("Save").disabled).toBe(false);
+    expect(fake.claudeMd.project.text).toBe("one");
+  });
+
+  test("Load the file again can be undone", async () => {
+    const box = await open();
+    type(box, "mine");
+    fake.claudeMd.project = { ...fake.claudeMd.project, text: "a session wrote this", version: "9" };
+    fireEvent.click(button("Save"));
+    fireEvent.click(await screen.findByRole("button", { name: "Load the file again" }));
+    await waitFor(() => expect(box.value).toBe("a session wrote this"));
+    fireEvent.click(button("Undo"));
+    expect(box.value).toBe("mine");
+  });
+
+  test("an undo clears the highlight, whose place no longer holds", async () => {
+    const box = await open();
+    type(box, "some words");
+    act(() => box.focus());
+    box.setSelectionRange(0, 4);
+    fireEvent.keyUp(box);
+    act(() => box.blur());
+    expect(document.querySelector(".claude-md-backdrop mark")).not.toBeNull();
+    fireEvent.click(button("Undo"));
+    expect(document.querySelector(".claude-md-backdrop mark")).toBeNull();
+  });
+});
+
+describe("a file's edit history (item 162)", () => {
+  test("typing with no long pause is one step, and a pause or an outside change starts another", () => {
+    let h = recorded(NO_HISTORY, "a", 1000);
+    expect(h.past).toEqual(["a"]);
+    h = recorded(h, "ab", 1000 + TYPING_GAP_MS - 1);
+    expect(h.past).toEqual(["a"]);
+    h = recorded(h, "abc", 1000 + 2 * TYPING_GAP_MS);
+    expect(h.past).toEqual(["a", "abc"]);
+    h = recorded(h, "abcd", null);
+    expect(h.past).toEqual(["a", "abc", "abcd"]);
+    expect(recorded(h, "x", 1000 + 2 * TYPING_GAP_MS + 1).past).toHaveLength(4);
+  });
+
+  test("a new change ends the redo, and typing after an undo is a step of its own", () => {
+    const h = recorded(NO_HISTORY, "a", 1000);
+    const back = undone(h, "ab")!;
+    expect(back.text).toBe("a");
+    expect(back.history.future).toEqual(["ab"]);
+    const again = recorded(back.history, "a", 1001);
+    expect(again.future).toEqual([]);
+    expect(again.past).toEqual(["a"]);
+  });
+
+  test("it keeps its most steps, dropping the oldest", () => {
+    let h = NO_HISTORY;
+    for (let i = 0; i <= HISTORY_MAX; i += 1) h = recorded(h, `${i}`, null);
+    expect(h.past).toHaveLength(HISTORY_MAX);
+    expect(h.past[0]).toBe("1");
+  });
+
+  test("nothing to undo or redo is none", () => {
+    expect(undone(NO_HISTORY, "a")).toBeNull();
+    expect(redone(NO_HISTORY, "a")).toBeNull();
+  });
+
+  test("the keys", () => {
+    const key = (key: string, more = {}) => historyKey({ key, ctrlKey: true, shiftKey: false, altKey: false, ...more });
+    expect(key("z")).toBe("undo");
+    expect(key("Z", { shiftKey: true })).toBe("redo");
+    expect(key("y")).toBe("redo");
+    expect(key("y", { shiftKey: true })).toBeNull();
+    expect(key("z", { altKey: true })).toBeNull();
+    expect(key("z", { ctrlKey: false })).toBeNull();
+    expect(key("a")).toBeNull();
   });
 });

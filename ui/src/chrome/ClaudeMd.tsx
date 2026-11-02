@@ -13,6 +13,7 @@ import { Markdown } from "../chat/Markdown";
 import type { ClaudeMd, ClaudeMdKind, EditorState } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { projectFolder, useHive } from "../store";
+import { type History, historyKey, NO_HISTORY, recorded, redone, undone } from "./editHistory";
 import { Tip } from "./Tip";
 
 /** How long typing rests before core is told what the editor holds. */
@@ -36,17 +37,19 @@ export function ClaudeMdButton({ project }: { project: string }) {
   );
 }
 
-type File = { read: ClaudeMd | null; draft: string; problem: string | null; saved: boolean };
+type File = History & { read: ClaudeMd | null; draft: string; problem: string | null; saved: boolean };
 type Highlight = { file: ClaudeMdKind; start: number; end: number };
 
-const NOTHING: File = { read: null, draft: "", problem: null, saved: false };
+const NOTHING: File = { ...NO_HISTORY, read: null, draft: "", problem: null, saved: false };
 
-const dirty = (file: File) => file.read !== null && file.draft !== file.read.text;
+type Held = Pick<File, "read" | "draft">;
+
+const dirty = (file: Held) => file.read !== null && file.draft !== file.read.text;
 
 const utf8Length = (text: string) => new TextEncoder().encode(text).length;
 
 /** What the editor holds, as core keeps it: a draft only where it differs from the file. */
-export function editorState(files: Record<ClaudeMdKind, File>, highlight: Highlight | null): EditorState {
+export function editorState(files: Record<ClaudeMdKind, Held>, highlight: Highlight | null): EditorState {
   const shown = highlight && files[highlight.file].draft.slice(highlight.start, highlight.end);
   return {
     projectDraft: dirty(files.project) ? files.project.draft : null,
@@ -55,7 +58,7 @@ export function editorState(files: Record<ClaudeMdKind, File>, highlight: Highli
   };
 }
 
-/** Where two texts differ: what to select and what to type, so an edit is one small step to undo. */
+/** Where two texts differ, so the cursor can stand at the end of what an undo or a redo changed. */
 export function difference(was: string, now: string): { from: number; to: number; words: string } {
   let from = 0;
   const most = Math.min(was.length, now.length);
@@ -87,7 +90,7 @@ function Editor({ project, name, className, modal }: { project: string; name: st
   const leaving = useHive((s) => s.claudeMdLeaving);
   const closeClaudeMd = useHive((s) => s.closeClaudeMd);
   const setDirty = useHive((s) => s.setClaudeMdDirty);
-  const edit = useHive((s) => (s.claudeMdEdit?.project === project ? s.claudeMdEdit : null));
+  const arrived = useHive((s) => (s.claudeMdEdit?.project === project ? s.claudeMdEdit : null));
   const editTaken = useHive((s) => s.claudeMdEditTaken);
   const [kind, setKind] = useState<ClaudeMdKind>(root === null ? "global" : "project");
   const [editing, setEditing] = useState(false);
@@ -103,6 +106,14 @@ function Editor({ project, name, className, modal }: { project: string; name: st
   useEffect(() => setDirty(anyDirty), [anyDirty, setDirty]);
   useEffect(() => () => setDirty(false), [setDirty]);
 
+  /** A change of the text, which the history keeps; `typing` joins the step before it. */
+  const edit = useCallback((which: ClaudeMdKind, text: string, typing: boolean) => {
+    setFiles((was) => {
+      const of = was[which];
+      if (of.draft === text) return was;
+      return { ...was, [which]: { ...of, ...recorded(of, of.draft, typing ? Date.now() : null), draft: text, saved: false } };
+    });
+  }, []);
   const load = useCallback(
     (which: ClaudeMdKind) =>
       ipc()
@@ -113,6 +124,60 @@ function Editor({ project, name, className, modal }: { project: string; name: st
         ),
     [root, change],
   );
+  /** The user's Load the file again: what was typed is one Undo away. */
+  const reload = (which: ClaudeMdKind) =>
+    ipc()
+      .claudeMdRead(which, root)
+      .then(
+        (read) => {
+          edit(which, read.text, false);
+          change(which, { read, problem: null, saved: false });
+        },
+        (e: unknown) => change(which, { problem: errorText(e) }),
+      );
+  const caret = useRef<number | null>(null);
+  /** Undo or redo on the file showing. */
+  const step = useCallback(
+    (way: "undo" | "redo") => {
+      setHighlight(null);
+      setFiles((was) => {
+        const of = was[kind];
+        const next = way === "undo" ? undone(of, of.draft) : redone(of, of.draft);
+        if (next === null) return was;
+        const changed = difference(of.draft, next.text);
+        caret.current = changed.from + changed.words.length;
+        return { ...was, [kind]: { ...of, ...next.history, draft: next.text, saved: false } };
+      });
+    },
+    [kind],
+  );
+  // The box's own history is not used, so a value set from outside cannot strand it: its menu's Undo
+  // and Redo come here too.
+  const whole = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = whole.current;
+    if (!el) return;
+    const input = (e: InputEvent) => {
+      if (e.inputType !== "historyUndo" && e.inputType !== "historyRedo") return;
+      e.preventDefault();
+      step(e.inputType === "historyUndo" ? "undo" : "redo");
+    };
+    el.addEventListener("beforeinput", input);
+    return () => el.removeEventListener("beforeinput", input);
+  }, [step]);
+  // Where the cursor goes after one: a value set from outside would send it to the end.
+  useLayoutEffect(() => {
+    const at = caret.current;
+    const el = box.current;
+    if (at === null || !el) return;
+    caret.current = null;
+    el.setSelectionRange(at, at);
+    if (document.activeElement === el) {
+      // Only taking the focus again scrolls a cursor into view.
+      el.blur();
+      el.focus();
+    }
+  });
   // Both are read at once, so each tab can say what its file costs.
   useEffect(() => {
     if (root !== null) void load("project");
@@ -143,34 +208,19 @@ function Editor({ project, name, className, modal }: { project: string; name: st
   }, [stateWords, tell]);
   useEffect(() => () => void ipc().claudeMdEditor(project, null).catch(() => undefined), [project]);
 
-  // A change the user accepted on a card arrives unsaved, once its file is read. Through the box's
-  // own command where it can, so one Ctrl+Z takes it back.
-  const pending = useRef<{ file: ClaudeMdKind; text: string } | null>(null);
-  const editFile = edit?.file ?? null;
-  const editRead = editFile !== null && files[editFile].read !== null;
+  // A change the user accepted on a card arrives unsaved, once its file is read, as one step to undo.
+  const arrivedFile = arrived?.file ?? null;
+  const arrivedRead = arrivedFile !== null && files[arrivedFile].read !== null;
   useEffect(() => {
-    if (edit === null || !editRead) return;
-    pending.current = { file: edit.file, text: edit.text };
+    if (arrived === null || !arrivedRead) return;
     // What a change from outside asks of the view: it arrives once, through the store.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setKind(edit.file);
+    setKind(arrived.file);
     setEditing(true);
     setHighlight(null);
-    editTaken(edit.serial);
-    change(edit.file, { saved: false });
-  }, [edit, editRead, editTaken, change]);
-  useLayoutEffect(() => {
-    const next = pending.current;
-    const el = box.current;
-    if (next === null || !editing || kind !== next.file || el === null) return;
-    pending.current = null;
-    const step = difference(el.value, next.text);
-    el.focus();
-    el.setSelectionRange(step.from, step.to);
-    const typed = document.execCommand?.(step.words ? "insertText" : "delete", false, step.words);
-    if (!typed || el.value !== next.text) change(next.file, { draft: next.text });
-    else change(next.file, { draft: el.value });
-  });
+    edit(arrived.file, arrived.text, false);
+    editTaken(arrived.serial);
+  }, [arrived, arrivedRead, editTaken, edit]);
 
   const save = () => {
     if (file.read === null) return;
@@ -199,7 +249,19 @@ function Editor({ project, name, className, modal }: { project: string; name: st
   const kept = highlight !== null && highlight.file === kind && !focused ? highlight : null;
 
   return (
-    <section className={className} role={modal ? "dialog" : "region"} aria-modal={modal || undefined} aria-label={`CLAUDE.md for ${name}`}>
+    <section
+      ref={whole}
+      className={className}
+      role={modal ? "dialog" : "region"}
+      aria-modal={modal || undefined}
+      aria-label={`CLAUDE.md for ${name}`}
+      onKeyDown={(e) => {
+        const way = historyKey(e);
+        if (way === null) return;
+        e.preventDefault();
+        step(way);
+      }}
+    >
       <div className="commands-head">
         <h2>CLAUDE.md</h2>
         <button type="button" className="button commands-close" onClick={() => closeClaudeMd(false)}>
@@ -250,7 +312,7 @@ function Editor({ project, name, className, modal }: { project: string; name: st
             value={file.draft}
             spellCheck={false}
             onChange={(e) => {
-              change(kind, { draft: e.target.value, saved: false });
+              edit(kind, e.target.value, true);
               select(e.target);
             }}
             onSelect={(e) => select(e.currentTarget)}
@@ -288,12 +350,22 @@ function Editor({ project, name, className, modal }: { project: string; name: st
         <div className="card-actions">
           {file.saved && <span className="claude-md-ask">Saved</span>}
           {file.problem !== null && file.read !== null && (
-            <Tip text="Read the file as it is on disk. What you typed here is lost">
-              <button type="button" className="button" onClick={() => void load(kind)}>
+            <Tip text="Read the file as it is on disk. Undo brings back what you typed">
+              <button type="button" className="button" onClick={() => void reload(kind)}>
                 Load the file again
               </button>
             </Tip>
           )}
+          <Tip text="Undo, Ctrl+Z">
+            <button type="button" className="button" disabled={file.past.length === 0} onClick={() => step("undo")}>
+              Undo
+            </button>
+          </Tip>
+          <Tip text="Redo, Ctrl+Y">
+            <button type="button" className="button" disabled={file.future.length === 0} onClick={() => step("redo")}>
+              Redo
+            </button>
+          </Tip>
           <button type="button" className="button accent" disabled={!dirty(file)} onClick={save}>
             Save
           </button>
