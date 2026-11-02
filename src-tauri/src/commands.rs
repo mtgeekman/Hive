@@ -593,6 +593,7 @@ async fn with_project(hive: &Hold<'_>, mut target: Target) -> Result<Target, Str
 #[tauri::command]
 pub async fn warm(hive: Hold<'_>, target: Target) -> Result<(), String> {
     let target = with_project(&hive, target).await?;
+    hive.login_told().await;
     hive.engine().warm(target).await
 }
 
@@ -600,6 +601,7 @@ pub async fn warm(hive: Hold<'_>, target: Target) -> Result<(), String> {
 #[tauri::command]
 pub async fn send(hive: Hold<'_>, target: Target, message: Outgoing) -> Result<(), String> {
     let target = with_project(&hive, target).await?;
+    hive.login_told().await;
     hive.engine().send(target, message).await
 }
 

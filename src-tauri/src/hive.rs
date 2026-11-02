@@ -32,6 +32,8 @@ pub struct Hive {
     /// The projects' terminals.
     terminals: Terminals,
     cli: Mutex<CliStatus>,
+    /// Filled once the engine has been told the login, which says what a process is named.
+    login_told: Ready<Result<(), String>>,
     /// Window focus and the bench's pause, for the tick.
     signals: mpsc::UnboundedSender<Signal>,
     /// Sessions whose history is being read.
@@ -70,6 +72,13 @@ impl Hive {
 
     pub fn cli_status(&self) -> CliStatus {
         lock(&self.cli).clone()
+    }
+
+    /// Waits until the engine knows the login (7b.17 review 2): a process keeps its name for life,
+    /// so one started sooner would run as `sdk-cli` until it ends. `auth status` takes about 0.2 s
+    /// and has a time limit of its own.
+    pub async fn login_told(&self) {
+        let _ = self.login_told.get().await;
     }
 
     pub fn engine(&self) -> &Engine {
@@ -182,6 +191,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     let (engine, updates) = crate::engine::start();
     let hive = Arc::new(Hive {
         state: Ready::new(),
+        login_told: Ready::new(),
         engine,
         terminals: crate::terminal::start(app),
         cli: Mutex::new(CliStatus::default()),
@@ -214,6 +224,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn(async move {
         let status = check_cli(&program(), &[]).await;
         give_login(&checked, &status.login).await;
+        checked.login_told.fill(|| Ok(()));
         *lock(&checked.cli) = status.clone();
         let _ = emitter.emit(CLI_STATUS_EVENT, status);
     });
