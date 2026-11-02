@@ -95,7 +95,7 @@ export function createFakeTerminals(options: { calls: string[]; listenGate?: Pro
     async terminalRun(project, data) {
       calls.push(`terminalRun ${project} ${JSON.stringify(data)}`);
       const term = running(project);
-      for (const _ of term.line) out(term, "\b \b");
+      out(term, "\b \b".repeat(term.line.length));
       term.line = "";
       await fake.terminalWrite(project, data);
     },
