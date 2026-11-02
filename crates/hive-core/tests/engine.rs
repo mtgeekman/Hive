@@ -1620,6 +1620,56 @@ async fn the_artifacts_switch_goes_with_a_process_at_its_start() {
     assert!(!started_after(&[true, false]).await.1);
 }
 
+/// Item 164: what a process is started with, given the login and the switch.
+async fn variables_after(subscription: Option<bool>, artifacts: bool) -> Vec<(String, String)> {
+    let mut rig = Rig::new(vec![replay("p10", "main", P10)], Some("[]"));
+    if let Some(yes) = subscription {
+        rig.engine.subscription(yes).await.unwrap();
+    }
+    rig.engine.artifacts(artifacts).await.unwrap();
+    rig.engine.warm(rig.target(P10, Start::New)).await.unwrap();
+    rig.until("initialize", |r| {
+        r.states.get(P10).is_some_and(|s| s.info.is_some())
+    })
+    .await;
+    let started = rig.started_with.lock();
+    let vars = started.last().expect("a start");
+    vars.iter()
+        .filter(|(name, _)| {
+            name == hive_protocol::child_env::ENTRYPOINT
+                || name == hive_protocol::child_env::ARTIFACTS
+        })
+        .map(|(name, value)| {
+            (
+                name.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_on_the_claude_ai_login_is_named_hive_and_says_the_switch() {
+    let named = |value: &str| {
+        vec![
+            ("CLAUDE_CODE_ENTRYPOINT".to_owned(), "hive".to_owned()),
+            ("CLAUDE_CODE_ARTIFACT".to_owned(), value.to_owned()),
+        ]
+    };
+    assert_eq!(variables_after(Some(true), false).await, named("0"));
+    assert_eq!(variables_after(Some(true), true).await, named("1"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_on_any_other_login_or_before_it_is_read_keeps_the_clis_name() {
+    assert_eq!(variables_after(None, false).await, []);
+    assert_eq!(variables_after(Some(false), false).await, []);
+    assert_eq!(
+        variables_after(Some(false), true).await,
+        [("CLAUDE_CODE_ARTIFACT".to_owned(), "1".to_owned())]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_artifacts_switch_leaves_a_running_process_alone() {
     let (rig, has) = started_after(&[]).await;

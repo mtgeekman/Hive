@@ -213,6 +213,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     let (checked, emitter) = (hive.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
         let status = check_cli(&program(), &[]).await;
+        give_login(&checked, &status.login).await;
         *lock(&checked.cli) = status.clone();
         let _ = emitter.emit(CLI_STATUS_EVENT, status);
     });
@@ -318,6 +319,14 @@ fn emit_overview(app: &AppHandle, changed: Result<Option<hive_core::overview::Ov
     }
 }
 
+/// Tells the engine how the CLI is logged in, for what it starts from now on. Without it, a process
+/// keeps the CLI's default name, which works on any login.
+async fn give_login(hive: &Hive, login: &LoginState) {
+    if let Err(e) = hive.engine.subscription(login.is_subscription()).await {
+        eprintln!("the login was not given to the engine: {e}");
+    }
+}
+
 /// Asks again whether the CLI is logged in, while the banner says it is not.
 fn recheck_login(app: &AppHandle, hive: &Arc<Hive>) {
     if matches!(lock(&hive.cli).login, LoginState::LoggedIn { .. }) {
@@ -326,6 +335,7 @@ fn recheck_login(app: &AppHandle, hive: &Arc<Hive>) {
     let (hive, app) = (hive.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
         let login = check_login(&program(), &[]).await;
+        give_login(&hive, &login).await;
         let status = {
             let mut cli = lock(&hive.cli);
             if cli.login == login {

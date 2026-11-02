@@ -988,6 +988,8 @@ enum Command {
     OpenSites(BTreeSet<String>),
     /// Whether a process started from now on may publish artifacts, as Hive's settings hold it.
     Artifacts(bool),
+    /// Whether the CLI's sessions run on the claude.ai login, as the shell last read it.
+    Subscription(bool),
     /// The notes store the window state holds, for the project's tools.
     ServeNotes(crate::notes::Shared),
     ServeEditors(crate::claude_md::Editors),
@@ -1147,6 +1149,13 @@ impl Engine {
         self.call(Command::Artifacts(on)).await
     }
 
+    /// Whether the CLI's sessions run on the claude.ai login (item 164), which says what a process
+    /// started from now on is called (`child_env::session_vars`). A process already running keeps
+    /// what it started with, and one started before the login is read has the CLI's default.
+    pub async fn subscription(&self, yes: bool) -> Result<(), String> {
+        self.call(Command::Subscription(yes)).await
+    }
+
     /// The CLAUDE.md editors the window state holds (item 161), which a session's tools read.
     pub async fn serve_editors(&self, editors: crate::claude_md::Editors) -> Result<(), String> {
         self.call(Command::ServeEditors(editors)).await
@@ -1251,18 +1260,22 @@ fn session_start(target: &Target) -> hive_protocol::SessionStart {
 }
 
 /// A child's options for `target`.
-fn spawn_options(config: &EngineConfig, target: &Target, artifacts: bool) -> SpawnOptions {
+fn spawn_options(
+    config: &EngineConfig,
+    target: &Target,
+    subscription: bool,
+    artifacts: bool,
+) -> SpawnOptions {
     let mut options = SpawnOptions::new(PathBuf::from(&target.cwd), Some(session_start(target)));
     options.program = config.program.clone();
     options.model = target.model.clone();
     options.effort = target.effort.clone();
     options.permission_mode = target.mode.clone();
     options.env = config.env.clone();
-    if artifacts {
-        options
-            .env
-            .push((hive_protocol::child_env::ARTIFACTS.into(), "1".into()));
-    }
+    options.env.extend(hive_protocol::child_env::session_vars(
+        subscription,
+        artifacts,
+    ));
     if let Some(customize) = &config.customize {
         customize(target, &mut options);
     }
@@ -1330,7 +1343,7 @@ mod tests {
         };
         let config = EngineConfig::new("claude".into());
         let tail = |t: &Target| {
-            let args = spawn_options(&config, t, false).args();
+            let args = spawn_options(&config, t, false, false).args();
             args[args.len() - 5..].join(" ")
         };
         assert_eq!(
@@ -1342,7 +1355,7 @@ mod tests {
             "haiku --permission-mode plan --session-id s-new"
         );
         let fork = target(Start::Fork { from: "old".into() });
-        let args = spawn_options(&config, &fork, false).args();
+        let args = spawn_options(&config, &fork, false, false).args();
         assert!(
             args.ends_with(&[
                 "--resume".into(),
@@ -1356,7 +1369,7 @@ mod tests {
         // An effort chosen while the session slept goes with its start (probe p30's order).
         let mut chosen = target(Start::Resume);
         chosen.effort = Some("low".into());
-        let args = spawn_options(&config, &chosen, false).args();
+        let args = spawn_options(&config, &chosen, false, false).args();
         assert_eq!(
             args[args.len() - 7..].join(" "),
             "haiku --effort low --permission-mode plan --resume s-new"

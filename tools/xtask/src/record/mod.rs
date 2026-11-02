@@ -945,7 +945,7 @@ mod tests {
     fn probe_selection_and_the_whole_folder_rule() {
         let dir = repo().join("tools/probes");
         let all = select_probes(&dir, None).unwrap();
-        assert_eq!(all.len(), 38);
+        assert_eq!(all.len(), 39);
         // The newest tested version is recorded with every probe; an older one may lack the
         // probes added after it (2.1.296 has none from p27 on).
         let newest = hive_protocol::TESTED.iter().max().unwrap();

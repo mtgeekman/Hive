@@ -85,6 +85,8 @@ fn every_recorded_line_is_fully_known() {
     assert_eq!(
         kinds,
         [
+            // A session named anything but `sdk-cli` gets a title from the CLI (p46).
+            "AiTitle",
             "LastPrompt",
             "assistant",
             "attachment",

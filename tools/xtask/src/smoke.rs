@@ -298,13 +298,15 @@ async fn check_interrupt(target: &Target, probe: &str, plan: Plan<'_>, reason: &
 
 /// The settings page's switch rests on a variable the CLI's docs do not name (Phase 7b.10): with it
 /// a session has the Artifact tools and `/slides`, and without it none, so an update that drops it,
-/// or that gives the tools to every session past the switch, is seen here.
+/// or that gives the tools to every session past the switch, is seen here. Both run under the name
+/// a session on the claude.ai login has (item 164), where the variable has to say off as well.
 async fn check_artifacts(target: &Target) -> Outcome {
     // An older version's recordings may lack the probes added after it.
     if matches!(target, Target::Fake { .. }) && !target.fixture("p39-artifacts").is_file() {
         return Ok("p39 is not recorded for this version".into());
     }
-    let mut off = Session::start(target, "p10", "main", None).await?;
+    let variables = hive_protocol::child_env::session_vars(true, false);
+    let mut off = Session::start_with(target, "p10", "main", None, &variables).await?;
     let turn = off.turn(Plan::say("Reply with exactly: ok")).await?;
     expect_reply(&turn, "ok")?;
     if off.tools.is_empty() {
@@ -317,8 +319,8 @@ async fn check_artifacts(target: &Target) -> Outcome {
     off.turn(Plan::say("Reply with exactly: two")).await?;
     off.close().await?;
 
-    let variable = [(hive_protocol::child_env::ARTIFACTS.into(), "1".into())];
-    let mut on = Session::start_with(target, "p39-artifacts", "main", None, &variable).await?;
+    let variables = hive_protocol::child_env::session_vars(true, true);
+    let mut on = Session::start_with(target, "p39-artifacts", "main", None, &variables).await?;
     let turn = on.turn(Plan::say("Reply with exactly: ok")).await?;
     expect_reply(&turn, "ok")?;
     for tool in ["Artifact", "ArtifactComments", "ArtifactData"] {

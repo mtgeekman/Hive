@@ -162,6 +162,17 @@ impl From<&Support> for VersionState {
     }
 }
 
+impl LoginState {
+    /// Whether sessions run on the claude.ai login, by the CLI's own word. A key in the
+    /// environment, a login not read yet or one that could not be read is not that.
+    pub fn is_subscription(&self) -> bool {
+        matches!(
+            self,
+            Self::LoggedIn { method: Some(method), key_source: None, .. } if method == "claude.ai"
+        )
+    }
+}
+
 impl From<&Login> for LoginState {
     fn from(login: &Login) -> Self {
         match login {
@@ -582,6 +593,21 @@ mod tests {
         assert!((0..1000).all(|i| hue(&format!("p{i}")) < 360));
         // FNV-1a's offset basis for the empty key.
         assert_eq!(hue(""), 0x811c_9dc5 % 360);
+    }
+
+    #[test]
+    fn only_the_claude_ai_login_with_no_key_is_a_subscription() {
+        let login = |method: Option<&str>, key: Option<&str>| LoginState::LoggedIn {
+            method: method.map(str::to_owned),
+            key_source: key.map(str::to_owned),
+            plan: None,
+        };
+        assert!(login(Some("claude.ai"), None).is_subscription());
+        assert!(!login(Some("claude.ai"), Some("ANTHROPIC_API_KEY")).is_subscription());
+        assert!(!login(Some("api_key"), Some("ANTHROPIC_API_KEY")).is_subscription());
+        assert!(!login(None, None).is_subscription());
+        assert!(!LoginState::Checking.is_subscription());
+        assert!(!LoginState::LoggedOut.is_subscription());
     }
 
     #[test]

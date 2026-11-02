@@ -59,6 +59,8 @@ struct Owner {
     /// Whether a process started now may publish artifacts, as Hive's settings hold it (Phase
     /// 7b.10, item 62).
     artifacts: bool,
+    /// Whether the CLI's sessions run on the claude.ai login (Phase 7b.17, item 164).
+    subscription: bool,
     /// The notes store the window state holds, once the shell gives it (Phase 7b.7): a process
     /// started with a project is served the project's tools on it.
     notes: Option<notes::Shared>,
@@ -86,6 +88,7 @@ pub(super) async fn run(
         last_pool: Instant::now(),
         open_sites: BTreeSet::new(),
         artifacts: false,
+        subscription: false,
         notes: None,
         editors: None,
     };
@@ -169,6 +172,10 @@ impl Owner {
             }
             Command::Artifacts(on) => {
                 self.artifacts = on;
+                Ok(())
+            }
+            Command::Subscription(yes) => {
+                self.subscription = yes;
                 Ok(())
             }
             Command::ServeNotes(store) => {
@@ -363,7 +370,12 @@ impl Owner {
 
     fn spawn(&mut self, session: &str, now: Instant) -> Result<(), String> {
         let entry = self.entries.get_mut(session).expect("ensured");
-        let options = spawn_options(&self.config, &entry.target, self.artifacts);
+        let options = spawn_options(
+            &self.config,
+            &entry.target,
+            self.subscription,
+            self.artifacts,
+        );
         let child = match self.driver.spawn(&options) {
             Ok(child) => child,
             Err(e) => {
