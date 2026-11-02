@@ -110,6 +110,9 @@ pub(super) struct LiveSession {
     /// Preview tool calls the shell is running, by request id: the JSON-RPC id their result
     /// goes back under.
     previewing: HashMap<String, Value>,
+    /// The page tools among those calls, kept whole: one the shell finds on a page the session may
+    /// not act on waits on a site card and runs again (item 150).
+    page_calls: HashMap<String, Aimed>,
     /// Navigations waiting on a site card, by request id: the JSON-RPC id and the call.
     site_waiting: HashMap<String, (Value, Aimed)>,
     /// Navigations to a host not yet allowed, waiting on the shell's word that their tab may be left
@@ -159,6 +162,7 @@ impl LiveSession {
             remote_unanswered_notice: None,
             remote_lost_notice: None,
             previewing: HashMap::new(),
+            page_calls: HashMap::new(),
             site_waiting: HashMap::new(),
             leave_checks: HashMap::new(),
             allowed_hosts: HashSet::new(),
@@ -833,6 +837,15 @@ impl LiveSession {
         match preview_tools::handle(message) {
             Handled::Reply(value) => vec![reply(value)],
             Handled::Cancelled { reply: value, id } => {
+                let dropped: Vec<String> = self
+                    .previewing
+                    .iter()
+                    .filter(|(_, waiting)| **waiting == id)
+                    .map(|(request, _)| request.clone())
+                    .collect();
+                for request in dropped {
+                    self.page_calls.remove(&request);
+                }
                 self.previewing.retain(|_, waiting| *waiting != id);
                 self.leave_checks.retain(|_, (waiting, _)| *waiting != id);
                 let before = self.site_waiting.len();
@@ -891,12 +904,16 @@ impl LiveSession {
                 host,
                 url: url.clone(),
                 since_ms: now_ms(),
+                on_page: false,
             });
             self.site_waiting.insert(request_id.to_owned(), (id, tool));
             self.changed = true;
             return Vec::new();
         }
         self.previewing.insert(request_id.to_owned(), id);
+        if tool.tool.acts_on_a_page() {
+            self.page_calls.insert(request_id.to_owned(), tool.clone());
+        }
         vec![Effect::Preview {
             request_id: request_id.to_owned(),
             tool: tool.tool,
@@ -1048,6 +1065,33 @@ impl LiveSession {
             .previewing
             .remove(request_id)
             .ok_or("That preview call is no longer waited on.")?;
+        let page_call = self.page_calls.remove(request_id);
+        let outcome = match outcome {
+            Outcome::Refused { address } => {
+                let host = preview_tools::host(address);
+                if let (Some(tool), Some(host), false) =
+                    (page_call, host.clone(), preview_tools::is_closed(address))
+                {
+                    self.state.sites.push(SiteCard {
+                        request_id: request_id.to_owned(),
+                        host,
+                        url: address.clone(),
+                        since_ms: now_ms(),
+                        on_page: true,
+                    });
+                    self.site_waiting.insert(request_id.to_owned(), (id, tool));
+                    self.changed = true;
+                    return Ok(Vec::new());
+                }
+                // What no card can allow: a closed site, or no host to name.
+                let why = host.map_or_else(
+                    || format!("The preview cannot act on the page at {address}."),
+                    |host| preview_tools::blocked(&host),
+                );
+                &Outcome::Error(why)
+            }
+            other => other,
+        };
         let answer = Answer::mcp(request_id, preview_tools::result(&id, outcome));
         Ok(vec![Effect::Send(Outbound::Answer(answer))])
     }
@@ -1072,10 +1116,15 @@ impl LiveSession {
             .position(|c| c.request_id == request_id)
             .map(|i| self.state.sites.remove(i));
         self.changed = true;
+        let on_page = card.as_ref().is_some_and(|c| c.on_page);
         let host = card.map(|c| c.host).unwrap_or_default();
         match answer {
             SiteAnswer::Deny => {
-                let why = format!("The user did not allow the preview to open {host}.");
+                let why = if on_page {
+                    format!("The user did not allow this session on {host}.")
+                } else {
+                    format!("The user did not allow the preview to open {host}.")
+                };
                 let answer =
                     Answer::mcp(request_id, preview_tools::result(&id, &Outcome::Error(why)));
                 return Ok(vec![Effect::Send(Outbound::Answer(answer))]);
@@ -1104,6 +1153,9 @@ impl LiveSession {
             .into_iter()
             .map(|(request_id, id, tool)| {
                 self.previewing.insert(request_id.clone(), id);
+                if tool.tool.acts_on_a_page() {
+                    self.page_calls.insert(request_id.clone(), tool.clone());
+                }
                 Effect::Preview {
                     request_id,
                     tab: tool.tab,
@@ -1420,6 +1472,7 @@ impl LiveSession {
         // for its run.
         self.state.sites.clear();
         self.previewing.clear();
+        self.page_calls.clear();
         self.leave_checks.clear();
         self.site_waiting.clear();
         self.allowed_hosts.clear();

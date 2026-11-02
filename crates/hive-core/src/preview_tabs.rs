@@ -198,6 +198,24 @@ pub fn may_take(view: &TabsView, named: Option<u32>) -> Result<(), String> {
     }
 }
 
+/// The address of the page a page tool would act on, when a site card could let the session act
+/// there (item 150): the tab it names, else the one that shows, by where its page is (`page_at`),
+/// else what core keeps. `None` where the session may act, where no card could allow it (a closed
+/// site, which keeps its own word), and for a tab with no address.
+pub fn refused_page(
+    view: &TabsView,
+    named: Option<u32>,
+    page_at: impl Fn(u32) -> Option<String>,
+    hosts: &Hosts,
+) -> Option<String> {
+    let id = named.or(view.shown)?;
+    let kept = view.tabs.iter().find(|tab| tab.id == id)?;
+    let at = page_at(id).unwrap_or_else(|| kept.url.clone());
+    let address = preview_tools::page_address(&at);
+    hosts.refuses(address)?;
+    (!preview_tools::is_closed(address)).then(|| address.to_owned())
+}
+
 /// Whether an `open_tab` has room, before a site card asks (7b.14 re-review 4).
 pub fn may_open(view: &TabsView) -> Result<(), String> {
     if view.tabs.len() < view.cap as usize {
@@ -531,6 +549,65 @@ mod tests {
         let c = ids.open(&mut s, P, "http://localhost:3/", false).unwrap();
         let after: Vec<u32> = ids.view(&s, P).tabs.iter().map(|t| t.id).collect();
         assert_eq!(after, [a, c]);
+    }
+
+    /// Item 150: which page a page tool would act on, and whether a card could let it.
+    #[test]
+    fn a_refused_page_is_the_tab_named_or_shown_where_its_page_is() {
+        let at = |url: &str, id: u32| TabView {
+            id,
+            url: url.to_owned(),
+        };
+        let view = TabsView {
+            tabs: vec![
+                at("https://github.com/kept", 3),
+                at("http://localhost:3000/", 5),
+                at("", 7),
+                at("https://claude.ai/x", 9),
+            ],
+            shown: Some(3),
+            cap: 8,
+            revision: 0,
+            unsaved: None,
+        };
+        let only = Hosts::Only(Default::default());
+        let none = |_: u32| None;
+        assert_eq!(
+            refused_page(&view, None, none, &only).as_deref(),
+            Some("https://github.com/kept"),
+            "the one that shows, by what core keeps"
+        );
+        assert_eq!(
+            refused_page(&view, Some(5), none, &only),
+            None,
+            "this machine"
+        );
+        assert_eq!(
+            refused_page(&view, Some(7), none, &only),
+            None,
+            "no address"
+        );
+        assert_eq!(refused_page(&view, Some(9), none, &only), None, "closed");
+        assert_eq!(
+            refused_page(&view, Some(99), none, &only),
+            None,
+            "no such tab"
+        );
+        let moved = |_: u32| Some("https://github.com/moved".to_owned());
+        assert_eq!(
+            refused_page(&view, None, moved, &only).as_deref(),
+            Some("https://github.com/moved"),
+            "where the page really is"
+        );
+        let blob = |_: u32| Some("blob:https://github.com/abc".to_owned());
+        assert_eq!(
+            refused_page(&view, None, blob, &only).as_deref(),
+            Some("https://github.com/abc"),
+            "a blob: page is the site that made it"
+        );
+        let allowed = Hosts::Only(["github.com".to_owned()].into());
+        assert_eq!(refused_page(&view, None, none, &allowed), None);
+        assert_eq!(refused_page(&view, None, none, &Hosts::Any), None);
     }
 
     fn two_tabs() -> TabsView {

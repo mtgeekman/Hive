@@ -32,6 +32,8 @@ mod phase7b14_tests;
 #[cfg(test)]
 mod phase7b15_tests;
 #[cfg(test)]
+mod phase7b16_tests;
+#[cfg(test)]
 mod phase7b1_review_tests;
 #[cfg(test)]
 mod phase7b2_tests;
@@ -379,6 +381,9 @@ pub struct SiteCard {
     pub host: String,
     pub url: String,
     pub since_ms: u64,
+    /// It asks about a page already open, which a page tool would read or act on, not one a
+    /// navigate would open (item 150).
+    pub on_page: bool,
 }
 
 /// A change a session proposed to its project's notes through the project's tools (Phase 7b.7,

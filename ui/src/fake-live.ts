@@ -517,7 +517,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
 
     askSite(session, url) {
       const current = state(session);
-      const card: SiteCard = { requestId: `site-${++serial}`, host: new URL(url).hostname, url, sinceMs: options.now - 5_000 };
+      const card: SiteCard = { requestId: `site-${++serial}`, host: new URL(url).hostname, url, sinceMs: options.now - 5_000, onPage: false };
       current.sites.push(card);
       if (current.turn.kind !== "working") current.turn = { kind: "working", sinceMs: options.now };
       emit(session);

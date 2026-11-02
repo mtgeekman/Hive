@@ -42,6 +42,11 @@ pub enum Outcome {
     },
     /// The call could not do what it asked; the model is told why.
     Error(String),
+    /// A page tool found the page it would act on is on a host the session may not act on, at
+    /// `address` (item 150): the preview's server turns this into a site card, not an answer.
+    Refused {
+        address: String,
+    },
 }
 
 /// Reads one message from the CLI to `server`.
@@ -113,6 +118,10 @@ pub fn result(id: &Value, outcome: &Outcome) -> Value {
         Outcome::Error(why) => {
             json!({"content": [{"type": "text", "text": why}], "isError": true})
         }
+        Outcome::Refused { address } => json!({
+            "content": [{"type": "text", "text": format!("The page at {address} is refused.")}],
+            "isError": true,
+        }),
     };
     ok(id, body)
 }

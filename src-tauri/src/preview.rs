@@ -597,12 +597,21 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
     } else {
         match tab_tool(&app, &hive, &project, &call.tool, &call.hosts).await {
             Some(done) => done.unwrap_or_else(Outcome::Error),
-            None => match aim(&app, &hive, &project, &call.tool, call.tab, &call.hosts).await {
-                Ok(tab) => tool(&app, &project, tab, call.tool, &call.hosts)
-                    .await
-                    .unwrap_or_else(Outcome::Error),
-                Err(e) => Outcome::Error(e),
-            },
+            None => {
+                let refused =
+                    refused_page(&app, &hive, &project, &call.tool, call.tab, &call.hosts).await;
+                match refused {
+                    Some(address) => Outcome::Refused { address },
+                    None => {
+                        match aim(&app, &hive, &project, &call.tool, call.tab, &call.hosts).await {
+                            Ok(tab) => tool(&app, &project, tab, call.tool, &call.hosts)
+                                .await
+                                .unwrap_or_else(Outcome::Error),
+                            Err(e) => Outcome::Error(e),
+                        }
+                    }
+                }
+            }
         }
     };
     if let Err(e) = hive
@@ -612,6 +621,32 @@ pub async fn run(app: AppHandle, hive: Arc<Hive>, call: PreviewCall) {
     {
         eprintln!("hive: a preview call's outcome was not taken: {e}");
     }
+}
+
+/// The page a page tool would act on, when the session may not act there and a site card could let
+/// it (item 150).
+async fn refused_page(
+    app: &AppHandle,
+    hive: &Arc<Hive>,
+    project: &str,
+    tool: &PreviewTool,
+    named: Option<u32>,
+    hosts: &Hosts,
+) -> Option<String> {
+    if !tool.acts_on_a_page() {
+        return None;
+    }
+    let key = project.to_owned();
+    let view = hive
+        .with_state(move |state| state.preview_tabs(&key))
+        .await
+        .ok()?;
+    preview_tabs::refused_page(
+        &view,
+        named,
+        |id| Some(page(app, project, id)?.url().ok()?.to_string()),
+        hosts,
+    )
 }
 
 /// Whether a navigate may take the tab it names, or the one that shows, from what it holds: the

@@ -981,7 +981,12 @@ export type SiteCard = {
 /**
  * The `mcp_message` request the call came in, which the answer goes to.
  */
-requestId: string, host: string, url: string, sinceMs: number, };
+requestId: string, host: string, url: string, sinceMs: number, 
+/**
+ * It asks about a page already open, which a page tool would read or act on, not one a
+ * navigate would open (item 150).
+ */
+onPage: boolean, };
 
 export type SiteAnswer = "deny" | "allow" | "always";
 

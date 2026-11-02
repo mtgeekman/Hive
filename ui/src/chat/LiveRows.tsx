@@ -198,7 +198,7 @@ export function CardRow({ session, card }: { session: string; card: PermissionCa
 export function SiteRow({ session, card }: { session: string; card: SiteCard }) {
   const answerSite = useHive((s) => s.answerSite);
   const now = useNow(1000);
-  const title = `Open ${card.host} in the preview?`;
+  const title = card.onPage ? `Let this session read and use ${card.host}?` : `Open ${card.host} in the preview?`;
   return (
     <section className="permission-card" aria-label={title}>
       <div className="card-head">
@@ -207,7 +207,9 @@ export function SiteRow({ session, card }: { session: string; card: SiteCard }) 
       </div>
       <pre className="card-subject mono">{card.url}</pre>
       <div className="card-why mono">
-        The session asked to open a page that is not on this computer. Allowed, it may open {card.host} until its process ends;
+        {card.onPage
+          ? `The session asked to read or use this page, open in your preview. Allowed, it may read and use every page of ${card.host}, signed in as you are and with any secrets they show, until its process ends;`
+          : `The session asked to open a page that is not on this computer. Allowed, it may open ${card.host} until its process ends;`}{" "}
         always allowed, any site but your Anthropic account's, for this session, until you stop it in the right panel.
       </div>
       <div className="card-actions">

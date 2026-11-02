@@ -41,8 +41,9 @@ pub const READ_CHARS_MAX: u32 = 100_000;
 const INSTRUCTIONS: &str = "These tools drive the preview pane beside this session in Hive, \
     which the user can see. Each project has its own tabs. Use read_page to see a page and get \
     refs for click and type; screenshot to see it drawn. They act on a page on this machine, or \
-    on a host the user allowed this session: on any other host they are refused, and navigate \
-    with the page's address asks the user. claude.ai, claude.com and anthropic.com are closed to \
+    on a host the user allowed this session. On any other host the user is asked on a card, and \
+    the call goes on once allowed, so to read a page the user has open, call read_page: no address \
+    is needed. claude.ai, claude.com and anthropic.com are closed to \
     them, whatever the user allowed: give the user such a page as a link instead, and a tab on one \
     stays as it is. The preview holds \
     tabs: list_tabs names them, each \
@@ -100,6 +101,22 @@ pub enum PreviewTool {
 pub struct Aimed {
     pub tab: Option<u32>,
     pub tool: PreviewTool,
+}
+
+impl PreviewTool {
+    /// Whether the call reads or acts on a page that is there, rather than opening one or handling
+    /// the tabs (item 150).
+    pub fn acts_on_a_page(&self) -> bool {
+        matches!(
+            self,
+            Self::ReadPage { .. }
+                | Self::Click { .. }
+                | Self::Type { .. }
+                | Self::Screenshot
+                | Self::Console { .. }
+                | Self::RunScript { .. }
+        )
+    }
 }
 
 /// The element a click or a typing goes to.

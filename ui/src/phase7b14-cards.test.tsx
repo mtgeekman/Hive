@@ -53,7 +53,7 @@ describe("a card's wait counts as it goes", () => {
   });
 
   test("a site card", async () => {
-    const card: SiteCard = { requestId: "r1", host: "example.localhost", url: "http://example.localhost/", sinceMs: START };
+    const card: SiteCard = { requestId: "r1", host: "example.localhost", url: "http://example.localhost/", sinceMs: START, onPage: false };
     render(<SiteRow session="s" card={card} />);
     await counts();
   });
