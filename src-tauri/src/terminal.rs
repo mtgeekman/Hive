@@ -81,6 +81,16 @@ pub async fn terminal_write(
     blocking(&hive, move |t| t.write(&project, data.as_bytes())).await
 }
 
+/// Types a line for the user's Run, in place of one left unsent at the prompt.
+#[tauri::command]
+pub async fn terminal_run(
+    hive: State<'_, Arc<Hive>>,
+    project: String,
+    data: String,
+) -> Result<(), String> {
+    blocking(&hive, move |t| t.run(&project, data.as_bytes())).await
+}
+
 #[tauri::command]
 pub async fn terminal_resize(
     hive: State<'_, Arc<Hive>>,

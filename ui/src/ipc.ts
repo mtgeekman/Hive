@@ -248,6 +248,8 @@ export interface Ipc {
   terminalAttach(project: string, output: TerminalOutput): Promise<number>;
   /** Types into a terminal; one write at a time, so input keeps its order. */
   terminalWrite(project: string, data: string): Promise<void>;
+  /** Types for the user's Run: in place of a line left unsent at the prompt (core's `run`). */
+  terminalRun(project: string, data: string): Promise<void>;
   terminalResize(project: string, cols: number, rows: number): Promise<void>;
   /** Ends a terminal and the console programs running in it. */
   terminalEnd(project: string): Promise<void>;
@@ -379,6 +381,7 @@ export const tauriIpc: Ipc = {
     invoke("terminal_start", { project, cwd, cols, rows, output: outputChannel(output) }),
   terminalAttach: (project, output) => invoke("terminal_attach", { project, output: outputChannel(output) }),
   terminalWrite: (project, data) => invoke("terminal_write", { project, data }),
+  terminalRun: (project, data) => invoke("terminal_run", { project, data }),
   terminalResize: (project, cols, rows) => invoke("terminal_resize", { project, cols, rows }),
   terminalEnd: (project) => invoke("terminal_end", { project }),
   terminals: () => invoke("terminals"),

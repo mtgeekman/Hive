@@ -1271,6 +1271,73 @@
   color: var(--text-muted);
 }
 
+.code-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* A shell block's Run per line: a column beside the code, one row to a line, so the highlighted
+   text stays whole and scrolls on its own. */
+.code-body {
+  display: flex;
+  align-items: flex-start;
+}
+
+.code-body pre {
+  flex: 1;
+  min-width: 0;
+}
+
+.code-runs {
+  flex: none;
+  padding: 10px 0 10px 8px;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.code-run,
+.code-run-none {
+  display: block;
+  width: 34px;
+  height: 1.65em;
+}
+
+.code-run {
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  font-size: 10px;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.code-run:hover,
+.code-run:focus-visible {
+  color: var(--text-muted);
+  background: var(--hairline);
+}
+
+.code-confirm {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.code-confirm p {
+  margin: 0 0 8px;
+}
+
+.code-confirm pre {
+  max-height: 200px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+
 .code-block pre {
   margin: 0;
   padding: 10px 14px;

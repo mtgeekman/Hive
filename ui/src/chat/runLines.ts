@@ -1,0 +1,56 @@
+// What of a reply's code block Run may type in the project's terminal (item 152). The text is the
+// model's and has been through none of the CLI's permission rules, so a line's Run only types it
+// and the user presses Enter; the block's Run presses Enter for every line, after asking.
+
+/** Labels that name a shell; a block with no label may be one too. `console` is left out: it
+ * mixes prompts with output, which are not lines to type. */
+const SHELLS = new Set(["bash", "sh", "shell", "zsh", "powershell", "pwsh", "ps1", "cmd", "bat", "batch"]);
+
+export function isShellBlock(language: string | null): boolean {
+  return language === null || SHELLS.has(language);
+}
+
+/**
+ * The first character the eye cannot check, as core's `first_unseen` in `notes.rs` judges a
+ * proposed command, so what is typed is what is seen: a control, format, line or paragraph
+ * separator or other default-ignorable character, or an emoji's presentation selector that does
+ * not follow a character shown. The UI needs the answer as it draws, so this is a copy; the two
+ * lists of test characters are the same.
+ */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+const SELECTOR = /[\u{FE0E}\u{FE0F}]/u;
+
+function unseen(c: string): boolean {
+  return !SELECTOR.test(c) && UNSEEN.test(c);
+}
+
+export function hasUnseen(line: string): boolean {
+  let before: string | null = null;
+  for (const c of line) {
+    if (unseen(c) || (SELECTOR.test(c) && (before === null || SELECTOR.test(before)))) return true;
+    before = c;
+  }
+  return false;
+}
+
+/** A block's lines, with the blank lines at its end left out. */
+export function linesOf(code: string): string[] {
+  const lines = code.split(/\r?\n/);
+  while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
+  return lines;
+}
+
+/** Whether a line gets a Run: it holds a command to type and nothing the eye cannot check. */
+export function lineRuns(line: string): boolean {
+  const text = line.trim();
+  return text !== "" && !text.startsWith("#") && !text.startsWith("//") && !hasUnseen(line);
+}
+
+/**
+ * Whether the block gets a Run for all of it: more than one line would run, and every line can be
+ * seen, comments and blank lines too, since all of them are typed, so a here-string or a
+ * continued command stays as written.
+ */
+export function blockRuns(lines: string[]): boolean {
+  return lines.filter(lineRuns).length > 1 && !lines.some(hasUnseen);
+}

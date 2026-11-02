@@ -92,6 +92,10 @@ impl Size {
     }
 }
 
+/// Between Run's Esc and its line. Measured 2026-11-02 on PowerShell: nothing between them fails
+/// and 20 ms is enough; this leaves room for a busy machine, and a click cannot feel it.
+const RUN_GAP: Duration = Duration::from_millis(50);
+
 /// Every terminal [`Terminals::start`] has started this run: part of the pillar 2 spawn
 /// counter.
 static STARTED: AtomicU64 = AtomicU64::new(0);
@@ -245,6 +249,20 @@ impl Terminals {
         writer.flush()
     }
 
+    /// Types `data` for the user's Run: in place of a line left unsent at the prompt, which
+    /// would run on with it, not after it. Esc clears PowerShell's prompt, and goes alone, a
+    /// moment ahead, since the console reads Esc and a key in one write as Alt and that key
+    /// (`RUN_GAP`). A program running in the terminal would take the Esc itself, so it goes only
+    /// when the shell is known to run none (`clears`); a program has no prompt to clear.
+    pub fn run(&self, project: &str, data: &[u8]) -> io::Result<()> {
+        let pid = self.get(project)?.pid;
+        if clears(pid.map(hive_platform::console_programs)) {
+            self.write(project, b"\x1b")?;
+            thread::sleep(RUN_GAP);
+        }
+        self.write(project, data)
+    }
+
     pub fn resize(&self, project: &str, size: Size) -> io::Result<()> {
         let term = self.get(project)?;
         match term.master.lock().as_ref() {
@@ -323,6 +341,13 @@ impl Term {
     fn running(&self) -> bool {
         self.info.lock().state == TerminalState::Running
     }
+}
+
+/// Whether Run presses Esc first: only with the shell's processes read and none below it. One
+/// that cannot be read may be running a program, which the Esc would reach, and off Windows,
+/// where none can be, the shell is not PowerShell, which is what Esc clears.
+fn clears<T>(below: Option<io::Result<Vec<T>>>) -> bool {
+    matches!(below, Some(Ok(programs)) if programs.is_empty())
 }
 
 /// The shell's command: Hive's environment minus `strip` (the Claude host's variables, as for
@@ -450,6 +475,14 @@ mod tests {
     }
 
     /// Item 95, review R8: while a start is on its way no other call waits for it.
+    #[test]
+    fn run_presses_esc_only_with_no_program_known_to_run() {
+        assert!(clears::<u32>(Some(Ok(vec![]))));
+        assert!(!clears(Some(Ok(vec![1u32]))));
+        assert!(!clears::<u32>(Some(Err(io::ErrorKind::Unsupported.into()))));
+        assert!(!clears::<u32>(None));
+    }
+
     #[test]
     fn a_start_on_its_way_holds_up_no_other_call() {
         let terms = terms();

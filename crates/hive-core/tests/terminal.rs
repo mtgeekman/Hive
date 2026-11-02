@@ -517,3 +517,61 @@ fn r4_end_returns_once_the_terminal_has_ended() {
 
     assert_ne!(terms.list()[0].state, TerminalState::Running);
 }
+
+/// Item 152 and deferred 7b.15 items 4 and 5: a line left unsent at the prompt must not run on
+/// with Run's line. Measured 2026-11-02: Esc in one write with the line does not clear it, since
+/// the console reads the pair as Alt and a key, and the held line then runs; on its own it does.
+#[test]
+fn run_clears_a_line_left_at_the_prompt() {
+    // Off Windows a shell's processes cannot be read, so Run presses no Esc there.
+    if hive_platform::console_programs(std::process::id()).is_err() {
+        return;
+    }
+    let (terms, _states) = terminals();
+    let dir = folder("run-clears");
+    let mut out = start(&terms, "p", &dir);
+    terms.write("p", say("ready").as_bytes()).unwrap();
+    assert!(out.wait_for(&terms, "hive-ready"));
+    thread::sleep(Duration::from_millis(500));
+    terms.write("p", b"echo hive\"\"-held").unwrap();
+    thread::sleep(Duration::from_millis(500));
+
+    terms.run("p", say("ran").as_bytes()).unwrap();
+
+    assert!(out.wait_for(&terms, "hive-ran"), "Run's line did not run");
+    thread::sleep(Duration::from_millis(500));
+    assert!(
+        !contains(out.drain(), b"hive-held"),
+        "the line left at the prompt ran"
+    );
+    terms.end("p").unwrap();
+}
+
+/// Run with no Enter: the line is typed and waits at the prompt, and a second Run replaces it.
+#[test]
+fn a_run_with_no_enter_is_replaced_by_the_next() {
+    if hive_platform::console_programs(std::process::id()).is_err() {
+        return;
+    }
+    let (terms, _states) = terminals();
+    let dir = folder("run-twice");
+    let mut out = start(&terms, "p", &dir);
+    terms.write("p", say("ready").as_bytes()).unwrap();
+    assert!(out.wait_for(&terms, "hive-ready"));
+    thread::sleep(Duration::from_millis(500));
+
+    terms.run("p", b"echo hive\"\"-first").unwrap();
+    thread::sleep(Duration::from_millis(500));
+    terms.run("p", say("second").as_bytes()).unwrap();
+
+    assert!(
+        out.wait_for(&terms, "hive-second"),
+        "the second Run did not run"
+    );
+    thread::sleep(Duration::from_millis(500));
+    assert!(
+        !contains(out.drain(), b"hive-first"),
+        "the first Run ran on"
+    );
+    terms.end("p").unwrap();
+}

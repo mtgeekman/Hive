@@ -248,8 +248,8 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
   // none of the CLI's permission rules, so Run only types it, whatever the project's "Run presses
   // Enter" says, and the user presses Enter in the terminal (the user, 2026-11-01).
   const toRun = change.kind === "command" ? change.after?.command : undefined;
-  // Once: with no Enter pressed, a second click would run on from the first. The store keeps it,
-  // so it outlasts a switch of tabs, and a shell that does not start gives it back.
+  // Once: the line is typed, and Typed says so. The store keeps it, so it outlasts a switch of
+  // tabs, and a shell that does not start gives it back.
   const title = proposalTitle(change);
   const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : "No such command";
   // A command shows its name, the line Run in terminal would type and what it is for, each

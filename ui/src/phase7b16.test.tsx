@@ -1,11 +1,133 @@
 // Phase 7b.16. Item 150: a site card about a page already open says what allowing it reaches.
+// Item 152: Run on a reply's code block.
 
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { SiteRow } from "./chat/LiveRows";
+import { Markdown } from "./chat/Markdown";
+import { blockRuns, hasUnseen, isShellBlock, lineRuns, linesOf } from "./chat/runLines";
 import type { SiteCard } from "./generated/core";
+import { useHive } from "./store";
+
+const PROJECT = "E:\\p";
+const fence = (language: string, body: string) => "```" + language + "\n" + body + "\n```\n";
+const show = (text: string, runIn: string | null = PROJECT) => render(<Markdown text={text} runIn={runIn} />);
+const lineButtons = () => screen.queryAllByRole("button", { name: /^Type in the terminal/ });
 
 afterEach(() => cleanup());
+
+beforeEach(() => {
+  act(() => useHive.setState({ terminalRun: null, dockOpen: false }));
+});
+
+describe("Run on a reply's code block (item 152)", () => {
+  test("a line's Run types it with no Enter, whatever is around it", () => {
+    show(fence("powershell", "  cargo test  \ncargo build"));
+    fireEvent.click(screen.getByRole("button", { name: "Type in the terminal: cargo test" }));
+    const run = useHive.getState().terminalRun;
+    expect(run?.project).toBe(PROJECT);
+    expect(run?.data).toBe("cargo test");
+    expect(useHive.getState().dockOpen).toBe(true);
+  });
+
+  test("a comment and a blank line get no Run, and the others keep their place", () => {
+    show(fence("bash", "# build it\ncargo build\n\ncargo test"));
+    expect(lineButtons().map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Type in the terminal: cargo build",
+      "Type in the terminal: cargo test",
+    ]);
+    expect(document.querySelectorAll(".code-run-none")).toHaveLength(2);
+  });
+
+  test("a block with no label has it, and code in a language does not", () => {
+    const { unmount } = show(fence("", "cargo test"));
+    expect(lineButtons()).toHaveLength(1);
+    unmount();
+    show(fence("rust", "fn main() {}"));
+    expect(lineButtons()).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Run all" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Copy/ })).toBeTruthy();
+  });
+
+  test("text with no project to run in has no Run: another Markdown, or a reply being written", () => {
+    show(fence("bash", "cargo test\ncargo build"), null);
+    expect(lineButtons()).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Run all" })).toBeNull();
+  });
+
+  test("a line holding what the eye cannot check has no Run, and the block no Run all", () => {
+    const hidden = "cargo test" + String.fromCodePoint(0x200b) + " --all";
+    show(fence("bash", `cargo build\n${hidden}\ncargo run`));
+    expect(lineButtons()).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Run all" })).toBeNull();
+  });
+
+  test("one line needs no Run all", () => {
+    show(fence("bash", "# just this\ncargo test"));
+    expect(screen.queryByRole("button", { name: "Run all" })).toBeNull();
+  });
+
+  test("Run all asks first, lists exactly the lines, and only its answer types them", () => {
+    show(fence("bash", "# build\ncargo build\n\ncargo test"));
+    fireEvent.click(screen.getByRole("button", { name: "Run all" }));
+    expect(useHive.getState().terminalRun).toBeNull();
+    const ask = within(screen.getByRole("group", { name: "Run every line" }));
+    expect(ask.getByText(/cargo build/).textContent).toBe("# build\ncargo build\n\ncargo test");
+    fireEvent.click(ask.getByRole("button", { name: "Run 4 lines" }));
+    // Each line break is an Enter, and the last line has its own.
+    expect(useHive.getState().terminalRun?.data).toBe("# build\rcargo build\r\rcargo test\r");
+    expect(screen.queryByRole("group", { name: "Run every line" })).toBeNull();
+  });
+
+  test("Cancel types nothing", () => {
+    show(fence("bash", "cargo build\ncargo test"));
+    fireEvent.click(screen.getByRole("button", { name: "Run all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(useHive.getState().terminalRun).toBeNull();
+    expect(screen.queryByRole("group", { name: "Run every line" })).toBeNull();
+  });
+});
+
+describe("what a Run may type (item 152)", () => {
+  test("the shell labels, and no label", () => {
+    for (const label of ["bash", "sh", "powershell", "pwsh", "ps1", "cmd", null]) expect(isShellBlock(label)).toBe(true);
+    for (const label of ["console", "rust", "json", "text"]) expect(isShellBlock(label)).toBe(false);
+  });
+
+  test("the characters core's check_command refuses, as its tests list them", () => {
+    for (const code of [
+      0x09, 0x1b, 0x15, 0x03, 0x7f, 0x85, 0x200b, 0x200e, 0x202e, 0x2066, 0x2069, 0xfeff, 0xad, 0x61c, 0x180e, 0x206a, 0xfff9,
+      0x600, 0x110bd, 0x1d173, 0xe0001, 0xe0041, 0xe007f, 0x2028, 0x2029, 0xe0100, 0xe01ef, 0xfe00, 0xfe0d, 0x34f, 0x115f,
+      0x1160, 0x3164, 0xffa0, 0x17b4, 0x180b, 0x2065, 0xfff0, 0xe0000, 0xe0fff,
+    ]) {
+      expect(hasUnseen(`a${String.fromCodePoint(code)}b`), code.toString(16)).toBe(true);
+    }
+  });
+
+  test("an emoji's selector after a character shown passes; one alone or in a run does not", () => {
+    const selector = String.fromCodePoint(0xfe0f);
+    expect(hasUnseen(`a${selector}`)).toBe(false);
+    expect(hasUnseen(selector)).toBe(true);
+    expect(hasUnseen(`a${selector}${selector}`)).toBe(true);
+  });
+
+  test("ordinary command text passes, non-Latin letters and paths included", () => {
+    for (const line of ['echo "ok" | Select-String -Pattern "a\\d"', "cd E:\\Development\\Hive", "echo héllo 世界"]) {
+      expect(hasUnseen(line), line).toBe(false);
+      expect(lineRuns(line), line).toBe(true);
+    }
+  });
+
+  test("the block's blank end is left out, and a blank line within it kept", () => {
+    expect(linesOf("a\r\n\r\nb\n\n  \n")).toEqual(["a", "", "b"]);
+  });
+
+  test("Run all counts lines that would run, and every line must be seen", () => {
+    expect(blockRuns(["# one", "a"])).toBe(false);
+    expect(blockRuns(["a", "", "b"])).toBe(true);
+    expect(blockRuns(["a", "b", `# ${String.fromCodePoint(0x200b)}`])).toBe(false);
+  });
+});
 
 const card = (onPage: boolean): SiteCard => ({
   requestId: "r1",

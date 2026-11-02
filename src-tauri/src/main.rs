@@ -129,6 +129,7 @@ fn main() {
                 terminal::terminal_start,
                 terminal::terminal_attach,
                 terminal::terminal_write,
+                terminal::terminal_run,
                 terminal::terminal_resize,
                 terminal::terminal_end,
                 terminal::terminals,

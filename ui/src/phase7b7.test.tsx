@@ -219,6 +219,8 @@ describe("item 44: the project's commands", () => {
     await waitFor(() => expect(fake.notesState[key("atlas")]?.pressEnter).toBe(false));
     fireEvent.click(within(again).getByRole("button", { name: "Run" }));
     await waitFor(() => expect(fake.calls).toContain(`terminalWrite ${key("atlas")} "cargo test --workspace"`));
+    // Through core's Run, which clears a line left at the prompt first (item 152).
+    expect(fake.calls).toContain(`terminalRun ${key("atlas")} "cargo test --workspace"`);
     expect(starts()).toHaveLength(1);
 
     // The dock shown again (to the hive and back) neither starts the shell nor types the run again.

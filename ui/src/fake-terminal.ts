@@ -9,6 +9,7 @@ export type FakeTerminals = {
   terminalStart(project: string, cwd: string, cols: number, rows: number, output: TerminalOutput): Promise<void>;
   terminalAttach(project: string, output: TerminalOutput): Promise<number>;
   terminalWrite(project: string, data: string): Promise<void>;
+  terminalRun(project: string, data: string): Promise<void>;
   terminalResize(project: string, cols: number, rows: number): Promise<void>;
   terminalEnd(project: string): Promise<void>;
   terminals(): Promise<TerminalInfo[]>;
@@ -90,6 +91,13 @@ export function createFakeTerminals(options: { calls: string[]; listenGate?: Pro
       const kept = encoder.encode(term.kept);
       if (kept.length > 0) output(kept);
       return kept.length;
+    },
+    async terminalRun(project, data) {
+      calls.push(`terminalRun ${project} ${JSON.stringify(data)}`);
+      const term = running(project);
+      for (const _ of term.line) out(term, "\b \b");
+      term.line = "";
+      await fake.terminalWrite(project, data);
     },
     async terminalWrite(project, data) {
       calls.push(`terminalWrite ${project} ${JSON.stringify(data)}`);

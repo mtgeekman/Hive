@@ -4,12 +4,17 @@
 // and a right click offers both (Phase 7b.6); an image is shown as a link, never fetched (pillar 3).
 
 import type { Element, ElementContent } from "hast";
-import { memo, type MouseEvent } from "react";
+import { createContext, memo, type MouseEvent, useContext, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CopyButton } from "../chrome/CopyButton";
+import { Tip } from "../chrome/Tip";
 import { useHive } from "../store";
 import { highlight, languageOf } from "./code";
+import { blockRuns, isShellBlock, lineRuns, linesOf } from "./runLines";
+
+/** The project whose terminal a block's Run types in; only a finished reply's text gives one. */
+const RunIn = createContext<string | null>(null);
 
 /** The text inside a hast element, in order. */
 function textOf(nodes: ElementContent[]): string {
@@ -22,20 +27,107 @@ function textOf(nodes: ElementContent[]): string {
 }
 
 export function CodeBlock({ code, language }: { code: string; language: string | null }) {
+  const project = useContext(RunIn);
   const html = highlight(code, language);
+  const shown = (
+    <pre>
+      {html === null ? <code>{code}</code> : <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />}
+    </pre>
+  );
+  if (project === null || !isShellBlock(language)) {
+    return (
+      <div className="code-block">
+        <div className="code-head">
+          <span className="mono">{language ?? "text"}</span>
+          <CopyButton text={code} className="code-copy" />
+        </div>
+        {shown}
+      </div>
+    );
+  }
+  return <ShellBlock project={project} code={code} language={language} shown={shown} />;
+}
+
+/**
+ * A reply's shell block (item 152): each line that holds a command has a Run, which types it and
+ * leaves Enter to the user, since the text is the model's and has been through none of the CLI's
+ * permission rules. The block's Run asks first, listing exactly the lines, and that answer is the
+ * user's Enter for each of them: a line break in what is typed runs what comes before it.
+ */
+function ShellBlock({
+  project,
+  code,
+  language,
+  shown,
+}: {
+  project: string;
+  code: string;
+  language: string | null;
+  shown: React.ReactNode;
+}) {
+  const runCommand = useHive((s) => s.runCommand);
+  const [asking, setAsking] = useState(false);
+  const lines = linesOf(code);
+  const whole = blockRuns(lines);
   return (
     <div className="code-block">
       <div className="code-head">
         <span className="mono">{language ?? "text"}</span>
-        <CopyButton text={code} className="code-copy" />
+        <span className="code-actions">
+          {whole && (
+            <Tip text="Run every line in the project's terminal. It asks first">
+              <button type="button" className="code-copy" aria-expanded={asking} onClick={() => setAsking(!asking)}>
+                Run all
+              </button>
+            </Tip>
+          )}
+          <CopyButton text={code} className="code-copy" />
+        </span>
       </div>
-      <pre>
-        {html === null ? (
-          <code>{code}</code>
-        ) : (
-          <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
-        )}
-      </pre>
+      {asking && (
+        <div className="code-confirm" role="group" aria-label="Run every line">
+          <p>
+            These lines run in the project's terminal, one after another, as if you pressed Enter on each. They came
+            from the reply, and none of the CLI's permission rules have checked them.
+          </p>
+          <pre className="mono">{lines.join("\n")}</pre>
+          <div className="card-actions">
+            <button type="button" className="button" onClick={() => setAsking(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="button accent"
+              onClick={() => {
+                setAsking(false);
+                runCommand(project, lines.join("\r"), true);
+              }}
+            >
+              Run {lines.length} lines
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="code-body">
+        <div className="code-runs">
+          {lines.map((line, i) =>
+            lineRuns(line) ? (
+              <button
+                key={i}
+                type="button"
+                className="code-run"
+                aria-label={`Type in the terminal: ${line.trim()}`}
+                onClick={() => runCommand(project, line.trim(), false)}
+              >
+                Run
+              </button>
+            ) : (
+              <span key={i} className="code-run-none" />
+            ),
+          )}
+        </div>
+        {shown}
+      </div>
     </div>
   );
 }
@@ -99,13 +191,19 @@ const components: Components = {
 
 const plugins = [remarkGfm];
 
-/** One reply text block; parsed again only when its text changes. */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+/**
+ * One reply text block; parsed again only when its text changes. `runIn`, a finished reply's
+ * project, gives its shell blocks Run; text still being written has none, since a line may not be
+ * whole yet.
+ */
+export const Markdown = memo(function Markdown({ text, runIn = null }: { text: string; runIn?: string | null }) {
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={plugins} components={components}>
-        {text}
-      </ReactMarkdown>
+      <RunIn.Provider value={runIn}>
+        <ReactMarkdown remarkPlugins={plugins} components={components}>
+          {text}
+        </ReactMarkdown>
+      </RunIn.Provider>
     </div>
   );
 });

@@ -49,6 +49,8 @@ type Instance = {
   /** Typed and not yet sent. */
   pending: string;
   sending: boolean;
+  /** Ends when what was typed has gone. */
+  drained: Promise<void>;
   /** The shell's output reaches this screen: it started the terminal or attached to it. */
   wired: boolean;
   /** The size the shell was last told, `colsxrows`; `null` when not known (after an attach). */
@@ -73,7 +75,7 @@ function instance(project: string): Promise<Instance> {
   if (!made) {
     // A link clicked in a terminal opens in the user's browser, as a transcript's does.
     made = maker((url) => useHive.getState().openLink(url)).then((screen) => {
-      const inst: Instance = { project, screen, pending: "", sending: false, wired: false, told: null, muted: false };
+      const inst: Instance = { project, screen, pending: "", sending: false, drained: Promise.resolve(), wired: false, told: null, muted: false };
       screen.onData((data) => type(inst, data));
       screen.onKey((e) => keep(screen, e));
       return inst;
@@ -112,10 +114,17 @@ function keep(screen: Screen, e: KeyboardEvent): boolean {
 /**
  * Types `data` into the project's terminal for the user (Run in terminal): in order with what the
  * screen typed. It is not the screen's answer to old output, so a replay being taken in does not
- * drop it (review F5).
+ * drop it (review F5). Core clears a line left unsent at the prompt first, so a Run never runs
+ * on with it (item 152).
  */
 export async function input(project: string, data: string): Promise<void> {
-  queue(await instance(project), data);
+  const inst = await instance(project);
+  await inst.drained;
+  try {
+    await ipc().terminalRun(project, data);
+  } catch {
+    // The terminal has ended (the dock says so), as in `send`.
+  }
 }
 
 /** What the screen typed: dropped while muted. */
@@ -126,7 +135,7 @@ function type(inst: Instance, data: string) {
 
 function queue(inst: Instance, data: string) {
   inst.pending += data;
-  if (!inst.sending) void send(inst);
+  if (!inst.sending) inst.drained = send(inst);
 }
 
 async function send(inst: Instance) {

@@ -702,6 +702,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     terminalStart: terminal.terminalStart,
     terminalAttach: terminal.terminalAttach,
     terminalWrite: terminal.terminalWrite,
+    terminalRun: terminal.terminalRun,
     terminalResize: terminal.terminalResize,
     terminalEnd: terminal.terminalEnd,
     terminals: terminal.terminals,
