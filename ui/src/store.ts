@@ -120,6 +120,7 @@ const NO_SETTINGS: Settings = {
   previewWidth: null,
   filePaneHeight: null,
   usageGoal: null,
+  optimizePrompt: null,
   artifacts: false,
   linkClick: "browser",
   openSites: [],
@@ -263,6 +264,8 @@ export type HiveStore = {
   paletteOpen: boolean;
   /** Whether the settings page is open, over whatever view is showing (Phase 7b.5). */
   settingsOpen: boolean;
+  /** The setting the page opened at, which takes the focus. */
+  settingsAt: "optimize" | null;
   /** Whether the preview pane is open beside a session (Phase 7b.5); one pane, any project. */
   previewOpen: boolean;
   /** Each project's preview tabs (Phase 7b.8, item 52), as core last gave them. */
@@ -402,6 +405,9 @@ export type HiveStore = {
   filesOpen: Record<string, string[]>;
   toggleFileFolder(project: string, folder: string): void;
   setArtifacts(on: boolean): Promise<void>;
+  setOptimizePrompt(prompt: string | null): Promise<void>;
+  /** Opens the settings page at one setting (item 165), or as it opens by itself. */
+  openSettingsAt(field: "optimize"): void;
   /** Clears the banner's notice, by its text, for this run. */
   dismissNotice(notice: string): Promise<void>;
   /** Where a plain click on a chat link opens it. */
@@ -1215,6 +1221,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     sessions: {},
     paletteOpen: false,
     settingsOpen: false,
+    settingsAt: null,
     previewOpen: false,
     previewTabs: {},
     previewTitles: {},
@@ -1561,8 +1568,12 @@ export const useHive = create<HiveStore>()((set, get) => {
       await kept(["previewTabCap"], () => ipc().setPreviewTabCap(cap));
       for (const project of Object.keys(get().previewTabs)) void get().loadPreviewTabs(project);
     },
+    openSettingsAt(field) {
+      set({ settingsAt: field });
+      get().setSettingsOpen(true);
+    },
     setSettingsOpen(settingsOpen) {
-      set({ settingsOpen });
+      set(settingsOpen ? { settingsOpen } : { settingsOpen, settingsAt: null });
       if (settingsOpen) get().loadFonts();
     },
     loadFonts() {
@@ -1616,6 +1627,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setPreviewWidth(share) {
       pick({ previewWidth: share });
       await kept(["previewWidth"], () => ipc().setPreviewWidth(share));
+    },
+    async setOptimizePrompt(prompt) {
+      pick({ optimizePrompt: prompt });
+      await kept(["optimizePrompt"], () => ipc().setOptimizePrompt(prompt));
     },
     async setArtifacts(on) {
       pick({ artifacts: on });

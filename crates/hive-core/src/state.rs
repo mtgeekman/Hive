@@ -693,6 +693,24 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Sets what the Optimize button asks (item 165); blank goes back to the default. Holds for this
+    /// run even when the file cannot be written, which the error says.
+    pub fn set_optimize_prompt(&mut self, prompt: Option<String>) -> Result<Settings, String> {
+        let prompt = prompt.filter(|text| !text.trim().is_empty());
+        if prompt
+            .as_ref()
+            .is_some_and(|text| text.len() > settings::OPTIMIZE_PROMPT_MAX)
+        {
+            return Err(format!(
+                "the prompt is longer than {} bytes",
+                settings::OPTIMIZE_PROMPT_MAX
+            ));
+        }
+        let saved = self.settings.change(|s| s.optimize_prompt = prompt);
+        saved.map_err(|e| format!("the prompt holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Sets the daily goal on the 7-day limit (item 159), or `None` for none. The change holds for
     /// this run even when the file cannot be written, which the error says.
     pub fn set_usage_goal(&mut self, goal: Option<UsageGoal>) -> Result<Settings, String> {

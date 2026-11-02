@@ -98,6 +98,7 @@ fn main() {
                 commands::list_folder,
                 commands::read_file,
                 commands::set_artifacts,
+                commands::set_optimize_prompt,
                 commands::dismiss_notice,
                 commands::set_link_click,
                 commands::installed_fonts,

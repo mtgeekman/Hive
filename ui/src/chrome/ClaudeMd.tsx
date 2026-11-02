@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
-import type { ClaudeMd, ClaudeMdKind, EditorState } from "../generated/core";
+import { type ClaudeMd, type ClaudeMdKind, DEFAULT_OPTIMIZE_PROMPT, type EditorState } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { projectFolder, useHive } from "../store";
 import { type History, historyKey, NO_HISTORY, recorded, redone, undone } from "./editHistory";
@@ -92,13 +92,53 @@ export function ClaudeMdDialog({ project, name }: { project: string; name: strin
 }
 
 /** Beside a session: the conversation stays in reach. */
-export function ClaudeMdPane({ project, name }: { project: string; name: string }) {
+export function ClaudeMdPane({ project, name, session }: { project: string; name: string; session?: string }) {
   const open = useHive((s) => s.claudeMdOpen === project);
   if (!open) return null;
-  return <Editor key={project} project={project} name={name} className="claude-md claude-md-pane" modal={false} />;
+  return <Editor key={project} project={project} name={name} className="claude-md claude-md-pane" modal={false} session={session} />;
 }
 
-function Editor({ project, name, className, modal }: { project: string; name: string; className: string; modal: boolean }) {
+/** Why Optimize cannot ask this session now, or `null` when it can: only a session at rest takes it. */
+export function optimizeBlocked(live: { process: { kind: string }; turn: { kind: string } } | undefined): string | null {
+  if (live?.process.kind !== "live") return "This session has no running process. Send it a message first.";
+  if (live.turn.kind !== "idle") return "This session is busy.";
+  return null;
+}
+
+/** The pane's Optimize button (item 165), and beside it the way to its prompt in Settings. */
+function Optimize({ session, kind }: { session: string; kind: ClaudeMdKind }) {
+  const blocked = useHive((s) => optimizeBlocked(s.live[session]));
+  const prompt = useHive((s) => s.settings?.optimizePrompt ?? DEFAULT_OPTIMIZE_PROMPT);
+  const send = useHive((s) => s.send);
+  const openSettingsAt = useHive((s) => s.openSettingsAt);
+  const [sending, setSending] = useState(false);
+  const file = kind === "project" ? "this project's CLAUDE.md" : "the global CLAUDE.md";
+  return (
+    <>
+      {blocked !== null && <span className="claude-md-ask">{blocked}</span>}
+      <Tip text="Ask this session to optimize the file. Its changes come here as cards">
+        <button
+          type="button"
+          className="button"
+          disabled={blocked !== null || sending}
+          onClick={() => {
+            setSending(true);
+            void send(session, `${prompt}\n\nThe file: ${file}.`, []).finally(() => setSending(false));
+          }}
+        >
+          Optimize
+        </button>
+      </Tip>
+      <Tip text="Change what Optimize asks, in Settings">
+        <button type="button" className="button" aria-label="Change what Optimize asks" onClick={() => openSettingsAt("optimize")}>
+          Prompt
+        </button>
+      </Tip>
+    </>
+  );
+}
+
+function Editor({ project, name, className, modal, session }: { project: string; name: string; className: string; modal: boolean; session?: string }) {
   const root = useHive((s) => projectFolder(s, project));
   const leaving = useHive((s) => s.claudeMdLeaving);
   const closeClaudeMd = useHive((s) => s.closeClaudeMd);
@@ -397,6 +437,7 @@ function Editor({ project, name, className, modal }: { project: string; name: st
         </div>
       ) : (
         <div className="card-actions">
+          {session !== undefined && <Optimize session={session} kind={kind} />}
           {file.saved && <span className="claude-md-ask">Saved</span>}
           {file.problem !== null && file.read !== null && (
             <Tip text="Read the file as it is on disk. Undo brings back what you typed">

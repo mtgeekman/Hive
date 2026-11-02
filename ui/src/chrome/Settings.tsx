@@ -7,8 +7,9 @@
 // Each choice shows at once and is kept in Hive's settings file; the fonts offered are the bundled
 // faces and those installed on the machine, listed by the shell, never fetched.
 
-import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
+import { DEFAULT_OPTIMIZE_PROMPT, OPTIMIZE_PROMPT_MAX } from "../generated/core";
 import { useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
 import "./settings.css";
@@ -98,6 +99,50 @@ function TerminalKeyRow() {
   );
 }
 
+/**
+ * What the CLAUDE.md pane's Optimize button asks (item 165). It is kept as the box is left, or the
+ * page closed, not as it is typed in, since an empty box goes back to the default.
+ */
+function OptimizePrompt() {
+  const saved = useHive((s) => s.settings?.optimizePrompt ?? null);
+  const setPrompt = useHive((s) => s.setOptimizePrompt);
+  const at = useHive((s) => s.settingsAt === "optimize");
+  const [text, setText] = useState(saved ?? DEFAULT_OPTIMIZE_PROMPT);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const keep = useRef(() => {});
+  useLayoutEffect(() => {
+    keep.current = () => {
+      const blank = text.trim() === "" || text === DEFAULT_OPTIMIZE_PROMPT;
+      const next = blank ? null : text;
+      if (next !== saved) void setPrompt(next);
+      if (text.trim() === "") setText(DEFAULT_OPTIMIZE_PROMPT);
+    };
+  });
+  useEffect(() => () => keep.current(), []);
+  useEffect(() => {
+    if (!at) return;
+    box.current?.focus();
+    box.current?.scrollIntoView?.({ block: "center" });
+  }, [at]);
+  return (
+    <section className="settings-section" aria-labelledby="settings-claude-md">
+      <h2 id="settings-claude-md">CLAUDE.md</h2>
+      <label className="settings-prompt">
+        <span>What Optimize asks the session</span>
+        <textarea
+          ref={box}
+          rows={6}
+          maxLength={OPTIMIZE_PROMPT_MAX}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => keep.current()}
+        />
+      </label>
+      <p className="settings-note">Hive adds which file the pane is showing. Empty the box to go back to the default.</p>
+    </section>
+  );
+}
+
 export function SettingsPage() {
   const settings = useHive((s) => s.settings);
   const fonts = useHive((s) => s.fonts);
@@ -119,7 +164,9 @@ export function SettingsPage() {
   const tabCap = settings?.previewTabCap ?? 8;
   const chooseProjectFolder = useHive((s) => s.chooseProjectFolder);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => {
+    if (!useHive.getState().settingsAt) heading.current?.focus();
+  }, []);
 
   const font = settings?.chatFont ?? null;
   const size = settings?.chatFontSize ?? null;
@@ -265,6 +312,8 @@ export function SettingsPage() {
             publish without asking. A session already running keeps what it started with, on or off, until its process next starts; a new session follows the switch at once.
           </p>
         </section>
+
+        <OptimizePrompt />
 
         <section className="settings-section" aria-labelledby="settings-goal">
           <h2 id="settings-goal">Usage</h2>

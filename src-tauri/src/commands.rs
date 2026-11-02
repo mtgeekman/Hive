@@ -701,6 +701,16 @@ pub async fn set_open_site(
     saved
 }
 
+/// Sets what the CLAUDE.md pane's Optimize button asks, or `None` for the default (item 165).
+#[tauri::command]
+pub async fn set_optimize_prompt(
+    hive: Hold<'_>,
+    prompt: Option<String>,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_optimize_prompt(prompt))
+        .await?
+}
+
 /// Turns the artifacts switch on or off, kept across restarts; the engine holds it at once, for
 /// the processes that start from now on. The change holds for this run even when the file cannot
 /// be written, which the error says.

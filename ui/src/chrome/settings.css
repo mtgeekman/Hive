@@ -51,6 +51,18 @@
   color: var(--text-faint);
 }
 
+.settings-prompt {
+  display: grid;
+  gap: 6px;
+}
+
+.settings-prompt textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+}
+
 .settings-note {
   margin: 4px 0 10px;
   font-size: 12.5px;

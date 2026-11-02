@@ -670,6 +670,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       previewWidth: null,
       filePaneHeight: null,
       usageGoal: null,
+      optimizePrompt: null,
       artifacts: false,
       linkClick: "browser",
       openSites: [],
@@ -1059,6 +1060,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     async readFile(root, relative) {
       fake.calls.push(`readFile ${root} ${relative}`);
       return { text: `the text of ${relative}`, fullLen: 12 + relative.length, binary: false };
+    },
+    async setOptimizePrompt(prompt) {
+      fake.calls.push(`setOptimizePrompt ${JSON.stringify(prompt)}`);
+      fake.settingsState = { ...fake.settingsState, version: 10, optimizePrompt: prompt };
+      return fake.settingsState;
     },
     async setArtifacts(on) {
       fake.calls.push(`setArtifacts ${on}`);

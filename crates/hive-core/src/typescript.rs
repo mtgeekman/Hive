@@ -162,6 +162,14 @@ pub fn typescript() -> String {
     out += &format!("export const RENDER_MODEL_VERSION = {RENDER_MODEL_VERSION};\n");
     out += &format!("export const PAGE_ITEMS = {PAGE_ITEMS};\n");
     out += &format!("export const SEARCH_HITS_MAX = {SEARCH_HITS_MAX};\n");
+    out += &format!(
+        "export const DEFAULT_OPTIMIZE_PROMPT = {:?};\n",
+        crate::settings::DEFAULT_OPTIMIZE_PROMPT
+    );
+    out += &format!(
+        "export const OPTIMIZE_PROMPT_MAX = {};\n",
+        crate::settings::OPTIMIZE_PROMPT_MAX
+    );
     out += &format!("export const RECENT_CALLS = {RECENT_CALLS};\n");
     out += &format!("export const FOCUS_NEWEST = {NEWEST};\n");
     // The attachment limits the engine checks, so the composer checks the same (review R11).

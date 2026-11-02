@@ -3,6 +3,8 @@
 export const RENDER_MODEL_VERSION = 13;
 export const PAGE_ITEMS = 50;
 export const SEARCH_HITS_MAX = 1000;
+export const DEFAULT_OPTIMIZE_PROMPT = "Please optimize this CLAUDE.md. Keep what an agent cannot work out from the code: the map of the project, the rules that are hard to derive and the decisions with their reasons. Cut what the code, the tests or the docs already say, along with history and anything stale, and check a fact against the code before keeping it. Read the file with the claude_md tools and propose your changes one section at a time.";
+export const OPTIMIZE_PROMPT_MAX = 8000;
 export const RECENT_CALLS = 10;
 export const FOCUS_NEWEST = 12;
 export const IMAGE_MAX_BYTES = 5242880;
@@ -494,7 +496,12 @@ artifacts: boolean,
 /**
  * Since version 9 (item 159): a daily goal on the 7-day limit; `None` is none.
  */
-usageGoal: UsageGoal | null, };
+usageGoal: UsageGoal | null, 
+/**
+ * Since version 10 (item 165): what the Optimize button asks; `None` is
+ * [`DEFAULT_OPTIMIZE_PROMPT`].
+ */
+optimizePrompt: string | null, };
 
 export type LinkClick = "preview" | "browser";
 

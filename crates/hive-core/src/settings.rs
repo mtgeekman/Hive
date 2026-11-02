@@ -18,7 +18,18 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 9;
+pub const SETTINGS_VERSION: u32 = 10;
+
+/// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
+/// 165). The editor's tools let it read what the user sees and propose changes on a card.
+pub const DEFAULT_OPTIMIZE_PROMPT: &str = "Please optimize this CLAUDE.md. Keep what an agent cannot \
+work out from the code: the map of the project, the rules that are hard to derive and the decisions \
+with their reasons. Cut what the code, the tests or the docs already say, along with history and \
+anything stale, and check a fact against the code before keeping it. Read the file with the \
+claude_md tools and propose your changes one section at a time.";
+
+/// The longest prompt the setting holds, in bytes.
+pub const OPTIMIZE_PROMPT_MAX: usize = 8000;
 const FILE: &str = "settings.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -112,6 +123,10 @@ pub struct Settings {
     /// Since version 9 (item 159): a daily goal on the 7-day limit; `None` is none.
     #[serde(default)]
     pub usage_goal: Option<UsageGoal>,
+    /// Since version 10 (item 165): what the Optimize button asks; `None` is
+    /// [`DEFAULT_OPTIMIZE_PROMPT`].
+    #[serde(default)]
+    pub optimize_prompt: Option<String>,
 }
 
 /// A daily goal on the 7-day limit (item 159). It only shows and warns: nothing is stopped by it.
@@ -465,7 +480,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 9);
+        assert_eq!(SETTINGS_VERSION, 10);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);
