@@ -6,7 +6,7 @@
 
 Hive doesn't reimplement Claude Code. It runs your own `claude` CLI as child processes and gives it a better front end, so your login, settings, permission rules, skills and MCP servers all work as they already do.
 
-> **Status:** version 0.1.0, in daily use by its author and still changing quickly. There are no installers or releases yet, so for now you build it from source. It is Windows only.
+> **Status:** in daily use by its author and still changing quickly. It is Windows only. Download it from [Releases](https://github.com/mtgeekman/Hive/releases), or build it from source.
 
 ## What it does
 
@@ -81,10 +81,14 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 - Windows, with the WebView2 runtime. Hive is developed on Windows 11, which includes it, and hasn't been tried on Windows 10
 - [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311 and 2.1.316, and shows a banner on any other version
-- [Rust](https://rustup.rs) with the MSVC Build Tools. The repository pins the toolchain, so run `rustup toolchain install` once in the clone
-- [Node.js](https://nodejs.org) 24
 
-### Build and run
+### Download
+
+Get `Hive-<version>.exe` from [Releases](https://github.com/mtgeekman/Hive/releases) and run it. It is a single portable file with no installer, and it keeps your layout, settings and notes in `%APPDATA%\Hive`. It isn't code-signed yet, so Windows SmartScreen may warn you the first time.
+
+### Build from source
+
+You'll also need [Rust](https://rustup.rs) with the MSVC Build Tools (the repository pins the toolchain, so run `rustup toolchain install` once in the clone) and [Node.js](https://nodejs.org) 24.
 
 ```powershell
 git clone https://github.com/mtgeekman/Hive.git
