@@ -164,6 +164,39 @@ mod config {
         assert_eq!(config["app"]["windows"][0]["dragDropEnabled"], false);
     }
 
+    /// Item 153: a window holding a child webview is no webview window to Tauri, so once a preview
+    /// page exists, a command taking one is refused and a lookup of one finds nothing: Add project
+    /// failed, and the taskbar's flash and badge went quiet. The shell asks for the `Window`, which
+    /// a preview page does not change. Names built up, so this test does not name them itself.
+    #[test]
+    fn the_shell_never_asks_for_a_webview_window() {
+        let sources = [
+            ("bench.rs", include_str!("bench.rs")),
+            ("commands.rs", include_str!("commands.rs")),
+            ("engine.rs", include_str!("engine.rs")),
+            ("hive.rs", include_str!("hive.rs")),
+            ("main_guard.rs", include_str!("main_guard.rs")),
+            ("preview.rs", include_str!("preview.rs")),
+            ("terminal.rs", include_str!("terminal.rs")),
+        ];
+        let names = [
+            concat!("Webview", "Window"),
+            concat!("get_webview", "_window"),
+            concat!("webview", "_windows"),
+        ];
+        for (file, text) in sources {
+            for name in names {
+                assert!(!text.contains(name), "{file} names {name}");
+            }
+        }
+        for name in names {
+            assert!(
+                !include_str!("main.rs").lines().any(|l| l.contains(name)),
+                "main.rs names {name}"
+            );
+        }
+    }
+
     /// 7b.13, item 104: a preview page asking for other arguments than the main window's cannot be
     /// made, so the two say the same; and naming any replaces Tauri's own, so those are named too.
     #[test]

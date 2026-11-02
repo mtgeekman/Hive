@@ -67,7 +67,7 @@ pub fn shape_window(app: &AppHandle) {
     if !enabled() || std::env::var_os("HIVE_BENCH_MAXIMIZED").is_none_or(|v| v != "1") {
         return;
     }
-    if let Some(window) = app.get_webview_window("main")
+    if let Some(window) = app.get_window("main")
         && let Ok(Some(monitor)) = window.current_monitor()
     {
         // A window that refuses is measured at its own size; the report prints the size.
@@ -93,7 +93,7 @@ fn chosen_folder(own: PathBuf, asked: Option<OsString>) -> PathBuf {
 pub fn mark_tried(app: &AppHandle) {
     if !enabled()
         && std::env::var_os(DATA_VAR).is_some_and(|dir| !dir.is_empty())
-        && let Some(window) = app.get_webview_window("main")
+        && let Some(window) = app.get_window("main")
     {
         // A title that does not take leaves a window that works, so nothing is reported.
         let _ = window.set_title("Hive (trying a build)");

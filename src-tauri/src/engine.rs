@@ -212,7 +212,7 @@ async fn read_growth(app: &AppHandle, hive: &Arc<Hive>, session: String) {
 /// Flashes the taskbar button when more sessions wait than did and the window is in the
 /// background, and keeps the badge on the button while any waits.
 fn attention(app: &AppHandle, before: u32, now: u32) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_window("main") else {
         return;
     };
     if now > before && !window.is_focused().unwrap_or(false) {

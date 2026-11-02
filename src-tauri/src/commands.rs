@@ -17,7 +17,7 @@ use hive_core::settings::{LinkClick, Settings};
 use hive_core::side_job::TaskOutput;
 use hive_core::state::{Counters, SessionPage, SkillView};
 use hive_core::transcript::open::{Payload, Streams};
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, State, Window};
 
 use crate::hive::Hive;
 
@@ -676,7 +676,7 @@ pub async fn whereabouts(hive: Hold<'_>, session: String) -> Result<Whereabouts,
 /// that remembered folder while it still exists (Phase 7b.5).
 #[tauri::command]
 pub async fn pick_folder(
-    window: WebviewWindow,
+    window: Window,
     hive: Hold<'_>,
     purpose: Option<String>,
 ) -> Result<Option<String>, String> {
