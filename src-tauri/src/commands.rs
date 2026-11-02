@@ -16,7 +16,7 @@ use hive_core::overview::{CliStatus, Overview};
 use hive_core::preview_tabs::TabsView;
 use hive_core::project_files::{FileShown, FolderList};
 use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall, UserMessage};
-use hive_core::settings::{LinkClick, Settings};
+use hive_core::settings::{LinkClick, Settings, UsageGoal};
 use hive_core::side_job::TaskOutput;
 use hive_core::state::{Counters, SessionPage, SkillView};
 use hive_core::transcript::open::{Payload, Streams};
@@ -300,6 +300,21 @@ pub async fn set_terminal_key(hive: Hold<'_>, combo: Option<String>) -> Result<S
 pub async fn set_composer_height(hive: Hold<'_>, px: Option<u32>) -> Result<Settings, String> {
     hive.with_state(move |state| state.set_composer_height(px))
         .await?
+}
+
+/// Sets the daily goal on the 7-day limit; `None` for none.
+#[tauri::command]
+pub async fn set_usage_goal(hive: Hold<'_>, goal: Option<UsageGoal>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_usage_goal(goal))
+        .await?
+}
+
+/// Flashes the taskbar for a notice, unless the window has the focus.
+#[tauri::command]
+pub fn flash_window(window: Window) {
+    if !window.is_focused().unwrap_or(false) {
+        let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    }
 }
 
 /// Keeps the file browser's height as dragged; `None` for its default.

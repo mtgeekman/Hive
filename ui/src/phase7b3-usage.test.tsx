@@ -47,6 +47,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     composerHeight: null,
     previewWidth: null,
     filePaneHeight: null,
+    usageGoal: null,
     artifacts: false,
     linkClick: "browser",
     openSites: [],

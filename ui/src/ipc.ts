@@ -37,7 +37,7 @@ import type {
   ProjectCommand,
   ProjectNotes,
   UserMessage,
-  Search, ClaudeMd, ClaudeMdKind, FileShown, FolderList,
+  Search, ClaudeMd, ClaudeMdKind, FileShown, FolderList, UsageGoal,
 } from "./generated/core";
 
 /**
@@ -178,6 +178,9 @@ export interface Ipc {
   setComposerHeight(px: number | null): Promise<Settings>;
   setPreviewWidth(share: number | null): Promise<Settings>;
   setFilePaneHeight(px: number | null): Promise<Settings>;
+  setUsageGoal(goal: UsageGoal | null): Promise<Settings>;
+  /** Flashes the taskbar for a notice, unless the window has the focus. */
+  flashWindow(): Promise<void>;
   claudeMdRead(kind: ClaudeMdKind, root: string | null): Promise<ClaudeMd>;
   /** The user's Save; refused when the file changed since `version` was read. */
   claudeMdSave(kind: ClaudeMdKind, root: string | null, text: string, version: string | null): Promise<ClaudeMd>;
@@ -352,6 +355,8 @@ export const tauriIpc: Ipc = {
   setComposerHeight: (px) => invoke("set_composer_height", { px }),
   setPreviewWidth: (share) => invoke("set_preview_width", { share }),
   setFilePaneHeight: (px) => invoke("set_file_pane_height", { px }),
+  setUsageGoal: (goal) => invoke("set_usage_goal", { goal }),
+  flashWindow: () => invoke("flash_window"),
   claudeMdRead: (kind, root) => invoke("claude_md_read", { kind, root }),
   claudeMdSave: (kind, root, text, version) => invoke("claude_md_save", { kind, root, text, version }),
   listFolder: (root, relative) => invoke("list_folder", { root, relative }),

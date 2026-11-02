@@ -15,6 +15,8 @@ export function Banners() {
   const dismissVersion = useHive((s) => s.dismissVersion);
   const dismissError = useHive((s) => s.dismissError);
   const dismissNotice = useHive((s) => s.dismissNotice);
+  const goalNotice = useHive((s) => s.goalNotice);
+  const dismissGoalNotice = useHive((s) => s.dismissGoalNotice);
 
   const version = cli.version;
   const login = cli.login;
@@ -54,6 +56,14 @@ export function Banners() {
         <div className="banner error" role="status">
           <span className="message">Hive could not check the Claude Code version: {version.reason}</span>
           <button type="button" onClick={dismissVersion}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {goalNotice !== null && (
+        <div className="banner" role="status">
+          <span className="message">{goalNotice}</span>
+          <button type="button" onClick={dismissGoalNotice}>
             Dismiss
           </button>
         </div>

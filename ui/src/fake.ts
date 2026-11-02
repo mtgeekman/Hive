@@ -663,6 +663,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       composerHeight: null,
       previewWidth: null,
       filePaneHeight: null,
+      usageGoal: null,
       artifacts: false,
       linkClick: "browser",
       openSites: [],
@@ -1014,6 +1015,14 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (share !== null && (share < 100 || share > 900)) throw `${share} is not a width the preview pane keeps (100 to 900 thousandths)`;
       fake.settingsState = { ...fake.settingsState, version: 7, previewWidth: share };
       return structuredClone(fake.settingsState);
+    },
+    async setUsageGoal(goal) {
+      fake.calls.push(`setUsageGoal ${JSON.stringify(goal)}`);
+      fake.settingsState = { ...fake.settingsState, version: 9, usageGoal: goal };
+      return structuredClone(fake.settingsState);
+    },
+    async flashWindow() {
+      fake.calls.push("flashWindow");
     },
     async setFilePaneHeight(px) {
       fake.calls.push(`setFilePaneHeight ${px}`);

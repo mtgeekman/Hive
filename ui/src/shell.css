@@ -120,6 +120,21 @@
   background: var(--coral);
 }
 
+/* A daily goal (item 159): room left today in green and what is over it in red, so wider to read. */
+.usage-bar.has-goal {
+  width: 72px;
+}
+
+.usage-bar > .usage-room {
+  inset: 0 auto 0 auto;
+  background: var(--green);
+}
+
+.usage-bar > .usage-over {
+  inset: 0 auto 0 auto;
+  background: var(--coral);
+}
+
 .chip.usage.stale .usage-bar > span {
   opacity: 0.55;
 }

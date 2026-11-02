@@ -41,7 +41,9 @@ import {
   type ProjectNotes,
   type SearchHit,
   type TabsView,
+  type UsageGoal,
 } from "./generated/core";
+import { goalNotice } from "./chrome/usageGoal";
 import { type CloseAsked, errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
 
 /** The terminal dock's height when it first opens, and the least it can be dragged to. */
@@ -116,6 +118,7 @@ const NO_SETTINGS: Settings = {
   composerHeight: null,
   previewWidth: null,
   filePaneHeight: null,
+  usageGoal: null,
   artifacts: false,
   linkClick: "browser",
   openSites: [],
@@ -384,6 +387,10 @@ export type HiveStore = {
   /** The preview pane's share of the chat's width, one for all projects; `null` for its default. */
   setPreviewWidth(share: number | null): Promise<void>;
   setFilePaneHeight(px: number | null): Promise<void>;
+  setUsageGoal(goal: UsageGoal | null): Promise<void>;
+  /** What the daily goal on the 7-day limit last told the user, until dismissed. */
+  goalNotice: string | null;
+  dismissGoalNotice(): void;
   /** The file browser's open folders by project, for this run. */
   filesOpen: Record<string, string[]>;
   toggleFileFolder(project: string, folder: string): void;
@@ -842,10 +849,19 @@ export const useHive = create<HiveStore>()((set, get) => {
     return { waiting, sideJobs };
   }
 
+  /** What the daily goal has told the user this run. */
+  const goalTold = new Set<string>();
+
   /** Takes the plan's usage a process reported: newer than any kept, and kept for the next run by core. */
   function takeUsage(usage: PlanUsage) {
     pick({ planUsage: usage });
     set({ usageFresh: true });
+    const notice = goalNotice(usage.sevenDay, get().settings?.usageGoal, Date.now(), goalTold);
+    if (notice !== null) {
+      set({ goalNotice: notice });
+      // A flash that cannot be made loses nothing: the banner says it.
+      ipc().flashWindow().catch(() => undefined);
+    }
   }
 
   /** Takes a live state unless a newer one is shown; its overlay is the reply as of then. */
@@ -1546,6 +1562,14 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setComposerHeight(px) {
       pick({ composerHeight: px });
       await kept(["composerHeight"], () => ipc().setComposerHeight(px));
+    },
+    goalNotice: null,
+    dismissGoalNotice() {
+      set({ goalNotice: null });
+    },
+    async setUsageGoal(goal) {
+      pick({ usageGoal: goal });
+      await kept(["usageGoal"], () => ipc().setUsageGoal(goal));
     },
     filesOpen: {},
     toggleFileFolder(project, folder) {

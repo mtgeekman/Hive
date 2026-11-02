@@ -109,6 +109,21 @@ pub struct Settings {
     /// the user turns it on, for all projects.
     #[serde(default)]
     pub artifacts: bool,
+    /// Since version 9 (item 159): a daily goal on the 7-day limit; `None` is none.
+    #[serde(default)]
+    pub usage_goal: Option<UsageGoal>,
+}
+
+/// A daily goal on the 7-day limit (item 159). It only shows and warns: nothing is stopped by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageGoal {
+    /// The share of the limit for each day, in percent ([`GOAL_PER_DAY`]).
+    pub per_day: u32,
+    /// Whether to tell the user when usage comes close to today's goal.
+    pub notify: bool,
+    /// How close counts, in percentage points ([`GOAL_WITHIN`]).
+    pub within: u32,
 }
 
 /// A project's preview tabs (Phase 7b.8, item 52): each tab's address, left to right, and which
@@ -182,6 +197,10 @@ pub const COMPOSER_HEIGHTS: std::ops::RangeInclusive<u32> = 52..=2000;
 pub const PREVIEW_WIDTHS: std::ops::RangeInclusive<u32> = 100..=900;
 /// The preview pane's share until the user drags it.
 pub const PREVIEW_WIDTH_DEFAULT: u32 = 450;
+/// A daily goal's share, and how close to it a notice comes, in percent and points.
+pub const GOAL_PER_DAY: std::ops::RangeInclusive<u32> = 1..=100;
+pub const GOAL_WITHIN: std::ops::RangeInclusive<u32> = 1..=50;
+
 /// The file browser's height in pixels.
 pub const FILE_PANE_HEIGHTS: std::ops::RangeInclusive<u32> = 80..=1200;
 pub const FILE_PANE_HEIGHT_DEFAULT: u32 = 240;

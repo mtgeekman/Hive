@@ -89,6 +89,8 @@ fn main() {
                 commands::set_composer_height,
                 commands::set_preview_width,
                 commands::set_file_pane_height,
+                commands::set_usage_goal,
+                commands::flash_window,
                 commands::claude_md_read,
                 commands::claude_md_save,
                 commands::list_folder,

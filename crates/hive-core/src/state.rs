@@ -33,7 +33,7 @@ use crate::render::{
 };
 use crate::settings::{
     self, CHAT_FONT_SIZES, COMPOSER_HEIGHTS, FILE_PANE_HEIGHTS, LinkClick, PREVIEW_WIDTHS,
-    Settings, SettingsStore, TERMINAL_KEY, font_problem, is_colour, key_problem,
+    Settings, SettingsStore, TERMINAL_KEY, UsageGoal, font_problem, is_colour, key_problem,
 };
 use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
@@ -661,6 +661,22 @@ impl State {
     pub fn set_artifacts(&mut self, on: bool) -> Result<Settings, String> {
         let saved = self.settings.change(|s| s.artifacts = on);
         saved.map_err(|e| format!("the switch holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Sets the daily goal on the 7-day limit (item 159), or `None` for none. The change holds for
+    /// this run even when the file cannot be written, which the error says.
+    pub fn set_usage_goal(&mut self, goal: Option<UsageGoal>) -> Result<Settings, String> {
+        if let Some(goal) = goal {
+            if !settings::GOAL_PER_DAY.contains(&goal.per_day) {
+                return Err(format!("{}% is not a share of a day's goal", goal.per_day));
+            }
+            if !settings::GOAL_WITHIN.contains(&goal.within) {
+                return Err(format!("{} is not how close a notice comes", goal.within));
+            }
+        }
+        let saved = self.settings.change(|s| s.usage_goal = goal);
+        saved.map_err(|e| format!("the goal holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 

@@ -109,6 +109,8 @@ export function SettingsPage() {
   const setLinkClick = useHive((s) => s.setLinkClick);
   const setPreviewTabCap = useHive((s) => s.setPreviewTabCap);
   const setArtifacts = useHive((s) => s.setArtifacts);
+  const setUsageGoal = useHive((s) => s.setUsageGoal);
+  const goal = useHive((s) => s.settings?.usageGoal ?? null);
   const tabCap = settings?.previewTabCap ?? 8;
   const chooseProjectFolder = useHive((s) => s.chooseProjectFolder);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -256,6 +258,46 @@ export function SettingsPage() {
           <p className="settings-note">
             Gives a session /design, /slides and the Artifact tools. Pages are private to your account until you share them. In auto mode a session can
             publish without asking. A session already running keeps what it started with, on or off, until its process next starts; a new session follows the switch at once.
+          </p>
+        </section>
+
+        <section className="settings-section" aria-labelledby="settings-goal">
+          <h2 id="settings-goal">Usage</h2>
+          <label className="settings-row">
+            <span>Daily goal on the 7-day limit, % a day</span>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={goal?.perDay ?? ""}
+              onChange={(e) => {
+                const value = e.target.valueAsNumber;
+                if (e.target.value === "" || value === 0) void setUsageGoal(null);
+                else if (Number.isInteger(value) && value >= 1 && value <= 100) void setUsageGoal({ perDay: value, notify: goal?.notify ?? false, within: goal?.within ?? 5 });
+              }}
+            />
+          </label>
+          <label className="settings-row">
+            <span>Tell me when usage comes close to the goal</span>
+            <input type="checkbox" disabled={!goal} checked={goal?.notify ?? false} onChange={(e) => goal && void setUsageGoal({ ...goal, notify: e.target.checked })} />
+          </label>
+          <label className="settings-row">
+            <span>How close, in points</span>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              disabled={!goal?.notify}
+              value={goal?.within ?? 5}
+              onChange={(e) => {
+                const value = e.target.valueAsNumber;
+                if (goal && Number.isInteger(value) && value >= 1 && value <= 50) void setUsageGoal({ ...goal, within: value });
+              }}
+            />
+          </label>
+          <p className="settings-note">
+            14% a day uses 98% of the plan in a week. The 7d bar shows what is left of today's goal in green, and what is over it in red. A day counts from when the 7-day window started, not from
+            midnight. Usage is as of the CLI's last report, after a reply in a session Hive runs, and nothing is stopped by the goal.
           </p>
         </section>
 

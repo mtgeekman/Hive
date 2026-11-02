@@ -8,6 +8,7 @@ import type { UsageWindow } from "../generated/core";
 import { useNow } from "../clock";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
+import { type GoalNow, goalNow, goalParts, goalText } from "./usageGoal";
 
 /** A share at or over this shows the bar in honey, and at or over FULL in coral. */
 export const HIGH = 0.8;
@@ -52,12 +53,15 @@ export function windowText(long: string, window: UsageWindow, seenMs: number, cu
   return parts.join(" · ");
 }
 
-function Window({ name, long, window, seenMs, current, now }: { name: string; long: string; window: UsageWindow; seenMs: number; current: boolean; now: number }) {
+function Window({ name, long, window, seenMs, current, now, goal }: { name: string; long: string; window: UsageWindow; seenMs: number; current: boolean; now: number; goal: GoalNow | null }) {
   // A window that has started again is drawn empty: what it held is gone.
   const shown = restarted(window, now) ? 0 : window.used;
   const percent = Math.round(shown * 100);
-  const text = windowText(long, window, seenMs, current, now);
-  const level = shown >= FULL ? " full" : shown >= HIGH ? " high" : "";
+  const said = windowText(long, window, seenMs, current, now);
+  const text = goal ? `${said} · ${goalText(shown, goal)}` : said;
+  // With a goal, the bar's colours are the goal's: green is room today, red is over it.
+  const level = goal ? " has-goal" : shown >= FULL ? " full" : shown >= HIGH ? " high" : "";
+  const parts = goal ? goalParts(shown, goal) : null;
   return (
     <span className="usage-window" title={text}>
       <span className="usage-name">{name}</span>
@@ -70,7 +74,9 @@ function Window({ name, long, window, seenMs, current, now }: { name: string; lo
         aria-valuenow={percent}
         aria-valuetext={text}
       >
-        <span style={{ width: `${percent}%` }} />
+        <span style={{ width: `${parts ? parts.filled : percent}%` }} />
+        {parts && parts.room > 0 && <span className="usage-room" style={{ left: `${parts.filled}%`, width: `${parts.room}%` }} />}
+        {parts && parts.over > 0 && <span className="usage-over" style={{ left: `${parts.filled}%`, width: `${parts.over}%` }} />}
       </span>
       {/* The share used beside the bar (Phase 7b.6, item 37); the meter already says it aloud. */}
       <span className="usage-percent" aria-hidden="true">{`${percent}%`}</span>
@@ -81,14 +87,15 @@ function Window({ name, long, window, seenMs, current, now }: { name: string; lo
 export function Usage() {
   const usage = useHive((s) => s.settings?.planUsage ?? null);
   const fresh = useHive((s) => s.usageFresh);
+  const goal = useHive((s) => s.settings?.usageGoal ?? null);
   const now = useNow();
   if (!usage || (!usage.fiveHour && !usage.sevenDay)) return null;
   // Read this run is not enough: an idle afternoon makes a morning's report old (review RV2).
   const current = fresh && now - usage.seenMs < STALE_MS;
   return (
     <span className={`chip usage${current ? "" : " stale"}`}>
-      {usage.fiveHour && <Window name="5h" long="5-hour" window={usage.fiveHour} seenMs={usage.seenMs} current={current} now={now} />}
-      {usage.sevenDay && <Window name="7d" long="7-day" window={usage.sevenDay} seenMs={usage.seenMs} current={current} now={now} />}
+      {usage.fiveHour && <Window name="5h" long="5-hour" window={usage.fiveHour} seenMs={usage.seenMs} current={current} now={now} goal={null} />}
+      {usage.sevenDay && <Window name="7d" long="7-day" window={usage.sevenDay} seenMs={usage.seenMs} current={current} now={now} goal={goalNow(usage.sevenDay, goal, now)} />}
     </span>
   );
 }

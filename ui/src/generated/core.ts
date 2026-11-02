@@ -488,7 +488,11 @@ previewTabCap: number | null,
  * when it next starts, may publish to claude.ai through the CLI's `Artifact` tools. Off until
  * the user turns it on, for all projects.
  */
-artifacts: boolean, };
+artifacts: boolean, 
+/**
+ * Since version 9 (item 159): a daily goal on the 7-day limit; `None` is none.
+ */
+usageGoal: UsageGoal | null, };
 
 export type LinkClick = "preview" | "browser";
 
@@ -1092,6 +1096,20 @@ startedMs: number,
 endedMs: number | null, };
 
 export type ForegroundShell = { toolUseId: string, taskId: string, };
+
+export type UsageGoal = { 
+/**
+ * The share of the limit for each day, in percent ([`GOAL_PER_DAY`]).
+ */
+perDay: number, 
+/**
+ * Whether to tell the user when usage comes close to today's goal.
+ */
+notify: boolean, 
+/**
+ * How close counts, in percentage points ([`GOAL_WITHIN`]).
+ */
+within: number, };
 
 export type ModelSpend = { model: string, micros: number, input: number, output: number, cacheRead: number, cacheCreation: number, };
 

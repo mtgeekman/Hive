@@ -6,13 +6,15 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FilePane, SourceFile } from "./chat/FilePane";
 import { ClaudeMdDialog } from "./chrome/ClaudeMd";
 import { Spend } from "./chrome/Spend";
+import { Usage } from "./chrome/Usage";
+import { goalNotice, goalNow, goalParts, goalText } from "./chrome/usageGoal";
 import { Inspector } from "./chat/Inspector";
 import { SiteRow } from "./chat/LiveRows";
 import { Markdown } from "./chat/Markdown";
 import { blockRuns, hasUnseen, isShellBlock, lineRuns, linesOf } from "./chat/runLines";
 import { ShellCommand } from "./chat/Sheet";
 import { FILE_PANE_HEIGHT_DEFAULT } from "./generated/core";
-import type { LiveState, Preview, SiteCard, ToolCall } from "./generated/core";
+import type { LiveState, Preview, SiteCard, ToolCall, UsageGoal, UsageWindow } from "./generated/core";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { previewCovered, useHive } from "./store";
@@ -470,5 +472,91 @@ describe("a project's spend (item 158)", () => {
     set({ micros: 0, models: [], counted: 0, leftOut: 4 });
     const { container } = render(<Spend project={PROJECT} />);
     expect(container.textContent).toBe("");
+  });
+});
+
+describe("a daily goal on the 7-day limit (item 159)", () => {
+  const DAY = 86_400_000;
+  const NOW = 1_800_000_000_000;
+  const goal: UsageGoal = { perDay: 14, notify: true, within: 5 };
+  /** A window in its `day`th day, half way through that day. */
+  const window = (used: number, day: number): UsageWindow => ({ used, resetsAt: Math.round((NOW + (7 - day + 0.5) * DAY) / 1000) });
+
+  test("the user's example: 14% a day, on day 4, 35% used, 56% is the goal and the gap is green", () => {
+    const today = goalNow(window(0.35, 4), goal, NOW)!;
+    expect(today).toEqual({ day: 4, share: 0.56 });
+    const parts = goalParts(0.35, today);
+    expect(parts.filled).toBeCloseTo(35);
+    expect(parts.room).toBeCloseTo(21);
+    expect(parts.over).toBe(0);
+    expect(goalText(0.35, today)).toBe("day 4, goal 56%, 21% left today");
+  });
+
+  test("over the goal, what is over shows red and there is no room", () => {
+    const today = goalNow(window(0.7, 4), goal, NOW)!;
+    const parts = goalParts(0.7, today);
+    expect(parts.filled).toBeCloseTo(56);
+    expect(parts.over).toBeCloseTo(14);
+    expect(parts.room).toBe(0);
+    expect(goalText(0.7, today)).toBe("day 4, goal 56%, 14% over");
+  });
+
+  test("a day counts from the window's start, and the goal stops at 100%", () => {
+    expect(goalNow(window(0, 1), goal, NOW)?.day).toBe(1);
+    expect(goalNow(window(0, 7), goal, NOW)).toEqual({ day: 7, share: 0.98 });
+    // The first moment and the last of a window.
+    const at = (leftMs: number) => goalNow({ used: 0, resetsAt: (NOW + leftMs) / 1000 }, goal, NOW)?.day;
+    expect(at(7 * DAY)).toBe(1);
+    expect(at(6 * DAY)).toBe(2);
+    expect(at(1000)).toBe(7);
+    expect(goalNow(window(0, 7), { ...goal, perDay: 20 }, NOW)?.share).toBe(1);
+  });
+
+  test("no goal, no reset known, or a window started again shows none", () => {
+    expect(goalNow(window(0.1, 2), null, NOW)).toBeNull();
+    expect(goalNow({ used: 0.1, resetsAt: null }, goal, NOW)).toBeNull();
+    expect(goalNow({ used: 0.1, resetsAt: NOW / 1000 - 1 }, goal, NOW)).toBeNull();
+    expect(goalNow(null, goal, NOW)).toBeNull();
+  });
+
+  test("the notice comes near the goal, again over it, each once a day, and only when asked", () => {
+    const told = new Set<string>();
+    expect(goalNotice(window(0.5, 4), goal, NOW, told)).toBeNull();
+    expect(goalNotice(window(0.52, 4), goal, NOW, told)).toBe("The 7-day limit is at 52%, close to today's goal of 56% (day 4).");
+    expect(goalNotice(window(0.53, 4), goal, NOW, told)).toBeNull();
+    expect(goalNotice(window(0.6, 4), goal, NOW, told)).toBe("The 7-day limit is at 60%, over today's goal of 56% (day 4).");
+    expect(goalNotice(window(0.61, 4), goal, NOW, told)).toBeNull();
+    // The next day raises the goal: 60% is 10 under 70%, not close.
+    expect(goalNotice(window(0.6, 5), goal, NOW, told)).toBeNull();
+    expect(goalNotice(window(0.66, 5), goal, NOW, told)).toContain("close to today's goal of 70%");
+    expect(goalNotice(window(0.9, 4), { ...goal, notify: false }, NOW, new Set())).toBeNull();
+  });
+
+  test("exactly at the goal is close, not over; the edge of `within` counts as close", () => {
+    expect(goalNotice(window(0.56, 4), goal, NOW, new Set())).toContain("close to");
+    expect(goalNotice(window(0.51, 4), goal, NOW, new Set())).toContain("close to");
+  });
+
+  const report = (used: number) => ({ fiveHour: null, sevenDay: { used, resetsAt: Math.round((Date.now() + 3.5 * DAY) / 1000) }, seenMs: Date.now() });
+
+  test("the 7d bar shows the goal's parts and says them, and the 5h bar has none", () => {
+    act(() =>
+      useHive.setState({
+        settings: { usageGoal: goal, planUsage: { ...report(0.35), fiveHour: { used: 0.1, resetsAt: null } } } as never,
+        usageFresh: true,
+      }),
+    );
+    render(<Usage />);
+    expect(document.querySelectorAll(".usage-room")).toHaveLength(1);
+    expect(document.querySelectorAll(".usage-over")).toHaveLength(0);
+    expect(screen.getByRole("meter", { name: "7-day limit" }).getAttribute("aria-valuetext")).toContain("goal 56%");
+    expect(screen.getByRole("meter", { name: "5-hour limit" }).getAttribute("aria-valuetext")).not.toContain("goal");
+  });
+
+  test("with no goal the bar is as it was", () => {
+    act(() => useHive.setState({ settings: { usageGoal: null, planUsage: report(0.9) } as never, usageFresh: true }));
+    render(<Usage />);
+    expect(document.querySelectorAll(".usage-room, .usage-over, .has-goal")).toHaveLength(0);
+    expect(document.querySelectorAll(".usage-bar.high")).toHaveLength(1);
   });
 });
