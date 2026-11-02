@@ -32,7 +32,7 @@ use crate::overview::same_path;
 
 use super::{
     Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, ERROR_CHARS,
-    Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES,
+    Finding, Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES,
     PayloadRef, Preview, Prompt, RECENT_CALLS, Reply, ReplyBlock, Report, SUBJECT_BYTES,
     SessionFacts, SideJob, Skill, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable,
 };
@@ -1996,6 +1996,27 @@ fn subject(name: &str, input: &Value) -> Option<String> {
 
 /// A tool result's summary, from the shape of its structured copy.
 fn detail(r: &ToolUseResult) -> Option<ToolDetail> {
+    if !r.findings.is_empty() || r.findings_left_out > 0 {
+        let findings = r
+            .findings
+            .iter()
+            .map(|f| Finding {
+                file: f.file.clone(),
+                line: f.line,
+                short_summary: f.short_summary.clone(),
+                summary: f.summary.clone(),
+                failure_scenario: f.failure_scenario.clone(),
+                category: f.category.clone(),
+                verdict: f.verdict.clone(),
+                outcome: f.outcome.clone(),
+            })
+            .collect();
+        return Some(ToolDetail::Findings {
+            level: r.level.clone(),
+            findings,
+            left_out: r.findings_left_out,
+        });
+    }
     if !r.answers.is_empty() {
         let answers = r
             .answers

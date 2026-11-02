@@ -533,6 +533,67 @@
   color: var(--text);
 }
 
+.findings {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 13px;
+}
+
+.finding {
+  padding: 4px 0;
+  color: var(--text-muted);
+}
+
+.finding-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.finding-head {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+}
+
+button.finding-head {
+  cursor: pointer;
+}
+
+.finding-outcome {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.finding-outcome.fixed {
+  color: var(--goal-room);
+}
+
+.finding-file {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+button.finding-file {
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.finding-body {
+  margin-top: 4px;
+}
+
 .card-actions {
   display: flex;
   flex-wrap: wrap;

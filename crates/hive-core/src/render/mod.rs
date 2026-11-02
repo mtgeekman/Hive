@@ -24,7 +24,7 @@ pub use search::{SEARCH_HITS_MAX, Search, SearchHit};
 pub const ERROR_CHARS: usize = 200;
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 12;
+pub const RENDER_MODEL_VERSION: u32 = 13;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -264,6 +264,29 @@ pub enum ToolDetail {
     },
     /// AskUserQuestion answered: each question and its answer, in the order written.
     Answers { answers: Vec<Answered> },
+    /// A review's report (ReportFindings, item 163): its level and findings, ranked as given, and
+    /// how many of them could not be read.
+    #[serde(rename_all = "camelCase")]
+    Findings {
+        level: Option<String>,
+        findings: Vec<Finding>,
+        left_out: u32,
+    },
+}
+
+/// One finding of a review's report, in the CLI's words; `None` where it does not say. `outcome`
+/// comes on a later call, once the finding has been dealt with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Finding {
+    pub file: Option<String>,
+    pub line: Option<u32>,
+    pub short_summary: Option<String>,
+    pub summary: Option<String>,
+    pub failure_scenario: Option<String>,
+    pub category: Option<String>,
+    pub verdict: Option<String>,
+    pub outcome: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

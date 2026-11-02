@@ -23,7 +23,7 @@ use crate::overview::{
 use crate::preview_tabs::{TabView, TabsView};
 use crate::render::{
     Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, Diagnostics,
-    Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, RECENT_CALLS,
+    Finding, Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, RECENT_CALLS,
     RENDER_MODEL_VERSION, Reply, ReplyBlock, Report, SEARCH_HITS_MAX, Search, SearchHit,
     SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable, UserMessage,
 };
@@ -56,6 +56,7 @@ pub fn typescript() -> String {
         ToolOutcome::decl(&cfg),
         ToolDetail::decl(&cfg),
         Answered::decl(&cfg),
+        Finding::decl(&cfg),
         Preview::decl(&cfg),
         PayloadRef::decl(&cfg),
         Command::decl(&cfg),

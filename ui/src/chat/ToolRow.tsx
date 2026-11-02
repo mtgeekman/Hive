@@ -6,7 +6,7 @@
 
 import { createContext, memo, type ReactNode, useContext } from "react";
 import { Tip } from "../chrome/Tip";
-import type { SideJob, ToolCall } from "../generated/core";
+import type { Finding, SideJob, ToolCall } from "../generated/core";
 import { processRuns, rowKey, sourceKey, useHive } from "../store";
 import { stillRunning } from "./calls";
 import { duration, headLines, relativePath, toolMeta } from "./format";
@@ -308,6 +308,104 @@ function AnswersRow({ session, call }: { session: string; call: ToolCall }) {
   );
 }
 
+/** How a later ReportFindings call says a finding went, in the row's words. */
+function outcomeWords(outcome: string): string {
+  if (outcome === "fixed") return "Fixed";
+  if (outcome === "skipped") return "Skipped";
+  if (outcome === "no_change_needed") return "Not needed";
+  return outcome;
+}
+
+/** `file` as the source sheet takes it, when it is a file inside the project. */
+function inProject(file: string, root: string | null): string | null {
+  if (!root) return null;
+  const path = relativePath(file, root).replaceAll("\\", "/");
+  const outside = /^([A-Za-z]:|\/)/.test(path) || path.split("/").includes("..");
+  return outside ? null : path;
+}
+
+/** One finding: its short summary and file, with the rest a click away. */
+function FindingRow({ session, id, found, root }: { session: string; id: string; found: Finding; root: string | null }) {
+  const [open, toggle] = useOpen(session, id, false);
+  const openSheet = useHive((s) => s.openSheet);
+  const path = found.file === null ? null : inProject(found.file, root);
+  const where = found.file === null ? null : `${path ?? found.file}${found.line === null ? "" : `:${found.line}`}`;
+  const hasMore = found.shortSummary !== null ? found.summary !== null || found.failureScenario !== null : found.failureScenario !== null;
+  return (
+    <li className="finding">
+      <div className="finding-line">
+        {hasMore ? (
+          <button type="button" className="finding-head" aria-expanded={open} onClick={toggle}>
+            {found.shortSummary ?? found.summary}
+          </button>
+        ) : (
+          <span className="finding-head">{found.shortSummary ?? found.summary}</span>
+        )}
+        {found.outcome !== null && <span className={`finding-outcome ${found.outcome}`}>{outcomeWords(found.outcome)}</span>}
+      </div>
+      {where !== null &&
+        (path !== null && root !== null ? (
+          <button type="button" className="finding-file mono" onClick={() => openSheet({ session, kind: "source", root, path })}>
+            {where}
+          </button>
+        ) : (
+          <span className="finding-file mono">{where}</span>
+        ))}
+      {open && (
+        <div className="finding-body">
+          {found.shortSummary !== null && found.summary !== null && <Markdown text={found.summary} />}
+          {found.failureScenario !== null && <Markdown text={found.failureScenario} />}
+          {(found.category !== null || found.verdict !== null) && (
+            <div className="tool-meta">{[found.category, found.verdict].filter((word) => word !== null).join(" · ")}</div>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** A review's report (item 163): its findings as ranked, each with how it went once a call says. */
+function FindingsRow({ session, call, root }: Props) {
+  const [open, toggle] = useOpen(session, call.id, true);
+  const detail = call.result?.detail;
+  if (detail?.kind !== "findings") return null;
+  const count = detail.findings.length + detail.leftOut;
+  const counted = new Map<string, number>();
+  for (const { outcome } of detail.findings) {
+    if (outcome !== null) counted.set(outcome, (counted.get(outcome) ?? 0) + 1);
+  }
+  const outcomes = [...counted].map(([outcome, n]) => `${n} ${outcomeWords(outcome).toLowerCase()}`).join(", ");
+  return (
+    <div className="tool">
+      <div className="tool-line">
+        <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+          <span className="tool-name">Review</span>{" "}
+          <span className="tool-subject">
+            {count} {count === 1 ? "finding" : "findings"}
+            {detail.level !== null && ` · ${detail.level}`}
+          </span>{" "}
+          {outcomes && <span className="tool-meta">{outcomes}</span>}
+        </button>
+        <OpenCall session={session} call={call} />
+      </div>
+      {open && (
+        <div className="tool-body">
+          <ol className="findings">
+            {detail.findings.map((found, i) => (
+              <FindingRow key={i} session={session} id={`${call.id}#finding${i}`} found={found} root={root} />
+            ))}
+          </ol>
+          {detail.leftOut > 0 && (
+            <div className="tool-meta">
+              {detail.leftOut} more could not be read. Open shows the call whole.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Output({ session, call }: { session: string; call: ToolCall }) {
   const result = call.result!;
   const key = sourceKey(session, result.text.source);
@@ -406,6 +504,8 @@ export const ToolRow = memo(function ToolRow({ session, call, root }: Props) {
       <EditRow session={session} call={call} root={root} />
     ) : call.result?.detail?.kind === "answers" ? (
       <AnswersRow session={session} call={call} />
+    ) : call.result?.detail?.kind === "findings" ? (
+      <FindingsRow session={session} call={call} root={root} />
     ) : (
       <PlainRow session={session} call={call} root={root} />
     );

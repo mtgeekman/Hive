@@ -17,6 +17,9 @@
 //! - A job that only began, in the background: an Agent launched asynchronously
 //!   (`isAsync: true`, `status: "async_launched"`; 2.1.296 does so without `run_in_background`)
 //!   or a shell run in the background (`backgroundTaskId`).
+//! - ReportFindings: `level`, and `findings`, each with `file`, `line`, `short_summary`, `summary`,
+//!   `failure_scenario`, `category`, and on some `verdict` or a later call's `outcome` (the user's
+//!   transcripts, 2.1.316, 2026-11-02).
 //! - AskUserQuestion: `questions`, and `answers`, an object from each question's text to the
 //!   answer (probe p29, 2.1.305).
 //! - A background task's id: a shell's `backgroundTaskId`, a Monitor's `taskId` (p18, p19b).
@@ -49,12 +52,30 @@ pub struct ToolUseResult {
     pub launched: bool,
     /// AskUserQuestion: each question's text and its answer, in the order written.
     pub answers: Vec<(String, String)>,
+    /// ReportFindings: the review's level.
+    pub level: Option<String>,
+    /// ReportFindings: its findings as ranked, and how many could not be read.
+    pub findings: Vec<Finding>,
+    pub findings_left_out: u32,
     /// The background task the result names (`backgroundTaskId`, else `taskId`): a shell's or a
     /// Monitor's that the call started, or one a call such as TaskStop acted on.
     pub task: Option<String>,
     /// The subagent the result names (`agentId`): an Agent call's (1,749 in the user's
     /// transcripts, 2026-10-23) or a Skill's run as a subagent (7).
     pub agent: Option<String>,
+}
+
+/// One finding of a ReportFindings call. Each is the CLI's own text, `None` when it does not say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Finding {
+    pub file: Option<String>,
+    pub line: Option<u32>,
+    pub short_summary: Option<String>,
+    pub summary: Option<String>,
+    pub failure_scenario: Option<String>,
+    pub category: Option<String>,
+    pub verdict: Option<String>,
+    pub outcome: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -250,6 +271,58 @@ impl Shape for Usage {
     }
 }
 
+impl Shape for Finding {
+    /// A finding that says nothing to show is no finding: [`Findings`] counts it.
+    fn object<'de, A: MapAccess<'de>>(mut map: A) -> Result<Option<Self>, A::Error> {
+        let mut found = Finding::default();
+        while let Some(key) = map.next_key::<String>()? {
+            let slot = match key.as_str() {
+                "line" => {
+                    found.line = map.next_value::<Lenient<u32>>()?.0;
+                    continue;
+                }
+                "file" => &mut found.file,
+                "short_summary" => &mut found.short_summary,
+                "summary" => &mut found.summary,
+                "failure_scenario" => &mut found.failure_scenario,
+                "category" => &mut found.category,
+                "verdict" => &mut found.verdict,
+                "outcome" => &mut found.outcome,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                    continue;
+                }
+            };
+            *slot = map.next_value::<Lenient<String>>()?.0;
+        }
+        let says = found.short_summary.is_some() || found.summary.is_some();
+        Ok(says.then_some(found))
+    }
+}
+
+/// ReportFindings' list: the findings that read, and a count of those that did not, so a report
+/// never looks shorter than it is.
+struct Findings {
+    read: Vec<Finding>,
+    left_out: u32,
+}
+
+impl Shape for Findings {
+    fn list<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<Option<Self>, A::Error> {
+        let mut findings = Findings {
+            read: Vec::new(),
+            left_out: 0,
+        };
+        while let Some(Lenient(item)) = seq.next_element::<Lenient<Finding>>()? {
+            match item {
+                Some(found) => findings.read.push(found),
+                None => findings.left_out += 1,
+            }
+        }
+        Ok(Some(findings))
+    }
+}
+
 /// An object of texts, such as AskUserQuestion's answers: an entry whose value is not text is
 /// skipped.
 struct Texts(Vec<(String, String)>);
@@ -333,6 +406,13 @@ impl Shape for ToolUseResult {
                     r.task = r.task.take().or(task);
                 }
                 "agentId" => r.agent = map.next_value::<Lenient<String>>()?.0,
+                "level" => r.level = map.next_value::<Lenient<String>>()?.0,
+                "findings" => {
+                    if let Some(findings) = map.next_value::<Lenient<Findings>>()?.0 {
+                        r.findings = findings.read;
+                        r.findings_left_out = findings.left_out;
+                    }
+                }
                 "answers" => {
                     r.answers = map
                         .next_value::<Lenient<Texts>>()?
@@ -422,6 +502,53 @@ mod tests {
         );
         let glob = read(json!({"filenames": [], "numFiles": 9, "truncated": false})).unwrap();
         assert_eq!((glob.files, glob.lines), (Some(9), None));
+    }
+
+    #[test]
+    fn a_report_keeps_its_findings_as_ranked_and_counts_what_did_not_read() {
+        let r = read(json!({
+            "count": 4,
+            "level": "high",
+            "findings": [
+                {"file": "a.rs", "line": 56, "short_summary": "first", "summary": "the first",
+                 "failure_scenario": "it breaks", "category": "correctness", "outcome": "fixed"},
+                {"summary": "no file or short summary", "line": "not a number", "verdict": "CONFIRMED"},
+                {"file": "no summary at all.rs"},
+                "not an object",
+            ],
+        }))
+        .unwrap();
+        assert_eq!(r.level.as_deref(), Some("high"));
+        assert_eq!(r.findings_left_out, 2);
+        assert_eq!(
+            r.findings,
+            [
+                Finding {
+                    file: Some("a.rs".into()),
+                    line: Some(56),
+                    short_summary: Some("first".into()),
+                    summary: Some("the first".into()),
+                    failure_scenario: Some("it breaks".into()),
+                    category: Some("correctness".into()),
+                    verdict: None,
+                    outcome: Some("fixed".into()),
+                },
+                Finding {
+                    summary: Some("no file or short summary".into()),
+                    verdict: Some("CONFIRMED".into()),
+                    ..Finding::default()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn findings_of_another_shape_are_no_findings() {
+        let r = read(json!({"findings": "not a list", "level": 3})).unwrap();
+        assert_eq!(
+            (r.findings.len(), r.findings_left_out, r.level),
+            (0, 0, None)
+        );
     }
 
     #[test]
