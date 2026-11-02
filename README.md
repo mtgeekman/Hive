@@ -52,6 +52,10 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 ### And also
 
 - **A built-in terminal** for each project, on `` Ctrl+` ``.
+- **Run on a code block** in a reply: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
+- **A CLAUDE.md editor** beside a session, with token estimates and undo.
+- **A file browser** in the right panel.
+- **Spend per project**, and a **daily goal** on the 7-day limit.
 - **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. Sites other than your own machine need your approval on a card.
 - **Project notes and a wiki link**, which sessions can read, and can change only if you accept.
 - **Remote Control** for a session Hive runs, so you can carry on from your phone. A permission you answer there clears from Hive at once.
@@ -60,7 +64,7 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 ## How it treats your data
 
 - **The CLI is the engine.** Hive never touches the agent loop, tools or context. It never writes Claude Code's transcripts, settings or permission rules: the CLI does every such write, and a test checks that Hive leaves those files unchanged.
-- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`.
+- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. The one exception is the CLAUDE.md editor: your own Save writes the project's `CLAUDE.md` or your global one. A session can only propose a change, which goes into the editor unsaved.
 - **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do. A page you open in the preview pane is your own browsing.
 - **Switching views costs nothing.** Changing view or project never starts or stops a process, and never parses an already read transcript again.
 
@@ -70,10 +74,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 456 ms | 800 ms |
-| Switching view | 42 ms | 50 ms |
-| Opening a session, to its newest row | 118 ms | 300 ms |
-| Memory with 10 sessions open | 235 MB | 400 MB |
+| Launch to interactive | 505 ms | 800 ms |
+| Switching view | 45 ms | 50 ms |
+| Opening a session, to its newest row | 109 ms | 300 ms |
+| Memory with 10 sessions open | 218 MB | 400 MB |
 
 ## Getting started
 
