@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FilePane, SourceFile } from "./chat/FilePane";
+import { ClaudeMdDialog } from "./chrome/ClaudeMd";
 import { Inspector } from "./chat/Inspector";
 import { SiteRow } from "./chat/LiveRows";
 import { Markdown } from "./chat/Markdown";
@@ -13,7 +14,7 @@ import { FILE_PANE_HEIGHT_DEFAULT } from "./generated/core";
 import type { LiveState, Preview, SiteCard, ToolCall } from "./generated/core";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { previewCovered, useHive } from "./store";
 
 const PROJECT = "E:\\p";
 const fence = (language: string, body: string) => "```" + language + "\n" + body + "\n```\n";
@@ -315,5 +316,116 @@ describe("the file browser (item 154)", () => {
     fake.readFile = async () => ({ text: "", fullLen: 9, binary: true });
     render(<SourceFile root={ROOT} path="a.exe" />);
     expect(await screen.findByText(/not text/)).toBeTruthy();
+  });
+});
+
+describe("the CLAUDE.md viewer and editor (item 157)", () => {
+  let fake: Fake;
+  const NAME = "p";
+  const open = () => {
+    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, overview: { tiles: [{ key: PROJECT, name: NAME, path: "E:\\p" }] } as never }));
+    return render(<ClaudeMdDialog project={PROJECT} name={NAME} />);
+  };
+  const edit = () => fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = () => screen.findByRole("textbox") as Promise<HTMLTextAreaElement>;
+  const saves = () => fake.calls.filter((c) => c.startsWith("claudeMdSave"));
+
+  beforeEach(() => {
+    fake = createFake({ now: Date.now() });
+    setIpc(fake);
+  });
+
+  test("it opens on the project's file, formatted, and toggles to its text", async () => {
+    open();
+    expect((await screen.findByRole("heading", { name: "The project" })).tagName).toBe("H1");
+    expect(screen.getByText("E:\\p\\CLAUDE.md")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    edit();
+    expect((await box()).value).toBe("# The project\n");
+    fireEvent.click(screen.getByRole("button", { name: "Formatted" }));
+    expect(screen.getByRole("heading", { name: "The project" })).toBeTruthy();
+  });
+
+  test("Save writes what was typed, with the version it read, and only when something changed", async () => {
+    open();
+    await screen.findByRole("heading", { name: "The project" });
+    edit();
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(await box(), { target: { value: "# Changed\n" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await screen.findByText("Saved");
+    expect(saves()).toEqual([`claudeMdSave project E:\\p "# Changed\\n" 1`]);
+    expect(fake.claudeMd.project.text).toBe("# Changed\n");
+    expect(save.disabled).toBe(true);
+  });
+
+  test("a file that changed on disk is refused, what was typed stays, and it can be read again", async () => {
+    open();
+    await screen.findByRole("heading", { name: "The project" });
+    edit();
+    fireEvent.change(await box(), { target: { value: "mine" } });
+    fake.claudeMd.project = { ...fake.claudeMd.project, text: "a session wrote this", version: "9" };
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("changed on disk");
+    expect((await box()).value).toBe("mine");
+    expect(fake.claudeMd.project.text).toBe("a session wrote this");
+    fireEvent.click(screen.getByRole("button", { name: "Load the file again" }));
+    await waitFor(async () => expect((await box()).value).toBe("a session wrote this"));
+  });
+
+  test("the global file is its own, a missing one says a Save makes it, and a first Save has no version", async () => {
+    open();
+    await screen.findByRole("heading", { name: "The project" });
+    fireEvent.click(screen.getByRole("tab", { name: "Global" }));
+    expect(await screen.findByText(/There is no file here yet/)).toBeTruthy();
+    edit();
+    fireEvent.change(await box(), { target: { value: "# Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved");
+    expect(saves()).toEqual([`claudeMdSave global E:\\p "# Mine" null`]);
+  });
+
+  test("typing is kept across a switch of file, and the tab says it is unsaved", async () => {
+    open();
+    await screen.findByRole("heading", { name: "The project" });
+    edit();
+    fireEvent.change(await box(), { target: { value: "unsaved" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Global" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "This project *" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("tab", { name: "This project *" }));
+    expect((await box()).value).toBe("unsaved");
+  });
+
+  test("Close with changes asks first; Keep editing keeps them and Discard closes", async () => {
+    open();
+    await screen.findByRole("heading", { name: "The project" });
+    edit();
+    fireEvent.change(await box(), { target: { value: "unsaved" } });
+    await waitFor(() => expect(useHive.getState().claudeMdDirty).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+    expect(useHive.getState().claudeMdOpen).toBe(PROJECT);
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((await box()).value).toBe("unsaved");
+    fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(useHive.getState().claudeMdOpen).toBeNull();
+    expect(saves()).toEqual([]);
+  });
+
+  test("Close with nothing changed closes, and the dialog covers a preview page", async () => {
+    open();
+    await screen.findByRole("heading", { name: "The project" });
+    expect(previewCovered(useHive.getState())).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+    expect(useHive.getState().claudeMdOpen).toBeNull();
+  });
+
+  test("the formatted view has no Run: the text is the user's, not a reply's", async () => {
+    fake.claudeMd.project = { ...fake.claudeMd.project, text: "```bash\ncargo test\n```\n" };
+    open();
+    await screen.findByRole("button", { name: /Copy/ });
+    expect(lineButtons()).toHaveLength(0);
   });
 });

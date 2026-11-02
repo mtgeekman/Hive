@@ -211,6 +211,15 @@ export type HiveStore = {
   closeNotes(): void;
   /** The project whose commands dialog is open (Phase 7b.8, item 48). */
   commandsOpen: string | null;
+  /** The CLAUDE.md dialog's project, whether it holds unsaved text, and whether it is asking to
+   * discard that text. */
+  claudeMdOpen: string | null;
+  claudeMdDirty: boolean;
+  claudeMdLeaving: boolean;
+  openClaudeMd(project: string): void;
+  setClaudeMdDirty(dirty: boolean): void;
+  /** Closes the dialog; with unsaved text it asks first, unless `discard` says it asked. */
+  closeClaudeMd(discard: boolean): void;
   openCommands(project: string): void;
   closeCommands(): void;
   /** Saves a project's notes and wiki link; what went wrong, or null. */
@@ -568,10 +577,10 @@ const previewShown = new Map<string, string>();
 /**
  * Whether something Hive draws over the window hides the preview's page, a native surface nothing
  * can be drawn over: the settings page, Ctrl K, the close dialog, an image, a link's menu (7b.6
- * review finding 9) or the commands dialog.
+ * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
 export function previewCovered(s: HiveStore): boolean {
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null;
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null;
 }
 
 /** A project's name: its tile's, else its key's last folder. */
@@ -1159,6 +1168,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     notesFailed: null,
     notesOpen: null,
     commandsOpen: null,
+    claudeMdOpen: null,
+    claudeMdDirty: false,
+    claudeMdLeaving: false,
     search: null,
     versionDismissed: false,
     sends: 0,
@@ -1614,6 +1626,16 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     closeNotes() {
       set({ notesOpen: null });
+    },
+    openClaudeMd(project) {
+      set({ claudeMdOpen: project, claudeMdLeaving: false });
+    },
+    setClaudeMdDirty(claudeMdDirty) {
+      set({ claudeMdDirty });
+    },
+    closeClaudeMd(discard) {
+      if (get().claudeMdDirty && !discard) set({ claudeMdLeaving: true });
+      else set({ claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false });
     },
     openCommands(project) {
       set({ commandsOpen: project });

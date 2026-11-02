@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use hive_core::claude_md::{ClaudeMd, ClaudeMdKind};
 use hive_core::engine::{Choice, LiveState, Outgoing, SiteAnswer, Target};
 use hive_core::focus::{Focus, Placement};
 use hive_core::layout::Cell;
@@ -306,6 +307,38 @@ pub async fn set_composer_height(hive: Hold<'_>, px: Option<u32>) -> Result<Sett
 pub async fn set_file_pane_height(hive: Hold<'_>, px: Option<u32>) -> Result<Settings, String> {
     hive.with_state(move |state| state.set_file_pane_height(px))
         .await?
+}
+
+/// Reads the project's or the global CLAUDE.md.
+#[tauri::command]
+pub async fn claude_md_read(kind: ClaudeMdKind, root: Option<String>) -> Result<ClaudeMd, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_core::claude_md::read(kind, root.as_deref().map(Path::new))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// The user's Save in the CLAUDE.md editor: pillar 1's one exception (amendment 2026-11-02).
+#[tauri::command]
+pub async fn claude_md_save(
+    kind: ClaudeMdKind,
+    root: Option<String>,
+    text: String,
+    version: Option<String>,
+) -> Result<ClaudeMd, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_core::claude_md::save(
+            kind,
+            root.as_deref().map(Path::new),
+            &text,
+            version.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 /// One folder of a project, for the file browser; `relative` is empty for the project's own.

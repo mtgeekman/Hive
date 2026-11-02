@@ -14,6 +14,7 @@
 //! every file under it is opened through `claude_paths::open`, which is read-only.
 
 pub mod cache;
+pub mod claude_md;
 pub mod claude_paths;
 pub mod engine;
 pub mod focus;

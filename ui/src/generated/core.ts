@@ -1076,6 +1076,22 @@ endedMs: number | null, };
 
 export type ForegroundShell = { toolUseId: string, taskId: string, };
 
+export type ClaudeMdKind = "project" | "global";
+
+export type ClaudeMd = { 
+/**
+ * The file's text, with line breaks as `\n` and no byte order mark; empty when there is no file.
+ */
+text: string, 
+/**
+ * Where it is, to show the user.
+ */
+path: string, 
+/**
+ * What was read, which a Save hands back; `None` when there is no file yet.
+ */
+version: string | null, };
+
 export type EntryKind = "folder" | "file" | "link";
 
 export type FolderEntry = { name: string, kind: EntryKind, };

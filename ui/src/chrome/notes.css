@@ -103,6 +103,56 @@
   overflow-y: auto;
 }
 
+.claude-md-bar {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.claude-md-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.claude-md-tabs [aria-selected="true"],
+.claude-md-tabs [aria-pressed="true"] {
+  border-color: var(--text-muted);
+  color: var(--text);
+}
+
+.claude-md-path,
+.claude-md-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+.claude-md-text,
+.claude-md-view {
+  flex: 1 1 auto;
+  height: 50vh;
+  min-height: 160px;
+  overflow: auto;
+}
+
+.claude-md-text {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  resize: none;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.claude-md-ask {
+  margin-right: auto;
+  align-self: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .commands-head {
   display: flex;
   align-items: center;

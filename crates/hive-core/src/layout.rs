@@ -551,7 +551,7 @@ fn migrate(text: &str) -> Result<Layout, Unreadable> {
 /// Whether `dir` is `root` or inside it, ignoring case (Windows paths are case-insensitive).
 /// Both are resolved first, so another spelling of a place inside the root (`..`, a short
 /// name, a link) is still inside it.
-fn inside(dir: &Path, root: &Path) -> bool {
+pub(crate) fn inside(dir: &Path, root: &Path) -> bool {
     let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
     lower(&resolve(dir)).starts_with(lower(&resolve(root)))
 }

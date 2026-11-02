@@ -11,6 +11,7 @@ import { useHive } from "../store";
 import { Composer } from "./Composer";
 import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
+import { ClaudeMdDialog } from "../chrome/ClaudeMd";
 import { CommandsDialog } from "../chrome/Commands";
 import { Tip } from "../chrome/Tip";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
@@ -190,6 +191,7 @@ export function ChatView() {
           {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
           <NotesPanel project={view.project} name={tile?.name ?? folderName(view.project)} />
           <CommandsDialog project={view.project} name={tile?.name ?? folderName(view.project)} />
+          <ClaudeMdDialog project={view.project} name={tile?.name ?? folderName(view.project)} />
         </div>
         <SearchBar session={view.session} />
         <Composer key={`composer:${view.session}`} session={view.session} />

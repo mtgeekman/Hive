@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
 import { useHive } from "../store";
+import { ClaudeMdButton } from "./ClaudeMd";
 import { CommandsButton } from "./Commands";
 import { Tip } from "./Tip";
 import "./notes.css";
@@ -69,6 +70,7 @@ export function NotesButtons({ project }: { project: string }) {
         </button>
       </Tip>
       <CommandsButton project={project} />
+      <ClaudeMdButton project={project} />
     </>
   );
 }

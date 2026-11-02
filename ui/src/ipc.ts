@@ -37,7 +37,7 @@ import type {
   ProjectCommand,
   ProjectNotes,
   UserMessage,
-  Search, FileShown, FolderList,
+  Search, ClaudeMd, ClaudeMdKind, FileShown, FolderList,
 } from "./generated/core";
 
 /**
@@ -178,6 +178,9 @@ export interface Ipc {
   setComposerHeight(px: number | null): Promise<Settings>;
   setPreviewWidth(share: number | null): Promise<Settings>;
   setFilePaneHeight(px: number | null): Promise<Settings>;
+  claudeMdRead(kind: ClaudeMdKind, root: string | null): Promise<ClaudeMd>;
+  /** The user's Save; refused when the file changed since `version` was read. */
+  claudeMdSave(kind: ClaudeMdKind, root: string | null, text: string, version: string | null): Promise<ClaudeMd>;
   /** One folder of a project; `relative` is empty for the project's own. */
   listFolder(root: string, relative: string): Promise<FolderList>;
   /** One file of a project, read-only. */
@@ -349,6 +352,8 @@ export const tauriIpc: Ipc = {
   setComposerHeight: (px) => invoke("set_composer_height", { px }),
   setPreviewWidth: (share) => invoke("set_preview_width", { share }),
   setFilePaneHeight: (px) => invoke("set_file_pane_height", { px }),
+  claudeMdRead: (kind, root) => invoke("claude_md_read", { kind, root }),
+  claudeMdSave: (kind, root, text, version) => invoke("claude_md_save", { kind, root, text, version }),
   listFolder: (root, relative) => invoke("list_folder", { root, relative }),
   readFile: (root, relative) => invoke("read_file", { root, relative }),
   setArtifacts: (on) => invoke("set_artifacts", { on }),

@@ -16,6 +16,7 @@ import { Details } from "./Details";
 import { center, CLUSTER, CORE_H, CORE_W, FIELD_W, fieldCells, fieldHeight, onField, shownIds, toCell } from "./field";
 import { Glossary } from "./Glossary";
 import { jobState, processUp, ring, sessionState, turnRuns } from "./ring";
+import { ClaudeMdDialog } from "../chrome/ClaudeMd";
 import { CommandsDialog } from "../chrome/Commands";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
 import "./focus.css";
@@ -227,6 +228,7 @@ export function FocusView({ project }: { project: string }) {
       <div className="focus-body">
         <NotesPanel project={project} name={tile.name} />
         <CommandsDialog project={project} name={tile.name} />
+        <ClaudeMdDialog project={project} name={tile.name} />
         <section className="focus-main" aria-label="Sessions">
           <div className="focus-field-wrap">
             {!focus ? (

@@ -27,7 +27,7 @@ import type {
   SearchHit,
 } from "./generated/core";
 import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
-import type { FolderEntry, TabsView } from "./generated/core";
+import type { ClaudeMd, ClaudeMdKind, FolderEntry, TabsView } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -136,6 +136,8 @@ export type Fake = Ipc & {
    * a late copy of an early line.
    */
   finishHistory(session: string, moveToStart?: string): void;
+  /** The two CLAUDE.md files by which they are; a missing one has `version` null. */
+  claudeMd: Record<ClaudeMdKind, ClaudeMd>;
   /** The file browser's folders, by their path from the project's folder; "" is its own. */
   projectFiles: Record<string, FolderEntry[]>;
   /** The session engine's half: live states, streamed text, growth, and controls for tests. */
@@ -639,6 +641,10 @@ export function createFake(options: FakeOptions = {}): Fake {
   }
 
   const fake: Fake = {
+    claudeMd: {
+      project: { text: "# The project\n", path: "E:\\p\\CLAUDE.md", version: "1" },
+      global: { text: "", path: "C:\\home\\CLAUDE.md", version: null },
+    },
     projectFiles: {},
     calls,
     live,
@@ -1013,6 +1019,16 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setFilePaneHeight ${px}`);
       fake.settingsState = { ...fake.settingsState, version: 9, filePaneHeight: px };
       return structuredClone(fake.settingsState);
+    },
+    async claudeMdRead(kind, root) {
+      fake.calls.push(`claudeMdRead ${kind} ${root}`);
+      return { ...fake.claudeMd[kind] };
+    },
+    async claudeMdSave(kind, root, text, version) {
+      fake.calls.push(`claudeMdSave ${kind} ${root} ${JSON.stringify(text)} ${version}`);
+      if (fake.claudeMd[kind].version !== version) throw "this file changed on disk since Hive read it, so nothing was saved";
+      fake.claudeMd[kind] = { ...fake.claudeMd[kind], text, version: `${Number(version ?? 0) + 1}` };
+      return { ...fake.claudeMd[kind] };
     },
     async listFolder(root, relative) {
       fake.calls.push(`listFolder ${root} ${relative}`);

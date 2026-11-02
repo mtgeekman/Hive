@@ -121,6 +121,9 @@ export function App() {
         // finds them all (Phase 7b.4).
         e.preventDefault();
         if (view.kind === "session" && !paletteOpen) useHive.getState().openSearch(view.session);
+      } else if (e.key === "Escape" && useHive.getState().claudeMdOpen !== null && !paletteOpen && !e.defaultPrevented) {
+        // The CLAUDE.md dialog sits over the window: it goes first, asking when it holds changes.
+        useHive.getState().closeClaudeMd(false);
       } else if (e.key === "Escape" && useHive.getState().commandsOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // The commands dialog sits over the window (Phase 7b.8, item 48): it goes first.
         useHive.getState().closeCommands();

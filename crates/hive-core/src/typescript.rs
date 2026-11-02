@@ -126,6 +126,8 @@ pub fn typescript() -> String {
         SentPrompt::decl(&cfg),
         LiveJob::decl(&cfg),
         ForegroundShell::decl(&cfg),
+        crate::claude_md::ClaudeMdKind::decl(&cfg),
+        crate::claude_md::ClaudeMd::decl(&cfg),
         crate::project_files::EntryKind::decl(&cfg),
         crate::project_files::FolderEntry::decl(&cfg),
         crate::project_files::FolderList::decl(&cfg),
