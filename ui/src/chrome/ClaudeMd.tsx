@@ -194,23 +194,25 @@ function Editor({ project, name, className, modal }: { project: string; name: st
   });
   // Both are read at once, so each tab can say what its file costs; never over what was typed.
   const now = useRef({ files, kind, editing });
+  // `away` is kept as the text changes, not as the editor goes: the pane and the dialog swap in one
+  // commit, and the new one reads it as it renders, before the old one's cleanup would run.
+  const discarded = useRef(false);
   useLayoutEffect(() => {
     now.current = { files, kind, editing };
+    if (!discarded.current && (dirty(files.project) || dirty(files.global))) away.set(project, now.current);
+    else away.delete(project);
   });
   useEffect(() => {
     if (root !== null && now.current.files.project.read === null) void load("project");
     if (now.current.files.global.read === null) void load("global");
   }, [root, load]);
-  // Going from view with unsaved text keeps it, here and in core; anything else is over.
-  const discarded = useRef(false);
+  // Going from view with unsaved text keeps it, in `away` and in core; anything else is over.
   const setHeld = useHive((s) => s.setClaudeMdHeld);
   useEffect(() => {
-    away.delete(project);
     setHeld(project, false);
     return () => {
       const held = now.current;
       if (!discarded.current && (dirty(held.files.project) || dirty(held.files.global))) {
-        away.set(project, held);
         setHeld(project, true);
       } else {
         void ipc().claudeMdEditor(project, null).catch(() => undefined);
@@ -386,6 +388,7 @@ function Editor({ project, name, className, modal }: { project: string; name: st
             className="button accent"
             onClick={() => {
               discarded.current = true;
+              away.delete(project);
               closeClaudeMd(true);
             }}
           >

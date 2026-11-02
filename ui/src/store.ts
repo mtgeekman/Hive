@@ -1285,9 +1285,15 @@ export const useHive = create<HiveStore>()((set, get) => {
           }),
         ),
         // The user accepted a session's change to a CLAUDE.md: to the editor, unsaved (item 161).
-        ipc().onClaudeMdEdit(({ project, file, text }) =>
-          set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdit: { project, file, text, serial: ++claudeMdEdits } }),
-        ),
+        // In another project's view it opens nothing: the button says so, and it waits for a visit.
+        ipc().onClaudeMdEdit(({ project, file, text }) => {
+          const edit = { project, file, text, serial: ++claudeMdEdits };
+          if (viewProject(get().view) === project) set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdit: edit });
+          else {
+            set({ claudeMdEdit: edit });
+            get().setClaudeMdHeld(project, true);
+          }
+        }),
         ipc().onPreviewUrl(previewLoading),
         ipc().onPreviewDriven(previewDriven),
         ipc().onPreviewTabs((project, tabs, reveal) => {

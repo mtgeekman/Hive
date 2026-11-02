@@ -58,7 +58,7 @@ export function NotesButtons({ project }: { project: string }) {
   const openLink = useHive((s) => s.openLink);
   return (
     <>
-      <Spend project={project} />
+      <Spend key={project} project={project} />
       {link && (
         <Tip text={link}>
           <button type="button" className="button" onClick={() => openLink(link)}>

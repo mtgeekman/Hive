@@ -80,7 +80,11 @@ impl Scans {
         } else {
             (known.saturating_sub(OVERLAP), cost)
         };
-        let found = last_cost(&mut file, from, len).unwrap_or(None).or(earlier);
+        // Not kept when it could not be read, or the figure it missed would never be looked for.
+        let Ok(read) = last_cost(&mut file, from, len) else {
+            return earlier;
+        };
+        let found = read.or(earlier);
         self.files.insert(path.to_owned(), (len, found.clone()));
         found
     }
@@ -126,8 +130,10 @@ fn last_cost(file: &mut File, from: u64, len: u64) -> io::Result<Option<SessionC
 
 /// Reads a project's spend. A fork's total starts from its parent's, so a fork counts what it adds
 /// beyond the family's smallest total (probed on 2.1.316, 2026-11-02; a fork is told by the first
-/// prompt line it copied). Should the parent have gone on since, the fork's own part reads low, and
-/// never counts twice; a session's own resume is the same file, so it needs nothing.
+/// prompt line it copied). That is an estimate: the file names no parent, so a family's shape is not
+/// known. A parent that went on since makes a fork read low, and a fork of a fork counts what it
+/// inherited from the fork between them (deferred/phase-07b16). A session's own resume is the same
+/// file, so it needs nothing.
 pub fn read(sessions: &[Session], scans: &mut Scans) -> ProjectSpends {
     let costs: Vec<Option<SessionCost>> = sessions.iter().map(|s| scans.cost_of(&s.file)).collect();
     add_up(sessions, &costs)

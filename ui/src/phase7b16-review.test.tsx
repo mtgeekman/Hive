@@ -3,9 +3,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FilePane } from "./chat/FilePane";
-import { ClaudeMdButton, ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
+import { ClaudeMdButton, ClaudeMdDialog, ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
+import { NotesButtons } from "./chrome/Notes";
 import { SettingsPage } from "./chrome/Settings";
 import { createFake, type Fake } from "./fake";
+import type { ProjectSpends } from "./generated/core";
 import { setIpc } from "./ipc";
 import { previewCovered, useHive } from "./store";
 
@@ -22,6 +24,7 @@ beforeEach(() => {
   setIpc(fake);
   act(() =>
     useHive.setState({
+      settingsOpen: false,
       claudeMdOpen: null,
       claudeMdDirty: false,
       claudeMdLeaving: false,
@@ -153,5 +156,74 @@ describe("finding 10: a Save's answer takes nothing typed since", () => {
     expect(box.value).toBe("sent and more");
     expect(screen.queryByText("Saved")).toBeNull();
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("re-review 1: the pane and the dialog hand over in one commit", () => {
+  test("from a session to Focus on the same project, the text and its Undo stay, and core keeps them", async () => {
+    act(() => useHive.setState({ claudeMdOpen: PROJECT }));
+    const view = render(<ClaudeMdPane project={PROJECT} name="p" />);
+    await screen.findByRole("heading", { name: "The project" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "unsaved" } });
+    await waitFor(() => expect(fake.calls.some((c) => c.startsWith("claudeMdEditor") && c.includes("unsaved"))).toBe(true));
+    view.rerender(<ClaudeMdDialog project={PROJECT} name="p" />);
+    const box = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    expect(box.value).toBe("unsaved");
+    await waitFor(() => expect(useHive.getState().claudeMdDirty).toBe(true));
+    const told = fake.calls.filter((c) => c.startsWith("claudeMdEditor"));
+    expect(told.at(-1)).toContain("unsaved");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(box.value).toBe("# The project\n");
+  });
+});
+
+describe("re-review 4: the dollars belong to the project they are for", () => {
+  test("a switch of project shows nothing of the last one's while the new one is read", async () => {
+    fake.spends[PROJECT] = { spend: { micros: 5_000_000, models: [], counted: 1, leftOut: 0 }, sessions: [] };
+    act(() => useHive.setState({ notes: {} }));
+    const view = render(<NotesButtons project={PROJECT} />);
+    expect(await screen.findByRole("button", { name: "$5.00" })).toBeTruthy();
+    let answer: (spends: ProjectSpends) => void = () => undefined;
+    fake.projectSpend = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    view.rerender(<NotesButtons project="E:\\other" />);
+    expect(screen.queryByRole("button", { name: "$5.00" })).toBeNull();
+    await act(async () => answer({ spend: { micros: 7_000_000, models: [], counted: 1, leftOut: 0 }, sessions: [] }));
+    expect(screen.getByRole("button", { name: "$7.00" })).toBeTruthy();
+  });
+});
+
+describe("re-review 6: a change accepted after the user left its project", () => {
+  test("opens no editor out of view, says so on the button, and waits for the project", async () => {
+    act(() => useHive.setState({ view: { kind: "session", project: "E:\\other", session: "t" }, claudeMdHeld: {} }));
+    let stop = () => undefined as void;
+    await act(async () => {
+      stop = useHive.getState().start();
+      await Promise.resolve();
+    });
+    act(() => fake.emitClaudeMdEdit({ project: PROJECT, file: "project", text: "# New" }));
+    const state = useHive.getState();
+    expect(state.claudeMdOpen).toBeNull();
+    expect(previewCovered(state)).toBe(false);
+    expect(state.claudeMdHeld[PROJECT]).toBe(true);
+    expect(state.claudeMdEdit?.text).toBe("# New");
+    act(() => useHive.setState({ claudeMdEdit: null, claudeMdHeld: {} }));
+    stop();
+  });
+
+  test("in view, it opens the editor as before", async () => {
+    act(() => useHive.setState({ view: { kind: "session", project: PROJECT, session: "s" } }));
+    let stop = () => undefined as void;
+    await act(async () => {
+      stop = useHive.getState().start();
+      await Promise.resolve();
+    });
+    act(() => fake.emitClaudeMdEdit({ project: PROJECT, file: "project", text: "# New" }));
+    expect(useHive.getState().claudeMdOpen).toBe(PROJECT);
+    act(() => useHive.setState({ claudeMdOpen: null, claudeMdEdit: null, claudeMdHeld: {} }));
+    stop();
   });
 });

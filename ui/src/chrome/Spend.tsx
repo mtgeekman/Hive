@@ -91,7 +91,7 @@ export function Spend({ project }: { project: string }) {
           )}
           <p>
             {plural(spend.counted, "session")} counted
-            {spend.leftOut > 0 ? `, ${spend.leftOut} left out: the CLI that wrote them wrote no figure.` : "."} A fork counts what it adds beyond its parent.
+            {spend.leftOut > 0 ? `, ${spend.leftOut} left out: the CLI that wrote them wrote no figure.` : "."} A fork counts about what it adds beyond its parent.
           </p>
         </div>
       )}
