@@ -46,6 +46,7 @@ function refusedState(session: string, patch: Partial<LiveState>): LiveState {
     spendUsd: 0,
     turns: 0,
     jobs: [],
+    foreground: [],
     overlay: null,
     notice: null,
     info: null,

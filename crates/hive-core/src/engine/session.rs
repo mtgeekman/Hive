@@ -14,9 +14,9 @@ use serde_json::Value;
 
 use super::pool::Slot;
 use super::{
-    Choice, Decision, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard, Process,
-    ProposalCard, Proposed, Question, Refusal, Remote, SentPrompt, SessionInfo, SiteAnswer,
-    SiteCard, TextDelta, Turn,
+    Choice, Decision, ForegroundShell, LiveJob, LiveState, Overlay, OverlayBlock, PermissionCard,
+    Process, ProposalCard, Proposed, Question, Refusal, Remote, SentPrompt, SessionInfo,
+    SiteAnswer, SiteCard, TextDelta, Turn,
 };
 use crate::host_server;
 use crate::notes;
@@ -1224,6 +1224,7 @@ impl LiveSession {
                 task_id, status, ..
             }) => {
                 self.set_job(&task_id, job_state(status.as_deref().unwrap_or("")));
+                self.state.foreground.retain(|f| f.task_id != task_id);
                 self.follow(now);
             }
             System::BridgeState(bridge) if ENDS_REMOTE.contains(&bridge.state.as_str()) => {
@@ -1277,8 +1278,26 @@ impl LiveSession {
     }
 
     fn task_started(&mut self, task: TaskStarted) {
-        // A foreground shell past a few seconds also reports a task; only background shells and
-        // subagents are side jobs (the render model's rule).
+        // A foreground shell past a few seconds also reports a task, whose id names the file its
+        // output grows in (item 156, seen on 2.1.316, 2026-11-02). It is no side job: only
+        // background shells and subagents are (the render model's rule). A subagent's own is left
+        // out, as its side jobs are below.
+        if task.task_type.as_deref() == Some("local_bash")
+            && task.is_backgrounded == Some(false)
+            && task.owned_by_subagent != Some(true)
+            && let Some(tool_use_id) = task.tool_use_id.clone()
+            && !self
+                .state
+                .foreground
+                .iter()
+                .any(|f| f.task_id == task.task_id)
+        {
+            self.state.foreground.push(ForegroundShell {
+                tool_use_id,
+                task_id: task.task_id,
+            });
+            return;
+        }
         let kind = match task.task_type.as_deref() {
             Some("local_agent") => "agent",
             Some("local_bash") if task.is_backgrounded == Some(true) => "shell",
@@ -1497,6 +1516,7 @@ impl LiveSession {
         self.remote_unanswered_notice = None;
         self.remote_lost_notice = None;
         // Its side jobs ran in its process tree, which is gone now (review R3).
+        self.state.foreground.clear();
         for job in &mut self.state.jobs {
             if job.state == "started" {
                 job.state = "stopped".to_owned();

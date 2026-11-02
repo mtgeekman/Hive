@@ -169,6 +169,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       spendUsd: 0,
       turns: 0,
       jobs: [],
+      foreground: [],
       overlay: null,
       notice: null,
       refused: null,

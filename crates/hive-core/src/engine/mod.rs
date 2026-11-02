@@ -340,6 +340,9 @@ pub struct LiveState {
     pub turns: u32,
     /// Side jobs started this run (subagents and background shells), from the task lines.
     pub jobs: Vec<LiveJob>,
+    /// Foreground shell calls running now that the CLI has given a task, whose output grows in
+    /// the task's file until the call ends (item 156). No side jobs: nothing lists them.
+    pub foreground: Vec<ForegroundShell>,
     /// The reply being written.
     pub overlay: Option<Overlay>,
     /// What went wrong last: a request that got no answer, a process that ended, a resume
@@ -492,6 +495,7 @@ impl LiveState {
             spend_usd: 0.0,
             turns: 0,
             jobs: Vec::new(),
+            foreground: Vec::new(),
             overlay: None,
             notice: None,
             refused: None,
@@ -618,6 +622,14 @@ pub struct SentPrompt {
     pub sent_ms: u64,
     /// Sent while a turn ran: it joins that turn (probe p23).
     pub joined_turn: bool,
+}
+
+/// A foreground shell call and the task naming its output file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ForegroundShell {
+    pub tool_use_id: String,
+    pub task_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

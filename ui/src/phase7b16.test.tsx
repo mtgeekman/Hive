@@ -3,10 +3,14 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { Inspector } from "./chat/Inspector";
 import { SiteRow } from "./chat/LiveRows";
 import { Markdown } from "./chat/Markdown";
 import { blockRuns, hasUnseen, isShellBlock, lineRuns, linesOf } from "./chat/runLines";
-import type { SiteCard } from "./generated/core";
+import { ShellCommand } from "./chat/Sheet";
+import type { LiveState, Preview, SiteCard, ToolCall } from "./generated/core";
+import { createFake, type Fake } from "./fake";
+import { setIpc } from "./ipc";
 import { useHive } from "./store";
 
 const PROJECT = "E:\\p";
@@ -152,5 +156,64 @@ describe("a site card (item 150)", () => {
     const row = screen.getByRole("region", { name: "Open example.localhost in the preview?" });
     expect(row.textContent).toContain("asked to open a page");
     expect(row.textContent).not.toContain("signed in");
+  });
+});
+
+describe("a shell's sheet and a running call (items 155 and 156)", () => {
+  const CALL = "toolu_a";
+  let fake: Fake;
+  const LONG = "$env:PATH = 'a;b;c'\ncargo test --workspace --no-fail-fast";
+  const inputOf = (input: unknown): Preview => {
+    const text = JSON.stringify(input);
+    return { text, fullLen: text.length, source: { offset: 0, len: text.length, block: 0 } } as unknown as Preview;
+  };
+  const running = (id: string, input: Preview): ToolCall =>
+    ({ id, name: "Bash", input, subject: "$env:PATH", time: null, result: null, job: null, jobState: null, reports: [] }) as unknown as ToolCall;
+  const liveWith = (foreground: { toolUseId: string; taskId: string }[]) =>
+    act(() => useHive.setState({ live: { s: { foreground, decisions: [] } as unknown as LiveState } }));
+
+  beforeEach(() => {
+    fake = createFake({ now: Date.now() });
+    setIpc(fake);
+    fake.taskOutput = async () => ({ text: "tick 1\n", from: 0, to: 7, cut: false });
+  });
+
+  test("the shell's sheet shows the whole command, every line, once its call is read", async () => {
+    fake.toolCall = async () => running(CALL, inputOf({ command: LONG }));
+    render(<ShellCommand session="s" call={CALL} />);
+    const block = await screen.findByRole("group", { name: "Command" });
+    expect(block.querySelector("pre")?.textContent).toBe(LONG);
+    expect(within(block).getByRole("button", { name: "Copy command" })).toBeTruthy();
+  });
+
+  test("a call not in the transcript yet shows nothing, and is asked for again as the session grows", async () => {
+    let asked = 0;
+    fake.toolCall = async () => {
+      asked += 1;
+      if (asked === 1) throw "there is no such call";
+      return running(CALL, inputOf({ command: LONG }));
+    };
+    render(<ShellCommand session="s" call={CALL} />);
+    await act(async () => {});
+    expect(screen.queryByRole("group", { name: "Command" })).toBeNull();
+    act(() => useHive.setState({ sessions: { s: { items: [] } as never } }));
+    expect(await screen.findByRole("group", { name: "Command" })).toBeTruthy();
+  });
+
+  test("a running call with a task follows its output; with none it says what it always did", async () => {
+    fake.toolCall = async () => running(CALL, inputOf({ command: "sleep 9" }));
+    liveWith([]);
+    render(<Inspector session="s" id={CALL} root={null} />);
+    expect(await screen.findByText("No result has been written yet.")).toBeTruthy();
+    liveWith([{ toolUseId: CALL, taskId: "t1" }]);
+    expect(await screen.findByText(/tick 1/)).toBeTruthy();
+    expect(screen.queryByText("No result has been written yet.")).toBeNull();
+  });
+
+  test("another call's task is not followed", async () => {
+    fake.toolCall = async () => running(CALL, inputOf({ command: "sleep 9" }));
+    liveWith([{ toolUseId: "toolu_other", taskId: "t9" }]);
+    render(<Inspector session="s" id={CALL} root={null} />);
+    expect(await screen.findByText("No result has been written yet.")).toBeTruthy();
   });
 });

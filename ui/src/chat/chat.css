@@ -554,6 +554,28 @@
   padding: 12px 24px 24px;
 }
 
+/* A shell's whole command above its output: wrapped, every line of it, and scrolled when long. */
+.sheet-command {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+}
+
+.sheet-command pre {
+  flex: 1;
+  min-width: 0;
+  max-height: 160px;
+  margin: 0;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
 /* A subagent's transcript fills the sheet as the conversation fills the chat. */
 .sheet-conversation {
   flex: 1 1 0;

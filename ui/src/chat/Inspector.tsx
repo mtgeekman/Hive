@@ -12,6 +12,7 @@ import { sourceKey, useHive } from "../store";
 import { frontMatter, type Layout, layoutOf, mcpName, shapeOf, stillRunning } from "./calls";
 import { duration, relativePath, span } from "./format";
 import { CodeBlock, Markdown } from "./Markdown";
+import { ShellOutput } from "./ShellOutput";
 import { PatchLines, utf8Bytes } from "./ToolRow";
 import { Thumbnails } from "./Images";
 
@@ -54,7 +55,7 @@ function languageOfFile(path: string): string | null {
 }
 
 /** A preview's whole text: the preview itself when it was not cut, else read from disk. */
-function useWhole(session: string, preview: Preview | null): { text: string | null; problem: string | null } {
+export function useWhole(session: string, preview: Preview | null): { text: string | null; problem: string | null } {
   const key = preview ? sourceKey(session, preview.source) : "";
   const whole = useHive((s) => (preview ? s.payloads[key] : undefined));
   const load = useHive((s) => s.loadPayload);
@@ -382,6 +383,10 @@ function pretty(raw: string | null): string | null {
 
 function Body({ session, call, root }: { session: string; call: ToolCall; root: string | null }) {
   const layout = layoutOf(call.name);
+  // A running foreground shell's output as it grows (item 156). The CLI removes the file as the
+  // call ends, and the result then takes over. The file is no documented interface: with no task
+  // known, as for the first seconds of a call, this says what it always did.
+  const task = useHive((s) => s.live[session]?.foreground.find((f) => f.toolUseId === call.id)?.taskId);
   const request = useWhole(session, call.input);
   const response = useWhole(session, call.result?.text ?? null);
   let input: Record<string, unknown> | null = null;
@@ -409,7 +414,9 @@ function Body({ session, call, root }: { session: string; call: ToolCall; root: 
         )}
       </Section>
       <Section title="Response" copy={response.text}>
-        {call.result === null ? (
+        {call.result === null && task !== undefined ? (
+          <ShellOutput key={task} session={session} task={task} running />
+        ) : call.result === null ? (
           <p className="sheet-empty">No result has been written yet.</p>
         ) : response.problem ? (
           <p className="tool-error">Hive could not read the response: {response.problem}</p>

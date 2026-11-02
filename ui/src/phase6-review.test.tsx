@@ -205,6 +205,7 @@ describe("phase 6 review", () => {
       spendUsd: 0,
       turns: 0,
       jobs: [],
+      foreground: [],
       overlay: null,
       notice: null,
       refused: null,

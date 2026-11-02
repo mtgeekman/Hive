@@ -98,3 +98,74 @@ fn r3_side_jobs_stop_when_their_process_ends() {
     t.exited(None, now);
     assert_eq!(t.state.jobs[0].state, "stopped");
 }
+
+/// Item 156: p14's `task_started` for a foreground shell, as recorded on 2.1.316.
+fn foreground(task: &str, call: &str, extra: serde_json::Value) -> hive_protocol::Event {
+    let mut line = json!({"type": "system", "subtype": "task_started", "task_id": task,
+        "tool_use_id": call, "description": "Sleep 20 seconds then echo finished",
+        "is_backgrounded": false, "task_type": "local_bash"});
+    line.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    parse(&line.to_string())
+}
+
+fn notified(task: &str) -> hive_protocol::Event {
+    parse(
+        &json!({"type": "system", "subtype": "task_notification", "task_id": task,
+        "status": "completed", "output_file": ""})
+        .to_string(),
+    )
+}
+
+#[test]
+fn a_foreground_shell_is_kept_until_its_notice_and_is_no_side_job() {
+    let mut s = LiveSession::new("s1", Instant::now());
+    let now = Instant::now();
+    s.on_event(foreground("t1", "toolu_a", json!({})), now);
+    s.on_event(foreground("t1", "toolu_a", json!({})), now);
+    assert_eq!(
+        s.state.foreground.len(),
+        1,
+        "a task told twice is kept once"
+    );
+    assert_eq!(s.state.foreground[0].tool_use_id, "toolu_a");
+    assert_eq!(s.state.foreground[0].task_id, "t1");
+    assert!(s.state.jobs.is_empty(), "a foreground shell is no side job");
+
+    s.on_event(notified("t1"), now);
+    assert!(s.state.foreground.is_empty());
+}
+
+#[test]
+fn a_foreground_shell_goes_with_its_process() {
+    let mut s = LiveSession::new("s1", Instant::now());
+    let now = Instant::now();
+    s.on_event(foreground("t1", "toolu_a", json!({})), now);
+    s.exited(Some(&exit()), now);
+    assert!(s.state.foreground.is_empty());
+}
+
+#[test]
+fn only_the_sessions_own_foreground_shell_is_kept() {
+    let mut s = LiveSession::new("s1", Instant::now());
+    let now = Instant::now();
+    s.on_event(
+        foreground("t1", "toolu_a", json!({"owned_by_subagent": true})),
+        now,
+    );
+    s.on_event(
+        foreground("t2", "toolu_b", json!({"is_backgrounded": true})),
+        now,
+    );
+    s.on_event(
+        foreground("t3", "toolu_c", json!({"task_type": "local_agent"})),
+        now,
+    );
+    assert!(s.state.foreground.is_empty());
+    let jobs: Vec<_> = s.state.jobs.iter().map(|j| j.task_id.as_str()).collect();
+    assert!(
+        jobs.contains(&"t2"),
+        "a background shell stays a side job: {jobs:?}"
+    );
+}

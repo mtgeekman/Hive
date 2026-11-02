@@ -70,6 +70,7 @@ function liveState(patch: Partial<LiveState>): LiveState {
     spendUsd: 0,
     turns: 0,
     jobs: [],
+    foreground: [],
     overlay: null,
     notice: null,
     refused: null,

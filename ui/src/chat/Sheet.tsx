@@ -5,22 +5,20 @@
 // since Phase 7b.3, what a skill did. A subagent's or a fork's head says the model it ran on
 // (Phase 7b.11). Close, or Esc, takes the sheet away; the conversation is under it.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Item, Preview, SideJob, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { processRuns, type Sheet as Shown, type SkillShown, sourceKey, useHive } from "../store";
+import { CopyButton } from "../chrome/CopyButton";
 import { relativePath, samePath } from "./format";
-import { callName, Inspector } from "./Inspector";
+import { callName, Inspector, useWhole } from "./Inspector";
 import { jobKind, sideJobs } from "./RightPanel";
 import { Markdown } from "./Markdown";
+import { FOLLOW_MS, ShellOutput } from "./ShellOutput";
 import { Calls } from "./ToolCalls";
 import { EditsOfFile, ToolRow, utf8Bytes } from "./ToolRow";
 import { Transcript } from "./Transcript";
 
-/** How often a running job is read again. */
-export const FOLLOW_MS = 1000;
-/** The most of a shell's output the sheet keeps, in characters: its end. */
-export const OUTPUT_KEPT = 200_000;
 
 /** The model of the newest reply among a subagent's rows, as the session's facts read theirs. */
 export function modelOf(items: Item[] | undefined): string | null {
@@ -96,6 +94,7 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
       {job?.kind === "skill" && <SkillSheet key={job.id} session={sheet.session} job={job} root={root} onRows={setOwnRows} />}
       {job?.kind === "shell" && (
         <div className="sheet-body">
+          <ShellCommand session={sheet.session} call={job.id} />
           {job.task ? (
             <ShellOutput key={job.task} session={sheet.session} task={job.task} running={job.state === "started"} />
           ) : (
@@ -316,79 +315,49 @@ function Instructions({ session, preview }: { session: string; preview: Preview 
   );
 }
 
-/** A background shell's output: its end, then what it adds while it runs. */
-function ShellOutput({ session, task, running }: { session: string; task: string; running: boolean }) {
-  const [shown, setShown] = useState<{ text: string; cut: boolean } | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const next = useRef<number | null>(null);
-  const reading = useRef(false);
-  const scroller = useRef<HTMLPreElement>(null);
-  const atEnd = useRef(true);
+/**
+ * A shell's whole command above its output (item 155): the head's line is its first line, cut. It
+ * is read through the call that started the job, so core's lists stay slim. Until that call is in
+ * the transcript nothing shows here and the head's line has to do.
+ */
+export function ShellCommand({ session, call }: { session: string; call: string }) {
+  const items = useHive((s) => s.sessions[session]?.items);
+  const [input, setInput] = useState<Preview | null>(null);
   useEffect(() => {
+    if (input !== null) return;
     let current = true;
-    const read = () => {
-      if (reading.current) return;
-      reading.current = true;
-      const from = next.current;
-      ipc()
-        .taskOutput(session, task, from)
-        .then(
-          (out) => {
-            if (!current) return;
-            // A first read, or a file written again, starts the text afresh.
-            const fresh = from === null || out.from !== from;
-            setShown((was) => {
-              const whole = fresh || !was ? out.text : was.text + out.text;
-              const over = whole.length > OUTPUT_KEPT;
-              // Trimmed as it grows, its start is gone as surely as one never read (review RV7).
-              const cut = (fresh || !was ? out.cut : was.cut) || over;
-              return { text: over ? whole.slice(whole.length - OUTPUT_KEPT) : whole, cut };
-            });
-            setProblem(null);
-            // Nothing read to byte 0 is a file not written yet (or empty): once it is, it is read
-            // from its end, not streamed from its start (review RV8).
-            next.current = out.to === 0 ? null : out.to;
-          },
-          (e: unknown) => {
-            if (current) setProblem(errorText(e));
-          },
-        )
-        .finally(() => {
-          reading.current = false;
-        });
-    };
-    read();
-    const timer = running ? setInterval(read, FOLLOW_MS) : null;
+    ipc()
+      .toolCall(session, call)
+      .then(
+        (read) => {
+          if (current) setInput(read.input);
+        },
+        // Not written yet: the next growth of the session asks again.
+        () => undefined,
+      );
     return () => {
       current = false;
-      if (timer) clearInterval(timer);
     };
-  }, [session, task, running]);
-  // New output keeps the end in view, unless the user scrolled up to read.
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [shown]);
-  if (problem && shown === null) return <p className="sheet-empty">Hive could not read the output: {problem}</p>;
-  if (shown === null) return <p className="sheet-empty">Reading the output…</p>;
+  }, [session, call, items, input]);
+  const whole = useWhole(session, input);
+  const command = commandOf(whole.text);
+  if (command === null) return null;
   return (
-    <>
-      {shown.cut && <p className="sheet-note">The start of the output is not shown.</p>}
-      {shown.text === "" ? (
-        <p className="sheet-empty">{running ? "No output yet." : "No output."}</p>
-      ) : (
-        <pre
-          ref={scroller}
-          className="tool-output sheet-output"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-          }}
-        >
-          {shown.text}
-        </pre>
-      )}
-      {problem && <p className="sheet-empty">Hive could not read more of the output: {problem}</p>}
-    </>
+    <div className="sheet-command" role="group" aria-label="Command">
+      <pre className="mono">{command}</pre>
+      <CopyButton label="Copy command" text={command} className="button bare" />
+    </div>
   );
+}
+
+/** The command in a shell call's input; `null` when there is none to read. */
+function commandOf(input: string | null): string | null {
+  if (input === null) return null;
+  try {
+    const value: unknown = JSON.parse(input);
+    if (value && typeof value === "object" && "command" in value && typeof value.command === "string") return value.command;
+  } catch {
+    // Not JSON: the head's line has to do.
+  }
+  return null;
 }

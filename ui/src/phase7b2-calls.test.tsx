@@ -82,6 +82,7 @@ function working(session: string, sinceMs: number): LiveState {
     spendUsd: 0,
     turns: 0,
     jobs: [],
+    foreground: [],
     overlay: null,
     notice: null,
     refused: null,

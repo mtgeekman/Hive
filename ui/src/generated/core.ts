@@ -890,6 +890,11 @@ turns: number,
  */
 jobs: Array<LiveJob>, 
 /**
+ * Foreground shell calls running now that the CLI has given a task, whose output grows in
+ * the task's file until the call ends (item 156). No side jobs: nothing lists them.
+ */
+foreground: Array<ForegroundShell>, 
+/**
  * The reply being written.
  */
 overlay: Overlay | null, 
@@ -1060,6 +1065,8 @@ startedMs: number,
  * When Hive read its end; `None` while it runs.
  */
 endedMs: number | null, };
+
+export type ForegroundShell = { toolUseId: string, taskId: string, };
 
 export type Overlay = { messageId: string | null, blocks: Array<OverlayBlock>, };
 
