@@ -250,6 +250,7 @@ impl Rig {
                 Update::Context(breakdown) => self.contexts.push(*breakdown),
                 Update::Preview(call) => self.previews.push(*call),
                 Update::Notes { project, notes } => self.notes.push((project, notes)),
+                Update::ClaudeMdEdit { .. } => {}
                 Update::Grew { session } => {
                     let window = self.window.clone();
                     let id = session.clone();

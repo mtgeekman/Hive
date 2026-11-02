@@ -4,17 +4,17 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FilePane, SourceFile } from "./chat/FilePane";
-import { ClaudeMdDialog } from "./chrome/ClaudeMd";
+import { aboutTokens, ClaudeMdDialog, ClaudeMdPane, difference, editorState } from "./chrome/ClaudeMd";
 import { Spend } from "./chrome/Spend";
 import { Usage } from "./chrome/Usage";
 import { goalNotice, goalNow, goalParts, goalText } from "./chrome/usageGoal";
 import { Inspector } from "./chat/Inspector";
-import { SiteRow } from "./chat/LiveRows";
+import { ProposalRow, SiteRow } from "./chat/LiveRows";
 import { Markdown } from "./chat/Markdown";
 import { blockRuns, hasUnseen, isShellBlock, lineRuns, linesOf } from "./chat/runLines";
 import { ShellCommand } from "./chat/Sheet";
 import { FILE_PANE_HEIGHT_DEFAULT } from "./generated/core";
-import type { LiveState, Preview, SiteCard, ToolCall, UsageGoal, UsageWindow } from "./generated/core";
+import type { EditorState, LiveState, Preview, ProposalCard, SiteCard, ToolCall, UsageGoal, UsageWindow } from "./generated/core";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { previewCovered, useHive } from "./store";
@@ -381,7 +381,7 @@ describe("the CLAUDE.md viewer and editor (item 157)", () => {
   test("the global file is its own, a missing one says a Save makes it, and a first Save has no version", async () => {
     open();
     await screen.findByRole("heading", { name: "The project" });
-    fireEvent.click(screen.getByRole("tab", { name: "Global" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Global/ }));
     expect(await screen.findByText(/There is no file here yet/)).toBeTruthy();
     edit();
     fireEvent.change(await box(), { target: { value: "# Mine" } });
@@ -395,9 +395,9 @@ describe("the CLAUDE.md viewer and editor (item 157)", () => {
     await screen.findByRole("heading", { name: "The project" });
     edit();
     fireEvent.change(await box(), { target: { value: "unsaved" } });
-    fireEvent.click(screen.getByRole("tab", { name: "Global" }));
-    await waitFor(() => expect(screen.getByRole("tab", { name: "This project *" })).toBeTruthy());
-    fireEvent.click(screen.getByRole("tab", { name: "This project *" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Global/ }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^This project \*/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole("tab", { name: /^This project \*/ }));
     expect((await box()).value).toBe("unsaved");
   });
 
@@ -558,5 +558,135 @@ describe("a daily goal on the 7-day limit (item 159)", () => {
     render(<Usage />);
     expect(document.querySelectorAll(".usage-room, .usage-over, .has-goal")).toHaveLength(0);
     expect(document.querySelectorAll(".usage-bar.high")).toHaveLength(1);
+  });
+});
+
+describe("working with a session in the CLAUDE.md editor (items 160 and 161)", () => {
+  let fake: Fake;
+  const open = () => {
+    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, claudeMdEdit: null, overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never }));
+    return render(<ClaudeMdPane project={PROJECT} name="p" />);
+  };
+  const told = () => fake.calls.filter((c) => c.startsWith("claudeMdEditor"));
+  const editBox = async () => {
+    await screen.findByRole("heading", { name: "The project" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    return (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+  };
+
+  beforeEach(() => {
+    fake = createFake({ now: Date.now() });
+    setIpc(fake);
+  });
+
+  test("each tab says about how many tokens its file costs, and the count follows the typing", async () => {
+    fake.claudeMd.global = { ...fake.claudeMd.global, text: "x".repeat(4000), version: "1" };
+    open();
+    expect((await screen.findByRole("tab", { name: /Global/ })).textContent).toContain("about");
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Global/ }).textContent).toContain("about 1,000 tokens"));
+    const box = await editBox();
+    fireEvent.change(box, { target: { value: "y".repeat(8000) } });
+    expect(screen.getByRole("tab", { name: /This project/ }).textContent).toContain("about 2,000 tokens");
+  });
+
+  test("characters, not bytes or UTF-16 units, as core counts", () => {
+    expect(aboutTokens("")).toBe(0);
+    expect(aboutTokens("abcde")).toBe(2);
+    expect(aboutTokens(String.fromCodePoint(0x1f600).repeat(4))).toBe(1);
+  });
+
+  test("core is told the unsaved text and the highlight, and nothing as the editor closes", async () => {
+    const { unmount } = open();
+    const box = await editBox();
+    fireEvent.change(box, { target: { value: "# Changed here" } });
+    box.setSelectionRange(2, 9);
+    fireEvent.select(box);
+    fireEvent.blur(box);
+    await waitFor(() => expect(told().at(-1)).toContain('"text":"Changed"'));
+    const last = JSON.parse(told().at(-1)!.split(` ${PROJECT} `)[1]!) as EditorState;
+    expect(last.projectDraft).toBe("# Changed here");
+    expect(last.globalDraft).toBeNull();
+    expect(last.highlight).toEqual({ file: "project", start: 2, text: "Changed" });
+    unmount();
+    expect(told().at(-1)).toBe(`claudeMdEditor ${PROJECT} null`);
+  });
+
+  test("a highlight's place is counted in bytes, which core cuts by", () => {
+    const file = { read: { text: "", path: "", version: "1" }, draft: `${String.fromCodePoint(0x4e16)}ab`, problem: null, saved: false };
+    const none = { read: null, draft: "", problem: null, saved: false };
+    expect(editorState({ project: file, global: none }, { file: "project", start: 1, end: 3 }).highlight).toEqual({ file: "project", start: 3, text: "ab" });
+  });
+
+  test("the highlight stays drawn when the focus goes to the chat, and goes when it is cleared", async () => {
+    open();
+    const box = await editBox();
+    // React reads a selection from the key or the mouse, on the box that has the focus.
+    act(() => box.focus());
+    box.setSelectionRange(2, 9);
+    fireEvent.keyUp(box);
+    expect(document.querySelector(".claude-md-backdrop mark")).toBeNull();
+    act(() => box.blur());
+    expect(document.querySelector(".claude-md-backdrop mark")?.textContent).toBe("The pro");
+    act(() => box.focus());
+    box.setSelectionRange(3, 3);
+    fireEvent.keyUp(box);
+    act(() => box.blur());
+    expect(document.querySelector(".claude-md-backdrop mark")).toBeNull();
+  });
+
+  test("an accepted change arrives in the editor unsaved, and only Save writes", async () => {
+    open();
+    await screen.findByRole("heading", { name: "The project" });
+    act(() => useHive.setState({ claudeMdEdit: { project: PROJECT, file: "project", text: "# From the session\n", serial: 1 } }));
+    const box = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("# From the session\n"));
+    expect(fake.calls.filter((c) => c.startsWith("claudeMdSave"))).toEqual([]);
+    expect(useHive.getState().claudeMdEdit).toBeNull();
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("tab", { name: /This project \*/ })).toBeTruthy();
+  });
+
+  test("a change to the other file shows that file", async () => {
+    open();
+    await screen.findByRole("heading", { name: "The project" });
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Global/ }).textContent).toContain("about"));
+    act(() => useHive.setState({ claudeMdEdit: { project: PROJECT, file: "global", text: "# Global now", serial: 2 } }));
+    const box = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("# Global now"));
+    expect(screen.getByRole("tab", { name: /Global/ }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  test("a change for another project waits", async () => {
+    open();
+    await screen.findByRole("heading", { name: "The project" });
+    act(() => useHive.setState({ claudeMdEdit: { project: "E:\\other", file: "project", text: "elsewhere", serial: 3 } }));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(useHive.getState().claudeMdEdit?.serial).toBe(3);
+  });
+
+  test("the smallest edit is what differs", () => {
+    expect(difference("abcdef", "abXYef")).toEqual({ from: 2, to: 4, words: "XY" });
+    expect(difference("abc", "abc")).toEqual({ from: 3, to: 3, words: "" });
+    expect(difference("abc", "")).toEqual({ from: 0, to: 3, words: "" });
+    expect(difference("", "new")).toEqual({ from: 0, to: 0, words: "new" });
+    expect(difference("aaa", "aa")).toEqual({ from: 2, to: 3, words: "" });
+  });
+
+  test("a CLAUDE.md proposal's card says Accept does not write", () => {
+    const card = (file: "project" | "global"): ProposalCard => ({
+      requestId: "r1",
+      project: PROJECT,
+      change: { kind: "claudeMd", file, what: "the section \"Layout\" of", before: "old", after: "new", start: 0 },
+      sinceMs: 0,
+    });
+    const { unmount } = render(<ProposalRow session="s" card={card("project")} />);
+    const row = screen.getByRole("region", { name: 'Change the section "Layout" of this project\'s CLAUDE.md?' });
+    expect(row.textContent).toContain("unsaved");
+    expect(row.textContent).toContain("old");
+    expect(row.textContent).toContain("new");
+    expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+    unmount();
+    render(<ProposalRow session="s" card={card("global")} />);
+    expect(screen.getByRole("region", { name: /the global CLAUDE.md/ })).toBeTruthy();
   });
 });

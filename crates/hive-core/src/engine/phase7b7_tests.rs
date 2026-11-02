@@ -109,7 +109,7 @@ fn the_notes_are_read_at_once_from_the_store() {
             .as_array()
             .unwrap()
             .len(),
-        6
+        13
     );
     let read = s.on_event(project_call("c1", 2, "read_notes", json!({})), now);
     assert_eq!(
@@ -364,4 +364,87 @@ fn removing_a_command_the_project_lacks_is_told_so_with_no_card() {
     assert_eq!(reply["result"]["isError"], true);
     assert_eq!(text_of(&reply), "There is no command named deploy.");
     assert!(s.state.proposals.is_empty());
+}
+
+/// Item 161, through the session: a call reads what the editor holds, a change waits on a card, and
+/// settling it gives the editor text and leaves the file as it was.
+#[test]
+fn a_claude_md_change_waits_on_a_card_and_settling_it_writes_nothing() {
+    use crate::claude_md::{ClaudeMdKind, EditorState, Editors};
+
+    let (_dir, mut s, _, _) = with_notes("# Marigold");
+    let project = tempfile::tempdir().unwrap();
+    let file = project.path().join("CLAUDE.md");
+    std::fs::write(&file, "# Saved\n\n## Rules\nOld\n").unwrap();
+    let editors = Editors::default();
+    s.claude_md_at = Some((project.path().display().to_string(), editors.clone()));
+    let now = Instant::now();
+
+    let saved = s.on_event(
+        project_call(
+            "c1",
+            2,
+            "read_claude_md_section",
+            json!({"heading": "Rules"}),
+        ),
+        now,
+    );
+    assert_eq!(text_of(&replied(&saved, "c1")), "## Rules\nOld\n");
+
+    editors.lock().insert(
+        PROJECT.to_owned(),
+        EditorState {
+            project_draft: Some("# Draft\n\n## Rules\nOld\n".into()),
+            ..EditorState::default()
+        },
+    );
+    let draft = s.on_event(project_call("c2", 3, "read_claude_md", json!({})), now);
+    assert!(text_of(&replied(&draft, "c2")).contains("# Draft"));
+
+    let waits = s.on_event(
+        project_call(
+            "c3",
+            4,
+            "replace_claude_md_section",
+            json!({"heading": "Rules", "text": "## Rules\nNew\n"}),
+        ),
+        now,
+    );
+    assert!(waits.is_empty(), "no answer until the user's");
+    assert!(s.state.needs_you());
+    let (_, card) = s.take_proposal("c3").unwrap();
+    let settled = s.settle_claude_md(&card, true);
+    assert_eq!(
+        settled.edit,
+        Some((
+            ClaudeMdKind::Project,
+            "# Draft\n\n## Rules\nNew\n".to_owned()
+        ))
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "# Saved\n\n## Rules\nOld\n",
+        "only Save writes"
+    );
+
+    let same = s.on_event(
+        project_call(
+            "c4",
+            5,
+            "replace_claude_md_section",
+            json!({"heading": "Rules", "text": "## Rules\nOld\n"}),
+        ),
+        now,
+    );
+    assert_eq!(text_of(&replied(&same, "c4")), UNCHANGED);
+}
+
+#[test]
+fn a_session_with_no_editors_is_refused_a_claude_md_call() {
+    let (_dir, mut s, _, _) = with_notes("# Marigold");
+    let refused = s.on_event(
+        project_call("c1", 2, "read_claude_md", json!({})),
+        Instant::now(),
+    );
+    assert!(text_of(&replied(&refused, "c1")).contains("no CLAUDE.md editor"));
 }

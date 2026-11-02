@@ -1034,7 +1034,7 @@ requestId: string,
  */
 project: string, change: Proposed, sinceMs: number, };
 
-export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, };
+export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, what: string, before: string, after: string, start: number, };
 
 export type Question = { 
 /**
@@ -1096,6 +1096,22 @@ startedMs: number,
 endedMs: number | null, };
 
 export type ForegroundShell = { toolUseId: string, taskId: string, };
+
+export type EditorState = { 
+/**
+ * The project's file's unsaved text.
+ */
+projectDraft: string | null, 
+/**
+ * The global file's unsaved text.
+ */
+globalDraft: string | null, highlight: Highlight | null, };
+
+export type Highlight = { file: ClaudeMdKind, 
+/**
+ * Where it starts in that file's text, in bytes of its UTF-8.
+ */
+start: number, text: string, };
 
 export type UsageGoal = { 
 /**

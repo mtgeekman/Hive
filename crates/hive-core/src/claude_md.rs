@@ -8,16 +8,21 @@
 //! It refuses when the file changed since it was read, since a session or another editor may have
 //! written it, and it keeps the file's line endings and byte order mark.
 
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::Hasher;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::claude_paths::ClaudeRoot;
+use crate::engine::Proposed;
+use crate::host_server::Outcome;
 use crate::layout;
 
 const NAME: &str = "CLAUDE.md";
@@ -164,6 +169,374 @@ pub fn save(
     save_at(&target(kind, project, &data_dir()?)?, text, version)
 }
 
+/// What the editor holds for one project, which it tells core as it changes, so a session's tools
+/// read what the user sees (item 161). A file with no draft here reads as it is on disk.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorState {
+    /// The project's file's unsaved text.
+    pub project_draft: Option<String>,
+    /// The global file's unsaved text.
+    pub global_draft: Option<String>,
+    pub highlight: Option<Highlight>,
+}
+
+/// What the user has highlighted.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Highlight {
+    pub file: ClaudeMdKind,
+    /// Where it starts in that file's text, in bytes of its UTF-8.
+    #[ts(type = "number")]
+    pub start: u64,
+    pub text: String,
+}
+
+/// The editors open now, by project key; one store serves the window state and the engine.
+pub type Editors = Arc<Mutex<HashMap<String, EditorState>>>;
+
+/// One tool call on a CLAUDE.md, its arguments read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaudeMdCall {
+    Read {
+        file: ClaudeMdKind,
+    },
+    Outline {
+        file: ClaudeMdKind,
+    },
+    ReadSection {
+        file: ClaudeMdKind,
+        heading: String,
+    },
+    ReadHighlighted,
+    Propose {
+        file: ClaudeMdKind,
+        text: String,
+    },
+    ReplaceSection {
+        file: ClaudeMdKind,
+        heading: String,
+        text: String,
+    },
+    ReplaceHighlighted {
+        text: String,
+    },
+}
+
+/// What a call comes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    Answer(String),
+    Refused(String),
+    /// A change, for a card.
+    Propose(Proposed),
+}
+
+/// Where a session's calls read: the project it runs in, the project's folder and the Claude data
+/// directory, and the editors.
+pub struct Scope<'a> {
+    pub editors: &'a Editors,
+    pub project: &'a str,
+    pub root: &'a Path,
+    pub data: &'a Path,
+}
+
+/// About how many tokens a text costs: Hive has no tokenizer and stays offline, and about four
+/// characters to a token is near enough to see what trimming saves (item 160).
+pub fn estimate(text: &str) -> usize {
+    text.chars().count().div_ceil(4)
+}
+
+/// One heading of a file, with where its section runs in the text, in bytes: to the next heading
+/// of the same or a higher level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub level: usize,
+    pub title: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// A file's headings, in order. A `#` inside a fenced code block is no heading.
+pub fn outline(text: &str) -> Vec<Section> {
+    let mut sections: Vec<Section> = Vec::new();
+    let mut fence: Option<char> = None;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let bare = line.trim_start();
+        let mark = bare.chars().next().filter(|c| matches!(c, '`' | '~'));
+        if let Some(mark) = mark
+            && bare.starts_with(&mark.to_string().repeat(3))
+        {
+            match fence {
+                None => fence = Some(mark),
+                Some(open) if open == mark => fence = None,
+                Some(_) => {}
+            }
+            continue;
+        }
+        if fence.is_some() {
+            continue;
+        }
+        let level = line.chars().take_while(|c| *c == '#').count();
+        let rest = &line[level..];
+        if (1..=6).contains(&level) && (rest.starts_with(' ') || rest.trim().is_empty()) {
+            sections.push(Section {
+                level,
+                title: rest.trim().to_owned(),
+                start,
+                end: text.len(),
+            });
+        }
+    }
+    for i in 0..sections.len() {
+        let level = sections[i].level;
+        if let Some(next) = sections[i + 1..].iter().find(|s| s.level <= level) {
+            sections[i].end = next.start;
+        }
+    }
+    sections
+}
+
+fn file_name(file: ClaudeMdKind) -> &'static str {
+    match file {
+        ClaudeMdKind::Project => "this project's CLAUDE.md",
+        ClaudeMdKind::Global => "the global CLAUDE.md",
+    }
+}
+
+/// A file's text as the user sees it: the editor's draft, else what is on disk.
+fn current(scope: &Scope, file: ClaudeMdKind) -> Result<(String, bool), String> {
+    let editors = scope.editors.lock();
+    let editor = editors.get(scope.project);
+    let draft = editor.and_then(|e| match file {
+        ClaudeMdKind::Project => e.project_draft.clone(),
+        ClaudeMdKind::Global => e.global_draft.clone(),
+    });
+    drop(editors);
+    if let Some(draft) = draft {
+        return Ok((draft, true));
+    }
+    let path = target(file, Some(scope.root), scope.data).map_err(|e| e.to_string())?;
+    let read =
+        read_at(&path).map_err(|e| format!("Hive could not read {}: {e}", file_name(file)))?;
+    Ok((read.text, false))
+}
+
+/// The section a heading names, or why not: `Layout` and `## Layout` both name one, and a name more
+/// than one section holds is refused, with the outline's way of telling them apart.
+fn section_of<'a>(text: &'a str, heading: &str) -> Result<(&'a str, usize), String> {
+    let wanted = heading.trim().trim_start_matches('#').trim();
+    let sections = outline(text);
+    let found: Vec<_> = sections.iter().filter(|s| s.title == wanted).collect();
+    match found.as_slice() {
+        [one] => Ok((&text[one.start..one.end], one.start)),
+        [] => Err(format!(
+            "There is no heading {wanted:?}. claude_md_outline lists them."
+        )),
+        many => Err(format!(
+            "{} headings read {wanted:?}. Highlighted text can name one of them: ask the user to highlight it.",
+            many.len()
+        )),
+    }
+}
+
+fn highlight(scope: &Scope) -> Option<Highlight> {
+    scope.editors.lock().get(scope.project)?.highlight.clone()
+}
+
+const NOTHING_HIGHLIGHTED: &str =
+    "The user has nothing highlighted in the CLAUDE.md editor. Ask them to highlight the text.";
+
+/// Runs one call. `read` holds the highlighted text this session last read: a replace must follow a
+/// read of what is highlighted now, so it cannot land on text the model has not seen.
+pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Asked {
+    let refused = Asked::Refused;
+    let whole = |file| current(scope, file);
+    match call {
+        ClaudeMdCall::Read { file } => match whole(file) {
+            Ok((text, draft)) => {
+                let state = if draft {
+                    "with the user's unsaved changes"
+                } else {
+                    "as saved"
+                };
+                Asked::Answer(format!(
+                    "{}, {state}, about {} tokens:\n\n{text}",
+                    file_name(file),
+                    estimate(&text)
+                ))
+            }
+            Err(why) => refused(why),
+        },
+        ClaudeMdCall::Outline { file } => match whole(file) {
+            Ok((text, _)) => {
+                let lines: Vec<String> = outline(&text)
+                    .iter()
+                    .map(|s| {
+                        let cost = estimate(&text[s.start..s.end]);
+                        format!("{} {} (about {cost} tokens)", "#".repeat(s.level), s.title)
+                    })
+                    .collect();
+                let head = format!("{}, about {} tokens.", file_name(file), estimate(&text));
+                Asked::Answer(if lines.is_empty() {
+                    format!("{head} It has no headings.")
+                } else {
+                    format!(
+                        "{head} A section's count holds the sections under it.\n\n{}",
+                        lines.join("\n")
+                    )
+                })
+            }
+            Err(why) => refused(why),
+        },
+        ClaudeMdCall::ReadSection { file, heading } => match whole(file) {
+            Ok((text, _)) => match section_of(&text, &heading) {
+                Ok((found, _)) => Asked::Answer(found.to_owned()),
+                Err(why) => refused(why),
+            },
+            Err(why) => refused(why),
+        },
+        ClaudeMdCall::ReadHighlighted => match highlight(scope) {
+            Some(seen) => {
+                *read = Some(seen.text.clone());
+                Asked::Answer(format!(
+                    "Highlighted in {}:\n\n{}",
+                    file_name(seen.file),
+                    seen.text
+                ))
+            }
+            None => refused(NOTHING_HIGHLIGHTED.to_owned()),
+        },
+        ClaudeMdCall::Propose { file, text } => match whole(file) {
+            Ok((before, _)) => Asked::Propose(Proposed::ClaudeMd {
+                file,
+                what: "the whole of".to_owned(),
+                before,
+                after: text.replace("\r\n", "\n"),
+                start: 0,
+            }),
+            Err(why) => refused(why),
+        },
+        ClaudeMdCall::ReplaceSection {
+            file,
+            heading,
+            text,
+        } => match whole(file) {
+            Ok((body, _)) => match section_of(&body, &heading) {
+                Ok((found, start)) => Asked::Propose(Proposed::ClaudeMd {
+                    file,
+                    what: format!(
+                        "the section {:?} of",
+                        heading.trim().trim_start_matches('#').trim()
+                    ),
+                    before: found.to_owned(),
+                    after: text.replace("\r\n", "\n"),
+                    start: start as u64,
+                }),
+                Err(why) => refused(why),
+            },
+            Err(why) => refused(why),
+        },
+        ClaudeMdCall::ReplaceHighlighted { text } => {
+            let Some(seen) = highlight(scope) else {
+                return refused(NOTHING_HIGHLIGHTED.to_owned());
+            };
+            if read.as_deref() != Some(seen.text.as_str()) {
+                return refused(
+                    "The highlighted text is not what you last read: the user may have moved it. \
+                     Call read_claude_md_highlighted first."
+                        .to_owned(),
+                );
+            }
+            Asked::Propose(Proposed::ClaudeMd {
+                file: seen.file,
+                what: "the highlighted text of".to_owned(),
+                before: seen.text,
+                after: text.replace("\r\n", "\n"),
+                start: seen.start,
+            })
+        }
+    }
+}
+
+/// Where `before` stands in `text`: at `start` if it still does, the user having typed nothing
+/// above it, else wherever it stands if that is one place.
+fn place(text: &str, before: &str, start: usize) -> Option<usize> {
+    if text.get(start..start + before.len()) == Some(before) {
+        return Some(start);
+    }
+    if before.is_empty() {
+        return None;
+    }
+    let mut found = text.match_indices(before).map(|(at, _)| at);
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// How a CLAUDE.md proposal the user answered came out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settled {
+    pub outcome: Outcome,
+    /// Accepted: the file and its text as the editor is to hold it, unsaved.
+    pub edit: Option<(ClaudeMdKind, String)>,
+    pub problem: Option<String>,
+}
+
+/// Settles a proposal. Nothing here writes a file: accepted, the text goes to the editor, and only
+/// the user's Save writes it (pillar 1, amendment 2026-11-02). What it replaces must still be there.
+pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
+    let told = |text: &str| Settled {
+        outcome: Outcome::Text(text.to_owned()),
+        edit: None,
+        problem: None,
+    };
+    let Proposed::ClaudeMd {
+        file,
+        before,
+        after,
+        start,
+        ..
+    } = change
+    else {
+        return told("That was no change to a CLAUDE.md.");
+    };
+    if !accept {
+        return told("The user declined the change. The file and the editor are unchanged.");
+    }
+    let stale = || {
+        Settled {
+        problem: Some("The text changed after the session proposed this, so nothing was changed; the session was told.".to_owned()),
+        ..told("The text changed after this proposal (the user edited it), so nothing was changed. Read it again before proposing a change.")
+    }
+    };
+    let Ok((text, _)) = current(scope, *file) else {
+        return stale();
+    };
+    let at = if *start == 0 && text == *before {
+        Some(0)
+    } else {
+        place(&text, before, *start as usize)
+    };
+    let Some(at) = at else {
+        return stale();
+    };
+    let edited = format!("{}{after}{}", &text[..at], &text[at + before.len()..]);
+    Settled {
+        edit: Some((*file, edited)),
+        ..told(
+            "The user accepted: the change is in the editor, not saved. The file changes only when the user saves it.",
+        )
+    }
+}
+
+/// The Claude data directory, for a session's calls.
+pub fn data_folder() -> Result<PathBuf, String> {
+    data_dir().map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +670,279 @@ mod tests {
             io::ErrorKind::InvalidData
         );
         assert_eq!(fs::read(&path).unwrap(), [b'a', 0xFF, b'b']);
+    }
+
+    struct Bench {
+        _dirs: (tempfile::TempDir, tempfile::TempDir),
+        root: PathBuf,
+        data: PathBuf,
+        editors: Editors,
+    }
+
+    impl Bench {
+        fn new(project_file: &str) -> Self {
+            let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let (root, data) = (a.path().to_path_buf(), b.path().to_path_buf());
+            fs::write(root.join(NAME), project_file).unwrap();
+            fs::write(data.join(NAME), "# Global\n").unwrap();
+            Self {
+                _dirs: (a, b),
+                root,
+                data,
+                editors: Editors::default(),
+            }
+        }
+        fn scope(&self) -> Scope<'_> {
+            Scope {
+                editors: &self.editors,
+                project: "p",
+                root: &self.root,
+                data: &self.data,
+            }
+        }
+        fn hold(&self, state: EditorState) {
+            self.editors.lock().insert("p".into(), state);
+        }
+        fn run(&self, call: ClaudeMdCall, read: &mut Option<String>) -> Asked {
+            run(&self.scope(), call, read)
+        }
+    }
+
+    const FILE: &str = "# Title\nIntro\n\n## Layout\nOne\n### Deep\nTwo\n\n## Rules\n```\n# not a heading\n```\nEnd\n";
+    const P: ClaudeMdKind = ClaudeMdKind::Project;
+
+    fn answer(asked: Asked) -> String {
+        let Asked::Answer(text) = asked else {
+            panic!("{asked:?}")
+        };
+        text
+    }
+
+    #[test]
+    fn about_four_characters_to_a_token() {
+        assert_eq!(estimate(""), 0);
+        assert_eq!(estimate("abcd"), 1);
+        assert_eq!(estimate("abcde"), 2);
+        assert_eq!(
+            estimate("\u{4e16}\u{754c}\u{4e16}\u{754c}"),
+            1,
+            "characters, not bytes"
+        );
+    }
+
+    #[test]
+    fn the_outline_runs_a_section_to_the_next_of_its_level_and_skips_a_fence() {
+        let sections = outline(FILE);
+        let titles: Vec<_> = sections
+            .iter()
+            .map(|s| (s.level, s.title.as_str()))
+            .collect();
+        assert_eq!(
+            titles,
+            [(1, "Title"), (2, "Layout"), (3, "Deep"), (2, "Rules")]
+        );
+        let layout = &sections[1];
+        assert_eq!(
+            &FILE[layout.start..layout.end],
+            "## Layout\nOne\n### Deep\nTwo\n\n"
+        );
+        assert_eq!(sections[0].end, FILE.len(), "the title holds all of it");
+        assert_eq!(outline("#tag\n####### seven\n"), []);
+    }
+
+    #[test]
+    fn a_read_says_whether_it_is_the_users_unsaved_text() {
+        let bench = Bench::new(FILE);
+        let mut read = None;
+        let saved = answer(bench.run(ClaudeMdCall::Read { file: P }, &mut read));
+        assert!(
+            saved.contains("as saved") && saved.contains("## Rules"),
+            "{saved}"
+        );
+        let global = answer(bench.run(
+            ClaudeMdCall::Read {
+                file: ClaudeMdKind::Global,
+            },
+            &mut read,
+        ));
+        assert!(global.contains("# Global"));
+        bench.hold(EditorState {
+            project_draft: Some("# Draft\n".into()),
+            ..EditorState::default()
+        });
+        let draft = answer(bench.run(ClaudeMdCall::Read { file: P }, &mut read));
+        assert!(
+            draft.contains("unsaved") && draft.contains("# Draft"),
+            "{draft}"
+        );
+        assert_eq!(
+            fs::read_to_string(bench.root.join(NAME)).unwrap(),
+            FILE,
+            "no write"
+        );
+    }
+
+    #[test]
+    fn a_section_is_found_by_its_name_with_or_without_its_hashes() {
+        let bench = Bench::new(FILE);
+        let mut read = None;
+        for heading in ["Layout", "## Layout", " Layout "] {
+            let text = answer(bench.run(
+                ClaudeMdCall::ReadSection {
+                    file: P,
+                    heading: heading.into(),
+                },
+                &mut read,
+            ));
+            assert!(
+                text.starts_with("## Layout") && text.contains("Two") && !text.contains("Rules")
+            );
+        }
+        let none = bench.run(
+            ClaudeMdCall::ReadSection {
+                file: P,
+                heading: "Nope".into(),
+            },
+            &mut read,
+        );
+        assert!(matches!(none, Asked::Refused(why) if why.contains("no heading")));
+        let twice = Bench::new("## A\nx\n## A\ny\n");
+        let many = twice.run(
+            ClaudeMdCall::ReadSection {
+                file: P,
+                heading: "A".into(),
+            },
+            &mut read,
+        );
+        assert!(matches!(many, Asked::Refused(why) if why.contains("2 headings")));
+    }
+
+    fn highlighted(text: &str, start: u64) -> EditorState {
+        EditorState {
+            highlight: Some(Highlight {
+                file: P,
+                start,
+                text: text.into(),
+            }),
+            ..EditorState::default()
+        }
+    }
+
+    #[test]
+    fn a_highlight_must_be_read_before_it_is_replaced() {
+        let bench = Bench::new(FILE);
+        let mut read = None;
+        let call = || ClaudeMdCall::ReplaceHighlighted { text: "New".into() };
+        assert!(matches!(
+            bench.run(ClaudeMdCall::ReadHighlighted, &mut read),
+            Asked::Refused(_)
+        ));
+        assert!(
+            matches!(bench.run(call(), &mut read), Asked::Refused(_)),
+            "nothing highlighted"
+        );
+        bench.hold(highlighted("Intro", 8));
+        assert!(
+            matches!(bench.run(call(), &mut read), Asked::Refused(why) if why.contains("read_claude_md_highlighted"))
+        );
+        assert!(answer(bench.run(ClaudeMdCall::ReadHighlighted, &mut read)).ends_with("Intro"));
+        // The user moves it: what was read is not what would be replaced.
+        bench.hold(highlighted("One", 28));
+        assert!(matches!(bench.run(call(), &mut read), Asked::Refused(_)));
+        bench.run(ClaudeMdCall::ReadHighlighted, &mut read);
+        let Asked::Propose(Proposed::ClaudeMd {
+            before,
+            after,
+            start,
+            ..
+        }) = bench.run(call(), &mut read)
+        else {
+            panic!("a proposal");
+        };
+        assert_eq!((before.as_str(), after.as_str(), start), ("One", "New", 28));
+    }
+
+    fn change(before: &str, after: &str, start: u64) -> Proposed {
+        Proposed::ClaudeMd {
+            file: P,
+            what: "x".into(),
+            before: before.into(),
+            after: after.into(),
+            start,
+        }
+    }
+
+    #[test]
+    fn accept_gives_the_editor_the_text_and_writes_nothing() {
+        let bench = Bench::new(FILE);
+        let settled = settle(&bench.scope(), &change("Intro", "Hello", 8), true);
+        let (file, text) = settled.edit.unwrap();
+        assert_eq!(file, P);
+        assert!(text.starts_with("# Title\nHello\n"));
+        assert_eq!(
+            fs::read_to_string(bench.root.join(NAME)).unwrap(),
+            FILE,
+            "Save writes, not Accept"
+        );
+        let Outcome::Text(told) = settled.outcome else {
+            panic!()
+        };
+        assert!(told.contains("not saved"));
+    }
+
+    #[test]
+    fn decline_changes_nothing() {
+        let bench = Bench::new(FILE);
+        assert_eq!(
+            settle(&bench.scope(), &change("Intro", "Hello", 8), false).edit,
+            None
+        );
+    }
+
+    #[test]
+    fn typing_above_keeps_a_change_that_still_stands_in_one_place() {
+        let bench = Bench::new(FILE);
+        bench.hold(EditorState {
+            project_draft: Some(format!("# New top\n{FILE}")),
+            ..EditorState::default()
+        });
+        let (_, text) = settle(&bench.scope(), &change("Intro", "Hello", 8), true)
+            .edit
+            .unwrap();
+        assert!(text.contains("# New top\n# Title\nHello\n"));
+    }
+
+    #[test]
+    fn text_gone_or_now_in_two_places_is_refused_and_says_so() {
+        let bench = Bench::new(FILE);
+        bench.hold(EditorState {
+            project_draft: Some("no such words".into()),
+            ..EditorState::default()
+        });
+        let gone = settle(&bench.scope(), &change("Intro", "Hello", 8), true);
+        assert_eq!(gone.edit, None);
+        assert!(gone.problem.unwrap().contains("nothing was changed"));
+        bench.hold(EditorState {
+            project_draft: Some("xx Intro Intro".into()),
+            ..EditorState::default()
+        });
+        assert_eq!(
+            settle(&bench.scope(), &change("Intro", "Hello", 0), true).edit,
+            None
+        );
+    }
+
+    #[test]
+    fn the_whole_file_replaces_the_whole_file_and_an_empty_file_can_be_filled() {
+        let bench = Bench::new(FILE);
+        let (_, text) = settle(&bench.scope(), &change(FILE, "# New\n", 0), true)
+            .edit
+            .unwrap();
+        assert_eq!(text, "# New\n");
+        let empty = Bench::new("");
+        let (_, text) = settle(&empty.scope(), &change("", "# New\n", 0), true)
+            .edit
+            .unwrap();
+        assert_eq!(text, "# New\n");
     }
 }

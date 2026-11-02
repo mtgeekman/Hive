@@ -11,6 +11,7 @@
 
 use serde_json::{Value, json};
 
+use crate::claude_md::{ClaudeMdCall, ClaudeMdKind};
 use crate::engine::Proposed;
 use crate::host_server::{self, Outcome, Server};
 use crate::notes::{
@@ -27,7 +28,11 @@ const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps
     page, and the commands that matter for the project, which the user runs in the project's \
     terminal (PowerShell) from Hive. Reading needs nothing. A change is a proposal: the user sees \
     it beside what it replaces on a card in Hive, and the call answers once they accept or decline \
-    it. Propose the whole new text of the notes, built on what read_notes gave.";
+    it. Propose the whole new text of the notes, built on what read_notes gave. The claude_md \
+    tools work with the user on this project's CLAUDE.md and the global one in Hive's editor, \
+    reading what the user sees, unsaved text included. You already hold both files from your \
+    start, possibly older, so read a part where that is enough. A change is a proposal too: \
+    accepted, it goes into the editor unsaved, and only the user's Save writes the file.";
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,7 +57,13 @@ pub enum ProjectTool {
     ProposeRemoveCommand {
         name: String,
     },
+    /// A call on a CLAUDE.md (item 161).
+    ClaudeMd(ClaudeMdCall),
 }
+
+/// The most text a proposal to a CLAUDE.md may hold, in characters: well past any such file, and
+/// short of filling a card.
+const CLAUDE_MD_MAX_CHARS: usize = 500_000;
 
 /// What the server makes of one JSON-RPC message.
 pub type Handled = host_server::Handled<ProjectTool>;
@@ -77,7 +88,41 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{name} needs {key}, a string."))
     };
+    let file = || match args.get("file").and_then(Value::as_str) {
+        None | Some("project") => Ok(ClaudeMdKind::Project),
+        Some("global") => Ok(ClaudeMdKind::Global),
+        Some(other) => Err(format!("{name}'s file is project or global, not {other}.")),
+    };
+    let new_text = || {
+        let new = text("text")?;
+        let chars = new.chars().count();
+        if chars > CLAUDE_MD_MAX_CHARS {
+            return Err(format!(
+                "A CLAUDE.md proposal is at most {CLAUDE_MD_MAX_CHARS} characters; this text has {chars}."
+            ));
+        }
+        Ok::<_, String>(new.to_owned())
+    };
     Ok(match name {
+        "read_claude_md" => ProjectTool::ClaudeMd(ClaudeMdCall::Read { file: file()? }),
+        "claude_md_outline" => ProjectTool::ClaudeMd(ClaudeMdCall::Outline { file: file()? }),
+        "read_claude_md_section" => ProjectTool::ClaudeMd(ClaudeMdCall::ReadSection {
+            file: file()?,
+            heading: text("heading")?.to_owned(),
+        }),
+        "read_claude_md_highlighted" => ProjectTool::ClaudeMd(ClaudeMdCall::ReadHighlighted),
+        "propose_claude_md" => ProjectTool::ClaudeMd(ClaudeMdCall::Propose {
+            file: file()?,
+            text: new_text()?,
+        }),
+        "replace_claude_md_section" => ProjectTool::ClaudeMd(ClaudeMdCall::ReplaceSection {
+            file: file()?,
+            heading: text("heading")?.to_owned(),
+            text: new_text()?,
+        }),
+        "replace_claude_md_highlighted" => {
+            ProjectTool::ClaudeMd(ClaudeMdCall::ReplaceHighlighted { text: new_text()? })
+        }
         "read_notes" => ProjectTool::ReadNotes,
         "propose_notes" => {
             let text = text("text")?;
@@ -176,6 +221,8 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
         Proposed::Notes { .. } => "notes are",
         Proposed::Link { .. } => "wiki link is",
         Proposed::Command { .. } => "commands are",
+        // The owner settles these through `claude_md::settle`, which writes nothing.
+        Proposed::ClaudeMd { .. } => "CLAUDE.md is",
     };
     let told = |text: String| Settled {
         outcome: Outcome::Text(text),
@@ -254,6 +301,11 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
 
 /// The tools, as `tools/list` answers them.
 fn tools() -> Value {
+    let file = json!({
+        "type": "string",
+        "enum": ["project", "global"],
+        "description": "This project's CLAUDE.md, the default, or the global one.",
+    });
     json!([
         {
             "name": "read_notes",
@@ -321,6 +373,71 @@ fn tools() -> Value {
                 "required": ["name"],
             },
         },
+        {
+            "name": "read_claude_md",
+            "description": "A CLAUDE.md whole, as the user sees it in Hive's editor, unsaved text \
+                included.",
+            "inputSchema": {"type": "object", "properties": {"file": file}},
+        },
+        {
+            "name": "claude_md_outline",
+            "description": "A CLAUDE.md's headings, each with about how many tokens its section \
+                costs, to see where the bulk is without reading it all.",
+            "inputSchema": {"type": "object", "properties": {"file": file}},
+        },
+        {
+            "name": "read_claude_md_section",
+            "description": "One section of a CLAUDE.md, by its heading, down to the next heading \
+                of the same or a higher level.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"file": file, "heading": {"type": "string", "description": "The heading's text."}},
+                "required": ["heading"],
+            },
+        },
+        {
+            "name": "read_claude_md_highlighted",
+            "description": "The text the user has highlighted in Hive's CLAUDE.md editor, and which \
+                file it is in. Refused when nothing is highlighted.",
+            "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "propose_claude_md",
+            "description": "Propose the whole new text of a CLAUDE.md. The user accepts or declines \
+                it on a card in Hive; the call answers which. Accepted, it goes into the editor \
+                unsaved, and the file changes only when the user saves it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"file": file, "text": {"type": "string", "description": "The whole new text."}},
+                "required": ["text"],
+            },
+        },
+        {
+            "name": "replace_claude_md_section",
+            "description": "Propose new text for one section of a CLAUDE.md, by its heading. The \
+                section runs to the next heading of the same or a higher level, sections under it \
+                included. The text replaces all of that, heading included, so give the heading \
+                too. Answered as propose_claude_md is.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "file": file,
+                    "heading": {"type": "string", "description": "The heading's text."},
+                    "text": {"type": "string", "description": "The section's new text, its heading included."},
+                },
+                "required": ["heading", "text"],
+            },
+        },
+        {
+            "name": "replace_claude_md_highlighted",
+            "description": "Propose new text for what the user has highlighted, which you must have \
+                read with read_claude_md_highlighted first. Answered as propose_claude_md is.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "The text to put in its place."}},
+                "required": ["text"],
+            },
+        },
     ])
 }
 
@@ -345,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn the_handshake_names_the_project_server_and_lists_six_tools() {
+    fn the_handshake_names_the_project_server_and_lists_its_tools() {
         let Handled::Reply(init) =
             handle(&json!({"method": "initialize", "jsonrpc": "2.0", "id": 0,
             "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}))
@@ -373,9 +490,55 @@ mod tests {
                 "propose_wiki_link",
                 "list_commands",
                 "propose_command",
-                "propose_remove_command"
+                "propose_remove_command",
+                "read_claude_md",
+                "claude_md_outline",
+                "read_claude_md_section",
+                "read_claude_md_highlighted",
+                "propose_claude_md",
+                "replace_claude_md_section",
+                "replace_claude_md_highlighted",
             ]
         );
+    }
+
+    #[test]
+    fn claude_md_calls_read_their_arguments() {
+        let tool = |name, arguments| match call(name, arguments) {
+            Handled::Call { tool, .. } => tool,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            tool("read_claude_md", json!({})),
+            ProjectTool::ClaudeMd(ClaudeMdCall::Read {
+                file: ClaudeMdKind::Project
+            })
+        );
+        assert_eq!(
+            tool("claude_md_outline", json!({"file": "global"})),
+            ProjectTool::ClaudeMd(ClaudeMdCall::Outline {
+                file: ClaudeMdKind::Global
+            })
+        );
+        assert_eq!(
+            tool(
+                "replace_claude_md_section",
+                json!({"heading": "H", "text": "T"})
+            ),
+            ProjectTool::ClaudeMd(ClaudeMdCall::ReplaceSection {
+                file: ClaudeMdKind::Project,
+                heading: "H".into(),
+                text: "T".into()
+            })
+        );
+        assert!(
+            refused(call("read_claude_md", json!({"file": "other"}))).contains("project or global")
+        );
+        assert!(refused(call("read_claude_md_section", json!({}))).contains("needs heading"));
+        assert!(refused(call("replace_claude_md_highlighted", json!({}))).contains("needs text"));
+        let long = "x".repeat(CLAUDE_MD_MAX_CHARS + 1);
+        assert!(refused(call("propose_claude_md", json!({"text": long}))).contains("at most"));
+        assert!(refused(call("save_claude_md", json!({"text": "x"}))).contains("no tool"));
     }
 
     #[test]

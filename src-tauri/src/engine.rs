@@ -26,6 +26,8 @@ pub const USAGE_EVENT: &str = "plan-usage";
 pub const CONTEXT_EVENT: &str = "context-usage";
 /// A project's notes changed as the user accepted a session's proposal (Phase 7b.7).
 pub const NOTES_EVENT: &str = "notes-changed";
+/// The user accepted a session's change to a CLAUDE.md (item 161): the editor's text, unsaved.
+pub const CLAUDE_MD_EVENT: &str = "claude-md-edit";
 /// The user asked to close Hive while a turn ran, a card waited, Remote Control was on or a
 /// terminal ran a command (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
@@ -39,6 +41,15 @@ pub fn start() -> (Engine, mpsc::UnboundedReceiver<Update>) {
     config.guess_live = true;
     // The engine's owner task runs on Tauri's runtime.
     tauri::async_runtime::block_on(async move { Engine::start(config) })
+}
+
+/// The `claude-md-edit` event.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeMdEdit {
+    project: String,
+    file: hive_core::claude_md::ClaudeMdKind,
+    text: String,
 }
 
 /// The `notes-changed` event: a project's notes as they now read.
@@ -145,6 +156,20 @@ pub async fn forward(
             }
             Update::Notes { project, notes } => {
                 let _ = app.emit(NOTES_EVENT, NotesChanged { project, notes });
+            }
+            Update::ClaudeMdEdit {
+                project,
+                file,
+                text,
+            } => {
+                let _ = app.emit(
+                    CLAUDE_MD_EVENT,
+                    ClaudeMdEdit {
+                        project,
+                        file,
+                        text,
+                    },
+                );
             }
             // A call can wait on a page's load for 30 s: it runs on its own.
             Update::Preview(call) => {

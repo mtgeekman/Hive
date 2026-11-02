@@ -126,6 +126,8 @@ pub fn typescript() -> String {
         SentPrompt::decl(&cfg),
         LiveJob::decl(&cfg),
         ForegroundShell::decl(&cfg),
+        crate::claude_md::EditorState::decl(&cfg),
+        crate::claude_md::Highlight::decl(&cfg),
         crate::settings::UsageGoal::decl(&cfg),
         crate::transcript::line::ModelSpend::decl(&cfg),
         crate::transcript::line::SessionCost::decl(&cfg),

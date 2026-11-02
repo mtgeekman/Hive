@@ -71,6 +71,18 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
 
 const meter = (name: string) => screen.getByRole("meter", { name });
 
+describe("a change accepted to a CLAUDE.md, as the shell says so (item 161)", () => {
+  test("opens the project's editor and hands it the text, unsaved", async () => {
+    await start({ version: 1, timelineZoom: null, planUsage: null });
+    act(() => fake.emitClaudeMdEdit({ project: "E:\\\\p", file: "global", text: "# New" }));
+    const state = useHive.getState();
+    expect(state.claudeMdOpen).toBe("E:\\\\p");
+    expect(state.claudeMdEdit).toMatchObject({ project: "E:\\\\p", file: "global", text: "# New" });
+    expect(fake.calls.filter((c) => c.startsWith("claudeMdSave"))).toEqual([]);
+    act(() => useHive.setState({ claudeMdOpen: null, claudeMdEdit: null }));
+  });
+});
+
 describe("the daily goal's notice as a report arrives (item 159)", () => {
   /** A report with the 7-day window in its fourth day. */
   const dayFour = (seven: number): PlanUsage => ({

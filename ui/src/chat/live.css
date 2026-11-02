@@ -385,6 +385,8 @@
 }
 
 .proposal-side .card-subject {
+  max-height: 320px;
+  overflow-y: auto;
   margin-top: 4px;
 }
 

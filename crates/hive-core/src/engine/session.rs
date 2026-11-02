@@ -18,6 +18,9 @@ use super::{
     Process, ProposalCard, Proposed, Question, Refusal, Remote, SentPrompt, SessionInfo,
     SiteAnswer, SiteCard, TextDelta, Turn,
 };
+use std::path::Path;
+
+use crate::claude_md::{self, Asked};
 use crate::host_server;
 use crate::notes;
 use crate::preview_tools::{self, Aimed, Handled, Hosts, Outcome, PreviewTool};
@@ -128,6 +131,10 @@ pub(super) struct LiveSession {
     /// The project whose notes the project's tools read and propose, and the store they are kept
     /// in (Phase 7b.7): set by the owner before each start; with none, those tools are not served.
     pub notes_at: Option<(String, notes::Shared)>,
+    /// The project's folder and the CLAUDE.md editors, for the project's tools (item 161).
+    pub claude_md_at: Option<(String, crate::claude_md::Editors)>,
+    /// The highlighted text the model last read; a replace must follow a read of what is there.
+    highlight_read: Option<String>,
     /// Proposals waiting on their card, by request id: the JSON-RPC id their answer goes under.
     proposing: HashMap<String, Value>,
 }
@@ -168,6 +175,8 @@ impl LiveSession {
             allowed_hosts: HashSet::new(),
             any_host: false,
             notes_at: None,
+            claude_md_at: None,
+            highlight_read: None,
             proposing: HashMap::new(),
         }
     }
@@ -948,7 +957,17 @@ impl LiveSession {
             return vec![reply(host_server::result(&id, &none))];
         };
         let now = store.lock().get(project);
+        let project = project.clone();
         let change = match tool {
+            ProjectTool::ClaudeMd(call) => match self.claude_md_call(&project, call) {
+                Asked::Answer(text) => {
+                    return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
+                }
+                Asked::Refused(why) => {
+                    return vec![reply(host_server::result(&id, &Outcome::Error(why)))];
+                }
+                Asked::Propose(change) => change,
+            },
             ProjectTool::ReadNotes => {
                 let text = project_tools::notes_text(&now);
                 return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
@@ -1001,13 +1020,54 @@ impl LiveSession {
         }
         self.state.proposals.push(ProposalCard {
             request_id: request_id.to_owned(),
-            project: project.clone(),
+            project,
             change,
             since_ms: now_ms(),
         });
         self.proposing.insert(request_id.to_owned(), id);
         self.changed = true;
         Vec::new()
+    }
+
+    /// Runs a call on a CLAUDE.md (item 161).
+    fn claude_md_call(&mut self, project: &str, call: claude_md::ClaudeMdCall) -> Asked {
+        let Some((root, editors)) = &self.claude_md_at else {
+            return Asked::Refused("Hive serves no CLAUDE.md editor to this session.".into());
+        };
+        let data = match claude_md::data_folder() {
+            Ok(data) => data,
+            Err(why) => return Asked::Refused(why),
+        };
+        let scope = claude_md::Scope {
+            editors,
+            project,
+            root: Path::new(root),
+            data: &data,
+        };
+        claude_md::run(&scope, call, &mut self.highlight_read)
+    }
+
+    /// Settles a CLAUDE.md proposal the user answered: nothing is written.
+    pub fn settle_claude_md(&self, card: &ProposalCard, accept: bool) -> claude_md::Settled {
+        let refused = |why: String| claude_md::Settled {
+            outcome: Outcome::Error(why.clone()),
+            edit: None,
+            problem: Some(why),
+        };
+        let Some((root, editors)) = &self.claude_md_at else {
+            return refused("Hive serves no CLAUDE.md editor to this session.".into());
+        };
+        let data = match claude_md::data_folder() {
+            Ok(data) => data,
+            Err(why) => return refused(why),
+        };
+        let scope = claude_md::Scope {
+            editors,
+            project: &card.project,
+            root: Path::new(root),
+            data: &data,
+        };
+        claude_md::settle(&scope, &card.change, accept)
     }
 
     /// Takes a proposal card the user answered: the JSON-RPC id its answer goes under, and the

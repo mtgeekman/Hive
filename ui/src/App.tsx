@@ -16,6 +16,11 @@ import { matches, terminalKey } from "./terminal/shortcut";
 import { TerminalDock } from "./terminal/TerminalDock";
 import "./shell.css";
 
+/** Whether a key comes from the conversation beside the CLAUDE.md pane, where Esc still stops a turn. */
+function inChatBox(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(".chat-main") !== null;
+}
+
 /**
  * Whether a key event comes from the terminal's screen, which takes every key; the dock's own
  * buttons do not (review R14).
@@ -121,8 +126,9 @@ export function App() {
         // finds them all (Phase 7b.4).
         e.preventDefault();
         if (view.kind === "session" && !paletteOpen) useHive.getState().openSearch(view.session);
-      } else if (e.key === "Escape" && useHive.getState().claudeMdOpen !== null && !paletteOpen && !e.defaultPrevented) {
-        // The CLAUDE.md dialog sits over the window: it goes first, asking when it holds changes.
+      } else if (e.key === "Escape" && useHive.getState().claudeMdOpen !== null && !inChatBox(e.target) && !paletteOpen && !e.defaultPrevented) {
+        // The CLAUDE.md editor goes first, asking when it holds changes; but beside a session, Esc
+        // in the message box still stops a turn.
         useHive.getState().closeClaudeMd(false);
       } else if (e.key === "Escape" && useHive.getState().commandsOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // The commands dialog sits over the window (Phase 7b.8, item 48): it goes first.

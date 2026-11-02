@@ -54,6 +54,7 @@ pub struct ForEngine {
     open_sites: std::collections::BTreeSet<String>,
     artifacts: bool,
     notes: notes::Shared,
+    editors: crate::claude_md::Editors,
 }
 
 impl ForEngine {
@@ -71,6 +72,9 @@ impl ForEngine {
             problems.push(format!(
                 "the artifacts switch was not given to the engine: {e}"
             ));
+        }
+        if let Err(e) = engine.serve_editors(self.editors).await {
+            problems.push(format!("the CLAUDE.md editors: {e}"));
         }
         if let Err(e) = engine.serve_notes(self.notes).await {
             problems.push(format!(
@@ -139,6 +143,8 @@ pub struct State {
     settings_notice: Option<String>,
     /// The user's notes on each project (Phase 7b.4), from the same directory as the layout.
     notes: notes::Shared,
+    /// The CLAUDE.md editors open now, which the engine reads for a session's tools (item 161).
+    editors: crate::claude_md::Editors,
     /// What loading the notes file reported.
     notes_notice: Option<String>,
     /// Why the last save failed, until one succeeds or the user dismisses it.
@@ -169,6 +175,7 @@ impl State {
             settings,
             settings_notice,
             notes,
+            editors: crate::claude_md::Editors::default(),
             notes_notice,
             save_error: None,
             live: None,
@@ -550,12 +557,26 @@ impl State {
 
     /// The settings and the store the engine keeps a copy of or works on, to give it before any
     /// session can start (7b.7 review F8; item 149).
+    /// What a project's CLAUDE.md editor now holds, or `None` as it closes (item 161).
+    pub fn set_claude_md_editor(
+        &self,
+        project: String,
+        editor: Option<crate::claude_md::EditorState>,
+    ) {
+        let mut editors = self.editors.lock();
+        match editor {
+            Some(editor) => editors.insert(project, editor),
+            None => editors.remove(&project),
+        };
+    }
+
     pub fn for_engine(&self) -> ForEngine {
         let settings = self.settings();
         ForEngine {
             open_sites: settings.open_sites,
             artifacts: settings.artifacts,
             notes: self.notes_store(),
+            editors: self.editors.clone(),
         }
     }
 

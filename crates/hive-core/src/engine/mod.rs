@@ -420,6 +420,16 @@ pub enum Proposed {
         before: Option<crate::notes::ProjectCommand>,
         after: Option<crate::notes::ProjectCommand>,
     },
+    /// Text of a CLAUDE.md (item 161): `what` of `file`, which reads `before` at byte `start`.
+    /// Accepted, it goes to the editor unsaved; only the user's Save writes the file.
+    ClaudeMd {
+        file: crate::claude_md::ClaudeMdKind,
+        what: String,
+        before: String,
+        after: String,
+        #[ts(type = "number")]
+        start: u64,
+    },
 }
 
 impl Proposed {
@@ -429,6 +439,7 @@ impl Proposed {
             Proposed::Notes { before, after } => before == after,
             Proposed::Link { before, after } => before == after,
             Proposed::Command { before, after, .. } => before == after,
+            Proposed::ClaudeMd { before, after, .. } => before == after,
         }
     }
 }
@@ -759,6 +770,12 @@ pub enum Update {
         project: String,
         notes: crate::notes::ProjectNotes,
     },
+    /// The user accepted a session's change to a CLAUDE.md: the text the editor is to hold, unsaved.
+    ClaudeMdEdit {
+        project: String,
+        file: crate::claude_md::ClaudeMdKind,
+        text: String,
+    },
 }
 
 /// What fills a session's context, as its process reported it (Phase 7b.3): the CLI's
@@ -971,6 +988,7 @@ enum Command {
     Artifacts(bool),
     /// The notes store the window state holds, for the project's tools.
     ServeNotes(crate::notes::Shared),
+    ServeEditors(crate::claude_md::Editors),
     /// The user's Accept or Decline on a proposal card.
     AnswerProposal {
         session: String,
@@ -1125,6 +1143,11 @@ impl Engine {
     /// already running keeps what it started with.
     pub async fn artifacts(&self, on: bool) -> Result<(), String> {
         self.call(Command::Artifacts(on)).await
+    }
+
+    /// The CLAUDE.md editors the window state holds (item 161), which a session's tools read.
+    pub async fn serve_editors(&self, editors: crate::claude_md::Editors) -> Result<(), String> {
+        self.call(Command::ServeEditors(editors)).await
     }
 
     /// The notes store the window state holds (Phase 7b.7): from then on, a process started with

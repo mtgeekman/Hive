@@ -41,6 +41,7 @@ import {
   type ProjectNotes,
   type SearchHit,
   type TabsView,
+  type ClaudeMdKind,
   type UsageGoal,
 } from "./generated/core";
 import { goalNotice } from "./chrome/usageGoal";
@@ -219,6 +220,9 @@ export type HiveStore = {
   claudeMdOpen: string | null;
   claudeMdDirty: boolean;
   claudeMdLeaving: boolean;
+  /** A change the user accepted on a card, on its way to the editor, unsaved. */
+  claudeMdEdit: { project: string; file: ClaudeMdKind; text: string; serial: number } | null;
+  claudeMdEditTaken(serial: number): void;
   openClaudeMd(project: string): void;
   setClaudeMdDirty(dirty: boolean): void;
   /** Closes the dialog; with unsaved text it asks first, unless `discard` says it asked. */
@@ -589,6 +593,9 @@ const previewShown = new Map<string, string>();
 export function previewCovered(s: HiveStore): boolean {
   return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null;
 }
+
+/** The changes to a CLAUDE.md accepted this run, counted. */
+let claudeMdEdits = 0;
 
 /** A project's name: its tile's, else its key's last folder. */
 export function projectName(state: HiveStore, project: string): string {
@@ -1187,6 +1194,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     claudeMdOpen: null,
     claudeMdDirty: false,
     claudeMdLeaving: false,
+    claudeMdEdit: null,
+    claudeMdEditTaken(serial) {
+      if (get().claudeMdEdit?.serial === serial) set({ claudeMdEdit: null });
+    },
     search: null,
     versionDismissed: false,
     sends: 0,
@@ -1263,6 +1274,10 @@ export const useHive = create<HiveStore>()((set, get) => {
             notes: { ...get().notes, [project]: notes },
             notesAccepted: { ...get().notesAccepted, [project]: (get().notesAccepted[project] ?? 0) + 1 },
           }),
+        ),
+        // The user accepted a session's change to a CLAUDE.md: to the editor, unsaved (item 161).
+        ipc().onClaudeMdEdit(({ project, file, text }) =>
+          set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdit: { project, file, text, serial: ++claudeMdEdits } }),
         ),
         ipc().onPreviewUrl(previewLoading),
         ipc().onPreviewDriven(previewDriven),

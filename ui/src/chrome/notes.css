@@ -172,21 +172,84 @@
   overflow-wrap: anywhere;
 }
 
-.claude-md-text,
+/* Beside the conversation, so a session and the file are in view together (item 161). */
+.claude-md-pane {
+  flex: 0 1 46%;
+  min-width: 380px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+  border-left: 1px solid var(--hairline);
+  background: var(--panel);
+}
+
+.claude-md-pane h2 {
+  margin: 0;
+}
+
+.claude-md-cost {
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.claude-md-edit,
 .claude-md-view {
   flex: 1 1 auto;
   height: 50vh;
   min-height: 160px;
+}
+
+.claude-md-pane .claude-md-edit,
+.claude-md-pane .claude-md-view {
+  height: 0;
+}
+
+.claude-md-view {
   overflow: auto;
+}
+
+.claude-md-edit {
+  position: relative;
+}
+
+/* The box over a copy of its text, which draws the highlight the box hides without the focus.
+   Their text must wrap alike: one font and padding, and each always keeping its scrollbar's room. */
+.claude-md-text,
+.claude-md-backdrop {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  overflow-y: scroll;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 .claude-md-text {
   width: 100%;
-  box-sizing: border-box;
-  padding: 10px 12px;
+  height: 100%;
   resize: none;
-  font-size: 12.5px;
-  line-height: 1.55;
+  background: transparent;
+  color: var(--text);
+}
+
+.claude-md-backdrop {
+  color: transparent;
+  pointer-events: none;
+}
+
+.claude-md-backdrop mark {
+  color: transparent;
+  background: var(--chip-edge);
+  box-shadow: 0 0 0 1px var(--text-faint);
 }
 
 .claude-md-ask {

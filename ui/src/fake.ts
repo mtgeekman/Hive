@@ -138,6 +138,8 @@ export type Fake = Ipc & {
   finishHistory(session: string, moveToStart?: string): void;
   /** The two CLAUDE.md files by which they are; a missing one has `version` null. */
   claudeMd: Record<ClaudeMdKind, ClaudeMd>;
+  /** The user accepted a session's change to a CLAUDE.md, as the shell says so. */
+  emitClaudeMdEdit(edit: { project: string; file: ClaudeMdKind; text: string }): void;
   /** The file browser's folders, by their path from the project's folder; "" is its own. */
   projectFiles: Record<string, FolderEntry[]>;
   /** The session engine's half: live states, streamed text, growth, and controls for tests. */
@@ -575,6 +577,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   const tabsHandlers = new Set<(e: { project: string; tabs: TabsView; reveal?: boolean }) => void>();
   const titleHandlers = new Set<(e: { project: string; tab: number; title: string }) => void>();
   const notesHandlers = new Set<(e: NotesChanged) => void>();
+  const claudeMdEditHandlers = new Set<(e: { project: string; file: ClaudeMdKind; text: string }) => void>();
 
   /** Keeps a project's notes as core does, none kept when nothing is in them; what was kept. */
   function keepNotes(key: string, kept: ProjectNotes): ProjectNotes {
@@ -1029,6 +1032,9 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.settingsState = { ...fake.settingsState, version: 9, filePaneHeight: px };
       return structuredClone(fake.settingsState);
     },
+    async claudeMdEditor(project, editor) {
+      fake.calls.push(`claudeMdEditor ${project} ${JSON.stringify(editor)}`);
+    },
     async claudeMdRead(kind, root) {
       fake.calls.push(`claudeMdRead ${kind} ${root}`);
       return { ...fake.claudeMd[kind] };
@@ -1064,6 +1070,10 @@ export function createFake(options: FakeOptions = {}): Fake {
       // As core: nothing is written when what the change replaces changed since.
       const now = fake.notesState[card.project] ?? projectNotes("");
       const change = card.change;
+      if (change.kind === "claudeMd") {
+        fake.emitClaudeMdEdit({ project: card.project, file: change.file, text: change.after });
+        return;
+      }
       let kept: ProjectNotes;
       if (change.kind === "command") {
         const at = now.commands.findIndex((c) => c.name === change.name);
@@ -1082,6 +1092,10 @@ export function createFake(options: FakeOptions = {}): Fake {
       notesHandlers.forEach((h) => h({ project: card.project, notes: keepNotes(card.project, kept) }));
     },
     onNotes: (handler) => listener(notesHandlers, handler),
+    onClaudeMdEdit: (handler) => listener(claudeMdEditHandlers, handler),
+    emitClaudeMdEdit(edit) {
+      claudeMdEditHandlers.forEach((h) => h(edit));
+    },
     async answerSite(session, requestId, answer) {
       fake.calls.push(`answerSite ${session} ${requestId} ${answer}`);
       fake.live.answerSite(session, requestId, answer);

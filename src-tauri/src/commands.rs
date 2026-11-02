@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use hive_core::claude_md::{ClaudeMd, ClaudeMdKind};
+use hive_core::claude_md::{ClaudeMd, ClaudeMdKind, EditorState};
 use hive_core::engine::{Choice, LiveState, Outgoing, SiteAnswer, Target};
 use hive_core::focus::{Focus, Placement};
 use hive_core::layout::Cell;
@@ -322,6 +322,17 @@ pub fn flash_window(window: Window) {
 pub async fn set_file_pane_height(hive: Hold<'_>, px: Option<u32>) -> Result<Settings, String> {
     hive.with_state(move |state| state.set_file_pane_height(px))
         .await?
+}
+
+/// What a project's CLAUDE.md editor now holds, or nothing as it closes.
+#[tauri::command]
+pub async fn claude_md_editor(
+    hive: Hold<'_>,
+    project: String,
+    editor: Option<EditorState>,
+) -> Result<(), String> {
+    hive.with_state(move |state| state.set_claude_md_editor(project, editor))
+        .await
 }
 
 /// Reads the project's or the global CLAUDE.md.

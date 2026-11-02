@@ -37,7 +37,7 @@ import type {
   ProjectCommand,
   ProjectNotes,
   UserMessage,
-  Search, ClaudeMd, ClaudeMdKind, FileShown, FolderList, UsageGoal,
+  Search, ClaudeMd, ClaudeMdKind, EditorState, FileShown, FolderList, UsageGoal,
 } from "./generated/core";
 
 /**
@@ -181,6 +181,8 @@ export interface Ipc {
   setUsageGoal(goal: UsageGoal | null): Promise<Settings>;
   /** Flashes the taskbar for a notice, unless the window has the focus. */
   flashWindow(): Promise<void>;
+  /** What a project's editor now holds, so a session's tools read what the user sees; null as it closes. */
+  claudeMdEditor(project: string, editor: EditorState | null): Promise<void>;
   claudeMdRead(kind: ClaudeMdKind, root: string | null): Promise<ClaudeMd>;
   /** The user's Save; refused when the file changed since `version` was read. */
   claudeMdSave(kind: ClaudeMdKind, root: string | null, text: string, version: string | null): Promise<ClaudeMd>;
@@ -237,6 +239,8 @@ export interface Ipc {
   answerProposal(session: string, requestId: string, accept: boolean): Promise<void>;
   /** A project's notes changed as the user accepted a session's proposal (Phase 7b.7). */
   onNotes(handler: (change: NotesChanged) => void): Promise<Unsubscribe>;
+  /** The user accepted a session's change to a CLAUDE.md: the text the editor is to hold, unsaved. */
+  onClaudeMdEdit(handler: (edit: { project: string; file: ClaudeMdKind; text: string }) => void): Promise<Unsubscribe>;
   /** Lets a session's preview open any host but a closed site, kept across restarts, or takes it back (7b.6 review). */
   setOpenSite(session: string, open: boolean): Promise<Settings>;
   /** Folds or unfolds part of the chat's right panel in a project (Phase 7b.7). */
@@ -357,6 +361,7 @@ export const tauriIpc: Ipc = {
   setFilePaneHeight: (px) => invoke("set_file_pane_height", { px }),
   setUsageGoal: (goal) => invoke("set_usage_goal", { goal }),
   flashWindow: () => invoke("flash_window"),
+  claudeMdEditor: (project, editor) => invoke("claude_md_editor", { project, editor }),
   claudeMdRead: (kind, root) => invoke("claude_md_read", { kind, root }),
   claudeMdSave: (kind, root, text, version) => invoke("claude_md_save", { kind, root, text, version }),
   listFolder: (root, relative) => invoke("list_folder", { root, relative }),
@@ -389,6 +394,7 @@ export const tauriIpc: Ipc = {
   answerSite: (session, requestId, answer) => invoke("answer_site", { session, requestId, answer }),
   answerProposal: (session, requestId, accept) => invoke("answer_proposal", { session, requestId, accept }),
   onNotes: (handler) => subscribe("notes-changed", handler),
+  onClaudeMdEdit: (handler) => subscribe("claude-md-edit", handler),
   setOpenSite: (session, open) => invoke("set_open_site", { session, open }),
   setFolded: (key, part, folded) => invoke("set_folded", { key, part, folded }),
   setSessionPins: (key, sessions) => invoke("set_session_pins", { key, sessions }),

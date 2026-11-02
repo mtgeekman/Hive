@@ -251,7 +251,7 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
   // Once: the line is typed, and Typed says so. The store keeps it, so it outlasts a switch of
   // tabs, and a shell that does not start gives it back.
   const title = proposalTitle(change);
-  const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : "No such command";
+  const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : change.kind === "claudeMd" ? "Nothing yet" : "No such command";
   // A command shows its name, the line Run in terminal would type and what it is for, each
   // labelled, so the line stands out from the prose around it.
   const side = (label: string, value: ProjectCommand | string | null) => (
@@ -294,7 +294,9 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
         {side("Proposed", change.after)}
       </div>
       <div className="card-why mono">
-        The session proposed this through Hive's project tools. Nothing changes until you accept.
+        {change.kind === "claudeMd"
+          ? "The session proposed this. Accept puts it in the CLAUDE.md editor, unsaved: the file changes only when you save it."
+          : "The session proposed this through Hive's project tools. Nothing changes until you accept."}
       </div>
       <div className="card-actions">
         {toRun !== undefined && (
@@ -329,6 +331,8 @@ function proposalTitle(change: Proposed): string {
     case "command":
       if (change.before === null) return `Add the command ${change.name}?`;
       return change.after === null ? `Remove the command ${change.name}?` : `Change the command ${change.name}?`;
+    case "claudeMd":
+      return `Change ${change.what} ${change.file === "global" ? "the global" : "this project's"} CLAUDE.md?`;
   }
 }
 

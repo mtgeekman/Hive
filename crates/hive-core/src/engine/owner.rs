@@ -12,8 +12,8 @@ use tokio::time::MissedTickBehavior;
 use super::pool::{self, Slot};
 use super::session::{Effect, LiveSession, now_ms};
 use super::{
-    Call, Command, ContextBreakdown, EngineConfig, PlanUsage, PreviewCall, Process, Refusal,
-    Shared, SiteAnswer, Start, Target, Update, spawn_options,
+    Call, Command, ContextBreakdown, EngineConfig, PlanUsage, PreviewCall, Process, Proposed,
+    Refusal, Shared, SiteAnswer, Start, Target, Update, spawn_options,
 };
 use crate::live::{self, Live, Whereabouts};
 use crate::notes;
@@ -62,6 +62,7 @@ struct Owner {
     /// The notes store the window state holds, once the shell gives it (Phase 7b.7): a process
     /// started with a project is served the project's tools on it.
     notes: Option<notes::Shared>,
+    editors: Option<crate::claude_md::Editors>,
 }
 
 pub(super) async fn run(
@@ -86,6 +87,7 @@ pub(super) async fn run(
         open_sites: BTreeSet::new(),
         artifacts: false,
         notes: None,
+        editors: None,
     };
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -173,6 +175,10 @@ impl Owner {
                 self.notes = Some(store);
                 Ok(())
             }
+            Command::ServeEditors(editors) => {
+                self.editors = Some(editors);
+                Ok(())
+            }
             Command::AnswerProposal {
                 session,
                 request_id,
@@ -180,6 +186,20 @@ impl Owner {
             } => {
                 let store = self.notes.clone().ok_or("Hive serves no project notes.")?;
                 let (id, card) = self.running(&session)?.take_proposal(&request_id)?;
+                if matches!(card.change, Proposed::ClaudeMd { .. }) {
+                    let settled = self.running(&session)?.settle_claude_md(&card, accept);
+                    let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
+                    self.apply(&session, vec![answer]);
+                    if let Some((file, text)) = settled.edit {
+                        let project = card.project;
+                        let _ = self.updates.send(Update::ClaudeMdEdit {
+                            project,
+                            file,
+                            text,
+                        });
+                    }
+                    return settled.problem.map_or(Ok(()), Err);
+                }
                 let settled =
                     project_tools::settle(&mut store.lock(), &card.project, &card.change, accept);
                 let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
@@ -362,6 +382,7 @@ impl Owner {
         entry.live.state.effort = entry.target.effort.clone();
         // The project's tools are served on the project's notes, once the store is here.
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
+        entry.live.claude_md_at = self.editors.clone().map(|e| (entry.target.cwd.clone(), e));
         let mut effects = entry.live.spawned(pid, self.config.host_tools, now);
         effects.extend(
             std::mem::take(&mut entry.held)
