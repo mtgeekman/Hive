@@ -1,13 +1,15 @@
 // Phase 7b.16. Item 150: a site card about a page already open says what allowing it reaches.
 // Item 152: Run on a reply's code block.
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { FilePane, SourceFile } from "./chat/FilePane";
 import { Inspector } from "./chat/Inspector";
 import { SiteRow } from "./chat/LiveRows";
 import { Markdown } from "./chat/Markdown";
 import { blockRuns, hasUnseen, isShellBlock, lineRuns, linesOf } from "./chat/runLines";
 import { ShellCommand } from "./chat/Sheet";
+import { FILE_PANE_HEIGHT_DEFAULT } from "./generated/core";
 import type { LiveState, Preview, SiteCard, ToolCall } from "./generated/core";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
@@ -215,5 +217,103 @@ describe("a shell's sheet and a running call (items 155 and 156)", () => {
     liveWith([{ toolUseId: "toolu_other", taskId: "t9" }]);
     render(<Inspector session="s" id={CALL} root={null} />);
     expect(await screen.findByText("No result has been written yet.")).toBeTruthy();
+  });
+});
+
+describe("the file browser (item 154)", () => {
+  let fake: Fake;
+  const ROOT = "E:\\p";
+  const pane = (open = true) => render(<FilePane session="s" project={PROJECT} root={ROOT} open={open} />);
+
+  beforeEach(() => {
+    fake = createFake({ now: Date.now() });
+    fake.projectFiles = {
+      "": [
+        { name: "src", kind: "folder" },
+        { name: "out", kind: "link" },
+        { name: "README.md", kind: "file" },
+      ],
+      src: [{ name: "main.rs", kind: "file" }],
+    };
+    setIpc(fake);
+    act(() => useHive.setState({ filesOpen: {}, sheet: null }));
+  });
+
+  const reads = () => fake.calls.filter((c) => c.startsWith("listFolder"));
+
+  test("a folder's entries are read as it opens, not before", async () => {
+    pane();
+    const src = await screen.findByRole("button", { name: "src" });
+    expect(reads()).toEqual([`listFolder ${ROOT} `]);
+    fireEvent.click(src);
+    expect(await screen.findByRole("button", { name: "main.rs" })).toBeTruthy();
+    expect(reads()).toEqual([`listFolder ${ROOT} `, `listFolder ${ROOT} src`]);
+    fireEvent.click(src);
+    expect(screen.queryByRole("button", { name: "main.rs" })).toBeNull();
+  });
+
+  test("a folder stays open across the panel's going and coming, as the tabs change", async () => {
+    const { unmount } = pane();
+    fireEvent.click(await screen.findByRole("button", { name: "src" }));
+    await screen.findByRole("button", { name: "main.rs" });
+    unmount();
+    pane();
+    expect(await screen.findByRole("button", { name: "main.rs" })).toBeTruthy();
+  });
+
+  test("a click on a file opens it in the sheet, by its path from the project's folder", async () => {
+    pane();
+    fireEvent.click(await screen.findByRole("button", { name: "src" }));
+    fireEvent.click(await screen.findByRole("button", { name: "main.rs" }));
+    expect(useHive.getState().sheet).toEqual({ session: "s", kind: "source", root: ROOT, path: "src/main.rs" });
+  });
+
+  test("a link is shown and opens nothing", async () => {
+    pane();
+    const link = await screen.findByText("out");
+    expect(link.closest("button")).toBeNull();
+    fireEvent.click(link);
+    expect(useHive.getState().sheet).toBeNull();
+    expect(reads()).toHaveLength(1);
+  });
+
+  test("folded, it keeps its header and reads nothing, and the header brings it back", async () => {
+    pane(false);
+    expect(screen.getByRole("button", { name: "Project files" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("separator")).toBeNull();
+    expect(reads()).toEqual([]);
+  });
+
+  test("Refresh reads the open folders again", async () => {
+    pane();
+    await screen.findByRole("button", { name: "src" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(reads()).toHaveLength(2));
+  });
+
+  test("the divider steps with the keys and a double click goes back to the default", async () => {
+    pane();
+    const grip = screen.getByRole("separator", { name: "Resize the file list" });
+    expect(grip.getAttribute("aria-valuenow")).toBe(String(FILE_PANE_HEIGHT_DEFAULT));
+    fireEvent.keyDown(grip, { key: "ArrowUp" });
+    await waitFor(() => expect(fake.calls).toContain(`setFilePaneHeight ${FILE_PANE_HEIGHT_DEFAULT + 24}`));
+    fireEvent.doubleClick(grip);
+    await waitFor(() => expect(fake.calls).toContain("setFilePaneHeight null"));
+  });
+
+  test("a file in the sheet: its text, read-only, with no Run; cut and binary say so", async () => {
+    fake.readFile = async () => ({ text: "cargo test\ncargo build", fullLen: 21, binary: false });
+    const { unmount } = render(<SourceFile root={ROOT} path="run.txt" />);
+    expect((await screen.findByText(/cargo test/)).textContent).toContain("cargo build");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(lineButtons()).toHaveLength(0);
+    unmount();
+    fake.readFile = async () => ({ text: "start", fullLen: 9_000_000, binary: false });
+    const cut = render(<SourceFile root={ROOT} path="big.txt" />);
+    expect(await screen.findByText(/Only the start of this file/)).toBeTruthy();
+    cut.unmount();
+    fake.readFile = async () => ({ text: "", fullLen: 9, binary: true });
+    render(<SourceFile root={ROOT} path="a.exe" />);
+    expect(await screen.findByText(/not text/)).toBeTruthy();
   });
 });

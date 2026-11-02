@@ -15,8 +15,11 @@ export const COMPOSER_MAX = 2000;
 export const PREVIEW_WIDTH_MIN = 100;
 export const PREVIEW_WIDTH_MAX = 900;
 export const PREVIEW_WIDTH_DEFAULT = 450;
+export const FILE_PANE_HEIGHT_MIN = 80;
+export const FILE_PANE_HEIGHT_MAX = 1200;
+export const FILE_PANE_HEIGHT_DEFAULT = 240;
 export const COMMANDS_FOLD = "commands:";
-export const PANEL_PARTS = ["panel","session","jobs","calls","files"] as const;
+export const PANEL_PARTS = ["panel","session","jobs","calls","files","browser"] as const;
 export type PanelPart = (typeof PANEL_PARTS)[number];
 
 export type Item = { 
@@ -437,6 +440,11 @@ composerHeight: number | null,
  * [`PREVIEW_WIDTH_DEFAULT`].
  */
 previewWidth: number | null, 
+/**
+ * Since version 9 (item 154): the file browser's height in pixels as last dragged
+ * ([`FILE_PANE_HEIGHTS`]), one for all projects; `None` is [`FILE_PANE_HEIGHT_DEFAULT`].
+ */
+filePaneHeight: number | null, 
 /**
  * Since version 4 (item 38): where a plain click on a link in the chat opens it.
  */
@@ -1067,6 +1075,34 @@ startedMs: number,
 endedMs: number | null, };
 
 export type ForegroundShell = { toolUseId: string, taskId: string, };
+
+export type EntryKind = "folder" | "file" | "link";
+
+export type FolderEntry = { name: string, kind: EntryKind, };
+
+export type FolderList = { 
+/**
+ * Folders first, then files, each by name without regard to case.
+ */
+entries: Array<FolderEntry>, 
+/**
+ * The folder holds more than [`ENTRIES_MAX`].
+ */
+cut: boolean, };
+
+export type FileShown = { 
+/**
+ * The file's text from its start; empty when it is not text.
+ */
+text: string, 
+/**
+ * The file's whole length in bytes; more than `text` holds when it was cut.
+ */
+fullLen: number, 
+/**
+ * It holds a NUL early on, so it is not shown as text.
+ */
+binary: boolean, };
 
 export type Overlay = { messageId: string | null, blocks: Array<OverlayBlock>, };
 

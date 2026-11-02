@@ -11,6 +11,8 @@ publish.workspace = true
 hashbrown = { version = "0.17", default-features = false }
 hive-platform = { path = "../hive-platform" }
 hive-protocol = { path = "../hive-protocol" }
+# What `.gitignore` names, for the file browser (item 154): ripgrep's own reader of those rules.
+ignore = "0.4"
 memchr = "2"
 serde = { version = "1", features = ["derive"] }
 parking_lot = "=0.12.5"

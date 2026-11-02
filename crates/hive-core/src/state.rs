@@ -32,8 +32,8 @@ use crate::render::{
     UserMessage,
 };
 use crate::settings::{
-    self, CHAT_FONT_SIZES, COMPOSER_HEIGHTS, LinkClick, PREVIEW_WIDTHS, Settings, SettingsStore,
-    TERMINAL_KEY, font_problem, is_colour, key_problem,
+    self, CHAT_FONT_SIZES, COMPOSER_HEIGHTS, FILE_PANE_HEIGHTS, LinkClick, PREVIEW_WIDTHS,
+    Settings, SettingsStore, TERMINAL_KEY, font_problem, is_colour, key_problem,
 };
 use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
@@ -350,6 +350,24 @@ impl State {
         }
         let saved = self.settings.change(|s| s.preview_width = share);
         saved.map_err(|e| format!("the width holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Keeps the file browser's height as dragged (item 154), or `None` for its default. Refused
+    /// outside [`FILE_PANE_HEIGHTS`]. The change holds for this run even when the file cannot be
+    /// written, which the error says.
+    pub fn set_file_pane_height(&mut self, px: Option<u32>) -> Result<Settings, String> {
+        if let Some(px) = px
+            && !FILE_PANE_HEIGHTS.contains(&px)
+        {
+            return Err(format!(
+                "{px} is not a height the file list keeps ({} to {} px)",
+                FILE_PANE_HEIGHTS.start(),
+                FILE_PANE_HEIGHTS.end()
+            ));
+        }
+        let saved = self.settings.change(|s| s.file_pane_height = px);
+        saved.map_err(|e| format!("the height holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 

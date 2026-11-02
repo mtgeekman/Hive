@@ -49,7 +49,7 @@ const LANGUAGES: Record<string, string> = {
   go: "go",
 };
 
-function languageOfFile(path: string): string | null {
+export function languageOfFile(path: string): string | null {
   const ext = /\.([^.\\/]+)$/.exec(path)?.[1]?.toLowerCase();
   return ext ? (LANGUAGES[ext] ?? null) : null;
 }

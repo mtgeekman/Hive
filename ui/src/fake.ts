@@ -27,7 +27,7 @@ import type {
   SearchHit,
 } from "./generated/core";
 import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
-import type { TabsView } from "./generated/core";
+import type { FolderEntry, TabsView } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -136,6 +136,8 @@ export type Fake = Ipc & {
    * a late copy of an early line.
    */
   finishHistory(session: string, moveToStart?: string): void;
+  /** The file browser's folders, by their path from the project's folder; "" is its own. */
+  projectFiles: Record<string, FolderEntry[]>;
   /** The session engine's half: live states, streamed text, growth, and controls for tests. */
   live: FakeLive;
   /** The projects' terminals: a toy shell, and controls for tests. */
@@ -637,6 +639,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   }
 
   const fake: Fake = {
+    projectFiles: {},
     calls,
     live,
     state: sampleOverview(now, options.projects ?? 20),
@@ -653,6 +656,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       terminalKey: null,
       composerHeight: null,
       previewWidth: null,
+      filePaneHeight: null,
       artifacts: false,
       linkClick: "browser",
       openSites: [],
@@ -1004,6 +1008,19 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (share !== null && (share < 100 || share > 900)) throw `${share} is not a width the preview pane keeps (100 to 900 thousandths)`;
       fake.settingsState = { ...fake.settingsState, version: 7, previewWidth: share };
       return structuredClone(fake.settingsState);
+    },
+    async setFilePaneHeight(px) {
+      fake.calls.push(`setFilePaneHeight ${px}`);
+      fake.settingsState = { ...fake.settingsState, version: 9, filePaneHeight: px };
+      return structuredClone(fake.settingsState);
+    },
+    async listFolder(root, relative) {
+      fake.calls.push(`listFolder ${root} ${relative}`);
+      return { entries: fake.projectFiles[relative] ?? [], cut: false };
+    },
+    async readFile(root, relative) {
+      fake.calls.push(`readFile ${root} ${relative}`);
+      return { text: `the text of ${relative}`, fullLen: 12 + relative.length, binary: false };
     },
     async setArtifacts(on) {
       fake.calls.push(`setArtifacts ${on}`);

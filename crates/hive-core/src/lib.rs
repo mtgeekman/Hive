@@ -26,6 +26,7 @@ pub mod notes;
 pub mod overview;
 pub mod preview_tabs;
 pub mod preview_tools;
+pub mod project_files;
 pub mod project_tools;
 pub mod render;
 pub mod settings;

@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 8;
+pub const SETTINGS_VERSION: u32 = 9;
 const FILE: &str = "settings.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -69,6 +69,10 @@ pub struct Settings {
     /// [`PREVIEW_WIDTH_DEFAULT`].
     #[serde(default)]
     pub preview_width: Option<u32>,
+    /// Since version 9 (item 154): the file browser's height in pixels as last dragged
+    /// ([`FILE_PANE_HEIGHTS`]), one for all projects; `None` is [`FILE_PANE_HEIGHT_DEFAULT`].
+    #[serde(default)]
+    pub file_pane_height: Option<u32>,
     /// Since version 4 (item 38): where a plain click on a link in the chat opens it.
     #[serde(default)]
     pub link_click: LinkClick,
@@ -128,7 +132,7 @@ pub const PREVIEW_TAB_CAP: u32 = 8;
 
 /// What of the chat's right panel folds (Phase 7b.7): the whole pane, then each of its sections
 /// (This session, Side jobs, Tool calls, Changed files).
-pub const PANEL_PARTS: &[&str] = &["panel", "session", "jobs", "calls", "files"];
+pub const PANEL_PARTS: &[&str] = &["panel", "session", "jobs", "calls", "files", "browser"];
 
 /// What starts a Commands dialog's section in [`Settings::folded`] (item 145).
 pub const COMMANDS_FOLD: &str = "commands:";
@@ -178,6 +182,9 @@ pub const COMPOSER_HEIGHTS: std::ops::RangeInclusive<u32> = 52..=2000;
 pub const PREVIEW_WIDTHS: std::ops::RangeInclusive<u32> = 100..=900;
 /// The preview pane's share until the user drags it.
 pub const PREVIEW_WIDTH_DEFAULT: u32 = 450;
+/// The file browser's height in pixels.
+pub const FILE_PANE_HEIGHTS: std::ops::RangeInclusive<u32> = 80..=1200;
+pub const FILE_PANE_HEIGHT_DEFAULT: u32 = 240;
 
 /// The terminal dock's combination when none is chosen: Ctrl+`.
 pub const TERMINAL_KEY: &str = "Ctrl+Backquote";
@@ -439,7 +446,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 8);
+        assert_eq!(SETTINGS_VERSION, 9);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

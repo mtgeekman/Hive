@@ -8,6 +8,7 @@
 
 import { type ReactNode, useState } from "react";
 import { Tip } from "../chrome/Tip";
+import { FilePane } from "./FilePane";
 import { useNow } from "../clock";
 import type { LiveState, PanelPart, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
@@ -154,6 +155,7 @@ export function RightPanel({
       <Tip text="Fold the right panel">
         <button type="button" className="panel-fold" aria-label="Fold the right panel" aria-expanded={true} onClick={() => void setFolded(project, "panel", true)} />
       </Tip>
+      <div className="panel-info">
       <Part project={project} part="session" title="This session" folded={folded}>
         <div className="panel-title">{summary ? sessionName(summary) : session}</div>
         {shown && (
@@ -311,6 +313,8 @@ export function RightPanel({
           </button>
         )}
       </Part>
+      </div>
+      {root !== null && <FilePane session={session} project={project} root={root} open={!folded.includes("browser")} />}
     </aside>
   );
 }

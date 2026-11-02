@@ -63,7 +63,8 @@ export type Sheet =
   | { session: string; kind: "file"; path: string }
   | { session: string; kind: "job"; job: SideJob }
   | { session: string; kind: "call"; call: string; name: string; back: CallsView | null; fromFile?: string }
-  | { session: string; kind: "calls"; view: CallsView };
+  | { session: string; kind: "calls"; view: CallsView }
+  | { session: string; kind: "source"; root: string; path: string };
 
 export type View =
   | { kind: "hive" }
@@ -114,6 +115,7 @@ const NO_SETTINGS: Settings = {
   terminalKey: null,
   composerHeight: null,
   previewWidth: null,
+  filePaneHeight: null,
   artifacts: false,
   linkClick: "browser",
   openSites: [],
@@ -372,6 +374,10 @@ export type HiveStore = {
   setComposerHeight(px: number | null): Promise<void>;
   /** The preview pane's share of the chat's width, one for all projects; `null` for its default. */
   setPreviewWidth(share: number | null): Promise<void>;
+  setFilePaneHeight(px: number | null): Promise<void>;
+  /** The file browser's open folders by project, for this run. */
+  filesOpen: Record<string, string[]>;
+  toggleFileFolder(project: string, folder: string): void;
   setArtifacts(on: boolean): Promise<void>;
   /** Clears the banner's notice, by its text, for this run. */
   dismissNotice(notice: string): Promise<void>;
@@ -1528,6 +1534,16 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setComposerHeight(px) {
       pick({ composerHeight: px });
       await kept(["composerHeight"], () => ipc().setComposerHeight(px));
+    },
+    filesOpen: {},
+    toggleFileFolder(project, folder) {
+      const was = get().filesOpen[project] ?? [];
+      const now = was.includes(folder) ? was.filter((f) => f !== folder) : [...was, folder];
+      set({ filesOpen: { ...get().filesOpen, [project]: now } });
+    },
+    async setFilePaneHeight(px) {
+      pick({ filePaneHeight: px });
+      await kept(["filePaneHeight"], () => ipc().setFilePaneHeight(px));
     },
     async setPreviewWidth(share) {
       pick({ previewWidth: share });

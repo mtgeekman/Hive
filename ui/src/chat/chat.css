@@ -1704,11 +1704,111 @@
   min-height: 0;
   border-left: 1px solid var(--hairline);
   background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* What the panel always showed, which scrolls on its own above the file list. */
+.panel-info {
+  flex: 1 1 0;
+  min-height: 0;
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 24px;
   overflow-y: auto;
+}
+
+/* The file browser (item 154): at the panel's foot, down to its header when folded. */
+.file-pane {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+}
+
+.file-pane.folded {
+  flex-basis: auto;
+}
+
+.file-pane-grip {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.file-pane-grip:hover,
+.file-pane-grip:focus-visible {
+  background: var(--edge);
+}
+
+.file-pane-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  padding: 10px 20px 6px;
+}
+
+.file-pane.folded .file-pane-head {
+  padding-bottom: 10px;
+}
+
+.file-pane-body {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 0 12px 10px;
+  overflow: auto;
+}
+
+.file-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 22px;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.file-row:hover,
+.file-row.open {
+  background: var(--hairline);
+  color: var(--text);
+}
+
+.file-row.file-link {
+  color: var(--text-faint);
+  cursor: default;
+  font-style: italic;
+}
+
+.file-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .right-panel h2 {
@@ -1842,7 +1942,8 @@
   transform: rotate(45deg) translateY(-2px);
 }
 
-.part-head.folded .part-chevron {
+.part-head.folded .part-chevron,
+.part-chevron.shut {
   transform: rotate(-45deg);
 }
 

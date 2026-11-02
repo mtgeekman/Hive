@@ -37,7 +37,7 @@ import type {
   ProjectCommand,
   ProjectNotes,
   UserMessage,
-  Search,
+  Search, FileShown, FolderList,
 } from "./generated/core";
 
 /**
@@ -177,6 +177,11 @@ export interface Ipc {
   /** The composer's height as dragged, in pixels; `null` for its default. */
   setComposerHeight(px: number | null): Promise<Settings>;
   setPreviewWidth(share: number | null): Promise<Settings>;
+  setFilePaneHeight(px: number | null): Promise<Settings>;
+  /** One folder of a project; `relative` is empty for the project's own. */
+  listFolder(root: string, relative: string): Promise<FolderList>;
+  /** One file of a project, read-only. */
+  readFile(root: string, relative: string): Promise<FileShown>;
   setArtifacts(on: boolean): Promise<Settings>;
   dismissNotice(notice: string): Promise<Overview>;
   /** Where a plain click on a chat link opens it. */
@@ -343,6 +348,9 @@ export const tauriIpc: Ipc = {
   setTerminalKey: (combo) => invoke("set_terminal_key", { combo }),
   setComposerHeight: (px) => invoke("set_composer_height", { px }),
   setPreviewWidth: (share) => invoke("set_preview_width", { share }),
+  setFilePaneHeight: (px) => invoke("set_file_pane_height", { px }),
+  listFolder: (root, relative) => invoke("list_folder", { root, relative }),
+  readFile: (root, relative) => invoke("read_file", { root, relative }),
   setArtifacts: (on) => invoke("set_artifacts", { on }),
   dismissNotice: (notice) => invoke("dismiss_notice", { notice }),
   setLinkClick: (click) => invoke("set_link_click", { click }),

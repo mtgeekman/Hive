@@ -11,6 +11,7 @@ import { errorText, ipc } from "../ipc";
 import { processRuns, type Sheet as Shown, type SkillShown, sourceKey, useHive } from "../store";
 import { CopyButton } from "../chrome/CopyButton";
 import { relativePath, samePath } from "./format";
+import { SourceFile } from "./FilePane";
 import { callName, Inspector, useWhole } from "./Inspector";
 import { jobKind, sideJobs } from "./RightPanel";
 import { Markdown } from "./Markdown";
@@ -49,10 +50,12 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
     if (sheet.kind !== "job") return null;
     return sideJobs(history ?? [], live, up).find((j) => j.id === sheet.job.id) ?? sheet.job;
   }, [sheet, history, live, up]);
-  const what = job ? jobKind(job.kind) : sheet.kind === "call" ? "Tool call" : sheet.kind === "calls" ? "Tool calls" : "Edits to";
+  const what = job ? jobKind(job.kind) : sheet.kind === "call" ? "Tool call" : sheet.kind === "calls" ? "Tool calls" : sheet.kind === "source" ? "File" : "Edits to";
   const title =
     sheet.kind === "file"
       ? relativePath(sheet.path, root)
+      : sheet.kind === "source"
+        ? sheet.path
       : sheet.kind === "job"
         ? sheet.job.name
         : sheet.kind === "call"
@@ -86,6 +89,11 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
       {sheet.kind === "file" && (
         <div className="sheet-body">
           <FileEdits session={sheet.session} path={sheet.path} root={root} />
+        </div>
+      )}
+      {sheet.kind === "source" && (
+        <div className="sheet-body">
+          <SourceFile key={sheet.path} root={sheet.root} path={sheet.path} />
         </div>
       )}
       {sheet.kind === "call" && <Inspector key={sheet.call} session={sheet.session} id={sheet.call} root={root} />}

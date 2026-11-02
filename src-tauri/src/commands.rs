@@ -3,6 +3,7 @@
 //! the types are core's, and their TypeScript is generated into `ui/src/generated/core.ts`.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use hive_core::engine::{Choice, LiveState, Outgoing, SiteAnswer, Target};
@@ -12,6 +13,7 @@ use hive_core::live::Whereabouts;
 use hive_core::notes::{ProjectCommand, ProjectNotes};
 use hive_core::overview::{CliStatus, Overview};
 use hive_core::preview_tabs::TabsView;
+use hive_core::project_files::{FileShown, FolderList};
 use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall, UserMessage};
 use hive_core::settings::{LinkClick, Settings};
 use hive_core::side_job::TaskOutput;
@@ -297,6 +299,35 @@ pub async fn set_terminal_key(hive: Hold<'_>, combo: Option<String>) -> Result<S
 pub async fn set_composer_height(hive: Hold<'_>, px: Option<u32>) -> Result<Settings, String> {
     hive.with_state(move |state| state.set_composer_height(px))
         .await?
+}
+
+/// Keeps the file browser's height as dragged; `None` for its default.
+#[tauri::command]
+pub async fn set_file_pane_height(hive: Hold<'_>, px: Option<u32>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_file_pane_height(px))
+        .await?
+}
+
+/// One folder of a project, for the file browser; `relative` is empty for the project's own.
+#[tauri::command]
+pub async fn list_folder(root: String, relative: String) -> Result<FolderList, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_core::project_files::list_folder(Path::new(&root), &relative)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// One file of a project, for the sheet.
+#[tauri::command]
+pub async fn read_file(root: String, relative: String) -> Result<FileShown, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_core::project_files::read_file(Path::new(&root), &relative)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 /// Keeps the preview pane's width as dragged; `None` for its default.

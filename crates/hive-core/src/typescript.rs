@@ -28,8 +28,8 @@ use crate::render::{
     SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable, UserMessage,
 };
 use crate::settings::{
-    COMMANDS_FOLD, COMPOSER_HEIGHTS, LinkClick, PANEL_PARTS, PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTHS,
-    PreviewTabs, Settings, TERMINAL_KEY,
+    COMMANDS_FOLD, COMPOSER_HEIGHTS, FILE_PANE_HEIGHT_DEFAULT, FILE_PANE_HEIGHTS, LinkClick,
+    PANEL_PARTS, PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTHS, PreviewTabs, Settings, TERMINAL_KEY,
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
@@ -126,6 +126,10 @@ pub fn typescript() -> String {
         SentPrompt::decl(&cfg),
         LiveJob::decl(&cfg),
         ForegroundShell::decl(&cfg),
+        crate::project_files::EntryKind::decl(&cfg),
+        crate::project_files::FolderEntry::decl(&cfg),
+        crate::project_files::FolderList::decl(&cfg),
+        crate::project_files::FileShown::decl(&cfg),
         Overlay::decl(&cfg),
         OverlayBlock::decl(&cfg),
         TextDelta::decl(&cfg),
@@ -168,6 +172,11 @@ pub fn typescript() -> String {
         "export const PREVIEW_WIDTH_MIN = {};\nexport const PREVIEW_WIDTH_MAX = {};\nexport const PREVIEW_WIDTH_DEFAULT = {PREVIEW_WIDTH_DEFAULT};\n",
         PREVIEW_WIDTHS.start(),
         PREVIEW_WIDTHS.end()
+    );
+    out += &format!(
+        "export const FILE_PANE_HEIGHT_MIN = {};\nexport const FILE_PANE_HEIGHT_MAX = {};\nexport const FILE_PANE_HEIGHT_DEFAULT = {FILE_PANE_HEIGHT_DEFAULT};\n",
+        FILE_PANE_HEIGHTS.start(),
+        FILE_PANE_HEIGHTS.end()
     );
     out += &format!("export const COMMANDS_FOLD = {COMMANDS_FOLD:?};\n");
     out += &format!(
