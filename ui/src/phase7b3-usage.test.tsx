@@ -71,6 +71,39 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
 
 const meter = (name: string) => screen.getByRole("meter", { name });
 
+describe("the daily goal's notice as a report arrives (item 159)", () => {
+  /** A report with the 7-day window in its fourth day. */
+  const dayFour = (seven: number): PlanUsage => ({
+    fiveHour: null,
+    sevenDay: { used: seven, resetsAt: Math.round((Date.now() + 3.5 * 86_400_000) / 1000) },
+    seenMs: Date.now(),
+  });
+
+  test("a report near the goal raises the banner and the flash, once, and Dismiss ends it", async () => {
+    await start({ version: 1, timelineZoom: null, planUsage: null });
+    act(() => useHive.setState({ settings: { ...useHive.getState().settings!, usageGoal: { perDay: 14, notify: true, within: 5 } }, goalNotice: null }));
+    const flashes = () => fake.calls.filter((c) => c === "flashWindow").length;
+    act(() => fake.live.emitUsage(dayFour(0.3)));
+    expect(useHive.getState().goalNotice).toBeNull();
+    expect(flashes()).toBe(0);
+    act(() => fake.live.emitUsage(dayFour(0.53)));
+    expect(useHive.getState().goalNotice).toContain("close to today's goal of 56%");
+    expect(flashes()).toBe(1);
+    act(() => useHive.getState().dismissGoalNotice());
+    act(() => fake.live.emitUsage(dayFour(0.54)));
+    expect(useHive.getState().goalNotice).toBeNull();
+    expect(flashes()).toBe(1);
+  });
+
+  test("with the notice off a report over the goal says nothing", async () => {
+    await start({ version: 1, timelineZoom: null, planUsage: null });
+    act(() => useHive.setState({ settings: { ...useHive.getState().settings!, usageGoal: { perDay: 14, notify: false, within: 5 } }, goalNotice: null }));
+    act(() => fake.live.emitUsage(dayFour(0.9)));
+    expect(useHive.getState().goalNotice).toBeNull();
+    expect(fake.calls).not.toContain("flashWindow");
+  });
+});
+
 describe("the plan's usage", () => {
   test("kept from the last run shows beside the plan, saying when it was seen", async () => {
     await start({ version: 1, timelineZoom: null, planUsage: usage(0.18, 0.52, NOW - 3 * HOUR) });

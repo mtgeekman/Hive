@@ -112,7 +112,8 @@
   z-index: 20;
   top: calc(100% + 6px);
   right: 0;
-  width: 340px;
+  width: 420px;
+  max-width: calc(100vw - 32px);
   padding: 12px 14px;
   border: 1px solid var(--edge);
   border-radius: 8px;
@@ -138,9 +139,10 @@
   font-weight: normal;
 }
 
-.spend-more th:first-child,
-.spend-more td:first-child {
+.spend-more .spend-model {
+  padding-top: 6px;
   text-align: left;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 

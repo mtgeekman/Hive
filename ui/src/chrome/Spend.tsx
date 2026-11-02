@@ -60,7 +60,6 @@ export function Spend({ project }: { project: string }) {
             <table>
               <thead>
                 <tr>
-                  <th>Model</th>
                   <th>Cost</th>
                   <th>Input</th>
                   <th>Output</th>
@@ -68,18 +67,22 @@ export function Spend({ project }: { project: string }) {
                   <th>Cache write</th>
                 </tr>
               </thead>
-              <tbody>
-                {spend.models.map((m) => (
-                  <tr key={m.model}>
-                    <td className="mono">{m.model}</td>
+              {spend.models.map((m) => (
+                <tbody key={m.model}>
+                  <tr>
+                    <th className="spend-model mono" colSpan={5} scope="rowgroup">
+                      {m.model}
+                    </th>
+                  </tr>
+                  <tr>
                     <td className="mono">{dollars(m.micros / 1e6)}</td>
                     <td className="mono">{m.input.toLocaleString()}</td>
                     <td className="mono">{m.output.toLocaleString()}</td>
                     <td className="mono">{m.cacheRead.toLocaleString()}</td>
                     <td className="mono">{m.cacheCreation.toLocaleString()}</td>
                   </tr>
-                ))}
-              </tbody>
+                </tbody>
+              ))}
             </table>
           )}
           <p>

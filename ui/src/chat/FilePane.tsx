@@ -49,6 +49,8 @@ function Folder({ session, project, root, folder, depth, read }: { session: stri
     };
   }, [root, folder, read]);
   const indent = { paddingLeft: 4 + depth * 12 };
+  // A folder's chevron and its gap come before its name, so a file's name starts where it does.
+  const leaf = { paddingLeft: 4 + depth * 12 + 11 };
   if (problem) return <p className="panel-empty" style={indent}>Hive could not read this folder: {problem}</p>;
   if (entries === null) return <p className="panel-empty" style={indent}>Reading…</p>;
   if (entries.length === 0 && depth === 0) return <p className="panel-empty">No files to show.</p>;
@@ -72,7 +74,7 @@ function Folder({ session, project, root, folder, depth, read }: { session: stri
           return (
             <li key={entry.name}>
               <Tip text="A link or junction, which Hive does not follow">
-                <span className="file-row file-link" style={indent} tabIndex={0}>
+                <span className="file-row file-link" style={leaf} tabIndex={0}>
                   <span className="file-row-name">{entry.name}</span>
                 </span>
               </Tip>
@@ -84,7 +86,7 @@ function Folder({ session, project, root, folder, depth, read }: { session: stri
             <button
               type="button"
               className={`file-row${shown === path ? " open" : ""}`}
-              style={indent}
+              style={leaf}
               onClick={() => openSheet({ session, kind: "source", root, path })}
             >
               <span className="file-row-name">{entry.name}</span>

@@ -19,7 +19,19 @@ async function boot() {
   // `npm run dev` in a plain browser has no shell to talk to: preview against the fake.
   if (import.meta.env.DEV && !inTauri()) {
     const { createFake } = await import("./fake");
-    setIpc(createFake({ autoReply: true }));
+    const fake = createFake({ autoReply: true });
+    fake.projectFiles = {
+      "": [
+        { name: "crates", kind: "folder" },
+        { name: "ui", kind: "folder" },
+        { name: "linked", kind: "link" },
+        { name: "Cargo.toml", kind: "file" },
+        { name: "README.md", kind: "file" },
+      ],
+      crates: [{ name: "lib.rs", kind: "file" }],
+      ui: [{ name: "main.tsx", kind: "file" }],
+    };
+    setIpc(fake);
   }
   const root = document.getElementById("root");
   if (!root) throw new Error("index.html has no #root element");
