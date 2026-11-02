@@ -31,6 +31,14 @@ function fromTerminal(e: KeyboardEvent): boolean {
 
 /** The close dialog's reason: what closing Hive now would stop. */
 function closeText(asked: CloseAsked, state: HiveStore): string {
+  const running = runningText(asked, state);
+  if (!asked.unsaved) return running ?? "";
+  const unsaved = "A CLAUDE.md has unsaved changes, which closing Hive loses.";
+  return running === null ? unsaved : `${running} ${unsaved}`;
+}
+
+/** What closing Hive would stop that is running; none when nothing is. */
+function runningText(asked: CloseAsked, state: HiveStore): string | null {
   const names = asked.terminals.map((p) => projectName(state, p));
   const terminals =
     names.length === 1 ? `the terminal of ${names[0]}` : `the terminals of ${names.join(", ")}`;
@@ -43,7 +51,8 @@ function closeText(asked: CloseAsked, state: HiveStore): string {
   }
   if (names.length > 0) return `A command is running in ${terminals}. Closing Hive ends the console programs running there.${remote}`;
   if (asked.sessions) return `A session is working or waiting on you. Closing Hive stops every session it runs.${remote}`;
-  return "Remote Control is on for a session. Closing Hive ends its remote session.";
+  if (asked.remote) return "Remote Control is on for a session. Closing Hive ends its remote session.";
+  return null;
 }
 
 /**

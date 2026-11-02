@@ -18,6 +18,7 @@ use hive_core::project_files::{FileShown, FolderList};
 use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall, UserMessage};
 use hive_core::settings::{LinkClick, Settings, UsageGoal};
 use hive_core::side_job::TaskOutput;
+use hive_core::spend::ProjectSpends;
 use hive_core::state::{Counters, SessionPage, SkillView};
 use hive_core::transcript::open::{Payload, Streams};
 use tauri::{AppHandle, State, Window};
@@ -332,6 +333,13 @@ pub async fn claude_md_editor(
     editor: Option<EditorState>,
 ) -> Result<(), String> {
     hive.with_state(move |state| state.set_claude_md_editor(project, editor))
+        .await
+}
+
+/// What a project's sessions have spent.
+#[tauri::command]
+pub async fn project_spend(hive: Hold<'_>, project: String) -> Result<ProjectSpends, String> {
+    hive.with_window(move |window| window.project_spend(&project))
         .await
 }
 

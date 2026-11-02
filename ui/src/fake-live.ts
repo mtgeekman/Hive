@@ -543,7 +543,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       return card;
     },
 
-    askClose(asked = { sessions: true, remote: false, terminals: [] }) {
+    askClose(asked = { sessions: true, remote: false, terminals: [], unsaved: false }) {
       closeHandlers.forEach((h) => h(asked));
     },
 

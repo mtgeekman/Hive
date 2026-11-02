@@ -420,10 +420,12 @@ pub enum Proposed {
         before: Option<crate::notes::ProjectCommand>,
         after: Option<crate::notes::ProjectCommand>,
     },
-    /// Text of a CLAUDE.md (item 161): `what` of `file`, which reads `before` at byte `start`.
-    /// Accepted, it goes to the editor unsaved; only the user's Save writes the file.
+    /// Text of a CLAUDE.md (item 161): `what` of `file`, which reads `before` at byte `start`, or
+    /// all of it when `whole`. Accepted, it goes to the editor unsaved; only the user's Save writes
+    /// the file.
     ClaudeMd {
         file: crate::claude_md::ClaudeMdKind,
+        whole: bool,
         what: String,
         before: String,
         after: String,

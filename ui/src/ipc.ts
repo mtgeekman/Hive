@@ -37,7 +37,7 @@ import type {
   ProjectCommand,
   ProjectNotes,
   UserMessage,
-  Search, ClaudeMd, ClaudeMdKind, EditorState, FileShown, FolderList, UsageGoal,
+  Search, ClaudeMd, ClaudeMdKind, EditorState, FileShown, FolderList, ProjectSpends, UsageGoal,
 } from "./generated/core";
 
 /**
@@ -48,7 +48,7 @@ import type {
 /** Where the preview pane goes, in the window's CSS pixels. */
 export type PreviewRect = { x: number; y: number; width: number; height: number };
 
-export type CloseAsked = { sessions: boolean; remote: boolean; terminals: string[] };
+export type CloseAsked = { sessions: boolean; remote: boolean; terminals: string[]; unsaved: boolean };
 
 /** A project's notes as they now read, after the user accepted a session's proposal (Phase 7b.7). */
 export type NotesChanged = { project: string; notes: ProjectNotes };
@@ -186,6 +186,8 @@ export interface Ipc {
   claudeMdRead(kind: ClaudeMdKind, root: string | null): Promise<ClaudeMd>;
   /** The user's Save; refused when the file changed since `version` was read. */
   claudeMdSave(kind: ClaudeMdKind, root: string | null, text: string, version: string | null): Promise<ClaudeMd>;
+  /** What a project's sessions have spent, by the CLI's figures in their transcripts. */
+  projectSpend(project: string): Promise<ProjectSpends>;
   /** One folder of a project; `relative` is empty for the project's own. */
   listFolder(root: string, relative: string): Promise<FolderList>;
   /** One file of a project, read-only. */
@@ -364,6 +366,7 @@ export const tauriIpc: Ipc = {
   claudeMdEditor: (project, editor) => invoke("claude_md_editor", { project, editor }),
   claudeMdRead: (kind, root) => invoke("claude_md_read", { kind, root }),
   claudeMdSave: (kind, root, text, version) => invoke("claude_md_save", { kind, root, text, version }),
+  projectSpend: (project) => invoke("project_spend", { project }),
   listFolder: (root, relative) => invoke("list_folder", { root, relative }),
   readFile: (root, relative) => invoke("read_file", { root, relative }),
   setArtifacts: (on) => invoke("set_artifacts", { on }),

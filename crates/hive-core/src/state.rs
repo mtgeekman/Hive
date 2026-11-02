@@ -557,6 +557,14 @@ impl State {
 
     /// The settings and the store the engine keeps a copy of or works on, to give it before any
     /// session can start (7b.7 review F8; item 149).
+    /// Whether a CLAUDE.md editor holds unsaved text, which closing Hive would lose.
+    pub fn claude_md_unsaved(&self) -> bool {
+        self.editors
+            .lock()
+            .values()
+            .any(|e| e.project_draft.is_some() || e.global_draft.is_some())
+    }
+
     /// What a project's CLAUDE.md editor now holds, or `None` as it closes (item 161).
     pub fn set_claude_md_editor(
         &self,
@@ -1151,13 +1159,34 @@ fn facts(shared: &Shared) -> SessionFacts {
 /// of a 276 MB session held the lock for 1.5 s, and every command queued behind it).
 pub struct Window {
     state: Mutex<State>,
+    /// What each transcript's last cost line said, for the project's spend (item 158).
+    spends: Mutex<crate::spend::Scans>,
 }
 
 impl Window {
     pub fn new(state: State) -> Self {
         Self {
             state: Mutex::new(state),
+            spends: Mutex::default(),
         }
+    }
+
+    /// What a project's sessions have spent, reading without the state held: a first read can take
+    /// a moment, since a session's last cost line can be far from its file's end.
+    pub fn project_spend(&self, project: &str) -> crate::spend::ProjectSpends {
+        let sessions: Vec<crate::index::Session> = self.with(|s| {
+            s.index
+                .projects
+                .iter()
+                .filter(|p| p.key() == project)
+                .flat_map(|p| p.sessions.iter().cloned())
+                .collect()
+        });
+        let mut scans = self
+            .spends
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::spend::read(&sessions, &mut scans)
     }
 
     /// Runs `f` on the state, holding the lock.

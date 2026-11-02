@@ -111,6 +111,11 @@ export function SettingsPage() {
   const setArtifacts = useHive((s) => s.setArtifacts);
   const setUsageGoal = useHive((s) => s.setUsageGoal);
   const goal = useHive((s) => s.settings?.usageGoal ?? null);
+  // Clearing the box on the way to another number takes the goal off and must not lose the rest.
+  const lastGoal = useRef(goal);
+  useEffect(() => {
+    if (goal !== null) lastGoal.current = goal;
+  }, [goal]);
   const tabCap = settings?.previewTabCap ?? 8;
   const chooseProjectFolder = useHive((s) => s.chooseProjectFolder);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -273,7 +278,7 @@ export function SettingsPage() {
               onChange={(e) => {
                 const value = e.target.valueAsNumber;
                 if (e.target.value === "" || value === 0) void setUsageGoal(null);
-                else if (Number.isInteger(value) && value >= 1 && value <= 100) void setUsageGoal({ perDay: value, notify: goal?.notify ?? false, within: goal?.within ?? 5 });
+                else if (Number.isInteger(value) && value >= 1 && value <= 100) void setUsageGoal({ perDay: value, notify: lastGoal.current?.notify ?? false, within: lastGoal.current?.within ?? 5 });
               }}
             />
           </label>

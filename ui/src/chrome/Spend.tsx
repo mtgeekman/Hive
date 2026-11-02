@@ -1,45 +1,49 @@
 // What a project has spent (item 158): dollars in the project's header, with the tokens by model one
-// click away. Core sums the last figure each session's transcript holds, with a fork counted for
-// what it adds; a session Hive runs may have reported newer, so its growth is added here.
+// click away. Core reads each session's last figure from its transcript when the project is looked
+// at, a fork counted for what it adds; a session Hive runs may have reported newer, so its growth is
+// added here, a new fork's from its parent's figure, which its total holds.
 
-import { useState } from "react";
-import type { ProjectSpend } from "../generated/core";
+import { useEffect, useState } from "react";
 import { dollars } from "../chat/live";
+import type { ProjectSpends } from "../generated/core";
+import { ipc } from "../ipc";
 import { useHive } from "../store";
 import { Tip } from "./Tip";
 
-const EMPTY: ProjectSpend = { micros: 0, models: [], counted: 0, leftOut: 0 };
-
-/** The project's sum, with what live sessions have reported since their transcripts said. */
-function useTotal(project: string): { spend: ProjectSpend; micros: number } {
-  return useHive((s) => {
-    const tile = s.overview?.tiles.find((t) => t.key === project);
-    const spend = tile?.spend ?? EMPTY;
-    let micros = spend.micros;
-    for (const session of tile?.sessions ?? []) {
-      const live = s.live[session.id];
-      if (!live || live.turns === 0) continue;
-      micros += Math.max(0, Math.round(live.spendUsd * 1e6) - (session.costMicros ?? 0));
-    }
-    return cached(project, spend, micros);
-  });
-}
-
-/** One object per value, so the selector above does not draw on every change of the store. */
-const last = new Map<string, { spend: ProjectSpend; micros: number }>();
-function cached(project: string, spend: ProjectSpend, micros: number) {
-  const was = last.get(project);
-  if (was && was.spend === spend && was.micros === micros) return was;
-  const now = { spend, micros };
-  last.set(project, now);
-  return now;
-}
+const NONE: ProjectSpends = { spend: { micros: 0, models: [], counted: 0, leftOut: 0 }, sessions: [] };
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 export function Spend({ project }: { project: string }) {
-  const { spend, micros } = useTotal(project);
+  const active = useHive((s) => s.overview?.tiles.find((t) => t.key === project)?.lastActiveMs ?? 0);
+  const [read, setRead] = useState(NONE);
   const [open, setOpen] = useState(false);
+  // A session's total lands in its file as its process ends, so read again as the project's grow.
+  useEffect(() => {
+    let current = true;
+    ipc()
+      .projectSpend(project)
+      .then(
+        (spends) => {
+          if (current) setRead(spends);
+        },
+        // Shown as nothing: a figure is a nicety, and a wrong one would be worse.
+        () => undefined,
+      );
+    return () => {
+      current = false;
+    };
+  }, [project, active]);
+  const micros = useHive((s) => {
+    let sum = read.spend.micros;
+    for (const session of read.sessions) {
+      const live = s.live[session.id];
+      if (!live || live.turns === 0) continue;
+      sum += Math.max(0, Math.round(live.spendUsd * 1e6) - (session.costMicros ?? session.baseMicros ?? 0));
+    }
+    return sum;
+  });
+  const spend = read.spend;
   if (micros === 0) return null;
   return (
     <span
@@ -87,7 +91,7 @@ export function Spend({ project }: { project: string }) {
           )}
           <p>
             {plural(spend.counted, "session")} counted
-            {spend.leftOut > 0 ? `, ${spend.leftOut} left out: an older CLI wrote no figure, or it is too far from the file's end to read.` : "."} A fork counts what it adds beyond its parent.
+            {spend.leftOut > 0 ? `, ${spend.leftOut} left out: the CLI that wrote them wrote no figure.` : "."} A fork counts what it adds beyond its parent.
           </p>
         </div>
       )}

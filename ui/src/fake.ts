@@ -27,7 +27,7 @@ import type {
   SearchHit,
 } from "./generated/core";
 import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
-import type { ClaudeMd, ClaudeMdKind, FolderEntry, TabsView } from "./generated/core";
+import type { ClaudeMd, ClaudeMdKind, FolderEntry, ProjectSpends, TabsView } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -136,6 +136,8 @@ export type Fake = Ipc & {
    * a late copy of an early line.
    */
   finishHistory(session: string, moveToStart?: string): void;
+  /** What each project's sessions have spent. */
+  spends: Record<string, ProjectSpends>;
   /** The two CLAUDE.md files by which they are; a missing one has `version` null. */
   claudeMd: Record<ClaudeMdKind, ClaudeMd>;
   /** The user accepted a session's change to a CLAUDE.md, as the shell says so. */
@@ -644,6 +646,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   }
 
   const fake: Fake = {
+    spends: {},
     claudeMd: {
       project: { text: "# The project\n", path: "E:\\p\\CLAUDE.md", version: "1" },
       global: { text: "", path: "C:\\home\\CLAUDE.md", version: null },
@@ -1031,6 +1034,10 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setFilePaneHeight ${px}`);
       fake.settingsState = { ...fake.settingsState, version: 9, filePaneHeight: px };
       return structuredClone(fake.settingsState);
+    },
+    async projectSpend(project) {
+      fake.calls.push(`projectSpend ${project}`);
+      return fake.spends[project] ?? { spend: { micros: 0, models: [], counted: 0, leftOut: 0 }, sessions: [] };
     },
     async claudeMdEditor(project, editor) {
       fake.calls.push(`claudeMdEditor ${project} ${JSON.stringify(editor)}`);

@@ -432,7 +432,7 @@ fn a_claude_md_change_waits_on_a_card_and_settling_it_writes_nothing() {
             "c4",
             5,
             "replace_claude_md_section",
-            json!({"heading": "Rules", "text": "## Rules\nOld\n"}),
+            json!({"heading": "Rules", "text": "## Rules\nNew\n"}),
         ),
         now,
     );

@@ -102,10 +102,10 @@ describe("Remote Control", () => {
 describe("the close dialog", () => {
   test("says a remote session would end", async () => {
     await open(false);
-    act(() => fake.live.askClose({ sessions: false, remote: true, terminals: [] }));
+    act(() => fake.live.askClose({ sessions: false, remote: true, terminals: [], unsaved: false }));
     expect((await screen.findByRole("alertdialog")).textContent).toContain("Remote Control is on for a session. Closing Hive ends its remote session.");
     fireEvent.keyDown(window, { key: "Escape" });
-    act(() => fake.live.askClose({ sessions: true, remote: true, terminals: [] }));
+    act(() => fake.live.askClose({ sessions: true, remote: true, terminals: [], unsaved: false }));
     const text = (await screen.findByRole("alertdialog")).textContent;
     expect(text).toContain("Closing Hive stops every session it runs.");
     expect(text).toContain("its remote session ends too");

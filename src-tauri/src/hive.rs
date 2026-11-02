@@ -233,6 +233,8 @@ pub struct CloseAsked {
     pub remote: bool,
     /// The projects whose terminal runs a command.
     pub terminals: Vec<String>,
+    /// A CLAUDE.md editor holds unsaved text.
+    pub unsaved: bool,
 }
 
 /// What closing Hive now would stop that the user should agree to, if anything.
@@ -242,8 +244,14 @@ pub fn close_asked(app: &AppHandle) -> Option<CloseAsked> {
         sessions: hive.engine.busy(),
         remote: hive.engine.remote(),
         terminals: hive.terminals.running_commands(),
+        unsaved: hive
+            .state
+            .now()
+            .and_then(|s| s.as_ref().ok())
+            .is_some_and(|w| w.with(|s| s.claude_md_unsaved())),
     };
-    (asked.sessions || asked.remote || !asked.terminals.is_empty()).then_some(asked)
+    (asked.sessions || asked.remote || asked.unsaved || !asked.terminals.is_empty())
+        .then_some(asked)
 }
 
 /// Tells the tick the window gained or lost focus.

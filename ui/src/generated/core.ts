@@ -704,13 +704,9 @@ cwd: string | null,
 started: string | null, title: string | null, titleFrom: TitleFrom, lastPrompt: string | null, 
 /**
  * The first prompt line's uuid, which a fork's copy of it keeps, so a project can tell a fork
- * from its parent ([`crate::overview`]).
+ * from its parent ([`crate::spend`]).
  */
-firstUser: string | null, 
-/**
- * The last `cost-state` line within the read at the end.
- */
-cost: SessionCost | null, };
+firstUser: string | null, };
 
 export type TitleFrom = "customTitle" | "sidecar" | "aiTitle" | "firstPrompt" | "none";
 
@@ -792,17 +788,9 @@ live: number,
 /**
  * Of those, the busy ones.
  */
-busy: number, 
-/**
- * What its sessions have spent; none with no session to read it from.
- */
-spend?: ProjectSpend, };
+busy: number, };
 
-export type SessionSummary = { id: string, title: string | null, lastPrompt: string | null, modifiedMs: number, live: SessionLive, 
-/**
- * The session's total as its transcript last said; a live session's may be newer.
- */
-costMicros?: number, };
+export type SessionSummary = { id: string, title: string | null, lastPrompt: string | null, modifiedMs: number, live: SessionLive, };
 
 export type SessionLive = "notLive" | "idle" | "busy" | "unknown";
 
@@ -1034,7 +1022,7 @@ requestId: string,
  */
 project: string, change: Proposed, sinceMs: number, };
 
-export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, what: string, before: string, after: string, start: number, };
+export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, whole: boolean, what: string, before: string, after: string, start: number, };
 
 export type Question = { 
 /**
@@ -1145,9 +1133,21 @@ models: Array<ModelSpend>,
  */
 counted: number, 
 /**
- * Sessions with none: an older CLI's, or a figure too far from the file's end to read.
+ * Sessions with none: the CLI that wrote them wrote no figure.
  */
 leftOut: number, };
+
+export type SessionSpend = { id: string, 
+/**
+ * The session's total as its transcript last said.
+ */
+costMicros: number | null, 
+/**
+ * A fork's total starts from its family's smallest; none when it stands alone.
+ */
+baseMicros: number | null, };
+
+export type ProjectSpends = { spend: ProjectSpend, sessions: Array<SessionSpend>, };
 
 export type ClaudeMdKind = "project" | "global";
 

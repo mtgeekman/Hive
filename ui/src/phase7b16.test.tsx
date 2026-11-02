@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { FilePane, SourceFile } from "./chat/FilePane";
-import { aboutTokens, ClaudeMdDialog, ClaudeMdPane, difference, editorState } from "./chrome/ClaudeMd";
+import { aboutTokens, ClaudeMdDialog, ClaudeMdPane, difference, editorState, forgetAway } from "./chrome/ClaudeMd";
 import { HISTORY_MAX, historyKey, NO_HISTORY, recorded, redone, TYPING_GAP_MS, undone } from "./chrome/editHistory";
 import { Spend } from "./chrome/Spend";
 import { Usage } from "./chrome/Usage";
@@ -15,7 +15,7 @@ import { Markdown } from "./chat/Markdown";
 import { blockRuns, hasUnseen, isShellBlock, lineRuns, linesOf } from "./chat/runLines";
 import { ShellCommand } from "./chat/Sheet";
 import { FILE_PANE_HEIGHT_DEFAULT } from "./generated/core";
-import type { EditorState, LiveState, Preview, ProposalCard, SiteCard, ToolCall, UsageGoal, UsageWindow } from "./generated/core";
+import type { EditorState, LiveState, Preview, ProjectSpend, ProposalCard, SessionSpend, SiteCard, ToolCall, UsageGoal, UsageWindow } from "./generated/core";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { previewCovered, useHive } from "./store";
@@ -25,7 +25,10 @@ const fence = (language: string, body: string) => "```" + language + "\n" + body
 const show = (text: string, runIn: string | null = PROJECT) => render(<Markdown text={text} runIn={runIn} />);
 const lineButtons = () => screen.queryAllByRole("button", { name: /^Type in the terminal/ });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  forgetAway();
+});
 
 beforeEach(() => {
   act(() => useHive.setState({ terminalRun: null, dockOpen: false }));
@@ -436,13 +439,21 @@ describe("the CLAUDE.md viewer and editor (item 157)", () => {
 
 describe("a project's spend (item 158)", () => {
   const model = { model: "claude-opus-5-5", micros: 12_340_000, input: 1_000, output: 2_000, cacheRead: 3_000_000, cacheCreation: 4_000 };
-  const set = (spend: unknown, sessions: unknown[] = [], live: Record<string, unknown> = {}) =>
-    act(() => useHive.setState({ overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p", spend, sessions }] } as never, live: live as never }));
+  let fake: Fake;
+  const show = (spend: ProjectSpend, sessions: SessionSpend[], live: Record<string, unknown> = {}, active = 1) => {
+    fake.spends[PROJECT] = { spend, sessions };
+    act(() => useHive.setState({ overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p", sessions: [], lastActiveMs: active }] } as never, live: live as never }));
+    return render(<Spend project={PROJECT} />);
+  };
 
-  test("the header shows the project's dollars, and the breakdown is a click away", () => {
-    set({ micros: 12_340_000, models: [model], counted: 3, leftOut: 2 });
-    render(<Spend project={PROJECT} />);
-    const button = screen.getByRole("button", { name: "$12.34" });
+  beforeEach(() => {
+    fake = createFake({ now: Date.now() });
+    setIpc(fake);
+  });
+
+  test("the header shows the project's dollars, and the breakdown is a click away", async () => {
+    show({ micros: 12_340_000, models: [model], counted: 3, leftOut: 2 }, []);
+    const button = await screen.findByRole("button", { name: "$12.34" });
     expect(screen.queryByRole("group", { name: "What this project has spent" })).toBeNull();
     fireEvent.click(button);
     const more = screen.getByRole("group", { name: "What this project has spent" });
@@ -453,26 +464,43 @@ describe("a project's spend (item 158)", () => {
     expect(more.textContent).toContain("not your plan's bill");
   });
 
-  test("a live session's newer total counts over what its transcript said", () => {
-    set(
+  test("a live session's newer total counts over what its transcript said", async () => {
+    show(
       { micros: 1_000_000, models: [], counted: 1, leftOut: 0 },
-      [{ id: "a", costMicros: 1_000_000 }, { id: "b" }],
+      [{ id: "a", costMicros: 1_000_000, baseMicros: null }, { id: "b", costMicros: null, baseMicros: null }],
       { a: { turns: 2, spendUsd: 1.5 }, b: { turns: 1, spendUsd: 0.25 } },
     );
-    render(<Spend project={PROJECT} />);
-    expect(screen.getByRole("button", { name: "$1.75" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "$1.75" })).toBeTruthy();
   });
 
-  test("a session's total read as less than its transcript's never takes the sum down", () => {
-    set({ micros: 1_000_000, models: [], counted: 1, leftOut: 0 }, [{ id: "a", costMicros: 1_000_000 }], { a: { turns: 1, spendUsd: 0.5 } });
-    render(<Spend project={PROJECT} />);
-    expect(screen.getByRole("button", { name: "$1.00" })).toBeTruthy();
+  /** Review finding 6: a new fork's total holds its parent's, and it has no figure of its own yet. */
+  test("a live fork with no figure yet counts only what it adds", async () => {
+    show(
+      { micros: 5_000_000, models: [], counted: 1, leftOut: 1 },
+      [{ id: "parent", costMicros: 5_000_000, baseMicros: null }, { id: "fork", costMicros: null, baseMicros: 5_000_000 }],
+      { fork: { turns: 1, spendUsd: 5.1 } },
+    );
+    expect(await screen.findByRole("button", { name: "$5.10" })).toBeTruthy();
   });
 
-  test("with nothing counted it shows nothing", () => {
-    set({ micros: 0, models: [], counted: 0, leftOut: 4 });
-    const { container } = render(<Spend project={PROJECT} />);
+  test("a session's total read as less than its transcript's never takes the sum down", async () => {
+    show({ micros: 1_000_000, models: [], counted: 1, leftOut: 0 }, [{ id: "a", costMicros: 1_000_000, baseMicros: null }], { a: { turns: 1, spendUsd: 0.5 } });
+    expect(await screen.findByRole("button", { name: "$1.00" })).toBeTruthy();
+  });
+
+  test("with nothing counted it shows nothing", async () => {
+    const { container } = show({ micros: 0, models: [], counted: 0, leftOut: 4 }, []);
+    await waitFor(() => expect(fake.calls).toContain(`projectSpend ${PROJECT}`));
     expect(container.textContent).toBe("");
+  });
+
+  test("it reads again as the project's sessions grow", async () => {
+    const view = show({ micros: 1_000_000, models: [], counted: 1, leftOut: 0 }, []);
+    await screen.findByRole("button", { name: "$1.00" });
+    fake.spends[PROJECT] = { spend: { micros: 2_000_000, models: [], counted: 1, leftOut: 0 }, sessions: [] };
+    act(() => useHive.setState({ overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p", sessions: [], lastActiveMs: 2 }] } as never }));
+    expect(await screen.findByRole("button", { name: "$2.00" })).toBeTruthy();
+    view.unmount();
   });
 });
 
@@ -609,6 +637,12 @@ describe("working with a session in the CLAUDE.md editor (items 160 and 161)", (
     expect(last.globalDraft).toBeNull();
     expect(last.highlight).toEqual({ file: "project", start: 2, text: "Changed" });
     unmount();
+    // Gone from view with unsaved text, core keeps it (review finding 2); with none, it is over.
+    expect(told().at(-1)).not.toContain(" null");
+    forgetAway();
+    const clean = open();
+    await screen.findByRole("heading", { name: "The project" });
+    clean.unmount();
     expect(told().at(-1)).toBe(`claudeMdEditor ${PROJECT} null`);
   });
 
@@ -677,7 +711,7 @@ describe("working with a session in the CLAUDE.md editor (items 160 and 161)", (
     const card = (file: "project" | "global"): ProposalCard => ({
       requestId: "r1",
       project: PROJECT,
-      change: { kind: "claudeMd", file, what: "the section \"Layout\" of", before: "old", after: "new", start: 0 },
+      change: { kind: "claudeMd", file, whole: false, what: "the section \"Layout\" of", before: "old", after: "new", start: 0 },
       sinceMs: 0,
     });
     const { unmount } = render(<ProposalRow session="s" card={card("project")} />);

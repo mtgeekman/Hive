@@ -413,6 +413,7 @@ pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Aske
         ClaudeMdCall::Propose { file, text } => match whole(file) {
             Ok((before, _)) => Asked::Propose(Proposed::ClaudeMd {
                 file,
+                whole: true,
                 what: "the whole of".to_owned(),
                 before,
                 after: text.replace("\r\n", "\n"),
@@ -428,12 +429,13 @@ pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Aske
             Ok((body, _)) => match section_of(&body, &heading) {
                 Ok((found, start)) => Asked::Propose(Proposed::ClaudeMd {
                     file,
+                    whole: false,
                     what: format!(
                         "the section {:?} of",
                         heading.trim().trim_start_matches('#').trim()
                     ),
                     before: found.to_owned(),
-                    after: text.replace("\r\n", "\n"),
+                    after: keeping_its_end(found, &text.replace("\r\n", "\n")),
                     start: start as u64,
                 }),
                 Err(why) => refused(why),
@@ -453,6 +455,7 @@ pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Aske
             }
             Asked::Propose(Proposed::ClaudeMd {
                 file: seen.file,
+                whole: false,
                 what: "the highlighted text of".to_owned(),
                 before: seen.text,
                 after: text.replace("\r\n", "\n"),
@@ -462,14 +465,21 @@ pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Aske
     }
 }
 
+/// A section's new text, ending as the section did: what follows is the next heading, which must
+/// keep a line of its own however the model ended its text.
+fn keeping_its_end(section: &str, new: &str) -> String {
+    let end = &section[section.trim_end().len()..];
+    format!("{}{end}", new.trim_end())
+}
+
 /// Where `before` stands in `text`: at `start` if it still does, the user having typed nothing
 /// above it, else wherever it stands if that is one place.
 fn place(text: &str, before: &str, start: usize) -> Option<usize> {
-    if text.get(start..start + before.len()) == Some(before) {
-        return Some(start);
-    }
     if before.is_empty() {
         return None;
+    }
+    if text.get(start..start + before.len()) == Some(before) {
+        return Some(start);
     }
     let mut found = text.match_indices(before).map(|(at, _)| at);
     let first = found.next()?;
@@ -495,6 +505,7 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
     };
     let Proposed::ClaudeMd {
         file,
+        whole,
         before,
         after,
         start,
@@ -515,15 +526,25 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
     let Ok((text, _)) = current(scope, *file) else {
         return stale();
     };
-    let at = if *start == 0 && text == *before {
-        Some(0)
+    let edited = if *whole {
+        (text == *before).then(|| after.clone())
     } else {
         place(&text, before, *start as usize)
+            .map(|at| format!("{}{after}{}", &text[..at], &text[at + before.len()..]))
     };
-    let Some(at) = at else {
+    let Some(edited) = edited else {
         return stale();
     };
-    let edited = format!("{}{after}{}", &text[..at], &text[at + before.len()..]);
+    // What the editor is about to hold: the next Accept builds on it, whatever the UI has said yet.
+    let mut editors = scope.editors.lock();
+    let editor = editors.entry(scope.project.to_owned()).or_default();
+    let held = match file {
+        ClaudeMdKind::Project => &mut editor.project_draft,
+        ClaudeMdKind::Global => &mut editor.global_draft,
+    };
+    *held = Some(edited.clone());
+    editor.highlight = None;
+    drop(editors);
     Settled {
         edit: Some((*file, edited)),
         ..told(
@@ -865,6 +886,7 @@ mod tests {
     fn change(before: &str, after: &str, start: u64) -> Proposed {
         Proposed::ClaudeMd {
             file: P,
+            whole: false,
             what: "x".into(),
             before: before.into(),
             after: after.into(),
@@ -934,15 +956,94 @@ mod tests {
 
     #[test]
     fn the_whole_file_replaces_the_whole_file_and_an_empty_file_can_be_filled() {
-        let bench = Bench::new(FILE);
-        let (_, text) = settle(&bench.scope(), &change(FILE, "# New\n", 0), true)
-            .edit
-            .unwrap();
-        assert_eq!(text, "# New\n");
+        for start in [FILE, ""] {
+            let bench = Bench::new(start);
+            let call = ClaudeMdCall::Propose {
+                file: P,
+                text: "# New\n".into(),
+            };
+            let Asked::Propose(proposed) = bench.run(call, &mut None) else {
+                panic!("a proposal")
+            };
+            let (_, text) = settle(&bench.scope(), &proposed, true).edit.unwrap();
+            assert_eq!(text, "# New\n");
+        }
+    }
+
+    /// Review finding 4: the next heading must stay on a line of its own.
+    #[test]
+    fn a_section_replaced_with_no_line_end_keeps_the_next_heading_whole() {
+        let bench = Bench::new("## A\nold\n\n## B\nx\n");
+        let mut read = None;
+        let call = ClaudeMdCall::ReplaceSection {
+            file: P,
+            heading: "A".into(),
+            text: "## A\nnew".into(),
+        };
+        let Asked::Propose(proposed) = bench.run(call, &mut read) else {
+            panic!("a proposal")
+        };
+        let (_, text) = settle(&bench.scope(), &proposed, true).edit.unwrap();
+        assert_eq!(text, "## A\nnew\n\n## B\nx\n");
+    }
+
+    /// Review finding 7: a second Accept builds on the first, whatever the UI has said yet.
+    #[test]
+    fn a_second_accept_keeps_the_first() {
+        let bench = Bench::new("## A\nold a\n\n## B\nold b\n");
+        let mut read = None;
+        let propose = |heading: &str, text: &str, read: &mut Option<String>| {
+            let call = ClaudeMdCall::ReplaceSection {
+                file: P,
+                heading: heading.into(),
+                text: text.into(),
+            };
+            let Asked::Propose(proposed) = bench.run(call, read) else {
+                panic!("a proposal")
+            };
+            proposed
+        };
+        let first = propose("A", "## A\nnew a\n\n", &mut read);
+        let second = propose("B", "## B\nnew b\n", &mut read);
+        settle(&bench.scope(), &first, true).edit.unwrap();
+        let (_, text) = settle(&bench.scope(), &second, true).edit.unwrap();
+        assert_eq!(text, "## A\nnew a\n\n## B\nnew b\n");
+    }
+
+    /// Review finding 9: a proposal of the whole file is stale once the file is any different.
+    #[test]
+    fn a_whole_file_proposal_is_refused_once_the_text_has_changed() {
         let empty = Bench::new("");
-        let (_, text) = settle(&empty.scope(), &change("", "# New\n", 0), true)
-            .edit
-            .unwrap();
-        assert_eq!(text, "# New\n");
+        let mut read = None;
+        let call = ClaudeMdCall::Propose {
+            file: P,
+            text: "# New\n".into(),
+        };
+        let Asked::Propose(proposed) = empty.run(call.clone(), &mut read) else {
+            panic!("a proposal")
+        };
+        empty.hold(EditorState {
+            project_draft: Some("# Mine\n".into()),
+            ..EditorState::default()
+        });
+        assert_eq!(
+            settle(&empty.scope(), &proposed, true).edit,
+            None,
+            "an empty file, typed in since"
+        );
+
+        let full = Bench::new("# Old\n");
+        let Asked::Propose(proposed) = full.run(call, &mut read) else {
+            panic!("a proposal")
+        };
+        full.hold(EditorState {
+            project_draft: Some("# Old\nand more\n".into()),
+            ..EditorState::default()
+        });
+        assert_eq!(
+            settle(&full.scope(), &proposed, true).edit,
+            None,
+            "appended to since"
+        );
     }
 }

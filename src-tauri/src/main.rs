@@ -92,6 +92,7 @@ fn main() {
                 commands::set_usage_goal,
                 commands::flash_window,
                 commands::claude_md_editor,
+                commands::project_spend,
                 commands::claude_md_read,
                 commands::claude_md_save,
                 commands::list_folder,

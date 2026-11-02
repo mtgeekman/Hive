@@ -112,7 +112,7 @@ export function FilePane({ session, project, root, open }: { session: string; pr
     const most = panel > 0 ? Math.max(FILE_PANE_HEIGHT_MIN, panel - INFO_MIN) : FILE_PANE_HEIGHT_MAX;
     return Math.round(Math.min(Math.min(most, FILE_PANE_HEIGHT_MAX), Math.max(FILE_PANE_HEIGHT_MIN, want)));
   };
-  const handlers = useGrip({
+  const { handlers } = useGrip({
     begin: (e) => ({ y: e.clientY, from: height, grip: e.currentTarget }),
     value: (start, e) => fit(start.from + start.y - e.clientY, start.grip),
     from: (start) => start.from,

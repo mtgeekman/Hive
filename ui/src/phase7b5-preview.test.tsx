@@ -103,7 +103,7 @@ describe("the preview pane", () => {
     const covers: [string, () => void, () => void][] = [
       ["settings", () => useHive.getState().setSettingsOpen(true), () => useHive.getState().setSettingsOpen(false)],
       ["palette", () => useHive.getState().setPaletteOpen(true), () => useHive.getState().setPaletteOpen(false)],
-      ["close dialog", () => useHive.setState({ closeAsked: { sessions: true, terminals: [], remote: false } }), () => useHive.setState({ closeAsked: null })],
+      ["close dialog", () => useHive.setState({ closeAsked: { sessions: true, terminals: [], remote: false, unsaved: false } }), () => useHive.setState({ closeAsked: null })],
       ["image", () => useHive.setState({ image: { session: "s", image: { session: "s", source: { kind: "prompt", item: "i", part: 0 } }, label: "x" } as never }), () => useHive.setState({ image: null })],
     ];
     for (const [name, cover, uncover] of covers) {

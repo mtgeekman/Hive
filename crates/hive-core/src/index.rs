@@ -20,7 +20,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::claude_paths::{self, ClaudeRoot};
-use crate::transcript::line::{self, Body, Line, SessionCost};
+use crate::transcript::line::{self, Body, Line};
 
 /// The first read at the start of a session.
 const HEAD: usize = 16 << 10;
@@ -30,8 +30,6 @@ const HEAD_MAX: usize = 1 << 20;
 const TAIL: u64 = 64 << 10;
 /// The metadata line types the tail read looks for, as they appear in a line.
 const META_TYPES: &[&[u8]] = &[b"\"custom-title\"", b"\"ai-title\"", b"\"last-prompt\""];
-/// How a `cost-state` line appears in a line.
-const COST_STATE: &[u8] = b"\"cost-state\"";
 /// The longest first prompt kept as a fallback title, in characters.
 const TITLE_CHARS: usize = 200;
 
@@ -74,10 +72,8 @@ pub struct Session {
     pub title_from: TitleFrom,
     pub last_prompt: Option<String>,
     /// The first prompt line's uuid, which a fork's copy of it keeps, so a project can tell a fork
-    /// from its parent ([`crate::overview`]).
+    /// from its parent ([`crate::spend`]).
     pub first_user: Option<String>,
-    /// The last `cost-state` line within the read at the end.
-    pub cost: Option<SessionCost>,
 }
 
 /// Where a session's title came from.
@@ -279,7 +275,7 @@ fn read_session(listed: Listed) -> Result<Session, String> {
     let mut file =
         claude_paths::open(&listed.path).map_err(|e| format!("cannot open {shown}: {e}"))?;
     let head = read_head(&mut file).map_err(|e| format!("cannot read {shown}: {e}"))?;
-    let (tail, cost) = read_tail(&mut file).map_err(|e| format!("cannot read {shown}: {e}"))?;
+    let tail = read_tail(&mut file).map_err(|e| format!("cannot read {shown}: {e}"))?;
     // Each step runs only when the one before found nothing: the sidecar costs an open.
     let (title, title_from) = if let Some(t) = tail.custom_title() {
         (Some(t.to_owned()), TitleFrom::CustomTitle)
@@ -303,7 +299,6 @@ fn read_session(listed: Listed) -> Result<Session, String> {
         title_from,
         last_prompt: tail.last_prompt().map(str::to_owned),
         first_user: head.first_user,
-        cost,
     })
 }
 
@@ -379,8 +374,8 @@ fn prompt_title(content: &UserContent) -> Option<String> {
     Some(one_line.chars().take(TITLE_CHARS).collect())
 }
 
-/// Reads the metadata lines in the last [`TAIL`] bytes, and the last cost line among them.
-fn read_tail(file: &mut File) -> io::Result<(crate::render::SessionMeta, Option<SessionCost>)> {
+/// Reads the metadata lines in the last [`TAIL`] bytes.
+fn read_tail(file: &mut File) -> io::Result<crate::render::SessionMeta> {
     let len = file.metadata()?.len();
     let start = len.saturating_sub(TAIL);
     file.seek(SeekFrom::Start(start))?;
@@ -393,7 +388,6 @@ fn read_tail(file: &mut File) -> io::Result<(crate::render::SessionMeta, Option<
     };
     let last = memchr::memrchr(b'\n', &data).map_or(0, |nl| nl + 1);
     let mut meta = crate::render::SessionMeta::default();
-    let mut cost = None;
     if first < last {
         let mut pos = start + first as u64;
         for raw in data[first..last].split(|&b| b == b'\n') {
@@ -406,15 +400,10 @@ fn read_tail(file: &mut File) -> io::Result<(crate::render::SessionMeta, Option<
             {
                 meta.note(pos, m);
             }
-            if memchr::memmem::find(raw, COST_STATE).is_some()
-                && let Some(read) = line::cost_state(raw)
-            {
-                cost = Some(read);
-            }
             pos += raw.len() as u64 + 1;
         }
     }
-    Ok((meta, cost))
+    Ok(meta)
 }
 
 /// `<session>/custom-title.json`'s `customTitle`, if the file is there.
@@ -484,55 +473,5 @@ mod tests {
                 .count(),
             TITLE_CHARS
         );
-    }
-}
-
-#[cfg(test)]
-mod cost_tests {
-    use std::io::Write;
-
-    use super::*;
-
-    fn line_of(kind: &str, usd: f64) -> String {
-        format!("{{\"type\":\"{kind}\",\"totalCostUSD\":{usd}}}\n")
-    }
-
-    #[test]
-    fn the_last_cost_line_in_reach_is_the_sessions() {
-        let mut file = tempfile::tempfile().unwrap();
-        write!(
-            file,
-            "{}{}",
-            line_of("cost-state", 1.0),
-            line_of("cost-state", 2.5)
-        )
-        .unwrap();
-        let (_, cost) = read_tail(&mut file).unwrap();
-        assert_eq!(cost.unwrap().micros, 2_500_000);
-    }
-
-    #[test]
-    fn a_cost_line_past_the_read_at_the_end_is_not_found() {
-        let mut file = tempfile::tempfile().unwrap();
-        write!(file, "{}", line_of("cost-state", 1.0)).unwrap();
-        let filler = format!(
-            "{{\"type\":\"mode\",\"x\":\"{}\"}}\n",
-            "x".repeat(TAIL as usize)
-        );
-        write!(file, "{filler}").unwrap();
-        let (_, cost) = read_tail(&mut file).unwrap();
-        assert_eq!(cost, None);
-    }
-
-    #[test]
-    fn a_message_that_only_mentions_the_line_is_no_cost() {
-        let mut file = tempfile::tempfile().unwrap();
-        writeln!(
-            file,
-            "{{\"type\":\"user\",\"text\":\"the \\\"cost-state\\\" line\"}}"
-        )
-        .unwrap();
-        let (_, cost) = read_tail(&mut file).unwrap();
-        assert_eq!(cost, None);
     }
 }

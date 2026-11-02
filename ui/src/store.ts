@@ -220,6 +220,9 @@ export type HiveStore = {
   claudeMdOpen: string | null;
   claudeMdDirty: boolean;
   claudeMdLeaving: boolean;
+  /** The projects whose editor went from view with unsaved text. */
+  claudeMdHeld: Record<string, true>;
+  setClaudeMdHeld(project: string, held: boolean): void;
   /** A change the user accepted on a card, on its way to the editor, unsaved. */
   claudeMdEdit: { project: string; file: ClaudeMdKind; text: string; serial: number } | null;
   claudeMdEditTaken(serial: number): void;
@@ -1194,6 +1197,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     claudeMdOpen: null,
     claudeMdDirty: false,
     claudeMdLeaving: false,
+    claudeMdHeld: {},
+    setClaudeMdHeld(project, held) {
+      const { [project]: was, ...others } = get().claudeMdHeld;
+      if (held === (was === true)) return;
+      set({ claudeMdHeld: held ? { ...others, [project]: true } : others });
+    },
     claudeMdEdit: null,
     claudeMdEditTaken(serial) {
       if (get().claudeMdEdit?.serial === serial) set({ claudeMdEdit: null });
@@ -1329,6 +1338,8 @@ export const useHive = create<HiveStore>()((set, get) => {
           useHive.subscribe((now, before) => {
             if (now.notesOpen !== null && now.view !== before.view && viewProject(now.view) !== now.notesOpen) set({ notesOpen: null });
             if (now.commandsOpen !== null && now.view !== before.view && viewProject(now.view) !== now.commandsOpen) set({ commandsOpen: null });
+            // It asks nothing here: what it held waits for the project's next visit.
+            if (now.claudeMdOpen !== null && now.view !== before.view && viewProject(now.view) !== now.claudeMdOpen) set({ claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false });
             // So does a session's search, when another view shows.
             const search = now.search;
             if (search !== null && now.view !== before.view && (now.view.kind !== "session" || now.view.session !== search.session)) set({ search: null });

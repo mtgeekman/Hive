@@ -26,12 +26,13 @@ export function aboutTokens(text: string): number {
 
 export function ClaudeMdButton({ project }: { project: string }) {
   const open = useHive((s) => s.claudeMdOpen === project);
+  const held = useHive((s) => s.claudeMdHeld[project] === true);
   const openClaudeMd = useHive((s) => s.openClaudeMd);
   const closeClaudeMd = useHive((s) => s.closeClaudeMd);
   return (
     <Tip text="View or edit this project's CLAUDE.md and the global one">
       <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeClaudeMd(false) : openClaudeMd(project))}>
-        CLAUDE.md
+        CLAUDE.md{held ? " *" : ""}
       </button>
     </Tip>
   );
@@ -45,6 +46,18 @@ const NOTHING: File = { ...NO_HISTORY, read: null, draft: "", problem: null, sav
 type Held = Pick<File, "read" | "draft">;
 
 const dirty = (file: Held) => file.read !== null && file.draft !== file.read.text;
+
+/**
+ * What an editor held with unsaved text as it went from view: going to another project takes it
+ * off the page, and asks nothing, so what was typed waits here for this run, undo history and all.
+ * Core keeps the drafts too, for a session's tools and for the check as Hive closes.
+ */
+const away = new Map<string, { files: Record<ClaudeMdKind, File>; kind: ClaudeMdKind; editing: boolean }>();
+
+/** Forgets what was held from view; for a test's clean start. */
+export function forgetAway(): void {
+  away.clear();
+}
 
 const utf8Length = (text: string) => new TextEncoder().encode(text).length;
 
@@ -92,11 +105,12 @@ function Editor({ project, name, className, modal }: { project: string; name: st
   const setDirty = useHive((s) => s.setClaudeMdDirty);
   const arrived = useHive((s) => (s.claudeMdEdit?.project === project ? s.claudeMdEdit : null));
   const editTaken = useHive((s) => s.claudeMdEditTaken);
-  const [kind, setKind] = useState<ClaudeMdKind>(root === null ? "global" : "project");
-  const [editing, setEditing] = useState(false);
+  const [before] = useState(() => away.get(project));
+  const [kind, setKind] = useState<ClaudeMdKind>(before?.kind ?? (root === null ? "global" : "project"));
+  const [editing, setEditing] = useState(before?.editing ?? false);
   const [focused, setFocused] = useState(false);
   const [highlight, setHighlight] = useState<Highlight | null>(null);
-  const [files, setFiles] = useState<Record<ClaudeMdKind, File>>({ project: NOTHING, global: NOTHING });
+  const [files, setFiles] = useState<Record<ClaudeMdKind, File>>(before?.files ?? { project: NOTHING, global: NOTHING });
   const box = useRef<HTMLTextAreaElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
   const file = files[kind];
@@ -178,11 +192,31 @@ function Editor({ project, name, className, modal }: { project: string; name: st
       el.focus();
     }
   });
-  // Both are read at once, so each tab can say what its file costs.
+  // Both are read at once, so each tab can say what its file costs; never over what was typed.
+  const now = useRef({ files, kind, editing });
+  useLayoutEffect(() => {
+    now.current = { files, kind, editing };
+  });
   useEffect(() => {
-    if (root !== null) void load("project");
-    void load("global");
+    if (root !== null && now.current.files.project.read === null) void load("project");
+    if (now.current.files.global.read === null) void load("global");
   }, [root, load]);
+  // Going from view with unsaved text keeps it, here and in core; anything else is over.
+  const discarded = useRef(false);
+  const setHeld = useHive((s) => s.setClaudeMdHeld);
+  useEffect(() => {
+    away.delete(project);
+    setHeld(project, false);
+    return () => {
+      const held = now.current;
+      if (!discarded.current && (dirty(held.files.project) || dirty(held.files.global))) {
+        away.set(project, held);
+        setHeld(project, true);
+      } else {
+        void ipc().claudeMdEditor(project, null).catch(() => undefined);
+      }
+    };
+  }, [project, setHeld]);
 
   // Core is told what the editor holds, a moment after it changes and at once as the box loses the
   // focus, which comes before any click on a card; and nothing, as the editor closes.
@@ -206,7 +240,6 @@ function Editor({ project, name, className, modal }: { project: string; name: st
     const timer = setTimeout(() => tell(latest.current), TELL_MS);
     return () => clearTimeout(timer);
   }, [stateWords, tell]);
-  useEffect(() => () => void ipc().claudeMdEditor(project, null).catch(() => undefined), [project]);
 
   // A change the user accepted on a card arrives unsaved, once its file is read, as one step to undo.
   const arrivedFile = arrived?.file ?? null;
@@ -225,10 +258,16 @@ function Editor({ project, name, className, modal }: { project: string; name: st
   const save = () => {
     if (file.read === null) return;
     const which = kind;
+    const sent = file.draft;
     ipc()
-      .claudeMdSave(which, root, file.draft, file.read.version)
+      .claudeMdSave(which, root, sent, file.read.version)
       .then(
-        (read) => change(which, { read, draft: read.text, problem: null, saved: true }),
+        // What was typed or accepted while it was on its way stays, and reads as unsaved.
+        (read) =>
+          setFiles((was) => {
+            const same = was[which].draft === sent;
+            return { ...was, [which]: { ...was[which], read, draft: same ? read.text : was[which].draft, problem: null, saved: same } };
+          }),
         (e: unknown) => change(which, { problem: errorText(e), saved: false }),
       );
   };
@@ -342,7 +381,14 @@ function Editor({ project, name, className, modal }: { project: string; name: st
           <button type="button" className="button" onClick={() => useHive.setState({ claudeMdLeaving: false })}>
             Keep editing
           </button>
-          <button type="button" className="button accent" onClick={() => closeClaudeMd(true)}>
+          <button
+            type="button"
+            className="button accent"
+            onClick={() => {
+              discarded.current = true;
+              closeClaudeMd(true);
+            }}
+          >
             Discard
           </button>
         </div>
