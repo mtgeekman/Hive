@@ -14,7 +14,9 @@
 stages:
   - check
   - bench
+  - package
   - publish
+  - release
 
 variables:
   RUST_IMAGE: docker.io/library/rust:1.95.0
@@ -95,6 +97,28 @@ check:windows:
     # the frontend. Bundling (MSI, NSIS) is off.
     - npm run tauri -- build --debug --no-bundle
 
+# A version tag (v0.2.0, annotated: its message is the release's notes) builds the exe the release
+# holds, the plain portable file, with no installer. The tag must match tauri.conf.json's version.
+build:release:
+  stage: package
+  tags: [miniserver, windows]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]/
+  variables:
+    GIT_CLEAN_FLAGS: -ffdx -e target/
+  script:
+    - |
+      $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+      if ($env:CI_COMMIT_TAG -ne "v$version") { throw "The tag $env:CI_COMMIT_TAG is not v$version, the version in tauri.conf.json." }
+      if (-not $env:CI_COMMIT_TAG_MESSAGE) { throw "The tag has no message, and the message is the release's notes: use git tag -a." }
+    - rustup toolchain install --no-self-update
+    - cd ui
+    - npm ci --ignore-scripts
+    - npm run tauri -- build --no-bundle
+  artifacts:
+    paths: [target/release/hive-app.exe]
+    expire_in: 7 days
+
 # Pushes the history to GitHub with CLAUDE.md and .claude/ taken out of every commit, once every
 # job above has passed. It needs GH_TOKEN, a masked CI/CD variable: a GitHub token with write access
 # to the repository's contents. filter-repo gives the same commits the same ids on each run, so
@@ -125,3 +149,21 @@ mirror:github:
       "$scratch/venv/bin/git-filter-repo" --invert-paths --path CLAUDE.md --path-glob '*/CLAUDE.md' --path .claude/
       git push --prune "https://x-access-token:${GH_TOKEN}@${GITHUB_REPO}" \
         'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+
+# The GitHub release for a version tag: its notes and the exe. After mirror:github, since the tag must
+# be there first. GH_TOKEN's write access to contents covers releases.
+release:github:
+  stage: release
+  tags: [fedora, podman]
+  resource_group: github-mirror
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]/
+  needs:
+    - job: build:release
+      artifacts: true
+    - job: mirror:github
+      artifacts: false
+  variables:
+    GITHUB_REPO: mtgeekman/Hive
+  script:
+    - bash ci/github-release.sh target/release/hive-app.exe
