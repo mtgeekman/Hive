@@ -697,7 +697,16 @@ cwd: string | null,
 /**
  * The first timestamp, as the CLI wrote it.
  */
-started: string | null, title: string | null, titleFrom: TitleFrom, lastPrompt: string | null, };
+started: string | null, title: string | null, titleFrom: TitleFrom, lastPrompt: string | null, 
+/**
+ * The first prompt line's uuid, which a fork's copy of it keeps, so a project can tell a fork
+ * from its parent ([`crate::overview`]).
+ */
+firstUser: string | null, 
+/**
+ * The last `cost-state` line within the read at the end.
+ */
+cost: SessionCost | null, };
 
 export type TitleFrom = "customTitle" | "sidecar" | "aiTitle" | "firstPrompt" | "none";
 
@@ -779,9 +788,17 @@ live: number,
 /**
  * Of those, the busy ones.
  */
-busy: number, };
+busy: number, 
+/**
+ * What its sessions have spent; none with no session to read it from.
+ */
+spend?: ProjectSpend, };
 
-export type SessionSummary = { id: string, title: string | null, lastPrompt: string | null, modifiedMs: number, live: SessionLive, };
+export type SessionSummary = { id: string, title: string | null, lastPrompt: string | null, modifiedMs: number, live: SessionLive, 
+/**
+ * The session's total as its transcript last said; a live session's may be newer.
+ */
+costMicros?: number, };
 
 export type SessionLive = "notLive" | "idle" | "busy" | "unknown";
 
@@ -1075,6 +1092,28 @@ startedMs: number,
 endedMs: number | null, };
 
 export type ForegroundShell = { toolUseId: string, taskId: string, };
+
+export type ModelSpend = { model: string, micros: number, input: number, output: number, cacheRead: number, cacheCreation: number, };
+
+export type SessionCost = { 
+/**
+ * Millionths of a dollar, so a tile stays comparable.
+ */
+micros: number, models: Array<ModelSpend>, };
+
+export type ProjectSpend = { micros: number, 
+/**
+ * Largest first.
+ */
+models: Array<ModelSpend>, 
+/**
+ * Sessions with a figure.
+ */
+counted: number, 
+/**
+ * Sessions with none: an older CLI's, or a figure too far from the file's end to read.
+ */
+leftOut: number, };
 
 export type ClaudeMdKind = "project" | "global";
 

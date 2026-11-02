@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
 import { useHive } from "../store";
 import { ClaudeMdButton } from "./ClaudeMd";
+import { Spend } from "./Spend";
 import { CommandsButton } from "./Commands";
 import { Tip } from "./Tip";
 import "./notes.css";
@@ -57,6 +58,7 @@ export function NotesButtons({ project }: { project: string }) {
   const openLink = useHive((s) => s.openLink);
   return (
     <>
+      <Spend project={project} />
       {link && (
         <Tip text={link}>
           <button type="button" className="button" onClick={() => openLink(link)}>

@@ -3,7 +3,7 @@
 //! CLI's version and login for the banners. Built from the index, the layout and live status,
 //! and sent whole whenever it changes (about 60 projects and 300 session summaries).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 
 use hive_protocol::auth::Login;
@@ -11,9 +11,10 @@ use hive_protocol::{Support, TESTED};
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::index::{Index, Project};
+use crate::index::{Index, Project, Session};
 use crate::layout::{Cell, LayoutStore, Region};
 use crate::live::Live;
+use crate::transcript::line::{ModelSpend, SessionCost};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +55,10 @@ pub struct Tile {
     pub live: u32,
     /// Of those, the busy ones.
     pub busy: u32,
+    /// What its sessions have spent; none with no session to read it from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub spend: Option<ProjectSpend>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -64,6 +69,73 @@ pub struct SessionSummary {
     pub last_prompt: Option<String>,
     pub modified_ms: u64,
     pub live: SessionLive,
+    /// The session's total as its transcript last said; a live session's may be newer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cost_micros: Option<u64>,
+}
+
+/// What a project's sessions have spent (item 158), by the CLI's own figures in their transcripts,
+/// so what the API would charge, not a plan's bill.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSpend {
+    pub micros: u64,
+    /// Largest first.
+    pub models: Vec<ModelSpend>,
+    /// Sessions with a figure.
+    pub counted: u32,
+    /// Sessions with none: an older CLI's, or a figure too far from the file's end to read.
+    pub left_out: u32,
+}
+
+/// A project's spend. A fork's total starts from its parent's, so a fork counts what it adds beyond
+/// the family's smallest total (probed on 2.1.316, 2026-11-02; a fork is told by the first prompt
+/// line it copied). Should the parent have gone on since, the fork's own part reads low, and never
+/// counts twice; a session's own resume is the same file, so it needs nothing.
+pub fn project_spend(sessions: &[Session]) -> ProjectSpend {
+    let mut base: HashMap<&str, &SessionCost> = HashMap::new();
+    for s in sessions {
+        if let (Some(first), Some(cost)) = (s.first_user.as_deref(), s.cost.as_ref()) {
+            let least = base.entry(first).or_insert(cost);
+            if cost.micros < least.micros {
+                *least = cost;
+            }
+        }
+    }
+    let mut spend = ProjectSpend::default();
+    let mut models: BTreeMap<&str, ModelSpend> = BTreeMap::new();
+    for s in sessions {
+        let Some(cost) = &s.cost else {
+            spend.left_out += 1;
+            continue;
+        };
+        spend.counted += 1;
+        let parent = s
+            .first_user
+            .as_deref()
+            .and_then(|first| base.get(first))
+            .filter(|least| !std::ptr::eq(**least, cost));
+        spend.micros += cost.micros.saturating_sub(parent.map_or(0, |p| p.micros));
+        for m in &cost.models {
+            let was = parent.and_then(|p| p.models.iter().find(|o| o.model == m.model));
+            let sum = models.entry(&m.model).or_insert_with(|| ModelSpend {
+                model: m.model.clone(),
+                ..ModelSpend::default()
+            });
+            let less = |of: fn(&ModelSpend) -> u64| of(m).saturating_sub(was.map_or(0, of));
+            sum.micros += less(|x| x.micros);
+            sum.input += less(|x| x.input);
+            sum.output += less(|x| x.output);
+            sum.cache_read += less(|x| x.cache_read);
+            sum.cache_creation += less(|x| x.cache_creation);
+        }
+    }
+    spend.models = models.into_values().collect();
+    spend
+        .models
+        .sort_by(|a, b| b.micros.cmp(&a.micros).then_with(|| a.model.cmp(&b.model)));
+    spend
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -270,6 +342,7 @@ pub fn build(
                 last_prompt: s.last_prompt.clone(),
                 modified_ms: s.modified_ms,
                 live: listing.state(&s.id),
+                cost_micros: s.cost.as_ref().map(|c| c.micros),
             })
             .collect();
         sessions.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
@@ -284,6 +357,7 @@ pub fn build(
             sessions,
             live,
             busy,
+            spend: (!project.sessions.is_empty()).then(|| project_spend(&project.sessions)),
         });
     }
     let shown: HashSet<&str> = tiles.iter().map(|t| t.key.as_str()).collect();
@@ -430,6 +504,8 @@ mod tests {
             title: Some(format!("title {id}")),
             title_from: TitleFrom::CustomTitle,
             last_prompt: None,
+            first_user: None,
+            cost: None,
         }
     }
 
@@ -595,5 +671,69 @@ mod tests {
             LoginState::from(&Login::Unavailable("x".into())),
             LoginState::Unavailable { reason: "x".into() }
         );
+    }
+
+    fn cost(usd_micros: u64, model_input: u64) -> SessionCost {
+        SessionCost {
+            micros: usd_micros,
+            models: vec![ModelSpend {
+                model: "haiku".into(),
+                micros: usd_micros,
+                input: model_input,
+                ..ModelSpend::default()
+            }],
+        }
+    }
+
+    fn costed(id: &str, first: Option<&str>, spent: Option<SessionCost>) -> Session {
+        Session {
+            first_user: first.map(str::to_owned),
+            cost: spent,
+            ..session(id, 1)
+        }
+    }
+
+    #[test]
+    fn a_projects_spend_is_its_sessions_and_says_how_many_were_left_out() {
+        let spend = project_spend(&[
+            costed("a", Some("u1"), Some(cost(1_000, 10))),
+            costed("b", Some("u2"), Some(cost(2_000, 20))),
+            costed("c", Some("u3"), None),
+        ]);
+        assert_eq!(spend.micros, 3_000);
+        assert_eq!((spend.counted, spend.left_out), (2, 1));
+        assert_eq!(spend.models[0].input, 30);
+        assert_eq!(spend.models[0].micros, 3_000);
+    }
+
+    /// The probe's figures, 2026-11-02: a parent at 4663, its fork at 5044, which holds the parent's.
+    #[test]
+    fn a_fork_counts_only_what_it_adds() {
+        let spend = project_spend(&[
+            costed("parent", Some("u1"), Some(cost(4_663, 100))),
+            costed("fork", Some("u1"), Some(cost(5_044, 130))),
+            costed("second", Some("u1"), Some(cost(5_000, 110))),
+        ]);
+        assert_eq!(spend.micros, 4_663 + 381 + 337);
+        assert_eq!(spend.models[0].input, 100 + 30 + 10);
+        assert_eq!(spend.counted, 3);
+    }
+
+    #[test]
+    fn sessions_with_no_first_prompt_are_not_a_family() {
+        let spend = project_spend(&[
+            costed("a", None, Some(cost(1_000, 1))),
+            costed("b", None, Some(cost(1_000, 1))),
+        ]);
+        assert_eq!(spend.micros, 2_000);
+    }
+
+    #[test]
+    fn two_sessions_of_equal_totals_in_a_family_count_once() {
+        let spend = project_spend(&[
+            costed("a", Some("u1"), Some(cost(1_000, 5))),
+            costed("b", Some("u1"), Some(cost(1_000, 5))),
+        ]);
+        assert_eq!(spend.micros, 1_000);
     }
 }

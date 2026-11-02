@@ -227,6 +227,7 @@ mod tests {
             id: id.to_owned(),
             title: None,
             last_prompt: None,
+            cost_micros: None,
             modified_ms: 0,
             live,
         }

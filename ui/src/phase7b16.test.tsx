@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FilePane, SourceFile } from "./chat/FilePane";
 import { ClaudeMdDialog } from "./chrome/ClaudeMd";
+import { Spend } from "./chrome/Spend";
 import { Inspector } from "./chat/Inspector";
 import { SiteRow } from "./chat/LiveRows";
 import { Markdown } from "./chat/Markdown";
@@ -427,5 +428,47 @@ describe("the CLAUDE.md viewer and editor (item 157)", () => {
     open();
     await screen.findByRole("button", { name: /Copy/ });
     expect(lineButtons()).toHaveLength(0);
+  });
+});
+
+describe("a project's spend (item 158)", () => {
+  const model = { model: "claude-opus-5-5", micros: 12_340_000, input: 1_000, output: 2_000, cacheRead: 3_000_000, cacheCreation: 4_000 };
+  const set = (spend: unknown, sessions: unknown[] = [], live: Record<string, unknown> = {}) =>
+    act(() => useHive.setState({ overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p", spend, sessions }] } as never, live: live as never }));
+
+  test("the header shows the project's dollars, and the breakdown is a click away", () => {
+    set({ micros: 12_340_000, models: [model], counted: 3, leftOut: 2 });
+    render(<Spend project={PROJECT} />);
+    const button = screen.getByRole("button", { name: "$12.34" });
+    expect(screen.queryByRole("group", { name: "What this project has spent" })).toBeNull();
+    fireEvent.click(button);
+    const more = screen.getByRole("group", { name: "What this project has spent" });
+    expect(more.textContent).toContain("claude-opus-5-5");
+    expect(more.textContent).toContain((3_000_000).toLocaleString());
+    expect(more.textContent).toContain("3 sessions counted");
+    expect(more.textContent).toContain("2 left out");
+    expect(more.textContent).toContain("not your plan's bill");
+  });
+
+  test("a live session's newer total counts over what its transcript said", () => {
+    set(
+      { micros: 1_000_000, models: [], counted: 1, leftOut: 0 },
+      [{ id: "a", costMicros: 1_000_000 }, { id: "b" }],
+      { a: { turns: 2, spendUsd: 1.5 }, b: { turns: 1, spendUsd: 0.25 } },
+    );
+    render(<Spend project={PROJECT} />);
+    expect(screen.getByRole("button", { name: "$1.75" })).toBeTruthy();
+  });
+
+  test("a session's total read as less than its transcript's never takes the sum down", () => {
+    set({ micros: 1_000_000, models: [], counted: 1, leftOut: 0 }, [{ id: "a", costMicros: 1_000_000 }], { a: { turns: 1, spendUsd: 0.5 } });
+    render(<Spend project={PROJECT} />);
+    expect(screen.getByRole("button", { name: "$1.00" })).toBeTruthy();
+  });
+
+  test("with nothing counted it shows nothing", () => {
+    set({ micros: 0, models: [], counted: 0, leftOut: 4 });
+    const { container } = render(<Spend project={PROJECT} />);
+    expect(container.textContent).toBe("");
   });
 });

@@ -14,8 +14,9 @@ use std::fmt;
 use hive_protocol::json::null_as_default;
 use hive_protocol::message::{ContentBlock, UserContent};
 use serde::de::{self, DeserializeOwned, IgnoredAny, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::transcript::tool_result::{Lenient, ToolUseResult, Usage};
 
@@ -44,6 +45,77 @@ const IGNORED: &[&str] = &[
     "relocated",
     "tools-used",
 ];
+
+/// A session's spend as the CLI last wrote it (`cost-state`, item 158): its running total, which a
+/// resume goes on from in the same file, and a fork starts from its parent's. Tokens are by model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCost {
+    /// Millionths of a dollar, so a tile stays comparable.
+    pub micros: u64,
+    pub models: Vec<ModelSpend>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelSpend {
+    pub model: String,
+    pub micros: u64,
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_creation: u64,
+}
+
+#[derive(Deserialize)]
+struct RawCostState {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(rename = "totalCostUSD")]
+    total: f64,
+    #[serde(rename = "modelUsage", default)]
+    models: std::collections::BTreeMap<String, RawModelUsage>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawModelUsage {
+    #[serde(default)]
+    input_tokens: u64,
+    #[serde(default)]
+    output_tokens: u64,
+    #[serde(default)]
+    cache_read_input_tokens: u64,
+    #[serde(default)]
+    cache_creation_input_tokens: u64,
+    #[serde(rename = "costUSD", default)]
+    cost: f64,
+}
+
+/// A `cost-state` line's figures; `None` for any other line or one of another shape, which leaves
+/// the session out of its project's total, and the total says how many were.
+pub fn cost_state(raw: &[u8]) -> Option<SessionCost> {
+    let raw: RawCostState = serde_json::from_slice(raw).ok()?;
+    if raw.kind != "cost-state" || !raw.total.is_finite() || raw.total < 0.0 {
+        return None;
+    }
+    let micros = |usd: f64| (usd * 1e6).round() as u64;
+    Some(SessionCost {
+        micros: micros(raw.total),
+        models: raw
+            .models
+            .into_iter()
+            .map(|(model, m)| ModelSpend {
+                model,
+                micros: micros(m.cost),
+                input: m.input_tokens,
+                output: m.output_tokens,
+                cache_read: m.cache_read_input_tokens,
+                cache_creation: m.cache_creation_input_tokens,
+            })
+            .collect(),
+    })
+}
 
 /// A line and how many lone-surrogate escapes were replaced to read it.
 #[derive(Debug, Clone, PartialEq)]
@@ -1006,5 +1078,37 @@ mod tests {
             Line::Meta(Meta::CustomTitle("cut \u{fffd}".into()))
         );
         assert_eq!(parsed.repaired, 1);
+    }
+
+    /// Item 158: as the CLI wrote it, 2.1.316.
+    #[test]
+    fn a_cost_state_line_reads_by_model() {
+        let raw = json!({"type": "cost-state", "sessionId": "s", "totalCostUSD": 60.41139989,
+        "modelUsage": {
+            "claude-opus-5-5": {"inputTokens": 534443, "outputTokens": 590574,
+                "thinkingTokens": 259732, "cacheReadInputTokens": 99859977,
+                "cacheCreationInputTokens": 3332597, "webSearchRequests": 0, "costUSD": 55.2803664},
+            "claude-sonnet-5-5": {"outputTokens": 1}
+        }});
+        let cost = cost_state(raw.to_string().as_bytes()).unwrap();
+        assert_eq!(cost.micros, 60_411_400);
+        assert_eq!(cost.models[0].model, "claude-opus-5-5");
+        assert_eq!(cost.models[0].cache_read, 99_859_977);
+        assert_eq!(cost.models[0].micros, 55_280_366);
+        assert_eq!(cost.models[1].output, 1);
+    }
+
+    #[test]
+    fn another_line_or_shape_has_no_cost() {
+        for raw in [
+            json!({"type": "user", "totalCostUSD": 1.0}),
+            json!({"type": "cost-state"}),
+            json!({"type": "cost-state", "totalCostUSD": "a lot"}),
+            json!({"type": "cost-state", "totalCostUSD": -1.0}),
+            json!({"type": "cost-state", "totalCostUSD": 1.0, "modelUsage": "x"}),
+        ] {
+            assert_eq!(cost_state(raw.to_string().as_bytes()), None, "{raw}");
+        }
+        assert_eq!(cost_state(b"not json"), None);
     }
 }
