@@ -18,6 +18,7 @@ use hive_core::project_files::{FileShown, FolderList};
 use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall, UserMessage};
 use hive_core::settings::{LinkClick, Settings, UsageGoal};
 use hive_core::side_job::TaskOutput;
+use hive_core::skills::{Skill, SkillFile, SkillsHeld};
 use hive_core::spend::ProjectSpends;
 use hive_core::state::{Counters, SessionPage, SkillView};
 use hive_core::transcript::open::{Payload, Streams};
@@ -372,6 +373,60 @@ pub async fn claude_md_save(
     tauri::async_runtime::spawn_blocking(move || {
         hive_core::claude_md::save(
             kind,
+            root.as_deref().map(Path::new),
+            &text,
+            version.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// What a project's skills editor now holds, or nothing as it closes.
+#[tauri::command]
+pub async fn skills_editor(
+    hive: Hold<'_>,
+    project: String,
+    held: Option<SkillsHeld>,
+) -> Result<(), String> {
+    hive.with_state(move |state| state.set_skills_editor(project, held))
+        .await
+}
+
+/// The skills, this project's, global and plugins'.
+#[tauri::command]
+pub async fn skills_list(root: Option<String>) -> Result<Vec<Skill>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_core::skills::list(root.as_deref().map(Path::new))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// Reads a skill's file.
+#[tauri::command]
+pub async fn skill_read(file: SkillFile, root: Option<String>) -> Result<ClaudeMd, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_core::skills::read(&file, root.as_deref().map(Path::new))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// The user's Save in the skills editor (pillar 1's amendment of 2026-11-02, item 176).
+#[tauri::command]
+pub async fn skill_save(
+    file: SkillFile,
+    root: Option<String>,
+    text: String,
+    version: Option<String>,
+) -> Result<ClaudeMd, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_core::skills::save(
+            &file,
             root.as_deref().map(Path::new),
             &text,
             version.as_deref(),

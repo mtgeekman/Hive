@@ -27,7 +27,7 @@ import type {
   SearchHit,
 } from "./generated/core";
 import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
-import type { ClaudeMd, ClaudeMdKind, FolderEntry, ProjectSpends, TabsView } from "./generated/core";
+import type { ClaudeMd, ClaudeMdKind, FolderEntry, ProjectSpends, Skill, SkillFile, TabsView } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -142,6 +142,10 @@ export type Fake = Ipc & {
   claudeMd: Record<ClaudeMdKind, ClaudeMd>;
   /** The user accepted a session's change to a CLAUDE.md, as the shell says so. */
   emitClaudeMdEdit(edit: { project: string; file: ClaudeMdKind; text: string }): void;
+  skills: Skill[];
+  /** A skill's files' text and version, by `scope/skill/path`. */
+  skillFiles: Record<string, ClaudeMd>;
+  emitSkillEdit(edit: { project: string; file: SkillFile; text: string }): void;
   /** The file browser's folders, by their path from the project's folder; "" is its own. */
   projectFiles: Record<string, FolderEntry[]>;
   /** The session engine's half: live states, streamed text, growth, and controls for tests. */
@@ -581,6 +585,8 @@ export function createFake(options: FakeOptions = {}): Fake {
   const titleHandlers = new Set<(e: { project: string; tab: number; title: string }) => void>();
   const notesHandlers = new Set<(e: NotesChanged) => void>();
   const claudeMdEditHandlers = new Set<(e: { project: string; file: ClaudeMdKind; text: string }) => void>();
+  const skillEditHandlers = new Set<(e: { project: string; file: SkillFile; text: string }) => void>();
+  const skillKey = (file: SkillFile) => `${file.scope}/${file.skill}/${file.path}`;
 
   /** Keeps a project's notes as core does, none kept when nothing is in them; what was kept. */
   function keepNotes(key: string, kept: ProjectNotes): ProjectNotes {
@@ -648,6 +654,18 @@ export function createFake(options: FakeOptions = {}): Fake {
 
   const fake: Fake = {
     spends: {},
+    skills: [
+      { scope: "project", name: "local", description: "A project's own", folder: "E:\\p\\.claude\\skills\\local", files: ["SKILL.md"], more: false },
+      { scope: "global", name: "style", description: "How to write", folder: "C:\\u\\.claude\\skills\\style", files: ["SKILL.md", "references/a.md", "run.sh"], more: false },
+      { scope: "plugin", name: "kit:tool", description: null, folder: "C:\\u\\.claude\\plugins\\kit\\skills\\tool", files: ["SKILL.md"], more: false },
+    ],
+    skillFiles: {
+      "project/local/SKILL.md": { text: "# Local", path: "E:\\p\\.claude\\skills\\local\\SKILL.md", version: "1" },
+      "global/style/SKILL.md": { text: "# Style", path: "C:\\u\\.claude\\skills\\style\\SKILL.md", version: "1" },
+      "global/style/references/a.md": { text: "a reference", path: "C:\\u\\.claude\\skills\\style\\references\\a.md", version: "1" },
+      "global/style/run.sh": { text: "echo hi", path: "C:\\u\\.claude\\skills\\style\\run.sh", version: "1" },
+      "plugin/kit:tool/SKILL.md": { text: "# Tool", path: "C:\\u\\.claude\\plugins\\kit\\skills\\tool\\SKILL.md", version: "1" },
+    },
     claudeMd: {
       project: { text: "# The project\n", path: "E:\\p\\CLAUDE.md", version: "1" },
       global: { text: "", path: "C:\\home\\CLAUDE.md", version: null },
@@ -1050,6 +1068,27 @@ export function createFake(options: FakeOptions = {}): Fake {
     async claudeMdEditor(project, editor) {
       fake.calls.push(`claudeMdEditor ${project} ${JSON.stringify(editor)}`);
     },
+    async skillsEditor(project, held) {
+      fake.calls.push(`skillsEditor ${project} ${JSON.stringify(held)}`);
+    },
+    async skillsList(root) {
+      fake.calls.push(`skillsList ${root}`);
+      return fake.skills;
+    },
+    async skillRead(file, root) {
+      fake.calls.push(`skillRead ${skillKey(file)} ${root}`);
+      const read = fake.skillFiles[skillKey(file)];
+      if (!read) throw "there is no such file";
+      return { ...read };
+    },
+    async skillSave(file, root, text, version) {
+      fake.calls.push(`skillSave ${skillKey(file)} ${root} ${JSON.stringify(text)} ${version}`);
+      const read = fake.skillFiles[skillKey(file)];
+      if (!read || read.version !== version) throw "this file changed on disk since Hive read it, so nothing was saved";
+      const next = { ...read, text, version: `${Number(version) + 1}` };
+      fake.skillFiles[skillKey(file)] = next;
+      return { ...next };
+    },
     async claudeMdRead(kind, root) {
       fake.calls.push(`claudeMdRead ${kind} ${root}`);
       return { ...fake.claudeMd[kind] };
@@ -1093,6 +1132,9 @@ export function createFake(options: FakeOptions = {}): Fake {
       // As core: nothing is written when what the change replaces changed since.
       const now = fake.notesState[card.project] ?? projectNotes("");
       const change = card.change;
+      if (change.kind === "skill") {
+        fake.emitSkillEdit({ project: card.project, file: change.file, text: change.after });
+      }
       if (change.kind === "claudeMd") {
         fake.emitClaudeMdEdit({ project: card.project, file: change.file, text: change.after });
         return;
@@ -1116,6 +1158,10 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     onNotes: (handler) => listener(notesHandlers, handler),
     onClaudeMdEdit: (handler) => listener(claudeMdEditHandlers, handler),
+    onSkillEdit: (handler) => listener(skillEditHandlers, handler),
+    emitSkillEdit(edit) {
+      skillEditHandlers.forEach((h) => h(edit));
+    },
     emitClaudeMdEdit(edit) {
       claudeMdEditHandlers.forEach((h) => h(edit));
     },

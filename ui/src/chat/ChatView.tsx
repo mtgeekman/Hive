@@ -14,6 +14,7 @@ import { RightPanel } from "./RightPanel";
 import { ClaudeMdPane } from "../chrome/ClaudeMd";
 import { CleanupDialog } from "../chrome/Cleanup";
 import { CommandsDialog } from "../chrome/Commands";
+import { SkillsPane } from "../chrome/Skills";
 import { Tip } from "../chrome/Tip";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
 import { PANE_LIMITS } from "./PreviewGrip";
@@ -121,6 +122,7 @@ export function ChatView() {
   const openFocus = useHive((s) => s.openFocus);
   const previewOpen = useHive((s) => s.previewOpen);
   const claudeMdOpen = useHive((s) => s.claudeMdOpen);
+  const skillsOpen = useHive((s) => s.skillsOpen);
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
   const checkWhereabouts = useHive((s) => s.checkWhereabouts);
   const sheet = useHive((s) => s.sheet);
@@ -199,7 +201,7 @@ export function ChatView() {
         <Composer key={`composer:${view.session}`} session={view.session} />
       </section>
       {/* The two share the room beside the conversation; the preview's tabs stay to come back to. */}
-      {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={tile?.name ?? folderName(view.project)} /> : previewOpen && <PreviewPane project={view.project} />}
+      {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={tile?.name ?? folderName(view.project)} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : previewOpen && <PreviewPane project={view.project} />}
       <RightPanel key={view.session} session={view.session} project={view.project} summary={summary} root={root} />
     </div>
   );

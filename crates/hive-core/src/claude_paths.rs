@@ -58,6 +58,26 @@ pub fn session_files(transcript: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// The global skills' folder: `<data>/skills`, one folder to a skill (item 176).
+pub fn skills_folder(data: &Path) -> PathBuf {
+    data.join("skills")
+}
+
+/// A project's own skills' folder.
+pub fn project_skills(project: &Path) -> PathBuf {
+    project.join(".claude").join("skills")
+}
+
+/// A plugin's skills' folder, under where it is installed.
+pub fn plugin_skills(install: &Path) -> PathBuf {
+    install.join("skills")
+}
+
+/// The CLI's list of the plugins installed.
+pub fn plugins_file(data: &Path) -> PathBuf {
+    data.join("plugins").join("installed_plugins.json")
+}
+
 /// Where a session's subagents' transcripts are: `<session>.jsonl`'s `<session>/subagents/`,
 /// each `agent-<id>.jsonl` beside an `agent-<id>.meta.json` that names the tool call that
 /// started it (`toolUseId`; every tested version).

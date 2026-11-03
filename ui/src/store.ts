@@ -42,6 +42,7 @@ import {
   type SearchHit,
   type TabsView,
   type ClaudeMdKind,
+  type SkillFile,
   type UsageGoal,
 } from "./generated/core";
 import { goalNotice } from "./chrome/usageGoal";
@@ -480,6 +481,17 @@ export type HiveStore = {
   setSessionPins(project: string, sessions: string[]): Promise<void>;
   /** Hides or shows a session's tab in a project (item 47); hiding unpins it, pinning shows it. */
   setSessionHidden(project: string, session: string, hidden: boolean): Promise<void>;
+  /** The skills pane's project (item 176), which shares the CLAUDE.md pane's room. */
+  skillsOpen: string | null;
+  skillsDirty: boolean;
+  skillsLeaving: boolean;
+  skillsHeld: Record<string, true>;
+  setSkillsHeld(project: string, held: boolean): void;
+  skillEdit: { project: string; file: SkillFile; text: string; serial: number } | null;
+  skillEditTaken(serial: number): void;
+  openSkills(project: string): void;
+  setSkillsDirty(dirty: boolean): void;
+  closeSkills(discard: boolean): void;
   /** The clean-up dialog's project, and the one session it was opened for, if it was. */
   cleanup: { project: string; session: string | null } | null;
   openCleanup(project: string, session: string | null): void;
@@ -608,11 +620,12 @@ const previewShown = new Map<string, string>();
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
 export function previewCovered(s: HiveStore): boolean {
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.cleanup !== null;
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.cleanup !== null;
 }
 
 /** The changes to a CLAUDE.md accepted this run, counted. */
 let claudeMdEdits = 0;
+let skillEdits = 0;
 
 /** A project's name: its tile's, else its key's last folder. */
 export function projectName(state: HiveStore, project: string): string {
@@ -1209,6 +1222,30 @@ export const useHive = create<HiveStore>()((set, get) => {
     notesOpen: null,
     commandsOpen: null,
     cleanup: null,
+    skillsOpen: null,
+    skillsDirty: false,
+    skillsLeaving: false,
+    skillsHeld: {},
+    setSkillsHeld(project, held) {
+      const { [project]: was, ...others } = get().skillsHeld;
+      if (held === (was === true)) return;
+      set({ skillsHeld: held ? { ...others, [project]: true } : others });
+    },
+    skillEdit: null,
+    skillEditTaken(serial) {
+      if (get().skillEdit?.serial === serial) set({ skillEdit: null });
+    },
+    openSkills(project) {
+      // One room, two panes: what the CLAUDE.md pane held waits in `away`, as on leaving a project.
+      set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false });
+    },
+    setSkillsDirty(skillsDirty) {
+      set({ skillsDirty });
+    },
+    closeSkills(discard) {
+      if (get().skillsDirty && !discard) set({ skillsLeaving: true });
+      else set({ skillsOpen: null, skillsDirty: false, skillsLeaving: false });
+    },
     claudeMdOpen: null,
     claudeMdDirty: false,
     claudeMdLeaving: false,
@@ -1310,6 +1347,16 @@ export const useHive = create<HiveStore>()((set, get) => {
             get().setClaudeMdHeld(project, true);
           }
         }),
+        // The same for a skill's file (item 176).
+        ipc().onSkillEdit(({ project, file, text }) => {
+          const edit = { project, file, text, serial: ++skillEdits };
+          if (viewProject(get().view) === project) {
+            set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillEdit: edit });
+          } else {
+            set({ skillEdit: edit });
+            get().setSkillsHeld(project, true);
+          }
+        }),
         ipc().onPreviewUrl(previewLoading),
         ipc().onPreviewDriven(previewDriven),
         ipc().onPreviewTabs((project, tabs, reveal) => {
@@ -1362,6 +1409,7 @@ export const useHive = create<HiveStore>()((set, get) => {
             if (now.commandsOpen !== null && now.view !== before.view && viewProject(now.view) !== now.commandsOpen) set({ commandsOpen: null });
             // It asks nothing here: what it held waits for the project's next visit.
             if (now.claudeMdOpen !== null && now.view !== before.view && viewProject(now.view) !== now.claudeMdOpen) set({ claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false });
+            if (now.skillsOpen !== null && now.view !== before.view && viewProject(now.view) !== now.skillsOpen) set({ skillsOpen: null, skillsDirty: false, skillsLeaving: false });
             // So does a session's search, when another view shows.
             const search = now.search;
             if (search !== null && now.view !== before.view && (now.view.kind !== "session" || now.view.session !== search.session)) set({ search: null });
@@ -1712,7 +1760,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ notesOpen: null });
     },
     openClaudeMd(project) {
-      set({ claudeMdOpen: project, claudeMdLeaving: false });
+      set({ claudeMdOpen: project, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false });
     },
     setClaudeMdDirty(claudeMdDirty) {
       set({ claudeMdDirty });

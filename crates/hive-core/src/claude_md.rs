@@ -124,11 +124,11 @@ fn shown(path: &Path, bytes: Option<Vec<u8>>) -> io::Result<ClaudeMd> {
     })
 }
 
-fn read_at(path: &Path) -> io::Result<ClaudeMd> {
+pub(crate) fn read_at(path: &Path) -> io::Result<ClaudeMd> {
     shown(path, on_disk(path)?)
 }
 
-fn save_at(path: &Path, text: &str, version: Option<&str>) -> io::Result<ClaudeMd> {
+pub(crate) fn save_at(path: &Path, text: &str, version: Option<&str>) -> io::Result<ClaudeMd> {
     let current = on_disk(path)?;
     if current.as_deref().map(version_of).as_deref() != version {
         return Err(io::Error::new(
@@ -179,6 +179,11 @@ pub struct EditorState {
     /// The global file's unsaved text.
     pub global_draft: Option<String>,
     pub highlight: Option<Highlight>,
+    /// What the skills editor holds for this project (item 176), which tells core apart: the
+    /// CLAUDE.md editor's word leaves it as it is.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub skills: crate::skills::SkillsHeld,
 }
 
 /// What the user has highlighted.
@@ -327,7 +332,7 @@ fn current(scope: &Scope, file: ClaudeMdKind) -> Result<(String, bool), String> 
 
 /// The section a heading names, or why not: `Layout` and `## Layout` both name one, and a name more
 /// than one section holds is refused, with the outline's way of telling them apart.
-fn section_of<'a>(text: &'a str, heading: &str) -> Result<(&'a str, usize), String> {
+pub(crate) fn section_of<'a>(text: &'a str, heading: &str) -> Result<(&'a str, usize), String> {
     let wanted = heading.trim().trim_start_matches('#').trim();
     let sections = outline(text);
     let found: Vec<_> = sections.iter().filter(|s| s.title == wanted).collect();
@@ -349,6 +354,26 @@ fn highlight(scope: &Scope) -> Option<Highlight> {
 
 const NOTHING_HIGHLIGHTED: &str =
     "The user has nothing highlighted in the CLAUDE.md editor. Ask them to highlight the text.";
+
+/// A file's headings as a session's outline call answers them.
+pub(crate) fn outline_text(name: &str, text: &str) -> String {
+    let lines: Vec<String> = outline(text)
+        .iter()
+        .map(|s| {
+            let cost = estimate(&text[s.start..s.end]);
+            format!("{} {} (about {cost} tokens)", "#".repeat(s.level), s.title)
+        })
+        .collect();
+    let head = format!("{name}, about {} tokens.", estimate(text));
+    if lines.is_empty() {
+        format!("{head} It has no headings.")
+    } else {
+        format!(
+            "{head} A section's count holds the sections under it.\n\n{}",
+            lines.join("\n")
+        )
+    }
+}
 
 /// Runs one call. `read` holds the highlighted text this session last read: a replace must follow a
 /// read of what is highlighted now, so it cannot land on text the model has not seen.
@@ -372,24 +397,7 @@ pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Aske
             Err(why) => refused(why),
         },
         ClaudeMdCall::Outline { file } => match whole(file) {
-            Ok((text, _)) => {
-                let lines: Vec<String> = outline(&text)
-                    .iter()
-                    .map(|s| {
-                        let cost = estimate(&text[s.start..s.end]);
-                        format!("{} {} (about {cost} tokens)", "#".repeat(s.level), s.title)
-                    })
-                    .collect();
-                let head = format!("{}, about {} tokens.", file_name(file), estimate(&text));
-                Asked::Answer(if lines.is_empty() {
-                    format!("{head} It has no headings.")
-                } else {
-                    format!(
-                        "{head} A section's count holds the sections under it.\n\n{}",
-                        lines.join("\n")
-                    )
-                })
-            }
+            Ok((text, _)) => Asked::Answer(outline_text(file_name(file), &text)),
             Err(why) => refused(why),
         },
         ClaudeMdCall::ReadSection { file, heading } => match whole(file) {
@@ -467,14 +475,14 @@ pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Aske
 
 /// A section's new text, ending as the section did: what follows is the next heading, which must
 /// keep a line of its own however the model ended its text.
-fn keeping_its_end(section: &str, new: &str) -> String {
+pub(crate) fn keeping_its_end(section: &str, new: &str) -> String {
     let end = &section[section.trim_end().len()..];
     format!("{}{end}", new.trim_end())
 }
 
 /// Where `before` stands in `text`: at `start` if it still does, the user having typed nothing
 /// above it, else wherever it stands if that is one place.
-fn place(text: &str, before: &str, start: usize) -> Option<usize> {
+pub(crate) fn place(text: &str, before: &str, start: usize) -> Option<usize> {
     if before.is_empty() {
         return None;
     }

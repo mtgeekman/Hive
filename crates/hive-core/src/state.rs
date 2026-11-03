@@ -646,12 +646,11 @@ impl State {
 
     /// The settings and the store the engine keeps a copy of or works on, to give it before any
     /// session can start (7b.7 review F8; item 149).
-    /// Whether a CLAUDE.md editor holds unsaved text, which closing Hive would lose.
+    /// Whether a CLAUDE.md or skills editor holds unsaved text, which closing Hive would lose.
     pub fn claude_md_unsaved(&self) -> bool {
-        self.editors
-            .lock()
-            .values()
-            .any(|e| e.project_draft.is_some() || e.global_draft.is_some())
+        self.editors.lock().values().any(|e| {
+            e.project_draft.is_some() || e.global_draft.is_some() || !e.skills.drafts.is_empty()
+        })
     }
 
     /// What a project's CLAUDE.md editor now holds, or `None` as it closes (item 161).
@@ -661,10 +660,30 @@ impl State {
         editor: Option<crate::claude_md::EditorState>,
     ) {
         let mut editors = self.editors.lock();
-        match editor {
-            Some(editor) => editors.insert(project, editor),
-            None => editors.remove(&project),
+        let skills = editors
+            .get(&project)
+            .map(|e| e.skills.clone())
+            .unwrap_or_default();
+        let now = crate::claude_md::EditorState {
+            skills,
+            ..editor.unwrap_or_default()
         };
+        if now == crate::claude_md::EditorState::default() {
+            editors.remove(&project);
+        } else {
+            editors.insert(project, now);
+        }
+    }
+
+    /// What a project's skills editor now holds, or `None` as it closes (item 176). The CLAUDE.md
+    /// editor's state beside it stays.
+    pub fn set_skills_editor(&self, project: String, held: Option<crate::skills::SkillsHeld>) {
+        let mut editors = self.editors.lock();
+        let mut now = editors.remove(&project).unwrap_or_default();
+        now.skills = held.unwrap_or_default();
+        if now != crate::claude_md::EditorState::default() {
+            editors.insert(project, now);
+        }
     }
 
     pub fn for_engine(&self) -> ForEngine {

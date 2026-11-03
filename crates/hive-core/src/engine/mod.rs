@@ -432,6 +432,16 @@ pub enum Proposed {
         #[ts(type = "number")]
         start: u64,
     },
+    /// Text of a skill's file (item 176), as [`Proposed::ClaudeMd`] is.
+    Skill {
+        file: crate::skills::SkillFile,
+        whole: bool,
+        what: String,
+        before: String,
+        after: String,
+        #[ts(type = "number")]
+        start: u64,
+    },
 }
 
 impl Proposed {
@@ -442,6 +452,7 @@ impl Proposed {
             Proposed::Link { before, after } => before == after,
             Proposed::Command { before, after, .. } => before == after,
             Proposed::ClaudeMd { before, after, .. } => before == after,
+            Proposed::Skill { before, after, .. } => before == after,
         }
     }
 }
@@ -776,6 +787,12 @@ pub enum Update {
     ClaudeMdEdit {
         project: String,
         file: crate::claude_md::ClaudeMdKind,
+        text: String,
+    },
+    /// The user accepted a session's change to a skill's file, as with a CLAUDE.md.
+    SkillEdit {
+        project: String,
+        file: crate::skills::SkillFile,
         text: String,
     },
 }

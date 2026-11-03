@@ -9,13 +9,14 @@ import chatCss from "./chat/chat.css?raw";
 import { forgetComposers, PASTE_ATTACH_MIN } from "./chat/Composer";
 import { ItemRow } from "./chat/ItemRow";
 import { clockTime } from "./chat/format";
-import { SentRow } from "./chat/LiveRows";
+import { ProposalRow, SentRow } from "./chat/LiveRows";
 import { RowTime } from "./chat/RowTime";
 import { CleanupDialog, olderThan } from "./chrome/Cleanup";
+import { forgetSkillsAway, SkillsButton, SkillsPane } from "./chrome/Skills";
 import { ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
 import notesCss from "./chrome/notes.css?raw";
 import { createFake, type Fake } from "./fake";
-import { CLAUDE_MD_WIDTH_DEFAULT, type SentPrompt, type SessionSummary, TEXT_MAX_BYTES } from "./generated/core";
+import { CLAUDE_MD_WIDTH_DEFAULT, type ProposalCard, type SentPrompt, type SessionSummary, TEXT_MAX_BYTES } from "./generated/core";
 import { setIpc } from "./ipc";
 import { previewCovered, useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -30,6 +31,7 @@ beforeEach(async () => {
   useHive.setState(initial, true);
   forgetAway();
   forgetComposers();
+  forgetSkillsAway();
   fake = createFake();
   setIpc(fake);
   await act(async () => {
@@ -289,6 +291,144 @@ describe("item 169: cleaning up sessions", () => {
   test("it covers the preview page, which draws over anything Hive does", () => {
     act(() => useHive.setState({ cleanup: { project: PROJECT, session: null } }));
     expect(previewCovered(useHive.getState())).toBe(true);
+  });
+});
+
+describe("item 176: the skills editor", () => {
+  async function pane() {
+    act(() => useHive.setState({ skillsOpen: PROJECT, view: { kind: "session", project: PROJECT, session: "s" } }));
+    render(<SkillsPane project={PROJECT} name="p" />);
+    return screen.findByRole("region", { name: "Skills for p" });
+  }
+  const openStyle = async (region: HTMLElement) => {
+    fireEvent.click(await within(region).findByRole("button", { name: "style" }));
+    return within(region).findByRole("heading", { name: "Style" });
+  };
+
+  test("each skill sits under where it is: this project's, global or a plugin's", async () => {
+    const region = await pane();
+    for (const [group, skill] of [["This project", "local"], ["Global", "style"], ["Plugin, read-only", "kit:tool"]] as const) {
+      const shown = await within(region).findByRole("group", { name: group });
+      expect(within(shown).getByRole("button", { name: skill })).toBeDefined();
+    }
+  });
+
+  test("a skill opens at its SKILL.md and lists its files, and the file says which scope it is", async () => {
+    const region = await pane();
+    await openStyle(region);
+    const files = within(region).getByRole("list", { name: "Files of style" });
+    expect(within(files).getAllByRole("button").map((b) => b.textContent)).toEqual(["SKILL.md", "references/a.md", "run.sh"]);
+    expect(region.querySelector(".skills-scope")?.textContent).toBe("Global");
+  });
+
+  test("Save writes the file, only on the user's click, with the version it read", async () => {
+    const region = await pane();
+    await openStyle(region);
+    fireEvent.click(within(region).getByRole("button", { name: "run.sh" }));
+    const box = (await within(region).findByRole("textbox", { name: "run.sh of style" })) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "echo bye" } });
+    const saves = () => fake.calls.filter((c) => c.startsWith("skillSave"));
+    expect(saves()).toEqual([]);
+    fireEvent.click(within(region).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.skillFiles["global/style/run.sh"]!.text).toBe("echo bye"));
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0]).toContain(" 1");
+    expect(await within(region).findByText("Saved")).toBeDefined();
+  });
+
+  test("a refused Save says why and keeps what was typed", async () => {
+    const region = await pane();
+    await openStyle(region);
+    fireEvent.click(within(region).getByRole("button", { name: "run.sh" }));
+    const box = (await within(region).findByRole("textbox", { name: "run.sh of style" })) as HTMLTextAreaElement;
+    fake.skillFiles["global/style/run.sh"] = { ...fake.skillFiles["global/style/run.sh"]!, version: "9" };
+    fireEvent.change(box, { target: { value: "mine" } });
+    fireEvent.click(within(region).getByRole("button", { name: "Save" }));
+    expect(await within(region).findByRole("alert")).toBeDefined();
+    expect(box.value).toBe("mine");
+  });
+
+  test("a plugin's skill is read-only: no Save, and its box takes no typing", async () => {
+    const region = await pane();
+    fireEvent.click(await within(region).findByRole("button", { name: "kit:tool" }));
+    await within(region).findByRole("heading", { name: "Tool" });
+    expect(within(region).queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.click(within(region).getByRole("button", { name: "Text" }));
+    expect((within(region).getByRole("textbox") as HTMLTextAreaElement).readOnly).toBe(true);
+  });
+
+  test("core is told the unsaved text, and nothing as a clean pane closes", async () => {
+    const region = await pane();
+    await openStyle(region);
+    fireEvent.click(within(region).getByRole("button", { name: "run.sh" }));
+    const box = await within(region).findByRole("textbox", { name: "run.sh of style" });
+    fireEvent.change(box, { target: { value: "unsaved" } });
+    fireEvent.blur(box);
+    const told = () => fake.calls.filter((c) => c.startsWith("skillsEditor")).join("\n");
+    expect(told()).toContain('"text":"unsaved"');
+    fireEvent.change(box, { target: { value: "echo hi" } });
+    cleanup();
+    expect(fake.calls.at(-1)).toBe(`skillsEditor ${PROJECT} null`);
+  });
+
+  test("Close asks first over unsaved text, and Discard lets it go", async () => {
+    const region = await pane();
+    await openStyle(region);
+    fireEvent.click(within(region).getByRole("button", { name: "run.sh" }));
+    fireEvent.change(await within(region).findByRole("textbox", { name: "run.sh of style" }), { target: { value: "unsaved" } });
+    await waitFor(() => expect(useHive.getState().skillsDirty).toBe(true));
+    act(() => useHive.getState().closeSkills(false));
+    expect(useHive.getState().skillsOpen).toBe(PROJECT);
+    fireEvent.click(await within(region).findByRole("button", { name: "Discard" }));
+    expect(useHive.getState().skillsOpen).toBeNull();
+  });
+
+  test("a change accepted on a card arrives unsaved in the file it names, one Undo from what was there", async () => {
+    await useHive.getState().start();
+    const region = await pane();
+    await within(region).findByRole("button", { name: "style" });
+    act(() => fake.emitSkillEdit({ project: PROJECT, file: { scope: "global", skill: "style", path: "run.sh" }, text: "from a card" }));
+    const box = (await within(region).findByRole("textbox", { name: "run.sh of style" })) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("from a card"));
+    expect(fake.calls.filter((c) => c.startsWith("skillSave"))).toEqual([]);
+    fireEvent.click(within(region).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(box.value).toBe("echo hi"));
+  });
+
+  test("the button stands beside a session, not in the Focus view, which has no room for the pane", () => {
+    act(() => useHive.setState({ view: { kind: "session", project: PROJECT, session: "s" } }));
+    const beside = render(<SkillsButton project={PROJECT} />);
+    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    expect(useHive.getState().skillsOpen).toBe(PROJECT);
+    beside.unmount();
+    act(() => useHive.setState({ view: { kind: "focus", project: PROJECT } as never }));
+    render(<SkillsButton project={PROJECT} />);
+    expect(screen.queryByRole("button", { name: "Skills" })).toBeNull();
+  });
+
+  test("the two panes share one room, and it covers the preview page", () => {
+    act(() => useHive.getState().openClaudeMd(PROJECT));
+    act(() => useHive.getState().openSkills(PROJECT));
+    expect(useHive.getState().claudeMdOpen).toBeNull();
+    expect(previewCovered(useHive.getState())).toBe(true);
+    act(() => useHive.getState().openClaudeMd(PROJECT));
+    expect(useHive.getState().skillsOpen).toBeNull();
+  });
+
+  test("a card on a skill's script says a skill can run it, and one on its prose does not", () => {
+    const card = (path: string) =>
+      ({
+        requestId: "r",
+        project: PROJECT,
+        sinceMs: 0,
+        change: { kind: "skill", file: { scope: "global", skill: "style", path }, whole: true, what: "the whole of", before: "a", after: "b", start: 0 },
+      }) as ProposalCard;
+    const script = render(<ProposalRow session="s" card={card("run.sh")} />);
+    expect(screen.getByText(/Change the whole of run\.sh of the global skill style\?/)).toBeDefined();
+    expect(screen.getByText(/A skill can run this file/)).toBeDefined();
+    script.unmount();
+    render(<ProposalRow session="s" card={card("SKILL.md")} />);
+    expect(screen.queryByText(/A skill can run this file/)).toBeNull();
   });
 });
 

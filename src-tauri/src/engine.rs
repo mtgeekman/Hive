@@ -28,6 +28,7 @@ pub const CONTEXT_EVENT: &str = "context-usage";
 pub const NOTES_EVENT: &str = "notes-changed";
 /// The user accepted a session's change to a CLAUDE.md (item 161): the editor's text, unsaved.
 pub const CLAUDE_MD_EVENT: &str = "claude-md-edit";
+pub const SKILL_EVENT: &str = "skill-edit";
 /// The user asked to close Hive while a turn ran, a card waited, Remote Control was on or a
 /// terminal ran a command (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
@@ -49,6 +50,15 @@ pub fn start() -> (Engine, mpsc::UnboundedReceiver<Update>) {
 struct ClaudeMdEdit {
     project: String,
     file: hive_core::claude_md::ClaudeMdKind,
+    text: String,
+}
+
+/// The `skill-edit` event.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SkillEdit {
+    project: String,
+    file: hive_core::skills::SkillFile,
     text: String,
 }
 
@@ -165,6 +175,20 @@ pub async fn forward(
                 let _ = app.emit(
                     CLAUDE_MD_EVENT,
                     ClaudeMdEdit {
+                        project,
+                        file,
+                        text,
+                    },
+                );
+            }
+            Update::SkillEdit {
+                project,
+                file,
+                text,
+            } => {
+                let _ = app.emit(
+                    SKILL_EVENT,
+                    SkillEdit {
                         project,
                         file,
                         text,

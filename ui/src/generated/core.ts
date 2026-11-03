@@ -1044,7 +1044,7 @@ requestId: string,
  */
 project: string, change: Proposed, sinceMs: number, };
 
-export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, whole: boolean, what: string, before: string, after: string, start: number, };
+export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, whole: boolean, what: string, before: string, after: string, start: number, } | { "kind": "skill", file: SkillFile, whole: boolean, what: string, before: string, after: string, start: number, };
 
 export type Question = { 
 /**
@@ -1122,6 +1122,38 @@ export type Highlight = { file: ClaudeMdKind,
  * Where it starts in that file's text, in bytes of its UTF-8.
  */
 start: number, text: string, };
+
+export type SkillScope = "global" | "project" | "plugin";
+
+export type Skill = { scope: SkillScope, name: string, 
+/**
+ * What its `SKILL.md` says of itself, on one line.
+ */
+description: string | null, 
+/**
+ * Where it is, to show the user.
+ */
+folder: string, 
+/**
+ * Its files, relative to its folder with `/`, `SKILL.md` first. A link is left out.
+ */
+files: Array<string>, 
+/**
+ * It has more files than these.
+ */
+more: boolean, };
+
+export type SkillFile = { scope: SkillScope, skill: string, path: string, };
+
+export type SkillsHeld = { 
+/**
+ * Unsaved text, of files that differ from what was read.
+ */
+drafts: Array<SkillDraft>, highlight: SkillHighlight | null, };
+
+export type SkillDraft = { file: SkillFile, text: string, };
+
+export type SkillHighlight = { file: SkillFile, start: number, text: string, };
 
 export type UsageGoal = { 
 /**

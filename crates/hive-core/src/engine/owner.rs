@@ -207,6 +207,20 @@ impl Owner {
                     }
                     return settled.problem.map_or(Ok(()), Err);
                 }
+                if matches!(card.change, Proposed::Skill { .. }) {
+                    let settled = self.running(&session)?.settle_skill(&card, accept);
+                    let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
+                    self.apply(&session, vec![answer]);
+                    if let Some((file, text)) = settled.edit {
+                        let project = card.project;
+                        let _ = self.updates.send(Update::SkillEdit {
+                            project,
+                            file,
+                            text,
+                        });
+                    }
+                    return settled.problem.map_or(Ok(()), Err);
+                }
                 let settled =
                     project_tools::settle(&mut store.lock(), &card.project, &card.change, accept);
                 let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);

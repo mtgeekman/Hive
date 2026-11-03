@@ -32,6 +32,7 @@ pub mod project_tools;
 pub mod render;
 pub mod settings;
 pub mod side_job;
+pub mod skills;
 pub mod spend;
 pub mod state;
 pub mod terminal;

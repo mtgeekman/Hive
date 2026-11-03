@@ -103,6 +103,97 @@
   overflow-y: auto;
 }
 
+/* The skills pane: which skill and file on the left, the file beside it. */
+.skills-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+}
+
+.skills-list {
+  flex: 0 0 180px;
+  min-width: 0;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.skills-group {
+  margin: 8px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.skills-skill,
+.skills-file {
+  display: block;
+  width: 100%;
+  padding: 3px 6px;
+  overflow: hidden;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  white-space: nowrap;
+  text-align: left;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.skills-file {
+  font-size: 11px;
+}
+
+.skills-skill:hover,
+.skills-file:hover,
+.skills-skill.on,
+.skills-file.on {
+  background: var(--hairline);
+  color: var(--text);
+}
+
+.skills-files {
+  margin: 0 0 4px 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.skills-more {
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.skills-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skills-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.skills-scope {
+  padding: 1px 6px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.claude-md-pane .skills-open .claude-md-edit,
+.claude-md-pane .skills-open .claude-md-view {
+  flex: 1 1 auto;
+  height: 0;
+}
+
 .cleanup-pick {
   display: flex;
   flex-wrap: wrap;

@@ -264,7 +264,7 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
   // Once: the line is typed, and Typed says so. The store keeps it, so it outlasts a switch of
   // tabs, and a shell that does not start gives it back.
   const title = proposalTitle(change);
-  const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : change.kind === "claudeMd" ? "Nothing yet" : "No such command";
+  const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : change.kind === "claudeMd" || change.kind === "skill" ? "Nothing yet" : "No such command";
   // A command shows its name, the line Run in terminal would type and what it is for, each
   // labelled, so the line stands out from the prose around it.
   const side = (label: string, value: ProjectCommand | string | null) => (
@@ -309,7 +309,9 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
       <div className="card-why mono">
         {change.kind === "claudeMd"
           ? "The session proposed this. Accept puts it in the CLAUDE.md editor, unsaved: the file changes only when you save it."
-          : "The session proposed this through Hive's project tools. Nothing changes until you accept."}
+          : change.kind === "skill"
+            ? `The session proposed this. Accept puts it in the skills editor, unsaved: the file changes only when you save it.${/\.(md|markdown)$/i.test(change.file.path) ? "" : " A skill can run this file, so read it closely."}`
+            : "The session proposed this through Hive's project tools. Nothing changes until you accept."}
       </div>
       <div className="card-actions">
         {toRun !== undefined && (
@@ -346,6 +348,8 @@ function proposalTitle(change: Proposed): string {
       return change.after === null ? `Remove the command ${change.name}?` : `Change the command ${change.name}?`;
     case "claudeMd":
       return `Change ${change.what} ${change.file === "global" ? "the global" : "this project's"} CLAUDE.md?`;
+    case "skill":
+      return `Change ${change.what} ${change.file.path} of the ${change.file.scope === "global" ? "global" : "project"} skill ${change.file.skill}?`;
   }
 }
 

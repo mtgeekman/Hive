@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
 import { useHive } from "../store";
 import { ClaudeMdButton } from "./ClaudeMd";
+import { SkillsButton } from "./Skills";
 import { Spend } from "./Spend";
 import { CommandsButton } from "./Commands";
 import { Tip } from "./Tip";
@@ -73,6 +74,7 @@ export function NotesButtons({ project }: { project: string }) {
       </Tip>
       <CommandsButton project={project} />
       <ClaudeMdButton project={project} />
+      <SkillsButton project={project} />
     </>
   );
 }

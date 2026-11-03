@@ -18,6 +18,7 @@ use crate::notes::{
     NOTE_MAX_CHARS, NotesStore, ProjectCommand, ProjectNotes, check_command, check_link,
     check_section,
 };
+use crate::skills::{SKILL_MD, SkillCall, SkillFile, SkillScope};
 
 /// The server's name: its tools are `mcp__hive-project__<tool>`.
 pub const SERVER: &str = "hive-project";
@@ -32,11 +33,15 @@ const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps
     tools work with the user on this project's CLAUDE.md and the global one in Hive's editor, \
     reading what the user sees, unsaved text included. You already hold both files from your \
     start, possibly older, so read a part where that is enough. A change is a proposal too: \
-    accepted, it goes into the editor unsaved, and only the user's Save writes the file.";
+    accepted, it goes into the editor unsaved, and only the user's Save writes the file. The skill \
+    tools do the same for the files of the user's skills, each global, this project's or a \
+    plugin's: list_skills names them, and a plugin's are read-only.";
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProjectTool {
+    /// A call on the skills (item 176).
+    Skill(SkillCall),
     ReadNotes,
     /// The whole new text of the notes.
     ProposeNotes {
@@ -103,7 +108,49 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
         }
         Ok::<_, String>(new.to_owned())
     };
+    let skill_file = || {
+        let scope = match text("scope")? {
+            "global" => SkillScope::Global,
+            "project" => SkillScope::Project,
+            "plugin" => SkillScope::Plugin,
+            other => {
+                return Err(format!(
+                    "{name}'s scope is global, project or plugin, not {other}."
+                ));
+            }
+        };
+        let path = args.get("path").and_then(Value::as_str).unwrap_or(SKILL_MD);
+        Ok(SkillFile {
+            scope,
+            skill: text("skill")?.to_owned(),
+            path: path.to_owned(),
+        })
+    };
     Ok(match name {
+        "list_skills" => ProjectTool::Skill(SkillCall::List),
+        "read_skill_file" => ProjectTool::Skill(SkillCall::Read {
+            file: skill_file()?,
+        }),
+        "skill_file_outline" => ProjectTool::Skill(SkillCall::Outline {
+            file: skill_file()?,
+        }),
+        "read_skill_section" => ProjectTool::Skill(SkillCall::ReadSection {
+            file: skill_file()?,
+            heading: text("heading")?.to_owned(),
+        }),
+        "read_skill_highlighted" => ProjectTool::Skill(SkillCall::ReadHighlighted),
+        "propose_skill_file" => ProjectTool::Skill(SkillCall::Propose {
+            file: skill_file()?,
+            text: new_text()?,
+        }),
+        "replace_skill_section" => ProjectTool::Skill(SkillCall::ReplaceSection {
+            file: skill_file()?,
+            heading: text("heading")?.to_owned(),
+            text: new_text()?,
+        }),
+        "replace_skill_highlighted" => {
+            ProjectTool::Skill(SkillCall::ReplaceHighlighted { text: new_text()? })
+        }
         "read_claude_md" => ProjectTool::ClaudeMd(ClaudeMdCall::Read { file: file()? }),
         "claude_md_outline" => ProjectTool::ClaudeMd(ClaudeMdCall::Outline { file: file()? }),
         "read_claude_md_section" => ProjectTool::ClaudeMd(ClaudeMdCall::ReadSection {
@@ -223,6 +270,8 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
         Proposed::Command { .. } => "commands are",
         // The owner settles these through `claude_md::settle`, which writes nothing.
         Proposed::ClaudeMd { .. } => "CLAUDE.md is",
+        // Likewise, through `skills::settle`.
+        Proposed::Skill { .. } => "skill is",
     };
     let told = |text: String| Settled {
         outcome: Outcome::Text(text),
@@ -300,7 +349,19 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
 }
 
 /// The tools, as `tools/list` answers them.
+/// `base`'s properties and a string property more.
+fn with(base: &Value, key: &str, description: &str) -> Value {
+    let mut all = base.clone();
+    all[key] = json!({"type": "string", "description": description});
+    all
+}
+
 fn tools() -> Value {
+    let skill_file = json!({
+        "scope": {"type": "string", "enum": ["global", "project", "plugin"], "description": "Where the skill is, as list_skills marks it."},
+        "skill": {"type": "string", "description": "The skill's name, as list_skills gives it."},
+        "path": {"type": "string", "description": "The file, relative to the skill's folder with /. SKILL.md if left out."},
+    });
     let file = json!({
         "type": "string",
         "enum": ["project", "global"],
@@ -438,6 +499,60 @@ fn tools() -> Value {
                 "required": ["text"],
             },
         },
+        {
+            "name": "list_skills",
+            "description": "The user's skills, each marked global, project or plugin, with what it \
+                says of itself and its files. A plugin's are read-only.",
+            "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "read_skill_file",
+            "description": "A file of a skill as the user sees it in Hive's skills editor, unsaved \
+                changes included.",
+            "inputSchema": {"type": "object", "properties": skill_file.clone(), "required": ["scope", "skill"]},
+        },
+        {
+            "name": "skill_file_outline",
+            "description": "A skill file's headings, each with about how many tokens its section \
+                costs.",
+            "inputSchema": {"type": "object", "properties": skill_file.clone(), "required": ["scope", "skill"]},
+        },
+        {
+            "name": "read_skill_section",
+            "description": "One section of a skill's file, by its heading.",
+            "inputSchema": {"type": "object", "properties": with(&skill_file, "heading", "The heading, as skill_file_outline gives it."), "required": ["scope", "skill", "heading"]},
+        },
+        {
+            "name": "read_skill_highlighted",
+            "description": "The text the user has highlighted in Hive's skills editor, and which \
+                file it is in. Refused when nothing is highlighted.",
+            "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "propose_skill_file",
+            "description": "Propose the whole new text of a file of a global or project skill. The \
+                user accepts or declines it on a card in Hive; the call answers which. Accepted, \
+                it goes into the editor unsaved, and the file changes only when the user saves \
+                it. The file must exist already.",
+            "inputSchema": {"type": "object", "properties": with(&skill_file, "text", "The whole new text."), "required": ["scope", "skill", "text"]},
+        },
+        {
+            "name": "replace_skill_section",
+            "description": "Propose new text for one section of a skill's file, its heading line \
+                too. Answered as propose_skill_file is.",
+            "inputSchema": {"type": "object", "properties": with(&with(&skill_file, "heading", "The heading, as skill_file_outline gives it."), "text", "The section's new text, its heading line too."), "required": ["scope", "skill", "heading", "text"]},
+        },
+        {
+            "name": "replace_skill_highlighted",
+            "description": "Propose new text for what the user has highlighted in the skills \
+                editor, which you must have read with read_skill_highlighted first. Answered as \
+                propose_skill_file is.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "The text to put in its place."}},
+                "required": ["text"],
+            },
+        },
     ])
 }
 
@@ -498,6 +613,14 @@ mod tests {
                 "propose_claude_md",
                 "replace_claude_md_section",
                 "replace_claude_md_highlighted",
+                "list_skills",
+                "read_skill_file",
+                "skill_file_outline",
+                "read_skill_section",
+                "read_skill_highlighted",
+                "propose_skill_file",
+                "replace_skill_section",
+                "replace_skill_highlighted",
             ]
         );
     }

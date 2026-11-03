@@ -135,6 +135,9 @@ export function App() {
         // finds them all (Phase 7b.4).
         e.preventDefault();
         if (view.kind === "session" && !paletteOpen) useHive.getState().openSearch(view.session);
+      } else if (e.key === "Escape" && useHive.getState().skillsOpen !== null && !inChatBox(e.target) && !paletteOpen && !e.defaultPrevented) {
+        // As the CLAUDE.md pane below: Esc in the message box still stops a turn.
+        useHive.getState().closeSkills(false);
       } else if (e.key === "Escape" && useHive.getState().claudeMdOpen !== null && !inChatBox(e.target) && !paletteOpen && !e.defaultPrevented) {
         // The CLAUDE.md editor goes first, asking when it holds changes; but beside a session, Esc
         // in the message box still stops a turn.

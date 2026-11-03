@@ -37,7 +37,7 @@ import type {
   ProjectCommand,
   ProjectNotes,
   UserMessage,
-  Search, ClaudeMd, ClaudeMdKind, EditorState, FileShown, FolderList, ProjectSpends, UsageGoal,
+  Search, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, FileShown, FolderList, ProjectSpends, UsageGoal,
 } from "./generated/core";
 
 /**
@@ -187,6 +187,11 @@ export interface Ipc {
   claudeMdRead(kind: ClaudeMdKind, root: string | null): Promise<ClaudeMd>;
   /** The user's Save; refused when the file changed since `version` was read. */
   claudeMdSave(kind: ClaudeMdKind, root: string | null, text: string, version: string | null): Promise<ClaudeMd>;
+  skillsEditor(project: string, held: SkillsHeld | null): Promise<void>;
+  skillsList(root: string | null): Promise<Skill[]>;
+  skillRead(file: SkillFile, root: string | null): Promise<ClaudeMd>;
+  /** The user's Save in the skills editor; only it writes a skill's file (item 176). */
+  skillSave(file: SkillFile, root: string | null, text: string, version: string | null): Promise<ClaudeMd>;
   /** What a project's sessions have spent, by the CLI's figures in their transcripts. */
   projectSpend(project: string): Promise<ProjectSpends>;
   /** One folder of a project; `relative` is empty for the project's own. */
@@ -246,6 +251,7 @@ export interface Ipc {
   onNotes(handler: (change: NotesChanged) => void): Promise<Unsubscribe>;
   /** The user accepted a session's change to a CLAUDE.md: the text the editor is to hold, unsaved. */
   onClaudeMdEdit(handler: (edit: { project: string; file: ClaudeMdKind; text: string }) => void): Promise<Unsubscribe>;
+  onSkillEdit(handler: (edit: { project: string; file: SkillFile; text: string }) => void): Promise<Unsubscribe>;
   /** Lets a session's preview open any host but a closed site, kept across restarts, or takes it back (7b.6 review). */
   setOpenSite(session: string, open: boolean): Promise<Settings>;
   /** Folds or unfolds part of the chat's right panel in a project (Phase 7b.7). */
@@ -371,6 +377,10 @@ export const tauriIpc: Ipc = {
   claudeMdEditor: (project, editor) => invoke("claude_md_editor", { project, editor }),
   claudeMdRead: (kind, root) => invoke("claude_md_read", { kind, root }),
   claudeMdSave: (kind, root, text, version) => invoke("claude_md_save", { kind, root, text, version }),
+  skillsEditor: (project, held) => invoke("skills_editor", { project, held }),
+  skillsList: (root) => invoke("skills_list", { root }),
+  skillRead: (file, root) => invoke("skill_read", { file, root }),
+  skillSave: (file, root, text, version) => invoke("skill_save", { file, root, text, version }),
   projectSpend: (project) => invoke("project_spend", { project }),
   listFolder: (root, relative) => invoke("list_folder", { root, relative }),
   readFile: (root, relative) => invoke("read_file", { root, relative }),
@@ -405,6 +415,7 @@ export const tauriIpc: Ipc = {
   answerProposal: (session, requestId, accept) => invoke("answer_proposal", { session, requestId, accept }),
   onNotes: (handler) => subscribe("notes-changed", handler),
   onClaudeMdEdit: (handler) => subscribe("claude-md-edit", handler),
+  onSkillEdit: (handler) => subscribe("skill-edit", handler),
   setOpenSite: (session, open) => invoke("set_open_site", { session, open }),
   setFolded: (key, part, folded) => invoke("set_folded", { key, part, folded }),
   setSessionPins: (key, sessions) => invoke("set_session_pins", { key, sessions }),
