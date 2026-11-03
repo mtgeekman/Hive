@@ -352,7 +352,7 @@ fn a_listed_skills_source_and_file_read_as_recorded() {
     let usage: hive_protocol::control::ContextUsage = serde_json::from_value(json!({
         "totalTokens": 5, "maxTokens": 10,
         "skills": {"skillFrontmatter": [
-            {"name": "hive-probe", "source": "projectSettings", "path": "E:\\p\\.claude\\skills\\hive-probe\\SKILL.md", "tokens": 29},
+            {"name": "hive-probe", "source": "projectSettings", "path": "E:\\p\\skills\\hive-probe\\SKILL.md", "tokens": 29},
             {"name": "dataviz", "source": "built-in", "tokens": 482},
             {"name": "odd", "source": 7, "tokens": 3}
         ]}
