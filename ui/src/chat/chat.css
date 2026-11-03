@@ -2049,6 +2049,12 @@
   gap: 10px;
 }
 
+/* Beside the count, not below a list: `.panel-more`'s top margin would, with the row aligned on
+   baselines, push the count down a line from its label (item 183). */
+.facts dd.context-row .context-compact {
+  margin-top: 0;
+}
+
 .context-compact:disabled {
   opacity: 0.45;
   cursor: default;
