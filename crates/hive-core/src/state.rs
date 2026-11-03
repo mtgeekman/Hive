@@ -533,9 +533,14 @@ impl State {
     /// whose transcripts went, and reads what is there now. One that stayed keeps its pin and its
     /// hiding: Windows's question answered No, or a locked file, changes nothing the user sees.
     pub fn sessions_moved(&mut self, key: &str, sessions: &[String]) -> Overview {
+        // This project's copy: another project's folder may hold the same id.
+        let here = self.index.projects.iter().find(|p| p.key() == key);
         let sessions: Vec<&String> = sessions
             .iter()
-            .filter(|id| overview::session_file(&self.index, id).is_none_or(|file| !file.exists()))
+            .filter(|id| {
+                let this = here.and_then(|p| p.sessions.iter().find(|s| &s.id == *id));
+                this.is_none_or(|session| !session.file.exists())
+            })
             .collect();
         for id in &sessions {
             self.cache.remove(id);

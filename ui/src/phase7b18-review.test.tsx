@@ -211,3 +211,58 @@ describe("the fake's clean-up answers as the shell does", () => {
     await waitFor(() => expect(useHive.getState().cleanup).toBeNull());
   });
 });
+
+describe("re-review", () => {
+  async function inSession() {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByRole("textbox", { name: "Message" });
+    return (useHive.getState().view as { project: string }).project;
+  }
+
+  test("1: Esc closes the commands dialog before a pane behind it", async () => {
+    const project = await inSession();
+    act(() => useHive.setState({ skillsOpen: project, commandsOpen: project }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useHive.getState().commandsOpen).toBeNull();
+    expect(useHive.getState().skillsOpen).toBe(project);
+  });
+
+  test("2: what stopped a move is still said when the dialog has gone", async () => {
+    const project = await inSession();
+    const now = await fake.overview();
+    const overview = { ...now, tiles: now.tiles.map((t) => (t.key === project ? { ...t, sessions: [] } : t)) };
+    setIpc({ ...fake, deleteSessions: async () => ({ overview, problem: "a file was locked" }) } as never);
+    const view = useHive.getState().view as { session: string };
+    act(() => useHive.setState({ cleanup: { project, session: view.session } }));
+    await act(async () => {
+      await useHive.getState().deleteSessions(project, [view.session]);
+    });
+    expect(useHive.getState().cleanup).toBeNull();
+    expect(useHive.getState().error).toBe("a file was locked");
+  });
+
+  test("2: with the dialog still open it says so there, and not twice", async () => {
+    const overview = { revision: 99, tiles: [{ key: PROJECT, sessions: [summary("s")] }] } as unknown as Overview;
+    setIpc({ ...fake, deleteSessions: async () => ({ overview, problem: "a file was locked" }) } as never);
+    act(() => useHive.setState({ cleanup: { project: PROJECT, session: "s" }, view: { kind: "session", project: PROJECT, session: "s" } }));
+    expect(await useHive.getState().deleteSessions(PROJECT, ["s"])).toBe("a file was locked");
+    expect(useHive.getState().error).toBeNull();
+  });
+
+  test("3: the clean-up dialog closes on the way to the same project's Focus view", async () => {
+    const project = await inSession();
+    act(() => useHive.setState({ cleanup: { project, session: null } }));
+    act(() => useHive.setState({ view: { kind: "focus", project } as never }));
+    expect(useHive.getState().cleanup).toBeNull();
+  });
+
+  test("5: a skill's change arriving in the Focus view waits, with no pane to open", async () => {
+    await useHive.getState().start();
+    act(() => useHive.setState({ view: { kind: "focus", project: PROJECT } as never }));
+    act(() => fake.emitSkillEdit({ project: PROJECT, file: { scope: "global", skill: "style", path: "run.sh" }, text: "x" }));
+    expect(useHive.getState().skillsOpen).toBeNull();
+    expect(useHive.getState().skillsHeld[PROJECT]).toBe(true);
+    expect(useHive.getState().skillEdit?.text).toBe("x");
+  });
+});

@@ -231,3 +231,27 @@ fn a_move_that_went_part_of_the_way_lets_go_of_what_went() {
     state.sessions_moved(KEY, &ids(&[ONE, TWO]));
     assert_eq!(state.settings().pinned_sessions[KEY], ids(&[TWO]));
 }
+
+/// Re-review 4: the same id in another project's folder says nothing of this project's copy.
+#[test]
+fn a_move_looks_for_the_transcript_in_its_own_project() {
+    let r = Root::new();
+    let project = r.with_sessions();
+    let earlier = r.tmp.path().join("claude/projects/E--a");
+    fs::create_dir_all(&earlier).unwrap();
+    fs::write(
+        earlier.join(format!("{ONE}.jsonl")),
+        concat!(
+            r#"{"type":"user","uuid":"u","parentUuid":null,"isSidechain":false,"cwd":"E:\\a","#,
+            r#""message":{"role":"user","content":"hello"}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    let mut state = r.open();
+    state.set_live(Live::Listed(Vec::new()));
+    state.set_session_pins(KEY, ids(&[ONE])).unwrap();
+    fs::remove_file(project.join(format!("{ONE}.jsonl"))).unwrap();
+    state.sessions_moved(KEY, &ids(&[ONE]));
+    assert!(!state.settings().pinned_sessions.contains_key(KEY));
+}

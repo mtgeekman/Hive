@@ -1353,7 +1353,8 @@ export const useHive = create<HiveStore>()((set, get) => {
         // The same for a skill's file (item 176).
         ipc().onSkillEdit(({ project, file, text }) => {
           const edit = { project, file, text, serial: ++skillEdits };
-          if (viewProject(get().view) === project) {
+          // Only beside a session: the Focus view draws no skills pane, so it waits as elsewhere.
+          if (get().view.kind === "session" && viewProject(get().view) === project) {
             set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillEdit: edit });
           } else {
             set({ skillEdit: edit });
@@ -1415,7 +1416,7 @@ export const useHive = create<HiveStore>()((set, get) => {
             // The skills pane stands only beside a session of its project; what it held waits too.
             if (now.skillsOpen !== null && now.view !== before.view && (now.view.kind !== "session" || viewProject(now.view) !== now.skillsOpen)) set({ skillsOpen: null, skillsDirty: false, skillsLeaving: false });
             // The clean-up dialog goes with its project, or it would hold the next one's preview hidden.
-            if (now.cleanup !== null && now.view !== before.view && viewProject(now.view) !== now.cleanup.project) set({ cleanup: null });
+            if (now.cleanup !== null && now.view !== before.view && (now.view.kind !== "session" || viewProject(now.view) !== now.cleanup.project)) set({ cleanup: null });
             // So does a session's search, when another view shows.
             const search = now.search;
             if (search !== null && now.view !== before.view && (now.view.kind !== "session" || now.view.session !== search.session)) set({ search: null });
@@ -1799,6 +1800,8 @@ export const useHive = create<HiveStore>()((set, get) => {
         if (next) get().openSession(project, next.id);
         else set({ view: { kind: "hive" } });
       }
+      // The dialog says it while it stands; a move to another view, or Esc, may have taken it.
+      if (problem !== null && get().cleanup === null) set({ error: problem });
       return problem;
     },
     openCommands(project) {

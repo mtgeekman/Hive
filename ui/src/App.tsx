@@ -138,6 +138,9 @@ export function App() {
       } else if (e.key === "Escape" && useHive.getState().cleanup !== null && !paletteOpen && !e.defaultPrevented) {
         // Over the window, and over a pane beside a session: it goes first.
         useHive.getState().closeCleanup();
+      } else if (e.key === "Escape" && useHive.getState().commandsOpen !== null && !paletteOpen && !e.defaultPrevented) {
+        // The commands dialog sits over the window too (Phase 7b.8, item 48).
+        useHive.getState().closeCommands();
       } else if (e.key === "Escape" && useHive.getState().skillsOpen !== null && !inChatBox(e.target) && !paletteOpen && !e.defaultPrevented) {
         // As the CLAUDE.md pane below: Esc in the message box still stops a turn.
         useHive.getState().closeSkills(false);
@@ -145,9 +148,6 @@ export function App() {
         // The CLAUDE.md editor goes first, asking when it holds changes; but beside a session, Esc
         // in the message box still stops a turn.
         useHive.getState().closeClaudeMd(false);
-      } else if (e.key === "Escape" && useHive.getState().commandsOpen !== null && !paletteOpen && !e.defaultPrevented) {
-        // The commands dialog sits over the window (Phase 7b.8, item 48): it goes first.
-        useHive.getState().closeCommands();
       } else if (e.key === "Escape" && useHive.getState().messagesOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // The list of the user's messages pops up over the composer: it goes first (Phase 7b.7).
         useHive.getState().closeMessages();
