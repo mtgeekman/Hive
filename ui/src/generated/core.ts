@@ -804,7 +804,13 @@ live: number,
 /**
  * Of those, the busy ones.
  */
-busy: number, };
+busy: number, 
+/**
+ * Of those, the ones with no transcript to list: a process run with
+ * `--no-session-persistence`, or one that has not written its first line (item 168). Matched
+ * by `cwd`, so it counts here and has no row in `sessions`.
+ */
+unsaved: number, };
 
 export type SessionSummary = { id: string, title: string | null, lastPrompt: string | null, modifiedMs: number, live: SessionLive, };
 

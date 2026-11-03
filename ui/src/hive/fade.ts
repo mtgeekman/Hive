@@ -43,3 +43,8 @@ export const LEGEND: { label: string; color: string }[] = (
   const f = Math.pow(0.5, days / PROJECT_HALF_LIFE_DAYS);
   return { label, color: `hsl(38 ${Math.round(6 + 72 * f)}% ${Math.round(34 + 22 * f)}%)` };
 });
+
+/** A project's live processes that have no transcript to open (item 168). */
+export function unsavedWords(count: number): string {
+  return `${count} live with no saved session`;
+}

@@ -18,6 +18,7 @@ import { CLAUDE_MD_WIDTH_DEFAULT, type SentPrompt, TEXT_MAX_BYTES } from "./gene
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
+import { unsavedWords } from "./hive/fade";
 
 const initial = useHive.getState();
 const PROJECT = "E:/p";
@@ -204,6 +205,28 @@ describe("item 167: a time on each message and tool call", () => {
     const sentMs = AT.getTime();
     const { container } = render(<SentRow session="s" prompt={{ uuid: "u", text: "hi", attachments: 0, sentMs, joinedTurn: false } as SentPrompt} />);
     expect(times(container)).toEqual([iso]);
+  });
+});
+
+describe("item 168: a live process with no session behind it", () => {
+  test("is said in words, once, whatever the count", () => {
+    expect(unsavedWords(1)).toBe("1 live with no saved session");
+    expect(unsavedWords(2)).toBe("2 live with no saved session");
+  });
+
+  test("the Focus view's head says so, and its tile keeps the count with the words on hover", async () => {
+    fake = createFake({ now: Date.now() });
+    const overview = fake.overview.bind(fake);
+    fake.overview = async () => {
+      const now = await overview();
+      return { ...now, tiles: now.tiles.map((tile) => (tile.name === "cinder" ? { ...tile, live: tile.live + 1, unsaved: 1 } : tile)) };
+    };
+    setIpc(fake);
+    render(<App />);
+    const tile = await findTile("cinder");
+    expect(tile.querySelector(".tile-state.live")?.getAttribute("title")).toBe("1 live with no saved session");
+    fireEvent.keyDown(tile, { key: "f" });
+    expect(await screen.findByText(/1 live with no saved session/)).toBeDefined();
   });
 });
 

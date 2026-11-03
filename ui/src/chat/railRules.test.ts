@@ -34,7 +34,7 @@ describe("a project's code on the closed rail", () => {
 });
 
 function tile(name: string, lastActiveMs: number, live = 0): Tile {
-  return { key: `E:\\${name}`, name, path: null, cell: { q: 0, r: 0 }, hue: 0, lastActiveMs, sessions: [], live, busy: 0 };
+  return { key: `E:\\${name}`, name, path: null, cell: { q: 0, r: 0 }, hue: 0, lastActiveMs, sessions: [], live, busy: 0, unsaved: 0 };
 }
 
 const names = (tiles: Tile[]) => tiles.map((t) => t.name);

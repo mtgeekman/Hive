@@ -54,6 +54,10 @@ pub struct Tile {
     pub live: u32,
     /// Of those, the busy ones.
     pub busy: u32,
+    /// Of those, the ones with no transcript to list: a process run with
+    /// `--no-session-persistence`, or one that has not written its first line (item 168). Matched
+    /// by `cwd`, so it counts here and has no row in `sessions`.
+    pub unsaved: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -284,7 +288,7 @@ pub fn build(
             })
             .collect();
         sessions.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
-        let (live, busy) = listing.project(key);
+        let (live, busy, unsaved) = listing.project(key);
         tiles.push(Tile {
             key: key.to_owned(),
             name: project_name(project),
@@ -295,6 +299,7 @@ pub fn build(
             sessions,
             live,
             busy,
+            unsaved,
         });
     }
     let shown: HashSet<&str> = tiles.iter().map(|t| t.key.as_str()).collect();
@@ -323,6 +328,8 @@ struct Listing {
 struct Listed {
     busy: bool,
     project: Option<String>,
+    /// The index holds its transcript.
+    saved: bool,
 }
 
 impl Listing {
@@ -362,15 +369,14 @@ impl Listing {
             .collect();
         let mut sessions: HashMap<String, Listed> = HashMap::new();
         for agent in agents {
-            let project = by_session
-                .get(agent.session_id.as_str())
-                .copied()
-                .or_else(|| by_cwd.get(&same_path(agent.cwd.as_deref()?)).copied());
+            let saved = by_session.get(agent.session_id.as_str()).copied();
+            let project = saved.or_else(|| by_cwd.get(&same_path(agent.cwd.as_deref()?)).copied());
             let entry = sessions
                 .entry(agent.session_id.clone())
                 .or_insert_with(|| Listed {
                     busy: false,
                     project: project.map(str::to_owned),
+                    saved: saved.is_some(),
                 });
             entry.busy |= agent.status == "busy";
         }
@@ -397,16 +403,17 @@ impl Listing {
     }
 
     /// Live and busy sessions in project `key`.
-    fn project(&self, key: &str) -> (u32, u32) {
+    fn project(&self, key: &str) -> (u32, u32, u32) {
         let Some(sessions) = &self.sessions else {
-            return (0, 0);
+            return (0, 0, 0);
         };
         let here: Vec<&Listed> = sessions
             .values()
             .filter(|s| s.project.as_deref() == Some(key))
             .collect();
         let busy = here.iter().filter(|s| s.busy).count();
-        (here.len() as u32, busy as u32)
+        let unsaved = here.iter().filter(|s| !s.saved).count();
+        (here.len() as u32, busy as u32, unsaved as u32)
     }
 }
 
@@ -551,6 +558,9 @@ mod tests {
             (1, 0),
             "matched by cwd, any case and separator"
         );
+        assert_eq!(old.unsaved, 1, "it has no transcript to list (item 168)");
+        assert!(old.sessions.iter().all(|s| s.id != "fresh"));
+        assert_eq!(new.unsaved, 0, "the one matched by id has its transcript");
         assert_eq!(
             overview.live,
             LiveCount {

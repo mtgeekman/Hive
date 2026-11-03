@@ -8,7 +8,7 @@ import { sideJobs } from "../chat/RightPanel";
 import { sessionName } from "../chat/Tabs";
 import { useNow } from "../clock";
 import type { Cell, FocusFacts, SessionSummary } from "../generated/core";
-import { ago, freshness, tint } from "../hive/fade";
+import { ago, freshness, tint, unsavedWords } from "../hive/fade";
 import { type Direction, DRAG_THRESHOLD, nearestInDirection, step } from "../hive/geometry";
 import { useHive } from "../store";
 import { Cluster, type ClusterHandlers } from "./Cluster";
@@ -189,6 +189,7 @@ export function FocusView({ project }: { project: string }) {
     tile.path ?? project,
     `${tile.sessions.length} ${tile.sessions.length === 1 ? "session" : "sessions"}`,
     liveCount > 0 ? `${liveCount} live` : null,
+    tile.unsaved > 0 ? unsavedWords(tile.unsaved) : null,
     running > 0 ? `${running} side ${running === 1 ? "job" : "jobs"} running` : null,
   ]
     .filter(Boolean)

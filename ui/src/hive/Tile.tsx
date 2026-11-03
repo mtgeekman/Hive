@@ -1,6 +1,6 @@
 import { memo, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import type { Tile as TileData } from "../generated/core";
-import { ago, freshness, tint } from "./fade";
+import { ago, freshness, tint, unsavedWords } from "./fade";
 import { center, TILE_H, TILE_W } from "./geometry";
 
 export type TileHandlers = {
@@ -91,7 +91,7 @@ export const Tile = memo(function Tile({ tile, now, lifted, waiting, pinned, fla
           {when}
         </span>
         {tile.live > 0 && (
-          <span className="tile-state live">
+          <span className="tile-state live" title={tile.unsaved > 0 ? unsavedWords(tile.unsaved) : undefined}>
             <span className={`live-dot${tile.busy > 0 ? " pulse" : ""}`} />
             {tile.live} live
           </span>

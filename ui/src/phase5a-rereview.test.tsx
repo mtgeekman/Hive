@@ -126,6 +126,7 @@ describe("Phase 5a re-review", () => {
       sessions: ids.map((id) => ({ id, title: null, lastPrompt: null, modifiedMs: 0, live: "notLive" })),
       live: 0,
       busy: 0,
+      unsaved: 0,
     });
     // "huge" sits in a hidden project: no tile holds it.
     const tiles = [tile("a", ["a1", "second"]), tile("b", ["b1"])];

@@ -14,7 +14,7 @@ import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useM
 import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
 import type { Tile } from "../generated/core";
-import { ago, freshness, tint } from "../hive/fade";
+import { ago, freshness, tint, unsavedWords } from "../hive/fade";
 import { DRAG_THRESHOLD } from "../hive/geometry";
 import { useHive } from "../store";
 import { filterSections, keepPlaces, movedPins, pinDrop, railCodes, railSections, type Sections } from "./railRules";
@@ -197,7 +197,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
           {open && (
             <span className="rail-text" aria-hidden="true">
               <span className="rail-name">{tile.name}</span>
-              <span className={`rail-meta${needs ? " waiting" : tile.live > 0 ? " live" : ""}`}>{state ?? ago(tile.lastActiveMs, now)}</span>
+              <span className={`rail-meta${needs ? " waiting" : tile.live > 0 ? " live" : ""}`} title={tile.unsaved > 0 ? unsavedWords(tile.unsaved) : undefined}>{state ?? ago(tile.lastActiveMs, now)}</span>
             </span>
           )}
         </button>

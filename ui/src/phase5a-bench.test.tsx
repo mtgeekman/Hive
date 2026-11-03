@@ -62,6 +62,7 @@ describe("Phase 5a bench", () => {
       sessions: ids.map((id) => ({ id, title: null, lastPrompt: null, modifiedMs: 0, live: "notLive" })),
       live: 0,
       busy: 0,
+      unsaved: 0,
     });
     const tiles = [tile("a", ["a1"]), tile("big", ["huge", "b2"]), tile("c", ["c1"]), tile("empty", []), tile("d", ["d1"])];
     expect(chooseSessions(tiles, "huge", 3)).toEqual([

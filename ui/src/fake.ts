@@ -253,6 +253,7 @@ export function sampleOverview(now: number, count: number): Overview {
       sessions,
       live: i < 2 ? 1 : 0,
       busy: i === 0 ? 1 : 0,
+      unsaved: 0,
     });
   }
   const regions: Region[] =
