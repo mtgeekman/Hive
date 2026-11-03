@@ -76,7 +76,7 @@ describe("item 105: dropped text is an edit like any other", () => {
     }
   });
 
-  test("the cursor stays where the command left it, which is what shows it", async () => {
+  test("the cursor stays where the command left it, and the box scrolls to it (item 170)", async () => {
     await ready();
     fireEvent.change(message(), { target: { value: "see  here" } });
     message().setSelectionRange(4, 4);
@@ -87,7 +87,8 @@ describe("item 105: dropped text is an edit like any other", () => {
       expect(made).toHaveLength(1);
       expect(message().selectionStart).toBe(9);
       expect(message().selectionEnd).toBe(9);
-      expect(blur).not.toHaveBeenCalled();
+      expect(blur).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(message());
     } finally {
       done();
     }

@@ -237,14 +237,15 @@ describe("item 86: a new item moves on the numbers it would repeat", () => {
       await waitFor(() => expect(warms()).toBe(before + 1));
     });
 
-    test("one left where the command ended is shown already, and keeps its focus", async () => {
+    test("item 170: one left where the command ended is scrolled to as well, since the command does not", async () => {
       await ready();
       fireEvent.change(message(), { target: { value: "1. a" } });
       message().setSelectionRange(4, 4);
       const seen = watched();
       try {
         fireEvent.keyDown(message(), { key: "Enter", shiftKey: true });
-        expect(seen).toEqual(["insertText"]);
+        expect(seen).toEqual(["insertText", "blur at 8", "focus at 8"]);
+        expect(document.activeElement).toBe(message());
         expect(message().selectionStart).toBe(8);
       } finally {
         done();

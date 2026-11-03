@@ -351,15 +351,14 @@ export function Composer({ session }: { session: string }) {
   function applyEdit(box: HTMLTextAreaElement, edit: ListEdit) {
     box.setSelectionRange(edit.from, edit.to);
     if (document.execCommand?.(edit.words ? "insertText" : "delete", false, edit.words)) {
-      // The command shows where it ended. A cursor set back from there is not scrolled to by
-      // anything but taking the focus again.
-      if (box.selectionStart !== edit.cursor) {
-        box.setSelectionRange(edit.cursor, edit.cursor);
-        refocusing.current = true;
-        box.blur();
-        box.focus();
-        refocusing.current = false;
-      }
+      if (box.selectionStart !== edit.cursor) box.setSelectionRange(edit.cursor, edit.cursor);
+      // The command does not scroll to where it ended, measured in WebView2: a line added at the
+      // box's bottom stayed below its view until the next key (item 170). Only taking the focus
+      // again scrolls a box to its cursor.
+      refocusing.current = true;
+      box.blur();
+      box.focus();
+      refocusing.current = false;
       return;
     }
     setText(text.slice(0, edit.from) + edit.words + text.slice(edit.to));
