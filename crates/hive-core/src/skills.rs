@@ -762,20 +762,20 @@ mod tests {
         assert_eq!(style.files, vec!["SKILL.md", "references/a.md", "run.sh"]);
     }
 
-    /// A link to a folder: a junction on Windows, which needs no privilege.
+    /// A link to a folder: a junction on Windows, which needs no privilege. Chosen as it runs, so
+    /// this compiles everywhere and core holds no Windows-only code.
     fn link_folder(link: &Path, target: &Path) {
-        #[cfg(windows)]
-        {
-            let made = std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J"])
-                .arg(link)
-                .arg(target)
-                .output()
-                .unwrap();
-            assert!(made.status.success(), "{made:?}");
-        }
-        #[cfg(not(windows))]
-        std::os::unix::fs::symlink(target, link).unwrap();
+        let mut command = if std::env::consts::OS == "windows" {
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.args(["/C", "mklink", "/J"]).arg(link).arg(target);
+            cmd
+        } else {
+            let mut ln = std::process::Command::new("ln");
+            ln.arg("-s").arg(target).arg(link);
+            ln
+        };
+        let made = command.output().unwrap();
+        assert!(made.status.success(), "{made:?}");
     }
 
     /// Review finding 1, decided: a skill's own folder may be a link, as to the user's dotfiles.
