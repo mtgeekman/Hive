@@ -4,7 +4,8 @@
 //! both in one `initialize`). Reading the notes, the wiki link and the project's commands (item
 //! 44) needs nothing; a change to any is a proposal, which the user accepts or declines on a card
 //! in the chat (the engine's [`crate::engine::ProposalCard`]), and nothing is written before
-//! Accept. This module is the
+//! Accept. The server also carries the CLAUDE.md editor's tools (item 161) and the skills editor's
+//! (item 176), 21 in all, whose accepted changes go into an editor unsaved. This module is the
 //! server's words: its tools, each call's arguments read into a [`ProjectTool`], and what each
 //! answer tells the model; the engine runs the calls on the notes store it shares with the window
 //! state.

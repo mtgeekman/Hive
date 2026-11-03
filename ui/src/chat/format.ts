@@ -2,6 +2,13 @@
 
 import type { ToolCall } from "../generated/core";
 
+// Made once: `toLocaleTimeString` and its kin make a formatter at each call, about 48 us against 2,
+// and every row of the conversation says its time as a view draws (the 7b.18 close's switch bench).
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const DAY_AND_YEAR = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+const WHOLE = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+
 /**
  * A row's time in the user's own clock: the time alone today, the date as well on another day, and
  * the year as well in another year. `null` when there is none or it does not read.
@@ -10,10 +17,14 @@ export function clockTime(iso: string | null, now = new Date()): string | null {
   if (iso === null) return null;
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return null;
-  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const time = TIME.format(at);
   if (at.toDateString() === now.toDateString()) return time;
-  const year = at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" as const };
-  return `${at.toLocaleDateString(undefined, { month: "short", day: "numeric", ...year })} ${time}`;
+  return `${(at.getFullYear() === now.getFullYear() ? DAY : DAY_AND_YEAR).format(at)} ${time}`;
+}
+
+/** A row's whole date and time, for its hover. */
+export function wholeTime(iso: string): string {
+  return WHOLE.format(new Date(iso));
 }
 
 /** How long a tool ran, from its call's and its result's timestamps; null when either is unknown. */

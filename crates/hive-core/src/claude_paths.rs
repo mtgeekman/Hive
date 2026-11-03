@@ -1,6 +1,9 @@
 //! The only module that names the Claude data directory. Pillar 1 (CLI is the engine): Hive
 //! never writes Claude Code's files, and `cargo xtask gates` fails on any other code that
-//! spells the directory. Everything here hands out paths to read and read-only handles. One path
+//! spells the directory. Everything here hands out paths to read and read-only handles; the paths
+//! the user's own Save or click may write or move (the global `CLAUDE.md`, a skill's folder, a
+//! session's files) come from here too, and the code that acts on them is named by pillar 1's
+//! amendments. One path
 //! is not under that directory: a background task's output, which the CLI writes in the temp
 //! folder's `claude` tree ([`task_output`]); the gate does not scan for that name.
 

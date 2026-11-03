@@ -1,6 +1,6 @@
 //! The CLAUDE.md viewer and editor (item 157): the current project's `CLAUDE.md` and the global one.
-//! Pillar 1's one exception (spec, amendment 2026-11-02): on the user's own Save, and no other way,
-//! Hive writes exactly these two files. A caller names which of the two, never a path, and a
+//! A pillar 1 exception (spec, amendment 2026-11-02; the skills editor's and the Recycle Bin move
+//! are the others): on the user's own Save, and no other way, Hive writes exactly these two files. A caller names which of the two, never a path, and a
 //! session's tools have no way here.
 //!
 //! A Save replaces the file in place: no temporary file beside it, since that would be another file

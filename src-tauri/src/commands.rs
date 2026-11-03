@@ -362,7 +362,7 @@ pub async fn claude_md_read(kind: ClaudeMdKind, root: Option<String>) -> Result<
     .map_err(|e| e.to_string())
 }
 
-/// The user's Save in the CLAUDE.md editor: pillar 1's one exception (amendment 2026-11-02).
+/// The user's Save in the CLAUDE.md editor: a pillar 1 exception (amendment 2026-11-02).
 #[tauri::command]
 pub async fn claude_md_save(
     kind: ClaudeMdKind,
