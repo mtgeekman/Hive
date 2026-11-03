@@ -174,8 +174,12 @@
 
 /* Beside the conversation, so a session and the file are in view together (item 161). */
 .claude-md-pane {
-  flex: 0 1 46%;
-  min-width: 380px;
+  /* As the preview's (`.preview`): the width as dragged or core's default, never under its least
+     while the window has room, and only the pane gives way when it has not. 380px is
+     `CLAUDE_MD_MIN` in PreviewGrip.tsx. */
+  position: relative;
+  flex: 0 1 max(380px, var(--claude-md-width));
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;

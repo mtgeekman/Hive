@@ -668,6 +668,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       terminalKey: null,
       composerHeight: null,
       previewWidth: null,
+      claudeMdWidth: null,
       filePaneHeight: null,
       usageGoal: null,
       optimizePrompt: null,
@@ -1030,6 +1031,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async flashWindow() {
       fake.calls.push("flashWindow");
+    },
+    async setClaudeMdWidth(share) {
+      fake.calls.push(`setClaudeMdWidth ${share}`);
+      fake.settingsState = { ...fake.settingsState, version: 11, claudeMdWidth: share };
+      return fake.settingsState;
     },
     async setFilePaneHeight(px) {
       fake.calls.push(`setFilePaneHeight ${px}`);

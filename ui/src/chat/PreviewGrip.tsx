@@ -1,7 +1,7 @@
-// The divider between the conversation and the preview pane (Phase 7b.9, item 61, decided
-// 2026-10-30): dragging it resizes the pane, the width kept in Hive's settings as a share of the
-// chat's width, one for all projects; a double click puts the default back, and Left and Right do
-// the same as a drag from the keyboard.
+// The divider between the conversation and the pane beside it, the preview's (Phase 7b.9, item 61,
+// decided 2026-10-30) or the CLAUDE.md editor's (item 174): dragging it resizes the pane, the width
+// kept in Hive's settings as a share of the chat's width, one for all projects; a double click puts
+// the default back, and Left and Right do the same as a drag from the keyboard.
 
 import type { CSSProperties } from "react";
 
@@ -21,58 +21,106 @@ export const PANE_LIMITS = { "--preview-min": `${PANE_MIN}px`, "--chat-min": `${
 export const GRIP_STEP = 20;
 
 /** The share a pane `px` wide takes beside what is around it: whole thousandths, within limits. */
-export function fit(px: number, pane: HTMLElement): number {
+export function fit(px: number, pane: HTMLElement, least = PANE_MIN): number {
   const chat = pane.previousElementSibling?.getBoundingClientRect();
   const whole = pane.parentElement?.getBoundingClientRect().width ?? 0;
   if (!chat || whole <= 0) return PREVIEW_WIDTH_DEFAULT;
   const most = pane.getBoundingClientRect().right - chat.left - CHAT_MIN;
   // The conversation's minimum wins when the window has no room for both.
-  const width = Math.min(most, Math.max(PANE_MIN, px));
+  const width = Math.min(most, Math.max(least, px));
   return Math.min(PREVIEW_WIDTH_MAX, Math.max(PREVIEW_WIDTH_MIN, Math.round((width / whole) * 1000)));
 }
 
 export function PreviewGrip({ width, onDrag }: { width: number; onDrag: (share: number | null) => void }) {
   const setPreviewWidth = useHive((s) => s.setPreviewWidth);
+  return (
+    <PaneGrip
+      pane=".preview"
+      label="Preview width"
+      tip="Drag to resize the preview; double-click for its default width"
+      least={PANE_MIN}
+      width={width}
+      onDrag={onDrag}
+      keep={setPreviewWidth}
+    />
+  );
+}
+
+/** The CLAUDE.md pane's least width: its toolbar's room. The stylesheet has it too. */
+const CLAUDE_MD_MIN = 380;
+
+export function ClaudeMdGrip({ width, onDrag }: { width: number; onDrag: (share: number | null) => void }) {
+  const setClaudeMdWidth = useHive((s) => s.setClaudeMdWidth);
+  return (
+    <PaneGrip
+      pane=".claude-md-pane"
+      label="CLAUDE.md width"
+      tip="Drag to resize the CLAUDE.md pane; double-click for its default width"
+      least={CLAUDE_MD_MIN}
+      width={width}
+      onDrag={onDrag}
+      keep={setClaudeMdWidth}
+    />
+  );
+}
+
+function PaneGrip({
+  pane: selector,
+  label,
+  tip,
+  least,
+  width,
+  onDrag,
+  keep,
+}: {
+  pane: string;
+  label: string;
+  tip: string;
+  least: number;
+  width: number;
+  onDrag: (share: number | null) => void;
+  keep: (share: number | null) => Promise<void>;
+}) {
   const { dragging, handlers } = useGrip({
     begin: (e) => {
-      const pane = e.currentTarget.closest<HTMLElement>(".preview");
+      const pane = e.currentTarget.closest<HTMLElement>(selector);
       if (!pane) return null;
       // By how far the pointer moves: it is pressed anywhere on the divider, not on the edge.
       const px = pane.getBoundingClientRect().width;
-      return { pane, x: e.clientX, px, from: fit(px, pane) };
+      return { pane, x: e.clientX, px, from: fit(px, pane, least) };
     },
-    value: (d, e) => fit(d.px + d.x - e.clientX, d.pane),
+    value: (d, e) => fit(d.px + d.x - e.clientX, d.pane, least),
     from: (d) => d.from,
     onDrag,
-    keep: (share) => void setPreviewWidth(share),
+    keep: (share) => void keep(share),
     // A click takes the focus for Left and Right, which the press's preventDefault held back; a drag
     // leaves the focus where it was.
     still: (grip) => grip.focus({ preventScroll: true }),
   });
 
   return (
-    <Tip text="Drag to resize the preview; double-click for its default width">
+    <Tip text={tip}>
       <div
         className={`preview-grip${dragging ? " dragging" : ""}`}
         role="separator"
         aria-orientation="vertical"
-        aria-label="Preview width"
+        aria-label={label}
         aria-valuemin={PREVIEW_WIDTH_MIN}
         aria-valuemax={PREVIEW_WIDTH_MAX}
         aria-valuenow={width}
         aria-valuetext={`${Math.round(width / 10)} percent`}
         tabIndex={0}
         {...handlers}
-        onDoubleClick={() => void setPreviewWidth(null)}
+        onDoubleClick={() => void keep(null)}
         onKeyDown={(e) => {
           if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
           e.preventDefault();
-          const pane = e.currentTarget.closest<HTMLElement>(".preview");
+          const pane = e.currentTarget.closest<HTMLElement>(selector);
           if (!pane) return;
           // From the width drawn: the share kept may be more than the window has room for.
           const whole = pane.parentElement?.getBoundingClientRect().width ?? 0;
           const step = ((e.key === "ArrowLeft" ? GRIP_STEP : -GRIP_STEP) / 1000) * whole;
-          void setPreviewWidth(fit(pane.getBoundingClientRect().width + step, pane));
+          void keep(fit(pane.getBoundingClientRect().width + step, pane, least));
         }}
       />
     </Tip>

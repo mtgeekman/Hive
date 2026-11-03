@@ -118,6 +118,7 @@ const NO_SETTINGS: Settings = {
   terminalKey: null,
   composerHeight: null,
   previewWidth: null,
+  claudeMdWidth: null,
   filePaneHeight: null,
   usageGoal: null,
   optimizePrompt: null,
@@ -397,6 +398,7 @@ export type HiveStore = {
   /** The preview pane's share of the chat's width, one for all projects; `null` for its default. */
   setPreviewWidth(share: number | null): Promise<void>;
   setFilePaneHeight(px: number | null): Promise<void>;
+  setClaudeMdWidth(share: number | null): Promise<void>;
   setUsageGoal(goal: UsageGoal | null): Promise<void>;
   /** What the daily goal on the 7-day limit last told the user, until dismissed. */
   goalNotice: string | null;
@@ -1627,6 +1629,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setPreviewWidth(share) {
       pick({ previewWidth: share });
       await kept(["previewWidth"], () => ipc().setPreviewWidth(share));
+    },
+    async setClaudeMdWidth(share) {
+      pick({ claudeMdWidth: share });
+      await kept(["claudeMdWidth"], () => ipc().setClaudeMdWidth(share));
     },
     async setOptimizePrompt(prompt) {
       pick({ optimizePrompt: prompt });

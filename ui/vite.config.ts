@@ -23,7 +23,7 @@ export default defineConfig(({ mode }) => ({
   // 2026-10-25, when one flaked about one run in three). A test that hangs still fails.
   // Vitest gives a test an empty string for a stylesheet unless it is listed here; theme.css is
   // read as text by the guard that keeps the conversation's default ground equal to the app's
-  // (review RV9), and chat.css by 7b.9's guards on the tab strip's and the preview pane's rules,
-  // and no test imports either otherwise.
-  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], testTimeout: 15_000, css: { include: [/(theme|chat)\.css/] } },
+  // (review RV9), chat.css by 7b.9's guards on the tab strip's and the preview pane's rules, and
+  // notes.css by 7b.18's on the CLAUDE.md pane's, and no test imports them otherwise.
+  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], testTimeout: 15_000, css: { include: [/(theme|chat|notes)\.css/] } },
 }));

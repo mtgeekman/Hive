@@ -360,6 +360,24 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Keeps the CLAUDE.md pane's width as dragged (item 174), or `None` for its default. Refused
+    /// outside [`PREVIEW_WIDTHS`]. The change holds for this run even when the file cannot be
+    /// written, which the error says.
+    pub fn set_claude_md_width(&mut self, share: Option<u32>) -> Result<Settings, String> {
+        if let Some(share) = share
+            && !PREVIEW_WIDTHS.contains(&share)
+        {
+            return Err(format!(
+                "{share} is not a width the CLAUDE.md pane keeps ({} to {} thousandths)",
+                PREVIEW_WIDTHS.start(),
+                PREVIEW_WIDTHS.end()
+            ));
+        }
+        let saved = self.settings.change(|s| s.claude_md_width = share);
+        saved.map_err(|e| format!("the width holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Keeps the file browser's height as dragged (item 154), or `None` for its default. Refused
     /// outside [`FILE_PANE_HEIGHTS`]. The change holds for this run even when the file cannot be
     /// written, which the error says.

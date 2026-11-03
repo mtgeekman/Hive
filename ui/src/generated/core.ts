@@ -17,6 +17,7 @@ export const COMPOSER_MAX = 2000;
 export const PREVIEW_WIDTH_MIN = 100;
 export const PREVIEW_WIDTH_MAX = 900;
 export const PREVIEW_WIDTH_DEFAULT = 450;
+export const CLAUDE_MD_WIDTH_DEFAULT = 460;
 export const FILE_PANE_HEIGHT_MIN = 80;
 export const FILE_PANE_HEIGHT_MAX = 1200;
 export const FILE_PANE_HEIGHT_DEFAULT = 240;
@@ -444,6 +445,12 @@ composerHeight: number | null,
  * [`PREVIEW_WIDTH_DEFAULT`].
  */
 previewWidth: number | null, 
+/**
+ * Since version 11 (item 174): the CLAUDE.md pane's share of the chat's width in thousandths
+ * as last dragged ([`PREVIEW_WIDTHS`]), one for all projects; `None` is
+ * [`CLAUDE_MD_WIDTH_DEFAULT`].
+ */
+claudeMdWidth: number | null, 
 /**
  * Since version 9 (item 154): the file browser's height in pixels as last dragged
  * ([`FILE_PANE_HEIGHTS`]), one for all projects; `None` is [`FILE_PANE_HEIGHT_DEFAULT`].

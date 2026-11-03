@@ -46,6 +46,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     terminalKey: null,
     composerHeight: null,
     previewWidth: null,
+    claudeMdWidth: null,
     filePaneHeight: null,
     usageGoal: null, optimizePrompt: null,
     artifacts: false,

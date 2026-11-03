@@ -1313,31 +1313,36 @@
 .code-runs {
   flex: none;
   padding: 10px 0 10px 8px;
-  font-size: 12.5px;
-  line-height: 1.65;
+  /* One line of the code beside it (`.code-block pre`), in pixels: an `em` on a button would be of
+     the button's smaller font, and each Run would drift further from its line (item 175). */
+  --code-line: calc(12.5px * 1.65);
 }
 
 .code-run,
 .code-run-none {
   display: block;
-  width: 34px;
-  height: 1.65em;
+  box-sizing: border-box;
+  width: 38px;
+  height: var(--code-line);
 }
 
 .code-run {
   padding: 0;
-  background: transparent;
-  border: none;
-  border-radius: 4px;
-  font-size: 10px;
-  color: var(--text-faint);
+  /* The clear border leaves a gap between the Runs of lines next to each other. */
+  background: var(--hairline);
+  background-clip: padding-box;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-muted);
   cursor: pointer;
 }
 
 .code-run:hover,
 .code-run:focus-visible {
-  color: var(--text-muted);
-  background: var(--hairline);
+  color: var(--text);
+  background-color: var(--edge);
 }
 
 .code-confirm {
@@ -2422,9 +2427,18 @@
   min-width: var(--chat-min);
 }
 
+.chat-view:has(.claude-md-pane) .chat-main {
+  flex: 1 1 var(--chat-min);
+  min-width: var(--chat-min);
+}
+
 /* Out of the divider's way: it neither shrinks nor grows, so what the pane gives or takes is the
    conversation's alone and the divider follows the pointer. */
 .chat-view:has(.preview) .right-panel:not(.folded) {
+  flex: 0 0 320px;
+}
+
+.chat-view:has(.claude-md-pane) .right-panel:not(.folded) {
   flex: 0 0 320px;
 }
 
