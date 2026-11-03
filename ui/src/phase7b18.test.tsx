@@ -1,8 +1,9 @@
 // Phase 7b.18: the eighteenth dogfooding batch.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { App } from "./App";
 import chatCss from "./chat/chat.css?raw";
 import { ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
 import notesCss from "./chrome/notes.css?raw";
@@ -10,6 +11,7 @@ import { createFake, type Fake } from "./fake";
 import { CLAUDE_MD_WIDTH_DEFAULT } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 const PROJECT = "E:/p";
@@ -35,6 +37,20 @@ function rule(css: string, selector: string): string {
   expect(at, selector).toBeGreaterThanOrEqual(0);
   return css.slice(at, css.indexOf("}", at));
 }
+
+describe("item 173: the right panel's side jobs", () => {
+  test("list a skill and a subagent and no background shell, whose row in the conversation has it", async () => {
+    fake = createFake({ now: Date.now() });
+    setIpc(fake);
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    const panel = await screen.findByRole("complementary", { name: "This session" });
+    expect(await within(panel).findByRole("button", { name: /^Explore: see what it is doing$/ })).toBeDefined();
+    expect(within(panel).getByRole("button", { name: /^doc-reconcile: see what it is doing$/ })).toBeDefined();
+    expect(within(panel).queryByRole("button", { name: /^cargo test --watch: / })).toBeNull();
+    expect(useHive.getState().facts["cinder-s0"]?.jobs.some((j) => j.kind === "shell")).toBe(true);
+  });
+});
 
 describe("item 175: a code block's Run", () => {
   test("stands one code line high in pixels, not in the ems of its own smaller font", () => {

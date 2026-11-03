@@ -137,7 +137,9 @@ export function RightPanel({
   const [allJobs, setAllJobs] = useState(false);
   const [allFiles, setAllFiles] = useState(false);
   const shown = summary ? status(summary, live, now) : null;
-  const everyJob = sideJobs(facts?.jobs ?? [], live, up);
+  // No background shells: each is a tool call in the conversation already, whose row opens its
+  // output (item 173). The sheet and the Focus view's ring still read them through `sideJobs`.
+  const everyJob = sideJobs(facts?.jobs ?? [], live, up).filter((job) => job.kind !== "shell");
   const jobs = allJobs ? everyJob : everyJob.slice(0, JOBS_SHOWN);
   const mode = live?.mode ? (MODES.find((m) => m.value === live.mode)?.label ?? live.mode) : null;
   const files = facts ? (allFiles ? facts.files : facts.files.slice(0, FILES_SHOWN)) : [];

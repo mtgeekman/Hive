@@ -69,7 +69,13 @@ function shell(answer: (from: number | null) => TaskOutput, froms: (number | nul
 
 async function openShell() {
   markRunning("cinder-s0");
-  fireEvent.click(await screen.findByRole("button", { name: /^cargo test --watch: see what it is doing$/ }));
+  // Its row in the conversation opens it; the panel lists no shells (item 173).
+  const job = await waitFor(() => {
+    const found = useHive.getState().facts["cinder-s0"]?.jobs.find((j) => j.kind === "shell");
+    expect(found).toBeDefined();
+    return found!;
+  });
+  act(() => useHive.getState().openSheet({ session: "cinder-s0", kind: "job", job }));
   return screen.findByRole("region", { name: /^background shell / });
 }
 

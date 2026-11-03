@@ -4,7 +4,7 @@
 // own transcript as a conversation, a shell's output as it grows (and, since Phase 7b.3, what a
 // skill did: phase7b3-skill.test.tsx).
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { modelOf } from "./chat/Sheet";
@@ -70,7 +70,7 @@ describe("a changed file's edits", () => {
   });
 });
 
-/** Opens cinder's newest session; its right panel lists a skill, a subagent and a shell. */
+/** Opens cinder's newest session; its right panel lists a skill and a subagent, and it holds a shell. */
 async function openCinder() {
   fake = createFake({ now: Date.now() });
   setIpc(fake);
@@ -146,7 +146,13 @@ describe("a side job", () => {
   test("a running shell shows its output, and what it adds", async () => {
     await openCinder();
     markRunning("cinder-s0");
-    fireEvent.click(await screen.findByRole("button", { name: /^cargo test --watch: see what it is doing$/ }));
+    // Its row in the conversation opens it; the panel lists no shells (item 173).
+    const job = await waitFor(() => {
+      const found = useHive.getState().facts["cinder-s0"]?.jobs.find((j) => j.kind === "shell");
+      expect(found).toBeDefined();
+      return found!;
+    });
+    act(() => useHive.getState().openSheet({ session: "cinder-s0", kind: "job", job }));
     const sheet = await screen.findByRole("region", { name: /^background shell cargo test --watch$/ });
     expect(await within(sheet).findByText(/build started/)).toBeDefined();
     await waitFor(() => expect(within(sheet).getByText(/step \d+/)).toBeDefined(), { timeout: 3000 });
