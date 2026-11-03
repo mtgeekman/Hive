@@ -4,11 +4,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { App } from "./App";
+import { type Attached, rememberSent, sentAttached } from "./chat/Attached";
 import chatCss from "./chat/chat.css?raw";
+import { forgetComposers, PASTE_ATTACH_MIN } from "./chat/Composer";
+import { ItemRow } from "./chat/ItemRow";
+import { SentRow } from "./chat/LiveRows";
 import { ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
 import notesCss from "./chrome/notes.css?raw";
 import { createFake, type Fake } from "./fake";
-import { CLAUDE_MD_WIDTH_DEFAULT } from "./generated/core";
+import { CLAUDE_MD_WIDTH_DEFAULT, type SentPrompt, TEXT_MAX_BYTES } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -21,6 +25,7 @@ let fake: Fake;
 beforeEach(async () => {
   useHive.setState(initial, true);
   forgetAway();
+  forgetComposers();
   fake = createFake();
   setIpc(fake);
   await act(async () => {
@@ -49,6 +54,107 @@ describe("item 173: the right panel's side jobs", () => {
     expect(within(panel).getByRole("button", { name: /^doc-reconcile: see what it is doing$/ })).toBeDefined();
     expect(within(panel).queryByRole("button", { name: /^cargo test --watch: / })).toBeNull();
     expect(useHive.getState().facts["cinder-s0"]?.jobs.some((j) => j.kind === "shell")).toBe(true);
+  });
+});
+
+describe("items 171 and 172: what is attached shows as itself", () => {
+  const image: Attached = { name: "image.png", attachment: { kind: "image", mediaType: "image/png", data: "AAAA" } };
+  const LONG = Array.from({ length: 200 }, (_, i) => `line ${i} of the paste`).join("\n");
+
+  async function box() {
+    fake = createFake({ now: Date.now() });
+    setIpc(fake);
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    return (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
+  }
+  const paste = (el: HTMLElement, text: string, files: File[] = []) =>
+    fireEvent.paste(el, { clipboardData: { files, getData: () => text } });
+
+  test("a pasted image shows as its picture, with no 'image.png' in the words", async () => {
+    const message = await box();
+    paste(message, "", [new File([new Uint8Array([1, 2, 3])], "image.png", { type: "image/png" })]);
+    const list = await screen.findByRole("list", { name: "Attachments" });
+    const img = await within(list).findByRole("img", { name: "image.png" });
+    expect(img.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+    expect(within(list).queryByText("image.png")).toBeNull();
+    expect(within(list).getByRole("button", { name: "Remove image.png" })).toBeDefined();
+  });
+
+  test("a sent row shows the picture the composer kept, and says how many when it kept none", () => {
+    const prompt = { uuid: "u", text: "see this", attachments: 1, sentMs: 0, joinedTurn: false } as SentPrompt;
+    rememberSent("s", "see this", [image]);
+    const shown = render(<SentRow session="s" prompt={prompt} />);
+    expect(screen.getByRole("img", { name: "image.png" })).toBeDefined();
+    expect(screen.queryByText("1 attachment")).toBeNull();
+    shown.unmount();
+    render(<SentRow session="another" prompt={prompt} />);
+    expect(screen.getByText("1 attachment")).toBeDefined();
+  });
+
+  test("a sent row keeps only the newest few messages' images", () => {
+    for (const text of ["a", "b", "c", "d", "e"]) rememberSent("s", text, [image]);
+    expect(sentAttached("s", "a")).toBeNull();
+    expect(sentAttached("s", "e")).toEqual([image]);
+  });
+
+  test("a long paste becomes a card of its first lines, and goes as a text attachment", async () => {
+    const message = await box();
+    paste(message, LONG.replace(/\n/g, "\r\n"));
+    expect(message.value).toBe("");
+    const list = await screen.findByRole("list", { name: "Attachments" });
+    expect(within(list).getByText("Pasted text")).toBeDefined();
+    expect(within(list).getByText(`${LONG.length.toLocaleString("en-US")} characters`)).toBeDefined();
+    const card = list.querySelector(".attached-lines")!;
+    expect(card.textContent).toContain("line 0 of the paste");
+    expect(card.textContent).not.toContain("line 6 of the paste");
+    paste(message, LONG);
+    expect(within(list).getByRole("button", { name: "Remove Pasted text 2" })).toBeDefined();
+  });
+
+  test("a paste under the line goes in the box, and one at it does not", async () => {
+    const message = await box();
+    expect(paste(message, "x".repeat(PASTE_ATTACH_MIN - 1))).toBe(true);
+    expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+    expect(paste(message, "x".repeat(PASTE_ATTACH_MIN))).toBe(false);
+    expect(await screen.findByRole("list", { name: "Attachments" })).toBeDefined();
+  });
+
+  test("a text sent as an attachment can be read back from its name, and a PDF stays a name", async () => {
+    const asked: unknown[] = [];
+    setIpc({
+      ...fake,
+      payload: async (_session: string, source: unknown) => {
+        asked.push(source);
+        return { kind: "text", text: "the whole paste" };
+      },
+    } as never);
+    const source = { offset: 0, len: 1, block: 1 };
+    const document = (mediaType: string, title: string) => ({ kind: "document", mediaType, title, source });
+    const item = {
+      id: "i",
+      pos: 0,
+      time: null,
+      body: { kind: "prompt", text: "", queued: false, attachments: [document("text/plain", "Pasted text"), document("application/pdf", "a.pdf")] },
+    } as never;
+    render(<ItemRow session="s" item={item} root={null} />);
+    expect(screen.queryByRole("button", { name: "a.pdf" })).toBeNull();
+    const name = screen.getByRole("button", { name: "Pasted text" });
+    expect(asked).toEqual([]);
+    fireEvent.click(name);
+    expect(await screen.findByText("the whole paste")).toBeDefined();
+    expect(asked).toEqual([source]);
+    fireEvent.click(name);
+    expect(screen.queryByText("the whole paste")).toBeNull();
+    fireEvent.click(name);
+    expect(screen.getByText("the whole paste")).toBeDefined();
+    expect(asked).toHaveLength(1);
+  });
+
+  test("a paste over what an attachment can hold goes in the box, so nothing is lost", async () => {
+    const message = await box();
+    expect(paste(message, "x".repeat(TEXT_MAX_BYTES + 1))).toBe(true);
+    expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
   });
 });
 

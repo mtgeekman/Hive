@@ -25,12 +25,12 @@ import {
   IMAGE_MAX_BYTES as IMAGE_MAX,
   IMAGE_TYPES,
   type CommandChoice,
-  type OutgoingAttachment,
   PDF_MAX_BYTES as PDF_MAX,
   TEXT_MAX_BYTES as TEXT_MAX,
 } from "../generated/core";
 import { rank } from "../palette/match";
 import { useHive } from "../store";
+import { type Attached, AttachedPreview, attachedClass, forgetSent, rememberSent } from "./Attached";
 import { ComposerGrip } from "./ComposerGrip";
 import { MessageJumps } from "./Jumps";
 import { listEdit, type ListEdit } from "./lists";
@@ -49,8 +49,10 @@ import {
   working,
 } from "./live";
 
-/** An attachment ready to send, with what the composer shows for it. */
-export type Attached = { name: string; attachment: OutgoingAttachment };
+export type { Attached };
+
+/** A paste this long goes in as an attachment, not into the box (item 172). */
+export const PASTE_ATTACH_MIN = 2000;
 
 /** Text the user typed per session, kept while another tab shows. */
 const typed = new Map<string, string>();
@@ -79,6 +81,7 @@ export function forgetComposers() {
   typed.clear();
   kept.clear();
   onWay.clear();
+  forgetSent();
 }
 
 /** Where Up has gone: the history as it was when Up was first pressed, the entry shown, the draft. */
@@ -248,6 +251,7 @@ export function Composer({ session }: { session: string }) {
         ? { text: [before.text, message].filter(Boolean).join("\n\n"), attached: [...before.attached, ...attached], since: before.since }
         : { text: message, attached, since: live?.revision ?? -1 },
     );
+    rememberSent(session, message, attached);
     const sent = await send(session, message, attached.map((a) => a.attachment), resumeUnknown);
     setSending(false);
     if (!sent) {
@@ -370,7 +374,17 @@ export function Composer({ session }: { session: string }) {
     if (files.length > 0) {
       e.preventDefault();
       void add(files);
+      return;
     }
+    const pasted = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+    // Over what an attachment can hold it goes in the box, as any paste did, so nothing is lost.
+    if (pasted.length < PASTE_ATTACH_MIN || new TextEncoder().encode(pasted).length > TEXT_MAX) return;
+    e.preventDefault();
+    setAttached((now) => {
+      const before = now.filter((a) => a.name.startsWith("Pasted text")).length;
+      const name = before === 0 ? "Pasted text" : `Pasted text ${before + 1}`;
+      return [...now, { name, attachment: { kind: "text", title: name, text: pasted } }];
+    });
   }
 
   function onDrop(e: DragEvent<HTMLDivElement>) {
@@ -483,8 +497,8 @@ export function Composer({ session }: { session: string }) {
           {attached.length > 0 && (
             <ul className="composer-attachments" aria-label="Attachments">
               {attached.map((a, i) => (
-                <li key={`${a.name}-${i}`} className="attachment">
-                  {a.name}
+                <li key={`${a.name}-${i}`} className={attachedClass(a)}>
+                  <AttachedPreview attached={a} />
                   <button
                     type="button"
                     className="attachment-remove"

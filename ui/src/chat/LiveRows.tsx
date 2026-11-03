@@ -17,19 +17,30 @@ import type {
 } from "../generated/core";
 import { Tip } from "../chrome/Tip";
 import { useHive } from "../store";
+import { AttachedPreview, attachedClass, sentAttached } from "./Attached";
 import { answerText, artifactCard, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
 
 /** What Skip tells the model: a question card is skipped with a deny carrying this. */
 export const SKIPPED = "The user chose not to answer these questions.";
 
-export function SentRow({ prompt }: { prompt: SentPrompt }) {
+export function SentRow({ session, prompt }: { session: string; prompt: SentPrompt }) {
+  // Kept by the composer that sent it; another window's, or one from before a restart, says how many.
+  const attached = prompt.attachments > 0 ? sentAttached(session, prompt.text) : null;
   return (
     <div className="prompt sent">
       <div className="prompt-bubble">
         {prompt.joinedTurn && <div className="prompt-note">Sent while Claude was working</div>}
         <div className="prompt-text">{prompt.text}</div>
-        {prompt.attachments > 0 && (
+        {attached ? (
+          <div className="attachments">
+            {attached.map((a, i) => (
+              <span key={i} className={attachedClass(a)}>
+                <AttachedPreview attached={a} />
+              </span>
+            ))}
+          </div>
+        ) : prompt.attachments > 0 && (
           <div className="prompt-note">
             {prompt.attachments} {prompt.attachments === 1 ? "attachment" : "attachments"}
           </div>

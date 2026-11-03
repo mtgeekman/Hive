@@ -386,14 +386,14 @@ describe("third round: an image dragged from a page", () => {
   test("attaches on the box, and its address stays out", async () => {
     await open("cinder");
     fireEvent.drop(box(), dragged());
-    expect((await screen.findByRole("list", { name: "Attachments" })).textContent).toContain("photo.png");
+    expect(await within(await screen.findByRole("list", { name: "Attachments" })).findByRole("img", { name: "photo.png" })).toBeDefined();
     expect(box().value).toBe("");
   });
 
   test("attaches on the toolbar", async () => {
     await open("cinder");
     fireEvent.drop(screen.getByRole("combobox", { name: "Model" }), dragged());
-    expect((await screen.findByRole("list", { name: "Attachments" })).textContent).toContain("photo.png");
+    expect(await within(await screen.findByRole("list", { name: "Attachments" })).findByRole("img", { name: "photo.png" })).toBeDefined();
   });
 });
 

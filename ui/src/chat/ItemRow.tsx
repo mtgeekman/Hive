@@ -3,8 +3,9 @@
 // read. Rows are memoized on their item, so
 // scrolling and fetching more rows re-render only rows whose item changed.
 
-import { memo } from "react";
-import type { Item, Preview, ReplyBlock } from "../generated/core";
+import { memo, useState } from "react";
+import type { AttachmentRef, Item, Preview, ReplyBlock } from "../generated/core";
+import { errorText, ipc } from "../ipc";
 import { rowKey, sourceKey, useHive } from "../store";
 import { imageLabel, Thumbnail } from "./Images";
 import { Markdown } from "./Markdown";
@@ -47,6 +48,33 @@ function Block({ session, itemId, index, block, root }: { session: string; itemI
   }
 }
 
+/**
+ * A text sent as an attachment, by its name; a click shows the text, read from the transcript then,
+ * so a long paste can still be read back (item 172).
+ */
+function TextDocument({ session, document }: { session: string; document: AttachmentRef }) {
+  const [text, setText] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const toggle = () => {
+    setOpen(!open);
+    if (open || text !== null) return;
+    ipc()
+      .payload(session, document.source)
+      .then(
+        (read) => setText(read.kind === "text" ? read.text : "The transcript holds no text there."),
+        (e: unknown) => setText(`Hive could not read it: ${errorText(e)}`),
+      );
+  };
+  return (
+    <>
+      <button type="button" className="attachment" aria-expanded={open} onClick={toggle}>
+        {document.title ?? "Document"}
+      </button>
+      {open && <pre className="attachment-whole mono">{text ?? "Reading it…"}</pre>}
+    </>
+  );
+}
+
 /** A prompt's attachments: each image as a thumbnail (Phase 7b.3), each document by its name. */
 function Attachments({ session, item }: { session: string; item: Item }) {
   if (item.body.kind !== "prompt") return null;
@@ -56,6 +84,8 @@ function Attachments({ session, item }: { session: string; item: Item }) {
       {item.body.attachments.map((a, i) =>
         a.kind === "image" ? (
           <Thumbnail key={i} session={session} image={a} label={imageLabel(a, images.indexOf(a), images.length)} />
+        ) : a.mediaType === "text/plain" ? (
+          <TextDocument key={i} session={session} document={a} />
         ) : (
           <span key={i} className="attachment">
             {a.title ?? "Document"}
