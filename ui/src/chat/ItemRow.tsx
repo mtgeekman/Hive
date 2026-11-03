@@ -9,6 +9,7 @@ import { errorText, ipc } from "../ipc";
 import { rowKey, sourceKey, useHive } from "../store";
 import { imageLabel, Thumbnail } from "./Images";
 import { Markdown } from "./Markdown";
+import { RowTime } from "./RowTime";
 import { HandbackRow, ToolRow, utf8Bytes } from "./ToolRow";
 
 type Props = { session: string; item: Item; root: string | null };
@@ -102,6 +103,7 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
     case "prompt":
       return (
         <div className="prompt">
+          <RowTime time={item.time} />
           <div className="prompt-bubble">
             {body.queued && <div className="prompt-note">Sent while Claude was working</div>}
             <div className="prompt-text">{body.text}</div>
@@ -116,6 +118,8 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
             <span className="hex" />
           </span>
           <div className="reply-body">
+            {/* A tool call says its own, so a reply that opens with one needs no other. */}
+            {body.blocks[0]?.kind !== "tool" && <RowTime time={item.time} />}
             {body.apiError !== null && <div className="note-row failed">API error: {body.apiError}</div>}
             {body.blocks.map((block, i) => (
               <Block key={i} session={session} itemId={item.id} index={i} block={block} root={root} />

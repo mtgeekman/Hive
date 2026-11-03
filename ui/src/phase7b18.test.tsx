@@ -8,7 +8,9 @@ import { type Attached, rememberSent, sentAttached } from "./chat/Attached";
 import chatCss from "./chat/chat.css?raw";
 import { forgetComposers, PASTE_ATTACH_MIN } from "./chat/Composer";
 import { ItemRow } from "./chat/ItemRow";
+import { clockTime } from "./chat/format";
 import { SentRow } from "./chat/LiveRows";
+import { RowTime } from "./chat/RowTime";
 import { ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
 import notesCss from "./chrome/notes.css?raw";
 import { createFake, type Fake } from "./fake";
@@ -155,6 +157,53 @@ describe("items 171 and 172: what is attached shows as itself", () => {
     const message = await box();
     expect(paste(message, "x".repeat(TEXT_MAX_BYTES + 1))).toBe(true);
     expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  });
+});
+
+describe("item 167: a time on each message and tool call", () => {
+  const AT = new Date(2026, 10, 2, 14, 5);
+  const time = AT.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+  test("today says the time alone, another day the date too, another year the year too", () => {
+    expect(clockTime(AT.toISOString(), new Date(2026, 10, 2, 23, 59))).toBe(time);
+    const yesterday = clockTime(AT.toISOString(), new Date(2026, 10, 3, 0, 1))!;
+    expect(yesterday).toMatch(/Nov|11/);
+    expect(yesterday.endsWith(time)).toBe(true);
+    expect(yesterday).not.toContain("2026");
+    expect(clockTime(AT.toISOString(), new Date(2027, 0, 1))).toContain("2026");
+  });
+
+  test("a time missing or not a time shows nothing", () => {
+    expect(clockTime(null)).toBeNull();
+    expect(clockTime("not a time")).toBeNull();
+    const { container } = render(<RowTime time="not a time" />);
+    expect(container.querySelector("time")).toBeNull();
+  });
+
+  const iso = AT.toISOString();
+  const row = (body: unknown) => ({ id: "i", pos: 0, time: iso, abandoned: false, body }) as never;
+  const times = (el: HTMLElement) => [...el.querySelectorAll("time.row-time")].map((t) => t.getAttribute("datetime"));
+
+  test("a prompt shows its time", () => {
+    const { container } = render(<ItemRow session="s" item={row({ kind: "prompt", text: "hi", queued: false, attachments: [] })} root={null} />);
+    expect(times(container)).toEqual([iso]);
+  });
+
+  test("a reply shows its own, unless a tool call opens it and says its own", () => {
+    const text = { kind: "text", text: "words" };
+    const shown = render(<ItemRow session="s" item={row({ kind: "reply", model: null, apiError: null, blocks: [text] })} root={null} />);
+    expect(times(shown.container)).toEqual([iso]);
+    shown.unmount();
+    const callAt = new Date(2026, 10, 2, 14, 6).toISOString();
+    const call = { id: "c", name: "Read", subject: "a", time: callAt, job: null, jobState: null, reports: [], result: null, input: { head: "", cut: false } };
+    const tool = render(<ItemRow session="s" item={row({ kind: "reply", model: null, apiError: null, blocks: [{ kind: "tool", ...call }] })} root={null} />);
+    expect(times(tool.container)).toEqual([callAt]);
+  });
+
+  test("a sent message shows when it went", () => {
+    const sentMs = AT.getTime();
+    const { container } = render(<SentRow session="s" prompt={{ uuid: "u", text: "hi", attachments: 0, sentMs, joinedTurn: false } as SentPrompt} />);
+    expect(times(container)).toEqual([iso]);
   });
 });
 

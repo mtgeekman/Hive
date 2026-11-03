@@ -2,6 +2,20 @@
 
 import type { ToolCall } from "../generated/core";
 
+/**
+ * A row's time in the user's own clock: the time alone today, the date as well on another day, and
+ * the year as well in another year. `null` when there is none or it does not read.
+ */
+export function clockTime(iso: string | null, now = new Date()): string | null {
+  if (iso === null) return null;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (at.toDateString() === now.toDateString()) return time;
+  const year = at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" as const };
+  return `${at.toLocaleDateString(undefined, { month: "short", day: "numeric", ...year })} ${time}`;
+}
+
 /** How long a tool ran, from its call's and its result's timestamps; null when either is unknown. */
 export function duration(from: string | null, to: string | null): string | null {
   if (from === null || to === null) return null;

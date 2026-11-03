@@ -653,6 +653,27 @@
   align-items: stretch;
 }
 
+/* When a row was written (item 167), out of the way of its text. */
+.row-time {
+  flex: none;
+  align-self: center;
+  padding: 0 6px;
+  white-space: nowrap;
+  user-select: none;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.prompt .row-time {
+  align-self: flex-end;
+  padding-bottom: 2px;
+}
+
+.reply-body > .row-time {
+  float: right;
+  padding-top: 2px;
+}
+
 .tool-line .tool-head,
 .tool-line .job-head {
   flex: 1;

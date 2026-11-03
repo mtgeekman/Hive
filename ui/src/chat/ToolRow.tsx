@@ -13,6 +13,7 @@ import { duration, headLines, relativePath, toolMeta } from "./format";
 import { Thumbnails } from "./Images";
 import { Markdown } from "./Markdown";
 import { inputLine } from "./rows";
+import { RowTime } from "./RowTime";
 
 /** Output lines a closed-up result shows when opened, before "Show all". */
 const OUTPUT_LINES = 8;
@@ -146,6 +147,7 @@ function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
           <span className="job-state mono">{stateLabel(call, state)}</span>
         </button>
         {/* The job opens on the row; the call that started it, here (review RV6). */}
+        <RowTime time={call.time} />
         <OpenCall session={session} call={call} />
       </div>
       {/* As a plain row shows them (7b.3 review RV8). */}
@@ -259,6 +261,7 @@ function EditRow({ session, call, root }: Props) {
           <span className="diff-removed mono">−{detail.removed}</span>{" "}
           {took && <span className="tool-meta">{took}</span>}
         </button>
+        <RowTime time={call.time} />
         <OpenCall session={session} call={call} />
       </div>
       {open && (
@@ -292,6 +295,7 @@ function AnswersRow({ session, call }: { session: string; call: ToolCall }) {
         <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
           <span className="tool-name">Asked</span> <span className="tool-subject">{call.subject ?? ""}</span>
         </button>
+        <RowTime time={call.time} />
         <OpenCall session={session} call={call} />
       </div>
       {open && (
@@ -387,6 +391,7 @@ function FindingsRow({ session, call, root }: Props) {
           </span>{" "}
           {outcomes && <span className="tool-meta">{outcomes}</span>}
         </button>
+        <RowTime time={call.time} />
         <OpenCall session={session} call={call} />
       </div>
       {open && (
@@ -485,6 +490,7 @@ function PlainRow({ session, call, root }: Props) {
           {took && <span className="tool-meta">{took}</span>}
         </button>
         {call.name === "Skill" && <OpenSkill session={session} call={call} />}
+        <RowTime time={call.time} />
         <OpenCall session={session} call={call} />
       </div>
       {result && result.images.length > 0 && <Thumbnails session={session} images={result.images} />}

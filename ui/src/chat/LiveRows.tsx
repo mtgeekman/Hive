@@ -18,6 +18,7 @@ import type {
 import { Tip } from "../chrome/Tip";
 import { useHive } from "../store";
 import { AttachedPreview, attachedClass, sentAttached } from "./Attached";
+import { RowTime } from "./RowTime";
 import { answerText, artifactCard, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
 
@@ -29,6 +30,7 @@ export function SentRow({ session, prompt }: { session: string; prompt: SentProm
   const attached = prompt.attachments > 0 ? sentAttached(session, prompt.text) : null;
   return (
     <div className="prompt sent">
+      <RowTime time={new Date(prompt.sentMs).toISOString()} />
       <div className="prompt-bubble">
         {prompt.joinedTurn && <div className="prompt-note">Sent while Claude was working</div>}
         <div className="prompt-text">{prompt.text}</div>
