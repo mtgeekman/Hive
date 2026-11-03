@@ -22,7 +22,8 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 - **Side jobs** (subagents, skills and background shells) listed beside the conversation, each opening to show what it did.
 - **Resume or fork** any session, and pick the model, effort and permission mode from the message box.
 - **Search the whole session** with `Ctrl+F`, not only the rows on screen, even in transcripts hundreds of megabytes long.
-- **Attachments**: drop files or images on the message box, with thumbnails in the conversation.
+- **Attachments**: drop or paste files and images on the message box, each image shown as itself. A long paste becomes an attachment you can open again from the conversation.
+- **A time on every message and tool call**, with the date when it isn't today.
 - **Your plan's usage limits** in the top bar, and a breakdown of what fills the context.
 
 ### Questions you can answer properly
@@ -54,6 +55,8 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 - **A built-in terminal** for each project, on `` Ctrl+` ``.
 - **Run on a code block** in a reply: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
 - **A CLAUDE.md editor** beside a session, with token estimates and undo. Optimize asks the session to tighten the file, in words you can change in Settings, and its changes come back as cards.
+- **A skills editor** beside a session: your global and project skills, every file in them, with syntax colours. A plugin's skills are read-only. Sessions can read them and propose changes as cards.
+- **Clean up old sessions**: move one, or all those older than a month, to the Recycle Bin, where you can restore them.
 - **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known.
 - **A file browser** in the right panel.
 - **Spend per project**, and a **daily goal** on the 7-day limit.
@@ -65,7 +68,7 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 ## How it treats your data
 
 - **The CLI is the engine.** Hive never touches the agent loop, tools or context. It never writes Claude Code's transcripts, settings or permission rules: the CLI does every such write, and a test checks that Hive leaves those files unchanged.
-- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. The one exception is the CLAUDE.md editor: your own Save writes the project's `CLAUDE.md` or your global one. A session can only propose a change, which goes into the editor unsaved.
+- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are three exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. And Clean up moves a session's files to the Recycle Bin, never while it is running. A session can only propose a change to a CLAUDE.md or a skill, which goes into the editor unsaved.
 - **Sessions say they're Hive's.** On a claude.ai login, Hive starts `claude` with `CLAUDE_CODE_ENTRYPOINT=hive`, in place of the CLI's default `sdk-cli`. In one test on one account, `sdk-cli` used about 1.5x as much of the 5-hour limit per token. Anthropic hasn't explained that gap, so it may not last. Any other login keeps the default.
 - **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do. A page you open in the preview pane is your own browsing.
 - **Switching views costs nothing.** Changing view or project never starts or stops a process, and never parses an already read transcript again.
@@ -76,10 +79,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 495 ms | 800 ms |
-| Switching view | 44 ms | 50 ms |
-| Opening a session, to its newest row | 119 ms | 300 ms |
-| Memory with 10 sessions open | 225 MB | 400 MB |
+| Launch to interactive | 511 ms | 800 ms |
+| Switching view | 45 ms | 50 ms |
+| Opening a session, to its newest row | 135 ms | 300 ms |
+| Memory with 10 sessions open | 229 MB | 400 MB |
 
 ## Getting started
 
