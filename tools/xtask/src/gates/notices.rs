@@ -7,6 +7,10 @@
 //! to read before it ships. It reads only `cargo metadata` and `ui/package-lock.json`, so it runs
 //! without `node_modules`, and does not compare the licence texts, which writing the file needs.
 //! A package's dev dependencies and build scripts never ship and are not walked.
+//!
+//! A package published with no licence file takes the one in [`SUPPLIED`], named
+//! `<package>@<version>.txt` and taken by hand from its project (item 177). A file there that names
+//! a version no longer locked fails the gate, so an upgrade cannot keep a stale copyright line.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -22,6 +26,8 @@ const TARGET: &str = "x86_64-pc-windows-msvc";
 const SHIPPED: &str = "hive-app";
 const LIST_START: &str = "## Packages";
 const LIST_END: &str = "## Licence texts";
+/// The licence files supplied by hand, with `SOURCES.md` saying where each came from.
+const SUPPLIED: &str = "tools/xtask/licences";
 
 /// The licences read and found fit to ship beside MIT code (2026-11-02). MPL-2.0 is fine while its
 /// files are unmodified and OFL-1.1 for fonts bundled unsold; neither reaches Hive's own code.
@@ -221,7 +227,55 @@ fn compare(wanted: &[Package], text: Option<&str>) -> Vec<Violation> {
 
 pub fn check(root: &Path) -> Result<Vec<Violation>, String> {
     let text = fs::read_to_string(root.join(FILE)).ok();
-    Ok(compare(&packages(root)?, text.as_deref()))
+    let wanted = packages(root)?;
+    let mut found = compare(&wanted, text.as_deref());
+    found.extend(stale_supplied(&wanted, &supplied(root)?));
+    Ok(found)
+}
+
+/// The licence files supplied by hand, by `<package>@<version>`, their text as a package's own.
+fn supplied(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let dir = root.join(SUPPLIED);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(format!("{SUPPLIED}: {e}")),
+    };
+    let mut found = BTreeMap::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(key) = name.strip_suffix(".txt") else {
+            continue;
+        };
+        let bytes = fs::read(entry.path()).map_err(|e| format!("{SUPPLIED}/{name}: {e}"))?;
+        found.insert(key.to_owned(), as_text(&bytes));
+    }
+    Ok(found)
+}
+
+/// A supplied file that names no locked package and version: an upgrade, or a package gone.
+fn stale_supplied(wanted: &[Package], supplied: &BTreeMap<String, String>) -> Vec<Violation> {
+    let locked: HashSet<String> = wanted
+        .iter()
+        .map(|p| format!("{}@{}", p.name, p.version))
+        .collect();
+    supplied
+        .keys()
+        .filter(|key| !locked.contains(key.as_str()))
+        .map(|key| {
+            violation(format!(
+                "{SUPPLIED}/{key}.txt names a version no longer locked: take the new version's \
+                 licence file from its project, say where in SOURCES.md, then run `cargo xtask notices`"
+            ))
+        })
+        .collect()
+}
+
+fn as_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .replace("\r\n", "\n")
+        .trim()
+        .to_owned()
 }
 
 /// Whether a file in a package's folder is one of its licence files.
@@ -232,9 +286,19 @@ fn is_licence_file(name: &str) -> bool {
         .any(|start| upper.starts_with(start))
 }
 
-/// A package's licence texts. A folder or file that cannot be read is an error, never read as a
-/// package with no licence file, but for an optional package that is not installed.
-fn texts_of(package: &Package) -> Result<Vec<String>, String> {
+/// A package's licence texts: its own, else the one supplied for its version. A folder or file
+/// that cannot be read is an error, never read as a package with no licence file, but for an
+/// optional package that is not installed.
+fn texts_of(package: &Package, supplied: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
+    let own = own_texts(package)?;
+    if !own.is_empty() {
+        return Ok(own);
+    }
+    let key = format!("{}@{}", package.name, package.version);
+    Ok(supplied.get(&key).cloned().into_iter().collect())
+}
+
+fn own_texts(package: &Package) -> Result<Vec<String>, String> {
     let why = |e: std::io::Error| format!("{} {}: {e}", package.name, package.version);
     let entries = match fs::read_dir(&package.dir) {
         Ok(entries) => entries,
@@ -252,10 +316,7 @@ fn texts_of(package: &Package) -> Result<Vec<String>, String> {
         .into_iter()
         .map(|(_, path)| {
             let bytes = fs::read(path).map_err(why)?;
-            Ok(String::from_utf8_lossy(&bytes)
-                .replace("\r\n", "\n")
-                .trim()
-                .to_owned())
+            Ok(as_text(&bytes))
         })
         .collect()
 }
@@ -310,9 +371,10 @@ pub fn write(root: &Path) -> Result<String, String> {
         return Err("ui/node_modules is missing: run `npm ci --ignore-scripts` in ui/".to_owned());
     }
     let all = packages(root)?;
+    let supplied = supplied(root)?;
     let with_texts = all
         .into_iter()
-        .map(|p| texts_of(&p).map(|files| (p, files)))
+        .map(|p| texts_of(&p, &supplied).map(|files| (p, files)))
         .collect::<Result<Vec<_>, _>>()?;
     let text = render(&with_texts);
     let without = with_texts.iter().filter(|(_, f)| f.is_empty()).count();
@@ -436,16 +498,64 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut gone = package("a", "MIT");
         gone.dir = tmp.path().join("not installed");
-        assert!(texts_of(&gone).unwrap_err().contains("a 1.0.0"));
+        let none = BTreeMap::new();
+        assert!(texts_of(&gone, &none).unwrap_err().contains("a 1.0.0"));
 
         gone.optional = true;
-        assert_eq!(texts_of(&gone).unwrap(), Vec::<String>::new());
+        assert_eq!(texts_of(&gone, &none).unwrap(), Vec::<String>::new());
 
         let mut there = package("b", "MIT");
         there.dir = tmp.path().to_owned();
-        assert_eq!(texts_of(&there).unwrap(), Vec::<String>::new());
+        assert_eq!(texts_of(&there, &none).unwrap(), Vec::<String>::new());
         std::fs::write(tmp.path().join("LICENSE"), "the text\r\n").unwrap();
-        assert_eq!(texts_of(&there).unwrap(), ["the text"]);
+        assert_eq!(texts_of(&there, &none).unwrap(), ["the text"]);
+    }
+
+    /// Item 177.
+    #[test]
+    fn a_package_with_no_file_of_its_own_takes_the_one_supplied_for_its_version_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut bare = package("bare", "MIT");
+        bare.dir = tmp.path().to_owned();
+        let supplied =
+            BTreeMap::from([("bare@1.0.0".to_owned(), "Copyright 2021 Someone".to_owned())]);
+        assert_eq!(
+            texts_of(&bare, &supplied).unwrap(),
+            ["Copyright 2021 Someone"]
+        );
+        bare.version = "1.1.0".into();
+        assert_eq!(texts_of(&bare, &supplied).unwrap(), Vec::<String>::new());
+        // Its own file wins over one supplied.
+        bare.version = "1.0.0".into();
+        std::fs::write(tmp.path().join("LICENSE"), "its own").unwrap();
+        assert_eq!(texts_of(&bare, &supplied).unwrap(), ["its own"]);
+    }
+
+    /// Item 177.
+    #[test]
+    fn a_supplied_file_for_a_version_no_longer_locked_fails_the_gate() {
+        let supplied = BTreeMap::from([
+            ("a@1.0.0".to_owned(), String::new()),
+            ("a@0.9.0".to_owned(), String::new()),
+            ("gone@1.0.0".to_owned(), String::new()),
+        ]);
+        let found = stale_supplied(&[package("a", "MIT")], &supplied);
+        let said: Vec<&str> = found.iter().map(|v| v.message.as_str()).collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said.iter().any(|m| m.contains("a@0.9.0.txt")));
+        assert!(said.iter().any(|m| m.contains("gone@1.0.0.txt")));
+    }
+
+    /// Item 177: every file supplied now names a locked package, and is read as text.
+    #[test]
+    fn the_supplied_files_in_the_repository_are_current() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let supplied = supplied(&root).unwrap();
+        assert_eq!(supplied.len(), 7, "{:?}", supplied.keys());
+        assert!(supplied["webview2-com@0.39.1"].contains("Copyright (c) 2021 Bill Avery"));
+        assert!(supplied["ts-rs@12.0.1"].contains("Copyright (c) 2020 Aleph Alpha GmbH"));
+        assert!(supplied["alloc-stdlib@0.3.0"].contains("Dropbox, Inc."));
+        assert!(supplied["selectors@0.38.0"].starts_with("Mozilla Public License Version 2.0"));
     }
 
     #[test]
