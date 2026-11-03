@@ -198,6 +198,8 @@ export interface Ipc {
   listFolder(root: string, relative: string): Promise<FolderList>;
   /** One file of a project, read-only. */
   readFile(root: string, relative: string): Promise<FileShown>;
+  /** Shows a project's file or folder in Explorer; an empty `relative` is the project's own. */
+  revealInExplorer(root: string, relative: string): Promise<void>;
   setArtifacts(on: boolean): Promise<Settings>;
   setOptimizePrompt(prompt: string | null): Promise<Settings>;
   thirdPartyNotices(): Promise<string>;
@@ -384,6 +386,7 @@ export const tauriIpc: Ipc = {
   projectSpend: (project) => invoke("project_spend", { project }),
   listFolder: (root, relative) => invoke("list_folder", { root, relative }),
   readFile: (root, relative) => invoke("read_file", { root, relative }),
+  revealInExplorer: (root, relative) => invoke("reveal_in_explorer", { root, relative }),
   setArtifacts: (on) => invoke("set_artifacts", { on }),
   setOptimizePrompt: (prompt) => invoke("set_optimize_prompt", { prompt }),
   thirdPartyNotices: () => invoke("third_party_notices"),

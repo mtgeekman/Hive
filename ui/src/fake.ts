@@ -1206,6 +1206,9 @@ export function createFake(options: FakeOptions = {}): Fake {
       };
       return structuredClone(fake.settingsState);
     },
+    async revealInExplorer(root, relative) {
+      fake.calls.push(`revealInExplorer ${root} ${relative}`);
+    },
     async deleteSessions(key, sessions) {
       fake.calls.push(`deleteSessions ${key} ${sessions.join(" ")}`);
       const now = await fake.overview();

@@ -1,12 +1,12 @@
 // Phase 7b.19: the nineteenth dogfooding batch.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import chatCss from "./chat/chat.css?raw";
 import { languageOfFile } from "./chat/code";
 import { ContextDialog, filtered } from "./chat/ContextDialog";
-import { SourceFile } from "./chat/FilePane";
+import { FilePane, SourceFile, wholePath } from "./chat/FilePane";
 import { createFake, type Fake } from "./fake";
 import type { ContextBreakdown, ContextPart } from "./generated/core";
 import { setIpc } from "./ipc";
@@ -130,5 +130,64 @@ describe("item 181: a Markdown file from the project's files", () => {
     expect(languageOfFile("README.MD")).toBe("markdown");
     expect(languageOfFile("a/b.rs")).toBe("rust");
     expect(languageOfFile("Makefile")).toBeNull();
+  });
+});
+
+describe("item 182: a project file's right click", () => {
+  async function pane() {
+    setIpc({
+      ...fake,
+      listFolder: async (_root: string, folder: string) =>
+        folder === ""
+          ? { entries: [{ name: "src", kind: "folder" }, { name: "README.md", kind: "file" }], cut: false }
+          : { entries: [{ name: "main.rs", kind: "file" }], cut: false },
+    } as never);
+    act(() => useHive.setState({ filesOpen: { "E:/p": ["src"] } }));
+    render(<FilePane session="s" project="E:/p" root={"E:\\Dev\\p"} open />);
+    return screen.findByRole("button", { name: "main.rs" });
+  }
+  const writes: string[] = [];
+  beforeEach(() => {
+    writes.length = 0;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void writes.push(text) } });
+  });
+
+  test("offers Explorer and both paths, and writes nothing in the project", async () => {
+    fireEvent.contextMenu(await pane(), { clientX: 10, clientY: 20 });
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getAllByRole("menuitem").map((b) => b.textContent)).toEqual(["Open in Explorer", "Copy path", "Copy relative path"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Open in Explorer" }));
+    await waitFor(() => expect(fake.calls).toContain("revealInExplorer E:\\Dev\\p src/main.rs"));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  });
+
+  test("copies the whole path as Windows writes it, or the path in the project", async () => {
+    fireEvent.contextMenu(await pane());
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Copy path" }));
+    await waitFor(() => expect(writes).toEqual(["E:\\Dev\\p\\src\\main.rs"]));
+    fireEvent.contextMenu(screen.getByRole("button", { name: "src" }));
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Copy relative path" }));
+    await waitFor(() => expect(writes).toEqual(["E:\\Dev\\p\\src\\main.rs", "src"]));
+  });
+
+  test("Esc closes the menu and nothing behind it", async () => {
+    const behind = vi.fn();
+    window.addEventListener("keydown", behind);
+    fireEvent.contextMenu(await pane());
+    fireEvent.keyDown(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Copy path" }), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(behind).not.toHaveBeenCalled();
+    window.removeEventListener("keydown", behind);
+  });
+
+  test("the head opens the project's own folder", async () => {
+    await pane();
+    fireEvent.click(screen.getByRole("button", { name: "Open the project's folder in Explorer" }));
+    await waitFor(() => expect(fake.calls).toContain("revealInExplorer E:\\Dev\\p "));
+  });
+
+  test("a whole path joins the root and the parts with backslashes", () => {
+    expect(wholePath("E:\\p\\", "a/b.txt")).toBe("E:\\p\\a\\b.txt");
+    expect(wholePath("E:\\p", "")).toBe("E:\\p");
   });
 });

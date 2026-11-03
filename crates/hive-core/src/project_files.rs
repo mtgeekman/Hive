@@ -121,6 +121,14 @@ pub fn list_folder(root: &Path, relative: &str) -> io::Result<FolderList> {
 }
 
 /// One file's start, up to [`FILE_SHOWN_MAX`].
+/// The whole path of `relative` under `root`, a file or folder that is there, for Explorer (item
+/// 182); the project's own folder for an empty `relative`. Refused as [`read_file`] refuses.
+pub fn whole_path(root: &Path, relative: &str) -> io::Result<PathBuf> {
+    let path = inside(root, relative)?;
+    std::fs::symlink_metadata(&path)?;
+    Ok(path)
+}
+
 pub fn read_file(root: &Path, relative: &str) -> io::Result<FileShown> {
     if relative.is_empty() {
         return Err(io::Error::new(
@@ -153,6 +161,23 @@ pub fn read_file(root: &Path, relative: &str) -> io::Result<FileShown> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    /// Item 182: Explorer is handed only what is inside the project and there.
+    #[test]
+    fn a_whole_path_is_inside_the_project_and_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("src")).unwrap();
+        fs::write(tmp.path().join("src").join("a.rs"), "").unwrap();
+        assert_eq!(
+            super::whole_path(tmp.path(), "src/a.rs").unwrap(),
+            tmp.path().join("src").join("a.rs")
+        );
+        assert_eq!(super::whole_path(tmp.path(), "").unwrap(), tmp.path());
+        for outside in ["../x", "..", "src/../../x", "C:\\Windows"] {
+            assert!(super::whole_path(tmp.path(), outside).is_err(), "{outside}");
+        }
+        assert!(super::whole_path(tmp.path(), "src/gone.rs").is_err());
+    }
     use std::process::Command;
 
     use super::*;

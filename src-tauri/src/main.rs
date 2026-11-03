@@ -138,6 +138,7 @@ fn main() {
                 commands::stop_session,
                 commands::whereabouts,
                 commands::delete_sessions,
+                commands::reveal_in_explorer,
                 commands::pick_folder,
                 commands::quit,
                 commands::follow_session,

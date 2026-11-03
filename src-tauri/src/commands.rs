@@ -459,6 +459,18 @@ pub async fn read_file(root: String, relative: String) -> Result<FileShown, Stri
     .map_err(|e| e.to_string())
 }
 
+/// Shows a project's file or folder in Explorer (item 182), which writes nothing.
+#[tauri::command]
+pub async fn reveal_in_explorer(root: String, relative: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = hive_core::project_files::whole_path(Path::new(&root), &relative)?;
+        hive_platform::reveal(&path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
 /// Keeps the preview pane's width as dragged; `None` for its default.
 #[tauri::command]
 pub async fn set_preview_width(hive: Hold<'_>, share: Option<u32>) -> Result<Settings, String> {

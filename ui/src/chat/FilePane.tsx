@@ -4,7 +4,7 @@
 // in the sheet. The divider above it drags, and its place is one for all projects; the pane folds
 // to its header at the panel's foot, kept per project.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import type { FileShown, FolderEntry } from "../generated/core";
 import { FILE_PANE_HEIGHT_DEFAULT, FILE_PANE_HEIGHT_MAX, FILE_PANE_HEIGHT_MIN } from "../generated/core";
@@ -21,7 +21,72 @@ const INFO_MIN = 120;
 
 const child = (folder: string, name: string) => (folder === "" ? name : `${folder}/${name}`);
 
-function Folder({ session, project, root, folder, depth, read }: { session: string; project: string; root: string; folder: string; depth: number; read: number }) {
+/** A file's or folder's whole path, as Windows writes it. */
+export function wholePath(root: string, relative: string): string {
+  if (relative === "") return root;
+  return `${root.replace(/[\\/]+$/, "")}\\${relative.replace(/\//g, "\\")}`;
+}
+
+type Menu = { path: string; x: number; y: number };
+
+/**
+ * What a file's or folder's right click offers (item 182): Explorer, and its path to copy. Nothing
+ * here writes in the project; making, renaming and deleting wait on a decision about pillar 1.
+ */
+function FileMenu({ root, menu, close }: { root: string; menu: Menu; close: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    ref.current?.querySelector("button")?.focus();
+    const away = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) close();
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [close]);
+  const copy = (text: string) => {
+    void navigator.clipboard?.writeText(text).then(close, (e: unknown) => setProblem(errorText(e)));
+  };
+  return (
+    <div
+      ref={ref}
+      className="tab-menu"
+      role="menu"
+      aria-label={`${menu.path || "The project's folder"}`}
+      style={{ left: menu.x, top: menu.y }}
+      onKeyDown={(e) => {
+        // Esc closes the menu, and nothing behind it.
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() =>
+          void ipc()
+            .revealInExplorer(root, menu.path)
+            .then(close, (e: unknown) => setProblem(errorText(e)))
+        }
+      >
+        Open in Explorer
+      </button>
+      <button type="button" role="menuitem" onClick={() => copy(wholePath(root, menu.path))}>
+        Copy path
+      </button>
+      {menu.path !== "" && (
+        <button type="button" role="menuitem" onClick={() => copy(menu.path)}>
+          Copy relative path
+        </button>
+      )}
+      {problem && <p className="panel-empty">{problem}</p>}
+    </div>
+  );
+}
+
+function Folder({ session, project, root, folder, depth, read, onMenu }: { session: string; project: string; root: string; folder: string; depth: number; read: number; onMenu: (menu: Menu) => void }) {
   const [entries, setEntries] = useState<FolderEntry[] | null>(null);
   const [cut, setCut] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -62,11 +127,21 @@ function Folder({ session, project, root, folder, depth, read }: { session: stri
           const isOpen = open?.includes(path) ?? false;
           return (
             <li key={entry.name}>
-              <button type="button" className="file-row" style={indent} aria-expanded={isOpen} onClick={() => toggle(project, path)}>
+              <button
+                type="button"
+                className="file-row"
+                style={indent}
+                aria-expanded={isOpen}
+                onClick={() => toggle(project, path)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onMenu({ path, x: e.clientX, y: e.clientY });
+                }}
+              >
                 <span className={`part-chevron${isOpen ? "" : " shut"}`} aria-hidden="true" />
                 <span className="file-row-name">{entry.name}</span>
               </button>
-              {isOpen && <Folder session={session} project={project} root={root} folder={path} depth={depth + 1} read={read} />}
+              {isOpen && <Folder session={session} project={project} root={root} folder={path} depth={depth + 1} read={read} onMenu={onMenu} />}
             </li>
           );
         }
@@ -88,6 +163,10 @@ function Folder({ session, project, root, folder, depth, read }: { session: stri
               className={`file-row${shown === path ? " open" : ""}`}
               style={leaf}
               onClick={() => openSheet({ session, kind: "source", root, path })}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                onMenu({ path, x: e.clientX, y: e.clientY });
+              }}
             >
               <span className="file-row-name">{entry.name}</span>
             </button>
@@ -105,6 +184,8 @@ export function FilePane({ session, project, root, open }: { session: string; pr
   const setFolded = useHive((s) => s.setFolded);
   const [dragged, setDragged] = useState<number | null>(null);
   const [read, setRead] = useState(0);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const height = dragged ?? kept ?? FILE_PANE_HEIGHT_DEFAULT;
   const fit = (want: number, grip: HTMLElement) => {
     const panel = grip.closest(".right-panel")?.getBoundingClientRect().height ?? 0;
@@ -154,12 +235,20 @@ export function FilePane({ session, project, root, open }: { session: string; pr
             </button>
           </Tip>
         )}
+        {open && (
+          <Tip text="Open the project's folder in Explorer">
+            <button type="button" className="panel-more" aria-label="Open the project's folder in Explorer" onClick={() => void ipc().revealInExplorer(root, "").catch(() => undefined)}>
+              Explorer
+            </button>
+          </Tip>
+        )}
       </h2>
       {open && (
         <div className="file-pane-body">
-          <Folder session={session} project={project} root={root} folder="" depth={0} read={read} />
+          <Folder session={session} project={project} root={root} folder="" depth={0} read={read} onMenu={setMenu} />
         </div>
       )}
+      {menu && <FileMenu root={root} menu={menu} close={closeMenu} />}
     </section>
   );
 }
