@@ -10,8 +10,8 @@ import type { FileShown, FolderEntry } from "../generated/core";
 import { FILE_PANE_HEIGHT_DEFAULT, FILE_PANE_HEIGHT_MAX, FILE_PANE_HEIGHT_MIN } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { useHive } from "../store";
-import { languageOfFile } from "./Inspector";
-import { CodeBlock } from "./Markdown";
+import { languageOfFile } from "./code";
+import { CodeBlock, Markdown } from "./Markdown";
 import { useGrip } from "./useGrip";
 
 /** What a key on the divider moves it by. */
@@ -167,6 +167,7 @@ export function FilePane({ session, project, root, open }: { session: string; pr
 /** A project's file, read-only, in the sheet. */
 export function SourceFile({ root, path }: { root: string; path: string }) {
   const [file, setFile] = useState<FileShown | null>(null);
+  const [formatted, setFormatted] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
@@ -187,12 +188,31 @@ export function SourceFile({ root, path }: { root: string; path: string }) {
   if (problem) return <p className="sheet-empty">Hive could not read this file: {problem}</p>;
   if (file === null) return <p className="sheet-empty">Reading the file…</p>;
   if (file.binary) return <p className="sheet-empty">This file is not text, so it is not shown.</p>;
+  const language = languageOfFile(path);
+  const markdown = language === "markdown";
   return (
     <>
       {file.fullLen > new TextEncoder().encode(file.text).length && (
         <p className="sheet-note">Only the start of this file is shown, of {file.fullLen.toLocaleString()} bytes.</p>
       )}
-      <CodeBlock code={file.text} language={languageOfFile(path)} />
+      {/* A Markdown file opens formatted, with its text a click away (item 181). */}
+      {markdown && (
+        <div role="group" aria-label="How to show it" className="claude-md-tabs source-views">
+          <button type="button" className="button" aria-pressed={formatted} onClick={() => setFormatted(true)}>
+            Formatted
+          </button>
+          <button type="button" className="button" aria-pressed={!formatted} onClick={() => setFormatted(false)}>
+            Text
+          </button>
+        </div>
+      )}
+      {markdown && formatted ? (
+        <div className="source-formatted">
+          <Markdown text={file.text} />
+        </div>
+      ) : (
+        <CodeBlock code={file.text} language={language} />
+      )}
     </>
   );
 }

@@ -2113,6 +2113,15 @@
   padding-left: 14px;
 }
 
+/* A Markdown file from the project's files, formatted or as text (item 181). */
+.source-views {
+  margin-bottom: 10px;
+}
+
+.source-formatted {
+  max-width: 820px;
+}
+
 .context-details {
   margin-left: 10px;
 }

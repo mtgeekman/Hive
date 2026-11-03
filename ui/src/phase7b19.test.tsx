@@ -1,10 +1,12 @@
 // Phase 7b.19: the nineteenth dogfooding batch.
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import chatCss from "./chat/chat.css?raw";
+import { languageOfFile } from "./chat/code";
 import { ContextDialog, filtered } from "./chat/ContextDialog";
+import { SourceFile } from "./chat/FilePane";
 import { createFake, type Fake } from "./fake";
 import type { ContextBreakdown, ContextPart } from "./generated/core";
 import { setIpc } from "./ipc";
@@ -98,5 +100,35 @@ describe("item 184: a list of the Context breakdown whole", () => {
   test("asks the session's process nothing", () => {
     open("mcpTools");
     expect(fake.calls.filter((c) => c.startsWith("readContext"))).toEqual([]);
+  });
+});
+
+describe("item 181: a Markdown file from the project's files", () => {
+  function shown(path: string, text: string) {
+    setIpc({ ...fake, readFile: async () => ({ text, fullLen: text.length, binary: false }) } as never);
+    render(<SourceFile root="E:/p" path={path} />);
+  }
+
+  test("opens formatted, and Text shows it as it is, coloured as Markdown", async () => {
+    shown("docs/notes.md", "# A heading\n\nSome **bold** words.");
+    expect(await screen.findByRole("heading", { name: "A heading" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Formatted" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Text" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "A heading" })).toBeNull());
+    expect(document.querySelector("pre code")?.textContent).toContain("# A heading");
+    fireEvent.click(screen.getByRole("button", { name: "Formatted" }));
+    expect(screen.getByRole("heading", { name: "A heading" })).toBeDefined();
+  });
+
+  test("a file of another kind has no such choice", async () => {
+    shown("src/main.rs", "fn main() {}");
+    await waitFor(() => expect(document.querySelector("pre code")).not.toBeNull());
+    expect(screen.queryByRole("button", { name: "Formatted" })).toBeNull();
+  });
+
+  test("one table of extensions serves the file sheet, the tool calls and the skills editor", () => {
+    expect(languageOfFile("README.MD")).toBe("markdown");
+    expect(languageOfFile("a/b.rs")).toBe("rust");
+    expect(languageOfFile("Makefile")).toBeNull();
   });
 });

@@ -12,6 +12,7 @@ import { sourceKey, useHive } from "../store";
 import { frontMatter, type Layout, layoutOf, mcpName, shapeOf, stillRunning } from "./calls";
 import { duration, relativePath, span } from "./format";
 import { CodeBlock, Markdown } from "./Markdown";
+import { languageOfFile } from "./code";
 import { ShellOutput } from "./ShellOutput";
 import { PatchLines, utf8Bytes } from "./ToolRow";
 import { Thumbnails } from "./Images";
@@ -25,33 +26,6 @@ const INLINE_MAX = 120;
 export function callName(name: string): string {
   const mcp = mcpName(name);
   return mcp ? `${mcp.server} · ${mcp.tool}` : name;
-}
-
-/** The highlighter's language for a file, by its extension. */
-const LANGUAGES: Record<string, string> = {
-  rs: "rust",
-  ts: "typescript",
-  tsx: "typescript",
-  js: "javascript",
-  jsx: "javascript",
-  py: "python",
-  json: "json",
-  md: "markdown",
-  css: "css",
-  html: "xml",
-  xml: "xml",
-  sh: "bash",
-  ps1: "powershell",
-  yml: "yaml",
-  yaml: "yaml",
-  toml: "ini",
-  cs: "csharp",
-  go: "go",
-};
-
-export function languageOfFile(path: string): string | null {
-  const ext = /\.([^.\\/]+)$/.exec(path)?.[1]?.toLowerCase();
-  return ext ? (LANGUAGES[ext] ?? null) : null;
 }
 
 /** A preview's whole text: the preview itself when it was not cut, else read from disk. */
