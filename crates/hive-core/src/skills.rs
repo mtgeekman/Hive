@@ -189,7 +189,9 @@ fn folder_of(
     }
 }
 
-/// The whole path of a skill's existing file: inside its folder, through no link, and a file.
+/// The whole path of a skill's existing file: inside its folder, through no link inside it, and a
+/// file. The skill's folder itself may be a link, which is the user's own doing, as to their
+/// dotfiles, and the skill the CLI reads (decided in the 7b.18 review).
 fn path_of(file: &SkillFile, project: Option<&Path>, data: &Path) -> io::Result<PathBuf> {
     let bad = || {
         refused(
@@ -758,6 +760,65 @@ mod tests {
         let style = &listed[1];
         assert_eq!(style.description.as_deref(), Some("How to write"));
         assert_eq!(style.files, vec!["SKILL.md", "references/a.md", "run.sh"]);
+    }
+
+    /// A link to a folder: a junction on Windows, which needs no privilege.
+    fn link_folder(link: &Path, target: &Path) {
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    /// Review finding 1, decided: a skill's own folder may be a link, as to the user's dotfiles.
+    #[test]
+    fn a_skill_folder_that_is_a_link_is_the_skill_and_a_save_reaches_it() {
+        let p = place();
+        let elsewhere = p.data.parent().unwrap().join("dotfiles").join("linked");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("SKILL.md"), "mine").unwrap();
+        link_folder(&p.data.join("skills").join("linked"), &elsewhere);
+        let listed = list_in(None, &p.data);
+        assert!(listed.iter().any(|s| s.name == "linked"));
+        let asked = file(SkillScope::Global, "linked", "SKILL.md");
+        let read = read_in(&asked, None, &p.data).unwrap();
+        save_in(&asked, None, &p.data, "changed", read.version.as_deref()).unwrap();
+        assert_eq!(
+            fs::read_to_string(elsewhere.join("SKILL.md")).unwrap(),
+            "changed"
+        );
+    }
+
+    /// The amendment's "no link inside a skill".
+    #[test]
+    fn a_link_inside_a_skill_is_not_listed_read_or_written() {
+        let p = place();
+        let outside = p.data.parent().unwrap().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), "kept").unwrap();
+        link_folder(&p.data.join("skills").join("style").join("inner"), &outside);
+        let listed = list_in(None, &p.data);
+        let style = listed.iter().find(|s| s.name == "style").unwrap();
+        assert!(
+            style.files.iter().all(|f| !f.starts_with("inner")),
+            "{:?}",
+            style.files
+        );
+        let asked = global("inner/secret.txt");
+        assert!(read_in(&asked, None, &p.data).is_err());
+        assert!(save_in(&asked, None, &p.data, "x", Some("v")).is_err());
+        assert_eq!(
+            fs::read_to_string(outside.join("secret.txt")).unwrap(),
+            "kept"
+        );
     }
 
     #[test]

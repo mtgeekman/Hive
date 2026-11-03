@@ -43,10 +43,18 @@ export function attachedClass(attached: Attached): string {
   return attached.attachment.kind === "pdf" ? "attachment" : "attachment attached-card";
 }
 
-/** How many sent messages per session keep what they attached; each can hold megabytes. */
-const SENT_KEPT = 4;
+/** How much sent messages keep of what they attached, in characters, across every session. */
+export const SENT_KEPT_CHARS = 20_000_000;
 
-const sent = new Map<string, { text: string; attached: Attached[] }[]>();
+type Sent = { session: string; text: string; attached: Attached[]; chars: number };
+
+/** Oldest first. */
+let sent: Sent[] = [];
+
+function charsOf({ attachment }: Attached): number {
+  if (attachment.kind === "text") return attachment.text.length;
+  return attachment.data.length;
+}
 
 /**
  * Keeps what a message attached for its sent row. Core tells the row only how many, since its state
@@ -54,15 +62,18 @@ const sent = new Map<string, { text: string; attached: Attached[] }[]>();
  */
 export function rememberSent(session: string, text: string, attached: Attached[]) {
   if (attached.length === 0) return;
-  sent.set(session, [...(sent.get(session) ?? []), { text, attached }].slice(-SENT_KEPT));
+  sent.push({ session, text, attached, chars: attached.reduce((all, one) => all + charsOf(one), 0) });
+  let total = sent.reduce((all, one) => all + one.chars, 0);
+  // The newest stays whatever its size: its row is about to show.
+  while (total > SENT_KEPT_CHARS && sent.length > 1) total -= sent.shift()!.chars;
 }
 
 /** What a sent message attached, if this window kept it. */
 export function sentAttached(session: string, text: string): Attached[] | null {
-  return [...(sent.get(session) ?? [])].reverse().find((m) => m.text === text)?.attached ?? null;
+  return [...sent].reverse().find((m) => m.session === session && m.text === text)?.attached ?? null;
 }
 
 /** Forgets what sent rows keep, for a test's fresh start. */
 export function forgetSent() {
-  sent.clear();
+  sent = [];
 }

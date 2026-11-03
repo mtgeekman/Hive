@@ -780,6 +780,8 @@ pinned: Array<string>, live: LiveCount,
  */
 layoutNotice: string | null, };
 
+export type SessionsMoved = { overview: Overview, problem: string | null, };
+
 export type Tile = { 
 /**
  * [`Project::key`]: what the layout and the commands name the project by.

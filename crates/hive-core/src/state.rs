@@ -529,21 +529,26 @@ impl State {
         Ok(files)
     }
 
-    /// After a move to the Recycle Bin, whole or not: lets go of what Hive kept for those sessions
-    /// and reads what is there now.
+    /// After a move to the Recycle Bin, whole or not: lets go of what Hive kept for the sessions
+    /// whose transcripts went, and reads what is there now. One that stayed keeps its pin and its
+    /// hiding: Windows's question answered No, or a locked file, changes nothing the user sees.
     pub fn sessions_moved(&mut self, key: &str, sessions: &[String]) -> Overview {
-        for id in sessions {
+        let sessions: Vec<&String> = sessions
+            .iter()
+            .filter(|id| overview::session_file(&self.index, id).is_none_or(|file| !file.exists()))
+            .collect();
+        for id in &sessions {
             self.cache.remove(id);
         }
         let saved = self.settings.change(|s| {
             if let Some(ids) = s.hidden_sessions.get_mut(key) {
-                ids.retain(|id| !sessions.contains(id));
+                ids.retain(|id| !sessions.contains(&id));
                 if ids.is_empty() {
                     s.hidden_sessions.remove(key);
                 }
             }
             if let Some(pins) = s.pinned_sessions.get_mut(key) {
-                pins.retain(|id| !sessions.contains(id));
+                pins.retain(|id| !sessions.contains(&id));
                 if pins.is_empty() {
                     s.pinned_sessions.remove(key);
                 }

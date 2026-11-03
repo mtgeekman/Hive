@@ -98,6 +98,15 @@ pub struct LiveCount {
     pub unavailable: Option<String>,
 }
 
+/// How a move of sessions to the Recycle Bin came out (item 169). It may have gone part of the way,
+/// so the overview comes back with what stopped it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionsMoved {
+    pub overview: Overview,
+    pub problem: Option<String>,
+}
+
 /// The CLI's version and login, for the banners.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

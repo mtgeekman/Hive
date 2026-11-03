@@ -1341,7 +1341,10 @@ export const useHive = create<HiveStore>()((set, get) => {
         // In another project's view it opens nothing: the button says so, and it waits for a visit.
         ipc().onClaudeMdEdit(({ project, file, text }) => {
           const edit = { project, file, text, serial: ++claudeMdEdits };
-          if (viewProject(get().view) === project) set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdit: edit });
+          if (viewProject(get().view) === project) {
+            // One room, two panes, as `openClaudeMd` has it.
+            set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdit: edit, skillsOpen: null, skillsDirty: false, skillsLeaving: false });
+          }
           else {
             set({ claudeMdEdit: edit });
             get().setClaudeMdHeld(project, true);
@@ -1409,7 +1412,10 @@ export const useHive = create<HiveStore>()((set, get) => {
             if (now.commandsOpen !== null && now.view !== before.view && viewProject(now.view) !== now.commandsOpen) set({ commandsOpen: null });
             // It asks nothing here: what it held waits for the project's next visit.
             if (now.claudeMdOpen !== null && now.view !== before.view && viewProject(now.view) !== now.claudeMdOpen) set({ claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false });
-            if (now.skillsOpen !== null && now.view !== before.view && viewProject(now.view) !== now.skillsOpen) set({ skillsOpen: null, skillsDirty: false, skillsLeaving: false });
+            // The skills pane stands only beside a session of its project; what it held waits too.
+            if (now.skillsOpen !== null && now.view !== before.view && (now.view.kind !== "session" || viewProject(now.view) !== now.skillsOpen)) set({ skillsOpen: null, skillsDirty: false, skillsLeaving: false });
+            // The clean-up dialog goes with its project, or it would hold the next one's preview hidden.
+            if (now.cleanup !== null && now.view !== before.view && viewProject(now.view) !== now.cleanup.project) set({ cleanup: null });
             // So does a session's search, when another view shows.
             const search = now.search;
             if (search !== null && now.view !== before.view && (now.view.kind !== "session" || now.view.session !== search.session)) set({ search: null });
@@ -1776,20 +1782,24 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ cleanup: null });
     },
     async deleteSessions(project, sessions) {
+      let problem: string | null;
       try {
-        takeOverview(await ipc().deleteSessions(project, sessions));
+        const moved = await ipc().deleteSessions(project, sessions);
+        takeOverview(moved.overview);
+        problem = moved.problem;
       } catch (e) {
-        // Some may have gone, which the next overview shows.
+        // Refused before anything moved.
         return errorText(e);
       }
       // The one on screen went: the project's newest takes its place, or the hive.
       const view = get().view;
-      if (view.kind === "session" && sessions.includes(view.session)) {
-        const next = get().overview?.tiles.find((t) => t.key === project)?.sessions[0];
+      const left = get().overview?.tiles.find((t) => t.key === project)?.sessions ?? [];
+      if (view.kind === "session" && sessions.includes(view.session) && !left.some((s) => s.id === view.session)) {
+        const next = left[0];
         if (next) get().openSession(project, next.id);
         else set({ view: { kind: "hive" } });
       }
-      return null;
+      return problem;
     },
     openCommands(project) {
       set({ commandsOpen: project });

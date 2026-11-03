@@ -5,8 +5,8 @@
 // what the editor holds, so a session's tools read what the user sees, and a change the user accepts
 // on a card arrives here unsaved.
 
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { highlight as inColour, languageOfFile } from "../chat/code";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { highlightOnce, languageOfFile } from "../chat/code";
 import { Markdown } from "../chat/Markdown";
 import { ClaudeMdGrip } from "../chat/PreviewGrip";
 import { CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type Skill, type SkillFile, type SkillScope, type SkillsHeld } from "../generated/core";
@@ -151,6 +151,18 @@ function Editor({ project, name }: { project: string; name: string }) {
     });
   }, []);
 
+  /** The user's Load the file again: what was typed is one Undo away. */
+  const reload = (key: string, file: SkillFile) =>
+    ipc()
+      .skillRead(file, root)
+      .then(
+        (read) => {
+          edit(key, read.text, false);
+          change(key, { read, problem: null, saved: false });
+        },
+        (e: unknown) => change(key, { problem: errorText(e) }),
+      );
+
   const step = useCallback(
     (way: "undo" | "redo") => {
       if (shown === null) return;
@@ -268,9 +280,11 @@ function Editor({ project, name }: { project: string; name: string }) {
   const groups: SkillScope[] = ["project", "global", "plugin"];
   const formatted = open !== null && isMarkdown(open.file.path) && !editing;
   // The file in colour, drawn under the box, whose own text then goes clear; a file too long to
-  // highlight, or of no language Hive bundles, keeps the box's own text. `inColour` keeps what it
-  // made, so typing only makes the text that changed.
-  const painted = open === null || formatted ? null : inColour(open.draft, languageOfFile(open.file.path));
+  // highlight, or of no language Hive bundles, keeps the box's own text. Each key colours the whole
+  // file, under about 50 ms at the longest it is coloured, which the chat's code blocks measure.
+  const paintedText = open === null || formatted ? null : open.draft;
+  const paintedPath = open?.file.path ?? "";
+  const painted = useMemo(() => (paintedText === null ? null : highlightOnce(paintedText, languageOfFile(paintedPath))), [paintedText, paintedPath]);
   // The layers under the box scroll with it, a file just shown or text just typed included.
   useLayoutEffect(() => {
     const top = box.current?.scrollTop ?? 0;
@@ -456,6 +470,13 @@ function Editor({ project, name }: { project: string; name: string }) {
         !readOnly && (
           <div className="card-actions">
             {open.saved && <span className="claude-md-ask">Saved</span>}
+            {open.problem !== null && open.read !== null && shown !== null && (
+              <Tip text="Read the file as it is on disk. Undo brings back what you typed">
+                <button type="button" className="button" onClick={() => void reload(shown, open.file)}>
+                  Load the file again
+                </button>
+              </Tip>
+            )}
             <Tip text="Undo, Ctrl+Z">
               <button type="button" className="button" disabled={open.past.length === 0} onClick={() => step("undo")}>
                 Undo

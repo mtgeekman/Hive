@@ -1209,7 +1209,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     async deleteSessions(key, sessions) {
       fake.calls.push(`deleteSessions ${key} ${sessions.join(" ")}`);
       const now = await fake.overview();
-      return { ...now, tiles: now.tiles.map((t) => (t.key === key ? { ...t, sessions: t.sessions.filter((s) => !sessions.includes(s.id)) } : t)) };
+      return { overview: { ...now, tiles: now.tiles.map((t) => (t.key === key ? { ...t, sessions: t.sessions.filter((s) => !sessions.includes(s.id)) } : t)) }, problem: null };
     },
     async setSessionHidden(key, session, hide) {
       fake.calls.push(`setSessionHidden ${key} ${session} ${hide}`);

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { App } from "./App";
-import { type Attached, rememberSent, sentAttached } from "./chat/Attached";
+import { type Attached, rememberSent } from "./chat/Attached";
 import { HIGHLIGHT_MAX, languageOfFile } from "./chat/code";
 import chatCss from "./chat/chat.css?raw";
 import { forgetComposers, PASTE_ATTACH_MIN } from "./chat/Composer";
@@ -100,12 +100,6 @@ describe("items 171 and 172: what is attached shows as itself", () => {
     shown.unmount();
     render(<SentRow session="another" prompt={prompt} />);
     expect(screen.getByText("1 attachment")).toBeDefined();
-  });
-
-  test("a sent row keeps only the newest few messages' images", () => {
-    for (const text of ["a", "b", "c", "d", "e"]) rememberSent("s", text, [image]);
-    expect(sentAttached("s", "a")).toBeNull();
-    expect(sentAttached("s", "e")).toEqual([image]);
   });
 
   test("a long paste becomes a card of its first lines, and goes as a text attachment", async () => {

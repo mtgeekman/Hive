@@ -37,7 +37,7 @@ import type {
   ProjectCommand,
   ProjectNotes,
   UserMessage,
-  Search, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, FileShown, FolderList, ProjectSpends, UsageGoal,
+  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, FileShown, FolderList, ProjectSpends, UsageGoal,
 } from "./generated/core";
 
 /**
@@ -260,7 +260,7 @@ export interface Ipc {
   setSessionPins(key: string, sessions: string[]): Promise<Settings>;
   /** Hides or shows a session's tab in a project (item 47); hiding unpins it. */
   setSessionHidden(key: string, session: string, hidden: boolean): Promise<Settings>;
-  deleteSessions(key: string, sessions: string[]): Promise<Overview>;
+  deleteSessions(key: string, sessions: string[]): Promise<SessionsMoved>;
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
   /**

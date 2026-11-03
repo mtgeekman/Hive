@@ -12,7 +12,7 @@ use hive_core::focus::{Focus, Placement};
 use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
 use hive_core::notes::{ProjectCommand, ProjectNotes};
-use hive_core::overview::{CliStatus, Overview};
+use hive_core::overview::{CliStatus, Overview, SessionsMoved};
 use hive_core::preview_tabs::TabsView;
 use hive_core::project_files::{FileShown, FolderList};
 use hive_core::render::{CallRecord, PayloadRef, Search, SessionFacts, ToolCall, UserMessage};
@@ -848,7 +848,7 @@ pub async fn delete_sessions(
     hive: Hold<'_>,
     key: String,
     sessions: Vec<String>,
-) -> Result<Overview, String> {
+) -> Result<SessionsMoved, String> {
     for id in &sessions {
         let up = hive
             .engine()
@@ -867,12 +867,14 @@ pub async fn delete_sessions(
     let moved = tauri::async_runtime::spawn_blocking(move || hive_platform::recycle(&files))
         .await
         .map_err(|e| e.to_string())?;
-    // Read again whether or not it all went: some may have.
+    // Read again whether or not it all went: some may have, and a later rescan would see no change.
     let overview = hive
         .with_state(move |state| state.sessions_moved(&key, &sessions))
         .await?;
-    moved.map_err(|e| e.to_string())?;
-    Ok(overview)
+    Ok(SessionsMoved {
+        overview,
+        problem: moved.err().map(|e| e.to_string()),
+    })
 }
 
 /// Where the session is live by the last listing: the chat opens one live elsewhere read-only,

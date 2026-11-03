@@ -201,3 +201,33 @@ fn after_deleting_the_session_is_gone_from_the_project_its_pin_and_its_hiding() 
             .all(|t| t.sessions.iter().all(|s| s.id != TWO))
     );
 }
+
+/// Review finding 2.
+#[test]
+fn a_move_that_did_not_happen_keeps_the_sessions_pin_and_hiding() {
+    let r = Root::new();
+    r.with_sessions();
+    let mut state = r.open();
+    state.set_live(Live::Listed(Vec::new()));
+    state.set_session_pins(KEY, ids(&[ONE])).unwrap();
+    state.set_session_hidden(KEY, TWO, true).unwrap();
+    // Windows's question answered No, or a file locked: both transcripts are still there.
+    let overview = state.sessions_moved(KEY, &ids(&[ONE, TWO]));
+    assert_eq!(state.settings().pinned_sessions[KEY], ids(&[ONE]));
+    assert!(state.settings().hidden_sessions[KEY].contains(TWO));
+    let tile = overview.tiles.iter().find(|t| t.key == KEY).unwrap();
+    assert_eq!(tile.sessions.len(), 2);
+}
+
+/// Review finding 2: a move that went part of the way lets go of the one that went, alone.
+#[test]
+fn a_move_that_went_part_of_the_way_lets_go_of_what_went() {
+    let r = Root::new();
+    let project = r.with_sessions();
+    let mut state = r.open();
+    state.set_live(Live::Listed(Vec::new()));
+    state.set_session_pins(KEY, ids(&[ONE, TWO])).unwrap();
+    fs::remove_file(project.join(format!("{ONE}.jsonl"))).unwrap();
+    state.sessions_moved(KEY, &ids(&[ONE, TWO]));
+    assert_eq!(state.settings().pinned_sessions[KEY], ids(&[TWO]));
+}
