@@ -114,6 +114,53 @@ export function highlight(code: string, language: string | null): string | null 
   return html;
 }
 
+/** The bundled language of a file's extension, where it is not the extension itself. */
+const EXTENSIONS: Record<string, string> = {
+  py: "python",
+  pyw: "python",
+  sh: "bash",
+  bash: "bash",
+  zsh: "bash",
+  ps1: "powershell",
+  psm1: "powershell",
+  js: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  jsx: "javascript",
+  ts: "typescript",
+  tsx: "typescript",
+  json: "json",
+  yaml: "yaml",
+  yml: "yaml",
+  toml: "ini",
+  ini: "ini",
+  xml: "xml",
+  html: "xml",
+  svg: "xml",
+  css: "css",
+  sql: "sql",
+  rs: "rust",
+  go: "go",
+  c: "c",
+  h: "c",
+  cpp: "cpp",
+  hpp: "cpp",
+  cs: "csharp",
+  java: "java",
+  kt: "kotlin",
+  md: "markdown",
+  markdown: "markdown",
+  diff: "diff",
+};
+
+/** The language to highlight a file in, by its name's extension; null when none is bundled. */
+export function languageOfFile(path: string): string | null {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return null;
+  return EXTENSIONS[name.slice(dot + 1).toLowerCase()] ?? null;
+}
+
 /** The language a fenced block names in its `language-x` class, lowercased. */
 export function languageOf(className: string | undefined): string | null {
   const match = /(?:^|\s)language-([\w#+-]+)/.exec(className ?? "");

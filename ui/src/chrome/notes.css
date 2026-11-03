@@ -373,7 +373,8 @@
 /* The box over a copy of its text, which draws the highlight the box hides without the focus.
    Their text must wrap alike: one font and padding, and each always keeping its scrollbar's room. */
 .claude-md-text,
-.claude-md-backdrop {
+.claude-md-backdrop,
+.claude-md-colors {
   position: absolute;
   inset: 0;
   box-sizing: border-box;
@@ -399,6 +400,29 @@
 .claude-md-backdrop {
   color: transparent;
   pointer-events: none;
+}
+
+/* A skill's file in colour, under the box (item 176). Bold or slanted text could wrap differently
+   from the box's, and the caret would stand off from the letters. */
+.claude-md-colors {
+  pointer-events: none;
+}
+
+.claude-md-colors .hljs-strong,
+.claude-md-colors .hljs-emphasis {
+  font-weight: inherit;
+  font-style: inherit;
+}
+
+.claude-md-text.painted {
+  color: transparent;
+  caret-color: var(--text);
+}
+
+/* See-through, for the coloured letters under the selection. */
+.claude-md-text.painted::selection {
+  color: transparent;
+  background: rgba(106, 183, 255, 0.3);
 }
 
 .claude-md-backdrop mark {

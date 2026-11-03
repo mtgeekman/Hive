@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { App } from "./App";
 import { type Attached, rememberSent, sentAttached } from "./chat/Attached";
+import { HIGHLIGHT_MAX, languageOfFile } from "./chat/code";
 import chatCss from "./chat/chat.css?raw";
 import { forgetComposers, PASTE_ATTACH_MIN } from "./chat/Composer";
 import { ItemRow } from "./chat/ItemRow";
@@ -393,6 +394,65 @@ describe("item 176: the skills editor", () => {
     expect(fake.calls.filter((c) => c.startsWith("skillSave"))).toEqual([]);
     fireEvent.click(within(region).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(box.value).toBe("echo hi"));
+  });
+
+  describe("a file in colour", () => {
+    /** `path` of a skill of its own, shown as text. */
+    async function shown(path: string, text: string) {
+      fake.skills = [{ scope: "global", name: "code", description: null, folder: "C:\\c", files: ["SKILL.md", path], more: false }];
+      fake.skillFiles["global/code/SKILL.md"] = { text: "# Code", path: "C:\\c\\SKILL.md", version: "1" };
+      fake.skillFiles[`global/code/${path}`] = { text, path: `C:\\c\\${path}`, version: "1" };
+      const region = await pane();
+      fireEvent.click(await within(region).findByRole("button", { name: "code" }));
+      fireEvent.click(await within(region).findByRole("button", { name: path }));
+      const box = (await within(region).findByRole("textbox", { name: `${path} of code` })) as HTMLTextAreaElement;
+      return { box, layer: region.querySelector<HTMLElement>(".claude-md-colors") };
+    }
+
+    test("a .py file is coloured under a clear box, letter for letter what the box holds", async () => {
+      const text = "def run(a):\n    return 'x' # <b>\n";
+      const { box, layer } = await shown("run.py", text);
+      expect(layer?.querySelector(".hljs-keyword")?.textContent).toBe("def");
+      expect(layer?.querySelector("b")).toBeNull();
+      expect(layer?.textContent).toBe(`${text}\n`);
+      expect(box.className).toContain("painted");
+      expect(box.value).toBe(text);
+      expect(rule(notesCss, ".claude-md-text.painted")).toContain("color: transparent");
+      expect(rule(notesCss, ".claude-md-text.painted")).toContain("caret-color: var(--text)");
+    });
+
+    test("typing colours what was typed", async () => {
+      const { box } = await shown("run.py", "a = 1\n");
+      fireEvent.change(box, { target: { value: "import os\n" } });
+      const layer = document.querySelector(".claude-md-colors");
+      expect(layer?.querySelector(".hljs-keyword")?.textContent).toBe("import");
+    });
+
+    test("a file of no language keeps the box's own text, or it could not be read", async () => {
+      const { box, layer } = await shown("notes.txt", "plain words");
+      expect(layer).toBeNull();
+      expect(box.className).not.toContain("painted");
+    });
+
+    test("a file too long to colour keeps the box's own text too", async () => {
+      const { box, layer } = await shown("big.py", "x = 1\n".repeat(HIGHLIGHT_MAX));
+      expect(layer).toBeNull();
+      expect(box.className).not.toContain("painted");
+    });
+
+    test("the layer scrolls with the box", async () => {
+      const { box, layer } = await shown("run.py", "a = 1\n");
+      box.scrollTop = 40;
+      fireEvent.scroll(box);
+      expect(layer!.scrollTop).toBe(40);
+    });
+
+    test("an extension names its language, whatever its case, and a dotfile or a bare name none", () => {
+      expect(languageOfFile("scripts/a.PY")).toBe("python");
+      expect(languageOfFile("a.ps1")).toBe("powershell");
+      expect(languageOfFile("a.tar.yml")).toBe("yaml");
+      for (const none of ["Makefile", ".py", "scripts.py/run", "a.xyz"]) expect(languageOfFile(none)).toBeNull();
+    });
   });
 
   test("the button stands beside a session, not in the Focus view, which has no room for the pane", () => {

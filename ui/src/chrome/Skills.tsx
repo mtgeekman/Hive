@@ -6,6 +6,7 @@
 // on a card arrives here unsaved.
 
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { highlight as inColour, languageOfFile } from "../chat/code";
 import { Markdown } from "../chat/Markdown";
 import { ClaudeMdGrip } from "../chat/PreviewGrip";
 import { CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type Skill, type SkillFile, type SkillScope, type SkillsHeld } from "../generated/core";
@@ -93,6 +94,7 @@ function Editor({ project, name }: { project: string; name: string }) {
   const [highlight, setHighlight] = useState<Highlight | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
+  const colors = useRef<HTMLDivElement>(null);
   const caret = useRef<number | null>(null);
   const open = shown !== null ? (files[shown] ?? null) : null;
   const readOnly = open?.file.scope === "plugin";
@@ -265,6 +267,16 @@ function Editor({ project, name }: { project: string; name: string }) {
   const kept = highlight !== null && highlight.key === shown && !focused ? highlight : null;
   const groups: SkillScope[] = ["project", "global", "plugin"];
   const formatted = open !== null && isMarkdown(open.file.path) && !editing;
+  // The file in colour, drawn under the box, whose own text then goes clear; a file too long to
+  // highlight, or of no language Hive bundles, keeps the box's own text. `inColour` keeps what it
+  // made, so typing only makes the text that changed.
+  const painted = open === null || formatted ? null : inColour(open.draft, languageOfFile(open.file.path));
+  // The layers under the box scroll with it, a file just shown or text just typed included.
+  useLayoutEffect(() => {
+    const top = box.current?.scrollTop ?? 0;
+    if (backdrop.current) backdrop.current.scrollTop = top;
+    if (colors.current) colors.current.scrollTop = top;
+  });
 
   return (
     <section
@@ -382,9 +394,15 @@ function Editor({ project, name }: { project: string; name: string }) {
                     )}
                     {"\n"}
                   </div>
+                  {painted !== null && (
+                    <div ref={colors} className="claude-md-colors mono" aria-hidden="true">
+                      <span className="hljs" dangerouslySetInnerHTML={{ __html: painted }} />
+                      {"\n"}
+                    </div>
+                  )}
                   <textarea
                     ref={box}
-                    className="claude-md-text mono"
+                    className={`claude-md-text mono${painted !== null ? " painted" : ""}`}
                     aria-label={`${open.file.path} of ${open.file.skill}`}
                     value={open.draft}
                     readOnly={readOnly}
@@ -396,6 +414,7 @@ function Editor({ project, name }: { project: string; name: string }) {
                     onSelect={(e) => select(e.currentTarget)}
                     onScroll={(e) => {
                       if (backdrop.current) backdrop.current.scrollTop = e.currentTarget.scrollTop;
+                      if (colors.current) colors.current.scrollTop = e.currentTarget.scrollTop;
                     }}
                     onFocus={() => setFocused(true)}
                     onBlur={() => {
