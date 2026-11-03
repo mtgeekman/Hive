@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use hive_core::claude_md::{ClaudeMd, ClaudeMdKind, EditorState};
-use hive_core::engine::{Choice, LiveState, Outgoing, SiteAnswer, Target};
+use hive_core::engine::{Choice, LiveState, Outgoing, Process, SiteAnswer, Target};
 use hive_core::focus::{Focus, Placement};
 use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
@@ -784,6 +784,40 @@ pub async fn set_mode(hive: Hold<'_>, session: String, mode: String) -> Result<(
 #[tauri::command]
 pub async fn stop_session(hive: Hold<'_>, session: String) -> Result<(), String> {
     hive.engine().stop(&session).await
+}
+
+/// Moves sessions to the Recycle Bin, on the user's own click (item 169). A session whose process
+/// Hive holds, or is starting, is refused here, since a listing can lag it; core refuses the rest.
+#[tauri::command]
+pub async fn delete_sessions(
+    hive: Hold<'_>,
+    key: String,
+    sessions: Vec<String>,
+) -> Result<Overview, String> {
+    for id in &sessions {
+        let up = hive
+            .engine()
+            .state(id)
+            .is_some_and(|live| !matches!(live.process, Process::Asleep));
+        if up {
+            return Err(format!("the session {id} is live, so none were moved"));
+        }
+    }
+    let pids = hive.engine().pids();
+    let files = {
+        let (key, sessions) = (key.clone(), sessions.clone());
+        hive.with_state(move |state| state.sessions_to_move(&key, &sessions, &pids))
+            .await??
+    };
+    let moved = tauri::async_runtime::spawn_blocking(move || hive_platform::recycle(&files))
+        .await
+        .map_err(|e| e.to_string())?;
+    // Read again whether or not it all went: some may have.
+    let overview = hive
+        .with_state(move |state| state.sessions_moved(&key, &sessions))
+        .await?;
+    moved.map_err(|e| e.to_string())?;
+    Ok(overview)
 }
 
 /// Where the session is live by the last listing: the chat opens one live elsewhere read-only,

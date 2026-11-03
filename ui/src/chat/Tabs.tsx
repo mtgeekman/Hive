@@ -103,6 +103,7 @@ export function Tabs({
   const newSession = useHive((s) => s.newSession);
   const setSessionPins = useHive((s) => s.setSessionPins);
   const setSessionHidden = useHive((s) => s.setSessionHidden);
+  const openCleanup = useHive((s) => s.openCleanup);
   const pinned = useHive((s) => s.settings?.pinnedSessions?.[project] ?? NO_IDS);
   const hiddenIds = useHive((s) => s.settings?.hiddenSessions?.[project] ?? NO_IDS);
   const live = useHive((s) => s.live);
@@ -396,6 +397,26 @@ export function Tabs({
               </button>
             </>
           )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenu(null);
+              openCleanup(project, menu.session);
+            }}
+          >
+            Move to the Recycle Bin{"\u2026"}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenu(null);
+              openCleanup(project, null);
+            }}
+          >
+            Clean up sessions{"\u2026"}
+          </button>
         </div>
       )}
     </div>

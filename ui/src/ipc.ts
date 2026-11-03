@@ -254,6 +254,7 @@ export interface Ipc {
   setSessionPins(key: string, sessions: string[]): Promise<Settings>;
   /** Hides or shows a session's tab in a project (item 47); hiding unpins it. */
   setSessionHidden(key: string, session: string, hidden: boolean): Promise<Settings>;
+  deleteSessions(key: string, sessions: string[]): Promise<Overview>;
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
   /**
@@ -408,6 +409,7 @@ export const tauriIpc: Ipc = {
   setFolded: (key, part, folded) => invoke("set_folded", { key, part, folded }),
   setSessionPins: (key, sessions) => invoke("set_session_pins", { key, sessions }),
   setSessionHidden: (key, session, hidden) => invoke("set_session_hidden", { key, session, hidden }),
+  deleteSessions: (key, sessions) => invoke("delete_sessions", { key, sessions }),
   userMessages: (session) => invoke("user_messages", { session }),
   quit: () => invoke("quit"),
   terminalStart: (project, cwd, cols, rows, output) =>

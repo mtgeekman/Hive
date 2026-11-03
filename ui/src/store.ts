@@ -480,6 +480,12 @@ export type HiveStore = {
   setSessionPins(project: string, sessions: string[]): Promise<void>;
   /** Hides or shows a session's tab in a project (item 47); hiding unpins it, pinning shows it. */
   setSessionHidden(project: string, session: string, hidden: boolean): Promise<void>;
+  /** The clean-up dialog's project, and the one session it was opened for, if it was. */
+  cleanup: { project: string; session: string | null } | null;
+  openCleanup(project: string, session: string | null): void;
+  closeCleanup(): void;
+  /** Moves sessions to the Recycle Bin (item 169); what went wrong, or `null`. */
+  deleteSessions(project: string, sessions: string[]): Promise<string | null>;
   /**
    * The preview pane shows `project`'s page at `url`: answers whether `url` is a new address for
    * it, which the page is to be taken to, rather than the one shown before (7b.6 re-review RR4).
@@ -602,7 +608,7 @@ const previewShown = new Map<string, string>();
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
 export function previewCovered(s: HiveStore): boolean {
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null;
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.cleanup !== null;
 }
 
 /** The changes to a CLAUDE.md accepted this run, counted. */
@@ -1202,6 +1208,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     notesFailed: null,
     notesOpen: null,
     commandsOpen: null,
+    cleanup: null,
     claudeMdOpen: null,
     claudeMdDirty: false,
     claudeMdLeaving: false,
@@ -1713,6 +1720,28 @@ export const useHive = create<HiveStore>()((set, get) => {
     closeClaudeMd(discard) {
       if (get().claudeMdDirty && !discard) set({ claudeMdLeaving: true });
       else set({ claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false });
+    },
+    openCleanup(project, session) {
+      set({ cleanup: { project, session } });
+    },
+    closeCleanup() {
+      set({ cleanup: null });
+    },
+    async deleteSessions(project, sessions) {
+      try {
+        takeOverview(await ipc().deleteSessions(project, sessions));
+      } catch (e) {
+        // Some may have gone, which the next overview shows.
+        return errorText(e);
+      }
+      // The one on screen went: the project's newest takes its place, or the hive.
+      const view = get().view;
+      if (view.kind === "session" && sessions.includes(view.session)) {
+        const next = get().overview?.tiles.find((t) => t.key === project)?.sessions[0];
+        if (next) get().openSession(project, next.id);
+        else set({ view: { kind: "hive" } });
+      }
+      return null;
     },
     openCommands(project) {
       set({ commandsOpen: project });

@@ -487,6 +487,77 @@ impl State {
         Ok(self.settings())
     }
 
+    /// What moving `sessions` of project `key` to the Recycle Bin takes (item 169, pillar 1's
+    /// amendment of 2026-11-02), or why they may not go: one that is not this project's, or one
+    /// live here or elsewhere, or any while live status is unknown. Nothing is moved here: the
+    /// shell does that without holding the state, then calls [`State::sessions_moved`].
+    pub fn sessions_to_move(
+        &self,
+        key: &str,
+        sessions: &[String],
+        hive_pids: &HashSet<u32>,
+    ) -> Result<Vec<PathBuf>, String> {
+        let project = self
+            .index
+            .projects
+            .iter()
+            .find(|p| p.key() == key)
+            .ok_or_else(|| format!("there is no project {key}"))?;
+        let projects = self.root.projects();
+        let mut files = Vec::new();
+        for id in sessions {
+            let session = project
+                .sessions
+                .iter()
+                .find(|s| &s.id == id)
+                .ok_or_else(|| format!("this project has no session {id}"))?;
+            match self.whereabouts(id, hive_pids) {
+                Whereabouts::NotLive => {}
+                Whereabouts::Unknown => {
+                    return Err(
+                        "Hive cannot tell yet which sessions are live, so none were moved"
+                            .to_owned(),
+                    );
+                }
+                _ => return Err(format!("the session {id} is live, so none were moved")),
+            }
+            if !session.file.starts_with(&projects) {
+                return Err(format!("the session {id} is not under Claude's projects"));
+            }
+            files.extend(claude_paths::session_files(&session.file));
+        }
+        Ok(files)
+    }
+
+    /// After a move to the Recycle Bin, whole or not: lets go of what Hive kept for those sessions
+    /// and reads what is there now.
+    pub fn sessions_moved(&mut self, key: &str, sessions: &[String]) -> Overview {
+        for id in sessions {
+            self.cache.remove(id);
+        }
+        let saved = self.settings.change(|s| {
+            if let Some(ids) = s.hidden_sessions.get_mut(key) {
+                ids.retain(|id| !sessions.contains(id));
+                if ids.is_empty() {
+                    s.hidden_sessions.remove(key);
+                }
+            }
+            if let Some(pins) = s.pinned_sessions.get_mut(key) {
+                pins.retain(|id| !sessions.contains(id));
+                if pins.is_empty() {
+                    s.pinned_sessions.remove(key);
+                }
+            }
+        });
+        // Only pins and hidden tabs of sessions now gone, right for this run and harmless if read
+        // again: the move has happened, so this does not fail it.
+        if let Err(e) = saved {
+            eprintln!("hive: the settings were not saved after moving sessions: {e}");
+        }
+        let _ = self.rescan();
+        self.overview()
+    }
+
     /// Hides or shows a session's tab in a project (Phase 7b.8, item 47); hiding a pinned tab
     /// unpins it. Refused for a key that names no project or an empty id. The change holds for
     /// this run even when the file cannot be written, which the error says.

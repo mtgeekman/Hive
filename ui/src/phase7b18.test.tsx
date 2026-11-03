@@ -11,12 +11,13 @@ import { ItemRow } from "./chat/ItemRow";
 import { clockTime } from "./chat/format";
 import { SentRow } from "./chat/LiveRows";
 import { RowTime } from "./chat/RowTime";
+import { CleanupDialog, olderThan } from "./chrome/Cleanup";
 import { ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
 import notesCss from "./chrome/notes.css?raw";
 import { createFake, type Fake } from "./fake";
-import { CLAUDE_MD_WIDTH_DEFAULT, type SentPrompt, TEXT_MAX_BYTES } from "./generated/core";
+import { CLAUDE_MD_WIDTH_DEFAULT, type SentPrompt, type SessionSummary, TEXT_MAX_BYTES } from "./generated/core";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { previewCovered, useHive } from "./store";
 import { findTile } from "./testTiles";
 import { unsavedWords } from "./hive/fade";
 
@@ -37,7 +38,10 @@ beforeEach(async () => {
   });
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 /** The block of one selector in a stylesheet. */
 function rule(css: string, selector: string): string {
@@ -227,6 +231,64 @@ describe("item 168: a live process with no session behind it", () => {
     expect(tile.querySelector(".tile-state.live")?.getAttribute("title")).toBe("1 live with no saved session");
     fireEvent.keyDown(tile, { key: "f" });
     expect(await screen.findByText(/1 live with no saved session/)).toBeDefined();
+  });
+});
+
+describe("item 169: cleaning up sessions", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const NOW = 1_800_000_000_000;
+  const session = (id: string, days: number, live = "notLive") =>
+    ({ id, title: id, lastPrompt: null, modifiedMs: NOW - days * DAY, live }) as SessionSummary;
+  const SESSIONS = [session("new", 1), session("month", 40), session("year", 400), session("live-old", 400, "idle"), session("unknown-old", 400, "unknown")];
+
+  test("older than picks by age, and never a live one or one of unknown state", () => {
+    expect(olderThan(SESSIONS, 30, NOW)).toEqual(["month", "year"]);
+    expect(olderThan(SESSIONS, 90, NOW)).toEqual(["year"]);
+    expect(olderThan(SESSIONS, 30, NOW + 365 * DAY)).toEqual(["new", "month", "year"]);
+  });
+
+  function open(session: string | null) {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    act(() => useHive.setState({ cleanup: { project: PROJECT, session } }));
+    render(<CleanupDialog project={PROJECT} sessions={SESSIONS} />);
+    return screen.getByRole("dialog", { name: "Clean up sessions" });
+  }
+
+  test("opened for one session it picks that one, and sends only what is picked", async () => {
+    const dialog = open("new");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move 1 to the Recycle Bin" }));
+    await waitFor(() => expect(fake.calls).toContain(`deleteSessions ${PROJECT} new`));
+    await waitFor(() => expect(useHive.getState().cleanup).toBeNull());
+  });
+
+  test("opened for the project it picks those past 30 days; an age picks again", () => {
+    const dialog = open(null);
+    expect(within(dialog).getByRole("button", { name: "Move 2 to the Recycle Bin" })).toBeDefined();
+    fireEvent.click(within(dialog).getByRole("button", { name: "90 days" }));
+    expect(within(dialog).getByRole("button", { name: "Move 1 to the Recycle Bin" })).toBeDefined();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Pick none" }));
+    expect((within(dialog).getByRole("button", { name: "Move 0 to the Recycle Bin" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test("a live session cannot be picked, and one that goes live after being picked does not go", () => {
+    const dialog = open("live-old");
+    const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes[3]!.disabled).toBe(true);
+    expect(boxes[3]!.checked).toBe(false);
+    expect(within(dialog).getByRole("button", { name: "Move 0 to the Recycle Bin" })).toBeDefined();
+  });
+
+  test("a refusal stays in the dialog and says why", async () => {
+    setIpc({ ...fake, deleteSessions: async () => Promise.reject(new Error("the session is live")) } as never);
+    const dialog = open("new");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move 1 to the Recycle Bin" }));
+    expect(await within(dialog).findByText(/the session is live/)).toBeDefined();
+    expect(useHive.getState().cleanup).not.toBeNull();
+  });
+
+  test("it covers the preview page, which draws over anything Hive does", () => {
+    act(() => useHive.setState({ cleanup: { project: PROJECT, session: null } }));
+    expect(previewCovered(useHive.getState())).toBe(true);
   });
 });
 

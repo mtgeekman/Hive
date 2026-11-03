@@ -133,6 +133,7 @@ fn main() {
                 commands::set_mode,
                 commands::stop_session,
                 commands::whereabouts,
+                commands::delete_sessions,
                 commands::pick_folder,
                 commands::quit,
                 commands::follow_session,

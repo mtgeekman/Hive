@@ -139,6 +139,9 @@ export function App() {
         // The CLAUDE.md editor goes first, asking when it holds changes; but beside a session, Esc
         // in the message box still stops a turn.
         useHive.getState().closeClaudeMd(false);
+      } else if (e.key === "Escape" && useHive.getState().cleanup !== null && !paletteOpen && !e.defaultPrevented) {
+        // Over the window, as the commands dialog is, and opened from over a session.
+        useHive.getState().closeCleanup();
       } else if (e.key === "Escape" && useHive.getState().commandsOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // The commands dialog sits over the window (Phase 7b.8, item 48): it goes first.
         useHive.getState().closeCommands();

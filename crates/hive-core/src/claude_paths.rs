@@ -47,6 +47,17 @@ impl ClaudeRoot {
     }
 }
 
+/// What moving a session away takes (item 169): its transcript and, if there is one, the folder
+/// of its own beside it, which holds its subagents' transcripts and its tools' large results.
+pub fn session_files(transcript: &Path) -> Vec<PathBuf> {
+    let folder = transcript.with_extension("");
+    let mut files = vec![transcript.to_path_buf()];
+    if folder.is_dir() {
+        files.push(folder);
+    }
+    files
+}
+
 /// Where a session's subagents' transcripts are: `<session>.jsonl`'s `<session>/subagents/`,
 /// each `agent-<id>.jsonl` beside an `agent-<id>.meta.json` that names the tool call that
 /// started it (`toolUseId`; every tested version).

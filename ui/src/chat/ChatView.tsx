@@ -12,6 +12,7 @@ import { Composer } from "./Composer";
 import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
 import { ClaudeMdPane } from "../chrome/ClaudeMd";
+import { CleanupDialog } from "../chrome/Cleanup";
 import { CommandsDialog } from "../chrome/Commands";
 import { Tip } from "../chrome/Tip";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
@@ -191,6 +192,7 @@ export function ChatView() {
           <Transcript key={view.session} session={view.session} root={root} />
           {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
           <NotesPanel project={view.project} name={tile?.name ?? folderName(view.project)} />
+          <CleanupDialog project={view.project} sessions={tile?.sessions ?? []} />
           <CommandsDialog project={view.project} name={tile?.name ?? folderName(view.project)} />
         </div>
         <SearchBar session={view.session} />
