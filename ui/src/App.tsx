@@ -135,6 +135,9 @@ export function App() {
         // finds them all (Phase 7b.4).
         e.preventDefault();
         if (view.kind === "session" && !paletteOpen) useHive.getState().openSearch(view.session);
+      } else if (e.key === "Escape" && useHive.getState().contextList !== null && !paletteOpen && !e.defaultPrevented) {
+        // A context list's dialog sits over the window, opened from the right panel.
+        useHive.getState().closeContextList();
       } else if (e.key === "Escape" && useHive.getState().cleanup !== null && !paletteOpen && !e.defaultPrevented) {
         // Over the window, and over a pane beside a session: it goes first.
         useHive.getState().closeCleanup();

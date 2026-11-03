@@ -2113,6 +2113,63 @@
   padding-left: 14px;
 }
 
+.context-details {
+  margin-left: 10px;
+}
+
+/* A list of the breakdown whole (item 184). */
+.dialog.context-dialog {
+  width: min(860px, calc(100vw - 32px));
+}
+
+.context-dialog-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.context-dialog-bar .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.context-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.context-table th {
+  position: sticky;
+  top: 0;
+  padding: 4px 8px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-faint);
+  background: var(--panel);
+}
+
+.context-table td {
+  padding: 4px 8px;
+  vertical-align: top;
+  border-top: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+
+.context-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.context-table tr.deferred td {
+  color: var(--text-faint);
+}
+
+.context-path {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
 .context-row {
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) auto 44px;

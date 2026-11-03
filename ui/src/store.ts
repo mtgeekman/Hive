@@ -254,6 +254,10 @@ export type HiveStore = {
   usageFresh: boolean;
   /** What fills each session's context, as its process last said (Phase 7b.3). */
   contexts: Record<string, ContextBreakdown>;
+  /** The Context breakdown's list open whole in a dialog (item 184). */
+  contextList: { session: string; list: ContextList } | null;
+  openContextList(session: string, list: ContextList): void;
+  closeContextList(): void;
   /** Asks the session's running process what fills its context; rejects with why it cannot. */
   readContext(session: string): Promise<void>;
   /** Turns Remote Control on or off for a session's running process; listed on claude.ai by its project and name. */
@@ -620,8 +624,11 @@ const previewShown = new Map<string, string>();
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
 export function previewCovered(s: HiveStore): boolean {
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.cleanup !== null;
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.cleanup !== null || s.contextList !== null;
 }
+
+/** A list of the Context breakdown that opens whole (item 184). */
+export type ContextList = "skills" | "memoryFiles" | "mcpTools" | "agents";
 
 /** The changes to a CLAUDE.md accepted this run, counted. */
 let claudeMdEdits = 0;
@@ -1290,6 +1297,13 @@ export const useHive = create<HiveStore>()((set, get) => {
     image: null,
     usageFresh: false,
     contexts: {},
+    contextList: null,
+    openContextList(session, list) {
+      set({ contextList: { session, list } });
+    },
+    closeContextList() {
+      set({ contextList: null });
+    },
     patches: {},
     expanded: {},
     places: {},
@@ -1415,6 +1429,8 @@ export const useHive = create<HiveStore>()((set, get) => {
             if (now.claudeMdOpen !== null && now.view !== before.view && viewProject(now.view) !== now.claudeMdOpen) set({ claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false });
             // The skills pane stands only beside a session of its project; what it held waits too.
             if (now.skillsOpen !== null && now.view !== before.view && (now.view.kind !== "session" || viewProject(now.view) !== now.skillsOpen)) set({ skillsOpen: null, skillsDirty: false, skillsLeaving: false });
+            // So does a context list's dialog, with its session.
+            if (now.contextList !== null && now.view !== before.view && (now.view.kind !== "session" || now.view.session !== now.contextList.session)) set({ contextList: null });
             // The clean-up dialog goes with its project, or it would hold the next one's preview hidden.
             if (now.cleanup !== null && now.view !== before.view && (now.view.kind !== "session" || viewProject(now.view) !== now.cleanup.project)) set({ cleanup: null });
             // So does a session's search, when another view shows.

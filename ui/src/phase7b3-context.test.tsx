@@ -22,7 +22,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-const part = (name: string, tokens: number, kind = "used") => ({ name, tokens, kind });
+const part = (name: string, tokens: number, kind = "used") => ({ name, tokens, kind, group: null, path: null });
 
 function breakdown(messages: number): ContextBreakdown {
   return {

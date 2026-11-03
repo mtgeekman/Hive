@@ -281,6 +281,9 @@ pub struct ContextMemoryFile {
     pub path: String,
     #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub tokens: u64,
+    /// `Project`, `User` and the like, as p42 recorded it (item 184).
+    #[serde(default, rename = "type", deserialize_with = "crate::json::or_none")]
+    pub kind: Option<String>,
 }
 
 /// An MCP tool in the context. One not loaded costs no tokens until it is asked for.
@@ -291,6 +294,13 @@ pub struct ContextMcpTool {
     pub tokens: u64,
     #[serde(default, rename = "isLoaded")]
     pub is_loaded: Option<bool>,
+    /// The server it comes from, as p42 recorded it (item 184).
+    #[serde(
+        default,
+        rename = "serverName",
+        deserialize_with = "crate::json::or_none"
+    )]
+    pub server_name: Option<String>,
 }
 
 /// A custom agent listed in the context.
@@ -300,6 +310,9 @@ pub struct ContextAgent {
     pub agent_type: String,
     #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub tokens: u64,
+    /// Where it is defined, `flagSettings` and the like, as p42 recorded it (item 184).
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub source: Option<String>,
 }
 
 /// One of the CLI's parts of the context: the system prompt, its tools, skills, messages, the
@@ -346,6 +359,12 @@ pub struct ListedSkill {
     pub name: String,
     #[serde(default, deserialize_with = "crate::json::null_as_default")]
     pub tokens: u64,
+    /// `built-in`, `projectSettings` and the like, and the file, as p34 on 2.1.316 recorded them
+    /// (item 184); a built-in skill has no path.
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub source: Option<String>,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

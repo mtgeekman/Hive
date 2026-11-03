@@ -834,6 +834,11 @@ pub struct ContextPart {
     /// `used`, `deferred` (tools loaded only when asked for), `buffer` or `free`, as the CLI
     /// says; `used` when it says nothing.
     pub kind: String,
+    /// What the CLI says it belongs to, where it does (item 184): an MCP tool's server, a skill's
+    /// or an agent's source, a memory file's type.
+    pub group: Option<String>,
+    /// A skill's file, where the CLI gives one.
+    pub path: Option<String>,
 }
 
 impl ContextBreakdown {
@@ -843,6 +848,8 @@ impl ContextBreakdown {
             name: name.to_owned(),
             tokens,
             kind: "used".to_owned(),
+            group: None,
+            path: None,
         };
         let largest_first = |mut parts: Vec<ContextPart>| {
             parts.sort_by_key(|p| std::cmp::Reverse(p.tokens));
@@ -869,9 +876,8 @@ impl ContextBreakdown {
                 .categories
                 .iter()
                 .map(|c| ContextPart {
-                    name: c.name.clone(),
-                    tokens: c.tokens,
                     kind: c.kind.clone().unwrap_or_else(|| "used".to_owned()),
+                    ..part(&c.name, c.tokens)
                 })
                 .collect(),
             messages: largest_first(messages),
@@ -880,14 +886,21 @@ impl ContextBreakdown {
                     .skills
                     .listed
                     .iter()
-                    .map(|s| part(&s.name, s.tokens))
+                    .map(|s| ContextPart {
+                        group: s.source.clone(),
+                        path: s.path.clone(),
+                        ..part(&s.name, s.tokens)
+                    })
                     .collect(),
             ),
             memory_files: largest_first(
                 usage
                     .memory_files
                     .iter()
-                    .map(|f| part(&f.path, f.tokens))
+                    .map(|f| ContextPart {
+                        group: f.kind.clone(),
+                        ..part(&f.path, f.tokens)
+                    })
                     .collect(),
             ),
             mcp_tools: largest_first(
@@ -895,14 +908,14 @@ impl ContextBreakdown {
                     .mcp_tools
                     .iter()
                     .map(|t| ContextPart {
-                        name: t.name.clone(),
-                        tokens: t.tokens,
                         // Loaded only when asked for, as the CLI's deferred tools are.
                         kind: if t.is_loaded == Some(false) {
                             "deferred".to_owned()
                         } else {
                             "used".to_owned()
                         },
+                        group: t.server_name.clone(),
+                        ..part(&t.name, t.tokens)
                     })
                     .collect(),
             ),
@@ -910,7 +923,10 @@ impl ContextBreakdown {
                 usage
                     .agents
                     .iter()
-                    .map(|a| part(&a.agent_type, a.tokens))
+                    .map(|a| ContextPart {
+                        group: a.source.clone(),
+                        ..part(&a.agent_type, a.tokens)
+                    })
                     .collect(),
             ),
             read_ms,

@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import type { ContextBreakdown, ContextPart, LiveState } from "../generated/core";
 import { errorText } from "../ipc";
-import { useHive } from "../store";
+import { type ContextList, useHive } from "../store";
+import { LISTS } from "./ContextDialog";
 import { tokens } from "./format";
 
 /** A part's share of the context's room, in words: "1.5%", "<0.1%". */
@@ -117,23 +118,30 @@ function Breakdown({ breakdown }: { breakdown: ContextBreakdown }) {
           </li>
         ))}
       </ul>
-      <Listed name="Skills listed" label="The skills listed" items={breakdown.skills} max={max} />
-      <Listed name="Memory files" label="The memory files" items={breakdown.memoryFiles} max={max} />
-      <Listed name="MCP tools" label="The MCP tools" items={breakdown.mcpTools} max={max} />
-      <Listed name="Agents" label="The agents" items={breakdown.agents} max={max} />
+      <Listed session={breakdown.session} list="skills" label="The skills listed" items={breakdown.skills} max={max} />
+      <Listed session={breakdown.session} list="memoryFiles" label="The memory files" items={breakdown.memoryFiles} max={max} />
+      <Listed session={breakdown.session} list="mcpTools" label="The MCP tools" items={breakdown.mcpTools} max={max} />
+      <Listed session={breakdown.session} list="agents" label="The agents" items={breakdown.agents} max={max} />
     </>
   );
 }
 
-/** A list the breakdown names and folds, shown only when it has anything in it. */
-function Listed({ name, label, items, max }: { name: string; label: string; items: ContextPart[]; max: number }) {
+/** A list the breakdown names and folds, shown only when it has anything in it; Details opens it whole. */
+function Listed({ session, list, label, items, max }: { session: string; list: ContextList; label: string; items: ContextPart[]; max: number }) {
   const [open, setOpen] = useState(false);
+  const openContextList = useHive((s) => s.openContextList);
   if (items.length === 0) return null;
+  const name = LISTS[list].title;
   return (
     <div className="context-listed">
       <button type="button" className="panel-more" aria-expanded={open} onClick={() => setOpen(!open)}>
         {name} ({items.length})
       </button>
+      <Tip text={`${name} whole, with a filter and what the CLI says of each`}>
+        <button type="button" className="panel-more context-details" aria-label={`Details: ${name}`} onClick={() => openContextList(session, list)}>
+          Details
+        </button>
+      </Tip>
       {open && (
         <ul className="context-sub" aria-label={label}>
           {items.map((item, i) => (

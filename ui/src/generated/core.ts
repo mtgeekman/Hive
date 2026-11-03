@@ -674,7 +674,16 @@ export type ContextPart = { name: string, tokens: number,
  * `used`, `deferred` (tools loaded only when asked for), `buffer` or `free`, as the CLI
  * says; `used` when it says nothing.
  */
-kind: string, };
+kind: string, 
+/**
+ * What the CLI says it belongs to, where it does (item 184): an MCP tool's server, a skill's
+ * or an agent's source, a memory file's type.
+ */
+group: string | null, 
+/**
+ * A skill's file, where the CLI gives one.
+ */
+path: string | null, };
 
 export type Index = { 
 /**

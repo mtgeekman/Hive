@@ -338,6 +338,41 @@ fn a_contexts_memory_files_mcp_tools_and_agents_read_as_p42_recorded() {
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0].name, "probe-helper");
     assert!(agents[0].tokens > 0);
+
+    // Item 184: what the CLI says of each, as p42 recorded it.
+    assert_eq!(memory[0].group.as_deref(), Some("Project"));
+    assert_eq!(tools[0].group.as_deref(), Some("hive-slow"));
+    assert_eq!(agents[0].group.as_deref(), Some("flagSettings"));
+}
+
+/// Item 184: a listed skill's source and file, as p34 on 2.1.316 recorded them; a built-in skill
+/// has no file, and a field of another shape reads as none while the rest still reads.
+#[test]
+fn a_listed_skills_source_and_file_read_as_recorded() {
+    let usage: hive_protocol::control::ContextUsage = serde_json::from_value(json!({
+        "totalTokens": 5, "maxTokens": 10,
+        "skills": {"skillFrontmatter": [
+            {"name": "hive-probe", "source": "projectSettings", "path": "E:\\p\\.claude\\skills\\hive-probe\\SKILL.md", "tokens": 29},
+            {"name": "dataviz", "source": "built-in", "tokens": 482},
+            {"name": "odd", "source": 7, "tokens": 3}
+        ]}
+    }))
+    .unwrap();
+    let breakdown = ContextBreakdown::read("s", &usage, 1);
+    let by = |name: &str| {
+        breakdown
+            .skills
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by("hive-probe").group.as_deref(), Some("projectSettings"));
+    assert!(by("hive-probe").path.unwrap().ends_with("SKILL.md"));
+    assert_eq!(by("dataviz").group.as_deref(), Some("built-in"));
+    assert_eq!(by("dataviz").path, None);
+    assert_eq!(by("odd").group, None);
+    assert_eq!(by("odd").tokens, 3);
 }
 
 /// Item 116: p34's lists were empty, so an older recording, or a version that drops them, reads as

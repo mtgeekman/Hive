@@ -398,7 +398,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     async readContext(session) {
       calls.push(`readContext ${session}`);
       if (states.get(session)?.process.kind !== "live") throw "The session has no process running.";
-      const part = (name: string, tokens: number, kind = "used") => ({ name, tokens, kind });
+      const part = (name: string, tokens: number, kind = "used", group: string | null = null, path: string | null = null) => ({ name, tokens, kind, group, path });
       const breakdown: ContextBreakdown = {
         session,
         total: 24_436,
@@ -414,10 +414,10 @@ export function createFakeLive(options: LiveOptions): FakeLive {
           part("Free space", 942_564, "free"),
         ],
         messages: [part("Attachments", 3800), part("Claude's replies", 7), part("Your messages", 6)],
-        skills: [part("dataviz", 482), part("claude-api", 361), part("code-review", 331)],
-        memoryFiles: [part("CLAUDE.md", 1240), part(".claude/rules/style.md", 310)],
-        mcpTools: [part("mcp__wiki__read_page", 180), part("mcp__wiki__search", 0, "deferred")],
-        agents: [part("reviewer", 25)],
+        skills: [part("dataviz", 482, "used", "built-in"), part("claude-api", 361, "used", "built-in"), part("code-review", 331, "used", "userSettings", "C:\\Users\\you\\.claude\\skills\\code-review\\SKILL.md")],
+        memoryFiles: [part("CLAUDE.md", 1240, "used", "Project"), part(".claude/rules/style.md", 310, "used", "Project")],
+        mcpTools: [part("mcp__wiki__read_page", 180, "used", "wiki"), part("mcp__wiki__search", 0, "deferred", "wiki")],
+        agents: [part("reviewer", 25, "used", "projectSettings")],
         readMs: Date.now(),
       };
       setTimeout(() => contextHandlers.forEach((h) => h(breakdown)), 0);

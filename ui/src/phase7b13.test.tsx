@@ -486,7 +486,7 @@ describe("item 113: a call that never answers holds its queue for 30 s at most",
 });
 
 describe("item 116: what else fills the context", () => {
-  const part = (name: string, tokens: number, kind = "used") => ({ name, tokens, kind });
+  const part = (name: string, tokens: number, kind = "used") => ({ name, tokens, kind, group: null, path: null });
   const breakdown = (more: Partial<ContextBreakdown>): ContextBreakdown => ({
     session: "cinder-s0",
     total: 100,

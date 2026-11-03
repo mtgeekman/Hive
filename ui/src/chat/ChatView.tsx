@@ -13,6 +13,7 @@ import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
 import { ClaudeMdPane } from "../chrome/ClaudeMd";
 import { CleanupDialog } from "../chrome/Cleanup";
+import { ContextDialog } from "./ContextDialog";
 import { CommandsDialog } from "../chrome/Commands";
 import { SkillsPane } from "../chrome/Skills";
 import { Tip } from "../chrome/Tip";
@@ -194,6 +195,7 @@ export function ChatView() {
           <Transcript key={view.session} session={view.session} root={root} />
           {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
           <NotesPanel project={view.project} name={tile?.name ?? folderName(view.project)} />
+          <ContextDialog session={view.session} />
           <CleanupDialog project={view.project} sessions={tile?.sessions ?? []} />
           <CommandsDialog project={view.project} name={tile?.name ?? folderName(view.project)} />
         </div>
