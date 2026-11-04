@@ -250,6 +250,8 @@ export function sampleOverview(now: number, count: number): Overview {
     tiles.push({
       key: `E:\\dev\\${name}`,
       name,
+      alias: null,
+      parent: null,
       path: `E:\\dev\\${name}`,
       cell: cells[i]!,
       hue: hue(name),
@@ -766,6 +768,24 @@ export function createFake(options: FakeOptions = {}): Fake {
         if (other) other.cell = tile.cell;
         tile.cell = cell;
       }
+      return served();
+    },
+    async setAlias(key, alias) {
+      fake.calls.push(`setAlias ${key} ${alias}`);
+      const tile = fake.state.tiles.find((t) => t.key === key);
+      if (!tile) throw `there is no project ${key}`;
+      const name = alias?.trim() || null;
+      tile.alias = name;
+      tile.name = name ?? key.split("\\").pop()!;
+      return served();
+    },
+    async setParent(key, parent) {
+      fake.calls.push(`setParent ${key} ${parent}`);
+      const tile = fake.state.tiles.find((t) => t.key === key);
+      if (!tile) throw `there is no project ${key}`;
+      if (parent !== null && fake.state.tiles.some((t) => t.parent === key)) throw "this project has sub-projects, so it cannot go inside another";
+      tile.parent = parent;
+      if (parent !== null) tile.cell = fake.state.tiles.find((t) => t.key === parent)!.cell;
       return served();
     },
     async setPinned(key, pinned) {

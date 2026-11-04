@@ -56,11 +56,13 @@ pub fn spiral(center: Cell) -> impl Iterator<Item = Cell> {
 }
 
 impl LayoutStore {
+    /// The projects with a tile of their own: not hidden, and no sub-project shown inside another
+    /// (item 178), which holds no cell.
     fn shown<'a>(&self, present: &[&'a str]) -> Vec<&'a str> {
         present
             .iter()
             .copied()
-            .filter(|p| !self.is_hidden(p))
+            .filter(|p| !self.is_hidden(p) && self.parent_of(p, present).is_none())
             .collect()
     }
 

@@ -18,6 +18,7 @@ export const PREVIEW_WIDTH_MIN = 100;
 export const PREVIEW_WIDTH_MAX = 900;
 export const PREVIEW_WIDTH_DEFAULT = 450;
 export const CLAUDE_MD_WIDTH_DEFAULT = 460;
+export const ALIAS_MAX = 60;
 export const FILE_PANE_HEIGHT_MIN = 80;
 export const FILE_PANE_HEIGHT_MAX = 1200;
 export const FILE_PANE_HEIGHT_DEFAULT = 240;
@@ -795,7 +796,20 @@ export type Tile = {
 /**
  * [`Project::key`]: what the layout and the commands name the project by.
  */
-key: string, name: string, path: string | null, cell: Cell, 
+key: string, 
+/**
+ * The name the user gave it, else its folder's.
+ */
+name: string, 
+/**
+ * The name the user gave it, if any (item 179).
+ */
+alias: string | null, 
+/**
+ * The project it shows inside as a sub-project (item 178); it then has no tile of its own,
+ * and `cell` is its parent's.
+ */
+parent: string | null, path: string | null, cell: Cell, 
 /**
  * 0 to 359, stable for a key.
  */

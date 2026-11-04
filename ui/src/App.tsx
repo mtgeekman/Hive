@@ -11,6 +11,7 @@ import { ChatView } from "./chat/ChatView";
 import { ImageViewer } from "./chat/Images";
 import { LinkMenu } from "./chat/LinkMenu";
 import { Rail } from "./chat/Rail";
+import { ProjectDialog } from "./chrome/ProjectDialog";
 import { type HiveStore, projectName, useHive } from "./store";
 import { matches, terminalKey } from "./terminal/shortcut";
 import { TerminalDock } from "./terminal/TerminalDock";
@@ -135,6 +136,9 @@ export function App() {
         // finds them all (Phase 7b.4).
         e.preventDefault();
         if (view.kind === "session" && !paletteOpen) useHive.getState().openSearch(view.session);
+      } else if (e.key === "Escape" && useHive.getState().projectDialog !== null && !paletteOpen && !e.defaultPrevented) {
+        // A project's Rename or Place dialog sits over every view.
+        useHive.getState().closeProjectDialog();
       } else if (e.key === "Escape" && useHive.getState().contextList !== null && !paletteOpen && !e.defaultPrevented) {
         // A context list's dialog sits over the window, opened from the right panel.
         useHive.getState().closeContextList();
@@ -204,6 +208,7 @@ export function App() {
       {paletteOpen && <Palette />}
       {settingsOpen && <SettingsPage />}
       <ImageViewer />
+      <ProjectDialog />
       {closeAsked && (
         <div className="dialog-backdrop">
           <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-title">

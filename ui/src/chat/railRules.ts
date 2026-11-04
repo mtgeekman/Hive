@@ -16,11 +16,15 @@ export type Sections = { pinned: Tile[]; live: Tile[]; rest: Tile[] };
  * shows once, a pinned one in the pinned section whatever it is doing. The live and the rest are
  * each most recently active first.
  */
-export function railSections(tiles: Tile[], pinned: string[], waiting: Set<string>): Sections {
+export function railSections(all: Tile[], pinned: string[], waiting: Set<string>): Sections {
+  // A sub-project goes under its project, not in a section (item 178), and its life is its project's.
+  const tiles = all.filter((t) => !t.parent);
+  const subs = subProjects(all);
   const byKey = new Map(tiles.map((t) => [t.key, t]));
   const pins = new Set(pinned);
   const others = tiles.filter((t) => !pins.has(t.key)).sort((a, b) => b.lastActiveMs - a.lastActiveMs);
-  const live = (t: Tile) => t.live > 0 || waiting.has(t.key);
+  const alive = (t: Tile) => t.live > 0 || waiting.has(t.key);
+  const live = (t: Tile) => alive(t) || (subs.get(t.key) ?? []).some(alive);
   return {
     pinned: pinned.flatMap((key) => byKey.get(key) ?? []),
     live: others.filter(live),
@@ -44,13 +48,23 @@ export function keepPlaces(now: Sections, held: Sections | null): Sections {
   return { pinned: keep(held.pinned, now.pinned), live: keep(held.live, now.live), rest: keep(held.rest, now.rest) };
 }
 
+/** Each project's sub-projects (item 178), most recently active first. */
+export function subProjects(tiles: Tile[]): Map<string, Tile[]> {
+  const subs = new Map<string, Tile[]>();
+  for (const t of tiles) if (t.parent) subs.set(t.parent, [...(subs.get(t.parent) ?? []), t]);
+  for (const list of subs.values()) list.sort((a, b) => b.lastActiveMs - a.lastActiveMs);
+  return subs;
+}
+
 /**
  * The sections with only the projects whose names match `query` as Ctrl K matches them (its
  * letters in order), each section keeping its order (Phase 7b.5). A blank query keeps them all.
  */
-export function filterSections(sections: Sections, query: string): Sections {
+export function filterSections(sections: Sections, query: string, subs: Map<string, Tile[]> = new Map()): Sections {
   if (query.trim() === "") return sections;
-  const keep = (list: Tile[]) => list.filter((t) => score(query, t.name) !== null);
+  // A project stays when it, or one of its sub-projects, matches.
+  const matches = (t: Tile) => score(query, t.name) !== null || (subs.get(t.key) ?? []).some((s) => score(query, s.name) !== null);
+  const keep = (list: Tile[]) => list.filter(matches);
   return { pinned: keep(sections.pinned), live: keep(sections.live), rest: keep(sections.rest) };
 }
 

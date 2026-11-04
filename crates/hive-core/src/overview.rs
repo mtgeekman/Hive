@@ -41,7 +41,13 @@ pub struct Overview {
 pub struct Tile {
     /// [`Project::key`]: what the layout and the commands name the project by.
     pub key: String,
+    /// The name the user gave it, else its folder's.
     pub name: String,
+    /// The name the user gave it, if any (item 179).
+    pub alias: Option<String>,
+    /// The project it shows inside as a sub-project (item 178); it then has no tile of its own,
+    /// and `cell` is its parent's.
+    pub parent: Option<String>,
     pub path: Option<String>,
     pub cell: Cell,
     /// 0 to 359, stable for a key.
@@ -272,17 +278,22 @@ pub fn build(
     let by_key: HashMap<&str, &Project> = index.projects.iter().map(|p| (p.key(), p)).collect();
     let mut tiles = Vec::new();
     let mut hidden = Vec::new();
-    for key in present(index) {
+    let keys = present(index);
+    for &key in &keys {
         let project = by_key[key];
         if layout.is_hidden(key) {
             hidden.push(HiddenProject {
                 key: key.to_owned(),
-                name: project_name(project),
+                name: layout
+                    .alias(key)
+                    .map_or_else(|| project_name(project), str::to_owned),
                 path: project.path.clone(),
             });
             continue;
         }
-        let Some(cell) = layout.layout().projects.get(key).and_then(|p| p.cell) else {
+        let parent = layout.parent_of(key, &keys);
+        let placed = parent.unwrap_or(key);
+        let Some(cell) = layout.layout().projects.get(placed).and_then(|p| p.cell) else {
             continue;
         };
         let mut sessions: Vec<SessionSummary> = project
@@ -298,9 +309,12 @@ pub fn build(
             .collect();
         sessions.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
         let (live, busy, unsaved) = listing.project(key);
+        let alias = layout.alias(key).map(str::to_owned);
         tiles.push(Tile {
             key: key.to_owned(),
-            name: project_name(project),
+            name: alias.clone().unwrap_or_else(|| project_name(project)),
+            alias,
+            parent: parent.map(str::to_owned),
             path: project.path.clone(),
             cell,
             hue: hue(key),

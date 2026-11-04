@@ -1,0 +1,202 @@
+//! Phase 7b.19 in core: the nineteenth dogfooding batch.
+
+use std::fs;
+
+use hive_core::claude_paths::ClaudeRoot;
+use hive_core::layout::{ALIAS_MAX, LAYOUT_VERSION};
+use hive_core::overview::{Overview, Tile};
+use hive_core::state::State;
+
+struct Root {
+    tmp: tempfile::TempDir,
+}
+
+/// Three projects, `E:\a` newest and `E:\c` oldest.
+impl Root {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+        let r = Self { tmp };
+        for (folder, cwd, id, age) in [
+            ("E--a", "E:\\\\a", "11111111-1111-4111-8111-111111111111", 0),
+            ("E--b", "E:\\\\b", "22222222-2222-4222-8222-222222222222", 1),
+            ("E--c", "E:\\\\c", "33333333-3333-4333-8333-333333333333", 2),
+        ] {
+            let dir = r.tmp.path().join("claude/projects").join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            let line = format!(
+                r#"{{"type":"user","uuid":"u","parentUuid":null,"isSidechain":false,"cwd":"{cwd}","timestamp":"2026-11-0{}T00:00:00Z","message":{{"role":"user","content":"hello"}}}}"#,
+                3 - age
+            );
+            let file = dir.join(format!("{id}.jsonl"));
+            fs::write(&file, format!("{line}\n")).unwrap();
+            let when = std::time::SystemTime::now() - std::time::Duration::from_secs(age * 3600);
+            fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+        }
+        r
+    }
+
+    fn open(&self) -> State {
+        State::open(
+            ClaudeRoot::at(self.tmp.path().join("claude")),
+            &self.tmp.path().join("Hive"),
+        )
+    }
+
+    fn layout(&self) -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(self.tmp.path().join("Hive/layout.json")).unwrap())
+            .unwrap()
+    }
+}
+
+const A: &str = "E:\\a";
+const B: &str = "E:\\b";
+const C: &str = "E:\\c";
+
+fn tile<'a>(overview: &'a Overview, key: &str) -> &'a Tile {
+    overview.tiles.iter().find(|t| t.key == key).unwrap()
+}
+
+/// Item 179.
+#[test]
+fn a_project_takes_the_name_given_and_its_folders_back_when_blank() {
+    let r = Root::new();
+    let mut state = r.open();
+    assert_eq!(tile(&state.overview(), A).name, "a");
+    let now = state.set_alias(A, Some("  The app  ")).unwrap();
+    assert_eq!(tile(&now, A).name, "The app");
+    assert_eq!(tile(&now, A).alias.as_deref(), Some("The app"));
+    assert_eq!(
+        tile(&now, A).path.as_deref(),
+        Some("E:\\a"),
+        "the folder is the same"
+    );
+    assert_eq!(r.layout()["projects"][A]["alias"], "The app");
+    assert_eq!(r.layout()["version"], LAYOUT_VERSION);
+    drop(state);
+    let mut again = r.open();
+    assert_eq!(tile(&again.overview(), A).name, "The app");
+    let back = again.set_alias(A, Some("   ")).unwrap();
+    assert_eq!(tile(&back, A).name, "a");
+    assert_eq!(tile(&back, A).alias, None);
+    assert!(again.set_alias(A, None).is_ok());
+}
+
+/// Item 179.
+#[test]
+fn a_name_too_long_or_for_no_project_is_refused() {
+    let r = Root::new();
+    let mut state = r.open();
+    let long = "x".repeat(ALIAS_MAX + 1);
+    assert!(state.set_alias(A, Some(&long)).is_err());
+    assert!(state.set_alias(A, Some(&"x".repeat(ALIAS_MAX))).is_ok());
+    assert!(state.set_alias("E:\\nowhere", Some("x")).is_err());
+}
+
+/// Item 179: a hidden project's name in the list of hidden projects is the one given too.
+#[test]
+fn a_hidden_project_keeps_the_name_given() {
+    let r = Root::new();
+    let mut state = r.open();
+    state.set_alias(B, Some("Beta")).unwrap();
+    let hidden = state.set_hidden(B, true).hidden;
+    assert_eq!(hidden.iter().find(|h| h.key == B).unwrap().name, "Beta");
+}
+
+/// Item 178.
+#[test]
+fn a_sub_project_has_no_cell_of_its_own_and_comes_back_beside_its_parent() {
+    let r = Root::new();
+    let mut state = r.open();
+    let before = state.overview();
+    let b_cell = tile(&before, B).cell;
+    let now = state.set_parent(B, Some(A)).unwrap();
+    let b = tile(&now, B);
+    assert_eq!(b.parent.as_deref(), Some(A));
+    assert_eq!(
+        b.cell,
+        tile(&now, A).cell,
+        "drawn nowhere: its parent's cell"
+    );
+    assert!(
+        r.layout()["projects"][B]["cell"].is_null(),
+        "its own is free"
+    );
+    assert!(
+        now.tiles.iter().all(|t| t.key == B || t.cell != b_cell),
+        "and stays free"
+    );
+    // It keeps its sessions, and so its own project.
+    assert_eq!(b.sessions.len(), 1);
+    drop(state);
+    let mut again = r.open();
+    assert_eq!(tile(&again.overview(), B).parent.as_deref(), Some(A));
+    let back = again.set_parent(B, None).unwrap();
+    let b = tile(&back, B);
+    assert_eq!(b.parent, None);
+    assert_ne!(b.cell, tile(&back, A).cell);
+    let (a, b) = (tile(&back, A).cell, b.cell);
+    let near = (a.q - b.q).abs() + (a.r - b.r).abs() + ((a.q + a.r) - (b.q + b.r)).abs();
+    assert_eq!(near, 2, "beside it: one step on the honeycomb");
+}
+
+/// Item 178: one level only.
+#[test]
+fn a_sub_project_is_one_level_deep_and_never_inside_itself() {
+    let r = Root::new();
+    let mut state = r.open();
+    assert!(state.set_parent(A, Some(A)).is_err());
+    state.set_parent(B, Some(A)).unwrap();
+    let inside_a_child = state.set_parent(C, Some(B));
+    assert!(inside_a_child.unwrap_err().contains("no sub-projects"));
+    let a_parent_inside = state.set_parent(A, Some(C));
+    assert!(a_parent_inside.unwrap_err().contains("has sub-projects"));
+    assert!(state.set_parent(B, Some("E:\\nowhere")).is_err());
+    // Moving a sub-project to another parent is fine.
+    let moved = state.set_parent(B, Some(C)).unwrap();
+    assert_eq!(tile(&moved, B).parent.as_deref(), Some(C));
+}
+
+/// Item 178: a sub-project of a hidden project, or of one gone, has a tile of its own again.
+#[test]
+fn a_sub_project_whose_parent_is_hidden_stands_on_its_own() {
+    let r = Root::new();
+    let mut state = r.open();
+    state.set_parent(B, Some(A)).unwrap();
+    assert!(state.set_parent(C, Some(A)).is_ok());
+    let hidden = state.set_hidden(A, true);
+    for key in [B, C] {
+        let t = tile(&hidden, key);
+        assert_eq!(t.parent, None, "{key}");
+    }
+    assert_ne!(
+        tile(&hidden, B).cell,
+        tile(&hidden, C).cell,
+        "each has its own cell"
+    );
+    assert!(
+        state.set_parent(C, Some(A)).is_err(),
+        "a hidden project takes none"
+    );
+}
+
+/// Item 179 and 178: a layout file from before both reads with neither.
+#[test]
+fn a_layout_from_version_4_reads_with_no_names_or_sub_projects() {
+    let r = Root::new();
+    fs::write(
+        r.tmp.path().join("Hive/layout.json"),
+        r#"{"version": 4, "projects": {"E:\\a": {"cell": {"q": 0, "r": 0}}}, "regions": [], "pinned": []}"#,
+    )
+    .unwrap();
+    let state = r.open();
+    let overview = state.overview();
+    assert_eq!(overview.layout_notice, None);
+    assert_eq!(tile(&overview, A).name, "a");
+    assert!(overview.tiles.iter().all(|t| t.parent.is_none()));
+}

@@ -79,7 +79,13 @@ fn pins_keep_the_order_pinned_and_survive_a_restart() {
     let again = r.open();
     assert_eq!(again.overview().pinned, ["E:\\new", "E:\\old"]);
     let text = fs::read_to_string(r.dir().join("layout.json")).unwrap();
-    assert!(text.contains("\"version\": 4"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "\"version\": {}",
+            hive_core::layout::LAYOUT_VERSION
+        )),
+        "{text}"
+    );
 }
 
 #[test]

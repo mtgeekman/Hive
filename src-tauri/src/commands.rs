@@ -54,6 +54,28 @@ pub async fn set_hidden(hive: Hold<'_>, key: String, hidden: bool) -> Result<Ove
         .await
 }
 
+/// Gives a project a name of the user's choosing, or its folder's back with none (item 179).
+#[tauri::command]
+pub async fn set_alias(
+    hive: Hold<'_>,
+    key: String,
+    alias: Option<String>,
+) -> Result<Overview, String> {
+    hive.with_state(move |state| state.set_alias(&key, alias.as_deref()))
+        .await?
+}
+
+/// Shows a project inside another as a sub-project, or on its own again with none (item 178).
+#[tauri::command]
+pub async fn set_parent(
+    hive: Hold<'_>,
+    key: String,
+    parent: Option<String>,
+) -> Result<Overview, String> {
+    hive.with_state(move |state| state.set_parent(&key, parent.as_deref()))
+        .await?
+}
+
 /// Pins a project to the top of the chat's rail, or unpins it.
 #[tauri::command]
 pub async fn set_pinned(hive: Hold<'_>, key: String, pinned: bool) -> Result<Overview, String> {

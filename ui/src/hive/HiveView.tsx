@@ -35,6 +35,8 @@ import { PaintBar } from "./PaintBar";
 import { editPaint, newPaint, type Paint, stroke } from "./paint";
 import { landsBlocked, movedCells, regionByCell, regionOffset, regionTint, tagPosition, tilesIn } from "./regions";
 import { Tile, TileGlow, type TileHandlers } from "./Tile";
+import { ProjectItems } from "../chat/Rail";
+import { subProjects } from "../chat/railRules";
 import "./hive.css";
 
 /** Dragging within this many pixels of the field's edge pans towards it. */
@@ -118,7 +120,9 @@ export function HiveView({ active }: { active: boolean }) {
   // Where a dragged region would land, and whether core would refuse it there.
   const [landing, setLanding] = useState<{ cells: Cell[]; blocked: boolean } | null>(null);
 
-  const tiles = useMemo(() => overview?.tiles ?? [], [overview]);
+  // A sub-project has no tile of its own: its project's shows it (item 178).
+  const tiles = useMemo(() => (overview?.tiles ?? []).filter((t) => !t.parent), [overview]);
+  const subs = useMemo(() => subProjects(overview?.tiles ?? []), [overview]);
   const regions = useMemo(() => overview?.regions ?? [], [overview]);
   const byCell = useMemo(() => regionByCell(regions), [regions]);
   const waitingProjects = useMemo(() => new Set(waiting.map((w) => w.project)), [waiting]);
@@ -684,6 +688,7 @@ export function HiveView({ active }: { active: boolean }) {
             <Tile
               key={tile.key}
               tile={tile}
+              subs={subs.get(tile.key)}
               now={now}
               lifted={(hover === tile.key || railHover === tile.key) && !dragging}
               waiting={waitingProjects.has(tile.key)}
@@ -769,6 +774,7 @@ export function HiveView({ active }: { active: boolean }) {
             >
               {pinnedProjects.has(menuTile.key) ? "Unpin from the rail" : "Pin to the top of the rail"}
             </button>
+            <ProjectItems project={menuTile.key} sub={false} first={false} onDone={() => setMenu(null)} />
             <button
               type="button"
               role="menuitem"

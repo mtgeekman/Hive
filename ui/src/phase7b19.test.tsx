@@ -8,7 +8,10 @@ import { languageOfFile } from "./chat/code";
 import { ContextDialog, filtered } from "./chat/ContextDialog";
 import { FilePane, SourceFile, wholePath } from "./chat/FilePane";
 import { createFake, type Fake } from "./fake";
-import type { ContextBreakdown, ContextPart } from "./generated/core";
+import type { ContextBreakdown, ContextPart, Tile } from "./generated/core";
+import { App } from "./App";
+import { filterSections, railSections, subProjects } from "./chat/railRules";
+import { findTile } from "./testTiles";
 import { setIpc } from "./ipc";
 import { previewCovered, useHive } from "./store";
 
@@ -189,5 +192,87 @@ describe("item 182: a project file's right click", () => {
   test("a whole path joins the root and the parts with backslashes", () => {
     expect(wholePath("E:\\p\\", "a/b.txt")).toBe("E:\\p\\a\\b.txt");
     expect(wholePath("E:\\p", "")).toBe("E:\\p");
+  });
+});
+
+describe("items 178 and 179: a project's name and place", () => {
+  const tile = (name: string, extra: Partial<Tile> = {}): Tile =>
+    ({ key: `E:\\${name}`, name, alias: null, parent: null, path: `E:\\${name}`, cell: { q: 0, r: 0 }, hue: 0, lastActiveMs: 0, sessions: [], live: 0, busy: 0, unsaved: 0, ...extra }) as Tile;
+
+  test("a sub-project sits under its project in the rail, never in a section of its own", () => {
+    const a = tile("a", { lastActiveMs: 1 });
+    const b = tile("b", { parent: "E:\\a", live: 1 });
+    const c = tile("c", { lastActiveMs: 3 });
+    const s = railSections([a, b, c], ["E:\\b"], new Set());
+    expect(s.pinned).toEqual([]);
+    expect(s.live.map((t) => t.name)).toEqual(["a"]);
+    expect(s.rest.map((t) => t.name)).toEqual(["c"]);
+    expect(subProjects([a, b, c]).get("E:\\a")?.map((t) => t.name)).toEqual(["b"]);
+    const filtered = filterSections(s, "b", subProjects([a, b, c]));
+    expect(filtered.live.map((t) => t.name)).toEqual(["a"]);
+  });
+
+  async function inHive() {
+    render(<App />);
+    await findTile("cinder");
+  }
+
+  test("the Hive view draws a sub-project inside its project's tile, not on its own", async () => {
+    await inHive();
+    await act(async () => {
+      await useHive.getState().setParent("E:\\dev\\beacon", "E:\\dev\\cinder");
+    });
+    const cinder = await findTile("cinder");
+    expect(cinder.getAttribute("aria-label")).toContain("holding beacon");
+    expect(cinder.querySelector(".tile-subs")?.textContent).toContain("beacon");
+    expect([...document.querySelectorAll<HTMLElement>(".tile")].some((t) => t.dataset.key === "E:\\dev\\beacon")).toBe(false);
+    // The rail lists it under its project, with no pin of its own in its menu.
+    const rail = screen.getByRole("navigation", { name: "Projects" });
+    const rows = within(rail).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? "");
+    const at = rows.findIndex((label) => label.startsWith("beacon, a sub-project"));
+    expect(rows[at - 1]).toMatch(/^cinder/);
+    const row = within(rail).getByRole("button", { name: /^beacon, a sub-project/ });
+    fireEvent.contextMenu(row);
+    const menu = screen.getByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: /Pin/ })).toBeNull();
+    expect(within(menu).getByRole("menuitem", { name: "Move or take out of its project…" })).toBeDefined();
+  });
+
+  test("Rename from a tile's menu gives the name, and Use the folder's name takes it back", async () => {
+    await inHive();
+    fireEvent.contextMenu(await findTile("cinder"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename cinder" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "The project's name" }), { target: { value: "Cinder app" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(useHive.getState().projectDialog).toBeNull());
+    expect(fake.calls).toContain("setAlias E:\\dev\\cinder Cinder app");
+    expect(useHive.getState().overview?.tiles.find((t) => t.key === "E:\\dev\\cinder")?.name).toBe("Cinder app");
+    act(() => useHive.getState().openProjectDialog("rename", "E:\\dev\\cinder"));
+    fireEvent.click(screen.getByRole("button", { name: "Use the folder's name, cinder" }));
+    await waitFor(() => expect(fake.calls).toContain("setAlias E:\\dev\\cinder null"));
+  });
+
+  test("Place lists the projects it can go inside, and a project holding some says why it cannot", async () => {
+    await inHive();
+    act(() => useHive.getState().openProjectDialog("place", "E:\\dev\\beacon"));
+    const dialog = screen.getByRole("dialog", { name: "Place beacon" });
+    const places = within(dialog).getByRole("list", { name: "Projects it can go inside" });
+    expect(within(places).queryByRole("button", { name: /^beacon/ })).toBeNull();
+    fireEvent.click(within(places).getByRole("button", { name: /^cinder/ }));
+    await waitFor(() => expect(fake.calls).toContain("setParent E:\\dev\\beacon E:\\dev\\cinder"));
+    act(() => useHive.getState().openProjectDialog("place", "E:\\dev\\cinder"));
+    expect(screen.getByText(/holds beacon, so it cannot go inside another project/)).toBeDefined();
+    act(() => useHive.getState().openProjectDialog("place", "E:\\dev\\beacon"));
+    fireEvent.click(screen.getByRole("button", { name: "Take it out of cinder" }));
+    await waitFor(() => expect(fake.calls).toContain("setParent E:\\dev\\beacon null"));
+  });
+
+  test("its dialogs cover the preview and Esc closes them first", async () => {
+    await inHive();
+    act(() => useHive.getState().openProjectDialog("rename", "E:\\dev\\cinder"));
+    expect(previewCovered(useHive.getState())).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useHive.getState().projectDialog).toBeNull();
   });
 });

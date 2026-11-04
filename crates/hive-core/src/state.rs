@@ -21,7 +21,7 @@ use crate::claude_paths::{self, ClaudeRoot};
 use crate::engine::{Engine, PlanUsage};
 use crate::focus::{self, Focus, FocusFacts, FocusSession, Placement};
 use crate::index::Index;
-use crate::layout::{Cell, LayoutStore, Loaded, RegionError};
+use crate::layout::{self, Cell, LayoutStore, Loaded, RegionError};
 use crate::live::{Live, Whereabouts};
 use crate::notes::{self, NotesStore, ProjectCommand, ProjectNotes};
 use crate::overview::{self, Overview, SessionSummary, Tile};
@@ -935,7 +935,9 @@ impl State {
         let changed = if hidden {
             let was = self.layout.is_hidden(key);
             self.layout.set_hidden(key, true);
-            !was
+            // Its sub-projects stand on their own now, each needing a cell (item 178).
+            let placed = self.layout.settle(&refs(&present));
+            !was || placed
         } else {
             let shown = self.layout.show(&refs(&present), key);
             self.layout.settle(&refs(&present));
@@ -955,6 +957,78 @@ impl State {
             self.save();
         }
         self.overview()
+    }
+
+    /// Gives a project a name of the user's choosing (item 179), or its folder's back with `None` or
+    /// a blank name. The folder and the CLI's data are untouched. Refused for a key that names no
+    /// project here, or a name over [`layout::ALIAS_MAX`] characters.
+    pub fn set_alias(&mut self, key: &str, alias: Option<&str>) -> Result<Overview, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        let alias = alias.map(str::trim).filter(|a| !a.is_empty());
+        if let Some(alias) = alias
+            && alias.chars().count() > layout::ALIAS_MAX
+        {
+            return Err(format!(
+                "a project's name is at most {} characters",
+                layout::ALIAS_MAX
+            ));
+        }
+        if self.layout.alias(key) != alias {
+            self.layout.set_alias(key, alias.map(str::to_owned));
+            self.save();
+        }
+        Ok(self.overview())
+    }
+
+    /// Shows a project inside another as a sub-project (item 178), or on its own again with
+    /// `None`, beside the project it was in. One level only: a project with sub-projects of its
+    /// own cannot go inside another, nor can one go inside a sub-project or itself.
+    pub fn set_parent(&mut self, key: &str, parent: Option<&str>) -> Result<Overview, String> {
+        let present = self.present();
+        let keys = refs(&present);
+        if !keys.contains(&key) {
+            return Err(format!("there is no project {key}"));
+        }
+        let was = self.layout.parent_of(key, &keys).map(str::to_owned);
+        match parent {
+            Some(parent) => {
+                if parent == key {
+                    return Err("a project cannot be inside itself".to_owned());
+                }
+                if !keys.contains(&parent) || self.layout.is_hidden(parent) {
+                    return Err(format!("there is no shown project {parent}"));
+                }
+                if self.layout.parent_of(parent, &keys).is_some() {
+                    return Err("a sub-project holds no sub-projects of its own".to_owned());
+                }
+                if keys
+                    .iter()
+                    .any(|k| self.layout.parent_of(k, &keys) == Some(key))
+                {
+                    return Err(
+                        "this project has sub-projects, so it cannot go inside another".to_owned(),
+                    );
+                }
+                self.layout.set_parent(key, Some(parent.to_owned()));
+                // Its cell is free for another tile.
+                self.layout.set_cell(key, None);
+            }
+            None => {
+                self.layout.set_parent(key, None);
+                // Back on the floor beside the project it was in: sharing that cell, `settle`
+                // moves it to the free cell nearest.
+                let near = was
+                    .as_deref()
+                    .and_then(|p| self.layout.layout().projects.get(p))
+                    .and_then(|p| p.cell);
+                self.layout.set_cell(key, near);
+            }
+        }
+        self.settle();
+        self.save();
+        Ok(self.overview())
     }
 
     /// Moves a pinned project just before the pinned project `before`, or after the others with

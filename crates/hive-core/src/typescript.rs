@@ -201,6 +201,7 @@ pub fn typescript() -> String {
         PREVIEW_WIDTHS.end()
     );
     out += &format!("export const CLAUDE_MD_WIDTH_DEFAULT = {CLAUDE_MD_WIDTH_DEFAULT};\n");
+    out += &format!("export const ALIAS_MAX = {};\n", crate::layout::ALIAS_MAX);
     out += &format!(
         "export const FILE_PANE_HEIGHT_MIN = {};\nexport const FILE_PANE_HEIGHT_MAX = {};\nexport const FILE_PANE_HEIGHT_DEFAULT = {FILE_PANE_HEIGHT_DEFAULT};\n",
         FILE_PANE_HEIGHTS.start(),

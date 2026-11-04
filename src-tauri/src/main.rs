@@ -139,6 +139,8 @@ fn main() {
                 commands::whereabouts,
                 commands::delete_sessions,
                 commands::reveal_in_explorer,
+                commands::set_alias,
+                commands::set_parent,
                 commands::pick_folder,
                 commands::quit,
                 commands::follow_session,

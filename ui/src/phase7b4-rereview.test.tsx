@@ -97,7 +97,7 @@ describe("RR3: the rail's menu closed from the keyboard", () => {
     const rail = screen.getByRole("navigation", { name: "Projects" });
     const cinder = within(rail).getByRole("button", { name: /^cinder\b/ });
     fireEvent.keyDown(cinder, { key: "F10", shiftKey: true });
-    fireEvent.keyDown(await screen.findByRole("menuitem"), { key: "Escape" });
+    fireEvent.keyDown((await screen.findAllByRole("menuitem"))[0]!, { key: "Escape" });
     const next = structuredClone(useHive.getState().overview!);
     next.revision += 1;
     next.tiles.find((t) => t.name === "cinder")!.live = 1;

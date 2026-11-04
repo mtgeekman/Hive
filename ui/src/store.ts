@@ -496,6 +496,12 @@ export type HiveStore = {
   openSkills(project: string): void;
   setSkillsDirty(dirty: boolean): void;
   closeSkills(discard: boolean): void;
+  /** A project's Rename or Place dialog (items 179, 178), by project key. */
+  projectDialog: { kind: "rename" | "place"; key: string } | null;
+  openProjectDialog(kind: "rename" | "place", key: string): void;
+  closeProjectDialog(): void;
+  setAlias(key: string, alias: string | null): Promise<boolean>;
+  setParent(key: string, parent: string | null): Promise<boolean>;
   /** The clean-up dialog's project, and the one session it was opened for, if it was. */
   cleanup: { project: string; session: string | null } | null;
   openCleanup(project: string, session: string | null): void;
@@ -624,7 +630,7 @@ const previewShown = new Map<string, string>();
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
 export function previewCovered(s: HiveStore): boolean {
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.cleanup !== null || s.contextList !== null;
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null;
 }
 
 /** A list of the Context breakdown that opens whole (item 184). */
@@ -1229,6 +1235,15 @@ export const useHive = create<HiveStore>()((set, get) => {
     notesOpen: null,
     commandsOpen: null,
     cleanup: null,
+    projectDialog: null,
+    openProjectDialog(kind, key) {
+      set({ projectDialog: { kind, key } });
+    },
+    closeProjectDialog() {
+      set({ projectDialog: null });
+    },
+    setAlias: (key, alias) => overviewCommand(() => ipc().setAlias(key, alias)),
+    setParent: (key, parent) => overviewCommand(() => ipc().setParent(key, parent)),
     skillsOpen: null,
     skillsDirty: false,
     skillsLeaving: false,

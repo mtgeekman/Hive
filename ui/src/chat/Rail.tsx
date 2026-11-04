@@ -17,7 +17,7 @@ import type { Tile } from "../generated/core";
 import { ago, freshness, tint, unsavedWords } from "../hive/fade";
 import { DRAG_THRESHOLD } from "../hive/geometry";
 import { useHive } from "../store";
-import { filterSections, keepPlaces, movedPins, pinDrop, railCodes, railSections, type Sections } from "./railRules";
+import { filterSections, keepPlaces, movedPins, pinDrop, railCodes, railSections, type Sections, subProjects } from "./railRules";
 import "./chat.css";
 
 /** The menu open on a project, where it opened, and the hex that opened it (focus goes back there). */
@@ -45,6 +45,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
   const now = useNow();
   const waiting = useMemo(() => new Set(waitingList.map((w) => w.project)), [waitingList]);
   const sections = useMemo(() => railSections(tiles ?? [], pinned ?? [], waiting), [tiles, pinned, waiting]);
+  const subs = useMemo(() => subProjects(tiles ?? []), [tiles]);
   const codes = useMemo(() => {
     const shown = tiles ?? [];
     const made = railCodes(shown);
@@ -61,7 +62,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
   // The open rail's filter (Phase 7b.5): it narrows what shows, so it applies after the places
   // kept; the closed rail has none, and closing the rail clears it.
   const [filter, setFilter] = useState("");
-  const shown = filterSections(keepPlaces(sections, holding ? held : null), filter);
+  const shown = filterSections(keepPlaces(sections, holding ? held : null), filter, subs);
   const toggle = () => {
     if (open) setFilter("");
     setRailOpen(!open);
@@ -153,18 +154,21 @@ export function Rail({ current = null, home = false }: { current?: string | null
     }
   };
 
-  const row = (tile: Tile) => {
+  /** A project's row and, under it, its sub-projects' (item 178). */
+  const rows = (tile: Tile) => [row(tile, false), ...(subs.get(tile.key) ?? []).map((s) => row(s, true))];
+
+  const row = (tile: Tile, sub: boolean) => {
     const colors = tint(tile.hue, freshness(tile.lastActiveMs, now));
     const here = tile.key === current;
     const needs = waiting.has(tile.key);
     const code = codes.get(tile.key) ?? "";
     const state = needs ? "needs you" : tile.live > 0 ? `${tile.live} live` : null;
-    const label = `${tile.name}${here ? " (current project)" : ""}${state ? `, ${state}` : ""}`;
+    const label = `${tile.name}${sub ? ", a sub-project" : ""}${here ? " (current project)" : ""}${state ? `, ${state}` : ""}`;
     return (
       <Tip key={tile.key} text={open ? "" : tile.name}>
         <button
           type="button"
-          className={`rail-item${here ? " current" : ""}${drag?.moved && drag.key === tile.key ? " dragging" : ""}${drag?.moved && drag.before === tile.key ? " drop-before" : ""}`}
+          className={`rail-item${sub ? " sub" : ""}${here ? " current" : ""}${drag?.moved && drag.key === tile.key ? " dragging" : ""}${drag?.moved && drag.before === tile.key ? " drop-before" : ""}`}
           aria-label={label}
           aria-current={here ? "true" : undefined}
           data-key={tile.key}
@@ -254,13 +258,14 @@ export function Rail({ current = null, home = false }: { current?: string | null
         <div key={g.name} className="rail-group" role="group" aria-label={g.name}>
           {i > 0 && !open && <span className="rail-divider" aria-hidden="true" />}
           {open && <span className="rail-heading" aria-hidden="true">{g.name}</span>}
-          {g.tiles.map(row)}
+          {g.tiles.flatMap(rows)}
           {g.name === "Pinned" && drag?.moved && drag.before === null && <span className="rail-drop-end" aria-hidden="true" />}
         </div>
       ))}
       {menu && (
         <RailMenu
           menu={menu}
+          sub={(tiles ?? []).some((t) => t.key === menu.key && t.parent !== null)}
           pinned={(pinned ?? []).includes(menu.key)}
           onPin={(p) => void pin(menu, p)}
           moves={pinMoves(shown.pinned.map((t) => t.key), menu.key)}
@@ -272,6 +277,36 @@ export function Rail({ current = null, home = false }: { current?: string | null
         />
       )}
     </nav>
+  );
+}
+
+/** Rename and Place, in both the rail's and the Hive view's menus (items 179, 178). */
+export function ProjectItems({ project, sub, first, onDone }: { project: string; sub: boolean; first: boolean; onDone: () => void }) {
+  const openProjectDialog = useHive((s) => s.openProjectDialog);
+  return (
+    <>
+      <button
+        type="button"
+        role="menuitem"
+        autoFocus={first}
+        onClick={() => {
+          onDone();
+          openProjectDialog("rename", project);
+        }}
+      >
+        Rename{"\u2026"}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          onDone();
+          openProjectDialog("place", project);
+        }}
+      >
+        {sub ? "Move or take out of its project\u2026" : "Make a sub-project of\u2026"}
+      </button>
+    </>
   );
 }
 
@@ -296,6 +331,7 @@ type Moves = ReturnType<typeof pinMoves>;
  */
 function RailMenu({
   menu,
+  sub,
   pinned,
   onPin,
   moves,
@@ -303,6 +339,8 @@ function RailMenu({
   onClose,
 }: {
   menu: Menu;
+  /** It shows inside another project, so it is not pinned or moved on its own. */
+  sub: boolean;
   pinned: boolean;
   onPin: (pin: boolean) => void;
   moves: Moves;
@@ -324,9 +362,12 @@ function RailMenu({
           }
         }}
       >
-        <button type="button" role="menuitem" autoFocus onClick={() => onPin(!pinned)}>
-          {pinned ? "Unpin from the rail" : "Pin to the top of the rail"}
-        </button>
+        {!sub && (
+          <button type="button" role="menuitem" autoFocus onClick={() => onPin(!pinned)}>
+            {pinned ? "Unpin from the rail" : "Pin to the top of the rail"}
+          </button>
+        )}
+        <ProjectItems project={menu.key} sub={sub} first={sub} onDone={onClose} />
         {moves.up !== undefined && (
           <button type="button" role="menuitem" onClick={() => onMove(moves.up!)}>
             Move up

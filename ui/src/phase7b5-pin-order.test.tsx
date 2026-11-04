@@ -133,7 +133,12 @@ describe("the menu's moves", () => {
     fireEvent.contextMenu(item(name), { clientX: 10, clientY: 10 });
     return screen.getByRole("menu");
   };
-  const options = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((b) => b.textContent);
+  // The pin and the moves; Rename and Place follow them since 7b.19.
+  const options = (menu: HTMLElement) =>
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((b) => b.textContent)
+      .filter((t) => /^(Pin|Unpin|Move up|Move down)/.test(t ?? ""));
 
   test("the first moves down only, the last up only, one between both ways, and an unpinned one neither", async () => {
     await pinned();

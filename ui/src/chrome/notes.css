@@ -194,6 +194,31 @@
   height: 0;
 }
 
+/* A project's Rename and Place dialogs (items 179, 178). */
+.dialog.project-dialog {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.project-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.project-places {
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.project-places .button {
+  width: 100%;
+  margin-bottom: 4px;
+  text-align: left;
+}
+
 .cleanup-pick {
   display: flex;
   flex-wrap: wrap;

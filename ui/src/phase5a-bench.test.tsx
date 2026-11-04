@@ -55,6 +55,8 @@ describe("Phase 5a bench", () => {
     const tile = (key: string, ids: string[]): Tile => ({
       key,
       name: key,
+      alias: null,
+      parent: null,
       path: key,
       cell: { q: 0, r: 0 },
       hue: 0,

@@ -16,6 +16,8 @@ export type TileHandlers = {
 
 type Props = {
   tile: TileData;
+  /** The projects shown inside this one (item 178). */
+  subs?: TileData[];
   now: number;
   lifted: boolean;
   waiting: boolean;
@@ -47,7 +49,7 @@ function plural(n: number, one: string, many: string): string {
 }
 
 /** One project's hex, drawn as a rim hex with an inset fill hex, as on the canvas. */
-export const Tile = memo(function Tile({ tile, now, lifted, waiting, pinned, flash, dragging, handlers }: Props) {
+export const Tile = memo(function Tile({ tile, subs, now, lifted, waiting, pinned, flash, dragging, handlers }: Props) {
   const f = freshness(tile.lastActiveMs, now);
   const colors = tint(tile.hue, f, lifted);
   const meta = f > 0.3 ? "#b4becb" : "var(--text-faint)";
@@ -58,6 +60,7 @@ export const Tile = memo(function Tile({ tile, now, lifted, waiting, pinned, fla
     (tile.live > 0 ? `, ${plural(tile.live, "live session", "live sessions")}` : "") +
     (waiting ? ", needs your input" : "") +
     (pinned ? ", pinned" : "") +
+    (subs && subs.length > 0 ? `, holding ${subs.map((s) => s.name).join(", ")}` : "") +
     ". Enter opens the latest session; Shift and the arrow keys move the tile.";
   return (
     <button
@@ -87,6 +90,12 @@ export const Tile = memo(function Tile({ tile, now, lifted, waiting, pinned, fla
           </svg>
         )}
         <span className="tile-name">{tile.name}</span>
+        {subs && subs.length > 0 && (
+          // Its sub-projects (item 178): each opens from the rail, or Ctrl+K.
+          <span className="tile-subs" style={{ color: meta }}>
+            {subs.some((s) => s.live > 0) && <span className="live-dot" />}+ {subs.map((s) => s.name).join(", ")}
+          </span>
+        )}
         <span className="tile-ago" style={{ color: meta }}>
           {when}
         </span>

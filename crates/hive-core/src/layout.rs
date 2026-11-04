@@ -22,9 +22,11 @@ use ts_rs::TS;
 use crate::claude_paths::ClaudeRoot;
 
 /// The schema written today. Each older version gets a step in `migrate`.
-pub const LAYOUT_VERSION: u32 = 4;
+pub const LAYOUT_VERSION: u32 = 5;
 /// The longest region name, in characters; the region's tag is one line on the floor.
 pub const REGION_NAME_MAX: usize = 40;
+/// The longest name a project can be given, in characters (item 179).
+pub const ALIAS_MAX: usize = 60;
 const FILE: &str = "layout.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +70,14 @@ pub struct ProjectLayout {
     /// ([`crate::focus`] says which cells the field has).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sessions: BTreeMap<String, Cell>,
+    /// Since version 5 (item 179): the name the user gave the project, in place of its folder's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    /// Since version 5 (item 178): the project, by key, this one shows inside as a sub-project.
+    /// It counts only while that project is shown and is no sub-project itself
+    /// ([`LayoutStore::parent_of`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// A honeycomb cell in axial coordinates (pointy-top hexes): `q` runs along a row, and each
@@ -274,6 +284,35 @@ impl LayoutStore {
         }
         *pins = next;
         true
+    }
+
+    /// The name the user gave `project`, if any.
+    pub fn alias(&self, project: &str) -> Option<&str> {
+        self.layout.projects.get(project)?.alias.as_deref()
+    }
+
+    pub fn set_alias(&mut self, project: &str, alias: Option<String>) {
+        self.edit(project, |p| p.alias = alias);
+    }
+
+    /// The project `project` shows inside, while it counts: the parent is among `present`, is
+    /// shown, and is no sub-project itself. Anything else leaves `project` a project of its own.
+    pub fn parent_of<'a>(&'a self, project: &str, present: &[&str]) -> Option<&'a str> {
+        let parent = self.layout.projects.get(project)?.parent.as_deref()?;
+        let counts = parent != project
+            && present.contains(&parent)
+            && !self.is_hidden(parent)
+            && self
+                .layout
+                .projects
+                .get(parent)
+                .and_then(|p| p.parent.as_deref())
+                .is_none();
+        counts.then_some(parent)
+    }
+
+    pub fn set_parent(&mut self, project: &str, parent: Option<String>) {
+        self.edit(project, |p| p.parent = parent);
     }
 
     pub fn set_cell(&mut self, project: &str, cell: Option<Cell>) {
@@ -538,7 +577,12 @@ fn migrate(text: &str) -> Result<Layout, Unreadable> {
             layout.version = LAYOUT_VERSION;
             Ok(layout)
         }
-        4 => read(&value),
+        // Version 5 added the names and sub-projects, which a version 4 file reads as none.
+        4..=5 => {
+            let mut layout = read(&value)?;
+            layout.version = LAYOUT_VERSION;
+            Ok(layout)
+        }
         newer if newer > u64::from(LAYOUT_VERSION) => {
             let mut layout = Layout::deserialize(&value).unwrap_or_default();
             layout.version = LAYOUT_VERSION;
@@ -606,7 +650,10 @@ mod tests {
         store.set_cell("E:\\b", cell(2, -1));
         store.save().unwrap();
         let text = fs::read_to_string(dir.join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 4"), "{text}");
+        assert!(
+            text.contains(&format!("\"version\": {LAYOUT_VERSION}")),
+            "{text}"
+        );
         let again = LayoutStore::load(&dir);
         assert_eq!(again.notice, None);
         assert_eq!(again.store.layout(), store.layout());
@@ -711,7 +758,10 @@ mod tests {
         );
         store.save().unwrap();
         let text = fs::read_to_string(tmp.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 4"), "{text}");
+        assert!(
+            text.contains(&format!("\"version\": {LAYOUT_VERSION}")),
+            "{text}"
+        );
         assert!(text.contains("\"regions\": []"), "{text}");
         assert_eq!(LayoutStore::load(tmp.path()).store.layout(), store.layout());
     }

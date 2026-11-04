@@ -2665,6 +2665,11 @@
   transform: rotate(45deg);
 }
 
+/* A sub-project under its project in the rail (item 178). */
+.rail-item.sub {
+  padding-left: 14px;
+}
+
 .tab-menu {
   position: fixed;
   z-index: 20;
