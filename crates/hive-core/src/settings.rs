@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 12;
+pub const SETTINGS_VERSION: u32 = 13;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -140,6 +140,10 @@ pub struct Settings {
     /// Since version 12 (item 180): the effort level a new session starts with (`--effort`).
     #[serde(default)]
     pub default_effort: Option<String>,
+    /// Since version 13 (item 178, the user's check): the projects, by key, whose tab bar also
+    /// shows their sub-projects' session tabs.
+    #[serde(default)]
+    pub sub_tabs: BTreeSet<String>,
 }
 
 /// A daily goal on the 7-day limit (item 159). It only shows and warns: nothing is stopped by it.
@@ -495,7 +499,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 12);
+        assert_eq!(SETTINGS_VERSION, 13);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

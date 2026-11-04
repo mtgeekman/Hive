@@ -829,6 +829,24 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Shows a project's sub-projects' session tabs in its tab bar, or hides them (item 178). The
+    /// change holds for this run even when the file cannot be written, which the error says.
+    pub fn set_sub_tabs(&mut self, key: &str, shown: bool) -> Result<Settings, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        let saved = self.settings.change(|s| {
+            if shown {
+                s.sub_tabs.insert(key.to_owned());
+            } else {
+                s.sub_tabs.remove(key);
+            }
+        });
+        saved
+            .map_err(|e| format!("the tabs stay so until Hive closes, but were not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Sets the model and effort a new session starts with (item 180), each `None` for the CLI's
     /// own. Neither is the CLI's setting, which Hive never writes. Refused: a model name with a
     /// space in it or over 100 characters, an effort that is not one plain word.

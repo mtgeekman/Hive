@@ -125,6 +125,7 @@ const NO_SETTINGS: Settings = {
   optimizePrompt: null,
   defaultModel: null,
   defaultEffort: null,
+  subTabs: [],
   artifacts: false,
   linkClick: "browser",
   openSites: [],
@@ -416,6 +417,7 @@ export type HiveStore = {
   setArtifacts(on: boolean): Promise<void>;
   setOptimizePrompt(prompt: string | null): Promise<void>;
   setSessionDefaults(model: string | null, effort: string | null): Promise<void>;
+  setSubTabs(key: string, shown: boolean): Promise<void>;
   /** Opens the settings page at one setting (item 165), or as it opens by itself. */
   openSettingsAt(field: "optimize"): void;
   /** Clears the banner's notice, by its text, for this run. */
@@ -1739,6 +1741,11 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setClaudeMdWidth(share) {
       pick({ claudeMdWidth: share });
       await kept(["claudeMdWidth"], () => ipc().setClaudeMdWidth(share));
+    },
+    async setSubTabs(key, shown) {
+      const was = get().settings?.subTabs ?? [];
+      pick({ subTabs: shown ? [...was.filter((k) => k !== key), key] : was.filter((k) => k !== key) });
+      await kept(["subTabs"], () => ipc().setSubTabs(key, shown));
     },
     async setSessionDefaults(model, effort) {
       pick({ defaultModel: model, defaultEffort: effort });

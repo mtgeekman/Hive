@@ -203,6 +203,7 @@ export interface Ipc {
   setArtifacts(on: boolean): Promise<Settings>;
   setOptimizePrompt(prompt: string | null): Promise<Settings>;
   setSessionDefaults(model: string | null, effort: string | null): Promise<Settings>;
+  setSubTabs(key: string, shown: boolean): Promise<Settings>;
   thirdPartyNotices(): Promise<string>;
   dismissNotice(notice: string): Promise<Overview>;
   /** Where a plain click on a chat link opens it. */
@@ -393,6 +394,7 @@ export const tauriIpc: Ipc = {
   setArtifacts: (on) => invoke("set_artifacts", { on }),
   setOptimizePrompt: (prompt) => invoke("set_optimize_prompt", { prompt }),
   setSessionDefaults: (model, effort) => invoke("set_session_defaults", { model, effort }),
+  setSubTabs: (key, shown) => invoke("set_sub_tabs", { key, shown }),
   thirdPartyNotices: () => invoke("third_party_notices"),
   dismissNotice: (notice) => invoke("dismiss_notice", { notice }),
   setLinkClick: (click) => invoke("set_link_click", { click }),

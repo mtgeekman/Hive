@@ -23,6 +23,7 @@ import { PreviewPane } from "./Preview";
 import { Rail } from "./Rail";
 import { SearchBar } from "./Search";
 import { Sheet } from "./Sheet";
+import { GroupTabs } from "./GroupTabs";
 import { Tabs } from "./Tabs";
 import { Transcript } from "./Transcript";
 import "./chat.css";
@@ -188,6 +189,7 @@ export function ChatView() {
           </div>
         </div>
         {(root || tabs.length > 0) && <Tabs project={view.project} sessions={tabs} current={view.session} root={root} />}
+        <GroupTabs project={view.project} current={view.session} />
         <Banner session={view.session} />
         {state?.error && <div className="chat-error">{state.error}</div>}
         {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}

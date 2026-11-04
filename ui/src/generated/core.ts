@@ -518,7 +518,12 @@ defaultModel: string | null,
 /**
  * Since version 12 (item 180): the effort level a new session starts with (`--effort`).
  */
-defaultEffort: string | null, };
+defaultEffort: string | null, 
+/**
+ * Since version 13 (item 178, the user's check): the projects, by key, whose tab bar also
+ * shows their sub-projects' session tabs.
+ */
+subTabs: Array<string>, };
 
 export type LinkClick = "preview" | "browser";
 

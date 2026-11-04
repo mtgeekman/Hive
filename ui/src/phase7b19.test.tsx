@@ -10,6 +10,7 @@ import { FilePane, SourceFile, wholePath } from "./chat/FilePane";
 import { createFake, type Fake } from "./fake";
 import type { ContextBreakdown, ContextPart, Tile } from "./generated/core";
 import { App } from "./App";
+import { groupOf } from "./chat/GroupTabs";
 import { filterSections, railSections, subProjects } from "./chat/railRules";
 import { findTile } from "./testTiles";
 import { setIpc } from "./ipc";
@@ -226,7 +227,7 @@ describe("items 178 and 179: a project's name and place", () => {
     });
     const cinder = await findTile("cinder");
     expect(cinder.getAttribute("aria-label")).toContain("holding beacon");
-    expect(cinder.querySelector(".tile-subs")?.textContent).toContain("beacon");
+    expect(cinder.querySelector(".tile-sub-name")?.textContent).toBe("beacon");
     expect([...document.querySelectorAll<HTMLElement>(".tile")].some((t) => t.dataset.key === "E:\\dev\\beacon")).toBe(false);
     // The rail lists it under its project, with no pin of its own in its menu.
     const rail = screen.getByRole("navigation", { name: "Projects" });
@@ -330,5 +331,68 @@ describe("item 180: a default model and effort for new sessions", () => {
     render(<SettingsPage />);
     const [model] = within(screen.getByRole("region", { name: "New sessions" })).getAllByRole("combobox") as HTMLSelectElement[];
     expect(model!.value).toBe("claude-opus-5-5");
+  });
+});
+
+describe("item 178, from the user's check", () => {
+  async function inHive() {
+    render(<App />);
+    await findTile("cinder");
+    await act(async () => {
+      await useHive.getState().setParent("E:\\dev\\beacon", "E:\\dev\\cinder");
+    });
+  }
+
+  test("the main project's menu takes a sub-project out", async () => {
+    await inHive();
+    fireEvent.contextMenu(await findTile("cinder"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Take beacon out" }));
+    await waitFor(() => expect(fake.calls).toContain("setParent E:\\dev\\beacon null"));
+  });
+
+  test("a sub-project is a chip with its own hex in its project's tile", async () => {
+    await inHive();
+    const cinder = await findTile("cinder");
+    const chip = cinder.querySelector(".tile-sub")!;
+    expect(chip.querySelector(".tile-sub-name")?.textContent).toBe("beacon");
+    expect(chip.querySelector(".tile-sub-hex")).not.toBeNull();
+  });
+
+  test("the rail draws a sub-project's hex smaller, and inset when open", () => {
+    expect(rule(chatCss, ".rail-item.sub .rail-hex")).toContain("width: 30px");
+    expect(rule(chatCss, ".rail-hex")).toContain("width: 42px");
+    expect(rule(chatCss, ".rail.open .rail-item.sub")).toContain("margin-left: 26px");
+  });
+
+  test("the group: a project holding sub-projects, or one inside it; none for a project alone", () => {
+    const t = (key: string, parent: string | null = null) => ({ key, name: key, parent }) as Tile;
+    const tiles = [t("a"), t("b", "a"), t("c", "a"), t("d")];
+    expect(groupOf("a", tiles)?.members.map((m) => m.key)).toEqual(["a", "b", "c"]);
+    expect(groupOf("b", tiles)?.parent).toBe("a");
+    expect(groupOf("d", tiles)).toBeNull();
+  });
+
+  test("the tab bar's toggle shows the sub-projects' tabs, which open in their own project, and stay there", async () => {
+    await inHive();
+    act(() => useHive.getState().openSession("E:\\dev\\cinder", "cinder-s0"));
+    const row = await screen.findByRole("tablist", { name: "Sessions in cinder's sub-projects" });
+    expect(within(row).queryAllByRole("tab")).toEqual([]);
+    fireEvent.click(within(row).getByRole("button", { name: "Show sub-projects (1)" }));
+    await waitFor(() => expect(fake.calls).toContain("setSubTabs E:\\dev\\cinder true"));
+    const [tab] = await within(row).findAllByRole("tab", { name: /beacon ·/ });
+    fireEvent.click(tab!);
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ kind: "session", project: "E:\\dev\\beacon" }));
+    const there = await screen.findByRole("tablist", { name: "Sessions in cinder's sub-projects" });
+    expect(within(there).getAllByRole("tab").some((b) => b.textContent?.startsWith("cinder ·"))).toBe(true);
+    fireEvent.click(within(there).getByRole("button", { name: "Hide cinder and its sub-projects" }));
+    await waitFor(() => expect(fake.calls).toContain("setSubTabs E:\\dev\\cinder false"));
+  });
+
+  test("a project with no sub-projects has no toggle", async () => {
+    render(<App />);
+    await findTile("cinder");
+    act(() => useHive.getState().openSession("E:\\dev\\atlas", "atlas-s0"));
+    await screen.findByRole("tablist", { name: "Sessions in this project" });
+    expect(screen.queryByRole("tablist", { name: /sub-projects/ })).toBeNull();
   });
 });

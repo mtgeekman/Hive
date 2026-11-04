@@ -695,6 +695,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       optimizePrompt: null,
       defaultModel: null,
       defaultEffort: null,
+      subTabs: [],
       artifacts: false,
       linkClick: "browser",
       openSites: [],
@@ -1131,6 +1132,12 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async thirdPartyNotices() {
       return "# Third-party notices\n\n- a 1.0.0 (MIT)\n";
+    },
+    async setSubTabs(key, shown) {
+      fake.calls.push(`setSubTabs ${key} ${shown}`);
+      const others = fake.settingsState.subTabs.filter((k) => k !== key);
+      fake.settingsState = { ...fake.settingsState, version: 13, subTabs: shown ? [...others, key].sort() : others };
+      return fake.settingsState;
     },
     async setSessionDefaults(model, effort) {
       fake.calls.push(`setSessionDefaults ${model} ${effort}`);

@@ -251,3 +251,17 @@ fn a_settings_file_from_version_11_reads_with_no_defaults() {
     assert_eq!(state.settings().default_model, None);
     assert_eq!(state.overview().layout_notice, None);
 }
+
+/// Item 178, from the user's check: which projects show their sub-projects' tabs is kept.
+#[test]
+fn a_projects_sub_project_tabs_shown_or_not_are_kept() {
+    let r = Root::new();
+    let mut state = r.open();
+    assert!(state.settings().sub_tabs.is_empty());
+    assert!(state.set_sub_tabs(A, true).unwrap().sub_tabs.contains(A));
+    assert!(state.set_sub_tabs("E:\\nowhere", true).is_err());
+    drop(state);
+    let mut again = r.open();
+    assert!(again.settings().sub_tabs.contains(A));
+    assert!(again.set_sub_tabs(A, false).unwrap().sub_tabs.is_empty());
+}

@@ -806,6 +806,13 @@ pub fn third_party_notices() -> &'static str {
     include_str!("../../THIRD-PARTY-NOTICES.md")
 }
 
+/// Shows or hides a project's sub-projects' session tabs in its tab bar (item 178).
+#[tauri::command]
+pub async fn set_sub_tabs(hive: Hold<'_>, key: String, shown: bool) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_sub_tabs(&key, shown))
+        .await?
+}
+
 /// Sets the model and effort a new session starts with, each `None` for the CLI's (item 180).
 #[tauri::command]
 pub async fn set_session_defaults(

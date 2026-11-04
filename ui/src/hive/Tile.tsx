@@ -91,9 +91,16 @@ export const Tile = memo(function Tile({ tile, subs, now, lifted, waiting, pinne
         )}
         <span className="tile-name">{tile.name}</span>
         {subs && subs.length > 0 && (
-          // Its sub-projects (item 178): each opens from the rail, or Ctrl+K.
-          <span className="tile-subs" style={{ color: meta }}>
-            {subs.some((s) => s.live > 0) && <span className="live-dot" />}+ {subs.map((s) => s.name).join(", ")}
+          // Its sub-projects (item 178), each a chip with a hex of its own colour: each opens from
+          // the rail, or Ctrl+K, and the tile's menu takes it out.
+          <span className="tile-subs">
+            {subs.slice(0, 2).map((s) => (
+              <span key={s.key} className={`tile-sub${s.live > 0 ? " live" : ""}`}>
+                <span className="tile-sub-hex hex" style={{ background: tint(s.hue, freshness(s.lastActiveMs, now), false).rim }} aria-hidden="true" />
+                <span className="tile-sub-name">{s.name}</span>
+              </span>
+            ))}
+            {subs.length > 2 && <span className="tile-sub more">+{subs.length - 2}</span>}
           </span>
         )}
         <span className="tile-ago" style={{ color: meta }}>

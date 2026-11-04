@@ -122,6 +122,7 @@ export function HiveView({ active }: { active: boolean }) {
 
   // A sub-project has no tile of its own: its project's shows it (item 178).
   const tiles = useMemo(() => (overview?.tiles ?? []).filter((t) => !t.parent), [overview]);
+  const setParent = useHive((s) => s.setParent);
   const subs = useMemo(() => subProjects(overview?.tiles ?? []), [overview]);
   const regions = useMemo(() => overview?.regions ?? [], [overview]);
   const byCell = useMemo(() => regionByCell(regions), [regions]);
@@ -775,6 +776,19 @@ export function HiveView({ active }: { active: boolean }) {
               {pinnedProjects.has(menuTile.key) ? "Unpin from the rail" : "Pin to the top of the rail"}
             </button>
             <ProjectItems project={menuTile.key} sub={false} first={false} onDone={() => setMenu(null)} />
+            {(subs.get(menuTile.key) ?? []).map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  void setParent(s.key, null);
+                }}
+              >
+                Take {s.name} out
+              </button>
+            ))}
             <button
               type="button"
               role="menuitem"
