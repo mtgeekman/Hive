@@ -53,9 +53,9 @@ describe("Run on a reply's code block (item 152)", () => {
     expect(document.querySelectorAll(".code-run-none")).toHaveLength(2);
   });
 
-  test("a block with no label has it, and code in a language does not", () => {
+  test("neither a block with no label (item 186) nor code in a language has it", () => {
     const { unmount } = show(fence("", "cargo test"));
-    expect(lineButtons()).toHaveLength(1);
+    expect(lineButtons()).toHaveLength(0);
     unmount();
     show(fence("rust", "fn main() {}"));
     expect(lineButtons()).toHaveLength(0);
@@ -103,9 +103,9 @@ describe("Run on a reply's code block (item 152)", () => {
 });
 
 describe("what a Run may type (item 152)", () => {
-  test("the shell labels, and no label", () => {
-    for (const label of ["bash", "sh", "powershell", "pwsh", "ps1", "cmd", null]) expect(isShellBlock(label)).toBe(true);
-    for (const label of ["console", "rust", "json", "text"]) expect(isShellBlock(label)).toBe(false);
+  test("the shell labels, and not no label (item 186)", () => {
+    for (const label of ["bash", "sh", "powershell", "pwsh", "ps1", "cmd"]) expect(isShellBlock(label)).toBe(true);
+    for (const label of ["console", "rust", "json", "text", null]) expect(isShellBlock(label)).toBe(false);
   });
 
   test("the characters core's check_command refuses, as its tests list them", () => {

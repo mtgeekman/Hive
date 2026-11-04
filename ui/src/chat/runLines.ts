@@ -2,12 +2,13 @@
 // model's and has been through none of the CLI's permission rules, so a line's Run only types it
 // and the user presses Enter; the block's Run presses Enter for every line, after asking.
 
-/** Labels that name a shell; a block with no label may be one too. `console` is left out: it
- * mixes prompts with output, which are not lines to type. */
+/** Labels that name a shell. `console` is left out: it mixes prompts with output, which are not
+ * lines to type. A block with no label is not taken for one (item 186, the user's report): it is
+ * as often prose or output, and every line of it would have a Run. */
 const SHELLS = new Set(["bash", "sh", "shell", "zsh", "powershell", "pwsh", "ps1", "cmd", "bat", "batch"]);
 
 export function isShellBlock(language: string | null): boolean {
-  return language === null || SHELLS.has(language);
+  return language !== null && SHELLS.has(language);
 }
 
 /**
