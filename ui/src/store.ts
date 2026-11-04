@@ -638,16 +638,6 @@ export function previewCovered(s: HiveStore): boolean {
   return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null;
 }
 
-/**
- * The model session `session` last ran on, as Hive last read it, which a resume keeps (item 180):
- * its process's, else its transcript's last reply's. The CLI's stand-in for a reply it made up
- * itself names no model.
- */
-export function ranOn(s: HiveStore, session: string): string | null {
-  const model = s.live[session]?.model ?? s.facts[session]?.model ?? null;
-  return model === null || model.startsWith("<") ? null : model;
-}
-
 /** A list of the Context breakdown that opens whole (item 184). */
 export type ContextList = "skills" | "memoryFiles" | "mcpTools" | "agents";
 
@@ -1985,7 +1975,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (process === "live" || process === "starting") return;
       const cwd = cwdOf(session);
       if (cwd === null) return;
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, ranOn(get(), session));
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session]);
       engineCommand(() => ipc().warm(target));
     },
 
@@ -1995,7 +1985,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         set({ error: "Hive does not know this project's folder, so it cannot start a session there." });
         return false;
       }
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown, ranOn(get(), session));
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown);
       set({ sends: get().sends + 1 });
       try {
         await ipc().send(target, { uuid: crypto.randomUUID(), text, attachments });

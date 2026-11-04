@@ -11,10 +11,11 @@ import { createFake, type Fake } from "./fake";
 import type { ContextBreakdown, ContextPart, Tile } from "./generated/core";
 import { App } from "./App";
 import { groupOf } from "./chat/GroupTabs";
+import { pinRows } from "./chat/Rail";
 import { filterSections, railSections, subProjects } from "./chat/railRules";
 import { findTile } from "./testTiles";
 import { setIpc } from "./ipc";
-import { previewCovered, ranOn, useHive } from "./store";
+import { previewCovered, useHive } from "./store";
 import { targetFor } from "./chat/live";
 import { SettingsPage } from "./chrome/Settings";
 
@@ -281,23 +282,6 @@ describe("items 178 and 179: a project's name and place", () => {
 });
 
 describe("item 180: a default model and effort for new sessions", () => {
-  test("a resume keeps the model the session ran on unless another is picked; a new session takes what it was given", () => {
-    const resume = targetFor("s", "E:/p", undefined, undefined, false, "claude-opus-5-5");
-    expect(resume.model).toBe("claude-opus-5-5");
-    const picked = targetFor("s", "E:/p", undefined, { model: "haiku", effort: null, mode: null }, false, "claude-opus-5-5");
-    expect(picked.model).toBe("haiku");
-    const fresh = targetFor("n", "E:/p", { project: "E:/p", cwd: "E:/p", start: { kind: "new" } }, undefined, false, "claude-opus-5-5");
-    expect(fresh.model).toBeNull();
-  });
-
-  test("what a session ran on is its process's, else its transcript's, never the CLI's stand-in", () => {
-    const at = (live: unknown, facts: unknown) => ({ ...useHive.getState(), live: { s: live }, facts: { s: facts } }) as never;
-    expect(ranOn(at({ model: "claude-sonnet-5-5" }, { model: "claude-opus-5-5" }), "s")).toBe("claude-sonnet-5-5");
-    expect(ranOn(at(undefined, { model: "claude-opus-5-5" }), "s")).toBe("claude-opus-5-5");
-    expect(ranOn(at(undefined, { model: "<synthetic>" }), "s")).toBeNull();
-    expect(ranOn(at(undefined, undefined), "s")).toBeNull();
-  });
-
   test("a new session starts on the defaults, shown as its choices", () => {
     act(() => useHive.setState({ settings: { ...fake.settingsState, defaultModel: "haiku", defaultEffort: "low" } }));
     act(() => useHive.getState().newSession("E:/p", "E:/p"));
@@ -394,5 +378,44 @@ describe("item 178, from the user's check", () => {
     act(() => useHive.getState().openSession("E:\\dev\\atlas", "atlas-s0"));
     await screen.findByRole("tablist", { name: "Sessions in this project" });
     expect(screen.queryByRole("tablist", { name: /sub-projects/ })).toBeNull();
+  });
+});
+
+describe("7b.19 review", () => {
+  test("2 and 9: a resume or a fork passes no model unless one is picked; the CLI keeps the session's", () => {
+    expect(targetFor("s", "E:/p", undefined, undefined).model).toBeNull();
+    const fork = targetFor("f", "E:/p", { project: "E:/p", cwd: "E:/p", start: { kind: "fork", from: "s" } } as never, undefined);
+    expect(fork.model).toBeNull();
+    expect(targetFor("s", "E:/p", undefined, { model: "haiku", effort: null, mode: null }).model).toBe("haiku");
+  });
+
+  test("3: a sub-project waiting on the user, or live, shows on its project's tile", async () => {
+    render(<App />);
+    await findTile("cinder");
+    await act(async () => {
+      await useHive.getState().setParent("E:\\dev\\beacon", "E:\\dev\\cinder");
+    });
+    act(() => useHive.setState({ waiting: [{ project: "E:\\dev\\beacon", session: "beacon-s0" }] as never }));
+    const cinder = await findTile("cinder");
+    await waitFor(() => expect(cinder.className).toContain("waiting"));
+    expect(cinder.getAttribute("aria-label")).toContain("needs your input");
+    expect(cinder.querySelector(".tile-sub")?.className).toContain("waiting");
+  });
+
+  test("6: a pin dropped among the pinned skips the sub-project rows under them", () => {
+    const group = document.createElement("div");
+    group.innerHTML = '<button class="rail-item" data-key="a"></button><button class="rail-item sub" data-key="s"></button><button class="rail-item" data-key="b"></button>';
+    expect(pinRows(group).map((el) => el.dataset.key)).toEqual(["a", "b"]);
+  });
+
+  test("10: the Explorer button says what went wrong", async () => {
+    setIpc({
+      ...fake,
+      listFolder: async () => ({ entries: [], cut: false }),
+      revealInExplorer: async () => Promise.reject(new Error("the folder is gone")),
+    } as never);
+    render(<FilePane session="s" project="E:/p" root="E:/p" open />);
+    fireEvent.click(screen.getByRole("button", { name: "Open the project's folder in Explorer" }));
+    await waitFor(() => expect(useHive.getState().error).toMatch(/the folder is gone/));
   });
 });

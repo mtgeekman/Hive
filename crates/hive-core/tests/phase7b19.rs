@@ -265,3 +265,66 @@ fn a_projects_sub_project_tabs_shown_or_not_are_kept() {
     assert!(again.settings().sub_tabs.contains(A));
     assert!(again.set_sub_tabs(A, false).unwrap().sub_tabs.is_empty());
 }
+
+/// Review 1: taken out, a sub-project goes beside its project, which stays where it was, whichever
+/// of the two was more recently active.
+#[test]
+fn a_sub_project_taken_out_never_moves_its_project() {
+    let r = Root::new();
+    let mut state = r.open();
+    // A is the newest, so a shared cell would be A's to keep.
+    let b_cell = tile(&state.overview(), B).cell;
+    state.set_parent(A, Some(B)).unwrap();
+    let back = state.set_parent(A, None).unwrap();
+    assert_eq!(tile(&back, B).cell, b_cell, "the project stays");
+    assert_ne!(tile(&back, A).cell, b_cell);
+}
+
+/// Review 8: taking out a project that is no counted sub-project leaves its cell alone.
+#[test]
+fn taking_out_a_project_that_is_not_inside_one_moves_nothing() {
+    let r = Root::new();
+    let mut state = r.open();
+    let c_cell = tile(&state.overview(), C).cell;
+    let again = state.set_parent(C, None).unwrap();
+    assert_eq!(tile(&again, C).cell, c_cell);
+    state.set_parent(C, Some(A)).unwrap();
+    let out = state.set_parent(C, None).unwrap();
+    let placed = tile(&out, C).cell;
+    let twice = state.set_parent(C, None).unwrap();
+    assert_eq!(
+        tile(&twice, C).cell,
+        placed,
+        "a second take-out changes nothing"
+    );
+}
+
+/// Review 4: a project standing alone because its own project is hidden can hold sub-projects,
+/// and one put inside it counts.
+#[test]
+fn a_project_whose_own_project_is_hidden_can_hold_a_sub_project_that_counts() {
+    let r = Root::new();
+    let mut state = r.open();
+    state.set_parent(B, Some(C)).unwrap();
+    state.set_hidden(C, true);
+    let now = state.set_parent(A, Some(B)).unwrap();
+    assert_eq!(tile(&now, A).parent.as_deref(), Some(B));
+    assert_eq!(tile(&now, A).cell, tile(&now, B).cell);
+}
+
+/// Review 7: a sub-project of a project shown again keeps no cell of its own, which another tile
+/// could then share.
+#[test]
+fn a_sub_project_of_a_project_shown_again_holds_no_cell() {
+    let r = Root::new();
+    let mut state = r.open();
+    state.set_parent(B, Some(A)).unwrap();
+    state.set_hidden(A, true);
+    assert!(
+        !r.layout()["projects"][B]["cell"].is_null(),
+        "standing alone, it had one"
+    );
+    state.set_hidden(A, false);
+    assert!(r.layout()["projects"][B]["cell"].is_null());
+    assert_eq!(tile(&state.overview(), B).parent.as_deref(), Some(A));
+}

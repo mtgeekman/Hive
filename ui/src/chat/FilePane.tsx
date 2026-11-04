@@ -237,7 +237,7 @@ export function FilePane({ session, project, root, open }: { session: string; pr
         )}
         {open && (
           <Tip text="Open the project's folder in Explorer">
-            <button type="button" className="panel-more" aria-label="Open the project's folder in Explorer" onClick={() => void ipc().revealInExplorer(root, "").catch(() => undefined)}>
+            <button type="button" className="panel-more" aria-label="Open the project's folder in Explorer" onClick={() => void ipc().revealInExplorer(root, "").catch((e: unknown) => useHive.setState({ error: errorText(e) }))}>
               Explorer
             </button>
           </Tip>

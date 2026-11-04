@@ -1064,13 +1064,15 @@ impl State {
             }
             None => {
                 self.layout.set_parent(key, None);
-                // Back on the floor beside the project it was in: sharing that cell, `settle`
-                // moves it to the free cell nearest.
+                // Back on the floor on the free cell beside the project it was in, which stays
+                // where it is (review 1). One that was in none keeps its cell (review 8).
                 let near = was
                     .as_deref()
                     .and_then(|p| self.layout.layout().projects.get(p))
                     .and_then(|p| p.cell);
-                self.layout.set_cell(key, near);
+                if let Some(near) = near {
+                    self.layout.place_beside(&keys, key, near);
+                }
             }
         }
         self.settle();

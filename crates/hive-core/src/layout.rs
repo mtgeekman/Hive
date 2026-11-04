@@ -299,15 +299,19 @@ impl LayoutStore {
     /// shown, and is no sub-project itself. Anything else leaves `project` a project of its own.
     pub fn parent_of<'a>(&'a self, project: &str, present: &[&str]) -> Option<&'a str> {
         let parent = self.layout.projects.get(project)?.parent.as_deref()?;
+        // The parent must stand alone itself: no stored project, or one that does not count
+        // (7b.19 review 4). One level is looked at, so a stored loop ends.
+        let stands_alone = |key: &str| {
+            self.layout
+                .projects
+                .get(key)
+                .and_then(|p| p.parent.as_deref())
+                .is_none_or(|up| up == key || !present.contains(&up) || self.is_hidden(up))
+        };
         let counts = parent != project
             && present.contains(&parent)
             && !self.is_hidden(parent)
-            && self
-                .layout
-                .projects
-                .get(parent)
-                .and_then(|p| p.parent.as_deref())
-                .is_none();
+            && stands_alone(parent);
         counts.then_some(parent)
     }
 

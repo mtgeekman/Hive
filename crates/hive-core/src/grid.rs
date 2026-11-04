@@ -169,6 +169,18 @@ impl LayoutStore {
     /// discovery). Of two sharing a cell, the more recently active keeps it and the other moves
     /// to the free cell nearest it. Returns whether anything changed.
     pub fn settle(&mut self, present: &[&str]) -> bool {
+        // A sub-project shown inside its project holds no cell, or another tile could share it
+        // (7b.19 review 7).
+        let mut changed = false;
+        let inside: Vec<&str> = present
+            .iter()
+            .copied()
+            .filter(|p| self.parent_of(p, present).is_some() && self.cell_of(p).is_some())
+            .collect();
+        for project in inside {
+            self.set_cell(project, None);
+            changed = true;
+        }
         let mut taken = HashSet::new();
         let mut homeless = Vec::new();
         for project in self.shown(present) {
@@ -178,7 +190,7 @@ impl LayoutStore {
             }
         }
         if homeless.is_empty() {
-            return false;
+            return changed;
         }
         let regions: HashSet<Cell> = self
             .regions()
@@ -196,6 +208,12 @@ impl LayoutStore {
             self.set_cell(project, Some(cell));
         }
         true
+    }
+
+    /// Puts `project` on the free cell nearest `near`, moving no other tile (7b.19 review 1).
+    pub fn place_beside(&mut self, present: &[&str], project: &str, near: Cell) {
+        let taken = self.taken(present, project);
+        self.set_cell(project, Some(nearest_free(near, &taken)));
     }
 
     /// "Tidy by activity": in each region, its tiles move into its cells in reading order (row,

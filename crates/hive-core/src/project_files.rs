@@ -124,6 +124,11 @@ pub fn list_folder(root: &Path, relative: &str) -> io::Result<FolderList> {
 /// The whole path of `relative` under `root`, a file or folder that is there, for Explorer (item
 /// 182); the project's own folder for an empty `relative`. Refused as [`read_file`] refuses.
 pub fn whole_path(root: &Path, relative: &str) -> io::Result<PathBuf> {
+    if relative.is_empty() {
+        // `join("")` would end it in a separator, which Explorer's quoting reads as an escape.
+        std::fs::metadata(root)?;
+        return Ok(root.to_path_buf());
+    }
     let path = inside(root, relative)?;
     std::fs::symlink_metadata(&path)?;
     Ok(path)
@@ -172,7 +177,9 @@ mod tests {
             super::whole_path(tmp.path(), "src/a.rs").unwrap(),
             tmp.path().join("src").join("a.rs")
         );
-        assert_eq!(super::whole_path(tmp.path(), "").unwrap(), tmp.path());
+        // Its own folder as written, with no separator at its end (review 5).
+        let own = super::whole_path(tmp.path(), "").unwrap();
+        assert_eq!(own.to_string_lossy(), tmp.path().to_string_lossy());
         for outside in ["../x", "..", "src/../../x", "C:\\Windows"] {
             assert!(super::whole_path(tmp.path(), outside).is_err(), "{outside}");
         }

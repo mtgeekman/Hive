@@ -112,7 +112,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
   const [drag, setDrag] = useState<PinDrag | null>(null);
   const suppressClick = useRef(false);
   const pinnedItems = (nav: HTMLElement | null) =>
-    [...(nav?.querySelectorAll<HTMLElement>('[role="group"][aria-label="Pinned"] .rail-item') ?? [])].map((el) => {
+    pinRows(nav?.querySelector('[role="group"][aria-label="Pinned"]') ?? null).map((el) => {
       const r = el.getBoundingClientRect();
       return { key: el.dataset.key!, mid: r.top + r.height / 2 };
     });
@@ -278,6 +278,11 @@ export function Rail({ current = null, home = false }: { current?: string | null
       )}
     </nav>
   );
+}
+
+/** The Pinned section's own rows, where a pin can land: not the sub-project rows under them. */
+export function pinRows(group: Element | null): HTMLElement[] {
+  return [...(group?.querySelectorAll<HTMLElement>(".rail-item:not(.sub)") ?? [])];
 }
 
 /** Rename and Place, in both the rail's and the Hive view's menus (items 179, 178). */

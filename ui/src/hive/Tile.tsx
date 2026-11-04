@@ -18,6 +18,8 @@ type Props = {
   tile: TileData;
   /** The projects shown inside this one (item 178). */
   subs?: TileData[];
+  /** The projects waiting on the user, so a sub-project's chip can say it. */
+  subsWaiting?: Set<string>;
   now: number;
   lifted: boolean;
   waiting: boolean;
@@ -49,7 +51,7 @@ function plural(n: number, one: string, many: string): string {
 }
 
 /** One project's hex, drawn as a rim hex with an inset fill hex, as on the canvas. */
-export const Tile = memo(function Tile({ tile, subs, now, lifted, waiting, pinned, flash, dragging, handlers }: Props) {
+export const Tile = memo(function Tile({ tile, subs, subsWaiting, now, lifted, waiting, pinned, flash, dragging, handlers }: Props) {
   const f = freshness(tile.lastActiveMs, now);
   const colors = tint(tile.hue, f, lifted);
   const meta = f > 0.3 ? "#b4becb" : "var(--text-faint)";
@@ -95,7 +97,7 @@ export const Tile = memo(function Tile({ tile, subs, now, lifted, waiting, pinne
           // the rail, or Ctrl+K, and the tile's menu takes it out.
           <span className="tile-subs">
             {subs.slice(0, 2).map((s) => (
-              <span key={s.key} className={`tile-sub${s.live > 0 ? " live" : ""}`}>
+              <span key={s.key} className={`tile-sub${subsWaiting?.has(s.key) ? " waiting" : s.live > 0 ? " live" : ""}`}>
                 <span className="tile-sub-hex hex" style={{ background: tint(s.hue, freshness(s.lastActiveMs, now), false).rim }} aria-hidden="true" />
                 <span className="tile-sub-name">{s.name}</span>
               </span>
