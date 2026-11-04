@@ -7,11 +7,12 @@ use std::path::Path;
 
 /// Explorer's argument for `path`: the folder itself, or `/select,` and the file, quoted.
 pub fn explorer_argument(path: &Path, folder: bool) -> String {
-    let text = path.display().to_string();
-    // A drive's root ends in a separator, and `\"` would read as an escaped quote; it holds no
-    // space, so it goes bare.
-    let quoted = if text.ends_with(['\\', '/']) {
-        text
+    let whole = path.display().to_string();
+    // A separator before the closing quote would read as an escaped quote, so none ends it; a
+    // drive's root keeps its own and goes bare, holding no space.
+    let text = whole.trim_end_matches(['\\', '/']);
+    let quoted = if text.ends_with(':') {
+        format!("{text}\\")
     } else {
         format!("\"{text}\"")
     };
@@ -86,6 +87,11 @@ mod tests {
     #[test]
     fn a_drive_root_goes_bare_since_its_separator_would_escape_the_quote() {
         assert_eq!(explorer_argument(Path::new("E:\\"), true), "E:\\");
+        // Any other path loses the separator at its end and stays quoted (re-review 3).
+        assert_eq!(
+            explorer_argument(Path::new("E:\\My Projects\\"), true),
+            "\"E:\\My Projects\""
+        );
     }
 
     #[test]

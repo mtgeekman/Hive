@@ -126,13 +126,10 @@ export function HiveView({ active }: { active: boolean }) {
   const subs = useMemo(() => subProjects(overview?.tiles ?? []), [overview]);
   const regions = useMemo(() => overview?.regions ?? [], [overview]);
   const byCell = useMemo(() => regionByCell(regions), [regions]);
-  // A sub-project waiting on the user shows on its project's tile too (7b.19 review 3).
-  const waitingProjects = useMemo(() => {
-    const keys = new Set(waiting.map((w) => w.project));
-    for (const t of overview?.tiles ?? []) if (t.parent && keys.has(t.key)) keys.add(t.parent);
-    return keys;
-  }, [waiting, overview]);
-  const waitingSubs = useMemo(() => new Set(waiting.map((w) => w.project)), [waiting]);
+  const waitingProjects = useMemo(() => new Set(waiting.map((w) => w.project)), [waiting]);
+  // A sub-project waiting on the user glows on its project's tile too (7b.19 review 3), which
+  // says so in its own words (the re-review: Enter opens the project's own session).
+  const waitingSubs = waitingProjects;
   const waitingSessions = useMemo(() => new Set(waiting.map((w) => w.session)), [waiting]);
   const notes = useHive((s) => s.notes);
   const pinnedList = useHive((s) => s.overview?.pinned);
@@ -689,8 +686,10 @@ export function HiveView({ active }: { active: boolean }) {
           ))}
           {tiles.map((tile) => {
             const waiting = waitingProjects.has(tile.key);
-            const live = tile.live > 0 || (subs.get(tile.key) ?? []).some((s) => s.live > 0);
-            return live || waiting ? <TileGlow key={`glow ${tile.key}`} tile={tile} waiting={waiting} /> : null;
+            const inside = subs.get(tile.key) ?? [];
+            const live = tile.live > 0 || inside.some((s) => s.live > 0);
+            const asks = waiting || inside.some((s) => waitingProjects.has(s.key));
+            return live || asks ? <TileGlow key={`glow ${tile.key}`} tile={tile} waiting={asks} /> : null;
           })}
           {tiles.map((tile) => (
             <Tile

@@ -3,7 +3,7 @@
 use std::fs;
 
 use hive_core::claude_paths::ClaudeRoot;
-use hive_core::layout::{ALIAS_MAX, LAYOUT_VERSION};
+use hive_core::layout::{ALIAS_MAX, Cell, LAYOUT_VERSION};
 use hive_core::overview::{Overview, Tile};
 use hive_core::state::State;
 
@@ -11,7 +11,7 @@ struct Root {
     tmp: tempfile::TempDir,
 }
 
-/// Three projects, `E:\a` newest and `E:\c` oldest.
+/// Four projects, `E:\a` newest and `E:\d` oldest.
 impl Root {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
@@ -21,6 +21,7 @@ impl Root {
             ("E--a", "E:\\\\a", "11111111-1111-4111-8111-111111111111", 0),
             ("E--b", "E:\\\\b", "22222222-2222-4222-8222-222222222222", 1),
             ("E--c", "E:\\\\c", "33333333-3333-4333-8333-333333333333", 2),
+            ("E--d", "E:\\\\d", "44444444-4444-4444-8444-444444444444", 3),
         ] {
             let dir = r.tmp.path().join("claude/projects").join(folder);
             fs::create_dir_all(&dir).unwrap();
@@ -57,6 +58,7 @@ impl Root {
 const A: &str = "E:\\a";
 const B: &str = "E:\\b";
 const C: &str = "E:\\c";
+const D: &str = "E:\\d";
 
 fn tile<'a>(overview: &'a Overview, key: &str) -> &'a Tile {
     overview.tiles.iter().find(|t| t.key == key).unwrap()
@@ -327,4 +329,40 @@ fn a_sub_project_of_a_project_shown_again_holds_no_cell() {
     state.set_hidden(A, false);
     assert!(r.layout()["projects"][B]["cell"].is_null());
     assert_eq!(tile(&state.overview(), B).parent.as_deref(), Some(A));
+}
+
+/// Re-review 1: whether a project can hold a sub-project and whether one put inside it counts
+/// are one rule, however long the stored chain above it.
+#[test]
+fn a_project_standing_alone_holds_a_sub_project_that_counts_whatever_is_stored_above_it() {
+    let r = Root::new();
+    let mut state = r.open();
+    // B inside C while D, C's own stored project, is hidden; then D shown again, so C is inside D
+    // and B stands alone, its project being a sub-project.
+    state.set_parent(C, Some(D)).unwrap();
+    state.set_hidden(D, true);
+    state.set_parent(B, Some(C)).unwrap();
+    let shown = state.set_hidden(D, false);
+    assert_eq!(tile(&shown, C).parent.as_deref(), Some(D));
+    assert_eq!(tile(&shown, B).parent, None);
+    // B stands alone, so it can hold A, and A then counts as inside it.
+    let now = state.set_parent(A, Some(B)).unwrap();
+    assert_eq!(tile(&now, A).parent.as_deref(), Some(B));
+    assert_eq!(tile(&now, A).cell, tile(&now, B).cell);
+}
+
+/// Re-review 1: a sub-project left standing alone lands beside the nearest project up its stored
+/// chain that has a cell, not out by the origin.
+#[test]
+fn a_sub_project_left_alone_lands_beside_its_stored_project() {
+    let r = Root::new();
+    let mut state = r.open();
+    let far = Cell { q: 20, r: -10 };
+    state.place(C, far);
+    state.set_parent(B, Some(C)).unwrap();
+    let alone = state.set_hidden(C, true);
+    let b = tile(&alone, B).cell;
+    let d = (b.q - far.q).abs() + (b.r - far.r).abs() + ((b.q + b.r) - (far.q + far.r)).abs();
+    // A hidden project frees its cell, so the nearest free cell may be that one.
+    assert!(d <= 2, "on the hidden project's cell or beside it: {d}");
 }

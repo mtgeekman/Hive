@@ -398,7 +398,8 @@ describe("7b.19 review", () => {
     act(() => useHive.setState({ waiting: [{ project: "E:\\dev\\beacon", session: "beacon-s0" }] as never }));
     const cinder = await findTile("cinder");
     await waitFor(() => expect(cinder.className).toContain("waiting"));
-    expect(cinder.getAttribute("aria-label")).toContain("needs your input");
+    expect(cinder.getAttribute("aria-label")).toContain("a sub-project needs your input");
+    expect(cinder.textContent).toContain("sub-project needs you");
     expect(cinder.querySelector(".tile-sub")?.className).toContain("waiting");
   });
 

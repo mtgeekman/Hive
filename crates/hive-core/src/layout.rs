@@ -27,6 +27,8 @@ pub const LAYOUT_VERSION: u32 = 5;
 pub const REGION_NAME_MAX: usize = 40;
 /// The longest name a project can be given, in characters (item 179).
 pub const ALIAS_MAX: usize = 60;
+/// How far up a stored chain of projects `parent_of` looks.
+const PARENT_DEPTH: u8 = 8;
 const FILE: &str = "layout.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -298,21 +300,34 @@ impl LayoutStore {
     /// The project `project` shows inside, while it counts: the parent is among `present`, is
     /// shown, and is no sub-project itself. Anything else leaves `project` a project of its own.
     pub fn parent_of<'a>(&'a self, project: &str, present: &[&str]) -> Option<&'a str> {
+        self.counted_parent(project, present, PARENT_DEPTH)
+    }
+
+    /// [`Self::parent_of`] with `depth` steps left: the parent counts when it stands alone
+    /// itself, by this same rule (the 7b.19 review and its re-review). A stored loop ends where
+    /// the steps do.
+    fn counted_parent<'a>(&'a self, project: &str, present: &[&str], depth: u8) -> Option<&'a str> {
         let parent = self.layout.projects.get(project)?.parent.as_deref()?;
-        // The parent must stand alone itself: no stored project, or one that does not count
-        // (7b.19 review 4). One level is looked at, so a stored loop ends.
-        let stands_alone = |key: &str| {
-            self.layout
-                .projects
-                .get(key)
-                .and_then(|p| p.parent.as_deref())
-                .is_none_or(|up| up == key || !present.contains(&up) || self.is_hidden(up))
-        };
-        let counts = parent != project
+        let counts = depth > 0
+            && parent != project
             && present.contains(&parent)
             && !self.is_hidden(parent)
-            && stands_alone(parent);
+            && self.counted_parent(parent, present, depth - 1).is_none();
         counts.then_some(parent)
+    }
+
+    /// Where a project with no cell goes back to: beside the nearest project up its stored chain
+    /// that has a cell (the re-review: not out by the origin).
+    pub fn stored_parent_cell(&self, project: &str) -> Option<Cell> {
+        let mut at = project;
+        for _ in 0..PARENT_DEPTH {
+            let parent = self.layout.projects.get(at)?.parent.as_deref()?;
+            if let Some(cell) = self.layout.projects.get(parent).and_then(|p| p.cell) {
+                return Some(cell);
+            }
+            at = parent;
+        }
+        None
     }
 
     pub fn set_parent(&mut self, project: &str, parent: Option<String>) {

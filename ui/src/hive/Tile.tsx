@@ -57,17 +57,18 @@ export const Tile = memo(function Tile({ tile, subs, subsWaiting, now, lifted, w
   const meta = f > 0.3 ? "#b4becb" : "var(--text-faint)";
   const c = center(tile.cell);
   const when = ago(tile.lastActiveMs, now);
+  const subWaits = !waiting && (subs ?? []).some((s) => subsWaiting?.has(s.key));
   const label =
     `${tile.name}, active ${when}` +
     (tile.live > 0 ? `, ${plural(tile.live, "live session", "live sessions")}` : "") +
-    (waiting ? ", needs your input" : "") +
+    (waiting ? ", needs your input" : subWaits ? ", a sub-project needs your input" : "") +
     (pinned ? ", pinned" : "") +
     (subs && subs.length > 0 ? `, holding ${subs.map((s) => s.name).join(", ")}` : "") +
     ". Enter opens the latest session; Shift and the arrow keys move the tile.";
   return (
     <button
       type="button"
-      className={`tile${tile.live > 0 ? " live" : ""}${waiting ? " waiting" : ""}${flash ? " flash" : ""}${dragging ? " dragging" : ""}`}
+      className={`tile${tile.live > 0 ? " live" : ""}${waiting || subWaits ? " waiting" : ""}${flash ? " flash" : ""}${dragging ? " dragging" : ""}`}
       data-key={tile.key}
       aria-label={label}
       draggable={false}
@@ -120,7 +121,13 @@ export const Tile = memo(function Tile({ tile, subs, subsWaiting, now, lifted, w
             needs you
           </span>
         )}
-        {tile.live === 0 && !waiting && (
+        {subWaits && (
+          <span className="tile-state waiting">
+            <span className="dot" />
+            sub-project needs you
+          </span>
+        )}
+        {tile.live === 0 && !waiting && !subWaits && (
           <span className="tile-state" style={{ color: meta }}>
             {plural(tile.sessions.length, "session", "sessions")}
           </span>

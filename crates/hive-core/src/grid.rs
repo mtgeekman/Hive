@@ -198,7 +198,7 @@ impl LayoutStore {
             .flat_map(|r| r.cells.iter().copied())
             .collect();
         for (project, anchor) in homeless {
-            let cell = match anchor {
+            let cell = match anchor.or_else(|| self.stored_parent_cell(project)) {
                 Some(near) => nearest_free(near, &taken),
                 None => spiral(ORIGIN)
                     .find(|c| !taken.contains(c) && !regions.contains(c))
