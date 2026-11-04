@@ -2690,11 +2690,16 @@
 
 /* The tab bar's second row: the tabs of a project's sub-projects, or of its group (item 178). */
 .group-tabs {
+  /* Its own height in the chat's column: scrolling sideways, it would shrink to none under the
+     conversation (item 187, the user's check). */
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 0 10px 4px;
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--ground);
   overflow-x: auto;
   scrollbar-width: none;
 }
