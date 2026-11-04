@@ -12,19 +12,19 @@ Hive doesn't reimplement Claude Code. It runs your own `claude` CLI as child pro
 
 ### See everything at a glance
 
-Hive finds your projects from Claude Code's own session files, so there is nothing to import. Arrange the tiles and group them into painted regions, or let Hive tidy them by activity. Live sessions glow, and a badge on the taskbar tells you when one needs you. `Ctrl+K` jumps to any project or session.
+Hive finds your projects from Claude Code's own session files, so there is nothing to import. Arrange the tiles and group them into painted regions, or let Hive tidy them by activity. Give a project a name of your own, or put one inside another as a sub-project, shown in its tile and under it in the rail. Live sessions glow, and a badge on the taskbar tells you when one needs you. `Ctrl+K` jumps to any project or session.
 
 ### A chat built for long sessions
 
 ![A session in the chat: the conversation, a permission card asking to run cargo test, and a right panel with the session's side jobs, tool calls and changed files](.github/assets/chat.png)
 
 - **Permission cards** with Deny, Allow once and Always allow, and **Stop** whenever you need it.
-- **Side jobs** (subagents, skills and background shells) listed beside the conversation, each opening to show what it did.
-- **Resume or fork** any session, and pick the model, effort and permission mode from the message box.
+- **Side jobs** (subagents and skills) listed beside the conversation, each opening to show what it did; a background shell's output opens from its row.
+- **Resume or fork** any session, and pick the model, effort and permission mode from the message box. New sessions start on the model and effort you set in Settings.
 - **Search the whole session** with `Ctrl+F`, not only the rows on screen, even in transcripts hundreds of megabytes long.
 - **Attachments**: drop or paste files and images on the message box, each image shown as itself. A long paste becomes an attachment you can open again from the conversation.
 - **A time on every message and tool call**, with the date when it isn't today.
-- **Your plan's usage limits** in the top bar, and a breakdown of what fills the context.
+- **Your plan's usage limits** in the top bar, and a breakdown of what fills the context, each list of skills, memory files, MCP tools and agents a click from its whole, with a filter.
 
 ### Questions you can answer properly
 
@@ -58,7 +58,7 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 - **A skills editor** beside a session: your global and project skills, every file in them, with syntax colours. A plugin's skills are read-only. Sessions can read them and propose changes as cards.
 - **Clean up old sessions**: move one, or all those older than a month, to the Recycle Bin, where you can restore them.
 - **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known.
-- **A file browser** in the right panel.
+- **A file browser** in the right panel: a Markdown file opens formatted, and a right click opens a file or folder in Explorer or copies its path.
 - **Spend per project**, and a **daily goal** on the 7-day limit.
 - **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. Sites other than your own machine need your approval on a card.
 - **Project notes and a wiki link**, which sessions can read, and can change only if you accept.
@@ -79,10 +79,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 511 ms | 800 ms |
-| Switching view | 45 ms | 50 ms |
-| Opening a session, to its newest row | 135 ms | 300 ms |
-| Memory with 10 sessions open | 229 MB | 400 MB |
+| Launch to interactive | 481 ms | 800 ms |
+| Switching view | 44 ms | 50 ms |
+| Opening a session, to its newest row | 127 ms | 300 ms |
+| Memory with 10 sessions open | 233 MB | 400 MB |
 
 ## Getting started
 
