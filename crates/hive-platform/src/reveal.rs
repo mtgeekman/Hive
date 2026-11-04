@@ -78,7 +78,8 @@ mod tests {
             r#""E:\My Projects\hive\src""#
         );
         assert_eq!(
-            explorer_argument(&path.join("main.rs"), false),
+            // One literal, not `join`, which puts `/` between the parts off Windows (check:rust).
+            explorer_argument(&PathBuf::from(r"E:\My Projects\hive\src\main.rs"), false),
             r#"/select,"E:\My Projects\hive\src\main.rs""#
         );
     }
