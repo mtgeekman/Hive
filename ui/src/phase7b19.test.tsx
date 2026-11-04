@@ -13,7 +13,9 @@ import { App } from "./App";
 import { filterSections, railSections, subProjects } from "./chat/railRules";
 import { findTile } from "./testTiles";
 import { setIpc } from "./ipc";
-import { previewCovered, useHive } from "./store";
+import { previewCovered, ranOn, useHive } from "./store";
+import { targetFor } from "./chat/live";
+import { SettingsPage } from "./chrome/Settings";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -274,5 +276,59 @@ describe("items 178 and 179: a project's name and place", () => {
     expect(previewCovered(useHive.getState())).toBe(true);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(useHive.getState().projectDialog).toBeNull();
+  });
+});
+
+describe("item 180: a default model and effort for new sessions", () => {
+  test("a resume keeps the model the session ran on unless another is picked; a new session takes what it was given", () => {
+    const resume = targetFor("s", "E:/p", undefined, undefined, false, "claude-opus-5-5");
+    expect(resume.model).toBe("claude-opus-5-5");
+    const picked = targetFor("s", "E:/p", undefined, { model: "haiku", effort: null, mode: null }, false, "claude-opus-5-5");
+    expect(picked.model).toBe("haiku");
+    const fresh = targetFor("n", "E:/p", { project: "E:/p", cwd: "E:/p", start: { kind: "new" } }, undefined, false, "claude-opus-5-5");
+    expect(fresh.model).toBeNull();
+  });
+
+  test("what a session ran on is its process's, else its transcript's, never the CLI's stand-in", () => {
+    const at = (live: unknown, facts: unknown) => ({ ...useHive.getState(), live: { s: live }, facts: { s: facts } }) as never;
+    expect(ranOn(at({ model: "claude-sonnet-5-5" }, { model: "claude-opus-5-5" }), "s")).toBe("claude-sonnet-5-5");
+    expect(ranOn(at(undefined, { model: "claude-opus-5-5" }), "s")).toBe("claude-opus-5-5");
+    expect(ranOn(at(undefined, { model: "<synthetic>" }), "s")).toBeNull();
+    expect(ranOn(at(undefined, undefined), "s")).toBeNull();
+  });
+
+  test("a new session starts on the defaults, shown as its choices", () => {
+    act(() => useHive.setState({ settings: { ...fake.settingsState, defaultModel: "haiku", defaultEffort: "low" } }));
+    act(() => useHive.getState().newSession("E:/p", "E:/p"));
+    const choices = Object.values(useHive.getState().choices);
+    expect(choices).toContainEqual(expect.objectContaining({ model: "haiku", effort: "low" }));
+  });
+
+  test("with no defaults a new session's choices are left to the CLI", () => {
+    act(() => useHive.setState({ settings: fake.settingsState }));
+    act(() => useHive.getState().newSession("E:/p", "E:/p"));
+    expect(useHive.getState().choices).toEqual({});
+  });
+
+  test("the settings page lists a running session's models and keeps the pick", async () => {
+    const models = [
+      { value: "default", label: "Default", description: null, resolved: "claude-opus-5-5", efforts: ["low", "high", "max"] },
+      { value: "haiku", label: "Haiku", description: null, resolved: "claude-haiku-5-5", efforts: [] },
+    ];
+    act(() => useHive.setState({ settings: fake.settingsState, live: { s: { info: { models, version: null, commands: [] } } } as never }));
+    render(<SettingsPage />);
+    const section = screen.getByRole("region", { name: "New sessions" });
+    const [model, effort] = within(section).getAllByRole("combobox") as HTMLSelectElement[];
+    expect([...model!.options].map((o) => o.textContent)).toEqual(["The CLI's default", "Default", "Haiku"]);
+    fireEvent.change(model!, { target: { value: "default" } });
+    await waitFor(() => expect(fake.calls).toContain("setSessionDefaults default null"));
+    await waitFor(() => expect([...effort!.options].map((o) => o.value)).toEqual(["", "low", "high", "max"]));
+  });
+
+  test("a model kept still shows with no session running", () => {
+    act(() => useHive.setState({ settings: { ...fake.settingsState, defaultModel: "claude-opus-5-5" }, live: {} }));
+    render(<SettingsPage />);
+    const [model] = within(screen.getByRole("region", { name: "New sessions" })).getAllByRole("combobox") as HTMLSelectElement[];
+    expect(model!.value).toBe("claude-opus-5-5");
   });
 });

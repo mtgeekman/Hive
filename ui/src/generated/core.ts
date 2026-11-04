@@ -509,7 +509,16 @@ usageGoal: UsageGoal | null,
  * Since version 10 (item 165): what the Optimize button asks; `None` is
  * [`DEFAULT_OPTIMIZE_PROMPT`].
  */
-optimizePrompt: string | null, };
+optimizePrompt: string | null, 
+/**
+ * Since version 12 (item 180): the model a new session starts on (`--model`); `None` is the
+ * CLI's own choice. A resumed or forked session keeps what it ran with.
+ */
+defaultModel: string | null, 
+/**
+ * Since version 12 (item 180): the effort level a new session starts with (`--effort`).
+ */
+defaultEffort: string | null, };
 
 export type LinkClick = "preview" | "browser";
 

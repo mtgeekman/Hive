@@ -806,6 +806,17 @@ pub fn third_party_notices() -> &'static str {
     include_str!("../../THIRD-PARTY-NOTICES.md")
 }
 
+/// Sets the model and effort a new session starts with, each `None` for the CLI's (item 180).
+#[tauri::command]
+pub async fn set_session_defaults(
+    hive: Hold<'_>,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_session_defaults(model, effort))
+        .await?
+}
+
 /// Sets what the CLAUDE.md pane's Optimize button asks, or `None` for the default (item 165).
 #[tauri::command]
 pub async fn set_optimize_prompt(

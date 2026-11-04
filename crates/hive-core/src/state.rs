@@ -829,6 +829,35 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Sets the model and effort a new session starts with (item 180), each `None` for the CLI's
+    /// own. Neither is the CLI's setting, which Hive never writes. Refused: a model name with a
+    /// space in it or over 100 characters, an effort that is not one plain word.
+    pub fn set_session_defaults(
+        &mut self,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<Settings, String> {
+        let model = model.filter(|m| !m.trim().is_empty());
+        let effort = effort.filter(|e| !e.trim().is_empty());
+        if let Some(model) = &model
+            && (model.chars().count() > 100 || model.chars().any(char::is_whitespace))
+        {
+            return Err(format!("{model:?} is not a model's name"));
+        }
+        if let Some(effort) = &effort
+            && (effort.len() > 20 || !effort.chars().all(|c| c.is_ascii_lowercase()))
+        {
+            return Err(format!("{effort:?} is not an effort level"));
+        }
+        let saved = self.settings.change(|s| {
+            s.default_model = model;
+            s.default_effort = effort;
+        });
+        saved
+            .map_err(|e| format!("the defaults hold until Hive closes, but were not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Sets the daily goal on the 7-day limit (item 159), or `None` for none. The change holds for
     /// this run even when the file cannot be written, which the error says.
     pub fn set_usage_goal(&mut self, goal: Option<UsageGoal>) -> Result<Settings, String> {

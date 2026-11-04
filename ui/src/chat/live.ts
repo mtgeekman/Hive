@@ -169,12 +169,16 @@ export function targetFor(
   draft: Draft | undefined,
   choices: Choices | undefined,
   resumeUnknown = false,
+  ranOn: string | null = null,
 ): Target {
+  const start = draft?.start ?? { kind: "resume" as const };
   return {
     session,
     cwd: draft?.cwd ?? cwd,
-    start: draft?.start ?? { kind: "resume" },
-    model: choices?.model ?? null,
+    start,
+    // A resume keeps the model the session ran on, whatever the CLI's default is now (item 180),
+    // unless the user picked another.
+    model: choices?.model ?? (start.kind === "resume" ? ranOn : null),
     effort: choices?.effort ?? null,
     mode: choices?.mode ?? null,
     resumeUnknown,

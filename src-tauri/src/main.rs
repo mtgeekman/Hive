@@ -104,6 +104,7 @@ fn main() {
                 commands::read_file,
                 commands::set_artifacts,
                 commands::set_optimize_prompt,
+                commands::set_session_defaults,
                 commands::third_party_notices,
                 commands::dismiss_notice,
                 commands::set_link_click,

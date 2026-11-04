@@ -123,6 +123,8 @@ const NO_SETTINGS: Settings = {
   filePaneHeight: null,
   usageGoal: null,
   optimizePrompt: null,
+  defaultModel: null,
+  defaultEffort: null,
   artifacts: false,
   linkClick: "browser",
   openSites: [],
@@ -413,6 +415,7 @@ export type HiveStore = {
   toggleFileFolder(project: string, folder: string): void;
   setArtifacts(on: boolean): Promise<void>;
   setOptimizePrompt(prompt: string | null): Promise<void>;
+  setSessionDefaults(model: string | null, effort: string | null): Promise<void>;
   /** Opens the settings page at one setting (item 165), or as it opens by itself. */
   openSettingsAt(field: "optimize"): void;
   /** Clears the banner's notice, by its text, for this run. */
@@ -631,6 +634,16 @@ const previewShown = new Map<string, string>();
  */
 export function previewCovered(s: HiveStore): boolean {
   return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null;
+}
+
+/**
+ * The model session `session` last ran on, as Hive last read it, which a resume keeps (item 180):
+ * its process's, else its transcript's last reply's. The CLI's stand-in for a reply it made up
+ * itself names no model.
+ */
+export function ranOn(s: HiveStore, session: string): string | null {
+  const model = s.live[session]?.model ?? s.facts[session]?.model ?? null;
+  return model === null || model.startsWith("<") ? null : model;
 }
 
 /** A list of the Context breakdown that opens whole (item 184). */
@@ -1727,6 +1740,10 @@ export const useHive = create<HiveStore>()((set, get) => {
       pick({ claudeMdWidth: share });
       await kept(["claudeMdWidth"], () => ipc().setClaudeMdWidth(share));
     },
+    async setSessionDefaults(model, effort) {
+      pick({ defaultModel: model, defaultEffort: effort });
+      await kept(["defaultModel", "defaultEffort"], () => ipc().setSessionDefaults(model, effort));
+    },
     async setOptimizePrompt(prompt) {
       pick({ optimizePrompt: prompt });
       await kept(["optimizePrompt"], () => ipc().setOptimizePrompt(prompt));
@@ -1961,7 +1978,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (process === "live" || process === "starting") return;
       const cwd = cwdOf(session);
       if (cwd === null) return;
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session]);
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, ranOn(get(), session));
       engineCommand(() => ipc().warm(target));
     },
 
@@ -1971,7 +1988,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         set({ error: "Hive does not know this project's folder, so it cannot start a session there." });
         return false;
       }
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown);
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown, ranOn(get(), session));
       set({ sends: get().sends + 1 });
       try {
         await ipc().send(target, { uuid: crypto.randomUUID(), text, attachments });
@@ -2068,7 +2085,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
 
     newSession(project, cwd) {
-      draftTab(project, crypto.randomUUID(), { project, cwd, start: { kind: "new" } });
+      const id = crypto.randomUUID();
+      const { defaultModel = null, defaultEffort = null } = get().settings ?? {};
+      if (defaultModel !== null || defaultEffort !== null) {
+        set({ choices: { ...get().choices, [id]: { ...NO_CHOICES, model: defaultModel, effort: defaultEffort } } });
+      }
+      draftTab(project, id, { project, cwd, start: { kind: "new" } });
     },
     fork(session) {
       const project = projectOf(session);

@@ -9,7 +9,8 @@
 
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
-import { DEFAULT_OPTIMIZE_PROMPT, OPTIMIZE_PROMPT_MAX } from "../generated/core";
+import { effortLabel, effortLevels } from "../chat/live";
+import { DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
@@ -104,6 +105,54 @@ function TerminalKeyRow() {
  * What the CLAUDE.md pane's Optimize button asks (item 165). It is kept as the box is left, or the
  * page closed, not as it is typed in, since an empty box goes back to the default.
  */
+/**
+ * The model and effort a new session starts with (item 180). The models are those a running
+ * session's CLI offers; with none running, the one kept still shows. A resumed session keeps what
+ * it ran with.
+ */
+function SessionDefaults() {
+  const model = useHive((s) => s.settings?.defaultModel ?? null);
+  const effort = useHive((s) => s.settings?.defaultEffort ?? null);
+  const setDefaults = useHive((s) => s.setSessionDefaults);
+  const models = useHive((s) => Object.values(s.live).find((l) => (l.info?.models.length ?? 0) > 0)?.info?.models ?? NO_MODELS);
+  const listed = model === null || models.some((m) => m.value === model) ? models : [{ value: model, label: model, description: null, efforts: [], resolved: null }, ...models];
+  const levels = effortLevels(models, model, null);
+  const efforts = effort !== null && !levels.includes(effort) ? [effort, ...levels] : levels;
+  return (
+    <section className="settings-section" aria-labelledby="settings-new-sessions">
+      <h2 id="settings-new-sessions">New sessions</h2>
+      <label className="settings-row">
+        <span>Model</span>
+        <select value={model ?? ""} onChange={(e) => void setDefaults(e.target.value || null, effort)}>
+          <option value="">The CLI's default</option>
+          {listed.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label || m.value}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="settings-row">
+        <span>Effort</span>
+        <select value={effort ?? ""} onChange={(e) => void setDefaults(model, e.target.value || null)}>
+          <option value="">The CLI's default</option>
+          {efforts.map((level) => (
+            <option key={level} value={level}>
+              {effortLabel(level)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="settings-note">
+        A new session starts on these, and its message box can still change them. A resumed session keeps the model it ran on.
+        {models.length === 0 && " The models listed are those a running session offers; with none running, the one kept still shows."}
+      </p>
+    </section>
+  );
+}
+
+const NO_MODELS: ModelChoice[] = [];
+
 function OptimizePrompt() {
   const saved = useHive((s) => s.settings?.optimizePrompt ?? null);
   const setPrompt = useHive((s) => s.setOptimizePrompt);
@@ -342,6 +391,8 @@ export function SettingsPage() {
             publish without asking. A session already running keeps what it started with, on or off, until its process next starts; a new session follows the switch at once.
           </p>
         </section>
+
+        {settings && <SessionDefaults />}
 
         {/* Not before the settings arrive: it starts from them, and writes what it holds when it goes. */}
         {settings && <OptimizePrompt />}

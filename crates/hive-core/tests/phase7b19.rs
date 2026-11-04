@@ -200,3 +200,54 @@ fn a_layout_from_version_4_reads_with_no_names_or_sub_projects() {
     assert_eq!(tile(&overview, A).name, "a");
     assert!(overview.tiles.iter().all(|t| t.parent.is_none()));
 }
+
+/// Item 180: Hive's own setting, kept across a restart; the CLI's settings are not touched.
+#[test]
+fn the_defaults_for_new_sessions_are_kept_and_checked() {
+    let r = Root::new();
+    let mut state = r.open();
+    let now = state
+        .set_session_defaults(Some("claude-opus-5-5".into()), Some("high".into()))
+        .unwrap();
+    assert_eq!(now.default_model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(now.default_effort.as_deref(), Some("high"));
+    for (model, effort) in [
+        (Some("two words"), None),
+        (Some(&*"x".repeat(101)), None),
+        (None, Some("High")),
+        (None, Some("very high")),
+    ] {
+        let asked = state.set_session_defaults(model.map(str::to_owned), effort.map(str::to_owned));
+        assert!(asked.is_err(), "{model:?} {effort:?}");
+    }
+    assert_eq!(
+        state.settings().default_effort.as_deref(),
+        Some("high"),
+        "a refusal keeps them"
+    );
+    drop(state);
+    let mut again = r.open();
+    assert_eq!(
+        again.settings().default_model.as_deref(),
+        Some("claude-opus-5-5")
+    );
+    let blank = again
+        .set_session_defaults(Some(" ".into()), Some(String::new()))
+        .unwrap();
+    assert_eq!((blank.default_model, blank.default_effort), (None, None));
+    assert!(!r.tmp.path().join("claude/settings.json").exists());
+}
+
+/// Item 180: a settings file from before reads with the CLI's own.
+#[test]
+fn a_settings_file_from_version_11_reads_with_no_defaults() {
+    let r = Root::new();
+    fs::write(
+        r.tmp.path().join("Hive/settings.json"),
+        r#"{"version": 11}"#,
+    )
+    .unwrap();
+    let state = r.open();
+    assert_eq!(state.settings().default_model, None);
+    assert_eq!(state.overview().layout_notice, None);
+}

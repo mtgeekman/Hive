@@ -693,6 +693,8 @@ export function createFake(options: FakeOptions = {}): Fake {
       filePaneHeight: null,
       usageGoal: null,
       optimizePrompt: null,
+      defaultModel: null,
+      defaultEffort: null,
       artifacts: false,
       linkClick: "browser",
       openSites: [],
@@ -1129,6 +1131,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async thirdPartyNotices() {
       return "# Third-party notices\n\n- a 1.0.0 (MIT)\n";
+    },
+    async setSessionDefaults(model, effort) {
+      fake.calls.push(`setSessionDefaults ${model} ${effort}`);
+      fake.settingsState = { ...fake.settingsState, version: 12, defaultModel: model, defaultEffort: effort };
+      return fake.settingsState;
     },
     async setOptimizePrompt(prompt) {
       fake.calls.push(`setOptimizePrompt ${JSON.stringify(prompt)}`);

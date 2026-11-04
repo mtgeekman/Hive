@@ -202,6 +202,7 @@ export interface Ipc {
   revealInExplorer(root: string, relative: string): Promise<void>;
   setArtifacts(on: boolean): Promise<Settings>;
   setOptimizePrompt(prompt: string | null): Promise<Settings>;
+  setSessionDefaults(model: string | null, effort: string | null): Promise<Settings>;
   thirdPartyNotices(): Promise<string>;
   dismissNotice(notice: string): Promise<Overview>;
   /** Where a plain click on a chat link opens it. */
@@ -391,6 +392,7 @@ export const tauriIpc: Ipc = {
   revealInExplorer: (root, relative) => invoke("reveal_in_explorer", { root, relative }),
   setArtifacts: (on) => invoke("set_artifacts", { on }),
   setOptimizePrompt: (prompt) => invoke("set_optimize_prompt", { prompt }),
+  setSessionDefaults: (model, effort) => invoke("set_session_defaults", { model, effort }),
   thirdPartyNotices: () => invoke("third_party_notices"),
   dismissNotice: (notice) => invoke("dismiss_notice", { notice }),
   setLinkClick: (click) => invoke("set_link_click", { click }),
