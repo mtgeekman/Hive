@@ -120,7 +120,6 @@ pub fn list_folder(root: &Path, relative: &str) -> io::Result<FolderList> {
     Ok(FolderList { entries, cut })
 }
 
-/// One file's start, up to [`FILE_SHOWN_MAX`].
 /// The whole path of `relative` under `root`, a file or folder that is there, for Explorer (item
 /// 182); the project's own folder for an empty `relative`. Refused as [`read_file`] refuses.
 pub fn whole_path(root: &Path, relative: &str) -> io::Result<PathBuf> {
@@ -134,6 +133,7 @@ pub fn whole_path(root: &Path, relative: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// One file's start, up to [`FILE_SHOWN_MAX`].
 pub fn read_file(root: &Path, relative: &str) -> io::Result<FileShown> {
     if relative.is_empty() {
         return Err(io::Error::new(

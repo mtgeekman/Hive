@@ -512,7 +512,8 @@ usageGoal: UsageGoal | null,
 optimizePrompt: string | null, 
 /**
  * Since version 12 (item 180): the model a new session starts on (`--model`); `None` is the
- * CLI's own choice. A resumed or forked session keeps what it ran with.
+ * CLI's own choice. Hive passes no model unless one is picked: a resumed or forked session
+ * keeps its model because the CLI keeps it by itself (measured 2026-11-03).
  */
 defaultModel: string | null, 
 /**
