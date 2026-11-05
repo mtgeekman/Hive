@@ -268,7 +268,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
     const alive = (t: Tile) => t.live > 0 || (subs.get(t.key) ?? []).some((s) => s.live > 0);
     const needs = b.tiles.filter((t) => waiting.has(t.key) || (subs.get(t.key) ?? []).some((s) => waiting.has(s.key))).length;
     const running = b.tiles.filter(alive).length;
-    const busy = b.tiles.some((t) => t.busy > 0);
+    const busy = b.tiles.some((t) => t.busy > 0 || (subs.get(t.key) ?? []).some((s) => s.busy > 0));
     const state = needs > 0 ? `${needs} needs you` : running > 0 ? `${running} live` : null;
     return (
       <div key={b.id} className="rail-block" role="group" aria-label={b.name}>

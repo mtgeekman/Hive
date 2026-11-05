@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { Markdown } from "./chat/Markdown";
+import { SourceFile } from "./chat/FilePane";
 import { forgetAgentsAway } from "./chrome/Agents";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
@@ -105,5 +106,28 @@ describe("review finding 8: front matter", () => {
   test("is read off a file that has it, when asked", () => {
     const { container } = render(<Markdown text={reply} frontMatter />);
     expect(container.querySelector("pre.front-matter")?.textContent).toBe("---\nSummary: the build passed\n---");
+  });
+});
+
+// The re-review of the fixes: making front matter opt-in left out the file pane, whose Formatted
+// view is a file's, and a wiki page an Edit or Write in the inspector shows.
+describe("re-review: the file pane's Formatted view", () => {
+  test("shows a SKILL.md's front matter as its text, not a heading", async () => {
+    fake.readFile = async () => ({ text: "---\nname: style\ndescription: Keep it plain.\n---\n\n# Style\n", fullLen: 48, binary: false });
+    const { container } = render(<SourceFile root="E:/p" path="SKILL.md" />);
+    await waitFor(() => expect(container.querySelector("pre.front-matter")?.textContent).toBe("---\nname: style\ndescription: Keep it plain.\n---"));
+    expect(container.querySelector("h2")).toBeNull();
+  });
+});
+
+describe("re-review: a group heading's pulse", () => {
+  test("counts a busy sub-project, as its live count does", async () => {
+    // atlas, busy in the demo, shown as delta-api's sub-project, delta-api in a group.
+    const atlas = fake.state.tiles.find((t) => t.name === "atlas")!;
+    atlas.parent = keyOf("delta-api");
+    fake.state.groups = [{ id: "g1", name: "Week", members: [keyOf("delta-api")] }];
+    const nav = await openRail();
+    const head = within(nav).getByRole("button", { name: /^Week, 1 project, 1 live/ });
+    expect(head.querySelector(".rail-mark.pulse")).not.toBeNull();
   });
 });

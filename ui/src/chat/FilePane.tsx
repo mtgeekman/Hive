@@ -297,7 +297,8 @@ export function SourceFile({ root, path }: { root: string; path: string }) {
       )}
       {markdown && formatted ? (
         <div className="source-formatted">
-          <Markdown text={file.text} />
+          {/* A file: a skill's or an agent's opens with front matter (7b.21 re-review). */}
+          <Markdown text={file.text} frontMatter />
         </div>
       ) : (
         <CodeBlock code={file.text} language={language} />

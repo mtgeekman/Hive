@@ -161,7 +161,8 @@ function Request({ layout, name, input, root }: { layout: Layout; name: string; 
           {"edits" in input && <Edits edits={input.edits} />}
           {text(input.content) !== null && (
             <div className="inspector-block">
-              <Markdown text={text(input.content)!} />
+              {/* A file's whole text, a wiki page's front matter and all (7b.21 re-review). */}
+              <Markdown text={text(input.content)!} frontMatter />
             </div>
           )}
           <Args input={input} skip={["path", "edits", "content"]} />
