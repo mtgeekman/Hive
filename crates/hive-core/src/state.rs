@@ -915,6 +915,21 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Sets the permission mode a new session starts in (item 210), one of the composer's
+    /// [`settings::PERMISSION_MODES`], or `None` for the CLI's own. Hive's setting only: the
+    /// CLI's settings are never written. Holds for this run when the file cannot be written.
+    pub fn set_default_mode(&mut self, mode: Option<String>) -> Result<Settings, String> {
+        if let Some(mode) = &mode
+            && !settings::PERMISSION_MODES.contains(&mode.as_str())
+        {
+            return Err(format!("{mode:?} is not a mode a new session may start in"));
+        }
+        self.settings
+            .change(|s| s.default_mode = mode)
+            .map_err(|e| format!("the default holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Sets the daily goal on the 7-day limit (item 159), or `None` for none. The change holds for
     /// this run even when the file cannot be written, which the error says.
     pub fn set_usage_goal(&mut self, goal: Option<UsageGoal>) -> Result<Settings, String> {

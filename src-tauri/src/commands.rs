@@ -849,6 +849,13 @@ pub async fn set_session_defaults(
         .await?
 }
 
+/// Sets the permission mode a new session starts in, `None` for the CLI's (item 210).
+#[tauri::command]
+pub async fn set_default_mode(hive: Hold<'_>, mode: Option<String>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_default_mode(mode))
+        .await?
+}
+
 /// Sets what the CLAUDE.md pane's Optimize button asks, or `None` for the default (item 165).
 #[tauri::command]
 pub async fn set_optimize_prompt(

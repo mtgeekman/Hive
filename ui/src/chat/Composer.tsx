@@ -44,6 +44,7 @@ import {
   history,
   MODES,
   placeholder,
+  recordedMode,
   runningFor,
   slashQuery,
   working,
@@ -421,7 +422,8 @@ export function Composer({ session }: { session: string }) {
 
   const models = live?.info?.models ?? [];
   const model = choices?.model ?? "";
-  const mode = choices?.mode ?? live?.mode ?? "default";
+  // Unpicked and asleep, the mode the transcript last recorded, which a resume starts in (item 210).
+  const mode = choices?.mode ?? live?.mode ?? recordedMode(facts?.mode) ?? "default";
   // A running process's level as Hive knows it: the one it started with or set, or one read back
   // after a typed /effort; asleep, the one chosen for the next start. Nothing is read just to
   // show it (decided 2026-10-23: the live bench replays a recording exactly), so a process left

@@ -169,18 +169,29 @@ export function targetFor(
   draft: Draft | undefined,
   choices: Choices | undefined,
   resumeUnknown = false,
+  recorded: string | null = null,
 ): Target {
+  const start = draft?.start ?? { kind: "resume" as const };
   return {
     session,
     cwd: draft?.cwd ?? cwd,
-    start: draft?.start ?? { kind: "resume" },
+    start,
     // None unless picked: a resume or a fork keeps the model its session ran on by itself,
     // measured on 2.1.316 (7b.19 review), alias and `[1m]` included, which an id passed would drop.
     model: choices?.model ?? null,
     effort: choices?.effort ?? null,
-    mode: choices?.mode ?? null,
+    // Unpicked, a resume starts in the mode its transcript last recorded (item 210).
+    mode: choices?.mode ?? (start.kind === "resume" ? recordedMode(recorded) : null),
     resumeUnknown,
   };
+}
+
+/**
+ * The mode a transcript recorded, when it is one the composer offers (item 210); any other
+ * (`bypassPermissions`, `dontAsk`) is left to the CLI, as Hive never starts one in it.
+ */
+export function recordedMode(mode: string | null | undefined): string | null {
+  return mode && MODES.some((m) => m.value === mode) ? mode : null;
 }
 
 /** The permission modes the composer offers (the canvas's four; decided at the 5b open). */

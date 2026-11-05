@@ -376,6 +376,9 @@ pub struct SessionFacts {
     pub context: Option<u64>,
     /// The git branch on the newest line that names one.
     pub branch: Option<String>,
+    /// The permission mode on the newest line that records one: the mode a resume starts in
+    /// when the user has picked none (item 210).
+    pub mode: Option<String>,
     /// Files the session edited or wrote, the most recently changed first.
     pub files: Vec<ChangedFile>,
     /// Subagents, background shells and skills the session started, the newest first.

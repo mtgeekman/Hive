@@ -288,6 +288,11 @@ context: number | null,
  */
 branch: string | null, 
 /**
+ * The permission mode on the newest line that records one: the mode a resume starts in
+ * when the user has picked none (item 210).
+ */
+mode: string | null, 
+/**
  * Files the session edited or wrote, the most recently changed first.
  */
 files: Array<ChangedFile>, 
@@ -541,7 +546,13 @@ chatWidth: number | null,
  * Compact on it ([`COMPACT_ATS`]); `None` is off, the default. A suggestion only: Hive never
  * compacts a session itself.
  */
-compactAt: number | null, };
+compactAt: number | null, 
+/**
+ * Since version 16 (item 210): the permission mode a new session starts in
+ * (`--permission-mode`), one of [`PERMISSION_MODES`]; `None` is the CLI's own. A resumed
+ * session starts in the mode its transcript last recorded.
+ */
+defaultMode: string | null, };
 
 export type LinkClick = "preview" | "browser";
 

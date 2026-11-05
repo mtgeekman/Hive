@@ -167,6 +167,9 @@ pub struct Message {
     pub version: Option<String>,
     /// The git branch of the working directory when the line was written.
     pub git_branch: Option<String>,
+    /// `permissionMode`: the mode the session was in when the line was written, on a prompt
+    /// (`default`, `auto`, `acceptEdits`, `plan` and others; the user's transcripts, 2026-11-05).
+    pub permission_mode: Option<String>,
     pub body: Body,
 }
 
@@ -466,6 +469,8 @@ struct RawMessage {
     version: Option<String>,
     #[serde(default, deserialize_with = "string_or_none")]
     git_branch: Option<String>,
+    #[serde(default, deserialize_with = "string_or_none")]
+    permission_mode: Option<String>,
     // user and assistant
     #[serde(default)]
     message: Option<RawInner>,
@@ -602,6 +607,7 @@ impl RawMessage {
             cwd: self.cwd,
             version: self.version,
             git_branch: self.git_branch,
+            permission_mode: self.permission_mode,
             body,
         })
     }

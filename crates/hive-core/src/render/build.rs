@@ -68,6 +68,7 @@ pub struct SessionMeta {
     agent_name: Option<(u64, String)>,
     last_prompt: Option<(u64, String)>,
     branch: Option<(u64, String)>,
+    mode: Option<(u64, String)>,
 }
 
 impl SessionMeta {
@@ -96,6 +97,18 @@ impl SessionMeta {
     fn note_branch(&mut self, pos: u64, branch: &str) {
         if !branch.is_empty() && self.branch.as_ref().is_none_or(|(at, _)| *at < pos) {
             self.branch = Some((pos, branch.to_owned()));
+        }
+    }
+
+    /// The permission mode on the newest conversation line that records one (item 210).
+    pub fn mode(&self) -> Option<&str> {
+        self.mode.as_ref().map(|(_, s)| s.as_str())
+    }
+
+    /// Takes in the permission mode a conversation line at file offset `pos` records.
+    fn note_mode(&mut self, pos: u64, mode: &str) {
+        if !mode.is_empty() && self.mode.as_ref().is_none_or(|(at, _)| *at < pos) {
+            self.mode = Some((pos, mode.to_owned()));
         }
     }
 
@@ -509,6 +522,9 @@ impl Transcript {
     fn insert(&mut self, m: line::Message, pos: u64, len: u64, touched: &mut Touched) {
         if let Some(branch) = &m.git_branch {
             self.meta.note_branch(pos, branch);
+        }
+        if let Some(mode) = &m.permission_mode {
+            self.meta.note_mode(pos, mode);
         }
         let uuid = self.names.id(&m.uuid);
         if let Some(&existing) = self.by_uuid.get(&uuid) {
@@ -1295,6 +1311,7 @@ impl Transcript {
     pub fn facts(&self) -> SessionFacts {
         let mut facts = SessionFacts {
             branch: self.meta.branch().map(str::to_owned),
+            mode: self.meta.mode().map(str::to_owned),
             ..SessionFacts::default()
         };
         // By the path as Windows compares it; an entry shows the newest casing, the first seen.

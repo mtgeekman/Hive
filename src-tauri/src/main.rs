@@ -111,6 +111,7 @@ fn main() {
                 commands::set_artifacts,
                 commands::set_optimize_prompt,
                 commands::set_session_defaults,
+                commands::set_default_mode,
                 commands::set_sub_tabs,
                 commands::third_party_notices,
                 commands::dismiss_notice,

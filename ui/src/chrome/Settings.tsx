@@ -10,7 +10,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { compactMark } from "../chat/compact";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
-import { effortLabel, effortLevels } from "../chat/live";
+import { effortLabel, effortLevels, MODES } from "../chat/live";
 import { CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { useHive } from "../store";
@@ -130,6 +130,8 @@ function SessionDefaults() {
   const model = useHive((s) => s.settings?.defaultModel ?? null);
   const effort = useHive((s) => s.settings?.defaultEffort ?? null);
   const setDefaults = useHive((s) => s.setSessionDefaults);
+  const mode = useHive((s) => s.settings?.defaultMode ?? null);
+  const setMode = useHive((s) => s.setDefaultMode);
   const models = useHive((s) => Object.values(s.live).find((l) => (l.info?.models.length ?? 0) > 0)?.info?.models ?? NO_MODELS);
   const listed = model === null || models.some((m) => m.value === model) ? models : [{ value: model, label: model, description: null, efforts: [], resolved: null }, ...models];
   const levels = effortLevels(models, model, null);
@@ -159,8 +161,19 @@ function SessionDefaults() {
           ))}
         </select>
       </label>
+      <label className="settings-row">
+        <span>Permission mode</span>
+        <select aria-label="Permission mode" value={mode ?? ""} onChange={(e) => void setMode(e.target.value || null)}>
+          <option value="">The CLI's default</option>
+          {MODES.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </label>
       <p className="settings-note">
-        A new session starts on these, and its message box can still change them. A resumed session keeps the model it ran on.
+        A new session starts on these, and its message box can still change them. A resumed session keeps the model it ran on, and the permission mode it last used.
         {models.length === 0 && " The models listed are those a running session offers; with none running, the one kept still shows."}
       </p>
     </section>

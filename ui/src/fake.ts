@@ -4,6 +4,7 @@
 // activity. It records every call, so tests can check which commands a view sent.
 
 import { samePath } from "./chat/format";
+import { MODES } from "./chat/live";
 import type {
   CallRecord,
   Cell,
@@ -509,7 +510,7 @@ function sampleFacts(items: Item[]): SessionFacts {
     }
   }
   const calls = callRecords(items).reverse().slice(0, RECENT_CALLS);
-  return { model: "claude-opus-5-5", context: 41_000, branch: "main", files: [...files.values()], jobs, lastReply, calls };
+  return { model: "claude-opus-5-5", context: 41_000, branch: "main", mode: null, files: [...files.values()], jobs, lastReply, calls };
 }
 
 /** As core lists them: every call of the replies read, slim, in order. */
@@ -698,6 +699,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       subTabs: [],
       chatWidth: null,
       compactAt: null,
+      defaultMode: null,
       artifacts: false,
       linkClick: "browser",
       openSites: [],
@@ -1158,6 +1160,12 @@ export function createFake(options: FakeOptions = {}): Fake {
     async setSessionDefaults(model, effort) {
       fake.calls.push(`setSessionDefaults ${model} ${effort}`);
       fake.settingsState = { ...fake.settingsState, version: 12, defaultModel: model, defaultEffort: effort };
+      return fake.settingsState;
+    },
+    async setDefaultMode(mode) {
+      fake.calls.push(`setDefaultMode ${mode}`);
+      if (mode !== null && !MODES.some((m) => m.value === mode)) throw `"${mode}" is not a mode a new session may start in`;
+      fake.settingsState = { ...fake.settingsState, version: 16, defaultMode: mode };
       return fake.settingsState;
     },
     async setOptimizePrompt(prompt) {

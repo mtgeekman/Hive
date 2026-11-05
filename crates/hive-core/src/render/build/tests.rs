@@ -1346,3 +1346,34 @@ fn rv5_a_level_with_no_findings_list_is_no_review() {
         None
     );
 }
+
+/// Item 210: the session's permission mode is the one its newest line that records one names,
+/// whatever order the file's parts were read in; a line with no mode, or an empty one, leaves it.
+#[test]
+fn the_permission_mode_is_the_newest_lines() {
+    let line = |l: Value| serde_json::to_string(&l).unwrap();
+    let lines = vec![
+        line(extend(
+            prompt("p1", None, "first"),
+            json!({"permissionMode": "default"}),
+        )),
+        line(reply("a1", "p1", "m1", json!([text("ok")]))),
+        line(extend(
+            prompt("p2", Some("a1"), "second"),
+            json!({"permissionMode": "auto"}),
+        )),
+        line(reply("a2", "p2", "m2", json!([text("ok")]))),
+        line(extend(
+            prompt("p3", Some("a2"), "third"),
+            json!({"permissionMode": ""}),
+        )),
+        line(prompt("p4", Some("p3"), "fourth")),
+    ];
+    assert_eq!(forward(&lines).facts().mode.as_deref(), Some("auto"));
+    // Read from the end back, as a cold open reads.
+    // The older part, read last, ends on the line naming "default".
+    let back = read_in(&lines, &[(2, 6), (0, 2)]);
+    assert_eq!(back.facts().mode.as_deref(), Some("auto"));
+    // Before any line names one.
+    assert_eq!(forward(&lines[1..2]).facts().mode, None);
+}

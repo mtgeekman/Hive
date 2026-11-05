@@ -141,6 +141,7 @@ const NO_SETTINGS: Settings = {
   filePaneHeight: null,
   chatWidth: null,
   compactAt: null,
+  defaultMode: null,
   usageGoal: null,
   optimizePrompt: null,
   defaultModel: null,
@@ -462,6 +463,8 @@ export type HiveStore = {
   setArtifacts(on: boolean): Promise<void>;
   setOptimizePrompt(prompt: string | null): Promise<void>;
   setSessionDefaults(model: string | null, effort: string | null): Promise<void>;
+  /** The permission mode a new session starts in, `null` for the CLI's (item 210). */
+  setDefaultMode(mode: string | null): Promise<void>;
   setSubTabs(key: string, shown: boolean): Promise<void>;
   /** Opens the settings page at one setting (item 165), or as it opens by itself. */
   openSettingsAt(field: "optimize"): void;
@@ -1830,6 +1833,10 @@ export const useHive = create<HiveStore>()((set, get) => {
       pick({ defaultModel: model, defaultEffort: effort });
       await kept(["defaultModel", "defaultEffort"], () => ipc().setSessionDefaults(model, effort));
     },
+    async setDefaultMode(mode) {
+      pick({ defaultMode: mode });
+      await kept(["defaultMode"], () => ipc().setDefaultMode(mode));
+    },
     async setOptimizePrompt(prompt) {
       pick({ optimizePrompt: prompt });
       await kept(["optimizePrompt"], () => ipc().setOptimizePrompt(prompt));
@@ -2074,7 +2081,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (process === "live" || process === "starting") return;
       const cwd = cwdOf(session);
       if (cwd === null) return;
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session]);
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, get().facts[session]?.mode ?? null);
       engineCommand(() => ipc().warm(target));
     },
 
@@ -2084,7 +2091,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         set({ error: "Hive does not know this project's folder, so it cannot start a session there." });
         return false;
       }
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown);
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown, get().facts[session]?.mode ?? null);
       set({ sends: get().sends + 1 });
       try {
         await ipc().send(target, { uuid: crypto.randomUUID(), text, attachments });
@@ -2182,9 +2189,9 @@ export const useHive = create<HiveStore>()((set, get) => {
 
     newSession(project, cwd) {
       const id = crypto.randomUUID();
-      const { defaultModel = null, defaultEffort = null } = get().settings ?? {};
-      if (defaultModel !== null || defaultEffort !== null) {
-        set({ choices: { ...get().choices, [id]: { ...NO_CHOICES, model: defaultModel, effort: defaultEffort } } });
+      const { defaultModel = null, defaultEffort = null, defaultMode = null } = get().settings ?? {};
+      if (defaultModel !== null || defaultEffort !== null || defaultMode !== null) {
+        set({ choices: { ...get().choices, [id]: { ...NO_CHOICES, model: defaultModel, effort: defaultEffort, mode: defaultMode } } });
       }
       draftTab(project, id, { project, cwd, start: { kind: "new" } });
     },

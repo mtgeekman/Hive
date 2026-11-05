@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 15;
+pub const SETTINGS_VERSION: u32 = 16;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -155,7 +155,15 @@ pub struct Settings {
     /// compacts a session itself.
     #[serde(default)]
     pub compact_at: Option<u32>,
+    /// Since version 16 (item 210): the permission mode a new session starts in
+    /// (`--permission-mode`), one of [`PERMISSION_MODES`]; `None` is the CLI's own. A resumed
+    /// session starts in the mode its transcript last recorded.
+    #[serde(default)]
+    pub default_mode: Option<String>,
 }
+
+/// The permission modes the composer offers and a new session may start in (item 210).
+pub const PERMISSION_MODES: [&str; 4] = ["default", "acceptEdits", "plan", "auto"];
 
 /// A daily goal on the 7-day limit (item 159). It only shows and warns: nothing is stopped by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -520,7 +528,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 15);
+        assert_eq!(SETTINGS_VERSION, 16);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);
