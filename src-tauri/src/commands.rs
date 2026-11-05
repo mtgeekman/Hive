@@ -341,6 +341,17 @@ pub fn flash_window(window: Window) {
     }
 }
 
+/// The findings a forked skill reported in its own transcript (item 196), if any.
+#[tauri::command]
+pub async fn skill_findings(
+    hive: Hold<'_>,
+    session: String,
+    job: String,
+) -> Result<Option<hive_core::render::ToolDetail>, String> {
+    hive.with_window(move |window| window.skill_findings(&session, &job))
+        .await?
+}
+
 /// Keeps the context size past which Hive suggests compacting (item 192); `None` for off.
 #[tauri::command]
 pub async fn set_compact_at(hive: Hold<'_>, tokens: Option<u32>) -> Result<Settings, String> {

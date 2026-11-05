@@ -7,6 +7,7 @@
 //! Every change to the layout is saved at once. A save that fails keeps the change for the run
 //! and says so in [`Overview::layout_notice`].
 
+use crate::render::{ItemBody, ReplyBlock, ToolDetail};
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -1596,6 +1597,48 @@ impl Window {
         }
         let page = whole(cache.as_ref(), &format!("agent:{agent}"), &path)?;
         Ok(SkillView::Forked { page })
+    }
+
+    /// The findings a forked skill reported in its own transcript (item 196), which the
+    /// conversation never shows: it holds only the Skill call. A fork's ReportFindings call, the
+    /// last when it made more than one; else a ```` ```json ```` list of findings in the fork's
+    /// last reply, as most forked reviews give them ([`crate::render::findings_in_text`]).
+    /// `None` for a skill run in the session (its report is a row of the conversation already)
+    /// and for a fork that reported none. Reads the fork as its sheet does, without the state
+    /// held.
+    pub fn skill_findings(&self, session: &str, job: &str) -> Result<Option<ToolDetail>, String> {
+        // From past every position, so a skill run in the session reads none of its turn.
+        let page = match self.open_skill(session, job, Some(u64::MAX))? {
+            SkillView::Turn(_) => return Ok(None),
+            SkillView::Forked { page } => page,
+        };
+        let mut last = None;
+        let mut said = None;
+        for item in &page.items {
+            let ItemBody::Reply(reply) = &item.body else {
+                continue;
+            };
+            let text: Vec<&str> = reply
+                .blocks
+                .iter()
+                .filter_map(|b| match b {
+                    ReplyBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            if !text.is_empty() {
+                said = Some(text.join("\n\n"));
+            }
+            for block in &reply.blocks {
+                if let ReplyBlock::Tool(call) = block
+                    && let Some(detail @ ToolDetail::Findings { .. }) =
+                        call.result.as_ref().and_then(|r| r.detail.as_ref())
+                {
+                    last = Some(detail.clone());
+                }
+            }
+        }
+        Ok(last.or_else(|| said.as_deref().and_then(crate::render::findings_in_text)))
     }
 
     /// Session `session`'s background task `task`'s output, from byte `from` (or its end).

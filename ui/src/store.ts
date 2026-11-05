@@ -10,6 +10,7 @@ import { canvasId, isCanvas } from "./chat/format";
 import { processUp } from "./focus/ring";
 import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, needsYou, onWay, targetFor } from "./chat/live";
 import {
+  type ToolDetail,
   type AttachmentRef,
   type Cell,
   type Choice,
@@ -162,6 +163,11 @@ export type SessionSearch = {
 };
 
 /** The project a view shows, if it shows one. */
+/** The key a Skill call's fork's findings are kept under (item 196). */
+export function skillKey(session: string, job: string): string {
+  return `${session}\n${job}`;
+}
+
 export function viewProject(view: View): string | null {
   return view.kind === "hive" ? null : view.project;
 }
@@ -461,6 +467,12 @@ export type HiveStore = {
    * view's own id with the rows read before `from`. Rejects with why it cannot be opened.
    */
   openSkill(session: string, job: string, from: number | null): Promise<SkillShown>;
+  /**
+   * What each forked skill's fork reported (item 196), by `skillKey`: its findings, `null` for
+   * none (or not yet answered), or why it could not be read. Asked once a run.
+   */
+  skillFindings: Record<string, ToolDetail | null | { failed: string }>;
+  readSkillFindings(session: string, job: string): void;
   /** The image opened whole over the window, if any. */
   image: ViewedImage | null;
   openImage(image: ViewedImage): void;
@@ -1825,6 +1837,16 @@ export const useHive = create<HiveStore>()((set, get) => {
       const page = await ipc().openAgent(session, job);
       set({ sessions: { ...get().sessions, [page.session]: opened(page) } });
       return page.session;
+    },
+    skillFindings: {},
+    readSkillFindings(session, job) {
+      const key = skillKey(session, job);
+      if (key in get().skillFindings) return;
+      const put = (value: ToolDetail | null | { failed: string }) => set({ skillFindings: { ...get().skillFindings, [key]: value } });
+      put(null);
+      ipc()
+        .skillFindings(session, job)
+        .then(put, (e: unknown) => put({ failed: errorText(e) }));
     },
     async openSkill(session, job, from) {
       const view = await ipc().openSkill(session, job, from);

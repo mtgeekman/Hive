@@ -5,10 +5,10 @@
 // look, and Open shows the call whole in the inspector (Phase 7b.2, decided 2026-10-23); on an
 // agent's or a skill's row, Open shows the side job, whose page reaches the call (item 185).
 
-import { createContext, memo, type ReactNode, useContext } from "react";
+import { createContext, memo, type ReactNode, useContext, useEffect } from "react";
 import { Tip } from "../chrome/Tip";
-import type { Finding, SideJob, ToolCall } from "../generated/core";
-import { processRuns, rowKey, sourceKey, useHive } from "../store";
+import type { Finding, SideJob, ToolCall, ToolDetail } from "../generated/core";
+import { processRuns, rowKey, skillKey, sourceKey, useHive } from "../store";
 import { stillRunning } from "./calls";
 import { duration, headLines, relativePath, toolMeta } from "./format";
 import { Thumbnails } from "./Images";
@@ -370,6 +370,57 @@ function FindingRow({ session, id, found, root }: { session: string; id: string;
 }
 
 /** A review's report (item 163): its findings as ranked, each with how it went once a call says. */
+/** A review's findings, numbered as ranked, each a click from the rest of what it says. */
+function FindingsList({ session, id, detail, root }: { session: string; id: string; detail: ToolDetail & { kind: "findings" }; root: string | null }) {
+  return (
+    <>
+      {detail.findings.length > 0 && (
+        <ol className="findings">
+          {detail.findings.map((found, i) => (
+            <FindingRow key={i} session={session} id={`${id}#finding${i}`} found={found} root={root} />
+          ))}
+        </ol>
+      )}
+      {detail.leftOut > 0 && <div className="tool-meta">{detail.leftOut} more could not be read. Open shows the call whole.</div>}
+    </>
+  );
+}
+
+/**
+ * What a forked skill's fork reported (item 196): a review run in a fork reports out of the
+ * conversation, which holds only its Skill call, so its findings show under that call's row.
+ */
+function SkillFindings({ session, call, root }: { session: string; call: ToolCall; root: string | null }) {
+  const key = skillKey(session, call.id);
+  const found = useHive((s) => s.skillFindings[key]);
+  const read = useHive((s) => s.readSkillFindings);
+  const [open, toggle] = useOpen(session, `${call.id}#findings`, true);
+  const ended = call.result !== null;
+  useEffect(() => {
+    if (ended) read(session, call.id);
+  }, [ended, session, call.id, read]);
+  if (!found) return null;
+  if ("failed" in found) return <div className="tool-meta">{`Hive could not read what the skill's fork reported: ${found.failed}`}</div>;
+  if (found.kind !== "findings") return null;
+  const count = found.findings.length + found.leftOut;
+  return (
+    <div className="skill-findings">
+      <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+        <span className="tool-name">Review</span>{" "}
+        <span className="tool-subject">
+          {count} {count === 1 ? "finding" : "findings"}
+          {found.level !== null && ` · ${found.level}`}
+        </span>
+      </button>
+      {open && (
+        <div className="tool-body">
+          <FindingsList session={session} id={call.id} detail={found} root={root} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function FindingsRow({ session, call, root }: Props) {
   const [open, toggle] = useOpen(session, call.id, true);
   const detail = call.result?.detail;
@@ -396,18 +447,7 @@ function FindingsRow({ session, call, root }: Props) {
       </div>
       {open && (
         <div className="tool-body">
-          {detail.findings.length > 0 && (
-            <ol className="findings">
-              {detail.findings.map((found, i) => (
-                <FindingRow key={i} session={session} id={`${call.id}#finding${i}`} found={found} root={root} />
-              ))}
-            </ol>
-          )}
-          {detail.leftOut > 0 && (
-            <div className="tool-meta">
-              {detail.leftOut} more could not be read. Open shows the call whole.
-            </div>
-          )}
+          <FindingsList session={session} id={call.id} detail={detail} root={root} />
         </div>
       )}
     </div>
@@ -504,6 +544,7 @@ function PlainRow({ session, call, root }: Props) {
         </div>
       )}
       {call.reports.length > 0 && <HandedBack session={session} call={call} />}
+      {call.name === "Skill" && <SkillFindings session={session} call={call} root={root} />}
     </div>
   );
 }

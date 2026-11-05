@@ -92,6 +92,7 @@ fn main() {
                 commands::set_claude_md_width,
                 commands::set_chat_width,
                 commands::set_compact_at,
+                commands::skill_findings,
                 commands::set_usage_goal,
                 commands::flash_window,
                 commands::claude_md_editor,

@@ -939,6 +939,10 @@ export function createFake(options: FakeOptions = {}): Fake {
       open.set(id, items);
       return { session: id, items: structuredClone(items), more: false, complete: true };
     },
+    async skillFindings(session, job) {
+      fake.calls.push(`skillFindings ${session} ${job}`);
+      return null;
+    },
     async openSkill(session, job, from) {
       fake.calls.push(`openSkill ${session} ${job} ${from ?? "all"}`);
       const items = open.get(session);

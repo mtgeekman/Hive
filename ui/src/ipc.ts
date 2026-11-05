@@ -38,6 +38,7 @@ import type {
   ProjectNotes,
   UserMessage,
   Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, FileShown, FolderList, ProjectSpends, UsageGoal,
+  ToolDetail,
 } from "./generated/core";
 
 /**
@@ -105,6 +106,8 @@ export interface Ipc {
    * position `from` on (every one when `from` is null).
    */
   openSkill(session: string, job: string, from: number | null): Promise<SkillView>;
+  /** What a forked skill's fork reported (item 196): its findings, or none. */
+  skillFindings(session: string, job: string): Promise<ToolDetail | null>;
   /** A session's background task's output, from byte `from`, or its end when `from` is null. */
   taskOutput(session: string, task: string, from: number | null): Promise<TaskOutput>;
   /** What Hive remembers across restarts. */
@@ -343,6 +346,7 @@ export const tauriIpc: Ipc = {
   fileEdits: (session, path) => invoke("file_edits", { session, path }),
   openAgent: (session, job) => invoke("open_agent", { session, job }),
   openSkill: (session, job, from) => invoke("open_skill", { session, job, from }),
+  skillFindings: (session, job) => invoke("skill_findings", { session, job }),
   taskOutput: (session, task, from) => invoke("task_output", { session, task, from }),
   settings: () => invoke("settings"),
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),

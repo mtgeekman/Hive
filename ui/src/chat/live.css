@@ -845,3 +845,8 @@ button.finding-file {
 .diff-fold:hover {
   color: var(--text);
 }
+
+/* A forked review's findings under its Skill row (item 196), set off by a rule as a part of it. */
+.skill-findings {
+  border-top: 1px solid var(--hairline);
+}
