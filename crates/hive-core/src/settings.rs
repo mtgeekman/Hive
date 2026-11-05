@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 13;
+pub const SETTINGS_VERSION: u32 = 14;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -145,6 +145,11 @@ pub struct Settings {
     /// shows their sub-projects' session tabs.
     #[serde(default)]
     pub sub_tabs: BTreeSet<String>,
+    /// Since version 14 (item 189): how wide the conversation runs, in thousandths of the way from
+    /// its column (0) to the pane's full width (1000), one for every session ([`CHAT_WIDTHS`]);
+    /// `None` is the column.
+    #[serde(default)]
+    pub chat_width: Option<u32>,
 }
 
 /// A daily goal on the 7-day limit (item 159). It only shows and warns: nothing is stopped by it.
@@ -222,6 +227,10 @@ impl<'de> Deserialize<'de> for LinkClick {
 
 /// The conversation's text sizes the settings page offers, in pixels.
 pub const CHAT_FONT_SIZES: std::ops::RangeInclusive<u32> = 11..=24;
+
+/// How wide the conversation can run, in thousandths of the way from its column to the pane's
+/// full width (item 189).
+pub const CHAT_WIDTHS: std::ops::RangeInclusive<u32> = 0..=1000;
 
 /// The composer heights the chat keeps, in pixels: its smallest drawn height up to a tall screen.
 pub const COMPOSER_HEIGHTS: std::ops::RangeInclusive<u32> = 52..=2000;
@@ -500,7 +509,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 13);
+        assert_eq!(SETTINGS_VERSION, 14);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

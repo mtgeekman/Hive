@@ -696,6 +696,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       defaultModel: null,
       defaultEffort: null,
       subTabs: [],
+      chatWidth: null,
       artifacts: false,
       linkClick: "browser",
       openSites: [],
@@ -1073,6 +1074,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async flashWindow() {
       fake.calls.push("flashWindow");
+    },
+    async setChatWidth(share) {
+      fake.calls.push(`setChatWidth ${share}`);
+      fake.settingsState = { ...fake.settingsState, version: 14, chatWidth: share };
+      return fake.settingsState;
     },
     async setClaudeMdWidth(share) {
       fake.calls.push(`setClaudeMdWidth ${share}`);

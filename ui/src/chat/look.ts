@@ -1,5 +1,5 @@
-// The conversation's look as the settings page set it (Phase 7b.5): its typeface, its text size
-// and its background, as custom properties on the conversation alone (decided 2026-10-27: the
+// The conversation's look as the settings page set it (Phase 7b.5): its typeface, its text size,
+// its background and (item 189) how wide it runs, as custom properties on the conversation alone (decided 2026-10-27: the
 // rail, panels and Hive view keep the app's ground).
 
 import type { CSSProperties } from "react";
@@ -20,6 +20,8 @@ export function chatLook(settings: Settings | null): CSSProperties {
   if (settings?.chatFont) look["--font-read"] = `"${settings.chatFont}", "${READ_FONT}", system-ui, sans-serif`;
   if (settings?.chatFontSize) look["--chat-size"] = `${settings.chatFontSize}px`;
   if (settings?.chatGround) look["--chat-ground"] = settings.chatGround;
+  // The share of the way from the column to the pane's full width, which `.chat-line` scales by.
+  if (settings?.chatWidth) look["--chat-width"] = String(settings.chatWidth / 1000);
   return look as CSSProperties;
 }
 

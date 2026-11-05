@@ -28,9 +28,9 @@ use crate::render::{
     SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable, UserMessage,
 };
 use crate::settings::{
-    CLAUDE_MD_WIDTH_DEFAULT, COMMANDS_FOLD, COMPOSER_HEIGHTS, FILE_PANE_HEIGHT_DEFAULT,
-    FILE_PANE_HEIGHTS, LinkClick, PANEL_PARTS, PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTHS, PreviewTabs,
-    Settings, TERMINAL_KEY,
+    CHAT_WIDTHS, CLAUDE_MD_WIDTH_DEFAULT, COMMANDS_FOLD, COMPOSER_HEIGHTS,
+    FILE_PANE_HEIGHT_DEFAULT, FILE_PANE_HEIGHTS, LinkClick, PANEL_PARTS, PREVIEW_WIDTH_DEFAULT,
+    PREVIEW_WIDTHS, PreviewTabs, Settings, TERMINAL_KEY,
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
@@ -201,6 +201,11 @@ pub fn typescript() -> String {
         PREVIEW_WIDTHS.end()
     );
     out += &format!("export const CLAUDE_MD_WIDTH_DEFAULT = {CLAUDE_MD_WIDTH_DEFAULT};\n");
+    out += &format!(
+        "export const CHAT_WIDTH_MIN = {};\nexport const CHAT_WIDTH_MAX = {};\n",
+        CHAT_WIDTHS.start(),
+        CHAT_WIDTHS.end()
+    );
     out += &format!("export const ALIAS_MAX = {};\n", crate::layout::ALIAS_MAX);
     out += &format!(
         "export const FILE_PANE_HEIGHT_MIN = {};\nexport const FILE_PANE_HEIGHT_MAX = {};\nexport const FILE_PANE_HEIGHT_DEFAULT = {FILE_PANE_HEIGHT_DEFAULT};\n",

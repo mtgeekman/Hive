@@ -106,6 +106,17 @@
   font-size: 13.5px;
 }
 
+/* The conversation's width (item 189). */
+.settings-range {
+  width: 280px;
+  accent-color: var(--accent, #e0a63a);
+}
+
+.settings-value {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
 .settings-grounds {
   display: flex;
   align-items: center;

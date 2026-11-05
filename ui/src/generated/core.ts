@@ -18,6 +18,8 @@ export const PREVIEW_WIDTH_MIN = 100;
 export const PREVIEW_WIDTH_MAX = 900;
 export const PREVIEW_WIDTH_DEFAULT = 450;
 export const CLAUDE_MD_WIDTH_DEFAULT = 460;
+export const CHAT_WIDTH_MIN = 0;
+export const CHAT_WIDTH_MAX = 1000;
 export const ALIAS_MAX = 60;
 export const FILE_PANE_HEIGHT_MIN = 80;
 export const FILE_PANE_HEIGHT_MAX = 1200;
@@ -524,7 +526,13 @@ defaultEffort: string | null,
  * Since version 13 (item 178, the user's check): the projects, by key, whose tab bar also
  * shows their sub-projects' session tabs.
  */
-subTabs: Array<string>, };
+subTabs: Array<string>, 
+/**
+ * Since version 14 (item 189): how wide the conversation runs, in thousandths of the way from
+ * its column (0) to the pane's full width (1000), one for every session ([`CHAT_WIDTHS`]);
+ * `None` is the column.
+ */
+chatWidth: number | null, };
 
 export type LinkClick = "preview" | "browser";
 

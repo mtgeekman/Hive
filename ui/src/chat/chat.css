@@ -1015,8 +1015,9 @@
   padding: 9px 24px;
 }
 
+/* The column, widened by the share of the way to full width the settings page set (item 189). */
 .chat-line > * {
-  max-width: 752px;
+  max-width: calc(752px + (100% - 752px) * var(--chat-width, 0));
   margin: 0 auto;
 }
 

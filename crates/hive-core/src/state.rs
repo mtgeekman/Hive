@@ -32,8 +32,9 @@ use crate::render::{
     UserMessage,
 };
 use crate::settings::{
-    self, CHAT_FONT_SIZES, COMPOSER_HEIGHTS, FILE_PANE_HEIGHTS, LinkClick, PREVIEW_WIDTHS,
-    Settings, SettingsStore, TERMINAL_KEY, UsageGoal, font_problem, is_colour, key_problem,
+    self, CHAT_FONT_SIZES, CHAT_WIDTHS, COMPOSER_HEIGHTS, FILE_PANE_HEIGHTS, LinkClick,
+    PREVIEW_WIDTHS, Settings, SettingsStore, TERMINAL_KEY, UsageGoal, font_problem, is_colour,
+    key_problem,
 };
 use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
@@ -374,6 +375,24 @@ impl State {
             ));
         }
         let saved = self.settings.change(|s| s.claude_md_width = share);
+        saved.map_err(|e| format!("the width holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Keeps how wide the conversation runs (item 189), or `None` for its column. Refused outside
+    /// [`CHAT_WIDTHS`]. The change holds for this run even when the file cannot be written, which
+    /// the error says.
+    pub fn set_chat_width(&mut self, share: Option<u32>) -> Result<Settings, String> {
+        if let Some(share) = share
+            && !CHAT_WIDTHS.contains(&share)
+        {
+            return Err(format!(
+                "{share} is not a width the conversation keeps ({} to {} thousandths)",
+                CHAT_WIDTHS.start(),
+                CHAT_WIDTHS.end()
+            ));
+        }
+        let saved = self.settings.change(|s| s.chat_width = share);
         saved.map_err(|e| format!("the width holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }

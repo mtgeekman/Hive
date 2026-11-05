@@ -341,6 +341,13 @@ pub fn flash_window(window: Window) {
     }
 }
 
+/// Keeps how wide the conversation runs (item 189); `None` for its column.
+#[tauri::command]
+pub async fn set_chat_width(hive: Hold<'_>, share: Option<u32>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_chat_width(share))
+        .await?
+}
+
 /// Keeps the CLAUDE.md pane's width as dragged; `None` for its default.
 #[tauri::command]
 pub async fn set_claude_md_width(hive: Hold<'_>, share: Option<u32>) -> Result<Settings, String> {

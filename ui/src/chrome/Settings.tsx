@@ -10,7 +10,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
 import { effortLabel, effortLevels } from "../chat/live";
-import { DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
+import { CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
@@ -27,6 +27,13 @@ export const GROUNDS = [
 
 /** The text sizes offered, in pixels: as core's `CHAT_FONT_SIZES`. */
 const SIZES = Array.from({ length: 14 }, (_, i) => 11 + i);
+
+/** The conversation's width in words (item 189): its column, full width, or how far between. */
+export function widthWords(share: number): string {
+  if (share <= CHAT_WIDTH_MIN) return "Its column";
+  if (share >= CHAT_WIDTH_MAX) return "Full width";
+  return `${Math.round((share / CHAT_WIDTH_MAX) * 100)}% of the way to full width`;
+}
 
 /**
  * The key that opens and closes the terminal dock (Phase 7b.6, item 35, decided 2026-10-28):
@@ -229,6 +236,7 @@ export function SettingsPage() {
   const close = () => useHive.getState().setSettingsOpen(false);
   const setChatFont = useHive((s) => s.setChatFont);
   const setChatGround = useHive((s) => s.setChatGround);
+  const setChatWidth = useHive((s) => s.setChatWidth);
   const setProjectFolder = useHive((s) => s.setProjectFolder);
   const setLinkClick = useHive((s) => s.setLinkClick);
   const setPreviewTabCap = useHive((s) => s.setPreviewTabCap);
@@ -250,6 +258,7 @@ export function SettingsPage() {
   const font = settings?.chatFont ?? null;
   const size = settings?.chatFontSize ?? null;
   const ground = settings?.chatGround ?? null;
+  const width = settings?.chatWidth ?? CHAT_WIDTH_MIN;
   const folder = settings?.projectFolder ?? null;
   const linkClick = settings?.linkClick ?? "browser";
   const installed = (fonts ?? []).filter((f) => !BUNDLED_FONTS.includes(f));
@@ -360,6 +369,25 @@ export function SettingsPage() {
               </div>
             </div>
           </div>
+
+          <label className="settings-row">
+            <span>Width</span>
+            <input
+              type="range"
+              className="settings-range"
+              min={CHAT_WIDTH_MIN}
+              max={CHAT_WIDTH_MAX}
+              step={50}
+              value={width}
+              aria-valuetext={widthWords(width)}
+              onChange={(e) => {
+                const share = Number(e.target.value);
+                void setChatWidth(share === CHAT_WIDTH_MIN ? null : share);
+              }}
+            />
+            <span className="settings-value">{widthWords(width)}</span>
+          </label>
+          <p className="settings-note">From the conversation's own column up to the full width beside the panels, for every session.</p>
 
           <label className="settings-row">
             <span>A link clicked opens in</span>
