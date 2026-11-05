@@ -644,8 +644,9 @@ export function createFake(options: FakeOptions = {}): Fake {
   /** The overview as the shell would answer: stamped with the next revision. */
   function served(): Overview {
     fake.state.revision = ++revision;
-    // As core lists them: the shown ones only, in the order pinned or moved.
-    fake.state.pinned = pins.filter((key) => fake.state.tiles.some((t) => t.key === key));
+    // As core lists them: the shown ones only, in the order pinned or moved, and the groups.
+    const isGroup = (id: string) => fake.state.groups.some((g) => g.id === id) || fake.state.regions.some((r) => r.id === id);
+    fake.state.pinned = pins.filter((key) => fake.state.tiles.some((t) => t.key === key) || isGroup(key));
     return structuredClone(fake.state);
   }
   /** Pinned projects, hidden ones too, in the order pinned or moved. */
@@ -816,8 +817,57 @@ export function createFake(options: FakeOptions = {}): Fake {
     async setPinned(key, pinned) {
       fake.calls.push(`setPinned ${key} ${pinned}`);
       const at = pins.indexOf(key);
-      if (pinned && at < 0 && (fake.state.tiles.some((t) => t.key === key) || hiddenTiles.has(key))) pins.push(key);
+      const group = fake.state.groups.some((g) => g.id === key) || fake.state.regions.some((r) => r.id === key);
+      if (pinned && at < 0 && (fake.state.tiles.some((t) => t.key === key) || hiddenTiles.has(key) || group)) pins.push(key);
       if (!pinned && at >= 0) pins.splice(at, 1);
+      return served();
+    },
+    async createGroup(name) {
+      fake.calls.push(`createGroup ${JSON.stringify(name)}`);
+      const trimmed = name.trim();
+      if (trimmed === "") throw "a group needs a name";
+      if (trimmed.length > 40) throw "a group's name is at most 40 characters";
+      const n = Math.max(0, ...fake.state.groups.map((g) => Number(g.id.slice(1)) || 0)) + 1;
+      fake.state.groups = [...fake.state.groups, { id: `g${n}`, name: trimmed, members: [] }];
+      return served();
+    },
+    async renameGroup(id, name) {
+      fake.calls.push(`renameGroup ${id} ${JSON.stringify(name)}`);
+      if (name.trim() === "") throw "a group needs a name";
+      fake.state.groups = fake.state.groups.map((g) => (g.id === id ? { ...g, name: name.trim() } : g));
+      return served();
+    },
+    async deleteGroup(id) {
+      fake.calls.push(`deleteGroup ${id}`);
+      fake.state.groups = fake.state.groups.filter((g) => g.id !== id);
+      fake.state.folded = fake.state.folded.filter((f) => f !== id);
+      const at = pins.indexOf(id);
+      if (at >= 0) pins.splice(at, 1);
+      return served();
+    },
+    async setGroup(key, group) {
+      fake.calls.push(`setGroup ${key} ${group}`);
+      const tile = fake.state.tiles.find((t) => t.key === key);
+      if (!tile) throw `there is no project ${key}`;
+      const region = fake.state.regions.find((r) => r.id === group);
+      if (group !== null && !region && !fake.state.groups.some((g) => g.id === group)) throw `there is no group ${group}`;
+      fake.state.groups = fake.state.groups.map((g) => ({ ...g, members: g.members.filter((m) => m !== key) }));
+      if (region) {
+        // As core: onto a free cell of the region, none of the other tiles' cells.
+        const taken = new Set(fake.state.tiles.filter((t) => t.key !== key && !t.parent).map((t) => `${t.cell.q},${t.cell.r}`));
+        const inside = region.cells.some((c) => c.q === tile.cell.q && c.r === tile.cell.r);
+        const free = region.cells.find((c) => !taken.has(`${c.q},${c.r}`));
+        if (!inside && !free) throw `the region ${region.name} has no free cell`;
+        if (!inside && free) tile.cell = { ...free };
+      } else if (group !== null) {
+        fake.state.groups = fake.state.groups.map((g) => (g.id === group ? { ...g, members: [...g.members, key] } : g));
+      }
+      return served();
+    },
+    async foldGroup(id, folded) {
+      fake.calls.push(`foldGroup ${id} ${folded}`);
+      const others = fake.state.folded.filter((f) => f !== id);
+      fake.state.folded = folded ? [...others, id] : others;
       return served();
     },
     async movePin(key, before) {

@@ -18,6 +18,9 @@ const ROW = 40;
 beforeEach(() => {
   useHive.setState(initial, true);
   fake = createFake({ now: Date.now() });
+  // The rail's sections without groups: the demo's region would show as one (7b.21 item 197,
+  // tested in phase7b21-rail-groups).
+  fake.state.regions = [];
   setIpc(fake);
   // jsdom lays nothing out: each rail hex is a 40 px row, in its order in the rail.
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
@@ -114,17 +117,19 @@ describe("dragging a pin", () => {
     expect(useHive.getState().view).toMatchObject({ kind: "session", project: key("delta-api") });
   });
 
-  test("a hex that is not pinned does not drag (a drag only reorders)", async () => {
+  // Since 7b.21 item 197 a hex that is not pinned drags too, into a group by its heading; dropped
+  // anywhere else, among the pins included, it moves nothing and pins nothing.
+  test("a hex that is not pinned, dropped on no group's heading, moves nothing", async () => {
     await pinned();
     const el = item("beacon");
     const y = middle("beacon");
     fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: 30, clientY: y });
     fireEvent.pointerMove(el, { pointerId: 1, clientX: 30, clientY: 2 });
-    expect(el.classList.contains("dragging")).toBe(false);
     fireEvent.pointerUp(el, { pointerId: 1, clientX: 30, clientY: 2 });
     await act(async () => {});
     expect(moves()).toEqual([]);
     expect(fake.calls.filter((c) => c.startsWith("setPinned beacon") || c.includes(`setPinned ${key("beacon")}`))).toEqual([]);
+    expect(fake.calls.filter((c) => c.startsWith("setGroup"))).toEqual([]);
   });
 });
 

@@ -80,7 +80,8 @@ describe("a live tile's glow", () => {
     inside[0]!.live = 1;
     const name = inside[0]!.name;
     render(<App />);
-    const tag = await screen.findByRole("button", { name: new RegExp(`^${region.name}`) });
+    // The floor's tag, not the rail's group of the same name (7b.21 item 197).
+    const tag = (await screen.findAllByRole("button", { name: new RegExp(`^${region.name}`) })).find((b) => b.classList.contains("region-tag"))!;
     const moved = await tile(name);
     const step = center({ q: 0, r: 4 });
     fireEvent.pointerDown(tag, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });

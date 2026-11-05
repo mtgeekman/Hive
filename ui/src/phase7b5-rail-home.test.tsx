@@ -16,6 +16,9 @@ let fake: Fake;
 beforeEach(() => {
   useHive.setState(initial, true);
   fake = createFake({ now: Date.now() });
+  // The rail's sections without groups: the demo's region would show as one (7b.21 item 197,
+  // tested in phase7b21-rail-groups).
+  fake.state.regions = [];
   setIpc(fake);
 });
 

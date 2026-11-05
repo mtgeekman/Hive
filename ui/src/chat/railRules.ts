@@ -2,7 +2,7 @@
 // then the live ones, then the rest, each by activity), the places it keeps while the user points
 // at it, and each project's code on the closed rail, unique among the projects shown.
 
-import type { Tile } from "../generated/core";
+import type { RailGroup, Region, Tile } from "../generated/core";
 import { score } from "../palette/match";
 
 /** The most letters a code on the closed rail has: what a rail hex holds. */
@@ -154,4 +154,42 @@ export function railCodes(projects: { key: string; name: string }[]): string[] {
     });
   }
   return result;
+}
+
+/** A group in the rail (item 197): one the user made, or a region of the Hive view. */
+export type RailBlock = { id: string; name: string; region: boolean; folded: boolean; tiles: Tile[] };
+
+/**
+ * The rail's groups (item 197): each group the user made, with the projects put in it, then each
+ * region with the projects whose tile sits on it and are in no group of the user's. A project
+ * shows in one group at most, and a pinned one in Pinned alone; a sub-project follows its project.
+ * A group the user made shows when empty, to take a project; a region with nothing to show does
+ * not. `grouped` names the projects the groups show, which the other sections leave out.
+ */
+export function railGroups(
+  all: Tile[],
+  groups: RailGroup[],
+  regions: Region[],
+  pinned: string[],
+  folded: string[],
+): { blocks: RailBlock[]; grouped: Set<string> } {
+  const pins = new Set(pinned);
+  const folds = new Set(folded);
+  const free = all.filter((t) => !t.parent && !pins.has(t.key));
+  const byKey = new Map(free.map((t) => [t.key, t]));
+  const grouped = new Set<string>();
+  const recent = (list: Tile[]) => [...list].sort((a, b) => b.lastActiveMs - a.lastActiveMs);
+  const blocks: RailBlock[] = [];
+  for (const g of groups) {
+    const tiles = g.members.flatMap((key) => (grouped.has(key) ? [] : (byKey.get(key) ?? [])));
+    tiles.forEach((t) => grouped.add(t.key));
+    blocks.push({ id: g.id, name: g.name, region: false, folded: folds.has(g.id), tiles: recent(tiles) });
+  }
+  for (const r of regions) {
+    const on = new Set(r.cells.map((c) => `${c.q},${c.r}`));
+    const tiles = free.filter((t) => !grouped.has(t.key) && on.has(`${t.cell.q},${t.cell.r}`));
+    tiles.forEach((t) => grouped.add(t.key));
+    if (tiles.length > 0 || pins.has(r.id)) blocks.push({ id: r.id, name: r.name, region: true, folded: folds.has(r.id), tiles: recent(tiles) });
+  }
+  return { blocks, grouped };
 }

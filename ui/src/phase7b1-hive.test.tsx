@@ -98,7 +98,8 @@ describe("dragging a region by its tag", () => {
   test("moves it with its tiles", async () => {
     start();
     const region = fake.state.regions[0]!;
-    const tag = await screen.findByRole("button", { name: new RegExp(`^${region.name}`) });
+    // The floor's tag, not the rail's group of the same name (7b.21 item 197).
+    const tag = (await screen.findAllByRole("button", { name: new RegExp(`^${region.name}`) })).find((b) => b.classList.contains("region-tag"))!;
     const before = tilesIn(region, fake.state.tiles).map((t) => t.key);
     const first = { ...region.cells[0]! };
     expect(before.length).toBeGreaterThan(0);
@@ -121,7 +122,8 @@ describe("dragging a region by its tag", () => {
     start();
     const region = fake.state.regions[0]!;
     const cells = structuredClone(region.cells);
-    const tag = await screen.findByRole("button", { name: new RegExp(`^${region.name}`) });
+    // The floor's tag, not the rail's group of the same name (7b.21 item 197).
+    const tag = (await screen.findAllByRole("button", { name: new RegExp(`^${region.name}`) })).find((b) => b.classList.contains("region-tag"))!;
     const offset = offsetWhere(region, true);
     drag(tag, offset);
     expect(document.querySelectorAll(".ghost.blocked").length).toBe(region.cells.length);
@@ -134,7 +136,8 @@ describe("dragging a region by its tag", () => {
   test("a press without a drag still opens the region for editing", async () => {
     start();
     const region = fake.state.regions[0]!;
-    const tag = await screen.findByRole("button", { name: new RegExp(`^${region.name}`) });
+    // The floor's tag, not the rail's group of the same name (7b.21 item 197).
+    const tag = (await screen.findAllByRole("button", { name: new RegExp(`^${region.name}`) })).find((b) => b.classList.contains("region-tag"))!;
     fireEvent.pointerDown(tag, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
     fireEvent.pointerMove(tag, { pointerId: 1, clientX: 2, clientY: 1 });
     fireEvent.pointerUp(tag, { pointerId: 1 });

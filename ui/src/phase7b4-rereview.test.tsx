@@ -93,6 +93,8 @@ describe("RR2: a row opened", () => {
 
 describe("RR3: the rail's menu closed from the keyboard", () => {
   test("leaves the rail's places to catch up", async () => {
+    // Without groups: the demo's region would show as one (7b.21 item 197).
+    fake.state.regions = [];
     await openAtlas();
     const rail = screen.getByRole("navigation", { name: "Projects" });
     const cinder = within(rail).getByRole("button", { name: /^cinder\b/ });

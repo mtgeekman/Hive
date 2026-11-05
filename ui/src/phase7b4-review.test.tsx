@@ -237,6 +237,8 @@ describe("RV11: the glance at the notes", () => {
 
 describe("RV14: a rail hex clicked", () => {
   test("does not hold the rail's places once the pointer has left", async () => {
+    // Without groups: the demo's region would show as one (7b.21 item 197).
+    fake.state.regions = [];
     await openAtlas();
     const rail = screen.getByRole("navigation", { name: "Projects" });
     const cinder = within(rail).getByRole("button", { name: /^cinder\b/ });

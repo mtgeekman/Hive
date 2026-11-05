@@ -17,16 +17,25 @@ import type { Tile } from "../generated/core";
 import { ago, freshness, tint, unsavedWords } from "../hive/fade";
 import { DRAG_THRESHOLD } from "../hive/geometry";
 import { useHive } from "../store";
-import { filterSections, keepPlaces, movedPins, pinDrop, railCodes, railSections, type Sections, subProjects } from "./railRules";
+import { filterSections, keepPlaces, movedPins, pinDrop, type RailBlock, railCodes, railGroups, railSections, type Sections, subProjects } from "./railRules";
 import "./chat.css";
 
-/** The menu open on a project, where it opened, and the hex that opened it (focus goes back there). */
-type Menu = { key: string; x: number; y: number; opener: HTMLElement };
 /**
- * A pinned hex being dragged: where the press started, whether it has moved past the threshold,
- * and where it would land (before that pin, at the end with `null`, nowhere yet with undefined).
+ * The menu open on a project or a group's heading (item 197), where it opened, and the hex that
+ * opened it (focus goes back there).
  */
-type PinDrag = { key: string; pointerId: number; startY: number; moved: boolean; before: string | null | undefined };
+type Menu = { key: string; kind: "project" | "group"; x: number; y: number; opener: HTMLElement };
+/**
+ * A hex being dragged: where the press started, whether it has moved past the threshold, where a
+ * pin would land (before that pin, at the end with `null`, nowhere yet with undefined), and the
+ * group whose heading it is over, which it would go into (item 197).
+ */
+type PinDrag = { key: string; pinned: boolean; pointerId: number; startY: number; moved: boolean; before: string | null | undefined; into: string | undefined };
+
+/** The sections of the projects no group shows (item 197). */
+function ungrouped(tiles: Tile[], grouped: Set<string>): Tile[] {
+  return tiles.filter((t) => !grouped.has(t.key) && !grouped.has(t.parent ?? ""));
+}
 
 
 /** `current` is the project showing (none in the Hive view); `home` marks the Hive view's rail. */
@@ -36,6 +45,14 @@ export function Rail({ current = null, home = false }: { current?: string | null
   useEffect(() => (home ? () => setRailHover(null) : undefined), [home, setRailHover]);
   const tiles = useHive((s) => s.overview?.tiles);
   const pinned = useHive((s) => s.overview?.pinned);
+  const userGroups = useHive((s) => s.overview?.groups);
+  const regions = useHive((s) => s.overview?.regions);
+  const folded = useHive((s) => s.overview?.folded);
+  const setGroup = useHive((s) => s.setGroup);
+  const foldGroup = useHive((s) => s.foldGroup);
+  const createGroup = useHive((s) => s.createGroup);
+  const renameGroup = useHive((s) => s.renameGroup);
+  const deleteGroup = useHive((s) => s.deleteGroup);
   const waitingList = useHive((s) => s.waiting);
   const open = useHive((s) => s.settings?.railOpen ?? false);
   const setRailOpen = useHive((s) => s.setRailOpen);
@@ -44,7 +61,8 @@ export function Rail({ current = null, home = false }: { current?: string | null
   const openProject = useHive((s) => s.openProject);
   const now = useNow();
   const waiting = useMemo(() => new Set(waitingList.map((w) => w.project)), [waitingList]);
-  const sections = useMemo(() => railSections(tiles ?? [], pinned ?? [], waiting), [tiles, pinned, waiting]);
+  const { blocks, grouped } = useMemo(() => railGroups(tiles ?? [], userGroups ?? [], regions ?? [], pinned ?? [], folded ?? []), [tiles, userGroups, regions, pinned, folded]);
+  const sections = useMemo(() => railSections(ungrouped(tiles ?? [], grouped), pinned ?? [], waiting), [tiles, grouped, pinned, waiting]);
   const subs = useMemo(() => subProjects(tiles ?? []), [tiles]);
   const codes = useMemo(() => {
     const shown = tiles ?? [];
@@ -91,7 +109,9 @@ export function Rail({ current = null, home = false }: { current?: string | null
   // A pin the user asked for, or moved, goes to its place now, held or not.
   const settleHeld = () => {
     const s = useHive.getState();
-    setHeld((h) => h && railSections(s.overview?.tiles ?? [], s.overview?.pinned ?? [], new Set(s.waiting.map((w) => w.project))));
+    const o = s.overview;
+    const now = railGroups(o?.tiles ?? [], o?.groups ?? [], o?.regions ?? [], o?.pinned ?? [], o?.folded ?? []);
+    setHeld((h) => h && railSections(ungrouped(o?.tiles ?? [], now.grouped), o?.pinned ?? [], new Set(s.waiting.map((w) => w.project))));
   };
   const pin = async (m: Menu, pin: boolean) => {
     closeMenu(m);
@@ -99,7 +119,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
     settleHeld();
   };
   const move = async (key: string, before: string | null) => {
-    const order = shown.pinned.map((t) => t.key);
+    const order = pinnedOrder;
     const next = movedPins(order, key, before);
     if (next.every((k, i) => k === order[i])) return;
     await movePin(key, before);
@@ -116,48 +136,73 @@ export function Rail({ current = null, home = false }: { current?: string | null
       const r = el.getBoundingClientRect();
       return { key: el.dataset.key!, mid: r.top + r.height / 2 };
     });
-  const onItemPointerDown = (tile: Tile, e: PointerEvent<HTMLButtonElement>) => {
+  // A project's hex can also be dragged onto a group's heading, which takes it in (item 197); a
+  // pinned group's heading moves among the pins as a pinned project does.
+  const startDrag = (key: string, isGroup: boolean, e: PointerEvent<HTMLButtonElement>) => {
     suppressClick.current = false;
-    if (e.button !== 0 || !shown.pinned.some((t) => t.key === tile.key)) return;
+    const isPinned = pinnedOrder.includes(key);
+    if (e.button !== 0 || (isGroup && !isPinned)) return;
     try {
       e.currentTarget.setPointerCapture?.(e.pointerId);
     } catch {
       // A synthetic pointer cannot be captured; the drag still follows its events.
     }
-    setDrag({ key: tile.key, pointerId: e.pointerId, startY: e.clientY, moved: false, before: undefined });
+    setDrag({ key, pinned: isPinned, pointerId: e.pointerId, startY: e.clientY, moved: false, before: undefined, into: undefined });
+  };
+  const onItemPointerDown = (tile: Tile, e: PointerEvent<HTMLButtonElement>) => {
+    if (tile.parent) return;
+    startDrag(tile.key, false, e);
+  };
+  /** The group whose heading is under `y`, which a project dropped there goes into. */
+  const headAt = (nav: HTMLElement | null, y: number, key: string) => {
+    if (blockIds.has(key)) return undefined;
+    const heads = [...(nav?.querySelectorAll<HTMLElement>(".rail-group-head") ?? [])];
+    const over = heads.find((h) => {
+      const r = h.getBoundingClientRect();
+      return y >= r.top && y <= r.bottom;
+    });
+    return over?.dataset.key;
   };
   const onItemPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
     if (!drag || drag.pointerId !== e.pointerId) return;
     if (!drag.moved && Math.abs(e.clientY - drag.startY) < DRAG_THRESHOLD) return;
-    const before = pinDrop(pinnedItems(e.currentTarget.closest("nav")), e.clientY);
-    if (!drag.moved || before !== drag.before) setDrag({ ...drag, moved: true, before });
+    const nav = e.currentTarget.closest("nav");
+    const into = headAt(nav, e.clientY, drag.key);
+    const before = drag.pinned && into === undefined ? pinDrop(pinnedItems(nav), e.clientY) : undefined;
+    if (!drag.moved || before !== drag.before || into !== drag.into) setDrag({ ...drag, moved: true, before, into });
   };
   const onItemPointerUp = (e: PointerEvent<HTMLButtonElement>, dropped: boolean) => {
     if (!drag || drag.pointerId !== e.pointerId) return;
     setDrag(null);
     if (!drag.moved) return;
     suppressClick.current = true;
-    if (dropped && drag.before !== undefined) void move(drag.key, drag.before);
+    if (!dropped) return;
+    if (drag.into !== undefined) void putInGroup(drag.key, drag.into);
+    else if (drag.before !== undefined) void move(drag.key, drag.before);
+  };
+  const putInGroup = async (key: string, group: string | null) => {
+    await setGroup(key, group);
+    settleHeld();
   };
 
-  const onContextMenu = (tile: Tile, e: MouseEvent<HTMLButtonElement>) => {
+  const onContextMenu = (key: string, kind: Menu["kind"], e: MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     hold();
-    setMenu({ key: tile.key, x: e.clientX, y: e.clientY, opener: e.currentTarget });
+    setMenu({ key, kind, x: e.clientX, y: e.clientY, opener: e.currentTarget });
   };
-  const onKeyDown = (tile: Tile, e: KeyboardEvent<HTMLButtonElement>) => {
+  const onKeyDown = (key: string, kind: Menu["kind"], e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
       e.preventDefault();
       const rect = e.currentTarget.getBoundingClientRect();
       hold();
-      setMenu({ key: tile.key, x: rect.right, y: rect.top, opener: e.currentTarget });
+      setMenu({ key, kind, x: rect.right, y: rect.top, opener: e.currentTarget });
     }
   };
 
-  /** A project's row and, under it, its sub-projects' (item 178). */
-  const rows = (tile: Tile) => [row(tile, false), ...(subs.get(tile.key) ?? []).map((s) => row(s, true))];
+  /** A project's row and, under it, its sub-projects' (item 178); `inBlock` under a group's heading. */
+  const rows = (tile: Tile, inBlock = false) => [row(tile, false, inBlock), ...(subs.get(tile.key) ?? []).map((s) => row(s, true, inBlock))];
 
-  const row = (tile: Tile, sub: boolean) => {
+  const row = (tile: Tile, sub: boolean, inBlock = false) => {
     const colors = tint(tile.hue, freshness(tile.lastActiveMs, now));
     const here = tile.key === current;
     const needs = waiting.has(tile.key);
@@ -168,7 +213,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
       <Tip key={tile.key} text={open ? "" : tile.name}>
         <button
           type="button"
-          className={`rail-item${sub ? " sub" : ""}${here ? " current" : ""}${drag?.moved && drag.key === tile.key ? " dragging" : ""}${drag?.moved && drag.before === tile.key ? " drop-before" : ""}`}
+          className={`rail-item${sub ? " sub" : ""}${inBlock ? " in-block" : ""}${here ? " current" : ""}${drag?.moved && drag.key === tile.key ? " dragging" : ""}${drag?.moved && drag.before === tile.key ? " drop-before" : ""}`}
           aria-label={label}
           aria-current={here ? "true" : undefined}
           data-key={tile.key}
@@ -187,8 +232,8 @@ export function Rail({ current = null, home = false }: { current?: string | null
           onPointerCancel={(e) => onItemPointerUp(e, false)}
           onPointerEnter={home ? () => setRailHover(tile.key) : undefined}
           onPointerLeave={home ? () => setRailHover(null) : undefined}
-          onContextMenu={(e) => onContextMenu(tile, e)}
-          onKeyDown={(e) => onKeyDown(tile, e)}
+          onContextMenu={(e) => onContextMenu(tile.key, "project", e)}
+          onKeyDown={(e) => onKeyDown(tile.key, "project", e)}
         >
           <span className="rail-hex hex" style={{ background: here ? "var(--honey)" : colors.rim }} aria-hidden="true">
             <span className={`rail-fill hex${code.length > 2 ? " long" : ""}`} style={{ background: colors.fill }}>
@@ -209,11 +254,75 @@ export function Rail({ current = null, home = false }: { current?: string | null
     );
   };
 
+  // A group's heading (item 197): a click folds it; its menu renames, pins or deletes it.
+  const matches = (t: Tile) => filterSections({ pinned: [t], live: [], rest: [] }, filter, subs).pinned.length > 0;
+  const block = (b: RailBlock) => {
+    const tiles = b.tiles.filter(matches);
+    if (filter.trim() !== "" && tiles.length === 0) return null;
+    const count = `${b.tiles.length} project${b.tiles.length === 1 ? "" : "s"}`;
+    return (
+      <div key={b.id} className="rail-block" role="group" aria-label={b.name}>
+        <Tip text={open ? "" : `${b.name}, ${count}`}>
+          <button
+            type="button"
+            className={`rail-item rail-group-head${drag?.into === b.id ? " drop-into" : ""}${drag?.moved && drag.key === b.id ? " dragging" : ""}${drag?.moved && drag.before === b.id ? " drop-before" : ""}`}
+            data-key={b.id}
+            aria-expanded={!b.folded}
+            aria-label={`${b.name}, ${count}`}
+            onClick={(e) => {
+              if (suppressClick.current) {
+                suppressClick.current = false;
+                e.preventDefault();
+                return;
+              }
+              void foldGroup(b.id, !b.folded);
+            }}
+            onPointerDown={(e) => startDrag(b.id, true, e)}
+            onPointerMove={onItemPointerMove}
+            onPointerUp={(e) => onItemPointerUp(e, true)}
+            onPointerCancel={(e) => onItemPointerUp(e, false)}
+            onContextMenu={(e) => onContextMenu(b.id, "group", e)}
+            onKeyDown={(e) => onKeyDown(b.id, "group", e)}
+          >
+            <span className="rail-hex rail-group-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                <path d="M7 3.5l3 1.7v3.5l-3 1.7-3-1.7V5.2z" />
+                <path d="M14 3.5l3 1.7v3.5l-3 1.7-3-1.7V5.2z" />
+                <path d="M10.5 9.8l3 1.7V15l-3 1.7-3-1.7v-3.5z" />
+              </svg>
+            </span>
+            {open && (
+              <span className="rail-text" aria-hidden="true">
+                <span className="rail-name">{b.name}</span>
+                <span className="rail-meta">{b.folded ? `${count}, folded` : count}</span>
+              </span>
+            )}
+          </button>
+        </Tip>
+        {!b.folded && tiles.flatMap((t) => rows(t, true))}
+      </div>
+    );
+  };
+  const blockOf = new Map(blocks.map((b) => [b.id, b]));
+  const blockIds = new Set(blocks.map((b) => b.id));
+  // The pins in their order: projects and groups (item 197).
+  const pinnedOrder = (pinned ?? []).filter((id) => shown.pinned.some((t) => t.key === id) || blockOf.has(id));
+  const pinnedTiles = new Map(shown.pinned.map((t) => [t.key, t]));
+  const pinnedShown = pinnedOrder.flatMap((id) => {
+    const t = pinnedTiles.get(id);
+    if (t) return rows(t);
+    const b = blockOf.get(id);
+    return b ? [block(b)] : [];
+  });
+  const groupsShown = blocks.filter((b) => !pinnedOrder.includes(b.id)).map(block).filter((b) => b !== null);
   const groups = [
-    { name: "Pinned", tiles: shown.pinned },
-    { name: "Live", tiles: shown.live },
-    { name: open ? "Recent" : "Other projects", tiles: shown.rest },
-  ].filter((g) => g.tiles.length > 0);
+    { name: "Pinned", items: pinnedShown },
+    { name: "Groups", items: groupsShown },
+    { name: "Live", items: shown.live.flatMap((t) => rows(t)) },
+    { name: open ? "Recent" : "Other projects", items: shown.rest.flatMap((t) => rows(t)) },
+  ].filter((g) => g.items.length > 0);
+  const menuGroup = menu ? blockOf.get(menu.key) : undefined;
+  const userGroupOf = (key: string) => (userGroups ?? []).find((g) => g.members.includes(key));
 
   return (
     <nav
@@ -257,21 +366,48 @@ export function Rail({ current = null, home = false }: { current?: string | null
       {groups.map((g, i) => (
         <div key={g.name} className="rail-group" role="group" aria-label={g.name}>
           {i > 0 && !open && <span className="rail-divider" aria-hidden="true" />}
-          {open && <span className="rail-heading" aria-hidden="true">{g.name}</span>}
-          {g.tiles.flatMap(rows)}
+          {open && g.name !== "Groups" && <span className="rail-heading" aria-hidden="true">{g.name}</span>}
+          {g.items}
           {g.name === "Pinned" && drag?.moved && drag.before === null && <span className="rail-drop-end" aria-hidden="true" />}
         </div>
       ))}
-      {menu && (
+      {menu && menu.kind === "group" && menuGroup && (
+        <GroupMenu
+          menu={menu}
+          group={menuGroup}
+          pinned={pinnedOrder.includes(menu.key)}
+          onPin={(p) => void pin(menu, p)}
+          onRename={(name) => {
+            closeMenu(menu);
+            void renameGroup(menu.key, name);
+          }}
+          onDelete={() => {
+            closeMenu(menu);
+            void deleteGroup(menu.key).then(settleHeld);
+          }}
+          onClose={() => closeMenu(menu)}
+        />
+      )}
+      {menu && menu.kind === "project" && (
         <RailMenu
           menu={menu}
           sub={(tiles ?? []).some((t) => t.key === menu.key && t.parent !== null)}
           pinned={(pinned ?? []).includes(menu.key)}
           onPin={(p) => void pin(menu, p)}
-          moves={pinMoves(shown.pinned.map((t) => t.key), menu.key)}
+          moves={pinMoves(pinnedOrder, menu.key)}
           onMove={(before) => {
             closeMenu(menu);
             void move(menu.key, before);
+          }}
+          groups={blocks.filter((b) => !b.tiles.some((t) => t.key === menu.key)).map((b) => ({ id: b.id, name: b.name }))}
+          inGroup={userGroupOf(menu.key)?.name ?? null}
+          onGroup={(group) => {
+            closeMenu(menu);
+            void putInGroup(menu.key, group);
+          }}
+          onNewGroup={(name) => {
+            closeMenu(menu);
+            void createGroup(name).then((id) => (id === null ? undefined : putInGroup(menu.key, id)));
           }}
           onClose={() => closeMenu(menu)}
         />
@@ -280,9 +416,12 @@ export function Rail({ current = null, home = false }: { current?: string | null
   );
 }
 
-/** The Pinned section's own rows, where a pin can land: not the sub-project rows under them. */
+/**
+ * The Pinned section's own rows, where a pin can land: its projects and its groups' headings, not
+ * the sub-project rows under them nor the projects inside a pinned group (item 197).
+ */
 export function pinRows(group: Element | null): HTMLElement[] {
-  return [...(group?.querySelectorAll<HTMLElement>(".rail-item:not(.sub)") ?? [])];
+  return [...(group?.querySelectorAll<HTMLElement>(".rail-item:not(.sub):not(.in-block)") ?? [])];
 }
 
 /** Rename and Place, in both the rail's and the Hive view's menus (items 179, 178). */
@@ -341,6 +480,10 @@ function RailMenu({
   onPin,
   moves,
   onMove,
+  groups,
+  inGroup,
+  onGroup,
+  onNewGroup,
   onClose,
 }: {
   menu: Menu;
@@ -350,8 +493,14 @@ function RailMenu({
   onPin: (pin: boolean) => void;
   moves: Moves;
   onMove: (before: string | null) => void;
+  /** The groups it can go into (item 197), and the one the user put it in, if any. */
+  groups: { id: string; name: string }[];
+  inGroup: string | null;
+  onGroup: (group: string | null) => void;
+  onNewGroup: (name: string) => void;
   onClose: () => void;
 }) {
+  const [name, setName] = useState("");
   return (
     <>
       <div className="rail-menu-catch" onPointerDown={onClose} onContextMenu={(e) => e.preventDefault()} />
@@ -382,6 +531,93 @@ function RailMenu({
           <button type="button" role="menuitem" onClick={() => onMove(moves.down!)}>
             Move down
           </button>
+        )}
+        {!sub &&
+          groups.map((g) => (
+            <button key={g.id} type="button" role="menuitem" onClick={() => onGroup(g.id)}>
+              Move to {g.name}
+            </button>
+          ))}
+        {!sub && inGroup !== null && (
+          <button type="button" role="menuitem" onClick={() => onGroup(null)}>
+            Take out of {inGroup}
+          </button>
+        )}
+        {!sub && (
+          <form
+            className="rail-menu-form"
+            aria-label="New group"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (name.trim() !== "") onNewGroup(name.trim());
+            }}
+          >
+            <input aria-label="Group name" placeholder="New group" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+            <button type="submit" className="button">
+              Make
+            </button>
+          </form>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** A group's heading menu (item 197): pin or unpin it, rename it, and delete one the user made. */
+function GroupMenu({
+  menu,
+  group,
+  pinned,
+  onPin,
+  onRename,
+  onDelete,
+  onClose,
+}: {
+  menu: Menu;
+  group: RailBlock;
+  pinned: boolean;
+  onPin: (pin: boolean) => void;
+  onRename: (name: string) => void;
+  onDelete: () => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(group.name);
+  return (
+    <>
+      <div className="rail-menu-catch" onPointerDown={onClose} onContextMenu={(e) => e.preventDefault()} />
+      <div
+        className="menu"
+        role="menu"
+        style={{ position: "fixed", left: menu.x, top: menu.y }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+      >
+        <button type="button" role="menuitem" autoFocus onClick={() => onPin(!pinned)}>
+          {pinned ? "Unpin from the rail" : "Pin to the top of the rail"}
+        </button>
+        {!group.region && (
+          <>
+            <form
+              className="rail-menu-form"
+              aria-label="Rename the group"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (name.trim() !== "") onRename(name.trim());
+              }}
+            >
+              <input aria-label="Group name" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+              <button type="submit" className="button">
+                Rename
+              </button>
+            </form>
+            <button type="button" role="menuitem" onClick={onDelete}>
+              Delete the group
+            </button>
+          </>
         )}
       </div>
     </>

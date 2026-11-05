@@ -84,6 +84,13 @@ export interface Ipc {
   setPinned(key: string, pinned: boolean): Promise<Overview>;
   /** Moves a pinned project before another pinned one, or after the others with `null`. */
   movePin(key: string, before: string | null): Promise<Overview>;
+  /** The groups of the chat's rail (item 197). */
+  createGroup(name: string): Promise<Overview>;
+  renameGroup(id: string, name: string): Promise<Overview>;
+  deleteGroup(id: string): Promise<Overview>;
+  /** Puts a project in a group, a region's moving its tile there, or out of its group with null. */
+  setGroup(key: string, group: string | null): Promise<Overview>;
+  foldGroup(id: string, folded: boolean): Promise<Overview>;
   createRegion(name: string, cells: Cell[]): Promise<Overview>;
   updateRegion(id: string, name: string | null, cells: Cell[] | null): Promise<Overview>;
   deleteRegion(id: string): Promise<Overview>;
@@ -346,6 +353,11 @@ export const tauriIpc: Ipc = {
   setHidden: (key, hidden) => invoke("set_hidden", { key, hidden }),
   setPinned: (key, pinned) => invoke("set_pinned", { key, pinned }),
   movePin: (key, before) => invoke("move_pin", { key, before }),
+  createGroup: (name) => invoke("create_group", { name }),
+  renameGroup: (id, name) => invoke("rename_group", { id, name }),
+  deleteGroup: (id) => invoke("delete_group", { id }),
+  setGroup: (key, group) => invoke("set_group", { key, group }),
+  foldGroup: (id, folded) => invoke("fold_group", { id, folded }),
   createRegion: (name, cells) => invoke("create_region", { name, cells }),
   updateRegion: (id, name, cells) => invoke("update_region", { id, name, cells }),
   deleteRegion: (id) => invoke("delete_region", { id }),

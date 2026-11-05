@@ -120,9 +120,12 @@ describe("the Hive view", () => {
 
   test("a region's tag opens it for editing, and it can be deleted", async () => {
     start();
-    fireEvent.click(await screen.findByRole("button", { name: /^Active dev/ }));
+    // The floor's tag, not the rail's group of the same name (7b.21 item 197).
+    const tag = (await screen.findAllByRole("button", { name: /^Active dev/ })).find((b) => b.classList.contains("region-tag"))!;
+    fireEvent.click(tag);
     fireEvent.click(screen.getByRole("button", { name: "Delete region" }));
     await waitFor(() => expect(calls("deleteRegion")).toEqual(["deleteRegion r1"]));
+    // Gone from the floor, and from the rail, whose group it was.
     expect(screen.queryByRole("button", { name: /^Active dev/ })).toBeNull();
   });
 

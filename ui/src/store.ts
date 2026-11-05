@@ -403,6 +403,12 @@ export type HiveStore = {
   setHidden(key: string, hidden: boolean): Promise<void>;
   /** Pins a project to the top of the chat's rail, or unpins it. */
   setPinned(key: string, pinned: boolean): Promise<void>;
+  /** Makes a group in the rail (item 197); answers its id, or null when refused. */
+  createGroup(name: string): Promise<string | null>;
+  renameGroup(id: string, name: string): Promise<boolean>;
+  deleteGroup(id: string): Promise<boolean>;
+  setGroup(key: string, group: string | null): Promise<boolean>;
+  foldGroup(id: string, folded: boolean): Promise<boolean>;
   movePin(key: string, before: string | null): Promise<void>;
   createRegion(name: string, cells: Cell[]): Promise<boolean>;
   updateRegion(id: string, name: string | null, cells: Cell[] | null): Promise<boolean>;
@@ -1633,6 +1639,15 @@ export const useHive = create<HiveStore>()((set, get) => {
     movePin: async (key, before) => {
       await overviewCommand(() => ipc().movePin(key, before));
     },
+    createGroup: async (name) => {
+      const before = new Set((get().overview?.groups ?? []).map((g) => g.id));
+      if (!(await overviewCommand(() => ipc().createGroup(name)))) return null;
+      return (get().overview?.groups ?? []).find((g) => !before.has(g.id))?.id ?? null;
+    },
+    renameGroup: (id, name) => overviewCommand(() => ipc().renameGroup(id, name)),
+    deleteGroup: (id) => overviewCommand(() => ipc().deleteGroup(id)),
+    setGroup: (key, group) => overviewCommand(() => ipc().setGroup(key, group)),
+    foldGroup: (id, folded) => overviewCommand(() => ipc().foldGroup(id, folded)),
     createRegion: (name, cells) => overviewCommand(() => ipc().createRegion(name, cells)),
     updateRegion: (id, name, cells) => overviewCommand(() => ipc().updateRegion(id, name, cells)),
     moveRegion: (id, offset) => overviewCommand(() => ipc().moveRegion(id, offset)),
