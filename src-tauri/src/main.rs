@@ -25,8 +25,10 @@ fn main() {
         .plugin(main_guard::plugin())
         .manage(preview::Pages::default())
         .setup(|app| {
-            bench::shape_window(app.handle());
+            // Below the others before the size: sent after it, the window kept its first size
+            // (2026-11-05, the maximized launch bench at 1024 x 728).
             bench::send_below(app.handle());
+            bench::shape_window(app.handle());
             bench::mark_tried(app.handle());
             Ok(hive::start(app.handle())?)
         })
