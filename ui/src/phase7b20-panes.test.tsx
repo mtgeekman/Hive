@@ -123,6 +123,29 @@ describe("item 193: the CLAUDE.md editor", () => {
     expect(state().claudeMdLeaving).toBe(false);
   });
 
+  // 7b.20 review finding 3: open in both sessions, the editor stays mounted across the switch and
+  // tells its unsaved state only when that changes, so the store must keep what it was told.
+  test("open in both sessions of a project, a switch keeps its unsaved state, so Close still asks", () => {
+    act(() => state().openClaudeMd(P));
+    go(b);
+    act(() => state().openClaudeMd(P));
+    act(() => state().setClaudeMdDirty(true));
+    go(a);
+    expect(state().claudeMdOpen).toBe(P);
+    expect(state().claudeMdDirty).toBe(true);
+    act(() => state().closeClaudeMd(false));
+    expect(state().claudeMdLeaving).toBe(true);
+  });
+
+  test("the skills pane open in both keeps its unsaved state too", () => {
+    act(() => state().openSkills(P));
+    go(b);
+    act(() => state().openSkills(P));
+    act(() => state().setSkillsDirty(true));
+    go(a);
+    expect(state().skillsDirty).toBe(true);
+  });
+
   test("the Focus view's dialog is kept for that view", () => {
     go({ kind: "focus", project: P });
     act(() => state().openClaudeMd(P));

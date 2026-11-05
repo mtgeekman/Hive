@@ -1496,14 +1496,20 @@ export const useHive = create<HiveStore>()((set, get) => {
               }
               const back = to === null ? undefined : kept[to];
               const project = viewProject(now.view);
+              const claudeMdOpen = back?.pane === "claudeMd" ? project : null;
+              const skillsOpen = back?.pane === "skills" && now.view.kind === "session" ? project : null;
+              // A pane open on both sides stays mounted and tells its unsaved state only when that
+              // changes, so what it told is kept; any other is a new pane (7b.20 review finding 3).
+              const claudeMdStays = claudeMdOpen !== null && claudeMdOpen === now.claudeMdOpen;
+              const skillsStay = skillsOpen !== null && skillsOpen === now.skillsOpen;
               set({
                 kept,
                 dockOpen: back?.dock ?? false,
-                claudeMdOpen: back?.pane === "claudeMd" ? project : null,
-                claudeMdDirty: false,
+                claudeMdOpen,
+                claudeMdDirty: claudeMdStays && now.claudeMdDirty,
                 claudeMdLeaving: false,
-                skillsOpen: back?.pane === "skills" && now.view.kind === "session" ? project : null,
-                skillsDirty: false,
+                skillsOpen,
+                skillsDirty: skillsStay && now.skillsDirty,
                 skillsLeaving: false,
               });
             }
