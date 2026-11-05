@@ -6,7 +6,7 @@
 // themselves only, by pointer events as the rail's hexes: HTML5 drag and drop does not reach a page
 // in Tauri's webview on Windows. A hidden session that needs the user is shown again by Hive.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { compactMark, compactSuggested } from "./compact";
 import { useNow } from "../clock";
 import { Tip } from "../chrome/Tip";
@@ -109,9 +109,16 @@ export function Tabs({
   const hiddenIds = useHive((s) => s.settings?.hiddenSessions?.[project] ?? NO_IDS);
   const live = useHive((s) => s.live);
   // Each session past the compact mark set in Settings is marked (item 192): those whose facts
-  // this run has read, which every session opened has.
-  const facts = useHive((s) => s.facts);
+  // this run has read, which every session opened has. Read as the marked ids alone, so another
+  // session's facts changing draws nothing here (7b.20 review finding 10).
   const compactAt = useHive((s) => s.settings?.compactAt ?? null);
+  const marked = useHive((s) =>
+    sessions
+      .filter((x) => compactSuggested(s.facts[x.id]?.context, compactAt))
+      .map((x) => x.id)
+      .join("\n"),
+  );
+  const compactIds = useMemo(() => new Set(marked.split("\n")), [marked]);
   const sends = useHive((s) => s.sends);
   const now = useNow();
   const [open, setOpen] = useState(false);
@@ -257,7 +264,7 @@ export function Tabs({
           const pin = i < pins;
           // In the strip only while it is the one showing: it looks it (the user's check 47.1).
           const isHidden = hiddenIds.includes(s.id);
-          const compact = compactSuggested(facts[s.id]?.context, compactAt);
+          const compact = compactIds.has(s.id);
           return (
             <Tip
               key={s.id}
