@@ -4,6 +4,7 @@
 // activity. It records every call, so tests can check which commands a view sent.
 
 import { samePath } from "./chat/format";
+import { setKey } from "./focus/sets";
 import { MODES } from "./chat/live";
 import type {
   CallRecord,
@@ -626,6 +627,24 @@ export function createFake(options: FakeOptions = {}): Fake {
     const placement = place(shown, focusCells.get(project) ?? {});
     focusCells.set(project, { ...focusCells.get(project), ...Object.fromEntries(placement.cells.map((c) => [c.session, c.cell])) });
     return { tile, placement };
+  }
+  /** A set's shown sessions, each project's in turn, on one field kept under the set's key (item 207). */
+  function setPlacement(projects: string[], key: string) {
+    const sessions: FocusSession[] = [];
+    for (const project of projects) {
+      const tile = served().tiles.find((t) => t.key === project);
+      if (!tile) throw `there is no project ${project} in the hive`;
+      const shown = new Set(shownIds(tile.sessions));
+      for (const summary of tile.sessions.filter((s) => shown.has(s.id))) {
+        const items = open.get(summary.id) ?? sessionItems(summary.id, itemCount, now);
+        open.set(summary.id, items);
+        const facts = factsOf(summary.id, items);
+        sessions.push({ project, summary, facts: { model: facts.model, context: facts.context, jobs: facts.jobs, lastReply: facts.lastReply }, problem: null });
+      }
+    }
+    const placement = place(sessions.map((s) => s.summary.id), focusCells.get(key) ?? {});
+    focusCells.set(key, { ...focusCells.get(key), ...Object.fromEntries(placement.cells.map((c) => [c.session, c.cell])) });
+    return { placement, sessions };
   }
   const pending = new Set<string>();
   let revision = 1;
@@ -1632,6 +1651,21 @@ export function createFake(options: FakeOptions = {}): Fake {
         });
       const focus: Focus = { project, placement, sessions, older: tile.sessions.filter((s) => !placed.has(s.id)) };
       return structuredClone(focus);
+    },
+    async focusSet(projects, group) {
+      fake.calls.push(`focusSet ${projects.join(",")} ${group}`);
+      const key = setKey({ projects, group, name: "" });
+      const { placement, sessions } = setPlacement(projects, key);
+      return structuredClone({ project: key, placement, sessions, older: [] } satisfies Focus);
+    },
+    async placeSetSession(projects, group, session, cell) {
+      fake.calls.push(`placeSetSession ${projects.join(",")} ${group} ${session} ${cell.q},${cell.r}`);
+      const key = setKey({ projects, group, name: "" });
+      const { placement } = setPlacement(projects, key);
+      const next = moved(placement, session, cell);
+      if (!next) throw `(${cell.q}, ${cell.r}) is not on the field`;
+      focusCells.set(key, { ...focusCells.get(key), ...Object.fromEntries(next.cells.map((c) => [c.session, c.cell])) });
+      return structuredClone(next);
     },
     async placeSession(project, session, cell) {
       fake.calls.push(`placeSession ${project} ${session} ${cell.q},${cell.r}`);

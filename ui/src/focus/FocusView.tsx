@@ -1,13 +1,15 @@
-// The Focus view (Phase 6): one project's sessions on a coarse honeycomb, each with a ring of
-// its side jobs, a details panel for the selected one, and the glossary. Core decides which
-// sessions show and where each sits; the view draws them, follows their live state, and moves
-// them by drag or by Shift and the arrow keys.
+// The Focus view (Phase 6): a project's sessions on a coarse honeycomb, each with a ring of its
+// side jobs, a details panel for the selected one, and the glossary. Core decides which sessions
+// show and where each sits; the view draws them, follows their live state, and moves them by drag
+// or by Shift and the arrow keys. Since item 207 it also shows a set of projects on one field (a
+// rail group, or projects added by hand), each session in its own project's colour and opening in
+// its own project; the set's cells are its own, apart from each project's view.
 
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { sideJobs } from "../chat/RightPanel";
 import { sessionName } from "../chat/Tabs";
 import { useNow } from "../clock";
-import type { Cell, FocusFacts, SessionSummary, SideJob } from "../generated/core";
+import type { Cell, FocusFacts, SessionSummary, SideJob, Tile } from "../generated/core";
 import { ago, freshness, tint, unsavedWords } from "../hive/fade";
 import { type Direction, DRAG_THRESHOLD, nearestInDirection, step } from "../hive/geometry";
 import { useHive } from "../store";
@@ -16,6 +18,7 @@ import { Details } from "./Details";
 import { center, CLUSTER, CORE_H, CORE_W, FIELD_W, fieldCells, fieldHeight, onField, shownIds, toCell } from "./field";
 import { Glossary } from "./Glossary";
 import { jobState, processUp, ring, sessionState, turnRuns } from "./ring";
+import { type FocusSet, setKey, withProject } from "./sets";
 import { ClaudeMdDialog } from "../chrome/ClaudeMd";
 import { CommandsDialog } from "../chrome/Commands";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
@@ -32,15 +35,23 @@ const ARROWS: Record<string, Direction> = {
 export const FOLLOW_EVERY_MS = 5_000;
 type Drag = { session: string; ox: number; oy: number; sx: number; sy: number; moved: boolean };
 
-export function FocusView({ project }: { project: string }) {
-  const focus = useHive((s) => s.focus[project]);
-  const tile = useHive((s) => s.overview?.tiles.find((t) => t.key === project));
+const NO_TILES: Tile[] = [];
+
+export function FocusView({ project, set }: { project: string; set?: FocusSet }) {
+  const key = set ? setKey(set) : project;
+  const focus = useHive((s) => s.focus[key]);
+  const allTiles = useHive((s) => s.overview?.tiles ?? NO_TILES);
+  const tiles = useMemo(() => (set ? set.projects : [project]).flatMap((k) => allTiles.filter((t) => t.key === k)), [set, project, allTiles]);
+  const tile = set ? undefined : tiles[0];
   const live = useHive((s) => s.live);
   const factsRead = useHive((s) => s.facts);
-  const chosen = useHive((s) => s.focusSelected[project]);
+  const chosen = useHive((s) => s.focusSelected[key]);
   const select = useHive((s) => s.selectFocusSession);
-  const refresh = useHive((s) => s.refreshFocus);
-  const placeSession = useHive((s) => s.placeSession);
+  const refreshOne = useHive((s) => s.refreshFocus);
+  const refreshSet = useHive((s) => s.refreshFocusSet);
+  const placeOne = useHive((s) => s.placeSession);
+  const placeInSet = useHive((s) => s.placeSetSession);
+  const openFocusSet = useHive((s) => s.openFocusSet);
   const openSession = useHive((s) => s.openSession);
   const openSheet = useHive((s) => s.openSheet);
   const followSession = useHive((s) => s.followSession);
@@ -53,22 +64,28 @@ export function FocusView({ project }: { project: string }) {
   const [dragging, setDragging] = useState<{ session: string; x: number; y: number } | null>(null);
   const [olderOpen, setOlderOpen] = useState(false);
 
+  const place = (session: string, to: Cell) => (set ? placeInSet(set, session, to) : placeOne(project, session, to));
+  const tileOf = useMemo(() => new Map(tiles.map((t) => [t.key, t])), [tiles]);
+  // Each session's own project: the view's, or, in a set, the one core says it belongs to.
+  const projectOf = useMemo(() => new Map((focus?.sessions ?? []).map((s) => [s.summary.id, s.project || project])), [focus, project]);
+  const ownProject = (session: string) => projectOf.get(session) ?? project;
+
   const summaries = useMemo(() => {
-    const byId = new Map(tile?.sessions.map((s) => [s.id, s]));
+    const byId = new Map(tiles.flatMap((t) => t.sessions.map((s) => [s.id, s] as const)));
     // The overview's listing is newer than the Focus view's read.
     return (focus?.sessions ?? []).map((s) => ({ ...s, summary: byId.get(s.summary.id) ?? s.summary }));
-  }, [focus, tile]);
+  }, [focus, tiles]);
 
   // Read again when the sessions that should show change: a new session, one gone, one gone live.
   // Once per change: core can list what the overview the UI holds does not yet (review RV1).
-  const wanted = tile ? shownIds(tile.sessions).join("|") : null;
+  const wanted = tiles.length > 0 ? tiles.flatMap((t) => shownIds(t.sessions)).join("|") : null;
   const have = focus ? focus.sessions.map((s) => s.summary.id).join("|") : null;
   const asked = useRef<string | null>(null);
   useEffect(() => {
     if (!focus || wanted === null || wanted === have || wanted === asked.current) return;
     asked.current = wanted;
-    void refresh(project);
-  }, [focus, wanted, have, project, refresh]);
+    void (set ? refreshSet(set) : refreshOne(project));
+  }, [focus, wanted, have, project, set, refreshOne, refreshSet]);
 
   // A session busy in another window: its file is read every few seconds, as the chat follows
   // one, so its ring keeps up.
@@ -139,9 +156,9 @@ export function FocusView({ project }: { project: string }) {
       const p = local(e);
       const to = toCell(p.x - d.ox, p.y - d.oy);
       setDragging(null);
-      select(project, d.session);
+      select(key, d.session);
       const from = cellOf.get(d.session);
-      if (onField(to, rows) && from && (from.q !== to.q || from.r !== to.r)) void placeSession(project, d.session, to);
+      if (onField(to, rows) && from && (from.q !== to.q || from.r !== to.r)) void place(d.session, to);
     },
     onPointerCancel() {
       drag.current = null;
@@ -153,16 +170,16 @@ export function FocusView({ project }: { project: string }) {
         e.preventDefault();
         return;
       }
-      select(project, session);
+      select(key, session);
     },
     onDoubleClick(session: string) {
-      select(project, session);
-      openSession(project, session);
+      select(key, session);
+      openSession(ownProject(session), session);
     },
     onJob(session: string, job: SideJob) {
       // As Open on the job's row in the details panel does.
-      select(project, session);
-      openSession(project, session);
+      select(key, session);
+      openSession(ownProject(session), session);
       openSheet({ session, kind: "job", job });
     },
     onKeyDown(session: string, e: KeyboardEvent<HTMLButtonElement>) {
@@ -172,7 +189,7 @@ export function FocusView({ project }: { project: string }) {
       e.preventDefault();
       if (e.shiftKey) {
         const to = step(cell, direction);
-        if (onField(to, rows)) void placeSession(project, session, to);
+        if (onField(to, rows)) void place(session, to);
         return;
       }
       const next = nearestInDirection(cell, [...cellOf.values()], direction);
@@ -181,10 +198,10 @@ export function FocusView({ project }: { project: string }) {
     },
   };
 
-  if (!tile) {
+  if (tiles.length === 0) {
     return (
       <div className="focus-view">
-        <p className="focus-empty">This project is not in the hive.</p>
+        <p className="focus-empty">{set ? "None of these projects is in the hive." : "This project is not in the hive."}</p>
       </div>
     );
   }
@@ -192,17 +209,23 @@ export function FocusView({ project }: { project: string }) {
   const ghost = dragging ? toCell(dragging.x, dragging.y) : null;
   const running = views.reduce((n, v) => n + v.jobs.filter((j) => jobState(j, v.up, v.working) === "running").length, 0);
   const liveCount = views.filter((v) => v.up).length;
+  const sessionCount = tiles.reduce((n, t) => n + t.sessions.length, 0);
+  const unsaved = tiles.reduce((n, t) => n + t.unsaved, 0);
   const meta = [
-    tile.path ?? project,
-    `${tile.sessions.length} ${tile.sessions.length === 1 ? "session" : "sessions"}`,
+    tile ? (tile.path ?? project) : `${tiles.length} projects`,
+    `${sessionCount} ${sessionCount === 1 ? "session" : "sessions"}`,
     liveCount > 0 ? `${liveCount} live` : null,
-    tile.unsaved > 0 ? unsavedWords(tile.unsaved) : null,
+    unsaved > 0 ? unsavedWords(unsaved) : null,
     running > 0 ? `${running} side ${running === 1 ? "job" : "jobs"} running` : null,
   ]
     .filter(Boolean)
     .join(" · ");
-  const colors = tint(tile.hue, freshness(tile.lastActiveMs, now));
-  const newest = tile.sessions[0];
+  const first = tiles[0]!;
+  const colors = tint(first.hue, freshness(first.lastActiveMs, now));
+  const newest = tile?.sessions[0];
+  // The projects that can join the view (item 207), most recently active first.
+  const others = allTiles.filter((t) => !t.parent && !tileOf.has(t.key));
+  const current: FocusSet = set ?? { projects: [project], group: null, name: first.name };
   return (
     <div className="focus-view">
       <div className="focus-bar">
@@ -216,17 +239,50 @@ export function FocusView({ project }: { project: string }) {
           <span className="project-hex hex" style={{ background: colors.rim }} aria-hidden="true">
             <span className="hex" style={{ background: colors.fill }} />
           </span>
-          <h1 aria-current="page">{tile.name}</h1>
+          <h1 aria-current="page">{set ? set.name : first.name}</h1>
         </nav>
         <span className="mono focus-meta">{meta}</span>
         <div className="focus-bar-actions">
-          <NotesButtons project={project} />
-          {newest && (
+          {set && (
+            <ul className="focus-set" aria-label="Projects in this view">
+              {tiles.map((t) => {
+                const c = tint(t.hue, freshness(t.lastActiveMs, now));
+                return (
+                  <li key={t.key} className="focus-set-chip">
+                    <span className="focus-set-dot hex" style={{ background: c.rim }} aria-hidden="true" />
+                    {t.name}
+                    <button type="button" className="focus-set-out" aria-label={`Take ${t.name} out of this view`} onClick={() => openFocusSet(withProject(current, t.key, false))}>
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {others.length > 0 && (
+            <select
+              className="focus-add"
+              aria-label="Add a project to this view"
+              value=""
+              onChange={(e) => {
+                if (e.target.value !== "") openFocusSet(withProject(current, e.target.value, true));
+              }}
+            >
+              <option value="">Add project</option>
+              {others.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {tile && <NotesButtons project={project} />}
+          {tile && newest && (
             <button type="button" className="button" onClick={() => openSession(project, newest.id)}>
               Open latest chat
             </button>
           )}
-          {tile.path && (
+          {tile?.path && (
             <button type="button" className="button accent" onClick={() => newSession(project, tile.path!)}>
               New session
             </button>
@@ -234,9 +290,9 @@ export function FocusView({ project }: { project: string }) {
         </div>
       </div>
       <div className="focus-body">
-        <NotesPanel project={project} name={tile.name} />
-        <CommandsDialog project={project} name={tile.name} />
-        <ClaudeMdDialog project={project} name={tile.name} />
+        {tile && <NotesPanel project={project} name={tile.name} />}
+        {tile && <CommandsDialog project={project} name={tile.name} />}
+        {tile && <ClaudeMdDialog project={project} name={tile.name} />}
         <section className="focus-main" aria-label="Sessions">
           <div className="focus-field-wrap">
             {!focus ? (
@@ -273,7 +329,7 @@ export function FocusView({ project }: { project: string }) {
                     <Cluster
                       key={v.summary.id}
                       summary={v.summary}
-                      hue={tile.hue}
+                      hue={tileOf.get(ownProject(v.summary.id))?.hue ?? first.hue}
                       tone={v.tone}
                       label={v.label}
                       slots={ring(agents, v.up, v.working)}
@@ -298,7 +354,7 @@ export function FocusView({ project }: { project: string }) {
         {selected && (
           <Details
             key={selected.summary.id}
-            project={project}
+            project={ownProject(selected.summary.id)}
             summary={selected.summary}
             facts={selected.facts}
             problem={selected.problem}
@@ -351,4 +407,3 @@ function Older({
     </div>
   );
 }
-

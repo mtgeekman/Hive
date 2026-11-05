@@ -4,6 +4,7 @@ import { Banners } from "./chrome/Banners";
 import { Header } from "./chrome/Header";
 import { SettingsPage } from "./chrome/Settings";
 import { FocusView } from "./focus/FocusView";
+import { setKey } from "./focus/sets";
 import { HiveView } from "./hive/HiveView";
 import type { CloseAsked } from "./ipc";
 import { Palette } from "./palette/Palette";
@@ -198,7 +199,7 @@ export function App() {
       </div>
       {view.kind === "focus" && (
         <div className="view">
-          <FocusView key={view.project} project={view.project} />
+          <FocusView key={view.set ? setKey(view.set) : view.project} project={view.project} set={view.set} />
         </div>
       )}
       {view.kind === "session" && (

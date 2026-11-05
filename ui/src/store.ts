@@ -47,6 +47,7 @@ import {
   type AgentFile,
   type UsageGoal,
 } from "./generated/core";
+import { type FocusSet, setKey } from "./focus/sets";
 import { goalNotice } from "./chrome/usageGoal";
 import { type CloseAsked, errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
 
@@ -91,7 +92,8 @@ export type Sheet =
 
 export type View =
   | { kind: "hive" }
-  | { kind: "focus"; project: string }
+  /** `set`: a set of projects on one field (item 207); `project` is then its first. */
+  | { kind: "focus"; project: string; set?: FocusSet }
   | { kind: "session"; project: string; session: string };
 
 /**
@@ -617,6 +619,12 @@ export type HiveStore = {
   answerClose(close: boolean): void;
   /** Shows a project's Focus view, reading it again. */
   openFocus(project: string): void;
+  /** Opens a set of projects' Focus view (item 207); one project left opens its own view. */
+  openFocusSet(set: FocusSet): void;
+  refreshFocusSet(set: FocusSet): Promise<void>;
+  placeSetSession(set: FocusSet, session: string, cell: Cell): Promise<void>;
+  /** The set the Focus view showed, for Back from a session opened there. */
+  focusSet: FocusSet | null;
   /** Reads a project's Focus view again: its sessions, their cells and facts. */
   refreshFocus(project: string): Promise<void>;
   /** Moves a session in its project's Focus view; one on `cell` takes its place. */
@@ -1431,6 +1439,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     places: {},
     focus: {},
     focusProject: null,
+    focusSet: null,
     focusSelected: {},
     backTo: "hive",
     glossaryOpen: true,
@@ -1703,9 +1712,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
 
     back() {
-      const { view, backTo, focusProject } = get();
+      const { view, backTo, focusProject, focusSet } = get();
       if (view.kind === "session" && backTo === "focus" && focusProject !== null) {
-        set({ view: { kind: "focus", project: focusProject } });
+        // Back to the set the session was opened from, when it was one (item 207).
+        set({ view: focusSet ? { kind: "focus", project: focusProject, set: focusSet } : { kind: "focus", project: focusProject } });
       } else {
         set({ view: { kind: "hive" } });
       }
@@ -2311,8 +2321,41 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
 
     openFocus(project) {
-      set({ view: { kind: "focus", project }, focusProject: project });
+      set({ view: { kind: "focus", project }, focusProject: project, focusSet: null });
       void get().refreshFocus(project);
+    },
+    openFocusSet(focusSet) {
+      if (focusSet.projects.length === 1) {
+        get().openFocus(focusSet.projects[0]!);
+        return;
+      }
+      if (focusSet.projects.length === 0) return;
+      const project = focusSet.projects[0]!;
+      set({ view: { kind: "focus", project, set: focusSet }, focusProject: project, focusSet });
+      void get().refreshFocusSet(focusSet);
+    },
+    async refreshFocusSet(focusSet) {
+      const key = setKey(focusSet);
+      const asked = askFocus(key);
+      try {
+        const focus = await ipc().focusSet(focusSet.projects, focusSet.group);
+        if (focusAsked.get(key) !== asked) return;
+        set({ focus: { ...get().focus, [key]: focus } });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    async placeSetSession(focusSet, session, cell) {
+      const key = setKey(focusSet);
+      askFocus(key);
+      try {
+        const placement = await ipc().placeSetSession(focusSet.projects, focusSet.group, session, cell);
+        const focus = get().focus[key];
+        if (focus) set({ focus: { ...get().focus, [key]: { ...focus, placement } } });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+      await get().refreshFocusSet(focusSet);
     },
     async refreshFocus(project) {
       const asked = askFocus(project);

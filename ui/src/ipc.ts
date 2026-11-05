@@ -180,6 +180,9 @@ export interface Ipc {
   focus(project: string): Promise<Focus>;
   /** Moves a session in its project's Focus view; one on `cell` takes its place. */
   placeSession(project: string, session: string, cell: Cell): Promise<Placement>;
+  /** A set of projects' Focus view (item 207); `group` is the rail's group the set is, if any. */
+  focusSet(projects: string[], group: string | null): Promise<Focus>;
+  placeSetSession(projects: string[], group: string | null, session: string, cell: Cell): Promise<Placement>;
   /** Asks the user for a project folder; `null` when cancelled. */
   /** A folder from the picker: for Add project, or ("default") the folder Add project opens in. */
   pickFolder(purpose?: "default"): Promise<string | null>;
@@ -402,6 +405,8 @@ export const tauriIpc: Ipc = {
   followSession: (session) => invoke("follow_session", { session }),
   focus: (project) => invoke("focus", { project }),
   placeSession: (project, session, cell) => invoke("place_session", { project, session, cell }),
+  focusSet: (projects, group) => invoke("focus_set", { projects, group }),
+  placeSetSession: (projects, group, session, cell) => invoke("place_set_session", { projects, group, session, cell }),
   pickFolder: (purpose) => invoke("pick_folder", { purpose: purpose ?? null }),
   setChatFont: (family, size) => invoke("set_chat_font", { family, size }),
   setChatGround: (colour) => invoke("set_chat_ground", { colour }),

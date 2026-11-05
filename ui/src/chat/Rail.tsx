@@ -53,6 +53,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
   const createGroup = useHive((s) => s.createGroup);
   const renameGroup = useHive((s) => s.renameGroup);
   const deleteGroup = useHive((s) => s.deleteGroup);
+  const openFocusSet = useHive((s) => s.openFocusSet);
   const waitingList = useHive((s) => s.waiting);
   const open = useHive((s) => s.settings?.railOpen ?? false);
   const setRailOpen = useHive((s) => s.setRailOpen);
@@ -385,6 +386,10 @@ export function Rail({ current = null, home = false }: { current?: string | null
             closeMenu(menu);
             void deleteGroup(menu.key).then(settleHeld);
           }}
+          onFocus={() => {
+            closeMenu(menu);
+            openFocusSet({ projects: menuGroup.tiles.map((t) => t.key), group: menuGroup.id, name: menuGroup.name });
+          }}
           onClose={() => closeMenu(menu)}
         />
       )}
@@ -571,6 +576,7 @@ function GroupMenu({
   onPin,
   onRename,
   onDelete,
+  onFocus,
   onClose,
 }: {
   menu: Menu;
@@ -579,6 +585,8 @@ function GroupMenu({
   onPin: (pin: boolean) => void;
   onRename: (name: string) => void;
   onDelete: () => void;
+  /** Its projects together in the Focus view (item 207). */
+  onFocus: () => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(group.name);
@@ -599,6 +607,11 @@ function GroupMenu({
         <button type="button" role="menuitem" autoFocus onClick={() => onPin(!pinned)}>
           {pinned ? "Unpin from the rail" : "Pin to the top of the rail"}
         </button>
+        {group.tiles.length > 0 && (
+          <button type="button" role="menuitem" onClick={onFocus}>
+            Focus this group
+          </button>
+        )}
         {!group.region && (
           <>
             <form
