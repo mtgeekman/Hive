@@ -355,3 +355,89 @@ fn a_set_of_projects_shows_on_one_field_and_keeps_its_moves() {
     assert_eq!(set.project, g);
     again.delete_group(&g).unwrap();
 }
+
+/// 7b.21 review finding 2: a set of projects shows those still shown when one of them is hidden or
+/// gone, and is refused only when none is.
+#[test]
+fn a_set_with_a_project_gone_shows_the_others() {
+    let r = Root::new();
+    let (a, b) = with_projects(&r);
+    let mut state = r.open();
+    let keys = vec![a.clone(), b.clone(), "E:/gone".to_owned()];
+    let set = state.focus_set_plan(&keys, None).unwrap().read();
+    assert_eq!(set.sessions.len(), 2);
+    state.set_hidden(&b, true);
+    let set = state.focus_set_plan(&keys, None).unwrap().read();
+    assert_eq!(
+        set.sessions
+            .iter()
+            .map(|s| s.project.clone())
+            .collect::<Vec<_>>(),
+        vec![a.clone()]
+    );
+    let one = set.sessions[0].summary.id.clone();
+    assert!(
+        state
+            .place_set_session(&keys, None, &one, hive_core::layout::Cell { q: 3, r: 0 })
+            .is_ok()
+    );
+    assert!(state.focus_set_plan(&["E:/gone".to_owned()], None).is_err());
+}
+
+/// 7b.21 review finding 3: a region dropped by losing its last cell to another, or deleted, takes
+/// its pin, its fold and its Focus set's cells with it, so a new region given its id starts clean.
+#[test]
+fn a_dropped_region_leaves_nothing_under_its_id() {
+    use hive_core::layout::Cell;
+    let r = Root::new();
+    let (a, _) = with_projects(&r);
+    let mut state = r.open();
+    state.create_region("One", &[Cell { q: 30, r: 0 }]).unwrap();
+    let two = state
+        .create_region("Two", &[Cell { q: 40, r: 0 }])
+        .unwrap()
+        .regions[1]
+        .id
+        .clone();
+    state.set_pinned(&two, true);
+    state.fold_group(&two, true).unwrap();
+    state
+        .focus_set_plan(std::slice::from_ref(&a), Some(&two))
+        .unwrap();
+    // One is repainted over Two's only cell: Two is dropped.
+    let one = state.overview().regions[0].id.clone();
+    let overview = state
+        .update_region(
+            &one,
+            None,
+            Some(&[Cell { q: 30, r: 0 }, Cell { q: 40, r: 0 }]),
+        )
+        .unwrap();
+    assert_eq!(overview.regions.len(), 1);
+    assert!(!overview.pinned.contains(&two) && !overview.folded.contains(&two));
+    let again = state.create_region("New", &[Cell { q: 50, r: 0 }]).unwrap();
+    let new = again
+        .regions
+        .iter()
+        .find(|r| r.name == "New")
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(new, two, "the id comes back");
+    assert!(
+        !again.pinned.contains(&new) && !again.folded.contains(&new),
+        "with nothing of the old one's"
+    );
+    // A set view left open on a group since gone keeps nothing under the dead id.
+    let left = state
+        .focus_set_plan(std::slice::from_ref(&a), Some("g9"))
+        .unwrap()
+        .read();
+    assert!(left.project.starts_with("p:"), "{}", left.project);
+    drop(state);
+    let layout = fs::read_to_string(r.tmp.path().join("Hive/layout.json")).unwrap();
+    assert!(
+        !layout.contains(&format!("\"{two}\": {{")),
+        "no Focus set cells under it: {layout}"
+    );
+}

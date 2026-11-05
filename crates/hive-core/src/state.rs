@@ -1453,7 +1453,11 @@ impl State {
         let mut present = Vec::new();
         let mut each = Vec::new();
         for key in keys {
-            let tile = self.tile(key)?;
+            // A project hidden or gone since the set opened leaves it; the others still show
+            // (7b.21 review finding 2).
+            let Ok(tile) = self.tile(key) else {
+                continue;
+            };
             let (on, _) = focus::shown(&tile.sessions);
             each.push((self.layout.session_cells(key), on.len()));
             for s in on {
@@ -1462,6 +1466,11 @@ impl State {
             }
             present.extend(tile.sessions.iter().map(|s| s.id.clone()));
         }
+        if each.is_empty() {
+            return Err("none of these projects is in the hive".into());
+        }
+        // A group gone since the set opened keeps nothing under its id: the set is its projects.
+        let group = group.filter(|id| self.layout.is_group(id));
         let set = focus::set_key(group, keys);
         let stored = match self.layout.set_cells(&set) {
             Some(cells) => cells.clone(),

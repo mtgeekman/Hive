@@ -447,8 +447,7 @@ impl LayoutStore {
         if self.layout.regions.len() == before {
             return Err(RegionError::NoSuchRegion(id.to_owned()));
         }
-        self.layout.pinned.retain(|p| p != id);
-        self.layout.folded.remove(id);
+        self.forget_group(id);
         Ok(())
     }
 
@@ -506,9 +505,7 @@ impl LayoutStore {
         if self.layout.groups.len() == before {
             return Err(format!("there is no group {id}"));
         }
-        self.layout.pinned.retain(|p| p != id);
-        self.layout.folded.remove(id);
-        self.layout.focus_sets.remove(id);
+        self.forget_group(id);
         Ok(())
     }
 
@@ -588,9 +585,28 @@ impl LayoutStore {
         for region in self.layout.regions.iter_mut().filter(|r| r.id != id) {
             region.cells.retain(|c| !cells.contains(c));
         }
+        let dropped: Vec<String> = self
+            .layout
+            .regions
+            .iter()
+            .filter(|r| r.id != id && r.cells.is_empty())
+            .map(|r| r.id.clone())
+            .collect();
         self.layout
             .regions
             .retain(|r| r.id == id || !r.cells.is_empty());
+        for gone in &dropped {
+            self.forget_group(gone);
+        }
+    }
+
+    /// Takes what is kept under a group's id away with it: its pin, its fold and its Focus set's
+    /// cells. Ids come back (the next region is the highest number plus one), so nothing of an old
+    /// group may wait for a new one (7b.21 review finding 3).
+    fn forget_group(&mut self, id: &str) {
+        self.layout.pinned.retain(|p| p != id);
+        self.layout.folded.remove(id);
+        self.layout.focus_sets.remove(id);
     }
 
     pub(crate) fn edit(&mut self, project: &str, change: impl FnOnce(&mut ProjectLayout)) {
