@@ -163,6 +163,18 @@
   pointer-events: auto;
 }
 
+/* A job's hex and "+N" are buttons (item 208). */
+button.ring-hex {
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.ring-hex:hover .ring-fill {
+  background: #1a222c;
+}
+
 .ring-fill {
   position: absolute;
   inset: 2px;

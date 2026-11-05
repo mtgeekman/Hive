@@ -21,6 +21,8 @@ export type ClusterHandlers = {
   onClick(session: string, e: MouseEvent<HTMLButtonElement>): void;
   onDoubleClick(session: string): void;
   onKeyDown(session: string, e: KeyboardEvent<HTMLButtonElement>): void;
+  /** A subagent's hex in the ring: opens the session with that job's sheet (item 208). */
+  onJob(session: string, job: SideJob): void;
 };
 
 type Props = {
@@ -81,7 +83,23 @@ export function JobIcon({ kind, size = 14 }: { kind: string; size?: number }) {
   );
 }
 
-function RingHex({ slot, index, now }: { slot: Slot; index: number; now: number }) {
+/**
+ * One slot of the ring. A job's hex opens that job and "+N" selects the session (item 208); they
+ * are out of the Tab order, since the details panel lists the same jobs with an Open each.
+ */
+function RingHex({
+  slot,
+  index,
+  now,
+  onJob,
+  onMore,
+}: {
+  slot: Slot;
+  index: number;
+  now: number;
+  onJob(job: SideJob): void;
+  onMore(e: MouseEvent<HTMLButtonElement>): void;
+}) {
   const rad = (ANGLES[index]! * Math.PI) / 180;
   const style = {
     left: Math.round(CLUSTER / 2 + RING_RADIUS * Math.cos(rad) - RING_W / 2),
@@ -89,19 +107,29 @@ function RingHex({ slot, index, now }: { slot: Slot; index: number; now: number 
   };
   if (slot.kind === "open") return <span className="ring-hex open hex" style={style} aria-hidden="true" title="Open slot" />;
   if (slot.kind === "more") {
+    const title = `${slot.count} more subagents; the panel lists every side job`;
     return (
-      <span className="ring-hex more hex" style={style} aria-hidden="true" title={`${slot.count} more subagents; the panel lists every side job`}>
+      <button type="button" tabIndex={-1} className="ring-hex more hex" style={style} title={title} aria-label={title} onClick={onMore}>
         <span className="ring-fill hex">+{slot.count}</span>
-      </span>
+      </button>
     );
   }
   const state: JobState = slot.state;
+  const line = `${slot.job.name}, ${stateLine(slot.job, state, now)}`;
   return (
-    <span className={`ring-hex ${state} hex`} style={style} aria-hidden="true" title={`${slot.job.name} · ${stateLine(slot.job, state, now)}`}>
+    <button
+      type="button"
+      tabIndex={-1}
+      className={`ring-hex ${state} hex`}
+      style={style}
+      title={`${slot.job.name} · ${stateLine(slot.job, state, now)}`}
+      aria-label={`Open ${line}`}
+      onClick={() => onJob(slot.job)}
+    >
       <span className="ring-fill hex">
         <JobIcon kind={slot.job.kind} />
       </span>
-    </span>
+    </button>
   );
 }
 
@@ -109,7 +137,7 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** A session's cluster; the ring takes no pointer except for its titles. */
+/** A session's cluster; a click on a ring hex opens its job, or selects the session for "+N". */
 export const Cluster = memo(function Cluster({ summary, hue, tone, label, slots, jobs, selected, dragging, left, top, now, handlers }: Props) {
   const f = freshness(summary.modifiedMs, now, SESSION_HALF_LIFE_DAYS);
   const colors = tint(hue, f);
@@ -125,7 +153,14 @@ export const Cluster = memo(function Cluster({ summary, hue, tone, label, slots,
         <span className={`glow core-glow${tone === "waiting" ? " waiting" : ""}`} aria-hidden="true" style={{ width: CORE_W, height: CORE_H }} />
       )}
       {slots.map((slot, i) => (
-        <RingHex key={i} slot={slot} index={i} now={now} />
+        <RingHex
+          key={i}
+          slot={slot}
+          index={i}
+          now={now}
+          onJob={(job) => handlers.onJob(summary.id, job)}
+          onMore={(e) => handlers.onClick(summary.id, e)}
+        />
       ))}
       <button
         type="button"

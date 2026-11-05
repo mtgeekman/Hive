@@ -7,7 +7,7 @@ import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useM
 import { sideJobs } from "../chat/RightPanel";
 import { sessionName } from "../chat/Tabs";
 import { useNow } from "../clock";
-import type { Cell, FocusFacts, SessionSummary } from "../generated/core";
+import type { Cell, FocusFacts, SessionSummary, SideJob } from "../generated/core";
 import { ago, freshness, tint, unsavedWords } from "../hive/fade";
 import { type Direction, DRAG_THRESHOLD, nearestInDirection, step } from "../hive/geometry";
 import { useHive } from "../store";
@@ -42,6 +42,7 @@ export function FocusView({ project }: { project: string }) {
   const refresh = useHive((s) => s.refreshFocus);
   const placeSession = useHive((s) => s.placeSession);
   const openSession = useHive((s) => s.openSession);
+  const openSheet = useHive((s) => s.openSheet);
   const followSession = useHive((s) => s.followSession);
   const newSession = useHive((s) => s.newSession);
   const back = useHive((s) => s.back);
@@ -157,6 +158,12 @@ export function FocusView({ project }: { project: string }) {
     onDoubleClick(session: string) {
       select(project, session);
       openSession(project, session);
+    },
+    onJob(session: string, job: SideJob) {
+      // As Open on the job's row in the details panel does.
+      select(project, session);
+      openSession(project, session);
+      openSheet({ session, kind: "job", job });
     },
     onKeyDown(session: string, e: KeyboardEvent<HTMLButtonElement>) {
       const direction = ARROWS[e.key];
