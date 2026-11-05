@@ -66,6 +66,19 @@ describe("a reply's Markdown is parsed once, not on each switch", () => {
     expect(parses.texts).toEqual(["a draft", "a draft"]);
   });
 
+  // The re-review's point 3: one parse serves every `runIn`, since its code blocks read RunIn as
+  // they are drawn. A shell block's Run shows under a project and not without one.
+  test("one kept parse gives a shell block Run under a project and none without", () => {
+    const text = "Try this:\n\n```sh\nls -la\n```";
+    const without = render(<Markdown text={text} kept />);
+    expect(without.queryAllByRole("button", { name: /Type in the terminal/ })).toHaveLength(0);
+    without.unmount();
+    const within = render(<Markdown text={text} runIn="E:\\Proj" kept />);
+    expect(within.getAllByRole("button", { name: "Type in the terminal: ls -la" })).toHaveLength(1);
+    within.unmount();
+    expect(parses.texts.filter((t) => t === text).length).toBe(1);
+  });
+
   test("a finished reply's row keeps its text's parse", () => {
     const item = {
       id: "r1",
