@@ -761,12 +761,15 @@ button.finding-file {
   color: var(--text);
 }
 
+/* The conversation's own background, not the card's honey one, where the formatted Markdown's
+   yellow and white text was hard to read (item 201). */
 .proposal-diff {
   margin-top: 8px;
   max-height: 480px;
   overflow: auto;
   border: 1px solid var(--hairline);
   border-radius: 6px;
+  background: var(--chat-ground, var(--ground));
 }
 
 .diff-row {

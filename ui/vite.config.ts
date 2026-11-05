@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => ({
   // Vitest gives a test an empty string for a stylesheet unless it is listed here; theme.css is
   // read as text by the guard that keeps the conversation's default ground equal to the app's
   // (review RV9), chat.css by 7b.9's guards on the tab strip's and the preview pane's rules, and
-  // notes.css by 7b.18's on the CLAUDE.md pane's, and no test imports them otherwise.
-  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], testTimeout: 15_000, css: { include: [/(theme|chat|notes)\.css/] } },
+  // notes.css by 7b.18's on the CLAUDE.md pane's, live.css by 7b.21's on the proposal diff's
+  // background, and no test imports them otherwise.
+  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], testTimeout: 15_000, css: { include: [/(theme|chat|notes|live)\.css/] } },
 }));
