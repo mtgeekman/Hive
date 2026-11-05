@@ -160,7 +160,10 @@ fn mcp_messages_are_read_whole() {
             dir.display()
         );
     }
-    assert_eq!(versions, 2, "p36 and p37 are on 2.1.311 and 2.1.316");
+    assert_eq!(
+        versions, 3,
+        "p36 and p37 are on 2.1.311, 2.1.316 and 2.1.318"
+    );
 }
 
 /// What Hive's encoder writes for the message a recorded in line carried, with the recorded

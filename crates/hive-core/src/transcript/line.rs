@@ -42,6 +42,7 @@ const IGNORED: &[&str] = &[
     "mode",
     "queue-operation",
     "relocated",
+    "session-owner",
     "tools-used",
 ];
 
@@ -1040,6 +1041,13 @@ mod tests {
         assert_eq!(
             line(json!({"type": "tools-used", "tools": ["Bash", "Edit"], "sessionId": "s"})),
             Line::Ignored("tools-used".into())
+        );
+        // New on 2.1.318 (its fixtures, 2026-11-05): the account and organization a session runs as.
+        assert_eq!(
+            line(
+                json!({"type": "session-owner", "accountUuid": "a", "organizationUuid": "o", "sessionId": "s"})
+            ),
+            Line::Ignored("session-owner".into())
         );
     }
 
