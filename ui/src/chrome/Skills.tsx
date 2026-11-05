@@ -344,11 +344,17 @@ function Editor({ project, name }: { project: string; name: string }) {
                             {skill.files.map((path) => {
                               const file = { scope, skill: skill.name, path };
                               const of = files[keyOf(file)];
+                              // Unsaved shows in the name's colour, not a star a long name hides (item 195).
+                              const unsaved = of !== undefined && dirty(of);
                               return (
                                 <li key={path}>
-                                  <button type="button" className={`skills-file mono${open?.file.path === path ? " on" : ""}`} onClick={() => show(file)}>
+                                  <button
+                                    type="button"
+                                    className={`skills-file mono${open?.file.path === path ? " on" : ""}${unsaved ? " unsaved" : ""}`}
+                                    aria-label={unsaved ? `${path}, unsaved` : undefined}
+                                    onClick={() => show(file)}
+                                  >
                                     {path}
-                                    {of && dirty(of) ? " *" : ""}
                                   </button>
                                 </li>
                               );

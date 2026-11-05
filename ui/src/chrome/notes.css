@@ -154,6 +154,13 @@
   color: var(--text);
 }
 
+/* A file with unsaved text (item 195): its name, which a star at its end could be cut from. */
+.skills-file.unsaved,
+.skills-file.unsaved.on,
+.skills-file.unsaved:hover {
+  color: var(--honey-text);
+}
+
 .skills-files {
   margin: 0 0 4px 10px;
   padding: 0;

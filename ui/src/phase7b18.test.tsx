@@ -368,6 +368,21 @@ describe("item 176: the skills editor", () => {
     expect(fake.calls.at(-1)).toBe(`skillsEditor ${PROJECT} null`);
   });
 
+  // 7b.20 item 195: a long name hid the star at its end, so an unsaved file's name is coloured.
+  test("a file with unsaved text has its name coloured and said, with no star", async () => {
+    const region = await pane();
+    await openStyle(region);
+    fireEvent.click(within(region).getByRole("button", { name: "run.sh" }));
+    fireEvent.change(await within(region).findByRole("textbox", { name: "run.sh of style" }), { target: { value: "unsaved" } });
+    const file = await within(region).findByRole("button", { name: "run.sh, unsaved" });
+    expect(file.classList.contains("unsaved")).toBe(true);
+    expect(file.textContent).toBe("run.sh");
+    const clean = within(region).getByRole("button", { name: "SKILL.md" });
+    expect(clean.classList.contains("unsaved")).toBe(false);
+    const at = notesCss.indexOf(".skills-file.unsaved");
+    expect(notesCss.slice(at, notesCss.indexOf("}", at))).toContain("color: var(--honey-text)");
+  });
+
   test("Close asks first over unsaved text, and Discard lets it go", async () => {
     const region = await pane();
     await openStyle(region);
