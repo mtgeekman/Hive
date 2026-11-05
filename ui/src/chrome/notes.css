@@ -781,3 +781,40 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* An editor and its diff against the file, side by side (item 200). Without the diff the wrapper
+   takes no box of its own, so the editor lays out as before. */
+.draft-one {
+  display: contents;
+}
+
+.draft-split {
+  display: flex;
+  gap: 8px;
+  flex: 1 1 auto;
+  height: 50vh;
+  min-height: 160px;
+}
+
+.claude-md-pane .draft-split {
+  height: 0;
+}
+
+.draft-split > .claude-md-edit,
+.draft-split > .claude-md-view,
+.draft-split > .draft-diff {
+  flex: 1 1 0;
+  min-width: 0;
+  height: auto;
+}
+
+.draft-diff {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.draft-diff .proposal-diff {
+  flex: 1 1 auto;
+  max-height: none;
+}

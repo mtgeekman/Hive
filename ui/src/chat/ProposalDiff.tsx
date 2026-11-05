@@ -45,7 +45,12 @@ function Cell({ row, side, formatted, words, runs }: { row: Row; side: "before" 
   return <div className={`diff-cell ${side}${formatted ? " formatted" : " mono"}`}>{body}</div>;
 }
 
-function Grid({ before, after, formatted }: { before: string; after: string; formatted: boolean }) {
+/** What heads the two columns: a card's Now and Proposed, the editors' On disk and Unsaved (item 200). */
+export type DiffLabels = { before: string; after: string };
+
+const CARD_LABELS: DiffLabels = { before: "Now", after: "Proposed" };
+
+function Grid({ before, after, formatted, labels }: { before: string; after: string; formatted: boolean; labels: DiffLabels }) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const all = useMemo(() => (formatted ? rows(diff(blocksOf(before), blocksOf(after))) : rows(diff(linesOf(before), linesOf(after)))), [before, after, formatted]);
   // Each changed line's words, worked out once for both sides and kept across renders (7b.20
@@ -73,8 +78,8 @@ function Grid({ before, after, formatted }: { before: string; after: string; for
   return (
     <div className="proposal-diff" aria-label={formatted ? "The change, formatted" : "The change, raw"}>
       <div className="diff-row diff-head">
-        <div className="diff-cell before">Now</div>
-        <div className="diff-cell after">Proposed</div>
+        <div className="diff-cell before">{labels.before}</div>
+        <div className="diff-cell after">{labels.after}</div>
       </div>
       {folded(all, CONTEXT_ROWS, open).map((shown) =>
         shown.kind === "fold" ? (
@@ -93,7 +98,7 @@ function Grid({ before, after, formatted }: { before: string; after: string; for
 }
 
 /** The change, opening formatted when the file is Markdown; any other file shows only raw. */
-export function ProposalDiff({ before, after, markdown }: { before: string; after: string; markdown: boolean }) {
+export function ProposalDiff({ before, after, markdown, labels = CARD_LABELS }: { before: string; after: string; markdown: boolean; labels?: DiffLabels }) {
   const [formatted, setFormatted] = useState(markdown);
   return (
     <>
@@ -108,7 +113,7 @@ export function ProposalDiff({ before, after, markdown }: { before: string; afte
         </div>
       )}
       {/* Keyed by the view, so the folds opened in one do not open rows of the other. */}
-      <Grid key={formatted ? "formatted" : "raw"} before={before} after={after} formatted={formatted} />
+      <Grid key={formatted ? "formatted" : "raw"} before={before} after={after} formatted={formatted} labels={labels} />
     </>
   );
 }

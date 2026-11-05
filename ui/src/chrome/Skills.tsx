@@ -8,6 +8,7 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { highlightOnce, languageOfFile } from "../chat/code";
 import { Markdown } from "../chat/Markdown";
+import { DraftDiff } from "./DraftDiff";
 import { ClaudeMdGrip } from "../chat/PreviewGrip";
 import { CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type Skill, type SkillFile, type SkillScope, type SkillsHeld } from "../generated/core";
 import { errorText, ipc } from "../ipc";
@@ -90,6 +91,8 @@ function Editor({ project, name }: { project: string; name: string }) {
   const [files, setFiles] = useState<Record<string, Open>>(before?.files ?? {});
   const [shown, setShown] = useState<string | null>(before?.shown ?? null);
   const [editing, setEditing] = useState(before?.editing ?? false);
+  // The diff of the unsaved text against the file, beside the editor (item 200).
+  const [diffing, setDiffing] = useState(false);
   const [focused, setFocused] = useState(false);
   const [highlight, setHighlight] = useState<Highlight | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -386,6 +389,13 @@ function Editor({ project, name }: { project: string; name: string }) {
                   <button type="button" className="button" aria-pressed={editing} onClick={() => setEditing(true)}>
                     {readOnly ? "Text" : "Edit"}
                   </button>
+                  {!readOnly && (
+                    <Tip text="The unsaved text against the file, beside the editor">
+                      <button type="button" className="button" aria-pressed={diffing} onClick={() => setDiffing(!diffing)}>
+                        Diff
+                      </button>
+                    </Tip>
+                  )}
                 </div>
               </div>
               {open.read && <p className="claude-md-path mono">{open.read.path}</p>}
@@ -394,6 +404,7 @@ function Editor({ project, name }: { project: string; name: string }) {
                   {open.problem}
                 </p>
               )}
+              <div className={diffing && !readOnly && open.read !== null ? "draft-split" : "draft-one"}>
               {open.read === null ? (
                 open.problem === null && <p className="notes-empty">Reading the file{"…"}</p>
               ) : formatted ? (
@@ -444,6 +455,8 @@ function Editor({ project, name }: { project: string; name: string }) {
                   />
                 </div>
               )}
+              {diffing && !readOnly && open.read !== null && <DraftDiff saved={open.read.text} draft={open.draft} markdown={isMarkdown(open.file.path)} />}
+              </div>
             </>
           )}
         </div>

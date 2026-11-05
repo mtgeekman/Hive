@@ -10,6 +10,7 @@
 
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
+import { DraftDiff } from "./DraftDiff";
 import { ClaudeMdGrip } from "../chat/PreviewGrip";
 import { CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type ClaudeMdKind, DEFAULT_OPTIMIZE_PROMPT, type EditorState } from "../generated/core";
 import { errorText, ipc } from "../ipc";
@@ -153,6 +154,8 @@ function Editor({ project, name, className, modal, session }: { project: string;
   const [before] = useState(() => away.get(project));
   const [kind, setKind] = useState<ClaudeMdKind>(before?.kind ?? (root === null ? "global" : "project"));
   const [editing, setEditing] = useState(before?.editing ?? false);
+  // The diff of the unsaved text against the file, beside the editor (item 200).
+  const [diffing, setDiffing] = useState(false);
   const [focused, setFocused] = useState(false);
   const [highlight, setHighlight] = useState<Highlight | null>(null);
   const [files, setFiles] = useState<Record<ClaudeMdKind, File>>(before?.files ?? { project: NOTHING, global: NOTHING });
@@ -368,6 +371,11 @@ function Editor({ project, name, className, modal, session }: { project: string;
           <button type="button" className="button" aria-pressed={editing} onClick={() => setEditing(true)}>
             Edit
           </button>
+          <Tip text="The unsaved text against the file, beside the editor">
+            <button type="button" className="button" aria-pressed={diffing} onClick={() => setDiffing(!diffing)}>
+              Diff
+            </button>
+          </Tip>
         </div>
       </div>
       {file.read && <p className="claude-md-path mono">{file.read.path}</p>}
@@ -376,6 +384,7 @@ function Editor({ project, name, className, modal, session }: { project: string;
           {file.problem}
         </p>
       )}
+      <div className={diffing && file.read !== null ? "draft-split" : "draft-one"}>
       {file.read === null ? (
         file.problem === null && <p className="notes-empty">Reading the file…</p>
       ) : editing ? (
@@ -421,6 +430,8 @@ function Editor({ project, name, className, modal, session }: { project: string;
           <Markdown text={file.draft} />
         </div>
       )}
+      {diffing && file.read !== null && <DraftDiff saved={file.read.text} draft={file.draft} markdown />}
+      </div>
       <p className="claude-md-note">
         A running session keeps what it read at its start; the next one reads what is saved here. {modal ? "" : "A session can read this, unsaved text and your highlight too, and propose changes on a card. Accepted, they arrive here unsaved."}
       </p>
