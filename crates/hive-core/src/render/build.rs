@@ -122,6 +122,10 @@ impl SessionMeta {
                 prompt: Some(s), ..
             } => (&mut self.last_prompt, s),
             Meta::LastPrompt { prompt: None, .. } => return,
+            Meta::PermissionMode(mode) => {
+                self.note_mode(pos, &mode);
+                return;
+            }
         };
         if slot.as_ref().is_none_or(|(at, _)| *at < pos) {
             *slot = Some((pos, value));

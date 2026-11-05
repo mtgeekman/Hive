@@ -1377,3 +1377,39 @@ fn the_permission_mode_is_the_newest_lines() {
     // Before any line names one.
     assert_eq!(forward(&lines[1..2]).facts().mode, None);
 }
+
+/// 7b.21 review finding 7: the CLI writes a `permission-mode` line when the mode changes; the
+/// newest of it and a prompt's `permissionMode` is the session's mode.
+#[test]
+fn a_permission_mode_line_after_the_last_prompt_is_the_mode() {
+    let line = |l: Value| serde_json::to_string(&l).unwrap();
+    let mode =
+        |m: &str| line(json!({"type": "permission-mode", "permissionMode": m, "sessionId": "s"}));
+    let lines = vec![
+        line(extend(
+            prompt("p1", None, "go"),
+            json!({"permissionMode": "plan"}),
+        )),
+        line(reply("a1", "p1", "m1", json!([text("ok")]))),
+        mode("acceptEdits"),
+    ];
+    assert_eq!(forward(&lines).facts().mode.as_deref(), Some("acceptEdits"));
+    let back = read_in(&lines, &[(2, 3), (0, 2)]);
+    assert_eq!(
+        back.facts().mode.as_deref(),
+        Some("acceptEdits"),
+        "read from the end back"
+    );
+    let later = vec![
+        mode("acceptEdits"),
+        line(extend(
+            prompt("p1", None, "go"),
+            json!({"permissionMode": "auto"}),
+        )),
+    ];
+    assert_eq!(
+        forward(&later).facts().mode.as_deref(),
+        Some("auto"),
+        "a newer prompt wins"
+    );
+}

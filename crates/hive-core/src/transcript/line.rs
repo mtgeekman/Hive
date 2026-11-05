@@ -40,7 +40,6 @@ const IGNORED: &[&str] = &[
     "frame-link",
     "isolation-latch",
     "mode",
-    "permission-mode",
     "queue-operation",
     "relocated",
     "tools-used",
@@ -277,6 +276,9 @@ pub enum Meta {
         prompt: Option<String>,
         leaf: Option<String>,
     },
+    /// `permission-mode`: the mode the session went to (7b.21 review finding 7), written when it
+    /// changes, beside the `permissionMode` each prompt carries.
+    PermissionMode(String),
 }
 
 impl Line {
@@ -313,6 +315,9 @@ pub fn parse(bytes: &[u8]) -> Parsed {
         Some(kind @ "ai-title") => meta(text, kind, |raw: RawAiTitle| Meta::AiTitle(raw.ai_title)),
         Some(kind @ "agent-name") => meta(text, kind, |raw: RawAgentName| {
             Meta::AgentName(raw.agent_name)
+        }),
+        Some(kind @ "permission-mode") => meta(text, kind, |raw: RawPermissionMode| {
+            Meta::PermissionMode(raw.permission_mode)
         }),
         Some(kind @ "last-prompt") => meta(text, kind, |raw: RawLastPrompt| Meta::LastPrompt {
             prompt: raw.last_prompt,
@@ -702,6 +707,12 @@ struct RawAiTitle {
 #[serde(rename_all = "camelCase")]
 struct RawAgentName {
     agent_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPermissionMode {
+    permission_mode: String,
 }
 
 #[derive(Deserialize)]
