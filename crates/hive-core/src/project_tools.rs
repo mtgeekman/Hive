@@ -12,6 +12,7 @@
 
 use serde_json::{Value, json};
 
+use crate::agents::{AgentCall, AgentFile};
 use crate::claude_md::{ClaudeMdCall, ClaudeMdKind};
 use crate::engine::Proposed;
 use crate::host_server::{self, Outcome, Server};
@@ -44,6 +45,8 @@ const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps
 pub enum ProjectTool {
     /// A call on the skills (item 176).
     Skill(SkillCall),
+    /// A call on the agents (item 206).
+    Agent(AgentCall),
     ReadNotes,
     /// The whole new text of the notes.
     ProposeNotes {
@@ -90,13 +93,14 @@ impl ProjectTool {
 
 /// The tools that propose a change to a CLAUDE.md or a skill's file, each of which must say what
 /// it changes in a summary (item 191).
-pub const SUMMARIZED: [&str; 6] = [
+pub const SUMMARIZED: [&str; 7] = [
     "propose_claude_md",
     "replace_claude_md_section",
     "replace_claude_md_highlighted",
     "propose_skill_file",
     "replace_skill_section",
     "replace_skill_highlighted",
+    "propose_agent",
 ];
 
 /// The most a proposal's summary may hold, in characters (item 191, decided 2026-11-04): about one
@@ -174,6 +178,22 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
             path: path.to_owned(),
         })
     };
+    let agent_file = || {
+        let scope = match text("scope")? {
+            "global" => SkillScope::Global,
+            "project" => SkillScope::Project,
+            "plugin" => SkillScope::Plugin,
+            other => {
+                return Err(format!(
+                    "{name}'s scope is global, project or plugin, not {other}."
+                ));
+            }
+        };
+        Ok(AgentFile {
+            scope,
+            name: text("name")?.trim().to_owned(),
+        })
+    };
     let summary = || {
         let given = args.get("summary").and_then(Value::as_str).map(str::trim);
         let given = given.unwrap_or_default();
@@ -193,6 +213,14 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
         Ok(given.to_owned())
     };
     let tool = match name {
+        "list_agents" => ProjectTool::Agent(AgentCall::List),
+        "read_agent" => ProjectTool::Agent(AgentCall::Read {
+            file: agent_file()?,
+        }),
+        "propose_agent" => ProjectTool::Agent(AgentCall::Propose {
+            file: agent_file()?,
+            text: new_text()?,
+        }),
         "list_skills" => ProjectTool::Skill(SkillCall::List),
         "read_skill_file" => ProjectTool::Skill(SkillCall::Read {
             file: skill_file()?,
@@ -360,6 +388,8 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
         Proposed::ClaudeMd { .. } => "CLAUDE.md is",
         // Likewise, through `skills::settle`.
         Proposed::Skill { .. } => "skill is",
+        // Likewise, through `agents::settle`.
+        Proposed::Agent { .. } => "agent is",
     };
     let told = |text: String| Settled {
         outcome: Outcome::Text(text),
@@ -448,6 +478,10 @@ fn with(base: &Value, key: &str, description: &str) -> Value {
 }
 
 fn tools() -> Value {
+    let agent_file = json!({
+        "scope": {"type": "string", "enum": ["global", "project", "plugin"], "description": "Where the agent is, as list_agents marks it."},
+        "name": {"type": "string", "description": "The agent's name, its file's name without .md, as list_agents gives it."},
+    });
     let skill_file = json!({
         "scope": {"type": "string", "enum": ["global", "project", "plugin"], "description": "Where the skill is, as list_skills marks it."},
         "skill": {"type": "string", "description": "The skill's name, as list_skills gives it."},
@@ -657,8 +691,29 @@ fn tools() -> Value {
                 "required": ["text"],
             },
         },
+        {
+            "name": "list_agents",
+            "description": "The user's agents (subagent definitions): this project's, the global \
+                ones and the plugins', each with its scope and description.",
+            "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "read_agent",
+            "description": "An agent's file as the user sees it in Hive's editor, unsaved text \
+                included.",
+            "inputSchema": {"type": "object", "properties": agent_file.clone(), "required": ["scope", "name"]},
+        },
+        {
+            "name": "propose_agent",
+            "description": "Propose the whole new text of a global or project agent's file, or a \
+                new agent when there is none of that name (a name of lowercase letters, digits \
+                and hyphens). The user accepts or declines it on a card in Hive; the call answers \
+                which. Accepted, it goes into the editor unsaved, and the file is written only \
+                when the user saves it. A plugin's agents are read-only.",
+            "inputSchema": {"type": "object", "properties": with(&agent_file, "text", "The whole text of the agent's file, its front matter too."), "required": ["scope", "name", "text"]},
+        },
     ]);
-    // Each proposal to a CLAUDE.md or a skill's file says what it changes (item 191).
+    // Each proposal to a CLAUDE.md, a skill's file or an agent says what it changes (item 191).
     for tool in all.as_array_mut().into_iter().flatten() {
         if !SUMMARIZED.contains(&tool["name"].as_str().unwrap_or_default()) {
             continue;
@@ -739,6 +794,9 @@ mod tests {
                 "propose_skill_file",
                 "replace_skill_section",
                 "replace_skill_highlighted",
+                "list_agents",
+                "read_agent",
+                "propose_agent",
             ]
         );
     }
@@ -812,8 +870,7 @@ mod tests {
     #[test]
     fn a_summary_is_required_and_refused_past_its_cap_not_cut() {
         let args = |summary: Option<&str>| {
-            let mut args =
-                json!({"scope": "global", "skill": "style", "heading": "H", "text": "T"});
+            let mut args = json!({"scope": "global", "skill": "style", "name": "helper", "heading": "H", "text": "T"});
             if let Some(summary) = summary {
                 args["summary"] = json!(summary);
             }

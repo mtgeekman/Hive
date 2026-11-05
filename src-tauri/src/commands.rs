@@ -456,6 +456,66 @@ pub async fn skills_editor(
         .await
 }
 
+/// What a project's agents editor now holds, or nothing as it closes (item 206).
+#[tauri::command]
+pub async fn agents_editor(
+    hive: Hold<'_>,
+    project: String,
+    held: Option<hive_core::agents::AgentsHeld>,
+) -> Result<(), String> {
+    hive.with_state(move |state| state.set_agents_editor(project, held))
+        .await
+}
+
+/// The agents, this project's, global and plugins'.
+#[tauri::command]
+pub async fn agents_list(
+    root: Option<String>,
+) -> Result<Vec<hive_core::agents::AgentEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_core::agents::list(root.as_deref().map(Path::new))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// Reads an agent's file.
+#[tauri::command]
+pub async fn agent_read(
+    file: hive_core::agents::AgentFile,
+    root: Option<String>,
+) -> Result<ClaudeMd, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_core::agents::read(&file, root.as_deref().map(Path::new))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// The user's Save in the agents editor (pillar 1's amendment of 2026-11-05, item 206): an
+/// existing agent's file as read (`version`), or a new agent (`version` none).
+#[tauri::command]
+pub async fn agent_save(
+    file: hive_core::agents::AgentFile,
+    root: Option<String>,
+    text: String,
+    version: Option<String>,
+) -> Result<ClaudeMd, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        hive_core::agents::save(
+            &file,
+            root.as_deref().map(Path::new),
+            &text,
+            version.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
 /// The skills, this project's, global and plugins'.
 #[tauri::command]
 pub async fn skills_list(root: Option<String>) -> Result<Vec<Skill>, String> {

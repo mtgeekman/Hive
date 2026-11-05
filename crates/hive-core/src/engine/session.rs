@@ -982,6 +982,15 @@ impl LiveSession {
                 }
                 Asked::Propose(change) => change,
             },
+            ProjectTool::Agent(call) => match self.agent_call(&project, call) {
+                Asked::Answer(text) => {
+                    return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
+                }
+                Asked::Refused(why) => {
+                    return vec![reply(host_server::result(&id, &Outcome::Error(why)))];
+                }
+                Asked::Propose(change) => change,
+            },
             ProjectTool::ReadNotes => {
                 let text = project_tools::notes_text(&now);
                 return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
@@ -1082,6 +1091,46 @@ impl LiveSession {
             data: &data,
         };
         crate::skills::run(&scope, call, &mut self.highlight_read)
+    }
+
+    fn agent_call(&mut self, project: &str, call: crate::agents::AgentCall) -> Asked {
+        let Some((root, editors)) = &self.claude_md_at else {
+            return Asked::Refused("Hive serves no agents editor to this session.".into());
+        };
+        let data = match claude_md::data_folder() {
+            Ok(data) => data,
+            Err(why) => return Asked::Refused(why),
+        };
+        let scope = claude_md::Scope {
+            editors,
+            project,
+            root: Path::new(root),
+            data: &data,
+        };
+        crate::agents::run(&scope, call)
+    }
+
+    /// Settles a proposal on an agent the user answered: nothing is written (item 206).
+    pub fn settle_agent(&self, card: &ProposalCard, accept: bool) -> crate::agents::Settled {
+        let refused = |why: String| crate::agents::Settled {
+            outcome: Outcome::Error(why.clone()),
+            edit: None,
+            problem: Some(why),
+        };
+        let Some((root, editors)) = &self.claude_md_at else {
+            return refused("Hive serves no agents editor to this session.".into());
+        };
+        let data = match claude_md::data_folder() {
+            Ok(data) => data,
+            Err(why) => return refused(why),
+        };
+        let scope = claude_md::Scope {
+            editors,
+            project: &card.project,
+            root: Path::new(root),
+            data: &data,
+        };
+        crate::agents::settle(&scope, &card.change, accept)
     }
 
     /// Settles a proposal on a skill's file the user answered: nothing is written.

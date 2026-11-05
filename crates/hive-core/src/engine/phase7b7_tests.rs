@@ -109,7 +109,7 @@ fn the_notes_are_read_at_once_from_the_store() {
             .as_array()
             .unwrap()
             .len(),
-        22
+        25
     );
     let read = s.on_event(project_call("c1", 2, "read_notes", json!({})), now);
     assert_eq!(

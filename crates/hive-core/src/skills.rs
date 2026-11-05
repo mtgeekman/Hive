@@ -102,7 +102,7 @@ fn refused(kind: io::ErrorKind, words: impl Into<String>) -> io::Error {
 
 /// A name that stays in the folder it is joined to, on Windows too: no separator, no drive or
 /// stream's `:`, no `.` or `..`, and no trailing dot or space, which Windows drops.
-fn one_name(name: &str) -> bool {
+pub(crate) fn one_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."
@@ -112,7 +112,7 @@ fn one_name(name: &str) -> bool {
 
 /// The plugins installed, by name, from the CLI's `installed_plugins.json` (version 2 on 2.1.316).
 /// A shape it does not expect reads as no plugins, and a plugin's skills are only ever read.
-fn plugins(data: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn plugins(data: &Path) -> Vec<(String, PathBuf)> {
     let Ok(bytes) = fs::read(claude_paths::plugins_file(data)) else {
         return Vec::new();
     };
@@ -244,7 +244,7 @@ fn path_of(file: &SkillFile, project: Option<&Path>, data: &Path) -> io::Result<
 
 /// A file's description on one line from its front matter: a plain value, or a block's indented
 /// lines joined.
-fn description_in(text: &str) -> Option<String> {
+pub(crate) fn description_in(text: &str) -> Option<String> {
     let mut lines = text.lines();
     if lines.next()?.trim() != "---" {
         return None;

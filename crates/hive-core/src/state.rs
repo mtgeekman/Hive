@@ -709,12 +709,13 @@ impl State {
         editor: Option<crate::claude_md::EditorState>,
     ) {
         let mut editors = self.editors.lock();
-        let skills = editors
+        let (skills, agents) = editors
             .get(&project)
-            .map(|e| e.skills.clone())
+            .map(|e| (e.skills.clone(), e.agents.clone()))
             .unwrap_or_default();
         let now = crate::claude_md::EditorState {
             skills,
+            agents,
             ..editor.unwrap_or_default()
         };
         if now == crate::claude_md::EditorState::default() {
@@ -730,6 +731,17 @@ impl State {
         let mut editors = self.editors.lock();
         let mut now = editors.remove(&project).unwrap_or_default();
         now.skills = held.unwrap_or_default();
+        if now != crate::claude_md::EditorState::default() {
+            editors.insert(project, now);
+        }
+    }
+
+    /// What a project's agents editor now holds (item 206), or nothing as it closes; the other
+    /// editors' word stays.
+    pub fn set_agents_editor(&self, project: String, held: Option<crate::agents::AgentsHeld>) {
+        let mut editors = self.editors.lock();
+        let mut now = editors.remove(&project).unwrap_or_default();
+        now.agents = held.unwrap_or_default();
         if now != crate::claude_md::EditorState::default() {
             editors.insert(project, now);
         }
@@ -1832,4 +1844,52 @@ fn page(id: &str, open: &OpenTranscript, items: Vec<Item>) -> SessionPage {
 
 fn refs(keys: &[String]) -> Vec<&str> {
     keys.iter().map(String::as_str).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Item 206: each editor's word keeps the others'. The CLAUDE.md editor's state rebuilds the
+    /// project's entry, and must carry the skills' and the agents' unsaved text across.
+    #[test]
+    fn the_claude_md_editors_word_keeps_the_agents_editors() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+        let state = State::open(
+            crate::claude_paths::ClaudeRoot::at(tmp.path().join("claude")),
+            &tmp.path().join("Hive"),
+        );
+        let draft = crate::agents::AgentDraft {
+            file: crate::agents::AgentFile {
+                scope: crate::skills::SkillScope::Global,
+                name: "reviewer".into(),
+            },
+            text: "Unsaved.".into(),
+        };
+        state.set_agents_editor(
+            "P".into(),
+            Some(crate::agents::AgentsHeld {
+                drafts: vec![draft.clone()],
+            }),
+        );
+        state.set_claude_md_editor(
+            "P".into(),
+            Some(crate::claude_md::EditorState {
+                project_draft: Some("x".into()),
+                ..Default::default()
+            }),
+        );
+        let editors = state.editors.lock();
+        assert_eq!(editors["P"].agents.drafts, vec![draft]);
+        assert_eq!(editors["P"].project_draft.as_deref(), Some("x"));
+        drop(editors);
+        state.set_agents_editor("P".into(), None);
+        state.set_claude_md_editor("P".into(), None);
+        assert!(
+            state.editors.lock().get("P").is_none(),
+            "nothing held, nothing kept"
+        );
+    }
 }

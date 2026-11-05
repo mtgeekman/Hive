@@ -1122,7 +1122,7 @@ project: string, change: Proposed,
  */
 summary: string | null, sinceMs: number, };
 
-export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "repo", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, whole: boolean, what: string, before: string, after: string, start: number, } | { "kind": "skill", file: SkillFile, whole: boolean, what: string, before: string, after: string, start: number, };
+export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "repo", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, whole: boolean, what: string, before: string, after: string, start: number, } | { "kind": "skill", file: SkillFile, whole: boolean, what: string, before: string, after: string, start: number, } | { "kind": "agent", file: AgentFile, new: boolean, before: string, after: string, };
 
 export type Question = { 
 /**
@@ -1232,6 +1232,26 @@ drafts: Array<SkillDraft>, highlight: SkillHighlight | null, };
 export type SkillDraft = { file: SkillFile, text: string, };
 
 export type SkillHighlight = { file: SkillFile, start: number, text: string, };
+
+export type AgentEntry = { scope: SkillScope, 
+/**
+ * Its file's name without `.md`; a plugin's is `plugin:name`.
+ */
+name: string, 
+/**
+ * What its front matter says of it, on one line.
+ */
+description: string | null, 
+/**
+ * Where it is, to show the user.
+ */
+path: string, };
+
+export type AgentFile = { scope: SkillScope, name: string, };
+
+export type AgentsHeld = { drafts: Array<AgentDraft>, };
+
+export type AgentDraft = { file: AgentFile, text: string, };
 
 export type UsageGoal = { 
 /**

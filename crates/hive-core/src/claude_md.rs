@@ -184,6 +184,10 @@ pub struct EditorState {
     #[serde(skip)]
     #[ts(skip)]
     pub skills: crate::skills::SkillsHeld,
+    /// What the agents editor holds for this project (item 206), told apart as the skills' is.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub agents: crate::agents::AgentsHeld,
 }
 
 /// What the user has highlighted.

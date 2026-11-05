@@ -76,6 +76,21 @@ pub fn plugin_skills(install: &Path) -> PathBuf {
     install.join("skills")
 }
 
+/// The global agents' folder (item 206): each agent a `.md` file in it.
+pub fn agents_folder(data: &Path) -> PathBuf {
+    data.join("agents")
+}
+
+/// A project's own agents' folder.
+pub fn project_agents(project: &Path) -> PathBuf {
+    project.join(".claude").join("agents")
+}
+
+/// A plugin's agents' folder, under where it is installed.
+pub fn plugin_agents(install: &Path) -> PathBuf {
+    install.join("agents")
+}
+
 /// The CLI's list of the plugins installed.
 pub fn plugins_file(data: &Path) -> PathBuf {
     data.join("plugins").join("installed_plugins.json")

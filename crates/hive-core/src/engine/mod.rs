@@ -450,6 +450,14 @@ pub enum Proposed {
         #[ts(type = "number")]
         start: u64,
     },
+    /// The whole text of an agent's file (item 206); `new` when there is no such file yet, whose
+    /// `before` is then empty. Accepted, it goes to the editor unsaved; only the user's Save writes.
+    Agent {
+        file: crate::agents::AgentFile,
+        new: bool,
+        before: String,
+        after: String,
+    },
 }
 
 impl Proposed {
@@ -462,6 +470,7 @@ impl Proposed {
             Proposed::Command { before, after, .. } => before == after,
             Proposed::ClaudeMd { before, after, .. } => before == after,
             Proposed::Skill { before, after, .. } => before == after,
+            Proposed::Agent { before, after, .. } => before == after,
         }
     }
 }
@@ -802,6 +811,12 @@ pub enum Update {
     SkillEdit {
         project: String,
         file: crate::skills::SkillFile,
+        text: String,
+    },
+    /// The user accepted a session's change to an agent, or a new one (item 206).
+    AgentEdit {
+        project: String,
+        file: crate::agents::AgentFile,
         text: String,
     },
 }

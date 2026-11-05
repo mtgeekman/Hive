@@ -265,7 +265,7 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
   // Once: the line is typed, and Typed says so. The store keeps it, so it outlasts a switch of
   // tabs, and a shell that does not start gives it back.
   const title = proposalTitle(change);
-  const none = change.kind === "notes" ? "No notes" : change.kind === "link" || change.kind === "repo" ? "No link" : change.kind === "claudeMd" || change.kind === "skill" ? "Nothing yet" : "No such command";
+  const none = change.kind === "notes" ? "No notes" : change.kind === "link" || change.kind === "repo" ? "No link" : change.kind === "claudeMd" || change.kind === "skill" || change.kind === "agent" ? "Nothing yet" : "No such command";
   // A command shows its name, the line Run in terminal would type and what it is for, each
   // labelled, so the line stands out from the prose around it.
   const side = (label: string, value: ProjectCommand | string | null) => (
@@ -305,7 +305,10 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
       </div>
       {/* What the session says the change does, in a sentence (item 191). */}
       {card.summary && <p className="proposal-summary">{card.summary}</p>}
-      {change.kind === "claudeMd" || change.kind === "skill" ? (
+      {change.kind === "agent" ? (
+        // An agent is Markdown, shown as a skill's file is (item 206).
+        <ProposalDiff before={change.before} after={change.after} markdown />
+      ) : change.kind === "claudeMd" || change.kind === "skill" ? (
         // Side by side with the changes marked, formatted or raw (item 188).
         <ProposalDiff before={change.before} after={change.after} markdown={change.kind === "claudeMd" || /\.(md|markdown)$/i.test(change.file.path)} />
       ) : (
@@ -319,7 +322,9 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
           ? "The session proposed this. Accept puts it in the CLAUDE.md editor, unsaved: the file changes only when you save it."
           : change.kind === "skill"
             ? `The session proposed this. Accept puts it in the skills editor, unsaved: the file changes only when you save it.${/\.(md|markdown)$/i.test(change.file.path) ? "" : " A skill can run this file, so read it closely."}`
-            : "The session proposed this through Hive's project tools. Nothing changes until you accept."}
+            : change.kind === "agent"
+              ? "The session proposed this. Accept puts it in the agents editor, unsaved: the file is written only when you save it."
+              : "The session proposed this through Hive's project tools. Nothing changes until you accept."}
       </div>
       <div className="card-actions">
         {toRun !== undefined && (
@@ -360,6 +365,8 @@ function proposalTitle(change: Proposed): string {
       return `Change ${change.what} ${change.file === "global" ? "the global" : "this project's"} CLAUDE.md?`;
     case "skill":
       return `Change ${change.what} ${change.file.path} of the ${change.file.scope === "global" ? "global" : "project"} skill ${change.file.skill}?`;
+    case "agent":
+      return `${change.new ? "Add" : "Change"} the ${change.file.scope === "global" ? "global" : "project"} agent ${change.file.name}?`;
   }
 }
 
