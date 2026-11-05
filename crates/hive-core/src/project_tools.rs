@@ -65,7 +65,42 @@ pub enum ProjectTool {
     },
     /// A call on a CLAUDE.md (item 161).
     ClaudeMd(ClaudeMdCall),
+    /// A proposal to a CLAUDE.md or a skill's file with the summary its card shows (item 191):
+    /// every tool in [`SUMMARIZED`] comes as one.
+    Summarized {
+        summary: String,
+        tool: Box<ProjectTool>,
+    },
 }
+
+impl ProjectTool {
+    /// The summary a proposal came with, and the call itself.
+    pub fn summarized(self) -> (Option<String>, ProjectTool) {
+        match self {
+            ProjectTool::Summarized { summary, tool } => (Some(summary), *tool),
+            tool => (None, tool),
+        }
+    }
+}
+
+/// The tools that propose a change to a CLAUDE.md or a skill's file, each of which must say what
+/// it changes in a summary (item 191).
+pub const SUMMARIZED: [&str; 6] = [
+    "propose_claude_md",
+    "replace_claude_md_section",
+    "replace_claude_md_highlighted",
+    "propose_skill_file",
+    "replace_skill_section",
+    "replace_skill_highlighted",
+];
+
+/// The most a proposal's summary may hold, in characters (item 191, decided 2026-11-04): about one
+/// sentence. A longer one is refused, not cut, so the model writes it again shorter.
+pub const SUMMARY_MAX_CHARS: usize = 200;
+
+/// What the summary argument says of itself.
+const SUMMARY_WORDS: &str = "What the change does, in one sentence of at most 200 characters. \
+    The user reads it on the card above the change.";
 
 /// The most text a proposal to a CLAUDE.md may hold, in characters: well past any such file, and
 /// short of filling a card.
@@ -127,7 +162,25 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
             path: path.to_owned(),
         })
     };
-    Ok(match name {
+    let summary = || {
+        let given = args.get("summary").and_then(Value::as_str).map(str::trim);
+        let given = given.unwrap_or_default();
+        if given.is_empty() {
+            return Err(format!(
+                "{name} needs summary: what the change does, in one sentence of at most \
+                 {SUMMARY_MAX_CHARS} characters, for the user's card."
+            ));
+        }
+        let chars = given.chars().count();
+        if chars > SUMMARY_MAX_CHARS {
+            return Err(format!(
+                "A summary is at most {SUMMARY_MAX_CHARS} characters, about one sentence; this \
+                 one has {chars}. Say less: the card shows the change itself."
+            ));
+        }
+        Ok(given.to_owned())
+    };
+    let tool = match name {
         "list_skills" => ProjectTool::Skill(SkillCall::List),
         "read_skill_file" => ProjectTool::Skill(SkillCall::Read {
             file: skill_file()?,
@@ -204,7 +257,14 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
             name: text("name")?.trim().to_owned(),
         },
         other => return Err(format!("Hive's project server has no tool {other}")),
-    })
+    };
+    if SUMMARIZED.contains(&name) {
+        return Ok(ProjectTool::Summarized {
+            summary: summary()?,
+            tool: Box::new(tool),
+        });
+    }
+    Ok(tool)
 }
 
 /// What `read_notes` answers: the link first, as it is short, then the notes as kept.
@@ -368,7 +428,7 @@ fn tools() -> Value {
         "enum": ["project", "global"],
         "description": "This project's CLAUDE.md, the default, or the global one.",
     });
-    json!([
+    let mut all = json!([
         {
             "name": "read_notes",
             "description": "The user's notes on this project (Markdown) and the link to its main \
@@ -554,7 +614,19 @@ fn tools() -> Value {
                 "required": ["text"],
             },
         },
-    ])
+    ]);
+    // Each proposal to a CLAUDE.md or a skill's file says what it changes (item 191).
+    for tool in all.as_array_mut().into_iter().flatten() {
+        if !SUMMARIZED.contains(&tool["name"].as_str().unwrap_or_default()) {
+            continue;
+        }
+        let schema = &mut tool["inputSchema"];
+        schema["properties"]["summary"] = json!({"type": "string", "description": SUMMARY_WORDS});
+        if let Some(required) = schema["required"].as_array_mut() {
+            required.push(json!("summary"));
+        }
+    }
+    all
 }
 
 #[cfg(test)]
@@ -647,13 +719,16 @@ mod tests {
         assert_eq!(
             tool(
                 "replace_claude_md_section",
-                json!({"heading": "H", "text": "T"})
+                json!({"heading": "H", "text": "T", "summary": " Says T. "})
             ),
-            ProjectTool::ClaudeMd(ClaudeMdCall::ReplaceSection {
-                file: ClaudeMdKind::Project,
-                heading: "H".into(),
-                text: "T".into()
-            })
+            ProjectTool::Summarized {
+                summary: "Says T.".into(),
+                tool: Box::new(ProjectTool::ClaudeMd(ClaudeMdCall::ReplaceSection {
+                    file: ClaudeMdKind::Project,
+                    heading: "H".into(),
+                    text: "T".into()
+                }))
+            }
         );
         assert!(
             refused(call("read_claude_md", json!({"file": "other"}))).contains("project or global")
@@ -663,6 +738,68 @@ mod tests {
         let long = "x".repeat(CLAUDE_MD_MAX_CHARS + 1);
         assert!(refused(call("propose_claude_md", json!({"text": long}))).contains("at most"));
         assert!(refused(call("save_claude_md", json!({"text": "x"}))).contains("no tool"));
+    }
+
+    /// Item 191: the tools a proposal to a CLAUDE.md or a skill's file comes through, each asking
+    /// for a summary.
+    #[test]
+    fn each_proposing_tool_asks_for_a_summary_and_no_other_does() {
+        let Handled::Reply(list) =
+            handle(&json!({"method": "tools/list", "jsonrpc": "2.0", "id": 1}))
+        else {
+            panic!("a reply")
+        };
+        let tools = list["result"]["tools"].as_array().unwrap();
+        for tool in tools {
+            let name = tool["name"].as_str().unwrap();
+            let schema = &tool["inputSchema"];
+            let asks = schema["properties"].get("summary").is_some();
+            let required = schema["required"]
+                .as_array()
+                .is_some_and(|r| r.contains(&json!("summary")));
+            assert_eq!(asks, SUMMARIZED.contains(&name), "{name}");
+            assert_eq!(required, SUMMARIZED.contains(&name), "{name}");
+        }
+        assert!(SUMMARY_WORDS.contains(&SUMMARY_MAX_CHARS.to_string()));
+    }
+
+    /// Item 191.
+    #[test]
+    fn a_summary_is_required_and_refused_past_its_cap_not_cut() {
+        let args = |summary: Option<&str>| {
+            let mut args =
+                json!({"scope": "global", "skill": "style", "heading": "H", "text": "T"});
+            if let Some(summary) = summary {
+                args["summary"] = json!(summary);
+            }
+            args
+        };
+        for name in SUMMARIZED {
+            assert!(
+                refused(call(name, args(None))).contains("needs summary"),
+                "{name}"
+            );
+            assert!(
+                refused(call(name, args(Some("  ")))).contains("needs summary"),
+                "{name}"
+            );
+        }
+        let most = "é".repeat(SUMMARY_MAX_CHARS);
+        let Handled::Call { tool, .. } = call("propose_skill_file", args(Some(&most))) else {
+            panic!("the cap itself is taken")
+        };
+        assert_eq!(tool.summarized().0.as_deref(), Some(most.as_str()));
+        let past = "x".repeat(SUMMARY_MAX_CHARS + 1);
+        let why = refused(call("propose_skill_file", args(Some(&past))));
+        assert!(
+            why.contains("at most 200") && why.contains("has 201"),
+            "{why}"
+        );
+        // A call that reads or proposes notes takes none.
+        let Handled::Call { tool, .. } = call("propose_notes", json!({"text": "x"})) else {
+            panic!("a call")
+        };
+        assert_eq!(tool.summarized().0, None);
     }
 
     #[test]

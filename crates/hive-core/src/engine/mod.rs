@@ -400,6 +400,9 @@ pub struct ProposalCard {
     /// The project whose notes it changes, by key.
     pub project: String,
     pub change: Proposed,
+    /// What the change does in a sentence, as the session put it: every proposal to a CLAUDE.md
+    /// or a skill's file has one (item 191); the notes' changes have none.
+    pub summary: Option<String>,
     pub since_ms: u64,
 }
 

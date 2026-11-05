@@ -527,7 +527,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
 
     propose(session, project, change) {
       const current = state(session);
-      const card: ProposalCard = { requestId: `proposal-${++serial}`, project, change, sinceMs: options.now - 5_000 };
+      const card: ProposalCard = { requestId: `proposal-${++serial}`, project, change, summary: change.kind === "claudeMd" || change.kind === "skill" ? "Says what the change does." : null, sinceMs: options.now - 5_000 };
       current.proposals.push(card);
       if (current.turn.kind !== "working") current.turn = { kind: "working", sinceMs: options.now };
       emit(session);

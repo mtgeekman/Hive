@@ -406,12 +406,17 @@ fn a_claude_md_change_waits_on_a_card_and_settling_it_writes_nothing() {
             "c3",
             4,
             "replace_claude_md_section",
-            json!({"heading": "Rules", "text": "## Rules\nNew\n"}),
+            json!({"heading": "Rules", "text": "## Rules\nNew\n", "summary": "The rule says New."}),
         ),
         now,
     );
     assert!(waits.is_empty(), "no answer until the user's");
     assert!(s.state.needs_you());
+    // Item 191: the card shows what the session said the change does.
+    assert_eq!(
+        s.state.proposals[0].summary.as_deref(),
+        Some("The rule says New.")
+    );
     let (_, card) = s.take_proposal("c3").unwrap();
     let settled = s.settle_claude_md(&card, true);
     assert_eq!(
@@ -432,7 +437,7 @@ fn a_claude_md_change_waits_on_a_card_and_settling_it_writes_nothing() {
             "c4",
             5,
             "replace_claude_md_section",
-            json!({"heading": "Rules", "text": "## Rules\nNew\n"}),
+            json!({"heading": "Rules", "text": "## Rules\nNew\n", "summary": "Again."}),
         ),
         now,
     );

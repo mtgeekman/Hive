@@ -1090,7 +1090,12 @@ requestId: string,
 /**
  * The project whose notes it changes, by key.
  */
-project: string, change: Proposed, sinceMs: number, };
+project: string, change: Proposed, 
+/**
+ * What the change does in a sentence, as the session put it: every proposal to a CLAUDE.md
+ * or a skill's file has one (item 191); the notes' changes have none.
+ */
+summary: string | null, sinceMs: number, };
 
 export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, whole: boolean, what: string, before: string, after: string, start: number, } | { "kind": "skill", file: SkillFile, whole: boolean, what: string, before: string, after: string, start: number, };
 

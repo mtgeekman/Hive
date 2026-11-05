@@ -4,6 +4,7 @@
 // (Phase 7b.2).
 
 import { type KeyboardEvent, memo, useState } from "react";
+import { ProposalDiff } from "./ProposalDiff";
 import { useNow } from "../clock";
 import type {
   OverlayBlock,
@@ -302,10 +303,17 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
         <span className="card-title">{title}</span>
         <span className="card-waited mono">{waited(card.sinceMs, now)}</span>
       </div>
-      <div className="proposal-sides">
-        {side("Now", change.before)}
-        {side("Proposed", change.after)}
-      </div>
+      {/* What the session says the change does, in a sentence (item 191). */}
+      {card.summary && <p className="proposal-summary">{card.summary}</p>}
+      {change.kind === "claudeMd" || change.kind === "skill" ? (
+        // Side by side with the changes marked, formatted or raw (item 188).
+        <ProposalDiff before={change.before} after={change.after} markdown={change.kind === "claudeMd" || /\.(md|markdown)$/i.test(change.file.path)} />
+      ) : (
+        <div className="proposal-sides">
+          {side("Now", change.before)}
+          {side("Proposed", change.after)}
+        </div>
+      )}
       <div className="card-why mono">
         {change.kind === "claudeMd"
           ? "The session proposed this. Accept puts it in the CLAUDE.md editor, unsaved: the file changes only when you save it."

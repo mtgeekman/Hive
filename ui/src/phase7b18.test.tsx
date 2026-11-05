@@ -477,6 +477,7 @@ describe("item 176: the skills editor", () => {
         requestId: "r",
         project: PROJECT,
         sinceMs: 0,
+        summary: "Changes b.",
         change: { kind: "skill", file: { scope: "global", skill: "style", path }, whole: true, what: "the whole of", before: "a", after: "b", start: 0 },
       }) as ProposalCard;
     const script = render(<ProposalRow session="s" card={card("run.sh")} />);

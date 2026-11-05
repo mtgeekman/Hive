@@ -70,7 +70,7 @@ describe("a ! command (item 146)", () => {
 describe("Run on a proposed command's card (item 147)", () => {
   const was: ProjectCommand = { name: "test", command: "cargo test", description: "" };
   const after: ProjectCommand = { name: "test", command: "cargo test --workspace", description: "" };
-  const card = (change: Proposed): ProposalCard => ({ requestId: "r1", project: "E:\\p", change, sinceMs: 0 });
+  const card = (change: Proposed): ProposalCard => ({ requestId: "r1", project: "E:\\p", change, summary: null, sinceMs: 0 });
   const show = (change: Proposed) => render(<ProposalRow session="s" card={card(change)} />);
 
   test("types the proposed line without Enter, whatever the project's switch says, and the card stays", () => {

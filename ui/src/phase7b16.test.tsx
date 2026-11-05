@@ -712,6 +712,7 @@ describe("working with a session in the CLAUDE.md editor (items 160 and 161)", (
       requestId: "r1",
       project: PROJECT,
       change: { kind: "claudeMd", file, whole: false, what: "the section \"Layout\" of", before: "old", after: "new", start: 0 },
+      summary: "Renames the layout.",
       sinceMs: 0,
     });
     const { unmount } = render(<ProposalRow session="s" card={card("project")} />);

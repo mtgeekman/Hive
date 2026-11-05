@@ -958,7 +958,12 @@ impl LiveSession {
         };
         let now = store.lock().get(project);
         let project = project.clone();
+        let (summary, tool) = tool.summarized();
         let change = match tool {
+            ProjectTool::Summarized { .. } => {
+                let nested = Outcome::Error("A summary came inside a summary.".into());
+                return vec![reply(host_server::result(&id, &nested))];
+            }
             ProjectTool::ClaudeMd(call) => match self.claude_md_call(&project, call) {
                 Asked::Answer(text) => {
                     return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
@@ -1031,6 +1036,7 @@ impl LiveSession {
             request_id: request_id.to_owned(),
             project,
             change,
+            summary,
             since_ms: now_ms(),
         });
         self.proposing.insert(request_id.to_owned(), id);
