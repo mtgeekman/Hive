@@ -32,6 +32,11 @@ const SIZES = Array.from({ length: 14 }, (_, i) => 11 + i);
 /** The marks the compact suggestion offers (item 192): every 50k across what core keeps. */
 const COMPACT_ATS = Array.from({ length: (COMPACT_AT_MAX - COMPACT_AT_MIN) / 50_000 + 1 }, (_, i) => COMPACT_AT_MIN + i * 50_000);
 
+/** The marks to offer: the steps, and a mark kept between them as it is (7b.20 review finding 6). */
+function compactMarks(kept: number | null): number[] {
+  return kept === null || COMPACT_ATS.includes(kept) ? COMPACT_ATS : [...COMPACT_ATS, kept].sort((x, y) => x - y);
+}
+
 /** The conversation's width in words (item 189): its column, full width, or how far between. */
 export function widthWords(share: number): string {
   if (share <= CHAT_WIDTH_MIN) return "Its column";
@@ -399,7 +404,7 @@ export function SettingsPage() {
             <span>Suggest compacting</span>
             <input type="checkbox" checked={compactAt !== null} onChange={(e) => void setCompactAt(e.target.checked ? COMPACT_AT_DEFAULT : null)} />
             <select aria-label="Past how many tokens" value={compactAt ?? COMPACT_AT_DEFAULT} disabled={compactAt === null} onChange={(e) => void setCompactAt(Number(e.target.value))}>
-              {COMPACT_ATS.map((tokens) => (
+              {compactMarks(compactAt).map((tokens) => (
                 <option key={tokens} value={tokens}>
                   {`past ${compactMark(tokens)} tokens`}
                 </option>
