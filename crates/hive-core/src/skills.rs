@@ -226,6 +226,19 @@ fn path_of(file: &SkillFile, project: Option<&Path>, data: &Path) -> io::Result<
     if !path.is_file() {
         return Err(bad());
     }
+    // The names as the file system has them, not as typed: Windows reaches `.git` under its 8.3
+    // short name too (`GIT~1`, 7b.20 review finding 2).
+    let skill = folder_of(file.scope, &file.skill, project, data)?;
+    let (Ok(real), Ok(real_skill)) = (fs::canonicalize(&path), fs::canonicalize(&skill)) else {
+        return Err(bad());
+    };
+    let inside = real.strip_prefix(&real_skill).map_err(|_| bad())?;
+    if inside
+        .components()
+        .any(|part| gits(&part.as_os_str().to_string_lossy()))
+    {
+        return Err(bad());
+    }
     Ok(path)
 }
 
@@ -772,6 +785,48 @@ mod tests {
 
     /// Item 194: a skill kept in git shows its own files, not git's, and none of git's is read
     /// or written through the skills editor or a session's tools.
+    /// 7b.20 review finding 2: on Windows a folder has an 8.3 short name (`GIT~1` for `.git`,
+    /// on C: by default), which reaches the same folder under another name. Found by trying the
+    /// names Windows gives, so core holds no Windows-only code; where there are none (8.3 names
+    /// off, or another system) the short-name half checks nothing.
+    #[test]
+    fn git_reached_by_its_short_name_is_refused_too() {
+        let p = place();
+        let style = p.data.join("skills").join("style");
+        fs::create_dir_all(style.join(".git")).unwrap();
+        fs::write(style.join(".git/config"), "[core]\n").unwrap();
+        fs::create_dir_all(style.join("references/.git")).unwrap();
+        fs::write(style.join("references/.git/HEAD"), "ref").unwrap();
+        let short = |dir: &Path| {
+            (1..=4)
+                .map(|n| format!("GIT~{n}"))
+                .find(|name| dir.join(name).is_dir())
+        };
+        for (dir, prefix, file) in [
+            (style.clone(), "", "config"),
+            (style.join("references"), "references/", "HEAD"),
+        ] {
+            let Some(name) = short(&dir) else {
+                continue;
+            };
+            let asked = global(&format!("{prefix}{name}/{file}"));
+            assert!(
+                read_in(&asked, None, &p.data).is_err(),
+                "{prefix}{name}/{file}"
+            );
+            assert!(
+                save_in(&asked, None, &p.data, "x", None).is_err(),
+                "{prefix}{name}/{file}"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(style.join(".git/config")).unwrap(),
+            "[core]\n"
+        );
+        // The skill's own files still read through the same check.
+        assert!(read_in(&global("references/a.md"), None, &p.data).is_ok());
+    }
+
     #[test]
     fn a_git_folder_in_a_skill_is_not_listed_read_or_written() {
         let p = place();
