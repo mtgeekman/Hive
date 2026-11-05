@@ -37,7 +37,7 @@ import type {
   ProjectCommand,
   ProjectNotes,
   UserMessage,
-  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, FileShown, FolderList, ProjectSpends, UsageGoal,
+  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, FileShown, FolderList, ProjectSpends, UsageGoal,
   ToolDetail,
 } from "./generated/core";
 
@@ -267,6 +267,13 @@ export interface Ipc {
   /** The user accepted a session's change to a CLAUDE.md: the text the editor is to hold, unsaved. */
   onClaudeMdEdit(handler: (edit: { project: string; file: ClaudeMdKind; text: string }) => void): Promise<Unsubscribe>;
   onSkillEdit(handler: (edit: { project: string; file: SkillFile; text: string }) => void): Promise<Unsubscribe>;
+  /** An agent's change or a new agent the user accepted on a card (item 206). */
+  onAgentEdit(handler: (edit: { project: string; file: AgentFile; text: string }) => void): Promise<Unsubscribe>;
+  agentsList(root: string | null): Promise<AgentEntry[]>;
+  agentRead(file: AgentFile, root: string | null): Promise<ClaudeMd>;
+  /** The user's Save: an existing agent's file as read (`version`), or a new agent (`version` null). */
+  agentSave(file: AgentFile, root: string | null, text: string, version: string | null): Promise<ClaudeMd>;
+  agentsEditor(project: string, held: AgentsHeld | null): Promise<void>;
   /** Lets a session's preview open any host but a closed site, kept across restarts, or takes it back (7b.6 review). */
   setOpenSite(session: string, open: boolean): Promise<Settings>;
   /** Folds or unfolds part of the chat's right panel in a project (Phase 7b.7). */
@@ -442,6 +449,11 @@ export const tauriIpc: Ipc = {
   onNotes: (handler) => subscribe("notes-changed", handler),
   onClaudeMdEdit: (handler) => subscribe("claude-md-edit", handler),
   onSkillEdit: (handler) => subscribe("skill-edit", handler),
+  onAgentEdit: (handler) => subscribe("agent-edit", handler),
+  agentsList: (root) => invoke("agents_list", { root }),
+  agentRead: (file, root) => invoke("agent_read", { file, root }),
+  agentSave: (file, root, text, version) => invoke("agent_save", { file, root, text, version }),
+  agentsEditor: (project, held) => invoke("agents_editor", { project, held }),
   setOpenSite: (session, open) => invoke("set_open_site", { session, open }),
   setFolded: (key, part, folded) => invoke("set_folded", { key, part, folded }),
   setSessionPins: (key, sessions) => invoke("set_session_pins", { key, sessions }),

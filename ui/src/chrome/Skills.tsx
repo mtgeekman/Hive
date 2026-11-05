@@ -9,6 +9,7 @@ import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, u
 import { highlightOnce, languageOfFile } from "../chat/code";
 import { Markdown } from "../chat/Markdown";
 import { DraftDiff } from "./DraftDiff";
+import { InstructionsTabs } from "./Instructions";
 import { ClaudeMdGrip } from "../chat/PreviewGrip";
 import { CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type Skill, type SkillFile, type SkillScope, type SkillsHeld } from "../generated/core";
 import { errorText, ipc } from "../ipc";
@@ -48,23 +49,6 @@ export function skillsHeld(files: Record<string, Open>, highlight: Highlight | n
       .map((open) => ({ file: open.file, text: open.draft })),
     highlight: highlight && of && shown ? { file: of.file, start: utf8Length(of.draft.slice(0, highlight.start)), text: shown } : null,
   };
-}
-
-export function SkillsButton({ project }: { project: string }) {
-  const open = useHive((s) => s.skillsOpen === project);
-  const held = useHive((s) => s.skillsHeld[project] === true);
-  const openSkills = useHive((s) => s.openSkills);
-  const closeSkills = useHive((s) => s.closeSkills);
-  // The pane stands beside a session; the Focus view has no room for it.
-  const beside = useHive((s) => s.view.kind === "session");
-  if (!beside) return null;
-  return (
-    <Tip text="View or edit your skills, global and this project's">
-      <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeSkills(false) : openSkills(project))}>
-        Skills{held ? " *" : ""}
-      </button>
-    </Tip>
-  );
 }
 
 export function SkillsPane({ project, name }: { project: string; name: string }) {
@@ -311,7 +295,7 @@ function Editor({ project, name }: { project: string; name: string }) {
     >
       <ClaudeMdGrip width={width} onDrag={setDragged} />
       <div className="commands-head">
-        <h2>Skills</h2>
+        <InstructionsTabs project={project} current="skills" />
         <button type="button" className="button commands-close" onClick={() => closeSkills(false)}>
           Close <kbd>Esc</kbd>
         </button>

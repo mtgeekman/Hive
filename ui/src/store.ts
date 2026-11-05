@@ -44,6 +44,7 @@ import {
   type TabsView,
   type ClaudeMdKind,
   type SkillFile,
+  type AgentFile,
   type UsageGoal,
 } from "./generated/core";
 import { goalNotice } from "./chrome/usageGoal";
@@ -190,7 +191,7 @@ export function viewProject(view: View): string | null {
 }
 
 /** What a place keeps open while the user is elsewhere (items 190, 193). */
-export type Kept = { dock: boolean; pane: "claudeMd" | "skills" | null };
+export type Kept = { dock: boolean; pane: "claudeMd" | "skills" | "agents" | null };
 
 /**
  * Where a view keeps its terminal, CLAUDE.md editor and skills pane open or closed (items 190,
@@ -558,6 +559,19 @@ export type HiveStore = {
   openSkills(project: string): void;
   setSkillsDirty(dirty: boolean): void;
   closeSkills(discard: boolean): void;
+  /** The agents pane's project (item 206), the third tab of the Agent Instructions room. */
+  agentsOpen: string | null;
+  agentsDirty: boolean;
+  agentsLeaving: boolean;
+  agentsHeld: Record<string, true>;
+  setAgentsHeld(project: string, held: boolean): void;
+  agentEdit: { project: string; file: AgentFile; text: string; serial: number } | null;
+  agentEditTaken(serial: number): void;
+  openAgents(project: string): void;
+  setAgentsDirty(dirty: boolean): void;
+  closeAgents(discard: boolean): void;
+  /** The Agent Instructions room's tab last opened, which its button opens again (item 206). */
+  instructionsTab: "claudeMd" | "skills" | "agents";
   /** A project's Rename or Place dialog (items 179, 178), by project key. */
   projectDialog: { kind: "rename" | "place"; key: string } | null;
   openProjectDialog(kind: "rename" | "place", key: string): void;
@@ -692,7 +706,7 @@ const previewShown = new Map<string, string>();
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
 export function previewCovered(s: HiveStore): boolean {
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null;
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null;
 }
 
 /** A list of the Context breakdown that opens whole (item 184). */
@@ -701,6 +715,7 @@ export type ContextList = "skills" | "memoryFiles" | "mcpTools" | "agents";
 /** The changes to a CLAUDE.md accepted this run, counted. */
 let claudeMdEdits = 0;
 let skillEdits = 0;
+let agentEdits = 0;
 
 /** A project's name: its tile's, else its key's last folder. */
 export function projectName(state: HiveStore, project: string): string {
@@ -1320,9 +1335,33 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (get().skillEdit?.serial === serial) set({ skillEdit: null });
     },
     openSkills(project) {
-      // One room, two panes: what the CLAUDE.md pane held waits in `away`, as on leaving a project.
-      set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false });
+      // One room, three tabs (item 206): what another pane held waits in its `away`, as on leaving a project.
+      set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "skills" });
     },
+    agentsOpen: null,
+    agentsDirty: false,
+    agentsLeaving: false,
+    agentsHeld: {},
+    setAgentsHeld(project, held) {
+      const { [project]: was, ...others } = get().agentsHeld;
+      if (held === (was === true)) return;
+      set({ agentsHeld: held ? { ...others, [project]: true } : others });
+    },
+    agentEdit: null,
+    agentEditTaken(serial) {
+      if (get().agentEdit?.serial === serial) set({ agentEdit: null });
+    },
+    openAgents(project) {
+      set({ agentsOpen: project, agentsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, instructionsTab: "agents" });
+    },
+    setAgentsDirty(agentsDirty) {
+      set({ agentsDirty });
+    },
+    closeAgents(discard) {
+      if (get().agentsDirty && !discard) set({ agentsLeaving: true });
+      else set({ agentsOpen: null, agentsDirty: false, agentsLeaving: false });
+    },
+    instructionsTab: "claudeMd",
     setSkillsDirty(skillsDirty) {
       set({ skillsDirty });
     },
@@ -1435,7 +1474,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           const edit = { project, file, text, serial: ++claudeMdEdits };
           if (viewProject(get().view) === project) {
             // One room, two panes, as `openClaudeMd` has it.
-            set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdit: edit, skillsOpen: null, skillsDirty: false, skillsLeaving: false });
+            set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdit: edit, skillsOpen: null, skillsDirty: false, skillsLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "claudeMd" });
           }
           else {
             set({ claudeMdEdit: edit });
@@ -1447,10 +1486,20 @@ export const useHive = create<HiveStore>()((set, get) => {
           const edit = { project, file, text, serial: ++skillEdits };
           // Only beside a session: the Focus view draws no skills pane, so it waits as elsewhere.
           if (get().view.kind === "session" && viewProject(get().view) === project) {
-            set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillEdit: edit });
+            set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "skills", skillEdit: edit });
           } else {
             set({ skillEdit: edit });
             get().setSkillsHeld(project, true);
+          }
+        }),
+        // The same for an agent's file, or a new agent (item 206).
+        ipc().onAgentEdit(({ project, file, text }) => {
+          const edit = { project, file, text, serial: ++agentEdits };
+          if (get().view.kind === "session" && viewProject(get().view) === project) {
+            set({ agentsOpen: project, agentsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, instructionsTab: "agents", agentEdit: edit });
+          } else {
+            set({ agentEdit: edit });
+            get().setAgentsHeld(project, true);
           }
         }),
         ipc().onPreviewUrl(previewLoading),
@@ -1513,17 +1562,26 @@ export const useHive = create<HiveStore>()((set, get) => {
               const left = viewProject(before.view);
               const kept = { ...now.kept };
               if (from !== null) {
-                const pane = now.claudeMdOpen !== null && now.claudeMdOpen === left ? "claudeMd" : now.skillsOpen !== null && now.skillsOpen === left ? "skills" : null;
+                const pane =
+                  now.claudeMdOpen !== null && now.claudeMdOpen === left
+                    ? "claudeMd"
+                    : now.skillsOpen !== null && now.skillsOpen === left
+                      ? "skills"
+                      : now.agentsOpen !== null && now.agentsOpen === left
+                        ? "agents"
+                        : null;
                 kept[from] = { dock: now.dockOpen, pane };
               }
               const back = to === null ? undefined : kept[to];
               const project = viewProject(now.view);
               const claudeMdOpen = back?.pane === "claudeMd" ? project : null;
               const skillsOpen = back?.pane === "skills" && now.view.kind === "session" ? project : null;
+              const agentsOpen = back?.pane === "agents" && now.view.kind === "session" ? project : null;
               // A pane open on both sides stays mounted and tells its unsaved state only when that
               // changes, so what it told is kept; any other is a new pane (7b.20 review finding 3).
               const claudeMdStays = claudeMdOpen !== null && claudeMdOpen === now.claudeMdOpen;
               const skillsStay = skillsOpen !== null && skillsOpen === now.skillsOpen;
+              const agentsStay = agentsOpen !== null && agentsOpen === now.agentsOpen;
               set({
                 kept,
                 dockOpen: back?.dock ?? false,
@@ -1533,6 +1591,9 @@ export const useHive = create<HiveStore>()((set, get) => {
                 skillsOpen,
                 skillsDirty: skillsStay && now.skillsDirty,
                 skillsLeaving: false,
+                agentsOpen,
+                agentsDirty: agentsStay && now.agentsDirty,
+                agentsLeaving: false,
               });
             }
             // So does a context list's dialog, with its session.
@@ -1920,7 +1981,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ notesOpen: null });
     },
     openClaudeMd(project) {
-      set({ claudeMdOpen: project, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false });
+      set({ claudeMdOpen: project, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "claudeMd" });
     },
     setClaudeMdDirty(claudeMdDirty) {
       set({ claudeMdDirty });

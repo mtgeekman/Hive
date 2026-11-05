@@ -151,6 +151,9 @@ export function App() {
       } else if (e.key === "Escape" && useHive.getState().skillsOpen !== null && !inChatBox(e.target) && !paletteOpen && !e.defaultPrevented) {
         // As the CLAUDE.md pane below: Esc in the message box still stops a turn.
         useHive.getState().closeSkills(false);
+      } else if (e.key === "Escape" && useHive.getState().agentsOpen !== null && !inChatBox(e.target) && !paletteOpen && !e.defaultPrevented) {
+        // The agents tab of the same room (item 206).
+        useHive.getState().closeAgents(false);
       } else if (e.key === "Escape" && useHive.getState().claudeMdOpen !== null && !inChatBox(e.target) && !paletteOpen && !e.defaultPrevented) {
         // The CLAUDE.md editor goes first, asking when it holds changes; but beside a session, Esc
         // in the message box still stops a turn.

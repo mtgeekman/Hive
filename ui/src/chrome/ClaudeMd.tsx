@@ -11,6 +11,7 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
 import { DraftDiff } from "./DraftDiff";
+import { InstructionsTabs } from "./Instructions";
 import { ClaudeMdGrip } from "../chat/PreviewGrip";
 import { CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type ClaudeMdKind, DEFAULT_OPTIMIZE_PROMPT, type EditorState } from "../generated/core";
 import { errorText, ipc } from "../ipc";
@@ -24,20 +25,6 @@ export const TELL_MS = 150;
 /** About how many tokens a text costs, as core's `estimate` counts: characters over 4. */
 export function aboutTokens(text: string): number {
   return Math.ceil([...text].length / 4);
-}
-
-export function ClaudeMdButton({ project }: { project: string }) {
-  const open = useHive((s) => s.claudeMdOpen === project);
-  const held = useHive((s) => s.claudeMdHeld[project] === true);
-  const openClaudeMd = useHive((s) => s.openClaudeMd);
-  const closeClaudeMd = useHive((s) => s.closeClaudeMd);
-  return (
-    <Tip text="View or edit this project's CLAUDE.md and the global one">
-      <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeClaudeMd(false) : openClaudeMd(project))}>
-        CLAUDE.md{held ? " *" : ""}
-      </button>
-    </Tip>
-  );
 }
 
 type File = History & { read: ClaudeMd | null; draft: string; problem: string | null; saved: boolean };
@@ -354,7 +341,7 @@ function Editor({ project, name, className, modal, session }: { project: string;
     >
       {!modal && <ClaudeMdGrip width={width} onDrag={setDragged} />}
       <div className="commands-head">
-        <h2>CLAUDE.md</h2>
+        {modal ? <h2>CLAUDE.md</h2> : <InstructionsTabs project={project} current="claudeMd" />}
         <button type="button" className="button commands-close" onClick={() => closeClaudeMd(false)}>
           Close <kbd>Esc</kbd>
         </button>

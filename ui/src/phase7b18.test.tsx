@@ -13,7 +13,8 @@ import { clockTime } from "./chat/format";
 import { ProposalRow, SentRow } from "./chat/LiveRows";
 import { RowTime } from "./chat/RowTime";
 import { CleanupDialog, olderThan } from "./chrome/Cleanup";
-import { forgetSkillsAway, SkillsButton, SkillsPane } from "./chrome/Skills";
+import { forgetSkillsAway, SkillsPane } from "./chrome/Skills";
+import { InstructionsButton } from "./chrome/Instructions";
 import { ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
 import notesCss from "./chrome/notes.css?raw";
 import { createFake, type Fake } from "./fake";
@@ -466,15 +467,19 @@ describe("item 176: the skills editor", () => {
     });
   });
 
-  test("the button stands beside a session, not in the Focus view, which has no room for the pane", () => {
-    act(() => useHive.setState({ view: { kind: "session", project: PROJECT, session: "s" } }));
-    const beside = render(<SkillsButton project={PROJECT} />);
-    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+  // Since 7b.21 item 206 the skills are a tab of the Agent Instructions room, whose one button
+  // opens the tab last open beside a session, and in the Focus view only the CLAUDE.md dialog.
+  test("the pane opens beside a session, not in the Focus view, which has no room for it", () => {
+    act(() => useHive.setState({ view: { kind: "session", project: PROJECT, session: "s" }, instructionsTab: "skills" }));
+    const beside = render(<InstructionsButton project={PROJECT} />);
+    fireEvent.click(screen.getByRole("button", { name: "Agent Instructions" }));
     expect(useHive.getState().skillsOpen).toBe(PROJECT);
     beside.unmount();
-    act(() => useHive.setState({ view: { kind: "focus", project: PROJECT } as never }));
-    render(<SkillsButton project={PROJECT} />);
-    expect(screen.queryByRole("button", { name: "Skills" })).toBeNull();
+    act(() => useHive.setState({ skillsOpen: null, view: { kind: "focus", project: PROJECT } as never }));
+    render(<InstructionsButton project={PROJECT} />);
+    fireEvent.click(screen.getByRole("button", { name: "Agent Instructions" }));
+    expect(useHive.getState().skillsOpen).toBeNull();
+    expect(useHive.getState().claudeMdOpen).toBe(PROJECT);
   });
 
   test("the two panes share one room, and it covers the preview page", () => {

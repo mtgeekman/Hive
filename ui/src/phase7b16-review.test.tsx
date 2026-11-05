@@ -3,7 +3,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { FilePane } from "./chat/FilePane";
-import { ClaudeMdButton, ClaudeMdDialog, ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
+import { ClaudeMdDialog, ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
+import { InstructionsButton } from "./chrome/Instructions";
 import { NotesButtons } from "./chrome/Notes";
 import { SettingsPage } from "./chrome/Settings";
 import { createFake, type Fake } from "./fake";
@@ -82,8 +83,9 @@ describe("finding 2: leaving the editor keeps what was typed", () => {
   test("the button says a project's file has unsaved text", async () => {
     const view = await openAndType();
     view.unmount();
-    render(<ClaudeMdButton project={PROJECT} />);
-    expect(screen.getByRole("button", { name: "CLAUDE.md *" })).toBeTruthy();
+    // Since 7b.21 item 206 one button opens the CLAUDE.md, skills and agents tabs.
+    render(<InstructionsButton project={PROJECT} />);
+    expect(screen.getByRole("button", { name: "Agent Instructions *" })).toBeTruthy();
   });
 
   test("Discard forgets it, and tells core so", async () => {

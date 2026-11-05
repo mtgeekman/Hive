@@ -157,7 +157,10 @@
 /* A file with unsaved text (item 195): its name, which a star at its end could be cut from. */
 .skills-file.unsaved,
 .skills-file.unsaved.on,
-.skills-file.unsaved:hover {
+.skills-file.unsaved:hover,
+.agents-pane .skills-skill.unsaved,
+.agents-pane .skills-skill.unsaved.on,
+.agents-pane .skills-skill.unsaved:hover {
   color: var(--honey-text);
 }
 
@@ -817,4 +820,28 @@
 .draft-diff .proposal-diff {
   flex: 1 1 auto;
   max-height: none;
+}
+
+/* The Agent Instructions room's tabs, at the head of its pane (item 206). */
+.instructions-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.instructions-tabs .button[aria-selected="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* The agents tab's New agent form: a name, where, and Make. */
+.agents-new {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.agents-new input {
+  flex: 1 1 8em;
+  min-width: 0;
 }

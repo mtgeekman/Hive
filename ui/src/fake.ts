@@ -28,7 +28,7 @@ import type {
   SearchHit,
 } from "./generated/core";
 import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
-import type { ClaudeMd, ClaudeMdKind, FolderEntry, ProjectSpends, Skill, SkillFile, TabsView } from "./generated/core";
+import type { AgentEntry, AgentFile, ClaudeMd, ClaudeMdKind, FolderEntry, ProjectSpends, Skill, SkillFile, TabsView } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -149,6 +149,10 @@ export type Fake = Ipc & {
   /** A skill's files' text and version, by `scope/skill/path`. */
   skillFiles: Record<string, ClaudeMd>;
   emitSkillEdit(edit: { project: string; file: SkillFile; text: string }): void;
+  /** The agents (item 206), and each one's text and version by `scope/name`. */
+  agents: AgentEntry[];
+  agentFiles: Record<string, ClaudeMd>;
+  emitAgentEdit(edit: { project: string; file: AgentFile; text: string }): void;
   /** The file browser's folders, by their path from the project's folder; "" is its own. */
   projectFiles: Record<string, FolderEntry[]>;
   /** The session engine's half: live states, streamed text, growth, and controls for tests. */
@@ -591,6 +595,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   const notesHandlers = new Set<(e: NotesChanged) => void>();
   const claudeMdEditHandlers = new Set<(e: { project: string; file: ClaudeMdKind; text: string }) => void>();
   const skillEditHandlers = new Set<(e: { project: string; file: SkillFile; text: string }) => void>();
+  const agentEditHandlers = new Set<(e: { project: string; file: AgentFile; text: string }) => void>();
   const skillKey = (file: SkillFile) => `${file.scope}/${file.skill}/${file.path}`;
 
   /** Keeps a project's notes as core does, none kept when nothing is in them; what was kept. */
@@ -664,6 +669,14 @@ export function createFake(options: FakeOptions = {}): Fake {
       { scope: "global", name: "style", description: "How to write", folder: "C:\\u\\.claude\\skills\\style", files: ["SKILL.md", "references/a.md", "run.sh"], more: false },
       { scope: "plugin", name: "kit:tool", description: null, folder: "C:\\u\\.claude\\plugins\\kit\\skills\\tool", files: ["SKILL.md"], more: false },
     ],
+    agents: [
+      { scope: "global", name: "reviewer", description: "Reviews a diff", path: "C:\\u\\.claude\\agents\\reviewer.md" },
+      { scope: "plugin", name: "kit:helper", description: "A plugin's helper", path: "C:\\kit\\agents\\helper.md" },
+    ],
+    agentFiles: {
+      "global/reviewer": { text: "---\nname: reviewer\ndescription: Reviews a diff\n---\n\nReview the diff closely.\n", path: "C:\\u\\.claude\\agents\\reviewer.md", version: "1" },
+      "plugin/kit:helper": { text: "Help.\n", path: "C:\\kit\\agents\\helper.md", version: "1" },
+    },
     skillFiles: {
       "project/local/SKILL.md": { text: "# Local", path: "E:\\p\\.claude\\skills\\local\\SKILL.md", version: "1" },
       "global/style/SKILL.md": { text: "# Style", path: "C:\\u\\.claude\\skills\\style\\SKILL.md", version: "1" },
@@ -1127,6 +1140,38 @@ export function createFake(options: FakeOptions = {}): Fake {
     async skillsEditor(project, held) {
       fake.calls.push(`skillsEditor ${project} ${JSON.stringify(held)}`);
     },
+    async agentsEditor(project, held) {
+      fake.calls.push(`agentsEditor ${project} ${JSON.stringify(held)}`);
+    },
+    async agentsList(root) {
+      fake.calls.push(`agentsList ${root}`);
+      return fake.agents;
+    },
+    async agentRead(file, root) {
+      fake.calls.push(`agentRead ${file.scope}/${file.name} ${root}`);
+      const read = fake.agentFiles[`${file.scope}/${file.name}`];
+      if (!read) throw `there is no agent ${file.name}`;
+      return { ...read };
+    },
+    async agentSave(file, root, text, version) {
+      fake.calls.push(`agentSave ${file.scope}/${file.name} ${root} ${JSON.stringify(text)} ${version}`);
+      const key = `${file.scope}/${file.name}`;
+      if (file.scope === "plugin") throw "a plugin's agent is read-only, since an update would overwrite it";
+      const read = fake.agentFiles[key];
+      if (version === null) {
+        // As core: a new agent, a name of lowercase letters, digits and hyphens, not taken.
+        if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(file.name)) throw `"${file.name}" cannot name a new agent`;
+        if (read) throw `there is already an agent ${file.name}`;
+        const made = { text, path: `E:\\p\\.claude\\agents\\${file.name}.md`, version: "1" };
+        fake.agentFiles[key] = made;
+        fake.agents = [...fake.agents, { scope: file.scope, name: file.name, description: null, path: made.path }];
+        return { ...made };
+      }
+      if (!read || read.version !== version) throw "this file changed on disk since Hive read it, so nothing was saved";
+      const next = { ...read, text, version: `${Number(version) + 1}` };
+      fake.agentFiles[key] = next;
+      return { ...next };
+    },
     async skillsList(root) {
       fake.calls.push(`skillsList ${root}`);
       return fake.skills;
@@ -1232,6 +1277,10 @@ export function createFake(options: FakeOptions = {}): Fake {
     onNotes: (handler) => listener(notesHandlers, handler),
     onClaudeMdEdit: (handler) => listener(claudeMdEditHandlers, handler),
     onSkillEdit: (handler) => listener(skillEditHandlers, handler),
+    onAgentEdit: (handler) => listener(agentEditHandlers, handler),
+    emitAgentEdit(edit) {
+      agentEditHandlers.forEach((h) => h(edit));
+    },
     emitSkillEdit(edit) {
       skillEditHandlers.forEach((h) => h(edit));
     },
