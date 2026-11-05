@@ -32,7 +32,7 @@ function Block({ session, itemId, index, block, root }: { session: string; itemI
   const project = useHive((s) => (s.view.kind === "session" ? s.view.project : null));
   switch (block.kind) {
     case "text":
-      return <Markdown text={block.text} runIn={project} />;
+      return <Markdown text={block.text} runIn={project} kept />;
     case "thinking":
       return <Thinking session={session} id={`${itemId}#${index}`} text={block.text} />;
     case "tool":

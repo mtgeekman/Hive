@@ -4,8 +4,8 @@
 // and a right click offers both (Phase 7b.6); an image is shown as a link, never fetched (pillar 3).
 
 import type { Element, ElementContent } from "hast";
-import { createContext, memo, type MouseEvent, useContext, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { createContext, memo, type MouseEvent, type ReactElement, useContext, useState } from "react";
+import parseMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CopyButton } from "../chrome/CopyButton";
 import { Tip } from "../chrome/Tip";
@@ -191,18 +191,43 @@ const components: Components = {
 
 const plugins = [remarkGfm];
 
+/** How many texts' parses are kept: about 300 replies, the rows of many visits' windows. */
+export const PARSED_KEPT = 300;
+
 /**
- * One reply text block; parsed again only when its text changes. `runIn`, a finished reply's
- * project, gives its shell blocks Run; text still being written has none, since a line may not be
- * whole yet.
+ * Each text's parse, the least recently drawn first. A switch draws a session's rows anew, and
+ * `memo` keeps a parse only while its row stays drawn: parsing them again was most of entering a
+ * session at the user's screen size, 6.5 ms at p50 and 12.7 ms at p90, over the switch's budget
+ * (the 7b.20 close's launch bench). What a parse gives is React elements, which hold no state and
+ * may be drawn again; `RunIn` is read as they are drawn, so one parse serves any `runIn`. Only a
+ * finished reply's text is kept (`kept`): text still streaming, a draft's preview and a whole file
+ * change or run long, and would push the replies out.
  */
-export const Markdown = memo(function Markdown({ text, runIn = null }: { text: string; runIn?: string | null }) {
+const parsed = new Map<string, ReactElement>();
+
+function parsedOf(text: string): ReactElement {
+  const kept = parsed.get(text);
+  if (kept) {
+    parsed.delete(text);
+    parsed.set(text, kept);
+    return kept;
+  }
+  const made = parseMarkdown({ children: text, remarkPlugins: plugins, components });
+  parsed.set(text, made);
+  if (parsed.size > PARSED_KEPT) parsed.delete(parsed.keys().next().value!);
+  return made;
+}
+
+/**
+ * One text block; parsed again only when its text changes, and a `kept` one (a finished reply's)
+ * once for each text (`parsedOf`). `runIn`, a finished reply's project, gives its shell blocks
+ * Run; text still being written has none, since a line may not be whole yet.
+ */
+export const Markdown = memo(function Markdown({ text, runIn = null, kept = false }: { text: string; runIn?: string | null; kept?: boolean }) {
   return (
     <div className="markdown">
       <RunIn.Provider value={runIn}>
-        <ReactMarkdown remarkPlugins={plugins} components={components}>
-          {text}
-        </ReactMarkdown>
+        {kept ? parsedOf(text) : parseMarkdown({ children: text, remarkPlugins: plugins, components })}
       </RunIn.Provider>
     </div>
   );
