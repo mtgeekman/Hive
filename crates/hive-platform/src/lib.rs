@@ -25,4 +25,4 @@ pub use recycle::recycle;
 pub use reveal::{explorer_argument, reveal};
 pub use shell::{Shell, claude_on_path, default_shell, find_on_path};
 pub use tree::{ProcessTree, prepare};
-pub use window::{BADGE_SIZE, HONEY, badge_pixels, pick_folder, set_badge};
+pub use window::{BADGE_SIZE, HONEY, badge_pixels, pick_folder, send_to_bottom, set_badge};

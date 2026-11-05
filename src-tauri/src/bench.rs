@@ -45,7 +45,7 @@ pub fn bench_mode() -> bool {
 /// app again and again while the user works or plays in other windows. Opening without the focus
 /// was not enough (something activated the window after it showed, most likely WebView2), so the
 /// window also can never be activated (Windows' no-activate style: the benches click and type
-/// through the page, never the system) and stays below every other window.
+/// through the page, never the system) and stays below every other window ([`send_below`]).
 pub fn open_unfocused<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
     if enabled() {
         leave_focus(&mut context.config_mut().app.windows);
@@ -57,6 +57,19 @@ fn leave_focus(windows: &mut [tauri::utils::config::WindowConfig]) {
         window.focus = false;
         window.focusable = false;
         window.always_on_bottom = true;
+    }
+}
+
+/// Sends the bench's window below every other once it exists: Tauri's always-on-bottom alone left
+/// it opening on top, where it stayed until other windows were used (2026-11-05, seen with a
+/// z-order watcher). Opening it hidden and showing it here did not help: showing put it on top for
+/// the whole run. One that cannot be moved stays where it is; the benches still run.
+pub fn send_below(app: &AppHandle) {
+    if enabled()
+        && let Some(window) = app.get_window("main")
+        && let Err(e) = hive_platform::send_to_bottom(&window)
+    {
+        eprintln!("hive bench: {e}");
     }
 }
 

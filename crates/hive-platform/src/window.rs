@@ -3,7 +3,8 @@
 //! 5b open: a flash of the button plus a badge, not a toast; the flash is Tauri's own
 //! `request_user_attention`).
 //!
-//! Both take the window as a raw window handle, so the shell names no Windows type.
+//! Also sending the bench's window below every other (`send_to_bottom`). All take the window as a
+//! raw window handle, so the shell names no Windows type.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,15 @@ pub fn pick_folder(
 /// `description` for screen readers; takes it away at 0.
 pub fn set_badge(window: &impl HasWindowHandle, waiting: u32, description: &str) -> io::Result<()> {
     imp::set_badge(handle(window)?, waiting, description)
+}
+
+/// Puts `window` below every other window, without activating it, moving or sizing it. Tauri's
+/// always-on-bottom asks for this while the window is being created, which Windows does not keep:
+/// the window is shown at the top and stays there until other windows are used (seen 2026-11-05
+/// with a z-order watcher through a launch bench). Once the window exists this holds, and the
+/// always-on-bottom flag keeps any later reordering at the bottom.
+pub fn send_to_bottom(window: &impl HasWindowHandle) -> io::Result<()> {
+    imp::send_to_bottom(handle(window)?)
 }
 
 /// The window's handle as a number (a Win32 `HWND`).
@@ -96,7 +106,8 @@ mod imp {
         TaskbarList,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateIconIndirect, DestroyIcon, HICON, ICONINFO,
+        CreateIconIndirect, DestroyIcon, HICON, HWND_BOTTOM, ICONINFO, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SetWindowPos,
     };
     use windows::core::{HRESULT, HSTRING};
 
@@ -207,6 +218,23 @@ mod imp {
         })
     }
 
+    pub fn send_to_bottom(window: isize) -> io::Result<()> {
+        // SAFETY: the window handle is one the caller holds; the call only reorders it.
+        #[allow(unsafe_code)]
+        unsafe {
+            SetWindowPos(
+                HWND(window as *mut _),
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        }
+        .map_err(|e| io_error("cannot send the window below the others", e))
+    }
+
     /// The honey disc as an icon.
     fn badge_icon() -> io::Result<HICON> {
         let size = BADGE_SIZE as i32;
@@ -251,6 +279,10 @@ mod imp {
     }
 
     pub fn set_badge(_: isize, _: u32, _: &str) -> io::Result<()> {
+        Err(unsupported())
+    }
+
+    pub fn send_to_bottom(_: isize) -> io::Result<()> {
         Err(unsupported())
     }
 }
@@ -306,5 +338,6 @@ mod tests {
         }
         assert!(set_badge(&NoHandle, 1, "1 session needs you").is_err());
         assert!(pick_folder(&NoHandle, "Add project", None).is_err());
+        assert!(send_to_bottom(&NoHandle).is_err());
     }
 }
