@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 use crate::claude_md::{ClaudeMdCall, ClaudeMdKind};
 use crate::engine::Proposed;
 use crate::host_server::{self, Outcome, Server};
+use crate::notes::NOTE_MAX_CHARS;
 use crate::notes::{
-    NOTE_MAX_CHARS, NotesStore, ProjectCommand, ProjectNotes, check_command, check_link,
-    check_section,
+    NotesStore, ProjectCommand, ProjectNotes, check_command, check_link, check_section,
 };
 use crate::skills::{SKILL_MD, SkillCall, SkillFile, SkillScope};
 
@@ -30,7 +30,8 @@ const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps
     page, and the commands that matter for the project, which the user runs in the project's \
     terminal (PowerShell) from Hive. Reading needs nothing. A change is a proposal: the user sees \
     it beside what it replaces on a card in Hive, and the call answers once they accept or decline \
-    it. Propose the whole new text of the notes, built on what read_notes gave. The claude_md \
+    it. Propose the whole new text of the notes, built on what read_notes gave, short and to the \
+    point: where the project stands and what is next. The claude_md \
     tools work with the user on this project's CLAUDE.md and the global one in Hive's editor, \
     reading what the user sees, unsaved text included. You already hold both files from your \
     start, possibly older, so read a part where that is enough. A change is a proposal too: \
@@ -97,6 +98,13 @@ pub const SUMMARIZED: [&str; 6] = [
 /// The most a proposal's summary may hold, in characters (item 191, decided 2026-11-04): about one
 /// sentence. A longer one is refused, not cut, so the model writes it again shorter.
 pub const SUMMARY_MAX_CHARS: usize = 200;
+
+/// The most a session's proposed notes may hold, in characters (item 202, decided 2026-11-05):
+/// where the project stands and what is next, short and to the point. A longer text is refused,
+/// not cut, so the model writes it again shorter. The user's own typing keeps the store's cap
+/// ([`NOTE_MAX_CHARS`]).
+pub const PROPOSED_NOTES_MAX_CHARS: usize = 1_500;
+const _: () = assert!(PROPOSED_NOTES_MAX_CHARS < NOTE_MAX_CHARS);
 
 /// What the summary argument says of itself.
 const SUMMARY_WORDS: &str = "What the change does, in one sentence of at most 200 characters. \
@@ -228,10 +236,12 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
         "propose_notes" => {
             let text = text("text")?;
             let chars = text.chars().count();
-            if chars > NOTE_MAX_CHARS {
+            if chars > PROPOSED_NOTES_MAX_CHARS {
+                let over = chars - PROPOSED_NOTES_MAX_CHARS;
                 return Err(format!(
-                    "A project's notes are at most {NOTE_MAX_CHARS} characters; this text has \
-                     {chars}."
+                    "Proposed notes are at most {PROPOSED_NOTES_MAX_CHARS} characters; this text \
+                     has {chars}, {over} over. Keep where the project stands and what is next, \
+                     short and to the point: the wiki and the repository hold the detail."
                 ));
             }
             ProjectTool::ProposeNotes {
@@ -439,8 +449,9 @@ fn tools() -> Value {
             "name": "propose_notes",
             "description": format!(
                 "Propose new text for the project's notes: the whole text, Markdown, at most \
-                 {NOTE_MAX_CHARS} characters. The user accepts or declines it on a card in Hive; \
-                 the call answers which, and nothing changes until they accept."
+                 {PROPOSED_NOTES_MAX_CHARS} characters. Keep it short: where the project stands \
+                 and what is next, not a history. The user accepts or declines it on a card in \
+                 Hive; the call answers which, and nothing changes until they accept."
             ),
             "inputSchema": {
                 "type": "object",
@@ -632,6 +643,7 @@ fn tools() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notes::NOTE_MAX_CHARS;
 
     fn call(name: &str, arguments: Value) -> Handled {
         handle(&json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
@@ -1103,5 +1115,35 @@ mod tests {
             some,
             "Wiki link: https://wiki.example/m\n\nNotes (Markdown):\n# Marigold"
         );
+    }
+
+    /// Item 202: a session's proposed notes are at most 1,500 characters, refused past that with
+    /// how far over, never cut; the user's own typing keeps the store's larger cap.
+    #[test]
+    fn proposed_notes_are_short() {
+        let most = "é".repeat(PROPOSED_NOTES_MAX_CHARS);
+        let Handled::Call { tool, .. } = call("propose_notes", json!({"text": most})) else {
+            panic!("the cap itself is taken")
+        };
+        assert_eq!(tool, ProjectTool::ProposeNotes { text: most });
+        let past = "x".repeat(PROPOSED_NOTES_MAX_CHARS + 25);
+        let why = refused(call("propose_notes", json!({"text": past})));
+        assert!(
+            why.contains("at most 1500") && why.contains("has 1525") && why.contains("25 over"),
+            "{why}"
+        );
+        let Handled::Reply(list) =
+            handle(&json!({"method": "tools/list", "jsonrpc": "2.0", "id": 1}))
+        else {
+            panic!("a reply")
+        };
+        let tools = list["result"]["tools"].as_array().unwrap();
+        let notes = tools.iter().find(|t| t["name"] == "propose_notes").unwrap();
+        let words = notes["description"].as_str().unwrap();
+        assert!(
+            words.contains("at most 1500 characters") && words.contains("short"),
+            "{words}"
+        );
+        assert!(INSTRUCTIONS.contains("short and to the point"));
     }
 }
