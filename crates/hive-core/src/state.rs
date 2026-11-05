@@ -32,9 +32,9 @@ use crate::render::{
     UserMessage,
 };
 use crate::settings::{
-    self, CHAT_FONT_SIZES, CHAT_WIDTHS, COMPOSER_HEIGHTS, FILE_PANE_HEIGHTS, LinkClick,
-    PREVIEW_WIDTHS, Settings, SettingsStore, TERMINAL_KEY, UsageGoal, font_problem, is_colour,
-    key_problem,
+    self, CHAT_FONT_SIZES, CHAT_WIDTHS, COMPACT_ATS, COMPOSER_HEIGHTS, FILE_PANE_HEIGHTS,
+    LinkClick, PREVIEW_WIDTHS, Settings, SettingsStore, TERMINAL_KEY, UsageGoal, font_problem,
+    is_colour, key_problem,
 };
 use crate::side_job::{self, TaskOutput};
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
@@ -394,6 +394,25 @@ impl State {
         }
         let saved = self.settings.change(|s| s.chat_width = share);
         saved.map_err(|e| format!("the width holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Keeps the context size past which Hive suggests compacting (item 192), or `None` for
+    /// off. Refused outside [`COMPACT_ATS`]. The change holds for this run even when the file
+    /// cannot be written, which the error says.
+    pub fn set_compact_at(&mut self, tokens: Option<u32>) -> Result<Settings, String> {
+        if let Some(tokens) = tokens
+            && !COMPACT_ATS.contains(&tokens)
+        {
+            return Err(format!(
+                "{tokens} is not a size Hive suggests compacting at ({} to {} tokens)",
+                COMPACT_ATS.start(),
+                COMPACT_ATS.end()
+            ));
+        }
+        let saved = self.settings.change(|s| s.compact_at = tokens);
+        saved
+            .map_err(|e| format!("the setting holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 

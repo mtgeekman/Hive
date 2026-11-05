@@ -697,6 +697,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       defaultEffort: null,
       subTabs: [],
       chatWidth: null,
+      compactAt: null,
       artifacts: false,
       linkClick: "browser",
       openSites: [],
@@ -1074,6 +1075,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async flashWindow() {
       fake.calls.push("flashWindow");
+    },
+    async setCompactAt(tokens) {
+      fake.calls.push(`setCompactAt ${tokens}`);
+      fake.settingsState = { ...fake.settingsState, version: 15, compactAt: tokens };
+      return fake.settingsState;
     },
     async setChatWidth(share) {
       fake.calls.push(`setChatWidth ${share}`);

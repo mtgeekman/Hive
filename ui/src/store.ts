@@ -123,6 +123,7 @@ const NO_SETTINGS: Settings = {
   claudeMdWidth: null,
   filePaneHeight: null,
   chatWidth: null,
+  compactAt: null,
   usageGoal: null,
   optimizePrompt: null,
   defaultModel: null,
@@ -427,6 +428,8 @@ export type HiveStore = {
   setClaudeMdWidth(share: number | null): Promise<void>;
   /** How wide the conversation runs, in thousandths from its column to full width (item 189). */
   setChatWidth(share: number | null): Promise<void>;
+  /** The context size past which Hive suggests compacting, or none for off (item 192). */
+  setCompactAt(tokens: number | null): Promise<void>;
   setUsageGoal(goal: UsageGoal | null): Promise<void>;
   /** What the daily goal on the 7-day limit last told the user, until dismissed. */
   goalNotice: string | null;
@@ -1731,6 +1734,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setChatFont(family, size) {
       pick({ chatFont: family, chatFontSize: size });
       await kept(["chatFont", "chatFontSize"], () => ipc().setChatFont(family, size));
+    },
+    async setCompactAt(tokens) {
+      pick({ compactAt: tokens });
+      await kept(["compactAt"], () => ipc().setCompactAt(tokens));
     },
     async setChatWidth(share) {
       pick({ chatWidth: share });

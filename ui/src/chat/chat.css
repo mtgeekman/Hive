@@ -2061,6 +2061,15 @@
   cursor: default;
 }
 
+/* Past the compact mark set in Settings (item 192): suggested, never done for the user. */
+.context-compact.suggested {
+  padding: 1px 7px;
+  border: 1px solid var(--honey-edge);
+  border-radius: 4px;
+  background: var(--honey-ground);
+  color: var(--honey-text);
+}
+
 .facts dd.context-detail {
   grid-column: 1 / -1;
   font-size: 12px;
@@ -2838,4 +2847,14 @@
 
 .preview-tab-new:disabled {
   opacity: 0.4;
+}
+
+/* Past the compact mark set in Settings (item 192): a suggestion, in the honey of the app. */
+.tab-compact {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border: 1.5px solid var(--honey);
+  border-radius: 50%;
 }

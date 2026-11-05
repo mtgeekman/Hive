@@ -20,6 +20,9 @@ export const PREVIEW_WIDTH_DEFAULT = 450;
 export const CLAUDE_MD_WIDTH_DEFAULT = 460;
 export const CHAT_WIDTH_MIN = 0;
 export const CHAT_WIDTH_MAX = 1000;
+export const COMPACT_AT_MIN = 50000;
+export const COMPACT_AT_MAX = 2000000;
+export const COMPACT_AT_DEFAULT = 400000;
 export const ALIAS_MAX = 60;
 export const FILE_PANE_HEIGHT_MIN = 80;
 export const FILE_PANE_HEIGHT_MAX = 1200;
@@ -532,7 +535,13 @@ subTabs: Array<string>,
  * its column (0) to the pane's full width (1000), one for every session ([`CHAT_WIDTHS`]);
  * `None` is the column.
  */
-chatWidth: number | null, };
+chatWidth: number | null, 
+/**
+ * Since version 15 (item 192): the tokens in a session's context past which Hive suggests
+ * Compact on it ([`COMPACT_ATS`]); `None` is off, the default. A suggestion only: Hive never
+ * compacts a session itself.
+ */
+compactAt: number | null, };
 
 export type LinkClick = "preview" | "browser";
 

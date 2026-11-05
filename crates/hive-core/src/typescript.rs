@@ -28,9 +28,9 @@ use crate::render::{
     SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable, UserMessage,
 };
 use crate::settings::{
-    CHAT_WIDTHS, CLAUDE_MD_WIDTH_DEFAULT, COMMANDS_FOLD, COMPOSER_HEIGHTS,
-    FILE_PANE_HEIGHT_DEFAULT, FILE_PANE_HEIGHTS, LinkClick, PANEL_PARTS, PREVIEW_WIDTH_DEFAULT,
-    PREVIEW_WIDTHS, PreviewTabs, Settings, TERMINAL_KEY,
+    CHAT_WIDTHS, CLAUDE_MD_WIDTH_DEFAULT, COMMANDS_FOLD, COMPACT_AT_DEFAULT, COMPACT_ATS,
+    COMPOSER_HEIGHTS, FILE_PANE_HEIGHT_DEFAULT, FILE_PANE_HEIGHTS, LinkClick, PANEL_PARTS,
+    PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTHS, PreviewTabs, Settings, TERMINAL_KEY,
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
@@ -205,6 +205,11 @@ pub fn typescript() -> String {
         "export const CHAT_WIDTH_MIN = {};\nexport const CHAT_WIDTH_MAX = {};\n",
         CHAT_WIDTHS.start(),
         CHAT_WIDTHS.end()
+    );
+    out += &format!(
+        "export const COMPACT_AT_MIN = {};\nexport const COMPACT_AT_MAX = {};\nexport const COMPACT_AT_DEFAULT = {COMPACT_AT_DEFAULT};\n",
+        COMPACT_ATS.start(),
+        COMPACT_ATS.end()
     );
     out += &format!("export const ALIAS_MAX = {};\n", crate::layout::ALIAS_MAX);
     out += &format!(

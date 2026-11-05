@@ -48,7 +48,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     previewWidth: null,
     claudeMdWidth: null,
     filePaneHeight: null,
-    usageGoal: null, optimizePrompt: null, defaultModel: null, defaultEffort: null, subTabs: [], chatWidth: null,
+    usageGoal: null, optimizePrompt: null, defaultModel: null, defaultEffort: null, subTabs: [], chatWidth: null, compactAt: null,
     artifacts: false,
     linkClick: "browser",
     openSites: [],

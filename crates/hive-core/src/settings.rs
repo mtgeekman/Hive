@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 14;
+pub const SETTINGS_VERSION: u32 = 15;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -150,6 +150,11 @@ pub struct Settings {
     /// `None` is the column.
     #[serde(default)]
     pub chat_width: Option<u32>,
+    /// Since version 15 (item 192): the tokens in a session's context past which Hive suggests
+    /// Compact on it ([`COMPACT_ATS`]); `None` is off, the default. A suggestion only: Hive never
+    /// compacts a session itself.
+    #[serde(default)]
+    pub compact_at: Option<u32>,
 }
 
 /// A daily goal on the 7-day limit (item 159). It only shows and warns: nothing is stopped by it.
@@ -231,6 +236,12 @@ pub const CHAT_FONT_SIZES: std::ops::RangeInclusive<u32> = 11..=24;
 /// How wide the conversation can run, in thousandths of the way from its column to the pane's
 /// full width (item 189).
 pub const CHAT_WIDTHS: std::ops::RangeInclusive<u32> = 0..=1000;
+
+/// The context sizes past which Hive may suggest compacting, in tokens (item 192).
+pub const COMPACT_ATS: std::ops::RangeInclusive<u32> = 50_000..=2_000_000;
+/// What the suggestion starts at when the user turns it on: past 400k to 500k tokens is when
+/// people report compacting does better than waiting for a full context (the user, 2026-11-04).
+pub const COMPACT_AT_DEFAULT: u32 = 400_000;
 
 /// The composer heights the chat keeps, in pixels: its smallest drawn height up to a tall screen.
 pub const COMPOSER_HEIGHTS: std::ops::RangeInclusive<u32> = 52..=2000;
@@ -509,7 +520,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 14);
+        assert_eq!(SETTINGS_VERSION, 15);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

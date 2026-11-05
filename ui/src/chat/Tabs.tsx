@@ -7,6 +7,7 @@
 // in Tauri's webview on Windows. A hidden session that needs the user is shown again by Hive.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { compactMark, compactSuggested } from "./compact";
 import { useNow } from "../clock";
 import { Tip } from "../chrome/Tip";
 import type { LiveState, SessionSummary } from "../generated/core";
@@ -107,6 +108,10 @@ export function Tabs({
   const pinned = useHive((s) => s.settings?.pinnedSessions?.[project] ?? NO_IDS);
   const hiddenIds = useHive((s) => s.settings?.hiddenSessions?.[project] ?? NO_IDS);
   const live = useHive((s) => s.live);
+  // Each session past the compact mark set in Settings is marked (item 192): those whose facts
+  // this run has read, which every session opened has.
+  const facts = useHive((s) => s.facts);
+  const compactAt = useHive((s) => s.settings?.compactAt ?? null);
   const sends = useHive((s) => s.sends);
   const now = useNow();
   const [open, setOpen] = useState(false);
@@ -252,8 +257,12 @@ export function Tabs({
           const pin = i < pins;
           // In the strip only while it is the one showing: it looks it (the user's check 47.1).
           const isHidden = hiddenIds.includes(s.id);
+          const compact = compactSuggested(facts[s.id]?.context, compactAt);
           return (
-            <Tip key={s.id} text={`${sessionName(s)}\n${isHidden ? "Hidden. Right-click to unhide" : "Right-click to pin or hide"}`}>
+            <Tip
+              key={s.id}
+              text={`${sessionName(s)}\n${compact ? `Past ${compactMark(compactAt!)} tokens: compacting is suggested\n` : ""}${isHidden ? "Hidden. Right-click to unhide" : "Right-click to pin or hide"}`}
+            >
               <button
                 type="button"
                 role="tab"
@@ -281,6 +290,7 @@ export function Tabs({
                 <span className={`tab-dot ${dot}${dot === "running" ? " pulse" : ""}`} aria-hidden="true" />
                 {pin && <span className="tab-pin" aria-label="Pinned" />}
                 <span className="tab-name">{sessionName(s)}</span>
+                {compact && <span className="tab-compact" aria-label="Compacting suggested" />}
                 <span className="tab-ago mono">{dot === "idle" ? ago(s.modifiedMs, now) : dot === "waiting" ? "needs you" : dot}</span>
               </button>
             </Tip>

@@ -180,6 +180,7 @@ export interface Ipc {
   setFilePaneHeight(px: number | null): Promise<Settings>;
   setClaudeMdWidth(share: number | null): Promise<Settings>;
   setChatWidth(share: number | null): Promise<Settings>;
+  setCompactAt(tokens: number | null): Promise<Settings>;
   setUsageGoal(goal: UsageGoal | null): Promise<Settings>;
   /** Flashes the taskbar for a notice, unless the window has the focus. */
   flashWindow(): Promise<void>;
@@ -380,6 +381,7 @@ export const tauriIpc: Ipc = {
   setFilePaneHeight: (px) => invoke("set_file_pane_height", { px }),
   setClaudeMdWidth: (share) => invoke("set_claude_md_width", { share }),
   setChatWidth: (share) => invoke("set_chat_width", { share }),
+  setCompactAt: (tokens) => invoke("set_compact_at", { tokens }),
   setUsageGoal: (goal) => invoke("set_usage_goal", { goal }),
   flashWindow: () => invoke("flash_window"),
   claudeMdEditor: (project, editor) => invoke("claude_md_editor", { project, editor }),

@@ -341,6 +341,13 @@ pub fn flash_window(window: Window) {
     }
 }
 
+/// Keeps the context size past which Hive suggests compacting (item 192); `None` for off.
+#[tauri::command]
+pub async fn set_compact_at(hive: Hold<'_>, tokens: Option<u32>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_compact_at(tokens))
+        .await?
+}
+
 /// Keeps how wide the conversation runs (item 189); `None` for its column.
 #[tauri::command]
 pub async fn set_chat_width(hive: Hold<'_>, share: Option<u32>) -> Result<Settings, String> {

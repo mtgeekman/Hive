@@ -8,6 +8,7 @@ import { Tip } from "../chrome/Tip";
 import type { ContextBreakdown, ContextPart, LiveState } from "../generated/core";
 import { errorText } from "../ipc";
 import { type ContextList, useHive } from "../store";
+import { compactMark, compactSuggested } from "./compact";
 import { LISTS } from "./ContextDialog";
 import { tokens } from "./format";
 
@@ -26,6 +27,9 @@ export function ContextFact({ session, total, live }: { session: string; total: 
   const readContext = useHive((s) => s.readContext);
   const send = useHive((s) => s.send);
   const [problem, setProblem] = useState<string | null>(null);
+  // Past the mark set in Settings, Compact stands out (item 192); it is only ever suggested.
+  const compactAt = useHive((s) => s.settings?.compactAt ?? null);
+  const suggested = compactSuggested(total, compactAt);
   // A process that has answered `initialize`, as p34 asked it.
   const running = live?.process.kind === "live" && live.info !== null;
   // Compact (Phase 7b.7, item 42, decided 2026-10-28): only while the session's process runs and
@@ -57,10 +61,13 @@ export function ContextFact({ session, total, live }: { session: string; total: 
             {total !== null ? tokens(total) : "Unknown"}
           </button>
         </Tip>
-        <Tip text={compactable ? "Sends /compact to the session" : "While the session's process runs and no turn does"}>
+        <Tip
+          text={`${suggested ? `Past ${compactMark(compactAt!)} tokens, the mark in Settings: compacting is suggested. ` : ""}${compactable ? "Sends /compact to the session" : "While the session's process runs and no turn does"}`}
+        >
           <button
             type="button"
-            className="panel-more context-compact"
+            className={`panel-more context-compact${suggested ? " suggested" : ""}`}
+            aria-description={suggested ? "Suggested: the context is past the mark in Settings" : undefined}
             disabled={!compactable}
             onClick={() => void send(session, "/compact", [])}
           >

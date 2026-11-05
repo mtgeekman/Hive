@@ -8,9 +8,10 @@
 // faces and those installed on the machine, listed by the shell, never fetched.
 
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { compactMark } from "../chat/compact";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
 import { effortLabel, effortLevels } from "../chat/live";
-import { CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
+import { CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
@@ -27,6 +28,9 @@ export const GROUNDS = [
 
 /** The text sizes offered, in pixels: as core's `CHAT_FONT_SIZES`. */
 const SIZES = Array.from({ length: 14 }, (_, i) => 11 + i);
+
+/** The marks the compact suggestion offers (item 192): every 50k across what core keeps. */
+const COMPACT_ATS = Array.from({ length: (COMPACT_AT_MAX - COMPACT_AT_MIN) / 50_000 + 1 }, (_, i) => COMPACT_AT_MIN + i * 50_000);
 
 /** The conversation's width in words (item 189): its column, full width, or how far between. */
 export function widthWords(share: number): string {
@@ -237,6 +241,7 @@ export function SettingsPage() {
   const setChatFont = useHive((s) => s.setChatFont);
   const setChatGround = useHive((s) => s.setChatGround);
   const setChatWidth = useHive((s) => s.setChatWidth);
+  const setCompactAt = useHive((s) => s.setCompactAt);
   const setProjectFolder = useHive((s) => s.setProjectFolder);
   const setLinkClick = useHive((s) => s.setLinkClick);
   const setPreviewTabCap = useHive((s) => s.setPreviewTabCap);
@@ -259,6 +264,7 @@ export function SettingsPage() {
   const size = settings?.chatFontSize ?? null;
   const ground = settings?.chatGround ?? null;
   const width = settings?.chatWidth ?? CHAT_WIDTH_MIN;
+  const compactAt = settings?.compactAt ?? null;
   const folder = settings?.projectFolder ?? null;
   const linkClick = settings?.linkClick ?? "browser";
   const installed = (fonts ?? []).filter((f) => !BUNDLED_FONTS.includes(f));
@@ -388,6 +394,19 @@ export function SettingsPage() {
             <span className="settings-value">{widthWords(width)}</span>
           </label>
           <p className="settings-note">From the conversation's own column up to the full width beside the panels, for every session.</p>
+
+          <label className="settings-row">
+            <span>Suggest compacting</span>
+            <input type="checkbox" checked={compactAt !== null} onChange={(e) => void setCompactAt(e.target.checked ? COMPACT_AT_DEFAULT : null)} />
+            <select aria-label="Past how many tokens" value={compactAt ?? COMPACT_AT_DEFAULT} disabled={compactAt === null} onChange={(e) => void setCompactAt(Number(e.target.value))}>
+              {COMPACT_ATS.map((tokens) => (
+                <option key={tokens} value={tokens}>
+                  {`past ${compactMark(tokens)} tokens`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="settings-note">A session past it has its Compact stand out and a mark on its tab. Hive only suggests: it never compacts a session itself. People report compacting at 400k to 500k does better than waiting for a full context.</p>
 
           <label className="settings-row">
             <span>A link clicked opens in</span>
