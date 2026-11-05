@@ -3,7 +3,7 @@
 // the user's browser through the shell, or in the preview pane when the settings page says so,
 // and a right click offers both (Phase 7b.6); an image is shown as a link, never fetched (pillar 3).
 
-import type { Element, ElementContent } from "hast";
+import type { Element, ElementContent, Root } from "hast";
 import { createContext, memo, type MouseEvent, type ReactElement, useContext, useState } from "react";
 import parseMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -223,12 +223,77 @@ function parsedOf(text: string): ReactElement {
  * once for each text (`parsedOf`). `runIn`, a finished reply's project, gives its shell blocks
  * Run; text still being written has none, since a line may not be whole yet.
  */
-export const Markdown = memo(function Markdown({ text, runIn = null, kept = false }: { text: string; runIn?: string | null; kept?: boolean }) {
+export const Markdown = memo(function Markdown({
+  text,
+  runIn = null,
+  kept = false,
+  marks,
+}: {
+  text: string;
+  runIn?: string | null;
+  kept?: boolean;
+  /** Runs of `text` to mark as changed (item 199), by offset; never with `kept`. */
+  marks?: readonly Range[];
+}) {
+  let parsed: ReactElement;
+  if (kept) parsed = parsedOf(text);
+  else if (marks && marks.length > 0) parsed = parseMarkdown({ children: text, remarkPlugins: plugins, rehypePlugins: [[markRuns, { text, marks }]], components });
+  else parsed = parseMarkdown({ children: text, remarkPlugins: plugins, components });
   return (
     <div className="markdown">
-      <RunIn.Provider value={runIn}>
-        {kept ? parsedOf(text) : parseMarkdown({ children: text, remarkPlugins: plugins, components })}
-      </RunIn.Provider>
+      <RunIn.Provider value={runIn}>{parsed}</RunIn.Provider>
     </div>
   );
 });
+
+/** A run of a Markdown text, from its first character's offset to past its last. */
+type Range = readonly [number, number];
+
+const overlaps = (marks: readonly Range[], start: number, end: number) => marks.some(([s, e]) => s < end && e > start);
+
+const mark = (children: ElementContent[]): Element => ({ type: "element", tagName: "mark", properties: { className: ["diff-word"] }, children });
+
+/**
+ * Marks the changed runs of a paragraph inside its rendered tree (item 199), by the source offsets
+ * each text node keeps: a text node read as written is split at the runs' edges, so a mark never
+ * crosses an emphasis or a link's edge; one that differs from its source (an escape, an entity) is
+ * marked whole when a run touches it. A changed inline code span is marked whole; a fenced block's
+ * text keeps no offsets and is left as it is, its row marked whole.
+ */
+function markRuns({ text, marks }: { text: string; marks: readonly Range[] }) {
+  const inline = (node: Element) => node.tagName === "code";
+  const walk = (parent: { children: (ElementContent | Root["children"][number])[] }, inPre: boolean) => {
+    const out: typeof parent.children = [];
+    for (const child of parent.children) {
+      const start = child.position?.start.offset;
+      const end = child.position?.end.offset;
+      if (child.type === "element") {
+        if (inline(child) && !inPre && start !== undefined && end !== undefined && overlaps(marks, start, end)) {
+          out.push(mark([child]));
+          continue;
+        }
+        walk(child, inPre || child.tagName === "pre");
+        out.push(child);
+      } else if (child.type === "text" && !inPre && start !== undefined && end !== undefined && overlaps(marks, start, end)) {
+        if (text.slice(start, end) !== child.value) {
+          out.push(mark([child]));
+          continue;
+        }
+        let at = start;
+        for (const [s, e] of marks) {
+          if (e <= start || s >= end) continue;
+          const from = Math.max(s, start);
+          const to = Math.min(e, end);
+          if (from > at) out.push({ type: "text", value: text.slice(at, from) });
+          out.push(mark([{ type: "text", value: text.slice(from, to) }]));
+          at = to;
+        }
+        if (at < end) out.push({ type: "text", value: text.slice(at, end) });
+      } else {
+        out.push(child);
+      }
+    }
+    parent.children = out;
+  };
+  return (tree: Root) => walk(tree, false);
+}

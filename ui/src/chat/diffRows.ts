@@ -1,6 +1,7 @@
 // What a proposed change to a CLAUDE.md or a skill's file changes (item 188), side by side: by
 // line for the raw text, with the changed words picked out inside a changed line, and by
-// paragraph for the formatted Markdown, a changed paragraph marked whole (decided 2026-11-04).
+// paragraph for the formatted Markdown, a changed paragraph's changed words marked inside it
+// unless more than half of them changed (item 199, decided 2026-11-05; whole until then).
 
 /** One step of a diff: in both, only in the old text, or only in the new. */
 export type Step<T> = { kind: "same"; a: T; b: T } | { kind: "del"; a: T } | { kind: "add"; b: T };
@@ -148,6 +149,59 @@ export function changedWords(before: string, after: string): { before: Piece[]; 
     return pieces;
   };
   return { before: side("a"), after: side("b") };
+}
+
+/** A run of a text, from its first character's offset to past its last. */
+export type Range = readonly [number, number];
+
+/**
+ * Two changed paragraphs' changed runs, each side's by offset in its own text, trimmed of the
+ * spaces at their ends, and the share of their words (letters and digits) that changed (item
+ * 199): the Formatted view marks the runs inside the rendered Markdown, or, past one half, shows
+ * the paragraph whole.
+ */
+export function changedRanges(before: string, after: string): { before: Range[]; after: Range[]; share: number } {
+  const steps = diff(wordsOf(before), wordsOf(after));
+  const isWord = (unit: string) => /[\p{L}\p{N}]/u.test(unit);
+  let words = 0;
+  let changedWords = 0;
+  const side = (keep: "a" | "b", text: string) => {
+    const ranges: [number, number][] = [];
+    let at = 0;
+    for (const step of steps) {
+      let unit: string;
+      if (step.kind === "same") unit = step[keep];
+      else if (keep === "a" && step.kind === "del") unit = step.a;
+      else if (keep === "b" && step.kind === "add") unit = step.b;
+      else continue;
+      if (isWord(unit)) {
+        words += 1;
+        if (step.kind !== "same") changedWords += 1;
+      }
+      if (step.kind !== "same") {
+        const last = ranges[ranges.length - 1];
+        if (last && last[1] === at) last[1] = at + unit.length;
+        else ranges.push([at, at + unit.length]);
+      }
+      at += unit.length;
+    }
+    const trimmed: Range[] = [];
+    for (const [s, e] of ranges) {
+      let start = s;
+      let end = e;
+      while (start < end && /\s/.test(text[start]!)) start += 1;
+      while (end > start && /\s/.test(text[end - 1]!)) end -= 1;
+      if (start >= end) continue;
+      // Runs only spaces apart are one: "Code review section", not three marks.
+      const last = trimmed[trimmed.length - 1];
+      if (last && /^\s*$/.test(text.slice(last[1], start))) trimmed[trimmed.length - 1] = [last[0], end];
+      else trimmed.push([start, end]);
+    }
+    return trimmed;
+  };
+  const a = side("a", before);
+  const b = side("b", after);
+  return { before: a, after: b, share: words === 0 ? 0 : changedWords / words };
 }
 
 /** Rows the reader is shown, unchanged runs beyond `context` rows of a change folded away. */

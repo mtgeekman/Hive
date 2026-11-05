@@ -76,7 +76,7 @@ describe("item 188: the card", () => {
   const before = "# Rules\n\nRun cargo test before a commit.\n\n## Layout\n\nCore holds the rules.\n";
   const after = "# Rules\n\nRun cargo test --workspace before every commit.\n\n## Layout\n\nCore holds the rules.\n";
 
-  test("opens formatted, a changed paragraph marked whole on each side", () => {
+  test("opens formatted, a changed paragraph on each side (its words marked since 7b.21 item 199)", () => {
     render(<ProposalRow session="s" card={card(claudeMd(before, after))} />);
     const views = screen.getByRole("group", { name: "Show the change" });
     expect(within(views).getByRole("button", { name: "Formatted" }).getAttribute("aria-pressed")).toBe("true");

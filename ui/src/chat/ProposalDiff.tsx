@@ -1,10 +1,10 @@
 // A proposed change to a CLAUDE.md or a skill's file on its card (item 188): Now and Proposed side
-// by side, changes marked, formatted as Markdown or as the raw text. Long unchanged runs fold away,
-// a click from showing.
+// by side, changes marked, formatted as Markdown or as the raw text, the changed words marked in
+// either (formatted since item 199). Long unchanged runs fold away, a click from showing.
 
 import { useMemo, useState } from "react";
 import { Markdown } from "./Markdown";
-import { blocksOf, changedWords, diff, folded, linesOf, type Piece, type Row, rows } from "./diffRows";
+import { blocksOf, changedRanges, changedWords, diff, folded, linesOf, type Piece, type Range, type Row, rows } from "./diffRows";
 
 /** Unchanged rows kept on each side of a change before the rest fold. */
 export const CONTEXT_ROWS = 2;
@@ -26,12 +26,20 @@ function Pieces({ pieces }: { pieces: Piece[] }) {
 }
 
 type Words = { before: Piece[]; after: Piece[] };
+/** A changed paragraph's changed runs on each side, for the Formatted view (item 199). */
+type Runs = { before: Range[]; after: Range[] };
 
-function Cell({ row, side, formatted, words }: { row: Row; side: "before" | "after"; formatted: boolean; words: Words | undefined }) {
+/**
+ * The most of a paragraph's words that may change for its words to be marked (item 199, decided
+ * 2026-11-05): past it the paragraph is shown whole, since marks over most of it say less.
+ */
+export const MARK_WORDS_UP_TO = 0.5;
+
+function Cell({ row, side, formatted, words, runs }: { row: Row; side: "before" | "after"; formatted: boolean; words: Words | undefined; runs: Runs | undefined }) {
   const text = row[side];
   if (text === null) return <div className={`diff-cell ${side} none`} />;
   let body;
-  if (formatted) body = <Markdown text={text} />;
+  if (formatted) body = <Markdown text={text} marks={runs?.[side]} />;
   else if (words) body = <Pieces pieces={words[side]} />;
   else body = text || " ";
   return <div className={`diff-cell ${side}${formatted ? " formatted" : " mono"}`}>{body}</div>;
@@ -50,6 +58,17 @@ function Grid({ before, after, formatted }: { before: string; after: string; for
     });
     return out;
   }, [all, formatted]);
+  // A changed paragraph's runs, the Formatted view's word marks (item 199), once per row.
+  const runs = useMemo(() => {
+    const out = new Map<number, Runs>();
+    if (!formatted) return out;
+    all.forEach((row, at) => {
+      if (row.kind !== "changed") return;
+      const found = changedRanges(row.before!, row.after!);
+      if (found.share <= MARK_WORDS_UP_TO) out.set(at, found);
+    });
+    return out;
+  }, [all, formatted]);
   const unit = formatted ? "paragraph" : "line";
   return (
     <div className="proposal-diff" aria-label={formatted ? "The change, formatted" : "The change, raw"}>
@@ -64,8 +83,8 @@ function Grid({ before, after, formatted }: { before: string; after: string; for
           </button>
         ) : (
           <div key={shown.at} className={`diff-row ${shown.row.kind}`} data-kind={shown.row.kind}>
-            <Cell row={shown.row} side="before" formatted={formatted} words={words.get(shown.at)} />
-            <Cell row={shown.row} side="after" formatted={formatted} words={words.get(shown.at)} />
+            <Cell row={shown.row} side="before" formatted={formatted} words={words.get(shown.at)} runs={runs.get(shown.at)} />
+            <Cell row={shown.row} side="after" formatted={formatted} words={words.get(shown.at)} runs={runs.get(shown.at)} />
           </div>
         ),
       )}
