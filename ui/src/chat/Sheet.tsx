@@ -17,7 +17,7 @@ import { jobKind, sideJobs } from "./RightPanel";
 import { Markdown } from "./Markdown";
 import { FOLLOW_MS, ShellOutput } from "./ShellOutput";
 import { Calls } from "./ToolCalls";
-import { EditsOfFile, ToolRow, utf8Bytes } from "./ToolRow";
+import { EditsOfFile, RowsOfJob, ToolRow, utf8Bytes } from "./ToolRow";
 import { Transcript } from "./Transcript";
 
 
@@ -83,7 +83,15 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
           </button>
         )}
         {sheet.kind === "call" && sheet.fromJob !== undefined && (
-          <button type="button" className="button bare" onClick={() => openSheet({ session: sheet.session, kind: "job", job: sheet.fromJob!, callName: sheet.name })}>
+          <button
+            type="button"
+            className="button bare"
+            onClick={() => {
+              // The job's own call, or one of its rows, whose job's call is kept apart (item 198).
+              const callName = sheet.call === sheet.fromJob!.id ? sheet.name : sheet.jobCall;
+              openSheet({ session: sheet.session, kind: "job", job: sheet.fromJob!, ...(callName === undefined ? {} : { callName }) });
+            }}
+          >
             Back to the side job
           </button>
         )}
@@ -106,10 +114,14 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
           <SourceFile key={sheet.path} root={sheet.root} path={sheet.path} />
         </div>
       )}
-      {sheet.kind === "call" && <Inspector key={sheet.call} session={sheet.session} id={sheet.call} root={root} />}
+      {sheet.kind === "call" && <Inspector key={sheet.call} session={sheet.of ?? sheet.session} id={sheet.call} root={root} />}
       {sheet.kind === "calls" && <Calls session={sheet.session} view={sheet.view} />}
-      {job?.kind === "agent" && <AgentTranscript key={job.id} session={sheet.session} job={job} root={root} onRows={setOwnRows} />}
-      {job?.kind === "skill" && <SkillSheet key={job.id} session={sheet.session} job={job} root={root} onRows={setOwnRows} />}
+      {job && sheet.kind === "job" && (
+        <RowsOfJob.Provider value={{ session: sheet.session, job: sheet.job, ...(sheet.callName === undefined ? {} : { callName: sheet.callName }) }}>
+          {job.kind === "agent" && <AgentTranscript key={job.id} session={sheet.session} job={job} root={root} onRows={setOwnRows} />}
+          {job.kind === "skill" && <SkillSheet key={job.id} session={sheet.session} job={job} root={root} onRows={setOwnRows} />}
+        </RowsOfJob.Provider>
+      )}
       {job?.kind === "shell" && (
         <div className="sheet-body">
           <ShellCommand session={sheet.session} call={job.id} />

@@ -68,7 +68,23 @@ export type CallsView = "table" | "timeline";
 export type Sheet =
   | { session: string; kind: "file"; path: string }
   | { session: string; kind: "job"; job: SideJob; callName?: string }
-  | { session: string; kind: "call"; call: string; name: string; back: CallsView | null; fromFile?: string; fromJob?: SideJob }
+  /**
+   * `of`: the transcript the call is read from when it is not `session`'s own, a side job's opened
+   * from its sheet (item 198); the sheet stays over `session`, the conversation on screen.
+   * `jobCall`: the name of the call that started `fromJob`, when this call is another, one of
+   * the job's own rows, so Back restores the job's "Open the call".
+   */
+  | {
+      session: string;
+      kind: "call";
+      call: string;
+      name: string;
+      back: CallsView | null;
+      fromFile?: string;
+      fromJob?: SideJob;
+      of?: string;
+      jobCall?: string;
+    }
   | { session: string; kind: "calls"; view: CallsView }
   | { session: string; kind: "source"; root: string; path: string };
 

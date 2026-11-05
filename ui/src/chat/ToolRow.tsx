@@ -198,17 +198,34 @@ function OpenJob({ session, call, job, tip, label }: { session: string; call: To
 /** The file whose edits these rows are, in the edits sheet: Open's Back returns there (item 59). */
 export const EditsOfFile = createContext<string | null>(null);
 
+/**
+ * The side job whose rows these are, in its sheet over `session`'s conversation: Open keeps the
+ * call in that sheet, and its Back returns to the job (item 198). The rows themselves are kept
+ * under the job's own transcript, which is not the session on screen.
+ */
+export const RowsOfJob = createContext<{ session: string; job: SideJob; callName?: string } | null>(null);
+
 /** Shows the call whole in the inspector, in the sheet over the conversation. */
 function OpenCall({ session, call }: { session: string; call: ToolCall }) {
   const openSheet = useHive((s) => s.openSheet);
   const fromFile = useContext(EditsOfFile);
+  const ofJob = useContext(RowsOfJob);
+  const open = () => {
+    if (ofJob) {
+      const of = session === ofJob.session ? {} : { of: session };
+      const jobCall = ofJob.callName === undefined ? {} : { jobCall: ofJob.callName };
+      openSheet({ session: ofJob.session, kind: "call", call: call.id, name: call.name, back: null, fromJob: ofJob.job, ...of, ...jobCall });
+    } else {
+      openSheet({ session, kind: "call", call: call.id, name: call.name, back: null, ...(fromFile === null ? {} : { fromFile }) });
+    }
+  };
   return (
     <Tip text="Open this call in the inspector">
       <button
         type="button"
         className="tool-open"
         aria-label={`Open ${call.name} in the inspector`}
-        onClick={() => openSheet({ session, kind: "call", call: call.id, name: call.name, back: null, ...(fromFile === null ? {} : { fromFile }) })}
+        onClick={open}
       >
         Open
       </button>
