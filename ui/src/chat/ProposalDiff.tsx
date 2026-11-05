@@ -25,12 +25,14 @@ function Pieces({ pieces }: { pieces: Piece[] }) {
   );
 }
 
-function Cell({ row, side, formatted }: { row: Row; side: "before" | "after"; formatted: boolean }) {
+type Words = { before: Piece[]; after: Piece[] };
+
+function Cell({ row, side, formatted, words }: { row: Row; side: "before" | "after"; formatted: boolean; words: Words | undefined }) {
   const text = row[side];
   if (text === null) return <div className={`diff-cell ${side} none`} />;
   let body;
   if (formatted) body = <Markdown text={text} />;
-  else if (row.kind === "changed") body = <Pieces pieces={changedWords(row.before!, row.after!)[side]} />;
+  else if (words) body = <Pieces pieces={words[side]} />;
   else body = text || " ";
   return <div className={`diff-cell ${side}${formatted ? " formatted" : " mono"}`}>{body}</div>;
 }
@@ -38,6 +40,16 @@ function Cell({ row, side, formatted }: { row: Row; side: "before" | "after"; fo
 function Grid({ before, after, formatted }: { before: string; after: string; formatted: boolean }) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const all = useMemo(() => (formatted ? rows(diff(blocksOf(before), blocksOf(after))) : rows(diff(linesOf(before), linesOf(after)))), [before, after, formatted]);
+  // Each changed line's words, worked out once for both sides and kept across renders (7b.20
+  // review finding 7).
+  const words = useMemo(() => {
+    const out = new Map<number, Words>();
+    if (formatted) return out;
+    all.forEach((row, at) => {
+      if (row.kind === "changed") out.set(at, changedWords(row.before!, row.after!));
+    });
+    return out;
+  }, [all, formatted]);
   const unit = formatted ? "paragraph" : "line";
   return (
     <div className="proposal-diff" aria-label={formatted ? "The change, formatted" : "The change, raw"}>
@@ -52,8 +64,8 @@ function Grid({ before, after, formatted }: { before: string; after: string; for
           </button>
         ) : (
           <div key={shown.at} className={`diff-row ${shown.row.kind}`} data-kind={shown.row.kind}>
-            <Cell row={shown.row} side="before" formatted={formatted} />
-            <Cell row={shown.row} side="after" formatted={formatted} />
+            <Cell row={shown.row} side="before" formatted={formatted} words={words.get(shown.at)} />
+            <Cell row={shown.row} side="after" formatted={formatted} words={words.get(shown.at)} />
           </div>
         ),
       )}
