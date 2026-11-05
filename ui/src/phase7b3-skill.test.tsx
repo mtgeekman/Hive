@@ -201,7 +201,7 @@ describe("the chat's Skill row", () => {
     expect(within(sheet).getByRole("button", { name: /^Instructions/ })).toBeDefined();
   });
 
-  test("its Steps button says what it does (item 68)", async () => {
+  test("its Open says what it does (item 68; the row's one Open since item 185)", async () => {
     fake = createFake({ now: Date.now() });
     const items: Item[] = [reply("reply:x", 0, "Loading it.", [skillCall("s1", "doc-reconcile")])];
     const open = fake.openSession.bind(fake);

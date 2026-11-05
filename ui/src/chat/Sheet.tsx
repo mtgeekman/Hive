@@ -77,6 +77,16 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
             Back to the calls
           </button>
         )}
+        {sheet.kind === "job" && sheet.callName !== undefined && (
+          <button type="button" className="button bare" onClick={() => openSheet({ session: sheet.session, kind: "call", call: sheet.job.id, name: sheet.callName!, back: null, fromJob: sheet.job })}>
+            Open the call
+          </button>
+        )}
+        {sheet.kind === "call" && sheet.fromJob !== undefined && (
+          <button type="button" className="button bare" onClick={() => openSheet({ session: sheet.session, kind: "job", job: sheet.fromJob!, callName: sheet.name })}>
+            Back to the side job
+          </button>
+        )}
         {sheet.kind === "call" && sheet.fromFile !== undefined && (
           <button type="button" className="button bare" onClick={() => openSheet({ session: sheet.session, kind: "file", path: sheet.fromFile! })}>
             Back to the edits

@@ -2,7 +2,8 @@
 // the result says, how long it took) that opens onto its output; an edit shows its diff; a call
 // that started a subagent or a background shell shows as a side-job notice, which opens the job
 // in the sheet and holds the subagent's report behind Expand (Phase 7b.2). A row keeps its quick
-// look, and Open shows the call whole in the inspector (Phase 7b.2, decided 2026-10-23).
+// look, and Open shows the call whole in the inspector (Phase 7b.2, decided 2026-10-23); on an
+// agent's or a skill's row, Open shows the side job, whose page reaches the call (item 185).
 
 import { createContext, memo, type ReactNode, useContext } from "react";
 import { Tip } from "../chrome/Tip";
@@ -138,7 +139,7 @@ function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>
       <div className="tool-line">
-        <button type="button" className="job-head" onClick={() => openSheet({ session, kind: "job", job: jobOf(call, state) })}>
+        <button type="button" className="job-head" onClick={() => openSheet({ session, kind: "job", job: jobOf(call, state), callName: call.name })}>
           <span className="job-hex hex" aria-hidden="true" />
           <span>
             Started <strong>{agent ? (call.agent ?? call.name) : "a background shell"}</strong> as a side job
@@ -146,9 +147,10 @@ function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
           {call.subject && <span className="job-detail">{call.subject} </span>}
           <span className="job-state mono">{stateLabel(call, state)}</span>
         </button>
-        {/* The job opens on the row; the call that started it, here (review RV6). */}
+        {/* An agent's Open goes to the job, which reaches its call (item 185); a shell's, to the
+            call that started it (review RV6). */}
         <RowTime time={call.time} />
-        <OpenCall session={session} call={call} />
+        {agent ? <OpenJob session={session} call={call} job={jobOf(call, state)} tip="See this side job" label={`See what ${call.agent ?? call.name} did`} /> : <OpenCall session={session} call={call} />}
       </div>
       {/* As a plain row shows them (7b.3 review RV8). */}
       {call.result && call.result.images.length > 0 && <Thumbnails session={session} images={call.result.images} />}
@@ -178,18 +180,16 @@ export function HandbackRow({ session, id, name, report }: { session: string; id
   );
 }
 
-/** A Skill call's row opens what the skill did in the sheet (Phase 7b.3). */
-function OpenSkill({ session, call }: { session: string; call: ToolCall }) {
+/**
+ * Opens the side job a row's call started, in the sheet: a subagent's transcript, or what a skill
+ * did (Phase 7b.3). The page reaches the call itself (item 185).
+ */
+function OpenJob({ session, call, job, tip, label }: { session: string; call: ToolCall; job: SideJob; tip: string; label: string }) {
   const openSheet = useHive((s) => s.openSheet);
   return (
-    <Tip text="See what this skill did">
-      <button
-        type="button"
-        className="tool-open"
-        aria-label={`See what ${call.subject ?? "the skill"} did`}
-        onClick={() => openSheet({ session, kind: "job", job: jobOf(call, call.result?.isError ? "failed" : "started") })}
-      >
-        Steps
+    <Tip text={tip}>
+      <button type="button" className="tool-open" aria-label={label} onClick={() => openSheet({ session, kind: "job", job, callName: call.name })}>
+        Open
       </button>
     </Tip>
   );
@@ -489,9 +489,12 @@ function PlainRow({ session, call, root }: Props) {
           {result?.isError && <span className="tool-failed mono">failed </span>}
           {took && <span className="tool-meta">{took}</span>}
         </button>
-        {call.name === "Skill" && <OpenSkill session={session} call={call} />}
         <RowTime time={call.time} />
-        <OpenCall session={session} call={call} />
+        {call.name === "Skill" ? (
+          <OpenJob session={session} call={call} job={jobOf(call, call.result?.isError ? "failed" : "started")} tip="See what this skill did" label={`See what ${call.subject ?? "the skill"} did`} />
+        ) : (
+          <OpenCall session={session} call={call} />
+        )}
       </div>
       {result && result.images.length > 0 && <Thumbnails session={session} images={result.images} />}
       {open && (

@@ -61,12 +61,13 @@ export type CallsView = "table" | "timeline";
 /**
  * What the sheet over a session's conversation shows (Phase 7b.1): a changed file's edits, or a
  * side job; and (Phase 7b.2) one tool call in the inspector, from its row or from the session's
- * calls (`back` returns there), or the session's calls.
+ * calls (`back` returns there), or the session's calls. A job opened from its call's row knows
+ * the call's name and reaches the call, whose Back returns to the job (item 185).
  */
 export type Sheet =
   | { session: string; kind: "file"; path: string }
-  | { session: string; kind: "job"; job: SideJob }
-  | { session: string; kind: "call"; call: string; name: string; back: CallsView | null; fromFile?: string }
+  | { session: string; kind: "job"; job: SideJob; callName?: string }
+  | { session: string; kind: "call"; call: string; name: string; back: CallsView | null; fromFile?: string; fromJob?: SideJob }
   | { session: string; kind: "calls"; view: CallsView }
   | { session: string; kind: "source"; root: string; path: string };
 

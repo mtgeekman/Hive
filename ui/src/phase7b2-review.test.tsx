@@ -132,12 +132,14 @@ describe("RV1: on the timeline", () => {
 });
 
 describe("RV6: a side job's row reaches its call", () => {
-  test("its Open shows the call in the inspector; the row's own click still opens the job", async () => {
+  // Since item 185 (7b.20) the row's Open goes to the job, and the job's page reaches the call.
+  test("the job's page shows the call in the inspector; the row's own click still opens the job", async () => {
     const conversation = await openWith([
       tool("t1", "Agent", { subject: "map callers", agent: "Explore", job: "agent", jobState: "done", input: preview('{"prompt":"Find them"}', 100) }),
     ]);
     const row = within(conversation).getByText("map callers").closest(".job-row") as HTMLElement;
-    fireEvent.click(within(row).getByRole("button", { name: "Open Agent in the inspector" }));
+    fireEvent.click(within(row).getByRole("button", { name: "See what Explore did" }));
+    fireEvent.click(within(await screen.findByRole("region", { name: "subagent Explore" })).getByRole("button", { name: "Open the call" }));
     const inspector = await screen.findByRole("region", { name: "Tool call Agent" });
     expect(within(inspector).getByText("Find them")).toBeDefined();
     // RR5: the row's own click opens the job, as before.
