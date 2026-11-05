@@ -272,6 +272,21 @@ pub async fn set_notes(
         .await?
 }
 
+/// Replaces a project's repository link (item 204).
+#[tauri::command]
+pub async fn set_repo(hive: Hold<'_>, key: String, repo: String) -> Result<ProjectNotes, String> {
+    hive.with_state(move |state| state.set_repo(&key, &repo))
+        .await?
+}
+
+/// The repository page a project's folder names as its `origin` remote, read on the user's ask
+/// from its `.git/config` (item 204); no network call.
+#[tauri::command]
+pub async fn repo_suggestion(hive: Hold<'_>, key: String) -> Result<Option<String>, String> {
+    hive.with_state(move |state| state.repo_suggestion(&key))
+        .await?
+}
+
 /// Replaces a project's commands and whether Run in terminal presses Enter (Phase 7b.7).
 #[tauri::command]
 pub async fn set_commands(

@@ -119,6 +119,10 @@ export interface Ipc {
   notes(): Promise<Record<string, ProjectNotes>>;
   /** Replaces a project's notes and wiki link (empty for none); refused for a link that is not http or https. */
   setNotes(key: string, text: string, link: string): Promise<ProjectNotes>;
+  /** A project's repository link, an http or https address or "" for none (item 204). */
+  setRepo(key: string, repo: string): Promise<ProjectNotes>;
+  /** The page the project's folder names as its `origin` remote, read on the user's ask. */
+  repoSuggestion(key: string): Promise<string | null>;
   /** Replaces a project's commands and whether Run in terminal presses Enter (Phase 7b.7). */
   setCommands(key: string, commands: ProjectCommand[], pressEnter: boolean): Promise<ProjectNotes>;
   /** Every match of `query` in an open session, as far as it has been read. */
@@ -355,6 +359,8 @@ export const tauriIpc: Ipc = {
   setRailOpen: (open) => invoke("set_rail_open", { open }),
   notes: () => invoke("notes"),
   setNotes: (key, text, link) => invoke("set_notes", { key, text, link }),
+  setRepo: (key, repo) => invoke("set_repo", { key, repo }),
+  repoSuggestion: (key) => invoke("repo_suggestion", { key }),
   setCommands: (key, commands, pressEnter) => invoke("set_commands", { key, commands, pressEnter }),
   search: (session, query) => invoke("search", { session, query }),
   backTo: (session, from, before) => invoke("back_to", { session, from, before }),

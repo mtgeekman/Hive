@@ -130,6 +130,8 @@ fn main() {
                 preview::preview_close,
                 commands::notes,
                 commands::set_notes,
+                commands::set_repo,
+                commands::repo_suggestion,
                 commands::set_commands,
                 commands::set_folded,
                 commands::set_session_pins,

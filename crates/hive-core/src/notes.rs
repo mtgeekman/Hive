@@ -30,7 +30,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const NOTES_VERSION: u32 = 3;
+pub const NOTES_VERSION: u32 = 4;
 const FILE: &str = "notes.json";
 /// The longest note kept, in characters: far past a page of notes, short of a pasted log.
 pub const NOTE_MAX_CHARS: usize = 100_000;
@@ -59,6 +59,10 @@ pub struct ProjectNotes {
     /// user to run (version 2).
     #[serde(default = "enter_on")]
     pub press_enter: bool,
+    /// The project's repository page: an http or https address (version 4, item 204), kept
+    /// apart from the text and the wiki link.
+    #[serde(default)]
+    pub repo: Option<String>,
 }
 
 fn enter_on() -> bool {
@@ -72,6 +76,7 @@ impl Default for ProjectNotes {
             link: None,
             commands: Vec::new(),
             press_enter: true,
+            repo: None,
         }
     }
 }
@@ -340,6 +345,18 @@ impl NotesStore {
         self.save(project, kept)
     }
 
+    /// Replaces a project's repository link (item 204): an http or https address, or empty for
+    /// none, checked as the wiki link is. The notes, the wiki link and the commands stay as they
+    /// are. A change holds for this run even when the file cannot be written, which the error says.
+    pub fn keep_repo(&mut self, project: &str, repo: &str) -> Result<ProjectNotes, String> {
+        let repo = check_link(repo)?;
+        let kept = ProjectNotes {
+            repo,
+            ..self.get(project)
+        };
+        self.save(project, kept)
+    }
+
     fn save(&mut self, project: &str, kept: ProjectNotes) -> Result<ProjectNotes, String> {
         let saved = self.set(project, kept.clone());
         saved.map_err(|e| format!("the notes hold until Hive closes, but were not saved: {e}"))?;
@@ -381,6 +398,67 @@ pub fn check_link(link: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// The web page of the folder's `origin` remote (item 204), read from `<folder>/.git/config` when
+/// the user asks for a suggestion: no network call (pillar 3), and none when the folder holds no
+/// repository, it has no origin, or the address is not on a web host (a path, `file://`). An SSH
+/// address (`git@host:group/name.git`, `ssh://git@host:port/group/name.git`) becomes
+/// `https://host/group/name`; an http or https one loses its credentials and its `.git`.
+pub fn origin_page(folder: &Path) -> Option<String> {
+    let config = std::fs::read_to_string(folder.join(".git").join("config")).ok()?;
+    let mut in_origin = false;
+    let mut url = None;
+    for line in config.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_origin = line == "[remote \"origin\"]";
+        } else if in_origin
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "url"
+        {
+            url = Some(value.trim().to_owned());
+        }
+    }
+    web_page(&url?)
+}
+
+/// A remote's address as the page a browser opens, or none (see [`origin_page`]).
+fn web_page(url: &str) -> Option<String> {
+    let lower = url.to_ascii_lowercase();
+    let (scheme, rest) = if lower.starts_with("https://") {
+        ("https", &url[8..])
+    } else if lower.starts_with("http://") {
+        ("http", &url[7..])
+    } else if lower.starts_with("ssh://") {
+        ("https", &url[6..])
+    } else if !url.contains("://") && url.contains('@') && url.contains(':') {
+        // scp-like: user@host:path.
+        let (host, path) = url.split_once(':')?;
+        return page_of("https", host.rsplit('@').next()?, path);
+    } else {
+        return None;
+    };
+    let (authority, path) = rest.split_once('/')?;
+    let host = authority.rsplit('@').next()?;
+    // An ssh port is not the web server's.
+    let host = if scheme == "https" && lower.starts_with("ssh://") {
+        host.split(':').next()?
+    } else {
+        host
+    };
+    page_of(scheme, host, path)
+}
+
+fn page_of(scheme: &str, host: &str, path: &str) -> Option<String> {
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    if host.is_empty() || path.is_empty() || host.contains(char::is_whitespace) {
+        return None;
+    }
+    check_link(&format!("{scheme}://{host}/{path}"))
+        .ok()
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -417,7 +495,7 @@ mod tests {
             .keep_commands("E:\\a", vec![command("test", "cargo test")], false)
             .unwrap();
         let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 3"), "{text}");
+        assert!(text.contains("\"version\": 4"), "{text}");
     }
 
     #[test]
@@ -650,7 +728,7 @@ mod tests {
         assert_eq!(again.all()["E:\\a"], wiki);
         assert_eq!(notice, None);
         let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 3"), "{text}");
+        assert!(text.contains("\"version\": 4"), "{text}");
     }
 
     #[test]
@@ -730,5 +808,74 @@ mod tests {
         ] {
             assert!(check_link(bad).is_err(), "{bad}");
         }
+    }
+
+    /// Item 204: the repository link is kept apart from the text and the wiki link, checked as
+    /// the wiki link is, and survives a reload.
+    #[test]
+    fn a_repository_link_is_kept_on_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = NotesStore::load(dir.path());
+        store
+            .keep("E:/a", "where it stands".into(), "https://wiki.example/a")
+            .unwrap();
+        let kept = store
+            .keep_repo("E:/a", " https://git.example/g/a ")
+            .unwrap();
+        assert_eq!(kept.repo.as_deref(), Some("https://git.example/g/a"));
+        assert_eq!(kept.text, "where it stands");
+        assert_eq!(kept.link.as_deref(), Some("https://wiki.example/a"));
+        assert!(store.keep_repo("E:/a", "git@git.example:g/a.git").is_err());
+        assert_eq!(NotesStore::load(dir.path()).0.get("E:/a"), kept);
+        // The notes text saved later keeps the repository link.
+        let again = store.keep("E:/a", "moved on".into(), "").unwrap();
+        assert_eq!(again.repo.as_deref(), Some("https://git.example/g/a"));
+        assert_eq!(store.keep_repo("E:/a", "").unwrap().repo, None);
+    }
+
+    /// Item 204: the folder's `origin` remote, read from `.git/config`, as the page a browser
+    /// opens; none when there is no repository, no origin or an address that is no web page.
+    #[test]
+    fn the_origin_remote_becomes_its_web_page() {
+        let page = |url: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir(dir.path().join(".git")).unwrap();
+            let config = [
+                "[core]",
+                "\tbare = false",
+                "[remote \"upstream\"]",
+                "\turl = https://other.example/x.git",
+                "[remote \"origin\"]",
+                &format!("\turl = {url}"),
+                "\tfetch = +refs/heads/*:refs/remotes/origin/*",
+                "",
+            ]
+            .join("\n");
+            fs::write(dir.path().join(".git/config"), config).unwrap();
+            origin_page(dir.path())
+        };
+        let gitlab = Some("https://gitlab.mtgeekman.com/claude/hive".to_owned());
+        assert_eq!(page("git@gitlab.mtgeekman.com:claude/hive.git"), gitlab);
+        assert_eq!(
+            page("ssh://git@gitlab.mtgeekman.com:2222/claude/hive.git"),
+            gitlab
+        );
+        assert_eq!(page("https://gitlab.mtgeekman.com/claude/hive.git"), gitlab);
+        assert_eq!(
+            page("https://user:token@gitlab.mtgeekman.com/claude/hive"),
+            gitlab
+        );
+        assert_eq!(
+            page("http://host.local/a/b/"),
+            Some("http://host.local/a/b".to_owned())
+        );
+        assert_eq!(page("E:/repos/hive.git"), None);
+        assert_eq!(page("file:///E:/repos/hive.git"), None);
+        let none = tempfile::tempdir().unwrap();
+        assert_eq!(origin_page(none.path()), None, "no repository");
+        let bare = tempfile::tempdir().unwrap();
+        fs::create_dir(bare.path().join(".git")).unwrap();
+        fs::write(bare.path().join(".git/config"), "[core]\n\tbare = false\n").unwrap();
+        assert_eq!(origin_page(bare.path()), None, "no origin");
     }
 }

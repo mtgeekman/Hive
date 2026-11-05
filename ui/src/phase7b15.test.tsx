@@ -74,7 +74,7 @@ describe("Run on a proposed command's card (item 147)", () => {
   const show = (change: Proposed) => render(<ProposalRow session="s" card={card(change)} />);
 
   test("types the proposed line without Enter, whatever the project's switch says, and the card stays", () => {
-    useHive.setState({ notes: { "E:\\p": { text: "", link: null, commands: [], pressEnter: true } } });
+    useHive.setState({ notes: { "E:\\p": { text: "", link: null, commands: [], pressEnter: true, repo: null } } });
     show({ kind: "command", name: "test", before: was, after });
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     const run = useHive.getState().terminalRun;

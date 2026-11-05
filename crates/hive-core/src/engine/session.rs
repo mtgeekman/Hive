@@ -994,6 +994,10 @@ impl LiveSession {
                 before: now.link,
                 after: link,
             },
+            ProjectTool::ProposeRepo { link } => Proposed::Repo {
+                before: now.repo,
+                after: link,
+            },
             ProjectTool::ListCommands => {
                 let text = project_tools::commands_text(&now);
                 return vec![reply(host_server::result(&id, &Outcome::Text(text)))];

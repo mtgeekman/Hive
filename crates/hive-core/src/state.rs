@@ -994,6 +994,25 @@ impl State {
         self.notes.lock().keep(key, text, link)
     }
 
+    /// Replaces a project's repository link (item 204): an http or https address, or empty for
+    /// none. Refused for a key that names no project or a link that is not such an address; the
+    /// notes and the wiki link stay as they are.
+    pub fn set_repo(&mut self, key: &str, repo: &str) -> Result<ProjectNotes, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        self.notes.lock().keep_repo(key, repo)
+    }
+
+    /// The repository page the project's folder names as its `origin` remote, read from its
+    /// `.git/config` on the user's ask (item 204); none when it names none Hive can open.
+    pub fn repo_suggestion(&self, key: &str) -> Result<Option<String>, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        Ok(notes::origin_page(std::path::Path::new(key)))
+    }
+
     /// Replaces a project's commands and whether Run in terminal presses Enter after typing one
     /// (Phase 7b.7, item 44). Refused for a key that names no project, or commands the store
     /// refuses ([`NotesStore::keep_commands`]); its notes and link stay as they are.

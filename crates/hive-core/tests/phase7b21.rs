@@ -69,3 +69,57 @@ fn a_settings_file_from_version_15_reads_with_no_default_mode() {
     assert_eq!(state.settings().default_mode, None);
     assert_eq!(state.settings().default_effort.as_deref(), Some("high"));
 }
+
+/// Item 204: a project's repository link is kept beside its notes, and Hive suggests the page its
+/// folder's `origin` remote names, read from the folder's own `.git/config`.
+#[test]
+fn a_projects_repository_link_is_kept_and_suggested() {
+    let r = Root::new();
+    let folder = r.tmp.path().join("work");
+    fs::create_dir_all(folder.join(".git")).unwrap();
+    fs::write(
+        folder.join(".git/config"),
+        "[remote \"origin\"]\n\turl = git@gitlab.example:g/work.git\n",
+    )
+    .unwrap();
+    let key = folder.to_string_lossy().into_owned();
+    // Named as the CLI names it: each character of the folder's path that is not a letter or a
+    // digit becomes `-`.
+    let mangled: String = key
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let dir = r.tmp.path().join("claude/projects").join(mangled);
+    fs::create_dir_all(&dir).unwrap();
+    let line = serde_json::json!({
+        "type": "user", "uuid": "u", "parentUuid": null, "isSidechain": false, "cwd": key,
+        "timestamp": "2026-11-05T00:00:00Z", "message": {"role": "user", "content": "hello"}
+    });
+    fs::write(
+        dir.join("55555555-5555-4555-8555-555555555555.jsonl"),
+        format!("{line}\n"),
+    )
+    .unwrap();
+    let mut state = r.open();
+    assert_eq!(
+        state.repo_suggestion(&key).unwrap().as_deref(),
+        Some("https://gitlab.example/g/work")
+    );
+    assert!(state.repo_suggestion("E:/nowhere").is_err());
+    let kept = state
+        .set_repo(&key, "https://gitlab.example/g/work")
+        .unwrap();
+    assert_eq!(kept.repo.as_deref(), Some("https://gitlab.example/g/work"));
+    assert!(
+        state
+            .set_repo(&key, "git@gitlab.example:g/work.git")
+            .is_err()
+    );
+    assert!(state.set_repo("E:/nowhere", "https://x.example/y").is_err());
+    drop(state);
+    let again = r.open();
+    assert_eq!(
+        again.notes()[&key].repo.as_deref(),
+        Some("https://gitlab.example/g/work")
+    );
+}

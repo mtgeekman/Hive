@@ -53,6 +53,10 @@ pub enum ProjectTool {
     ProposeLink {
         link: Option<String>,
     },
+    /// A new repository link, or none to remove it (item 204).
+    ProposeRepo {
+        link: Option<String>,
+    },
     ListCommands,
     /// A command to add, or to change the one of its name. With no section in the call, a change
     /// keeps the one the command has (item 145), which only the engine can read.
@@ -251,6 +255,9 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
         "propose_wiki_link" => ProjectTool::ProposeLink {
             link: check_link(text("link")?)?,
         },
+        "propose_repo_link" => ProjectTool::ProposeRepo {
+            link: check_link(text("link")?)?,
+        },
         "list_commands" => ProjectTool::ListCommands,
         "propose_command" => {
             let description = args.get("description").and_then(Value::as_str);
@@ -280,10 +287,19 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
 /// What `read_notes` answers: the link first, as it is short, then the notes as kept.
 pub fn notes_text(notes: &ProjectNotes) -> String {
     let link = notes.link.as_deref().unwrap_or("none");
+    // Named only once one is kept (item 204).
+    let repo = notes
+        .repo
+        .as_deref()
+        .map(|r| format!("\nRepository: {r}"))
+        .unwrap_or_default();
     if notes.text.is_empty() {
-        format!("Wiki link: {link}\n\nNotes: none yet.")
+        format!("Wiki link: {link}{repo}\n\nNotes: none yet.")
     } else {
-        format!("Wiki link: {link}\n\nNotes (Markdown):\n{}", notes.text)
+        format!(
+            "Wiki link: {link}{repo}\n\nNotes (Markdown):\n{}",
+            notes.text
+        )
     }
 }
 
@@ -338,6 +354,7 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
     let what = match change {
         Proposed::Notes { .. } => "notes are",
         Proposed::Link { .. } => "wiki link is",
+        Proposed::Repo { .. } => "repository link is",
         Proposed::Command { .. } => "commands are",
         // The owner settles these through `claude_md::settle`, which writes nothing.
         Proposed::ClaudeMd { .. } => "CLAUDE.md is",
@@ -362,6 +379,9 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
         }
         Proposed::Link { before, after } if *before == now.link => {
             store.keep(project, now.text.clone(), &link(after))
+        }
+        Proposed::Repo { before, after } if *before == now.repo => {
+            store.keep_repo(project, &link(after))
         }
         Proposed::Command {
             name,
@@ -467,6 +487,18 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {"link": {"type": "string", "description": "The address, or empty to remove the link."}},
+                "required": ["link"],
+            },
+        },
+        {
+            "name": "propose_repo_link",
+            "description": "Propose a new link to the project's repository page (GitLab, GitHub \
+                and the like): an http or https address, not a clone address, or an empty string \
+                to remove the link. The user accepts or declines it on a card in Hive; the call \
+                answers which.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"link": {"type": "string", "description": "The page's address, or empty to remove the link."}},
                 "required": ["link"],
             },
         },
@@ -688,6 +720,7 @@ mod tests {
                 "read_notes",
                 "propose_notes",
                 "propose_wiki_link",
+                "propose_repo_link",
                 "list_commands",
                 "propose_command",
                 "propose_remove_command",
@@ -1145,5 +1178,59 @@ mod tests {
             "{words}"
         );
         assert!(INSTRUCTIONS.contains("short and to the point"));
+    }
+
+    /// Item 204: a session proposes the repository link as it does the wiki link; accepted, it is
+    /// kept beside the notes and the wiki link, which stay; read_notes names it once one is kept.
+    #[test]
+    fn a_repository_link_is_proposed_settled_and_read() {
+        assert_eq!(
+            call(
+                "propose_repo_link",
+                json!({"link": " https://gitlab.example/g/m "})
+            ),
+            Handled::Call {
+                id: json!(9),
+                tool: ProjectTool::ProposeRepo {
+                    link: Some("https://gitlab.example/g/m".into())
+                }
+            }
+        );
+        assert!(
+            refused(call(
+                "propose_repo_link",
+                json!({"link": "git@gitlab.example:g/m.git"})
+            ))
+            .contains("not an http or https address")
+        );
+        let (_dir, mut store) = store_with("# Marigold", Some("https://wiki.example/m"));
+        let repo = Proposed::Repo {
+            before: None,
+            after: Some("https://gitlab.example/g/m".into()),
+        };
+        let accepted = settle(&mut store, "E:\\m", &repo, true);
+        assert_eq!(
+            told(&accepted),
+            "The user accepted: the repository link is saved."
+        );
+        let saved = store.get("E:\\m");
+        assert_eq!(saved.repo.as_deref(), Some("https://gitlab.example/g/m"));
+        assert_eq!(saved.link.as_deref(), Some("https://wiki.example/m"));
+        assert_eq!(saved.text, "# Marigold");
+        assert_eq!(
+            notes_text(&saved),
+            "Wiki link: https://wiki.example/m\nRepository: https://gitlab.example/g/m\n\n\
+             Notes (Markdown):\n# Marigold"
+        );
+        let stale = Proposed::Repo {
+            before: None,
+            after: Some("https://gitlab.example/other".into()),
+        };
+        assert_eq!(settle(&mut store, "E:\\m", &stale, true).saved, None);
+        assert_eq!(
+            saved.repo,
+            store.get("E:\\m").repo,
+            "a stale proposal writes nothing"
+        );
     }
 }

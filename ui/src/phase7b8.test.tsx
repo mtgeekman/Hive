@@ -775,7 +775,7 @@ describe("item 50: the tip in the app", () => {
       [button("Settings"), "Settings"],
       [document.querySelector(".chip.needs-you")!, "Go to the session waiting on you"],
       [screen.getByText("2 side jobs"), "Side jobs running across your sessions"],
-      [button("Notes"), "This project's notes and wiki link"],
+      [button("Notes"), "This project's notes, wiki link and repository link"],
       [button("Commands"), "This project's commands, to copy or run"],
       [button("Wiki"), "http://localhost:9/wiki"],
       [button("Preview"), "A browser beside the session"],

@@ -613,7 +613,12 @@ commands: Array<ProjectCommand>,
  * Run in terminal presses Enter after typing a command (the default), or leaves it for the
  * user to run (version 2).
  */
-pressEnter: boolean, };
+pressEnter: boolean, 
+/**
+ * The project's repository page: an http or https address (version 4, item 204), kept
+ * apart from the text and the wiki link.
+ */
+repo: string | null, };
 
 export type ProjectCommand = { name: string, command: string, description: string, 
 /**
@@ -1117,7 +1122,7 @@ project: string, change: Proposed,
  */
 summary: string | null, sinceMs: number, };
 
-export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, whole: boolean, what: string, before: string, after: string, start: number, } | { "kind": "skill", file: SkillFile, whole: boolean, what: string, before: string, after: string, start: number, };
+export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "repo", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, whole: boolean, what: string, before: string, after: string, start: number, } | { "kind": "skill", file: SkillFile, whole: boolean, what: string, before: string, after: string, start: number, };
 
 export type Question = { 
 /**

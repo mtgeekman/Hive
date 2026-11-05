@@ -128,6 +128,8 @@ export type Fake = Ipc & {
   emitCloseTab(project: string, tab: number): void;
   /** The notes file, by project key. */
   notesState: Record<string, ProjectNotes>;
+  /** Each project folder's origin remote as its web page, for the repository Suggest (item 204). */
+  origins: Record<string, string>;
   emitOverview(overview: Overview): void;
   emitCliStatus(status: CliStatus): void;
   emitHistory(event: HistoryEvent): void;
@@ -157,7 +159,7 @@ export type Fake = Ipc & {
 
 /** A project's notes, as core keeps them: no commands and Enter on unless said otherwise. */
 export function projectNotes(text: string, link: string | null = null, more: Partial<ProjectNotes> = {}): ProjectNotes {
-  return { text, link, commands: [], pressEnter: true, ...more };
+  return { text, link, commands: [], pressEnter: true, ...more, repo: more.repo ?? null };
 }
 
 /** A tab's page's key in `Fake.pages`. */
@@ -724,6 +726,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     redirects: {},
     notesState: {},
+    origins: {},
     liveStates: live.liveStates,
     warm: live.warm,
     send: live.send,
@@ -990,6 +993,18 @@ export function createFake(options: FakeOptions = {}): Fake {
       const trimmed = link.trim();
       if (trimmed && !/^https?:\/\/\S+$/i.test(trimmed)) throw `${trimmed} is not an http or https address`;
       return keepNotes(key, { ...(fake.notesState[key] ?? projectNotes("")), text, link: trimmed || null });
+    },
+    async setRepo(key, repo) {
+      fake.calls.push(`setRepo ${key} ${JSON.stringify(repo)}`);
+      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+      const trimmed = repo.trim();
+      if (trimmed && !/^https?:\/\/\S+$/i.test(trimmed)) throw `${trimmed} is not an http or https address`;
+      return keepNotes(key, { ...(fake.notesState[key] ?? projectNotes("")), repo: trimmed || null });
+    },
+    async repoSuggestion(key) {
+      fake.calls.push(`repoSuggestion ${key}`);
+      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+      return fake.origins[key] ?? null;
     },
     async setCommands(key, commands, pressEnter) {
       fake.calls.push(`setCommands ${key} ${JSON.stringify(commands)} ${pressEnter}`);

@@ -265,7 +265,7 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
   // Once: the line is typed, and Typed says so. The store keeps it, so it outlasts a switch of
   // tabs, and a shell that does not start gives it back.
   const title = proposalTitle(change);
-  const none = change.kind === "notes" ? "No notes" : change.kind === "link" ? "No link" : change.kind === "claudeMd" || change.kind === "skill" ? "Nothing yet" : "No such command";
+  const none = change.kind === "notes" ? "No notes" : change.kind === "link" || change.kind === "repo" ? "No link" : change.kind === "claudeMd" || change.kind === "skill" ? "Nothing yet" : "No such command";
   // A command shows its name, the line Run in terminal would type and what it is for, each
   // labelled, so the line stands out from the prose around it.
   const side = (label: string, value: ProjectCommand | string | null) => (
@@ -351,6 +351,8 @@ function proposalTitle(change: Proposed): string {
       return "Change the project's notes?";
     case "link":
       return change.after === null ? "Remove the project's wiki link?" : "Change the project's wiki link?";
+    case "repo":
+      return change.after === null ? "Remove the project's repository link?" : "Change the project's repository link?";
     case "command":
       if (change.before === null) return `Add the command ${change.name}?`;
       return change.after === null ? `Remove the command ${change.name}?` : `Change the command ${change.name}?`;

@@ -277,6 +277,8 @@ export type HiveStore = {
   closeCommands(): void;
   /** Saves a project's notes and wiki link; what went wrong, or null. */
   saveNotes(project: string, text: string, link: string): Promise<string | null>;
+  /** Saves a project's repository link (item 204); answers why it was refused, or null. */
+  saveRepo(project: string, repo: string): Promise<string | null>;
   /** Saves a project's commands and whether Run in terminal presses Enter (Phase 7b.7); what went wrong, or null. */
   saveCommands(project: string, commands: ProjectCommand[], pressEnter: boolean): Promise<string | null>;
   /** The search of the session in view, while its bar is open; it closes on a move to another. */
@@ -2002,6 +2004,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     saveNotes(project, text, link) {
       return saveNotesWith(project, () => ipc().setNotes(project, text, link));
+    },
+    saveRepo(project, repo) {
+      return saveNotesWith(project, () => ipc().setRepo(project, repo));
     },
     saveCommands(project, commands, pressEnter) {
       return saveNotesWith(project, () => ipc().setCommands(project, commands, pressEnter));

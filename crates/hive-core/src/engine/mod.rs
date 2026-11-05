@@ -417,6 +417,11 @@ pub enum Proposed {
         before: Option<String>,
         after: Option<String>,
     },
+    /// The repository link (item 204); none is no link.
+    Repo {
+        before: Option<String>,
+        after: Option<String>,
+    },
     /// The command of this name (item 44): none before is a new one, none after removes it.
     Command {
         name: String,
@@ -453,6 +458,7 @@ impl Proposed {
         match self {
             Proposed::Notes { before, after } => before == after,
             Proposed::Link { before, after } => before == after,
+            Proposed::Repo { before, after } => before == after,
             Proposed::Command { before, after, .. } => before == after,
             Proposed::ClaudeMd { before, after, .. } => before == after,
             Proposed::Skill { before, after, .. } => before == after,

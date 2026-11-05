@@ -7,10 +7,12 @@
 // anything over the window and before the sheet.
 //
 // The project's commands, beside Notes since Phase 7b.7, have their own button and dialog since
-// Phase 7b.8 (item 48, `Commands.tsx`); the panel is the notes and the link alone.
+// Phase 7b.8 (item 48, `Commands.tsx`); the panel is the notes and the links. Since Phase 7b.21
+// (item 204) it also holds the repository link, saved on its own, with a Repo button beside Wiki.
 
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
+import { errorText, ipc } from "../ipc";
 import { useHive } from "../store";
 import { ClaudeMdButton } from "./ClaudeMd";
 import { SkillsButton } from "./Skills";
@@ -53,6 +55,7 @@ export function noteLines(text: string | undefined): string[] {
 /** The Wiki button (when a link is kept) and the Notes button, for a project's header. */
 export function NotesButtons({ project }: { project: string }) {
   const link = useHive((s) => s.notes?.[project]?.link ?? null);
+  const repo = useHive((s) => s.notes?.[project]?.repo ?? null);
   const open = useHive((s) => s.notesOpen === project);
   const openNotes = useHive((s) => s.openNotes);
   const closeNotes = useHive((s) => s.closeNotes);
@@ -67,7 +70,14 @@ export function NotesButtons({ project }: { project: string }) {
           </button>
         </Tip>
       )}
-      <Tip text="This project's notes and wiki link">
+      {repo && (
+        <Tip text={repo}>
+          <button type="button" className="button" onClick={() => openLink(repo)}>
+            Repo
+          </button>
+        </Tip>
+      )}
+      <Tip text="This project's notes, wiki link and repository link">
         <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeNotes() : openNotes(project))}>
           Notes
         </button>
@@ -232,6 +242,7 @@ function Panel({ project, name }: { project: string; name: string }) {
         </button>
       </div>
       <NotesTab
+          project={project}
           link={link}
           setLink={setLink}
           commitLink={commitLink}
@@ -245,8 +256,79 @@ function Panel({ project, name }: { project: string; name: string }) {
   );
 }
 
+/**
+ * The repository link's field (item 204), saved on its own path, apart from the notes' text and
+ * wiki link: when the field is left or Enter is pressed, since an address half typed is not one.
+ * Suggest reads the folder's `origin` remote on the click, and keeps the page it names. A link
+ * kept elsewhere (a session's card the user accepted) replaces the field unless it is being
+ * edited.
+ */
+function RepoField({ project }: { project: string }) {
+  const kept = useHive((s) => s.notes?.[project]?.repo ?? "");
+  const saveRepo = useHive((s) => s.saveRepo);
+  const [field, setField] = useState(kept);
+  const [problem, setProblem] = useState<string | null>(null);
+  const shown = useRef(kept);
+  useEffect(() => {
+    // The field follows a newly kept link unless the user has typed past the one shown before.
+    const before = shown.current;
+    shown.current = kept;
+    setField((now) => (now.trim() === before ? kept : now));
+  }, [kept]);
+  const commit = async (value: string) => {
+    if (value.trim() === useHive.getState().notes?.[project]?.repo?.trim()) {
+      setProblem(null);
+      return;
+    }
+    if (value.trim() === "" && !useHive.getState().notes?.[project]?.repo) {
+      setProblem(null);
+      return;
+    }
+    setProblem(await saveRepo(project, value));
+  };
+  const suggest = async () => {
+    try {
+      const page = await ipc().repoSuggestion(project);
+      if (page === null) {
+        setProblem("This folder's git repository names no origin Hive can open.");
+        return;
+      }
+      setField(page);
+      await commit(page);
+    } catch (e) {
+      setProblem(errorText(e));
+    }
+  };
+  return (
+    <>
+      <div className="notes-link">
+        <label htmlFor={`repo-${project}`}>Repository</label>
+        <input
+          id={`repo-${project}`}
+          type="url"
+          value={field}
+          placeholder="https://"
+          spellCheck={false}
+          onChange={(e) => setField(e.target.value)}
+          onBlur={() => void commit(field)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void commit(field);
+          }}
+        />
+        <Tip text="Fill it from this folder's git origin, read from its .git/config">
+          <button type="button" className="button" onClick={() => void suggest()}>
+            Suggest
+          </button>
+        </Tip>
+      </div>
+      {problem !== null && <p className="notes-problem">{problem}</p>}
+    </>
+  );
+}
+
 /** The panel's body: the wiki link's field, then the notes, rendered or in their editor. */
 function NotesTab(props: {
+  project: string;
   link: string;
   setLink: (link: string) => void;
   commitLink: () => Promise<void>;
@@ -256,7 +338,7 @@ function NotesTab(props: {
   text: string;
   type: (text: string) => void;
 }) {
-  const { link, setLink, commitLink, linkProblem, problem, editing, text, type } = props;
+  const { project, link, setLink, commitLink, linkProblem, problem, editing, text, type } = props;
   return (
     <>
       <label className="notes-link">
@@ -274,6 +356,7 @@ function NotesTab(props: {
         />
       </label>
       {linkProblem !== null && <p className="notes-problem">{linkProblem}</p>}
+      <RepoField project={project} />
       {problem !== null && <p className="notes-problem">{problem}</p>}
       {editing ? (
         <textarea
