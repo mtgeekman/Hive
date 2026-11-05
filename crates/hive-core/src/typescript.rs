@@ -95,6 +95,7 @@ pub fn typescript() -> String {
         Whereabouts::decl(&cfg),
         Cell::decl(&cfg),
         Region::decl(&cfg),
+        crate::layout::RailGroup::decl(&cfg),
         Overview::decl(&cfg),
         crate::overview::SessionsMoved::decl(&cfg),
         Tile::decl(&cfg),

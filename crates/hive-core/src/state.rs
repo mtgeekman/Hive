@@ -1084,7 +1084,8 @@ impl State {
     /// Pins a project to the top of the chat's rail, after the others, or unpins it. A key that
     /// names no project here changes nothing.
     pub fn set_pinned(&mut self, key: &str, pinned: bool) -> Overview {
-        let known = self.present().iter().any(|p| p == key);
+        // A group of the rail is pinned by its id, as a project by its key (item 197).
+        let known = self.present().iter().any(|p| p == key) || self.layout.is_group(key);
         if known && self.layout.set_pinned(key, pinned) {
             self.save();
         }
@@ -1173,6 +1174,79 @@ impl State {
             self.save();
         }
         self.overview()
+    }
+
+    /// Makes an empty group in the chat's rail (item 197).
+    pub fn create_group(&mut self, name: &str) -> Result<Overview, String> {
+        self.layout.create_group(name)?;
+        self.save();
+        Ok(self.overview())
+    }
+
+    pub fn rename_group(&mut self, id: &str, name: &str) -> Result<Overview, String> {
+        self.layout.rename_group(id, name)?;
+        self.save();
+        Ok(self.overview())
+    }
+
+    /// Removes a group the user made; its projects show where they did before.
+    pub fn delete_group(&mut self, id: &str) -> Result<Overview, String> {
+        self.layout.delete_group(id)?;
+        self.save();
+        Ok(self.overview())
+    }
+
+    /// Puts a project in a group of the rail (item 197), out of any other. A group the user made
+    /// keeps it in the rail alone; a region is a patch of the floor, so the project's tile moves
+    /// to a free cell of it, refused when it has none. `None` takes it out of the group it was put
+    /// in, and its tile stays where it is.
+    pub fn set_group(&mut self, key: &str, group: Option<&str>) -> Result<Overview, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        let region =
+            group.and_then(|id| self.layout.regions().iter().find(|r| r.id == id).cloned());
+        let changed = match region {
+            Some(region) => {
+                let overview = self.overview();
+                let tile = overview.tiles.iter().find(|t| t.key == key);
+                if tile.is_some_and(|t| t.parent.is_some()) {
+                    return Err(
+                        "a sub-project shows inside its project, so it moves with it".into(),
+                    );
+                }
+                let already = tile.is_some_and(|t| region.cells.contains(&t.cell));
+                let mut changed = self.layout.set_group(key, None)?;
+                if !already {
+                    let taken: std::collections::HashSet<Cell> = overview
+                        .tiles
+                        .iter()
+                        .filter(|t| t.key != key && t.parent.is_none())
+                        .map(|t| t.cell)
+                        .collect();
+                    let free = region.cells.iter().find(|c| !taken.contains(c));
+                    let Some(&free) = free else {
+                        return Err(format!("the region {} has no free cell", region.name));
+                    };
+                    self.layout.set_cell(key, Some(free));
+                    changed = true;
+                }
+                changed
+            }
+            None => self.layout.set_group(key, group)?,
+        };
+        if changed {
+            self.save();
+        }
+        Ok(self.overview())
+    }
+
+    /// Folds or unfolds a group in the rail, a region's included.
+    pub fn fold_group(&mut self, id: &str, folded: bool) -> Result<Overview, String> {
+        if self.layout.set_folded(id, folded)? {
+            self.save();
+        }
+        Ok(self.overview())
     }
 
     pub fn create_region(&mut self, name: &str, cells: &[Cell]) -> Result<Overview, RegionError> {

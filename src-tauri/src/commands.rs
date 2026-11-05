@@ -94,6 +94,43 @@ pub async fn move_pin(
         .await
 }
 
+/// Makes an empty group in the chat's rail (item 197).
+#[tauri::command]
+pub async fn create_group(hive: Hold<'_>, name: String) -> Result<Overview, String> {
+    hive.with_state(move |state| state.create_group(&name))
+        .await?
+}
+
+#[tauri::command]
+pub async fn rename_group(hive: Hold<'_>, id: String, name: String) -> Result<Overview, String> {
+    hive.with_state(move |state| state.rename_group(&id, &name))
+        .await?
+}
+
+#[tauri::command]
+pub async fn delete_group(hive: Hold<'_>, id: String) -> Result<Overview, String> {
+    hive.with_state(move |state| state.delete_group(&id))
+        .await?
+}
+
+/// Puts a project in a group of the rail, a region's moving its tile there, or out with none.
+#[tauri::command]
+pub async fn set_group(
+    hive: Hold<'_>,
+    key: String,
+    group: Option<String>,
+) -> Result<Overview, String> {
+    hive.with_state(move |state| state.set_group(&key, group.as_deref()))
+        .await?
+}
+
+/// Folds or unfolds a group in the rail, a region's included.
+#[tauri::command]
+pub async fn fold_group(hive: Hold<'_>, id: String, folded: bool) -> Result<Overview, String> {
+    hive.with_state(move |state| state.fold_group(&id, folded))
+        .await?
+}
+
 #[tauri::command]
 pub async fn create_region(
     hive: Hold<'_>,

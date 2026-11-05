@@ -812,6 +812,16 @@ tint: number,
  */
 cells: Array<Cell>, };
 
+export type RailGroup = { 
+/**
+ * `g1`, `g2`, ...; never reused while the group exists.
+ */
+id: string, name: string, 
+/**
+ * By project key, in the order put in.
+ */
+members: Array<string>, };
+
 export type Overview = { 
 /**
  * Grows with every overview the window's state builds, so the UI can drop one that arrives
@@ -828,9 +838,17 @@ tiles: Array<Tile>, regions: Array<Region>,
 hidden: Array<HiddenProject>, 
 /**
  * The shown projects pinned to the top of the chat's rail, by key, in the order pinned or
- * moved.
+ * moved, and since item 197 the groups pinned there, by id.
  */
-pinned: Array<string>, live: LiveCount, 
+pinned: Array<string>, 
+/**
+ * The groups the user made in the rail (item 197); the regions show there as groups too.
+ */
+groups: Array<RailGroup>, 
+/**
+ * The groups folded in the rail, by id, a region's included.
+ */
+folded: Array<string>, live: LiveCount, 
 /**
  * What the user should know about the layout file (moved aside, newer, or not saved) or,
  * failing that, about how the settings or notes file loaded. The user can dismiss it for

@@ -9,7 +9,7 @@
 //! Hive is read as far as it can be and never overwritten. Writes go to a temporary file that
 //! then replaces the old one, so a crash mid-write leaves the old layout whole.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -22,9 +22,11 @@ use ts_rs::TS;
 use crate::claude_paths::ClaudeRoot;
 
 /// The schema written today. Each older version gets a step in `migrate`.
-pub const LAYOUT_VERSION: u32 = 5;
+pub const LAYOUT_VERSION: u32 = 6;
 /// The longest region name, in characters; the region's tag is one line on the floor.
 pub const REGION_NAME_MAX: usize = 40;
+/// The longest name a sidebar group can be given, in characters (item 197).
+pub const GROUP_NAME_MAX: usize = 40;
 /// The longest name a project can be given, in characters (item 179).
 pub const ALIAS_MAX: usize = 60;
 /// How far up a stored chain of projects `parent_of` looks.
@@ -45,8 +47,17 @@ pub struct Layout {
     /// Since version 4: the projects pinned to the top of the chat's rail, by key, in the order
     /// pinned, or as moved by hand (decided 2026-10-25; moving, 2026-10-27). A hidden or missing
     /// project keeps its pin.
+    /// Since version 6 (item 197), a pin may also name a group, by its id (`g1`, or a region's
+    /// `r1`), which never reads as a project's key.
     #[serde(default)]
     pub pinned: Vec<String>,
+    /// Since version 6 (item 197): the groups the user made in the chat's rail, beside the Hive
+    /// view's regions, which show there as groups too. A project sits in one group at most.
+    #[serde(default)]
+    pub groups: Vec<RailGroup>,
+    /// Since version 6: the groups folded in the rail, by id, a region's included.
+    #[serde(default)]
+    pub folded: BTreeSet<String>,
 }
 
 impl Default for Layout {
@@ -56,8 +67,22 @@ impl Default for Layout {
             projects: BTreeMap::new(),
             regions: Vec::new(),
             pinned: Vec::new(),
+            groups: Vec::new(),
+            folded: BTreeSet::new(),
         }
     }
+}
+
+/// A group the user made in the chat's rail (item 197). Its projects show in it, and not in the
+/// region their tile sits on; their tiles stay where they are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RailGroup {
+    /// `g1`, `g2`, ...; never reused while the group exists.
+    pub id: String,
+    pub name: String,
+    /// By project key, in the order put in.
+    pub members: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,7 +213,7 @@ impl LayoutStore {
                     path.display()
                 );
                 Loaded {
-                    store: store(layout, Some(why.clone())),
+                    store: store(*layout, Some(why.clone())),
                     notice: Some(why),
                 }
             }
@@ -409,14 +434,116 @@ impl LayoutStore {
         Ok(())
     }
 
-    /// Removes a region; its tiles stay where they are, outside any region.
+    /// Removes a region; its tiles stay where they are, outside any region. Its pin and its fold
+    /// in the rail go with it.
     pub fn delete_region(&mut self, id: &str) -> Result<(), RegionError> {
         let before = self.layout.regions.len();
         self.layout.regions.retain(|r| r.id != id);
         if self.layout.regions.len() == before {
             return Err(RegionError::NoSuchRegion(id.to_owned()));
         }
+        self.layout.pinned.retain(|p| p != id);
+        self.layout.folded.remove(id);
         Ok(())
+    }
+
+    /// The groups the user made in the rail (item 197).
+    pub fn groups(&self) -> &[RailGroup] {
+        &self.layout.groups
+    }
+
+    /// The groups folded in the rail, by id.
+    pub fn folded(&self) -> &BTreeSet<String> {
+        &self.layout.folded
+    }
+
+    /// Makes an empty group in the rail and returns its id.
+    pub fn create_group(&mut self, name: &str) -> Result<String, String> {
+        let name = group_name(name)?;
+        let number = self
+            .layout
+            .groups
+            .iter()
+            .filter_map(|g| g.id.strip_prefix('g')?.parse::<u64>().ok())
+            .max()
+            .map_or(1, |n| n + 1);
+        let id = format!("g{number}");
+        self.layout.groups.push(RailGroup {
+            id: id.clone(),
+            name,
+            members: Vec::new(),
+        });
+        Ok(id)
+    }
+
+    pub fn rename_group(&mut self, id: &str, name: &str) -> Result<(), String> {
+        let name = group_name(name)?;
+        let group = self.layout.groups.iter_mut().find(|g| g.id == id);
+        let group = group.ok_or_else(|| format!("there is no group {id}"))?;
+        group.name = name;
+        Ok(())
+    }
+
+    /// Removes a group the user made; its projects go back to where they were shown before.
+    pub fn delete_group(&mut self, id: &str) -> Result<(), String> {
+        let before = self.layout.groups.len();
+        self.layout.groups.retain(|g| g.id != id);
+        if self.layout.groups.len() == before {
+            return Err(format!("there is no group {id}"));
+        }
+        self.layout.pinned.retain(|p| p != id);
+        self.layout.folded.remove(id);
+        Ok(())
+    }
+
+    /// The group the user made that holds `project`, if any.
+    pub fn group_of(&self, project: &str) -> Option<&str> {
+        let held = self
+            .layout
+            .groups
+            .iter()
+            .find(|g| g.members.iter().any(|m| m == project));
+        held.map(|g| g.id.as_str())
+    }
+
+    /// Puts `project` in the group the user made `group` (at its end), taking it out of any other,
+    /// or out of all of them with `None`. Whether that changed anything.
+    pub fn set_group(&mut self, project: &str, group: Option<&str>) -> Result<bool, String> {
+        if let Some(id) = group
+            && !self.layout.groups.iter().any(|g| g.id == id)
+        {
+            return Err(format!("there is no group {id}"));
+        }
+        if self.group_of(project) == group {
+            return Ok(false);
+        }
+        for g in &mut self.layout.groups {
+            g.members.retain(|m| m != project);
+        }
+        if let Some(id) = group
+            && let Some(g) = self.layout.groups.iter_mut().find(|g| g.id == id)
+        {
+            g.members.push(project.to_owned());
+        }
+        Ok(true)
+    }
+
+    /// Folds or unfolds a group in the rail, a region's included; whether that changed anything.
+    pub fn set_folded(&mut self, id: &str, folded: bool) -> Result<bool, String> {
+        if !self.is_group(id) {
+            return Err(format!("there is no group {id}"));
+        }
+        Ok(if folded {
+            self.layout.folded.insert(id.to_owned())
+        } else {
+            self.layout.folded.remove(id)
+        })
+    }
+
+    /// A group of the rail by this id: one the user made, or a region.
+    pub fn is_group(&self, id: &str) -> bool {
+        self.layout.groups.iter().any(|g| g.id == id)
+            || self.layout.regions.iter().any(|r| r.id == id)
     }
 
     /// Moves region `id`'s cells by `offset`, and every project on them, shown or not, so a
@@ -465,6 +592,20 @@ impl LayoutStore {
         }
         write_whole(&self.dir, FILE, &self.layout)
     }
+}
+
+/// A group's name as kept: trimmed, not empty, at most [`GROUP_NAME_MAX`] characters.
+fn group_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("a group needs a name".into());
+    }
+    if name.chars().count() > GROUP_NAME_MAX {
+        return Err(format!(
+            "a group's name is at most {GROUP_NAME_MAX} characters"
+        ));
+    }
+    Ok(name.to_owned())
 }
 
 /// Writes `value` as `dir/name`'s whole JSON: to a temporary file, which then replaces it, so a
@@ -563,7 +704,7 @@ fn region_cells(cells: &[Cell]) -> Result<Vec<Cell>, RegionError> {
 
 enum Unreadable {
     /// A version this Hive does not know, and what could be read of it.
-    Newer(u32, Layout),
+    Newer(u32, Box<Layout>),
     Bad(String),
 }
 
@@ -593,19 +734,27 @@ fn migrate(text: &str) -> Result<Layout, Unreadable> {
                     .retain(|_, p| *p != ProjectLayout::default());
             }
             layout.pinned.clear();
+            layout.groups.clear();
+            layout.folded.clear();
             layout.version = LAYOUT_VERSION;
             Ok(layout)
         }
-        // Version 5 added the names and sub-projects, which a version 4 file reads as none.
-        4..=5 => {
+        // Version 5 added the names and sub-projects, which a version 4 file reads as none, and
+        // version 6 the rail's groups and folds (item 197), which a version 4 or 5 file reads as
+        // none.
+        4..=6 => {
             let mut layout = read(&value)?;
+            if version <= 5 {
+                layout.groups.clear();
+                layout.folded.clear();
+            }
             layout.version = LAYOUT_VERSION;
             Ok(layout)
         }
         newer if newer > u64::from(LAYOUT_VERSION) => {
             let mut layout = Layout::deserialize(&value).unwrap_or_default();
             layout.version = LAYOUT_VERSION;
-            Err(Unreadable::Newer(newer as u32, layout))
+            Err(Unreadable::Newer(newer as u32, Box::new(layout)))
         }
         older => Err(Unreadable::Bad(format!("unknown layout version {older}"))),
     }

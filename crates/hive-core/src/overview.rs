@@ -27,8 +27,12 @@ pub struct Overview {
     /// Hidden projects that still exist, most recently active first.
     pub hidden: Vec<HiddenProject>,
     /// The shown projects pinned to the top of the chat's rail, by key, in the order pinned or
-    /// moved.
+    /// moved, and since item 197 the groups pinned there, by id.
     pub pinned: Vec<String>,
+    /// The groups the user made in the rail (item 197); the regions show there as groups too.
+    pub groups: Vec<crate::layout::RailGroup>,
+    /// The groups folded in the rail, by id, a region's included.
+    pub folded: Vec<String>,
     pub live: LiveCount,
     /// What the user should know about the layout file (moved aside, newer, or not saved) or,
     /// failing that, about how the settings or notes file loaded. The user can dismiss it for
@@ -329,11 +333,13 @@ pub fn build(
     let pinned = layout
         .pinned()
         .iter()
-        .filter(|key| shown.contains(key.as_str()));
+        .filter(|key| shown.contains(key.as_str()) || layout.is_group(key));
     Overview {
         revision: 0,
         regions: layout.regions().to_vec(),
         pinned: pinned.cloned().collect(),
+        groups: layout.groups().to_vec(),
+        folded: layout.folded().iter().cloned().collect(),
         tiles,
         hidden,
         live: listing.count,

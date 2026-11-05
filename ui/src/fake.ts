@@ -277,6 +277,8 @@ export function sampleOverview(now: number, count: number): Overview {
     regions,
     hidden: [],
     pinned: [],
+    groups: [],
+    folded: [],
     live: { sessions: count >= 2 ? 2 : 0, busy: count >= 1 ? 1 : 0, unavailable: null },
     layoutNotice: null,
   };

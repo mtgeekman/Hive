@@ -123,3 +123,123 @@ fn a_projects_repository_link_is_kept_and_suggested() {
         Some("https://gitlab.example/g/work")
     );
 }
+
+/// Two projects, `A` newest, as the CLI names their folders.
+fn with_projects(r: &Root) -> (String, String) {
+    let mut keys = Vec::new();
+    for (name, id, age) in [
+        ("alpha", "66666666-6666-4666-8666-666666666666", 0u64),
+        ("beta", "77777777-7777-4777-8777-777777777777", 1),
+    ] {
+        let folder = r.tmp.path().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let key = folder.to_string_lossy().into_owned();
+        let mangled: String = key
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let dir = r.tmp.path().join("claude/projects").join(mangled);
+        fs::create_dir_all(&dir).unwrap();
+        let line = serde_json::json!({
+            "type": "user", "uuid": "u", "parentUuid": null, "isSidechain": false, "cwd": key,
+            "timestamp": format!("2026-11-0{}T00:00:00Z", 5 - age),
+            "message": {"role": "user", "content": "hello"}
+        });
+        fs::write(dir.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
+        keys.push(key);
+    }
+    (keys[0].clone(), keys[1].clone())
+}
+
+/// Item 197: groups the user makes in the rail hold a project at most each, fold, pin among the
+/// projects, and are kept across a restart; the regions are groups too.
+#[test]
+fn rail_groups_hold_fold_pin_and_are_kept() {
+    let r = Root::new();
+    let (a, b) = with_projects(&r);
+    let mut state = r.open();
+    let overview = state.create_group("This week").unwrap();
+    assert_eq!(overview.groups.len(), 1);
+    let week = overview.groups[0].id.clone();
+    assert_eq!(week, "g1");
+    assert!(state.create_group("  ").is_err());
+    assert!(state.create_group(&"x".repeat(41)).is_err());
+    let later = state.create_group("Later").unwrap().groups[1].id.clone();
+    state.set_group(&a, Some(&week)).unwrap();
+    let overview = state.set_group(&a, Some(&later)).unwrap();
+    assert!(overview.groups[0].members.is_empty(), "one group at most");
+    assert_eq!(overview.groups[1].members, vec![a.clone()]);
+    assert!(state.set_group(&a, Some("g99")).is_err());
+    assert!(state.set_group("E:/nowhere", Some(&week)).is_err());
+    let overview = state.fold_group(&later, true).unwrap();
+    assert_eq!(overview.folded, vec![later.clone()]);
+    assert!(state.fold_group("g99", true).is_err());
+    state.set_pinned(&b, true);
+    let overview = state.set_pinned(&later, true);
+    assert_eq!(overview.pinned, vec![b.clone(), later.clone()]);
+    let overview = state.move_pin(&later, Some(&b));
+    assert_eq!(
+        overview.pinned,
+        vec![later.clone(), b.clone()],
+        "a group moves among the pins"
+    );
+    state.rename_group(&later, "Someday").unwrap();
+    drop(state);
+    let mut again = r.open();
+    let overview = again.overview();
+    assert_eq!(overview.groups[1].name, "Someday");
+    assert_eq!(overview.groups[1].members, vec![a.clone()]);
+    assert_eq!(overview.folded, vec![later.clone()]);
+    assert_eq!(overview.pinned, vec![later.clone(), b.clone()]);
+    let overview = again.delete_group(&later).unwrap();
+    assert_eq!(overview.groups.len(), 1);
+    assert_eq!(overview.pinned, vec![b.clone()], "its pin goes with it");
+    assert!(overview.folded.is_empty(), "and its fold");
+    let overview = again.set_group(&a, None).unwrap();
+    assert!(overview.groups.iter().all(|g| g.members.is_empty()));
+}
+
+/// Item 197: putting a project in a region's group moves its tile onto a free cell of that region,
+/// and out of the group the user made; a full region refuses.
+#[test]
+fn putting_a_project_in_a_regions_group_moves_its_tile_there() {
+    use hive_core::layout::Cell;
+    let r = Root::new();
+    let (a, b) = with_projects(&r);
+    let mut state = r.open();
+    let far = [Cell { q: 20, r: 20 }];
+    let overview = state.create_region("Far", &far).unwrap();
+    let region = overview.regions[0].id.clone();
+    let week = state.create_group("This week").unwrap().groups[0]
+        .id
+        .clone();
+    state.set_group(&a, Some(&week)).unwrap();
+    let overview = state.set_group(&a, Some(&region)).unwrap();
+    let tile = overview.tiles.iter().find(|t| t.key == a).unwrap();
+    assert_eq!(tile.cell, far[0]);
+    assert!(
+        overview.groups[0].members.is_empty(),
+        "out of the group the user made"
+    );
+    let full = state.set_group(&b, Some(&region));
+    assert!(full.is_err_and(|why| why.contains("no free cell")));
+    let fold = state.fold_group(&region, true).unwrap();
+    assert_eq!(fold.folded, vec![region.clone()]);
+    let gone = state.delete_region(&region).unwrap();
+    assert!(gone.folded.is_empty(), "a region's fold goes with it");
+}
+
+/// Item 197: a layout file from before reads with no groups.
+#[test]
+fn a_layout_file_from_version_5_reads_with_no_groups() {
+    let r = Root::new();
+    fs::write(
+        r.tmp.path().join("Hive/layout.json"),
+        r#"{"version": 5, "pinned": ["E:/x"]}"#,
+    )
+    .unwrap();
+    let state = r.open();
+    let overview = state.overview();
+    assert!(overview.groups.is_empty() && overview.folded.is_empty());
+    assert_eq!(overview.layout_notice, None);
+}
