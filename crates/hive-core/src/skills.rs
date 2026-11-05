@@ -206,6 +206,7 @@ fn path_of(file: &SkillFile, project: Option<&Path>, data: &Path) -> io::Result<
     }
     for part in relative.split('/') {
         if !one_name(part)
+            || gits(part)
             || !matches!(
                 Path::new(part).components().next(),
                 Some(Component::Normal(_))
@@ -255,6 +256,13 @@ fn description_in(text: &str) -> Option<String> {
     None
 }
 
+/// Git's own folder (item 194), in any case as Windows reads names: a skill kept in git shows its
+/// own files, and none of git's is listed, read or written. A `.git` file (a worktree's) is git's
+/// too.
+fn gits(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".git")
+}
+
 fn walk(folder: &Path, relative: &str, files: &mut Vec<String>, more: &mut bool) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
@@ -271,7 +279,7 @@ fn walk(folder: &Path, relative: &str, files: &mut Vec<String>, more: &mut bool)
         } else {
             format!("{relative}/{name}")
         };
-        if kind.is_symlink() {
+        if kind.is_symlink() || gits(&name) {
             continue;
         }
         if kind.is_dir() {
@@ -760,6 +768,51 @@ mod tests {
         let style = &listed[1];
         assert_eq!(style.description.as_deref(), Some("How to write"));
         assert_eq!(style.files, vec!["SKILL.md", "references/a.md", "run.sh"]);
+    }
+
+    /// Item 194: a skill kept in git shows its own files, not git's, and none of git's is read
+    /// or written through the skills editor or a session's tools.
+    #[test]
+    fn a_git_folder_in_a_skill_is_not_listed_read_or_written() {
+        let p = place();
+        let style = p.data.join("skills").join("style");
+        fs::create_dir_all(style.join(".git/hooks")).unwrap();
+        fs::write(
+            style.join(".git/config"),
+            "[core]
+",
+        )
+        .unwrap();
+        fs::write(style.join(".git/hooks/pre-commit.sample"), "x").unwrap();
+        fs::create_dir_all(style.join("references/.git")).unwrap();
+        fs::write(style.join("references/.git/HEAD"), "ref").unwrap();
+        // A `.gitignore` is the skill's own file, not git's folder.
+        fs::write(
+            style.join(".gitignore"),
+            "*.tmp
+",
+        )
+        .unwrap();
+        let listed = list_in(None, &p.data);
+        let files = &listed.iter().find(|s| s.name == "style").unwrap().files;
+        assert_eq!(
+            files,
+            &vec!["SKILL.md", ".gitignore", "references/a.md", "run.sh"]
+        );
+        for path in [".git/config", "references/.git/HEAD", ".GIT/config"] {
+            let asked = global(path);
+            assert!(read_in(&asked, None, &p.data).is_err(), "{path}");
+            assert!(
+                save_in(&asked, None, &p.data, "x", Some("v")).is_err(),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(style.join(".git/config")).unwrap(),
+            "[core]
+"
+        );
+        assert!(read_in(&global(".gitignore"), None, &p.data).is_ok());
     }
 
     /// A link to a folder: a junction on Windows, which needs no privilege. Chosen as it runs, so
