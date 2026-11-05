@@ -9,7 +9,7 @@
 //! live stream shares (protocol-findings p21), so live events can merge into the same items.
 
 mod findings_text;
-pub(crate) use findings_text::findings_in_text;
+pub(crate) use findings_text::report_in_text;
 mod build;
 mod messages;
 mod search;

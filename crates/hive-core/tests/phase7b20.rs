@@ -180,6 +180,9 @@ fn reviews(dir: &std::path::Path) -> Window {
         // A fork that gave its findings, then a closing word (the review's finding 5).
         reply("a5", "r4", skill("s5")),
         result("r5", "a5", "s5", "Forked.", forked("ag3")),
+        // A fork that listed candidates, then reported none (the re-review's finding 1).
+        reply("a6", "r5", skill("s6")),
+        result("r6", "a6", "s6", "Forked.", forked("ag4")),
     ];
     let project = dir.join("claude/projects/E--p");
     let agents = project.join("s1/subagents");
@@ -236,6 +239,20 @@ fn reviews(dir: &std::path::Path) -> Window {
     ];
     let text: Vec<String> = closed.into_iter().map(line).collect();
     fs::write(agents.join("agent-ag3.jsonl"), text.join("\n") + "\n").unwrap();
+    let none = [
+        with(
+            base("user", "n1", None),
+            json!({"message": {"role": "user", "content": "Review."}}),
+        ),
+        reply("n2", "n1", json!([{"type": "text", "text": block}])),
+        reply(
+            "n3",
+            "n2",
+            json!([{"type": "text", "text": "All refuted.\n\n```json\n[]\n```\n"}]),
+        ),
+    ];
+    let text: Vec<String> = none.into_iter().map(line).collect();
+    fs::write(agents.join("agent-ag4.jsonl"), text.join("\n") + "\n").unwrap();
     let window = Window::new(State::open(
         ClaudeRoot::at(dir.join("claude")),
         &dir.join("Hive"),
@@ -281,4 +298,6 @@ fn a_forked_reviews_findings_come_from_its_report_or_else_from_its_json() {
         summaries(window.skill_findings("s1", "s5").unwrap()),
         (None, vec!["From the text.".into(), "Second.".into()])
     );
+    // 7b.20 re-review finding 1: a newest report of none is none, whatever came before it.
+    assert_eq!(window.skill_findings("s1", "s6").unwrap(), None);
 }

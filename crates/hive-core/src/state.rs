@@ -1602,7 +1602,7 @@ impl Window {
     /// The findings a forked skill reported in its own transcript (item 196), which the
     /// conversation never shows: it holds only the Skill call. A fork's ReportFindings call, the
     /// last when it made more than one; else a ```` ```json ```` list of findings in the newest
-    /// of the fork's replies that holds one, as most forked reviews give them ([`crate::render::findings_in_text`]).
+    /// of the fork's replies that holds one, as most forked reviews give them ([`crate::render::report_in_text`]).
     /// `None` for a skill run in the session (its report is a row of the conversation already)
     /// and for a fork that reported none. Reads the fork as its sheet does, without the state
     /// held.
@@ -1650,12 +1650,13 @@ impl Window {
                 }
             }
         }
-        // The newest reply that holds findings: a closing word may follow them (7b.20 review
-        // finding 5).
+        // The newest reply that holds a report: a closing word may follow it (7b.20 review finding
+        // 5), and an empty list there is none, whatever an earlier reply listed (re-review 1).
         Ok(last.or_else(|| {
             said.iter()
                 .rev()
-                .find_map(|text| crate::render::findings_in_text(text))
+                .find_map(|text| crate::render::report_in_text(text))
+                .flatten()
         }))
     }
 

@@ -8,9 +8,10 @@ use serde_json::Value;
 
 use super::{Finding, ToolDetail};
 
-/// The findings in the last such block of `text`, as ReportFindings' would read; `None` when no
-/// block holds a list of findings.
-pub(crate) fn findings_in_text(text: &str) -> Option<ToolDetail> {
+/// The last report of `text`: `Some(None)` when it is an empty list, a review's word for none
+/// (7b.20 re-review finding 1), `Some(findings)` for a list of findings, `None` when `text` holds
+/// neither.
+pub(crate) fn report_in_text(text: &str) -> Option<Option<ToolDetail>> {
     let mut last = None;
     let mut open: Option<Vec<&str>> = None;
     for line in text.lines() {
@@ -26,7 +27,7 @@ pub(crate) fn findings_in_text(text: &str) -> Option<ToolDetail> {
             }
             Some(body) => {
                 if trimmed.starts_with("```") {
-                    if let Some(found) = findings_of(&body.join("\n")) {
+                    if let Some(found) = report_of(&body.join("\n")) {
                         last = Some(found);
                     }
                     open = None;
@@ -39,12 +40,12 @@ pub(crate) fn findings_in_text(text: &str) -> Option<ToolDetail> {
     last
 }
 
-fn findings_of(json: &str) -> Option<ToolDetail> {
+fn report_of(json: &str) -> Option<Option<ToolDetail>> {
     let Value::Array(entries) = serde_json::from_str(json).ok()? else {
         return None;
     };
     if entries.is_empty() {
-        return None;
+        return Some(None);
     }
     let text = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).map(str::to_owned);
     let findings = entries
@@ -66,16 +67,31 @@ fn findings_of(json: &str) -> Option<ToolDetail> {
             (found.file.is_some() && found.summary.is_some()).then_some(found)
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(ToolDetail::Findings {
+    Some(Some(ToolDetail::Findings {
         level: None,
         findings,
         left_out: 0,
-    })
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The findings of the last report in `text`, none for an empty list or no report.
+    fn findings_in_text(text: &str) -> Option<ToolDetail> {
+        report_in_text(text).flatten()
+    }
+
+    #[test]
+    fn an_empty_list_is_a_report_of_none_not_no_report() {
+        assert_eq!(
+            report_in_text("All refuted.\n\n```json\n[]\n```"),
+            Some(None)
+        );
+        assert_eq!(report_in_text("no block"), None);
+        assert_eq!(report_in_text("```json\n{\"a\": 1}\n```"), None);
+    }
 
     fn files(detail: Option<ToolDetail>) -> Option<Vec<String>> {
         match detail? {
