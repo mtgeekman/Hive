@@ -1607,6 +1607,18 @@ impl Window {
     /// and for a fork that reported none. Reads the fork as its sheet does, without the state
     /// held.
     pub fn skill_findings(&self, session: &str, job: &str) -> Result<Option<ToolDetail>, String> {
+        // A fork that wrote no transcript has nothing to show; its sheet says why when the user
+        // opens it, and asking here would put that under its row unasked (7b.20 review finding 1).
+        let (file, shared) = self.with(|s| {
+            let file = overview::session_file(&s.index, session).map(Path::to_path_buf);
+            (file, s.session(session))
+        });
+        let file = file.ok_or_else(|| format!("there is no session {session}"))?;
+        if let Some(Skill::Forked { agent }) = hold(&shared?).model().skill(job, Some(u64::MAX))
+            && !claude_paths::agent_transcript(&file, &agent).is_some_and(|p| p.is_file())
+        {
+            return Ok(None);
+        }
         // From past every position, so a skill run in the session reads none of its turn.
         let page = match self.open_skill(session, job, Some(u64::MAX))? {
             SkillView::Turn(_) => return Ok(None),

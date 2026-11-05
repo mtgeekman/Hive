@@ -168,6 +168,15 @@ fn reviews(dir: &std::path::Path) -> Window {
         ),
         reply("a3", "r2", skill("s3")),
         result("r3", "a3", "s3", "Launching skill: code-review", json!({})),
+        // A fork whose transcript is not there (the review's finding 1).
+        reply("a4", "r3", skill("s4")),
+        result(
+            "r4",
+            "a4",
+            "s4",
+            "Skill \"code-review\" completed (forked execution).",
+            forked("gone"),
+        ),
     ];
     let project = dir.join("claude/projects/E--p");
     let agents = project.join("s1/subagents");
@@ -246,4 +255,8 @@ fn a_forked_reviews_findings_come_from_its_report_or_else_from_its_json() {
     // In the session, a report is a row of the conversation already.
     assert_eq!(window.skill_findings("s1", "s3").unwrap(), None);
     assert!(window.skill_findings("s1", "nope").is_err());
+    // 7b.20 review finding 1: a fork with no transcript has nothing to show, not an error under
+    // its row; its sheet says why when the user opens it.
+    assert_eq!(window.skill_findings("s1", "s4").unwrap(), None);
+    assert!(window.open_skill("s1", "s4", None).is_err());
 }

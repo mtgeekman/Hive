@@ -396,9 +396,12 @@ function SkillFindings({ session, call, root }: { session: string; call: ToolCal
   const read = useHive((s) => s.readSkillFindings);
   const [open, toggle] = useOpen(session, `${call.id}#findings`, true);
   const ended = call.result !== null;
+  // A subagent's or a fork's own rows are drawn under `agent:<id>`, a page core holds no skill's
+  // fork for: only a session's own Skill rows ask (7b.20 review finding 1).
+  const asks = ended && !session.startsWith("agent:");
   useEffect(() => {
-    if (ended) read(session, call.id);
-  }, [ended, session, call.id, read]);
+    if (asks) read(session, call.id);
+  }, [asks, session, call.id, read]);
   if (!found) return null;
   if ("failed" in found) return <div className="tool-meta">{`Hive could not read what the skill's fork reported: ${found.failed}`}</div>;
   if (found.kind !== "findings") return null;

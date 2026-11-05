@@ -95,6 +95,15 @@ describe("item 196: a forked review's findings", () => {
     expect(await screen.findByText(/could not read what the skill's fork reported: The CLI wrote no transcript/)).toBeDefined();
   });
 
+  // 7b.20 review finding 1: a subagent's or fork's rows are drawn under `agent:<id>`, which core
+  // cannot look a skill's fork up in; asking would put an error under each Skill row there.
+  test("a Skill row in a subagent's transcript asks nothing", async () => {
+    answer(report);
+    render(<ToolRow session="agent:a09e" call={skillCall("k1")} root={null} />);
+    await act(async () => Promise.resolve());
+    expect(fake.calls.some((c) => c.startsWith("skillFindings"))).toBe(false);
+  });
+
   test("another tool's row asks nothing", async () => {
     render(<ToolRow session="s" call={{ ...skillCall("b1"), name: "Bash", subject: "ls" }} root={null} />);
     await act(async () => Promise.resolve());
