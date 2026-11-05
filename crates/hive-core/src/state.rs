@@ -1601,8 +1601,8 @@ impl Window {
 
     /// The findings a forked skill reported in its own transcript (item 196), which the
     /// conversation never shows: it holds only the Skill call. A fork's ReportFindings call, the
-    /// last when it made more than one; else a ```` ```json ```` list of findings in the fork's
-    /// last reply, as most forked reviews give them ([`crate::render::findings_in_text`]).
+    /// last when it made more than one; else a ```` ```json ```` list of findings in the newest
+    /// of the fork's replies that holds one, as most forked reviews give them ([`crate::render::findings_in_text`]).
     /// `None` for a skill run in the session (its report is a row of the conversation already)
     /// and for a fork that reported none. Reads the fork as its sheet does, without the state
     /// held.
@@ -1625,7 +1625,7 @@ impl Window {
             SkillView::Forked { page } => page,
         };
         let mut last = None;
-        let mut said = None;
+        let mut said = Vec::new();
         for item in &page.items {
             let ItemBody::Reply(reply) = &item.body else {
                 continue;
@@ -1639,7 +1639,7 @@ impl Window {
                 })
                 .collect();
             if !text.is_empty() {
-                said = Some(text.join("\n\n"));
+                said.push(text.join("\n\n"));
             }
             for block in &reply.blocks {
                 if let ReplyBlock::Tool(call) = block
@@ -1650,7 +1650,13 @@ impl Window {
                 }
             }
         }
-        Ok(last.or_else(|| said.as_deref().and_then(crate::render::findings_in_text)))
+        // The newest reply that holds findings: a closing word may follow them (7b.20 review
+        // finding 5).
+        Ok(last.or_else(|| {
+            said.iter()
+                .rev()
+                .find_map(|text| crate::render::findings_in_text(text))
+        }))
     }
 
     /// Session `session`'s background task `task`'s output, from byte `from` (or its end).

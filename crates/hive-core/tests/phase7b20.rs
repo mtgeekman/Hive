@@ -177,6 +177,9 @@ fn reviews(dir: &std::path::Path) -> Window {
             "Skill \"code-review\" completed (forked execution).",
             forked("gone"),
         ),
+        // A fork that gave its findings, then a closing word (the review's finding 5).
+        reply("a5", "r4", skill("s5")),
+        result("r5", "a5", "s5", "Forked.", forked("ag3")),
     ];
     let project = dir.join("claude/projects/E--p");
     let agents = project.join("s1/subagents");
@@ -219,6 +222,20 @@ fn reviews(dir: &std::path::Path) -> Window {
     ];
     let text: Vec<String> = wrote.into_iter().map(line).collect();
     fs::write(agents.join("agent-ag2.jsonl"), text.join("\n") + "\n").unwrap();
+    let closed = [
+        with(
+            base("user", "h1", None),
+            json!({"message": {"role": "user", "content": "Review."}}),
+        ),
+        reply("h2", "h1", json!([{"type": "text", "text": block}])),
+        reply(
+            "h3",
+            "h2",
+            json!([{"type": "text", "text": "Done. Findings above."}]),
+        ),
+    ];
+    let text: Vec<String> = closed.into_iter().map(line).collect();
+    fs::write(agents.join("agent-ag3.jsonl"), text.join("\n") + "\n").unwrap();
     let window = Window::new(State::open(
         ClaudeRoot::at(dir.join("claude")),
         &dir.join("Hive"),
@@ -259,4 +276,9 @@ fn a_forked_reviews_findings_come_from_its_report_or_else_from_its_json() {
     // its row; its sheet says why when the user opens it.
     assert_eq!(window.skill_findings("s1", "s4").unwrap(), None);
     assert!(window.open_skill("s1", "s4", None).is_err());
+    // 7b.20 review finding 5: the block is found in an earlier reply than the fork's last.
+    assert_eq!(
+        summaries(window.skill_findings("s1", "s5").unwrap()),
+        (None, vec!["From the text.".into(), "Second.".into()])
+    );
 }
