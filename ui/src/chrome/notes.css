@@ -845,3 +845,11 @@
   flex: 1 1 8em;
   min-width: 0;
 }
+
+/* Beside the diff, the editor fills the row's height, as it fills the pane without it; the skills
+   pane's own rule gives it `height: 0` for its column, so this one weighs as much and comes after
+   (the user's check of item 200). */
+.claude-md-pane .draft-split > .claude-md-edit,
+.claude-md-pane .draft-split > .claude-md-view {
+  height: auto;
+}
