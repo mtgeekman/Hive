@@ -69,9 +69,14 @@ bench:synthetic:
     paths: [bench-synthetic.json]
     expire_in: 30 days
 
+# Hive's two cargo jobs on MiniServer share one resource_group, so only one runs at a time across
+# pipelines. MiniServer runs two jobs at once (15.4 GiB): pushing main and a version tag together
+# ran two check:windows builds side by side and both failed out of memory (v0.6.0, 2026-11-05).
+# The group is per project, so another project's job may still run beside one of these.
 check:windows:
   stage: check
   tags: [miniserver, windows]
+  resource_group: miniserver-cargo
   variables:
     # Keep the cargo target dir between pipelines; a cold Tauri build on this mini PC is slow.
     # MiniServer has one volume shared with the OS, so the provisioning page covers pruning it.
@@ -102,6 +107,7 @@ check:windows:
 build:release:
   stage: package
   tags: [miniserver, windows]
+  resource_group: miniserver-cargo
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]/
   variables:
