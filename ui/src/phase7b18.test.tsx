@@ -291,7 +291,9 @@ describe("item 169: cleaning up sessions", () => {
 
 describe("item 176: the skills editor", () => {
   async function pane() {
-    act(() => useHive.setState({ skillsOpen: PROJECT, view: { kind: "session", project: PROJECT, session: "s" } }));
+    // The view first: a move to a place opens what that place kept (items 190, 193).
+    act(() => useHive.setState({ view: { kind: "session", project: PROJECT, session: "s" } }));
+    act(() => useHive.setState({ skillsOpen: PROJECT }));
     render(<SkillsPane project={PROJECT} name="p" />);
     return screen.findByRole("region", { name: "Skills for p" });
   }
@@ -506,7 +508,9 @@ describe("item 174: the CLAUDE.md pane's divider", () => {
   const share = (pane: HTMLElement) => pane.style.getPropertyValue("--claude-md-width");
 
   async function pane(px = 460) {
-    act(() => useHive.setState({ claudeMdOpen: PROJECT, view: { kind: "session", project: PROJECT, session: "s" } }));
+    // The view first: a move to a place opens what that place kept (items 190, 193).
+    act(() => useHive.setState({ view: { kind: "session", project: PROJECT, session: "s" } }));
+    act(() => useHive.setState({ claudeMdOpen: PROJECT }));
     render(
       <div>
         <main />

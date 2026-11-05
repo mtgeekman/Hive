@@ -80,7 +80,9 @@ describe("finding 3: a move that went only part of the way", () => {
 describe("finding 4: a CLAUDE.md card accepted over the skills pane", () => {
   test("the two panes do not both count as open", async () => {
     await useHive.getState().start();
-    act(() => useHive.setState({ skillsOpen: PROJECT, view: { kind: "session", project: PROJECT, session: "s" } }));
+    // The view first: a move to a place opens what that place kept (items 190, 193).
+    act(() => useHive.setState({ view: { kind: "session", project: PROJECT, session: "s" } }));
+    act(() => useHive.setState({ skillsOpen: PROJECT }));
     act(() => fake.emitClaudeMdEdit({ project: PROJECT, file: "project", text: "from a card" }));
     expect(useHive.getState().claudeMdOpen).toBe(PROJECT);
     expect(useHive.getState().skillsOpen).toBeNull();
@@ -127,7 +129,9 @@ describe("finding 9: the skills pane and the Focus view", () => {
 
 describe("finding 6: a skill's file changed on disk", () => {
   async function refused() {
-    act(() => useHive.setState({ skillsOpen: PROJECT, view: { kind: "session", project: PROJECT, session: "s" } }));
+    // The view first: a move to a place opens what that place kept (items 190, 193).
+    act(() => useHive.setState({ view: { kind: "session", project: PROJECT, session: "s" } }));
+    act(() => useHive.setState({ skillsOpen: PROJECT }));
     render(<SkillsPane project={PROJECT} name="p" />);
     const region = await screen.findByRole("region", { name: "Skills for p" });
     fireEvent.click(await within(region).findByRole("button", { name: "style" }));

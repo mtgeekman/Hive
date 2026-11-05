@@ -164,6 +164,17 @@ export function viewProject(view: View): string | null {
   return view.kind === "hive" ? null : view.project;
 }
 
+/** What a place keeps open while the user is elsewhere (items 190, 193). */
+export type Kept = { dock: boolean; pane: "claudeMd" | "skills" | null };
+
+/**
+ * Where a view keeps its terminal, CLAUDE.md editor and skills pane open or closed (items 190,
+ * 193): a session for itself, a project's Focus view for itself; the hive keeps none.
+ */
+export function placeOf(view: View): string | null {
+  return view.kind === "session" ? `session:${view.session}` : view.kind === "focus" ? `focus:${view.project}` : null;
+}
+
 /** The key a payload or patch is kept under: its session and where it is on disk. */
 /** The cards that have typed their line: a run not yet typed, about to be replaced or dropped, has not. */
 function withoutPending(state: Pick<HiveStore, "terminalRun" | "typedCards">): Record<string, true> {
@@ -337,8 +348,13 @@ export type HiveStore = {
   glossaryOpen: boolean;
   /** Each project's terminal this run, by project key, as the shell last told. */
   terminals: Record<string, TerminalInfo>;
-  /** The terminal dock under the chat and the Focus view is open; for the run only. */
+  /**
+   * The terminal dock under the chat and the Focus view is open, in the view showing; for the run
+   * only. Each other place's is in `kept`.
+   */
   dockOpen: boolean;
+  /** What each place the user left keeps open, by `placeOf`, for the run (items 190, 193). */
+  kept: Record<string, Kept>;
   dockHeight: number;
   /**
    * Counts the times the dock's key opened the dock: each asks it to start the project's terminal
@@ -1335,6 +1351,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     glossaryOpen: true,
     terminals: {},
     dockOpen: false,
+    kept: {},
     dockHeight: DOCK_HEIGHT,
     terminalAsked: 0,
     terminalRun: null,
@@ -1446,10 +1463,32 @@ export const useHive = create<HiveStore>()((set, get) => {
           useHive.subscribe((now, before) => {
             if (now.notesOpen !== null && now.view !== before.view && viewProject(now.view) !== now.notesOpen) set({ notesOpen: null });
             if (now.commandsOpen !== null && now.view !== before.view && viewProject(now.view) !== now.commandsOpen) set({ commandsOpen: null });
-            // It asks nothing here: what it held waits for the project's next visit.
-            if (now.claudeMdOpen !== null && now.view !== before.view && viewProject(now.view) !== now.claudeMdOpen) set({ claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false });
-            // The skills pane stands only beside a session of its project; what it held waits too.
-            if (now.skillsOpen !== null && now.view !== before.view && (now.view.kind !== "session" || viewProject(now.view) !== now.skillsOpen)) set({ skillsOpen: null, skillsDirty: false, skillsLeaving: false });
+            // The terminal, the CLAUDE.md editor and the skills pane are each place's own (items
+            // 190, 193): what the place left had open is kept, and the place shown gets back what
+            // it had, or nothing. Leaving asks nothing: an editor's unsaved text waits in its
+            // `away` for the pane's return. The skills pane stands only beside a session.
+            const from = placeOf(before.view);
+            const to = placeOf(now.view);
+            if (now.view !== before.view && from !== to) {
+              const left = viewProject(before.view);
+              const kept = { ...now.kept };
+              if (from !== null) {
+                const pane = now.claudeMdOpen !== null && now.claudeMdOpen === left ? "claudeMd" : now.skillsOpen !== null && now.skillsOpen === left ? "skills" : null;
+                kept[from] = { dock: now.dockOpen, pane };
+              }
+              const back = to === null ? undefined : kept[to];
+              const project = viewProject(now.view);
+              set({
+                kept,
+                dockOpen: back?.dock ?? false,
+                claudeMdOpen: back?.pane === "claudeMd" ? project : null,
+                claudeMdDirty: false,
+                claudeMdLeaving: false,
+                skillsOpen: back?.pane === "skills" && now.view.kind === "session" ? project : null,
+                skillsDirty: false,
+                skillsLeaving: false,
+              });
+            }
             // So does a context list's dialog, with its session.
             if (now.contextList !== null && now.view !== before.view && (now.view.kind !== "session" || now.view.session !== now.contextList.session)) set({ contextList: null });
             // The clean-up dialog goes with its project, or it would hold the next one's preview hidden.
