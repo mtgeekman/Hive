@@ -1452,10 +1452,12 @@ impl State {
         let mut shown = Vec::new();
         let mut present = Vec::new();
         let mut each = Vec::new();
+        let mut skipped = false;
         for key in keys {
             // A project hidden or gone since the set opened leaves it; the others still show
             // (7b.21 review finding 2).
             let Ok(tile) = self.tile(key) else {
+                skipped = true;
                 continue;
             };
             let (on, _) = focus::shown(&tile.sessions);
@@ -1480,6 +1482,11 @@ impl State {
         let mut placement = focus::place(&ids, &stored);
         if let Some((id, cell)) = moving {
             placement = focus::moved(&placement, id, cell)?;
+        }
+        // A project skipped here keeps its sessions' cells, which this view cannot tell from a
+        // gone session's, so it comes back to where the user put it (7b.21 re-review).
+        if skipped {
+            present.extend(stored.keys().cloned());
         }
         let present: Vec<&str> = present.iter().map(String::as_str).collect();
         let cells = focus::stored_after(&placement, &stored, &present);

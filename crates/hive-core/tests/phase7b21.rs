@@ -441,3 +441,39 @@ fn a_dropped_region_leaves_nothing_under_its_id() {
         "no Focus set cells under it: {layout}"
     );
 }
+
+/// 7b.21 re-review: a project hidden from a set keeps its sessions' cells there, so it comes back
+/// to where the user put it.
+#[test]
+fn a_project_hidden_from_a_set_comes_back_to_its_cells() {
+    use hive_core::layout::Cell;
+    let r = Root::new();
+    let (a, b) = with_projects(&r);
+    let mut state = r.open();
+    let keys = vec![a.clone(), b.clone()];
+    let set = state.focus_set_plan(&keys, None).unwrap().read();
+    let b_session = set
+        .sessions
+        .iter()
+        .find(|s| s.project == b)
+        .unwrap()
+        .summary
+        .id
+        .clone();
+    let to = Cell { q: 3, r: 0 };
+    state
+        .place_set_session(&keys, None, &b_session, to)
+        .unwrap();
+    state.set_hidden(&b, true);
+    state.focus_set_plan(&keys, None).unwrap();
+    state.set_hidden(&b, false);
+    let back = state.focus_set_plan(&keys, None).unwrap().read();
+    assert!(
+        back.placement
+            .cells
+            .iter()
+            .any(|c| c.session == b_session && c.cell == to),
+        "{:?}",
+        back.placement.cells
+    );
+}
