@@ -259,6 +259,9 @@ export function FocusView({ project }: { project: string }) {
                   if (!cell) return null;
                   const moving = dragging?.session === v.summary.id;
                   const at = moving ? { x: dragging.x, y: dragging.y } : center(cell);
+                  // The ring holds subagents only: skills, a forked one too, and background shells
+                  // are listed in the details panel (item 209).
+                  const agents = v.jobs.filter((j) => j.kind === "agent");
                   return (
                     <Cluster
                       key={v.summary.id}
@@ -266,8 +269,8 @@ export function FocusView({ project }: { project: string }) {
                       hue={tile.hue}
                       tone={v.tone}
                       label={v.label}
-                      slots={ring(v.jobs, v.up, v.working)}
-                      jobs={v.jobs.length}
+                      slots={ring(agents, v.up, v.working)}
+                      jobs={agents.length}
                       selected={v.summary.id === selectedId}
                       dragging={moving}
                       left={Math.round(at.x - CLUSTER / 2)}

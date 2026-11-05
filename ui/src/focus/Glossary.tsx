@@ -43,7 +43,7 @@ export function Glossary() {
             A skill Claude loaded, like doc-reconcile or code-review. Most run in the session itself and end with their turn; one that forks runs as a subagent and ends with it.
           </Entry>
           <Entry name="Subagent" hex={<Hex className="kind"><JobIcon kind="agent" /></Hex>}>
-            A helper agent Claude started for one focused job, like Explore mapping callers before a refactor.
+            A helper agent Claude started for one focused job, like Explore mapping callers before a refactor. Only subagents sit in the ring; skills and background shells are listed in the details panel.
           </Entry>
           <Entry name="Background shell" hex={<Hex className="kind"><JobIcon kind="shell" /></Hex>}>
             A command left running in the background, or a Monitor watching one, like a test watcher.
@@ -64,7 +64,7 @@ export function Glossary() {
             Ended without finishing: stopped, or its process ended before it reported.
           </Entry>
           <Entry name="Open slot, or more" hex={<Hex className="more">+2</Hex>}>
-            Six side jobs fit around a session. With more, the last slot counts the rest, and the details panel lists them all.
+            Six subagents fit around a session. With more, the last slot counts the rest, and the details panel lists every side job.
           </Entry>
         </div>
         <div className="glossary-column">

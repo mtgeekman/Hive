@@ -116,7 +116,7 @@ export function Details({ project, summary, facts, problem, jobs, live, tone, la
             ))}
           </ul>
         ) : (
-          <p className="panel-empty">No side jobs. Skills, subagents and background shells this session starts appear in its ring.</p>
+          <p className="panel-empty">No side jobs. Skills, subagents and background shells this session starts appear here, and its subagents in its ring.</p>
         )}
         {shown.length < jobs.length && (
           <button type="button" className="panel-more" onClick={() => setAll(true)}>

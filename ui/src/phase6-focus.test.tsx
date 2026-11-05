@@ -75,23 +75,23 @@ describe("the Focus view", () => {
     await screen.findByRole("heading", { name: "delta-api", level: 1 });
   });
 
-  test("each session shows its side jobs by kind and state, and more than six as +N", async () => {
+  // Since 7b.21 item 209 the ring holds subagents only; phase7b21-focus-ring.test.tsx pins that.
+  test("each session shows its subagents by state, and more than six as +N", async () => {
     await focus("ember");
-    // The fake's sessions: s0 a skill, a done subagent and a shell; s4 eight jobs.
+    // The fake's sessions: s0 a skill, a done subagent and a shell; s4 a skill and seven subagents.
     expect(ring("ember session 1")).toEqual([
-      "done:doc-reconcile · done",
       "done:Explore · done · 1m",
-      "stopped:cargo test --watch · stopped",
+      "open:Open slot",
+      "open:Open slot",
       "open:Open slot",
       "open:Open slot",
       "open:Open slot",
     ]);
     const five = ring("ember session 5");
-    expect(five[0]).toBe("failed:test-prune · failed");
-    expect(five.slice(1, 5).every((h) => h.startsWith("done:general-purpose"))).toBe(true);
-    expect(five[5]).toBe("more:3 more side jobs; the panel lists them all");
-    expect(within(await core("ember session 5")).getByText("8 side jobs")).toBeDefined();
-    expect(within(await core("ember session 3")).getByText("no side jobs")).toBeDefined();
+    expect(five.slice(0, 5).every((h) => h.startsWith("done:general-purpose"))).toBe(true);
+    expect(five[5]).toBe("more:2 more subagents; the panel lists every side job");
+    expect(within(await core("ember session 5")).getByText("7 subagents")).toBeDefined();
+    expect(within(await core("ember session 3")).getByText("no subagents")).toBeDefined();
   });
 
   test("a session running in another window shows its jobs running, and is followed", async () => {
@@ -99,10 +99,13 @@ describe("the Focus view", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await focus("atlas");
     expect(within(await core("atlas session 1")).getByText(/Running elsewhere/)).toBeDefined();
-    expect(ring("atlas session 1").slice(0, 2)).toEqual([
-      expect.stringMatching(/^running:doc-reconcile · running · 3m/),
-      expect.stringMatching(/^running:cargo test --watch · running · 9m/),
-    ]);
+    // Its skill and its shell are listed running in the details panel; the ring holds only its
+    // subagent, which is done (7b.21 item 209).
+    const states = [...panel().querySelectorAll(".focus-job-line")].map((l) => l.textContent);
+    expect(states).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^doc-reconcilerunning · 3m/), expect.stringMatching(/^cargo test --watchrunning · 9m/)]),
+    );
+    expect(ring("atlas session 1")[0]).toBe("done:Explore · done · 1m");
     expect(calls("followSession ")).toEqual([]);
     await act(async () => {
       vi.advanceTimersByTime(FOLLOW_EVERY_MS);

@@ -29,6 +29,7 @@ type Props = {
   tone: SessionTone;
   label: string;
   slots: Slot[];
+  /** How many subagents the session started: the ring's own count (item 209). */
   jobs: number;
   selected: boolean;
   dragging: boolean;
@@ -89,7 +90,7 @@ function RingHex({ slot, index, now }: { slot: Slot; index: number; now: number 
   if (slot.kind === "open") return <span className="ring-hex open hex" style={style} aria-hidden="true" title="Open slot" />;
   if (slot.kind === "more") {
     return (
-      <span className="ring-hex more hex" style={style} aria-hidden="true" title={`${slot.count} more side jobs; the panel lists them all`}>
+      <span className="ring-hex more hex" style={style} aria-hidden="true" title={`${slot.count} more subagents; the panel lists every side job`}>
         <span className="ring-fill hex">+{slot.count}</span>
       </span>
     );
@@ -115,7 +116,7 @@ export const Cluster = memo(function Cluster({ summary, hue, tone, label, slots,
   const name = sessionName(summary);
   const when = ago(summary.modifiedMs, now);
   const aria =
-    `${name}, ${label}, ${plural(jobs, "side job", "side jobs")}` +
+    `${name}, ${label}, ${plural(jobs, "subagent", "subagents")}` +
     `. Enter selects it, a double click opens its chat; Shift and the arrow keys move it.`;
   return (
     <div className={`cluster${dragging ? " dragging" : ""}`} style={{ left, top }}>
@@ -151,7 +152,7 @@ export const Cluster = memo(function Cluster({ summary, hue, tone, label, slots,
             <span className={`status-dot${tone === "running" ? " pulse" : ""}`} />
             {label} · {when}
           </span>
-          <span className="core-jobs mono">{jobs > 0 ? plural(jobs, "side job", "side jobs") : "no side jobs"}</span>
+          <span className="core-jobs mono">{jobs > 0 ? plural(jobs, "subagent", "subagents") : "no subagents"}</span>
         </span>
       </button>
     </div>
