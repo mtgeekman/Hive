@@ -235,16 +235,60 @@ export const Markdown = memo(function Markdown({
   /** Runs of `text` to mark as changed (item 199), by offset; never with `kept`. */
   marks?: readonly Range[];
 }) {
+  // Front matter (a skill's or an agent's) shows as its text: Markdown would read its closing
+  // `---` under the lines before it as a heading's underline (the user's check of item 200).
+  const head = frontMatterLength(text);
+  const body = head > 0 ? text.slice(head) : text;
+  const bodyMarks = marks?.flatMap(([s, e]) => (e <= head ? [] : [[Math.max(s, head) - head, e - head] as const]));
   let parsed: ReactElement;
-  if (kept) parsed = parsedOf(text);
-  else if (marks && marks.length > 0) parsed = parseMarkdown({ children: text, remarkPlugins: plugins, rehypePlugins: [[markRuns, { text, marks }]], components });
-  else parsed = parseMarkdown({ children: text, remarkPlugins: plugins, components });
+  if (kept && head === 0) parsed = parsedOf(text);
+  else if (bodyMarks && bodyMarks.length > 0) parsed = parseMarkdown({ children: body, remarkPlugins: plugins, rehypePlugins: [[markRuns, { text: body, marks: bodyMarks }]], components });
+  else parsed = parseMarkdown({ children: body, remarkPlugins: plugins, components });
   return (
     <div className="markdown">
+      {head > 0 && <FrontMatter text={text.slice(0, head).replace(/\n+$/, "")} marks={marks ?? []} />}
       <RunIn.Provider value={runIn}>{parsed}</RunIn.Provider>
     </div>
   );
 });
+
+/**
+ * How many characters of `text` its front matter takes, the line break after it included: a first
+ * line `---`, lines of `key: value` (or their continuations), and a closing `---`; 0 when none.
+ */
+export function frontMatterLength(text: string): number {
+  if (!text.startsWith("---\n") && !text.startsWith("---\r\n")) return 0;
+  const lines = text.split("\n");
+  if (!/^[A-Za-z_][\w-]*\s*:/.test(lines[1] ?? "")) return 0;
+  let at = lines[0]!.length + 1;
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.replace(/\r$/, "") === "---") return Math.min(text.length, at + line.length + 1);
+    at += line.length + 1;
+  }
+  return 0;
+}
+
+/** Front matter as written, the changed runs in it marked. */
+function FrontMatter({ text, marks }: { text: string; marks: readonly Range[] }) {
+  const parts: ReactElement[] = [];
+  let at = 0;
+  for (const [s, e] of marks) {
+    if (s >= text.length) break;
+    const from = Math.max(s, at);
+    const to = Math.min(e, text.length);
+    if (to <= from) continue;
+    if (from > at) parts.push(<span key={`t${at}`}>{text.slice(at, from)}</span>);
+    parts.push(
+      <mark key={`m${from}`} className="diff-word">
+        {text.slice(from, to)}
+      </mark>,
+    );
+    at = to;
+  }
+  if (at < text.length) parts.push(<span key={`t${at}`}>{text.slice(at)}</span>);
+  return <pre className="front-matter mono">{parts}</pre>;
+}
 
 /** A run of a Markdown text, from its first character's offset to past its last. */
 type Range = readonly [number, number];
