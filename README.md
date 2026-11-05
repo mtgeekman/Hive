@@ -19,12 +19,12 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 ![A session in the chat: the conversation, a permission card asking to run cargo test, and a right panel with the session's side jobs, tool calls and changed files](.github/assets/chat.png)
 
 - **Permission cards** with Deny, Allow once and Always allow, and **Stop** whenever you need it.
-- **Side jobs** (subagents and skills) listed beside the conversation, each opening to show what it did; a background shell's output opens from its row.
+- **Side jobs** (subagents and skills) listed beside the conversation, each opening to show what it did, also from its row in the conversation; a background shell's output opens from its row.
 - **Resume or fork** any session, and pick the model, effort and permission mode from the message box. New sessions start on the model and effort you set in Settings.
 - **Search the whole session** with `Ctrl+F`, not only the rows on screen, even in transcripts hundreds of megabytes long.
 - **Attachments**: drop or paste files and images on the message box, each image shown as itself. A long paste becomes an attachment you can open again from the conversation.
 - **A time on every message and tool call**, with the date when it isn't today.
-- **Your plan's usage limits** in the top bar, and a breakdown of what fills the context, each list of skills, memory files, MCP tools and agents a click from its whole, with a filter.
+- **Your plan's usage limits** in the top bar, and a breakdown of what fills the context, each list of skills, memory files, MCP tools and agents a click from its whole, with a filter. Past a context size you set, Hive suggests Compact.
 
 ### Questions you can answer properly
 
@@ -52,18 +52,18 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 
 ### And also
 
-- **A built-in terminal** for each project, on `` Ctrl+` ``.
+- **A built-in terminal** for each project, on `` Ctrl+` ``. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
 - **Run on a code block** in a reply: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
-- **A CLAUDE.md editor** beside a session, with token estimates and undo. Optimize asks the session to tighten the file, in words you can change in Settings, and its changes come back as cards.
-- **A skills editor** beside a session: your global and project skills, every file in them, with syntax colours. A plugin's skills are read-only. Sessions can read them and propose changes as cards.
+- **A CLAUDE.md editor** beside a session, with token estimates and undo. Optimize asks the session to tighten the file, in words you can change in Settings, and its changes come back as cards, each with the session's summary and a marked diff, formatted or raw.
+- **A skills editor** beside a session: your global and project skills, every file in them, with syntax colours. A plugin's skills are read-only. Sessions can read them and propose changes as cards, shown the same way.
 - **Clean up old sessions**: move one, or all those older than a month, to the Recycle Bin, where you can restore them.
-- **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known.
+- **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known. A review run as a forked skill shows its findings under its row, a click away.
 - **A file browser** in the right panel: a Markdown file opens formatted, and a right click opens a file or folder in Explorer or copies its path.
 - **Spend per project**, and a **daily goal** on the 7-day limit.
 - **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. Sites other than your own machine need your approval on a card.
 - **Project notes and a wiki link**, which sessions can read, and can change only if you accept.
 - **Remote Control** for a session Hive runs, so you can carry on from your phone. A permission you answer there clears from Hive at once.
-- **A settings page** for the conversation's font, size and background, the terminal's key and more.
+- **A settings page** for the conversation's font, size, width and background, the terminal's key and more.
 
 ## How it treats your data
 
@@ -79,10 +79,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 481 ms | 800 ms |
-| Switching view | 44 ms | 50 ms |
-| Opening a session, to its newest row | 127 ms | 300 ms |
-| Memory with 10 sessions open | 233 MB | 400 MB |
+| Launch to interactive | 454 ms | 800 ms |
+| Switching view | 39 ms | 50 ms |
+| Opening a session, to its newest row | 124 ms | 300 ms |
+| Memory with 10 sessions open | 240 MB | 400 MB |
 
 ## Getting started
 
