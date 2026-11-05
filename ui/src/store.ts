@@ -469,9 +469,10 @@ export type HiveStore = {
   openSkill(session: string, job: string, from: number | null): Promise<SkillShown>;
   /**
    * What each forked skill's fork reported (item 196), by `skillKey`: its findings, `null` for
-   * none (or not yet answered), or why it could not be read. Asked once a run.
+   * none, `"reading"` until core answers, or why it could not be read. Asked once a run, and
+   * only on the user's click: never as a row is drawn, which a view switch does (pillar 2).
    */
-  skillFindings: Record<string, ToolDetail | null | { failed: string }>;
+  skillFindings: Record<string, ToolDetail | null | "reading" | { failed: string }>;
   readSkillFindings(session: string, job: string): void;
   /** The image opened whole over the window, if any. */
   image: ViewedImage | null;
@@ -1848,8 +1849,8 @@ export const useHive = create<HiveStore>()((set, get) => {
     readSkillFindings(session, job) {
       const key = skillKey(session, job);
       if (key in get().skillFindings) return;
-      const put = (value: ToolDetail | null | { failed: string }) => set({ skillFindings: { ...get().skillFindings, [key]: value } });
-      put(null);
+      const put = (value: ToolDetail | null | "reading" | { failed: string }) => set({ skillFindings: { ...get().skillFindings, [key]: value } });
+      put("reading");
       ipc()
         .skillFindings(session, job)
         .then(put, (e: unknown) => put({ failed: errorText(e) }));

@@ -850,3 +850,11 @@ button.finding-file {
 .skill-findings {
   border-top: 1px solid var(--hairline);
 }
+
+.skill-findings-ask {
+  margin: 4px 12px 6px;
+}
+
+.tool-meta.skill-findings {
+  padding: 4px 12px 6px;
+}

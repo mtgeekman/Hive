@@ -5,7 +5,7 @@
 // look, and Open shows the call whole in the inspector (Phase 7b.2, decided 2026-10-23); on an
 // agent's or a skill's row, Open shows the side job, whose page reaches the call (item 185).
 
-import { createContext, memo, type ReactNode, useContext, useEffect } from "react";
+import { createContext, memo, type ReactNode, useContext } from "react";
 import { Tip } from "../chrome/Tip";
 import type { Finding, SideJob, ToolCall, ToolDetail } from "../generated/core";
 import { processRuns, rowKey, skillKey, sourceKey, useHive } from "../store";
@@ -388,22 +388,32 @@ function FindingsList({ session, id, detail, root }: { session: string; id: stri
 
 /**
  * What a forked skill's fork reported (item 196): a review run in a fork reports out of the
- * conversation, which holds only its Skill call, so its findings show under that call's row.
+ * conversation, which holds only its Skill call, so its findings show under that call's row. Read
+ * on the user's click, never as the row is drawn: a view switch draws it, and reading the fork
+ * then parsed a transcript on a switch (pillar 2; the launch bench, decided 2026-11-04).
  */
 function SkillFindings({ session, call, root }: { session: string; call: ToolCall; root: string | null }) {
   const key = skillKey(session, call.id);
   const found = useHive((s) => s.skillFindings[key]);
   const read = useHive((s) => s.readSkillFindings);
   const [open, toggle] = useOpen(session, `${call.id}#findings`, true);
-  const ended = call.result !== null;
   // A subagent's or a fork's own rows are drawn under `agent:<id>`, a page core holds no skill's
-  // fork for: only a session's own Skill rows ask (7b.20 review finding 1).
-  const asks = ended && !session.startsWith("agent:");
-  useEffect(() => {
-    if (asks) read(session, call.id);
-  }, [asks, session, call.id, read]);
-  if (!found) return null;
-  if ("failed" in found) return <div className="tool-meta">{`Hive could not read what the skill's fork reported: ${found.failed}`}</div>;
+  // fork for: only a session's own Skill rows offer it (7b.20 review finding 1).
+  if (call.result === null || session.startsWith("agent:")) return null;
+  if (found === undefined) {
+    return (
+      <div className="skill-findings">
+        <Tip text="Read what the skill's fork reported, if it reported findings">
+          <button type="button" className="panel-more skill-findings-ask" onClick={() => read(session, call.id)}>
+            Findings
+          </button>
+        </Tip>
+      </div>
+    );
+  }
+  if (found === "reading") return <div className="tool-meta skill-findings">Reading the fork{"\u2026"}</div>;
+  if (found === null) return <div className="tool-meta skill-findings">The skill's fork reported no findings.</div>;
+  if ("failed" in found) return <div className="tool-meta skill-findings">{`Hive could not read what the skill's fork reported: ${found.failed}`}</div>;
   if (found.kind !== "findings") return null;
   const count = found.findings.length + found.leftOut;
   return (

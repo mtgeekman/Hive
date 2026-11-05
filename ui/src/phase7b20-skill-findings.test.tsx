@@ -1,5 +1,7 @@
 // Phase 7b.20 item 196: a review run as a forked skill reports in its fork, out of the
-// conversation, so its findings show under the Skill call's row.
+// conversation, so its findings show under the Skill call's row, read when the user asks: a view
+// switch draws the row, and reading the fork then would parse a transcript on a switch (pillar 2;
+// the launch bench caught it, decided 2026-11-04).
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -52,61 +54,73 @@ function answer(detail: ToolDetail | null | Error) {
   };
 }
 
+const asked = () => fake.calls.filter((c) => c.startsWith("skillFindings"));
+const settle = () => act(async () => Promise.resolve());
+
 describe("item 196: a forked review's findings", () => {
-  test("show under the Skill row, numbered, each opening onto the rest", async () => {
+  test("are read only when asked, then show under the Skill row, numbered", async () => {
     answer(report);
     render(<ToolRow session="s" call={skillCall("k1")} root="E:\\ActionPrint" />);
+    await settle();
+    // Drawing the row reads nothing: a view switch draws it.
+    expect(asked()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Findings" }));
     const head = await screen.findByRole("button", { name: /Review\s+2 findings/ });
     expect(head.getAttribute("aria-expanded")).toBe("true");
     const list = document.querySelector(".skill-findings ol.findings") as HTMLElement;
     expect(within(list).getAllByRole("listitem").length).toBe(2);
     expect(list.textContent).toContain("tests/test_phase27_ctrl_c.py:54");
-    expect(list.textContent).toContain("The test never goes through the CLI's real entry path.");
+    expect(screen.queryByRole("button", { name: "Findings" })).toBeNull();
     // The row keeps its Open, to the skill's page.
     expect(screen.getByRole("button", { name: "See what code-review did" })).toBeDefined();
     fireEvent.click(head);
     expect(document.querySelector(".skill-findings ol.findings")).toBeNull();
   });
 
-  test("are asked once a run, however often the row is drawn", async () => {
+  test("once read, show again when the row is drawn again, with no second read", async () => {
     answer(report);
     const view = render(<ToolRow session="s" call={skillCall("k1")} root={null} />);
+    fireEvent.click(screen.getByRole("button", { name: "Findings" }));
     await screen.findByRole("button", { name: /Review/ });
     view.unmount();
     render(<ToolRow session="s" call={skillCall("k1")} root={null} />);
-    await screen.findByRole("button", { name: /Review/ });
-    expect(fake.calls.filter((c) => c === "skillFindings s k1")).toHaveLength(1);
+    expect(await screen.findByRole("button", { name: /Review/ })).toBeDefined();
+    expect(asked()).toEqual(["skillFindings s k1"]);
   });
 
-  test("a skill with none, or still running, shows nothing more", async () => {
+  test("a fork that reported none says so once asked", async () => {
     answer(null);
     render(<ToolRow session="s" call={skillCall("k1")} root={null} />);
-    await waitFor(() => expect(fake.calls).toContain("skillFindings s k1"));
+    fireEvent.click(screen.getByRole("button", { name: "Findings" }));
+    expect(await screen.findByText("The skill's fork reported no findings.")).toBeDefined();
     expect(screen.queryByRole("button", { name: /Review/ })).toBeNull();
-    cleanup();
-    render(<ToolRow session="s" call={skillCall("k2", false)} root={null} />);
-    await act(async () => Promise.resolve());
-    expect(fake.calls).not.toContain("skillFindings s k2");
   });
 
   test("a fork that could not be read says why", async () => {
-    answer(new Error("The CLI wrote no transcript for this skill's fork."));
+    answer(new Error("cannot open the fork"));
     render(<ToolRow session="s" call={skillCall("k1")} root={null} />);
-    expect(await screen.findByText(/could not read what the skill's fork reported: The CLI wrote no transcript/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Findings" }));
+    expect(await screen.findByText(/could not read what the skill's fork reported: cannot open the fork/)).toBeDefined();
+  });
+
+  test("a skill still running offers nothing yet", async () => {
+    render(<ToolRow session="s" call={skillCall("k2", false)} root={null} />);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Findings" })).toBeNull();
   });
 
   // 7b.20 review finding 1: a subagent's or fork's rows are drawn under `agent:<id>`, which core
-  // cannot look a skill's fork up in; asking would put an error under each Skill row there.
-  test("a Skill row in a subagent's transcript asks nothing", async () => {
-    answer(report);
+  // cannot look a skill's fork up in.
+  test("a Skill row in a subagent's transcript offers nothing", async () => {
     render(<ToolRow session="agent:a09e" call={skillCall("k1")} root={null} />);
-    await act(async () => Promise.resolve());
-    expect(fake.calls.some((c) => c.startsWith("skillFindings"))).toBe(false);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Findings" })).toBeNull();
   });
 
-  test("another tool's row asks nothing", async () => {
+  test("another tool's row offers nothing", async () => {
     render(<ToolRow session="s" call={{ ...skillCall("b1"), name: "Bash", subject: "ls" }} root={null} />);
-    await act(async () => Promise.resolve());
-    expect(fake.calls.some((c) => c.startsWith("skillFindings"))).toBe(false);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Findings" })).toBeNull();
+    await waitFor(() => expect(asked()).toEqual([]));
   });
 });
