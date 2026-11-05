@@ -30,7 +30,7 @@ afterEach(() => {
 
 describe("a reply's Markdown is parsed once, not on each switch", () => {
   test("drawn again after its row was taken away, it is not parsed again", () => {
-    const text = "A **reply** with `code` and a [link](https://example.com).\n\n- one\n- two";
+    const text = "A **reply** with `code` and a [link](notes.md).\n\n- one\n- two";
     const first = render(<Markdown text={text} kept />);
     const html = first.container.innerHTML;
     first.unmount();
