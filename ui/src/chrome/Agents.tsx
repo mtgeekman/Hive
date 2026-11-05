@@ -232,7 +232,9 @@ function Editor({ project, name }: { project: string; name: string }) {
       setMaking({ ...making, problem: "A name of lowercase letters, digits and hyphens, at most 64." });
       return;
     }
-    if (agents?.some((a) => a.scope === making.scope && a.name === wanted)) {
+    // Saved, or made here and not saved yet: either holds the name (7b.21 review finding 6).
+    const taken = (o: { scope: string; name: string }) => o.scope === making.scope && o.name === wanted;
+    if (agents?.some(taken) || Object.values(files).some((o) => taken(o.file))) {
       setMaking({ ...making, problem: `There is already an agent ${wanted} there.` });
       return;
     }
@@ -365,7 +367,7 @@ function Editor({ project, name }: { project: string; name: string }) {
                   open.problem === null && <p className="notes-empty">Reading the agent{"…"}</p>
                 ) : formatted ? (
                   <div className="claude-md-view">
-                    <Markdown text={open.draft} />
+                    <Markdown text={open.draft} frontMatter />
                   </div>
                 ) : (
                   <div className="claude-md-edit">

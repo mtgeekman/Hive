@@ -393,7 +393,7 @@ function Editor({ project, name }: { project: string; name: string }) {
                 open.problem === null && <p className="notes-empty">Reading the file{"…"}</p>
               ) : formatted ? (
                 <div className="claude-md-view">
-                  <Markdown text={open.draft} />
+                  <Markdown text={open.draft} frontMatter />
                 </div>
               ) : (
                 <div className="claude-md-edit">

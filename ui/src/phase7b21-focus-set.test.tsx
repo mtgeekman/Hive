@@ -37,7 +37,7 @@ async function withGroup() {
 
 async function focusPair() {
   const nav = await withGroup();
-  fireEvent.contextMenu(within(nav).getByRole("button", { name: "Pair, 2 projects" }));
+  fireEvent.contextMenu(within(nav).getByRole("button", { name: /^Pair, 2 projects/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Focus this group" }));
   await screen.findByRole("heading", { name: "Pair", level: 1 });
   await waitFor(() => expect(cores().length).toBe(5));

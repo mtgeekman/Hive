@@ -168,7 +168,9 @@ export function Rail({ current = null, home = false }: { current?: string | null
     if (!drag || drag.pointerId !== e.pointerId) return;
     if (!drag.moved && Math.abs(e.clientY - drag.startY) < DRAG_THRESHOLD) return;
     const nav = e.currentTarget.closest("nav");
-    const into = headAt(nav, e.clientY, drag.key);
+    // A pinned project moves among the pins; a drop on a heading puts only an unpinned one into a
+    // group (7b.21 review finding 5), since a pinned project shows in Pinned alone.
+    const into = drag.pinned ? undefined : headAt(nav, e.clientY, drag.key);
     const before = drag.pinned && into === undefined ? pinDrop(pinnedItems(nav), e.clientY) : undefined;
     if (!drag.moved || before !== drag.before || into !== drag.into) setDrag({ ...drag, moved: true, before, into });
   };
@@ -261,6 +263,13 @@ export function Rail({ current = null, home = false }: { current?: string | null
     const tiles = b.tiles.filter(matches);
     if (filter.trim() !== "" && tiles.length === 0) return null;
     const count = `${b.tiles.length} project${b.tiles.length === 1 ? "" : "s"}`;
+    // What its projects are doing shows on its heading, so a folded group hides no project that
+    // needs the user or runs (7b.21 review finding 1).
+    const alive = (t: Tile) => t.live > 0 || (subs.get(t.key) ?? []).some((s) => s.live > 0);
+    const needs = b.tiles.filter((t) => waiting.has(t.key) || (subs.get(t.key) ?? []).some((s) => waiting.has(s.key))).length;
+    const running = b.tiles.filter(alive).length;
+    const busy = b.tiles.some((t) => t.busy > 0);
+    const state = needs > 0 ? `${needs} needs you` : running > 0 ? `${running} live` : null;
     return (
       <div key={b.id} className="rail-block" role="group" aria-label={b.name}>
         <Tip text={open ? "" : `${b.name}, ${count}`}>
@@ -269,7 +278,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
             className={`rail-item rail-group-head${drag?.into === b.id ? " drop-into" : ""}${drag?.moved && drag.key === b.id ? " dragging" : ""}${drag?.moved && drag.before === b.id ? " drop-before" : ""}`}
             data-key={b.id}
             aria-expanded={!b.folded}
-            aria-label={`${b.name}, ${count}`}
+            aria-label={`${b.name}, ${count}${state ? `, ${state}` : ""}`}
             onClick={(e) => {
               if (suppressClick.current) {
                 suppressClick.current = false;
@@ -292,10 +301,11 @@ export function Rail({ current = null, home = false }: { current?: string | null
                 <path d="M10.5 9.8l3 1.7V15l-3 1.7-3-1.7v-3.5z" />
               </svg>
             </span>
+            {state && <span className={`rail-mark${needs > 0 ? " waiting" : ""}${busy && needs === 0 ? " pulse" : ""}`} aria-hidden="true" />}
             {open && (
               <span className="rail-text" aria-hidden="true">
                 <span className="rail-name">{b.name}</span>
-                <span className="rail-meta">{b.folded ? `${count}, folded` : count}</span>
+                <span className={`rail-meta${needs > 0 ? " waiting" : running > 0 ? " live" : ""}`}>{[count, b.folded ? "folded" : null, state].filter(Boolean).join(", ")}</span>
               </span>
             )}
           </button>

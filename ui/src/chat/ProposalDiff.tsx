@@ -39,7 +39,7 @@ function Cell({ row, side, formatted, words, runs }: { row: Row; side: "before" 
   const text = row[side];
   if (text === null) return <div className={`diff-cell ${side} none`} />;
   let body;
-  if (formatted) body = <Markdown text={text} marks={runs?.[side]} />;
+  if (formatted) body = <Markdown text={text} marks={runs?.[side]} frontMatter />;
   else if (words) body = <Pieces pieces={words[side]} />;
   else body = text || " ";
   return <div className={`diff-cell ${side}${formatted ? " formatted" : " mono"}`}>{body}</div>;

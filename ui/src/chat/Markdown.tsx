@@ -228,16 +228,23 @@ export const Markdown = memo(function Markdown({
   runIn = null,
   kept = false,
   marks,
+  frontMatter = false,
 }: {
   text: string;
   runIn?: string | null;
   kept?: boolean;
+  /**
+   * A file's text, a skill's or an agent's, which may open with front matter: shown as its text.
+   * A chat reply never is, so one opening with a rule and a `Word:` line stays Markdown (7b.21
+   * review finding 8).
+   */
+  frontMatter?: boolean;
   /** Runs of `text` to mark as changed (item 199), by offset; never with `kept`. */
   marks?: readonly Range[];
 }) {
   // Front matter (a skill's or an agent's) shows as its text: Markdown would read its closing
   // `---` under the lines before it as a heading's underline (the user's check of item 200).
-  const head = frontMatterLength(text);
+  const head = frontMatter ? frontMatterLength(text) : 0;
   const body = head > 0 ? text.slice(head) : text;
   const bodyMarks = marks?.flatMap(([s, e]) => (e <= head ? [] : [[Math.max(s, head) - head, e - head] as const]));
   let parsed: ReactElement;
