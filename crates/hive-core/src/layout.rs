@@ -58,6 +58,10 @@ pub struct Layout {
     /// Since version 6: the groups folded in the rail, by id, a region's included.
     #[serde(default)]
     pub folded: BTreeSet<String>,
+    /// Since version 6 (item 207): where each session sits in a set of projects' Focus view, by
+    /// the set's key ([`crate::focus::set_key`]), then by session id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub focus_sets: BTreeMap<String, BTreeMap<String, Cell>>,
 }
 
 impl Default for Layout {
@@ -69,6 +73,7 @@ impl Default for Layout {
             pinned: Vec::new(),
             groups: Vec::new(),
             folded: BTreeSet::new(),
+            focus_sets: BTreeMap::new(),
         }
     }
 }
@@ -447,6 +452,16 @@ impl LayoutStore {
         Ok(())
     }
 
+    /// Where each session sits in a set's Focus view (item 207), by the set's key; `None` before
+    /// the set first showed.
+    pub fn set_cells(&self, key: &str) -> Option<&BTreeMap<String, Cell>> {
+        self.layout.focus_sets.get(key)
+    }
+
+    pub fn set_set_cells(&mut self, key: &str, cells: BTreeMap<String, Cell>) {
+        self.layout.focus_sets.insert(key.to_owned(), cells);
+    }
+
     /// The groups the user made in the rail (item 197).
     pub fn groups(&self) -> &[RailGroup] {
         &self.layout.groups
@@ -493,6 +508,7 @@ impl LayoutStore {
         }
         self.layout.pinned.retain(|p| p != id);
         self.layout.folded.remove(id);
+        self.layout.focus_sets.remove(id);
         Ok(())
     }
 
@@ -736,6 +752,7 @@ fn migrate(text: &str) -> Result<Layout, Unreadable> {
             layout.pinned.clear();
             layout.groups.clear();
             layout.folded.clear();
+            layout.focus_sets.clear();
             layout.version = LAYOUT_VERSION;
             Ok(layout)
         }
@@ -747,6 +764,7 @@ fn migrate(text: &str) -> Result<Layout, Unreadable> {
             if version <= 5 {
                 layout.groups.clear();
                 layout.folded.clear();
+                layout.focus_sets.clear();
             }
             layout.version = LAYOUT_VERSION;
             Ok(layout)

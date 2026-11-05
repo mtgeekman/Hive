@@ -243,3 +243,115 @@ fn a_layout_file_from_version_5_reads_with_no_groups() {
     assert!(overview.groups.is_empty() && overview.folded.is_empty());
     assert_eq!(overview.layout_notice, None);
 }
+
+/// Item 207: a set's key is its group's id, or its projects' keys sorted, whatever their order.
+#[test]
+fn a_sets_key_is_its_group_or_its_sorted_projects() {
+    use hive_core::focus::set_key;
+    let keys = vec!["E:/b".to_owned(), "E:/a".to_owned()];
+    assert_eq!(set_key(Some("g1"), &keys), "g1");
+    assert_eq!(set_key(None, &keys), "p:E:/a|E:/b");
+    assert_eq!(
+        set_key(None, &["E:/a".into(), "E:/b".into()]),
+        set_key(None, &keys)
+    );
+}
+
+/// Item 207: the first time a set shows, each project's own cells start it, the second project
+/// moved down by whole pairs of rows, so its columns stay as they were.
+#[test]
+fn a_new_sets_cells_are_each_projects_own_stacked() {
+    use hive_core::focus::{MIN_ROWS, stacked};
+    use hive_core::layout::Cell;
+    use std::collections::BTreeMap;
+    let a = BTreeMap::from([("a1".to_owned(), Cell { q: 1, r: 0 })]);
+    let b = BTreeMap::from([
+        ("b1".to_owned(), Cell { q: 0, r: 1 }),
+        ("b2".to_owned(), Cell { q: 2, r: 0 }),
+    ]);
+    let cells = stacked(&[(a, 1), (b, 2)]);
+    // Project a's field is MIN_ROWS deep, rounded up to an even number of rows.
+    let down = MIN_ROWS + MIN_ROWS % 2;
+    assert_eq!(cells["a1"], Cell { q: 1, r: 0 });
+    assert_eq!(
+        cells["b1"],
+        Cell {
+            q: 0 - down / 2,
+            r: 1 + down
+        }
+    );
+    assert_eq!(
+        cells["b2"],
+        Cell {
+            q: 2 - down / 2,
+            r: down
+        }
+    );
+}
+
+/// Item 207: a set of projects shows each one's sessions on one field, each naming its project;
+/// a move is kept under the set's key, apart from each project's own Focus view.
+#[test]
+fn a_set_of_projects_shows_on_one_field_and_keeps_its_moves() {
+    use hive_core::layout::Cell;
+    let r = Root::new();
+    let (a, b) = with_projects(&r);
+    let mut state = r.open();
+    let alone = state.focus_plan(&a).unwrap().read();
+    let a_cell = alone.placement.cells[0].cell;
+    let keys = vec![a.clone(), b.clone()];
+    let set = state.focus_set_plan(&keys, None).unwrap().read();
+    assert_eq!(
+        set.project,
+        format!("p:{}", {
+            let mut k = keys.clone();
+            k.sort();
+            k.join("|")
+        })
+    );
+    assert_eq!(
+        set.sessions
+            .iter()
+            .map(|s| s.project.clone())
+            .collect::<Vec<_>>(),
+        vec![a.clone(), b.clone()]
+    );
+    assert!(set.older.is_empty());
+    assert_eq!(
+        set.placement.cells[0].cell, a_cell,
+        "the first project's cells as its own view has them"
+    );
+    let b_session = set.sessions[1].summary.id.clone();
+    let to = Cell { q: 3, r: 0 };
+    let moved = state
+        .place_set_session(&keys, None, &b_session, to)
+        .unwrap();
+    assert!(
+        moved
+            .cells
+            .iter()
+            .any(|c| c.session == b_session && c.cell == to)
+    );
+    drop(state);
+    let mut again = r.open();
+    let set = again.focus_set_plan(&keys, None).unwrap().read();
+    assert!(
+        set.placement
+            .cells
+            .iter()
+            .any(|c| c.session == b_session && c.cell == to),
+        "kept"
+    );
+    let b_alone = again.focus_plan(&b).unwrap().read();
+    assert_ne!(
+        b_alone.placement.cells[0].cell, to,
+        "the project's own view keeps its own cells"
+    );
+    assert!(again.focus_set_plan(&[], None).is_err());
+    assert!(again.focus_set_plan(&["E:/nowhere".into()], None).is_err());
+    // A group's set keeps its cells under the group's id, and they go with the group.
+    let g = again.create_group("Pair").unwrap().groups[0].id.clone();
+    let set = again.focus_set_plan(&keys, Some(&g)).unwrap().read();
+    assert_eq!(set.project, g);
+    again.delete_group(&g).unwrap();
+}

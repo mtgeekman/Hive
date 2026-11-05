@@ -1628,7 +1628,7 @@ export function createFake(options: FakeOptions = {}): Fake {
           const items = open.get(summary.id) ?? sessionItems(summary.id, itemCount, now);
           open.set(summary.id, items);
           const facts = factsOf(summary.id, items);
-          return { summary, facts: { model: facts.model, context: facts.context, jobs: facts.jobs, lastReply: facts.lastReply }, problem: null };
+          return { project, summary, facts: { model: facts.model, context: facts.context, jobs: facts.jobs, lastReply: facts.lastReply }, problem: null };
         });
       const focus: Focus = { project, placement, sessions, older: tile.sessions.filter((s) => !placed.has(s.id)) };
       return structuredClone(focus);

@@ -796,6 +796,32 @@ pub async fn place_session(
         .await?
 }
 
+/// A set of projects' Focus view (item 207): `group` is the rail's group the set is, if any.
+#[tauri::command]
+pub async fn focus_set(
+    hive: Hold<'_>,
+    projects: Vec<String>,
+    group: Option<String>,
+) -> Result<Focus, String> {
+    hive.with_window(move |window| window.focus_set(&projects, group.as_deref()))
+        .await?
+}
+
+/// Moves a session in a set's Focus view; one on `cell` takes its place.
+#[tauri::command]
+pub async fn place_set_session(
+    hive: Hold<'_>,
+    projects: Vec<String>,
+    group: Option<String>,
+    session: String,
+    cell: Cell,
+) -> Result<Placement, String> {
+    hive.with_state(move |state| {
+        state.place_set_session(&projects, group.as_deref(), &session, cell)
+    })
+    .await?
+}
+
 /// Opens a link from a transcript in the user's browser; only http, https and mailto links.
 #[tauri::command]
 pub async fn open_link(url: String) -> Result<(), String> {

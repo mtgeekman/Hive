@@ -1430,7 +1430,11 @@ rows: number, cells: Array<SessionCell>, };
 
 export type SessionCell = { session: string, cell: Cell, };
 
-export type FocusSession = { summary: SessionSummary, 
+export type FocusSession = { 
+/**
+ * The project it belongs to: the Focus view's own, or one of a set's (item 207).
+ */
+project: string, summary: SessionSummary, 
 /**
  * What its transcript says, as far as it has been read (its last page when first opened
  * here); `None` when it could not be read, and `problem` says why.

@@ -166,6 +166,8 @@ fn main() {
                 commands::follow_session,
                 commands::focus,
                 commands::place_session,
+                commands::focus_set,
+                commands::place_set_session,
                 terminal::terminal_start,
                 terminal::terminal_attach,
                 terminal::terminal_write,

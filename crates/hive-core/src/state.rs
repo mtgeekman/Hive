@@ -1389,6 +1389,7 @@ impl State {
         Ok(FocusPlan {
             project: key.to_owned(),
             placement,
+            owners: vec![key.to_owned(); shown.len()],
             shown: shown.into_iter().cloned().collect(),
             older: older.into_iter().cloned().collect(),
             openings,
@@ -1400,6 +1401,84 @@ impl State {
     pub fn place_session(&mut self, key: &str, id: &str, cell: Cell) -> Result<Placement, String> {
         let tile = self.tile(key)?;
         self.placement(key, &tile, Some((id, cell)))
+    }
+
+    /// A set of projects' Focus view (item 207): their shown sessions on one field, newest of each
+    /// project first, projects in the order given; `group` names the rail's group the set is, if
+    /// any, which keeps its cells under the group's id. No older sessions are listed: each
+    /// project's own Focus view lists them. Refused for no project or a key that names none.
+    pub fn focus_set_plan(
+        &mut self,
+        keys: &[String],
+        group: Option<&str>,
+    ) -> Result<FocusPlan, String> {
+        let (set, placement, owners, shown) = self.set_placement(keys, group, None)?;
+        let openings = shown.iter().map(|s| self.opening(&s.id)).collect();
+        Ok(FocusPlan {
+            project: set,
+            placement,
+            owners,
+            shown,
+            older: Vec::new(),
+            openings,
+        })
+    }
+
+    /// Moves session `id` in a set's Focus view to `cell`; a session there takes its cell.
+    pub fn place_set_session(
+        &mut self,
+        keys: &[String],
+        group: Option<&str>,
+        id: &str,
+        cell: Cell,
+    ) -> Result<Placement, String> {
+        Ok(self.set_placement(keys, group, Some((id, cell)))?.1)
+    }
+
+    /// A set's key, placement, each shown session's project and the shown sessions, after moving
+    /// one when `moving` says so; the cells are saved when they changed. The first time a set
+    /// shows, each project's own cells start it, stacked ([`focus::stacked`]).
+    #[allow(clippy::type_complexity)]
+    fn set_placement(
+        &mut self,
+        keys: &[String],
+        group: Option<&str>,
+        moving: Option<(&str, Cell)>,
+    ) -> Result<(String, Placement, Vec<String>, Vec<SessionSummary>), String> {
+        if keys.is_empty() {
+            return Err("a set of projects needs a project".into());
+        }
+        let mut owners = Vec::new();
+        let mut shown = Vec::new();
+        let mut present = Vec::new();
+        let mut each = Vec::new();
+        for key in keys {
+            let tile = self.tile(key)?;
+            let (on, _) = focus::shown(&tile.sessions);
+            each.push((self.layout.session_cells(key), on.len()));
+            for s in on {
+                owners.push(key.clone());
+                shown.push(s.clone());
+            }
+            present.extend(tile.sessions.iter().map(|s| s.id.clone()));
+        }
+        let set = focus::set_key(group, keys);
+        let stored = match self.layout.set_cells(&set) {
+            Some(cells) => cells.clone(),
+            None => focus::stacked(&each),
+        };
+        let ids: Vec<&str> = shown.iter().map(|s| s.id.as_str()).collect();
+        let mut placement = focus::place(&ids, &stored);
+        if let Some((id, cell)) = moving {
+            placement = focus::moved(&placement, id, cell)?;
+        }
+        let present: Vec<&str> = present.iter().map(String::as_str).collect();
+        let cells = focus::stored_after(&placement, &stored, &present);
+        if self.layout.set_cells(&set) != Some(&cells) {
+            self.layout.set_set_cells(&set, cells);
+            self.save();
+        }
+        Ok((set, placement, owners, shown))
     }
 
     /// The shown tile of project `key`.
@@ -1493,6 +1572,8 @@ impl Opening {
 pub struct FocusPlan {
     project: String,
     placement: Placement,
+    /// Each shown session's project, beside `shown`.
+    owners: Vec<String>,
     shown: Vec<SessionSummary>,
     older: Vec<SessionSummary>,
     openings: Vec<Result<Opening, String>>,
@@ -1521,14 +1602,17 @@ impl FocusPlan {
         let sessions = self
             .shown
             .into_iter()
+            .zip(self.owners)
             .zip(read)
-            .map(|(summary, read)| match read {
+            .map(|((summary, project), read)| match read {
                 Ok(facts) => FocusSession {
+                    project,
                     summary,
                     facts: Some(facts),
                     problem: None,
                 },
                 Err(problem) => FocusSession {
+                    project,
                     summary,
                     facts: None,
                     problem: Some(problem),
@@ -1822,6 +1906,11 @@ impl Window {
     /// [`State::focus`], reading the sessions without the state held.
     pub fn focus(&self, key: &str) -> Result<Focus, String> {
         Ok(self.with(|s| s.focus_plan(key))?.read())
+    }
+
+    /// A set of projects' Focus view (item 207); see [`State::focus_set_plan`].
+    pub fn focus_set(&self, keys: &[String], group: Option<&str>) -> Result<Focus, String> {
+        Ok(self.with(|s| s.focus_set_plan(keys, group))?.read())
     }
 
     /// Reads what the CLI appended to session `id`'s transcript since the last read: the chat's

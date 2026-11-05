@@ -56,6 +56,8 @@ pub struct SessionCell {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FocusSession {
+    /// The project it belongs to: the Focus view's own, or one of a set's (item 207).
+    pub project: String,
     pub summary: SessionSummary,
     /// What its transcript says, as far as it has been read (its last page when first opened
     /// here); `None` when it could not be read, and `problem` says why.
@@ -193,6 +195,50 @@ pub fn moved(placement: &Placement, session: &str, to: Cell) -> Result<Placement
         }
     }
     Ok(next)
+}
+
+/// The key a set of projects' Focus view keeps its cells under (item 207): a group's id when the
+/// set is a group of the rail, else the projects' keys, sorted, behind `p:` (a key holds no `|`,
+/// which no Windows path does).
+pub fn set_key(group: Option<&str>, keys: &[String]) -> String {
+    match group {
+        Some(id) => id.to_owned(),
+        None => {
+            let mut sorted: Vec<&str> = keys.iter().map(String::as_str).collect();
+            sorted.sort_unstable();
+            format!("p:{}", sorted.join("|"))
+        }
+    }
+}
+
+/// Where a set's sessions start, the first time it shows (item 207): each project's own cells,
+/// the projects one under another in the order given, each moved down by whole pairs of rows so
+/// its columns stay as they were. `projects` are each project's stored cells and how many of its
+/// sessions show.
+pub fn stacked(projects: &[(BTreeMap<String, Cell>, usize)]) -> BTreeMap<String, Cell> {
+    let mut out = BTreeMap::new();
+    let mut down = 0;
+    for (cells, count) in projects {
+        let deepest = cells
+            .values()
+            .filter(|c| on_field(**c, MAX_ROWS))
+            .map(|c| c.r)
+            .max()
+            .unwrap_or(0);
+        let depth = rows(*count, deepest);
+        for (id, cell) in cells.iter().filter(|(_, c)| on_field(**c, MAX_ROWS)) {
+            out.insert(
+                id.clone(),
+                Cell {
+                    q: cell.q - down / 2,
+                    r: cell.r + down,
+                },
+            );
+        }
+        // An even number of rows, so a moved row keeps its width and its columns.
+        down += depth + depth % 2;
+    }
+    out
 }
 
 /// The cells to store for a project: those of `placement`, and the stored cells of its other
