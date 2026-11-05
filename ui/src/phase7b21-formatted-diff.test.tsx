@@ -54,10 +54,10 @@ describe("item 199: the Formatted view", () => {
   });
 
   test("a mark inside emphasis or a link stays inside it", () => {
-    const { after } = cells("Read **the old guide** at [the wiki](https://w.example/a).\n", "Read **the new guide** at [the team wiki](https://w.example/a).\n");
+    const { after } = cells("Read **the old guide** at [the wiki](guide.md).\n", "Read **the new guide** at [the team wiki](guide.md).\n");
     expect(after.querySelector("strong mark.diff-word")?.textContent).toBe("new");
     expect(after.querySelector("a mark.diff-word")?.textContent).toBe("team");
-    expect(after.querySelector("a")?.getAttribute("href")).toBe("https://w.example/a");
+    expect(after.querySelector("a")?.getAttribute("href")).toBe("guide.md");
   });
 
   test("a changed inline code span is marked whole", () => {
