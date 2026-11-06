@@ -4,7 +4,7 @@
 // in the sheet. The divider above it drags, and its place is one for all projects; the pane folds
 // to its header at the panel's foot, kept per project.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import type { FileShown, FolderEntry } from "../generated/core";
 import { FILE_PANE_HEIGHT_DEFAULT, FILE_PANE_HEIGHT_MAX, FILE_PANE_HEIGHT_MIN } from "../generated/core";
@@ -44,6 +44,24 @@ function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; cl
   const ref = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState<Asking | null>(menu.ask ?? null);
+  // Where it sits: at the click, moved left and up as far as it must to stay inside the right
+  // panel, which clips it, and the window; measured again as what it holds changes (the user's
+  // check: the header's New folder ran past the panel's edge).
+  const [at, setAt] = useState({ left: menu.x, top: menu.y });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const box = el.getBoundingClientRect();
+    const bounds = el.closest(".right-panel")?.getBoundingClientRect();
+    const right = Math.min(bounds?.right ?? window.innerWidth, window.innerWidth) - 4;
+    const left = Math.max(bounds?.left ?? 0, 0) + 4;
+    const bottom = window.innerHeight - 4;
+    const next = {
+      left: Math.max(left, Math.min(menu.x, right - box.width)),
+      top: Math.max(4, Math.min(menu.y, bottom - box.height)),
+    };
+    if (next.left !== at.left || next.top !== at.top) setAt(next);
+  }, [menu.x, menu.y, asking, problem, at.left, at.top]);
   const name = menu.path.slice(menu.path.lastIndexOf("/") + 1);
   const parent = menu.path.includes("/") ? menu.path.slice(0, menu.path.lastIndexOf("/")) : "";
   const [words, setWords] = useState("");
@@ -83,7 +101,7 @@ function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; cl
       className="tab-menu"
       role="menu"
       aria-label={`${menu.path || "The project's folder"}`}
-      style={{ left: menu.x, top: menu.y }}
+      style={{ left: at.left, top: at.top }}
       onKeyDown={(e) => {
         // Esc closes the menu, and nothing behind it.
         if (e.key !== "Escape") return;
@@ -159,7 +177,8 @@ function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; cl
             <button type="submit" className="button accent">
               {asking === "delete" ? "Delete" : asking === "folder" ? "Make" : asking === "rename" ? "Rename" : "Move"}
             </button>
-            <button type="button" className="button" onClick={() => setAsking(null)}>
+            {/* Closes the menu: one opened on the question has nothing to go back to (the user's check). */}
+            <button type="button" className="button" onClick={close}>
               Cancel
             </button>
           </div>

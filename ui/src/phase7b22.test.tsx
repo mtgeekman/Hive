@@ -238,6 +238,18 @@ describe("item 220: the file pane writes, on the user's own act", () => {
     await waitFor(() => expect(fake.calls).toContain(`makeFolder ${ROOT}  made`));
   });
 
+  test("Cancel closes the menu, not back to its other items (the user's check)", async () => {
+    await pane();
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    fireEvent.click(within(menu()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "README.md" }));
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: "Rename…" }));
+    fireEvent.click(within(menu()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(fake.calls.some((c) => c.startsWith("makeFolder") || c.startsWith("renameEntry"))).toBe(false);
+  });
+
   test("a refusal is said in the menu, which stays", async () => {
     fake.renameEntry = async () => Promise.reject("something of that name is there already");
     fireEvent.contextMenu(await pane());

@@ -2172,10 +2172,20 @@
   padding: 4px 2px;
 }
 
+.file-menu-ask {
+  width: 220px;
+}
+
 .file-menu-ask label {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.file-menu-ask input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
 }
 
 .file-menu-ask p {
