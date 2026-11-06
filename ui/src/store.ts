@@ -270,8 +270,12 @@ export type HiveStore = {
   /** The projects whose editor went from view with unsaved text. */
   claudeMdHeld: Record<string, true>;
   setClaudeMdHeld(project: string, held: boolean): void;
-  /** A change the user accepted on a card, on its way to the editor, unsaved. */
-  claudeMdEdit: { project: string; file: ClaudeMdKind; text: string; serial: number } | null;
+  /**
+   * Changes the user accepted on cards, on their way to the editor, unsaved, oldest first: one for
+   * each Accept, so a second, for another project or file, no longer takes the first's place
+   * (item 215).
+   */
+  claudeMdEdits: WaitingEdit<ClaudeMdKind>[];
   claudeMdEditTaken(serial: number): void;
   openClaudeMd(project: string): void;
   setClaudeMdDirty(dirty: boolean): void;
@@ -564,7 +568,7 @@ export type HiveStore = {
   skillsLeaving: boolean;
   skillsHeld: Record<string, true>;
   setSkillsHeld(project: string, held: boolean): void;
-  skillEdit: { project: string; file: SkillFile; text: string; serial: number } | null;
+  skillEdits: WaitingEdit<SkillFile>[];
   skillEditTaken(serial: number): void;
   openSkills(project: string): void;
   setSkillsDirty(dirty: boolean): void;
@@ -575,7 +579,7 @@ export type HiveStore = {
   agentsLeaving: boolean;
   agentsHeld: Record<string, true>;
   setAgentsHeld(project: string, held: boolean): void;
-  agentEdit: { project: string; file: AgentFile; text: string; serial: number } | null;
+  agentEdits: WaitingEdit<AgentFile>[];
   agentEditTaken(serial: number): void;
   openAgents(project: string): void;
   setAgentsDirty(dirty: boolean): void;
@@ -729,6 +733,27 @@ export function previewCovered(s: HiveStore): boolean {
 export type ContextList = "skills" | "memoryFiles" | "mcpTools" | "agents";
 
 /** The changes to a CLAUDE.md accepted this run, counted. */
+/**
+ * A change the user accepted on a card, waiting for its editor (items 215 to 217). `version` is the
+ * file's as it read when the change arrived, a moment after core built it: `undefined` while that
+ * read is on its way, `null` when it failed (a new agent's file, not written yet, has none). An
+ * editor that reads its file only after the change arrived keeps that version, so its Save is
+ * refused when the file changed in between, rather than writing over that change.
+ */
+export type WaitingEdit<F> = { project: string; file: F; text: string; serial: number; arrivedMs: number; version?: string | null };
+
+function waiting<F>(project: string, file: F, text: string, serial: number): WaitingEdit<F> {
+  return { project, file, text, serial, arrivedMs: Date.now() };
+}
+
+/** Reads the file's version for a waiting change, then hands the change back with it. */
+function versionOf<F>(edit: WaitingEdit<F>, read: () => Promise<{ version: string | null }>, done: (edit: WaitingEdit<F>) => void) {
+  read().then(
+    (file) => done({ ...edit, version: file.version }),
+    () => done({ ...edit, version: null }),
+  );
+}
+
 let claudeMdEdits = 0;
 let skillEdits = 0;
 let agentEdits = 0;
@@ -1354,9 +1379,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (held === (was === true)) return;
       set({ skillsHeld: held ? { ...others, [project]: true } : others });
     },
-    skillEdit: null,
+    skillEdits: [],
     skillEditTaken(serial) {
-      if (get().skillEdit?.serial === serial) set({ skillEdit: null });
+      set({ skillEdits: get().skillEdits.filter((e) => e.serial !== serial) });
     },
     openSkills(project) {
       // One room, three tabs (item 206): what another pane held waits in its `away`, as on leaving a project.
@@ -1371,9 +1396,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (held === (was === true)) return;
       set({ agentsHeld: held ? { ...others, [project]: true } : others });
     },
-    agentEdit: null,
+    agentEdits: [],
     agentEditTaken(serial) {
-      if (get().agentEdit?.serial === serial) set({ agentEdit: null });
+      set({ agentEdits: get().agentEdits.filter((e) => e.serial !== serial) });
     },
     openAgents(project) {
       set({ agentsOpen: project, agentsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, instructionsTab: "agents" });
@@ -1402,9 +1427,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (held === (was === true)) return;
       set({ claudeMdHeld: held ? { ...others, [project]: true } : others });
     },
-    claudeMdEdit: null,
+    claudeMdEdits: [],
     claudeMdEditTaken(serial) {
-      if (get().claudeMdEdit?.serial === serial) set({ claudeMdEdit: null });
+      set({ claudeMdEdits: get().claudeMdEdits.filter((e) => e.serial !== serial) });
     },
     search: null,
     versionDismissed: false,
@@ -1496,36 +1521,48 @@ export const useHive = create<HiveStore>()((set, get) => {
         // The user accepted a session's change to a CLAUDE.md: to the editor, unsaved (item 161).
         // In another project's view it opens nothing: the button says so, and it waits for a visit.
         ipc().onClaudeMdEdit(({ project, file, text }) => {
-          const edit = { project, file, text, serial: ++claudeMdEdits };
+          const edit = waiting(project, file, text, ++claudeMdEdits);
+          const edits = [...get().claudeMdEdits, edit];
           if (viewProject(get().view) === project) {
             // One room, two panes, as `openClaudeMd` has it.
-            set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdit: edit, skillsOpen: null, skillsDirty: false, skillsLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "claudeMd" });
+            set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdits: edits, skillsOpen: null, skillsDirty: false, skillsLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "claudeMd" });
           }
           else {
-            set({ claudeMdEdit: edit });
+            set({ claudeMdEdits: edits });
             get().setClaudeMdHeld(project, true);
           }
+          versionOf(edit, () => ipc().claudeMdRead(file, projectFolder(get(), project)), (versioned) =>
+            set({ claudeMdEdits: get().claudeMdEdits.map((e) => (e.serial === versioned.serial ? versioned : e)) }),
+          );
         }),
         // The same for a skill's file (item 176).
         ipc().onSkillEdit(({ project, file, text }) => {
-          const edit = { project, file, text, serial: ++skillEdits };
+          const edit = waiting(project, file, text, ++skillEdits);
+          const edits = [...get().skillEdits, edit];
           // Only beside a session: the Focus view draws no skills pane, so it waits as elsewhere.
           if (get().view.kind === "session" && viewProject(get().view) === project) {
-            set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "skills", skillEdit: edit });
+            set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "skills", skillEdits: edits });
           } else {
-            set({ skillEdit: edit });
+            set({ skillEdits: edits });
             get().setSkillsHeld(project, true);
           }
+          versionOf(edit, () => ipc().skillRead(file, projectFolder(get(), project)), (versioned) =>
+            set({ skillEdits: get().skillEdits.map((e) => (e.serial === versioned.serial ? versioned : e)) }),
+          );
         }),
         // The same for an agent's file, or a new agent (item 206).
         ipc().onAgentEdit(({ project, file, text }) => {
-          const edit = { project, file, text, serial: ++agentEdits };
+          const edit = waiting(project, file, text, ++agentEdits);
+          const edits = [...get().agentEdits, edit];
           if (get().view.kind === "session" && viewProject(get().view) === project) {
-            set({ agentsOpen: project, agentsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, instructionsTab: "agents", agentEdit: edit });
+            set({ agentsOpen: project, agentsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, instructionsTab: "agents", agentEdits: edits });
           } else {
-            set({ agentEdit: edit });
+            set({ agentEdits: edits });
             get().setAgentsHeld(project, true);
           }
+          versionOf(edit, () => ipc().agentRead(file, projectFolder(get(), project)), (versioned) =>
+            set({ agentEdits: get().agentEdits.map((e) => (e.serial === versioned.serial ? versioned : e)) }),
+          );
         }),
         ipc().onPreviewUrl(previewLoading),
         ipc().onPreviewDriven(previewDriven),

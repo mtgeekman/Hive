@@ -79,9 +79,9 @@ describe("a change accepted to a CLAUDE.md, as the shell says so (item 161)", ()
     act(() => fake.emitClaudeMdEdit({ project: "E:\\\\p", file: "global", text: "# New" }));
     const state = useHive.getState();
     expect(state.claudeMdOpen).toBe("E:\\\\p");
-    expect(state.claudeMdEdit).toMatchObject({ project: "E:\\\\p", file: "global", text: "# New" });
+    expect(state.claudeMdEdits[0]).toMatchObject({ project: "E:\\\\p", file: "global", text: "# New" });
     expect(fake.calls.filter((c) => c.startsWith("claudeMdSave"))).toEqual([]);
-    act(() => useHive.setState({ claudeMdOpen: null, claudeMdEdit: null, view: { kind: "hive" } }));
+    act(() => useHive.setState({ claudeMdOpen: null, claudeMdEdits: [], view: { kind: "hive" } }));
   });
 });
 

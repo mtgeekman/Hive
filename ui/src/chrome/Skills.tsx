@@ -14,7 +14,7 @@ import { ClaudeMdGrip } from "../chat/PreviewGrip";
 import { CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type Skill, type SkillFile, type SkillScope, type SkillsHeld } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { projectFolder, useHive } from "../store";
-import { aboutTokens, difference, TELL_MS } from "./ClaudeMd";
+import { aboutTokens, CHANGED_SINCE, difference, TELL_MS } from "./ClaudeMd";
 import { type History, historyKey, NO_HISTORY, recorded, redone, undone } from "./editHistory";
 import { Tip } from "./Tip";
 
@@ -63,7 +63,9 @@ function Editor({ project, name }: { project: string; name: string }) {
   const closeSkills = useHive((s) => s.closeSkills);
   const setDirty = useHive((s) => s.setSkillsDirty);
   const setHeld = useHive((s) => s.setSkillsHeld);
-  const arrived = useHive((s) => (s.skillEdit?.project === project ? s.skillEdit : null));
+  // The oldest change waiting for this project, once its file's version is in (items 215, 216).
+  const arrived = useHive((s) => s.skillEdits.find((e) => e.project === project && e.version !== undefined) ?? null);
+  const waitingHere = useCallback(() => useHive.getState().skillEdits.some((e) => e.project === project), [project]);
   const editTaken = useHive((s) => s.skillEditTaken);
   // It takes the room and the width of the CLAUDE.md pane, whose divider it shares (item 174).
   const keptWidth = useHive((s) => s.settings?.claudeMdWidth ?? null);
@@ -107,12 +109,12 @@ function Editor({ project, name }: { project: string; name: string }) {
 
   /** Opens a file, reading it the first time; what comes with `then` follows the read. */
   const show = useCallback(
-    (file: SkillFile, then?: (key: string) => void) => {
+    (file: SkillFile, then?: (key: string, fresh: ClaudeMd | null) => void) => {
       const key = keyOf(file);
       setShown(key);
       setHighlight(null);
       if (files[key]?.read) {
-        then?.(key);
+        then?.(key, null);
         return;
       }
       setFiles((was) => (was[key] ? was : { ...was, [key]: { ...NO_HISTORY, file, read: null, draft: "", problem: null, saved: false } }));
@@ -121,7 +123,7 @@ function Editor({ project, name }: { project: string; name: string }) {
         .then(
           (read) => {
             setFiles((was) => ({ ...was, [key]: { ...(was[key] ?? { ...NO_HISTORY, file }), read, draft: read.text, problem: null, saved: false } }));
-            then?.(key);
+            then?.(key, read);
           },
           (e: unknown) => change(key, { problem: errorText(e) }),
         );
@@ -199,12 +201,13 @@ function Editor({ project, name }: { project: string; name: string }) {
     else away.delete(project);
   });
   useEffect(() => {
-    setHeld(project, false);
+    // A change still waiting keeps the star until it is in, and core keeps what it built on (item 217).
+    if (!waitingHere()) setHeld(project, false);
     return () => {
-      if (!discarded.current && Object.values(now.current.files).some(dirty)) setHeld(project, true);
+      if (waitingHere() || (!discarded.current && Object.values(now.current.files).some(dirty))) setHeld(project, true);
       else void ipc().skillsEditor(project, null).catch(() => undefined);
     };
-  }, [project, setHeld]);
+  }, [project, setHeld, waitingHere]);
 
   // Core is told what the editor holds a moment after it changes, and at once as the box loses the
   // focus, which comes before any click on a card.
@@ -212,12 +215,14 @@ function Editor({ project, name }: { project: string; name: string }) {
   const told = useRef("");
   const tell = useCallback(
     (held: SkillsHeld) => {
+      // Not while a change waits: what the editor holds is not yet what core built on (item 217).
+      if (waitingHere()) return;
       const words = JSON.stringify(held);
       if (words === told.current) return;
       told.current = words;
       void ipc().skillsEditor(project, held).catch(() => undefined);
     },
-    [project],
+    [project, waitingHere],
   );
   const latest = useRef(state);
   useLayoutEffect(() => {
@@ -232,13 +237,21 @@ function Editor({ project, name }: { project: string; name: string }) {
   // A change the user accepted on a card arrives unsaved, once its file is read, as one step to undo.
   useEffect(() => {
     if (arrived === null) return;
-    const { file, text, serial } = arrived;
+    const { file, text, serial, version, arrivedMs } = arrived;
     // What a change from outside asks of the view: it arrives once, through the store.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setEditing(true);
-    show(file, (key) => edit(key, text, false));
+    show(file, (key, fresh) => {
+      edit(key, text, false);
+      // Read only now, after the change arrived, the file may have changed since core built it: the
+      // editor keeps the version it was made for, so Save is refused until a reload (item 216).
+      if (fresh && version !== null && version !== undefined && fresh.version !== version && Date.now() >= arrivedMs) {
+        change(key, { read: { ...fresh, version }, problem: CHANGED_SINCE });
+      }
+    });
     editTaken(serial);
-  }, [arrived, editTaken, edit, show]);
+    if (!waitingHere()) setHeld(project, false);
+  }, [arrived, editTaken, edit, show, change, project, setHeld, waitingHere]);
 
   const save = () => {
     if (open === null || open.read === null || shown === null) return;

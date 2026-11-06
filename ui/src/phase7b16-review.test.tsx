@@ -29,7 +29,7 @@ beforeEach(() => {
       claudeMdOpen: null,
       claudeMdDirty: false,
       claudeMdLeaving: false,
-      claudeMdEdit: null,
+      claudeMdEdits: [],
       overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never,
     }),
   );
@@ -211,8 +211,8 @@ describe("re-review 6: a change accepted after the user left its project", () =>
     expect(state.claudeMdOpen).toBeNull();
     expect(previewCovered(state)).toBe(false);
     expect(state.claudeMdHeld[PROJECT]).toBe(true);
-    expect(state.claudeMdEdit?.text).toBe("# New");
-    act(() => useHive.setState({ claudeMdEdit: null, claudeMdHeld: {} }));
+    expect(state.claudeMdEdits[0]?.text).toBe("# New");
+    act(() => useHive.setState({ claudeMdEdits: [], claudeMdHeld: {} }));
     stop();
   });
 
@@ -225,7 +225,7 @@ describe("re-review 6: a change accepted after the user left its project", () =>
     });
     act(() => fake.emitClaudeMdEdit({ project: PROJECT, file: "project", text: "# New" }));
     expect(useHive.getState().claudeMdOpen).toBe(PROJECT);
-    act(() => useHive.setState({ claudeMdOpen: null, claudeMdEdit: null, claudeMdHeld: {} }));
+    act(() => useHive.setState({ claudeMdOpen: null, claudeMdEdits: [], claudeMdHeld: {} }));
     stop();
   });
 });

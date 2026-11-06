@@ -127,12 +127,18 @@ function Optimize({ session, kind }: { session: string; kind: ClaudeMdKind }) {
   );
 }
 
+/** A waiting change met a file that changed after it was accepted (item 216). */
+export const CHANGED_SINCE =
+  "The file changed after this change was accepted, so Save is refused until you load the file again. The Diff shows what changed.";
+
 function Editor({ project, name, className, modal, session }: { project: string; name: string; className: string; modal: boolean; session?: string }) {
   const root = useHive((s) => projectFolder(s, project));
   const leaving = useHive((s) => s.claudeMdLeaving);
   const closeClaudeMd = useHive((s) => s.closeClaudeMd);
   const setDirty = useHive((s) => s.setClaudeMdDirty);
-  const arrived = useHive((s) => (s.claudeMdEdit?.project === project ? s.claudeMdEdit : null));
+  // The oldest change waiting for this project, once its file's version is in (items 215, 216).
+  const arrived = useHive((s) => s.claudeMdEdits.find((e) => e.project === project && e.version !== undefined) ?? null);
+  const waitingHere = useCallback(() => useHive.getState().claudeMdEdits.some((e) => e.project === project), [project]);
   const editTaken = useHive((s) => s.claudeMdEditTaken);
   // The pane's width: as its divider is being dragged, else as kept, else its default (item 174).
   const keptWidth = useHive((s) => s.settings?.claudeMdWidth ?? null);
@@ -163,12 +169,17 @@ function Editor({ project, name, className, modal, session }: { project: string;
       return { ...was, [which]: { ...of, ...recorded(of, of.draft, typing ? Date.now() : null), draft: text, saved: false } };
     });
   }, []);
+  // When each file was last read, against which a waiting change's arrival is set (item 216).
+  const readAt = useRef<Record<ClaudeMdKind, number>>({ project: 0, global: 0 });
   const load = useCallback(
     (which: ClaudeMdKind) =>
       ipc()
         .claudeMdRead(which, root)
         .then(
-          (read) => change(which, { read, draft: read.text, problem: null, saved: false }),
+          (read) => {
+            readAt.current[which] = Date.now();
+            change(which, { read, draft: read.text, problem: null, saved: false });
+          },
           (e: unknown) => change(which, { problem: errorText(e) }),
         ),
     [root, change],
@@ -179,6 +190,7 @@ function Editor({ project, name, className, modal, session }: { project: string;
       .claudeMdRead(which, root)
       .then(
         (read) => {
+          readAt.current[which] = Date.now();
           edit(which, read.text, false);
           change(which, { read, problem: null, saved: false });
         },
@@ -244,16 +256,17 @@ function Editor({ project, name, className, modal, session }: { project: string;
   // Going from view with unsaved text keeps it, in `away` and in core; anything else is over.
   const setHeld = useHive((s) => s.setClaudeMdHeld);
   useEffect(() => {
-    setHeld(project, false);
+    // A change still waiting keeps the star until it is in, and core keeps what it built on (item 217).
+    if (!waitingHere()) setHeld(project, false);
     return () => {
       const held = now.current;
-      if (!discarded.current && (dirty(held.files.project) || dirty(held.files.global))) {
+      if (waitingHere() || (!discarded.current && (dirty(held.files.project) || dirty(held.files.global)))) {
         setHeld(project, true);
       } else {
         void ipc().claudeMdEditor(project, null).catch(() => undefined);
       }
     };
-  }, [project, setHeld]);
+  }, [project, setHeld, waitingHere]);
 
   // Core is told what the editor holds, a moment after it changes and at once as the box loses the
   // focus, which comes before any click on a card; and nothing, as the editor closes.
@@ -261,12 +274,14 @@ function Editor({ project, name, className, modal, session }: { project: string;
   const told = useRef("");
   const tell = useCallback(
     (now: EditorState) => {
+      // Not while a change waits: what the editor holds is not yet what core built on (item 217).
+      if (waitingHere()) return;
       const words = JSON.stringify(now);
       if (words === told.current) return;
       told.current = words;
       void ipc().claudeMdEditor(project, now).catch(() => undefined);
     },
-    [project],
+    [project, waitingHere],
   );
   const latest = useRef(state);
   useLayoutEffect(() => {
@@ -288,9 +303,16 @@ function Editor({ project, name, className, modal, session }: { project: string;
     setKind(arrived.file);
     setEditing(true);
     setHighlight(null);
+    // Read only after the change arrived, the file may have changed since core built it: the
+    // editor keeps the version it was made for, so Save is refused until a reload (item 216).
+    const read = now.current.files[arrived.file].read;
+    const late =
+      read !== null && arrived.version !== null && arrived.version !== undefined && readAt.current[arrived.file] >= arrived.arrivedMs && read.version !== arrived.version;
     edit(arrived.file, arrived.text, false);
+    if (late) change(arrived.file, { read: { ...read, version: arrived.version! }, problem: CHANGED_SINCE });
     editTaken(arrived.serial);
-  }, [arrived, arrivedRead, editTaken, edit]);
+    if (!waitingHere()) setHeld(project, false);
+  }, [arrived, arrivedRead, editTaken, edit, change, project, setHeld, waitingHere]);
 
   const save = () => {
     if (file.read === null) return;

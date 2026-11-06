@@ -593,7 +593,7 @@ describe("a daily goal on the 7-day limit (item 159)", () => {
 describe("working with a session in the CLAUDE.md editor (items 160 and 161)", () => {
   let fake: Fake;
   const open = () => {
-    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, claudeMdEdit: null, overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never }));
+    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, claudeMdEdits: [], overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never }));
     return render(<ClaudeMdPane project={PROJECT} name="p" />);
   };
   const told = () => fake.calls.filter((c) => c.startsWith("claudeMdEditor"));
@@ -672,11 +672,11 @@ describe("working with a session in the CLAUDE.md editor (items 160 and 161)", (
   test("an accepted change arrives in the editor unsaved, and only Save writes", async () => {
     open();
     await screen.findByRole("heading", { name: "The project" });
-    act(() => useHive.setState({ claudeMdEdit: { project: PROJECT, file: "project", text: "# From the session\n", serial: 1 } }));
+    act(() => useHive.setState({ claudeMdEdits: [{ project: PROJECT, file: "project", text: "# From the session\n", serial: 1, arrivedMs: 0, version: null }] }));
     const box = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
     await waitFor(() => expect(box.value).toBe("# From the session\n"));
     expect(fake.calls.filter((c) => c.startsWith("claudeMdSave"))).toEqual([]);
-    expect(useHive.getState().claudeMdEdit).toBeNull();
+    expect(useHive.getState().claudeMdEdits).toEqual([]);
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByRole("tab", { name: /This project \*/ })).toBeTruthy();
   });
@@ -685,7 +685,7 @@ describe("working with a session in the CLAUDE.md editor (items 160 and 161)", (
     open();
     await screen.findByRole("heading", { name: "The project" });
     await waitFor(() => expect(screen.getByRole("tab", { name: /Global/ }).textContent).toContain("about"));
-    act(() => useHive.setState({ claudeMdEdit: { project: PROJECT, file: "global", text: "# Global now", serial: 2 } }));
+    act(() => useHive.setState({ claudeMdEdits: [{ project: PROJECT, file: "global", text: "# Global now", serial: 2, arrivedMs: 0, version: null }] }));
     const box = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
     await waitFor(() => expect(box.value).toBe("# Global now"));
     expect(screen.getByRole("tab", { name: /Global/ }).getAttribute("aria-selected")).toBe("true");
@@ -694,9 +694,9 @@ describe("working with a session in the CLAUDE.md editor (items 160 and 161)", (
   test("a change for another project waits", async () => {
     open();
     await screen.findByRole("heading", { name: "The project" });
-    act(() => useHive.setState({ claudeMdEdit: { project: "E:\\other", file: "project", text: "elsewhere", serial: 3 } }));
+    act(() => useHive.setState({ claudeMdEdits: [{ project: "E:\\other", file: "project", text: "elsewhere", serial: 3, arrivedMs: 0, version: null }] }));
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(useHive.getState().claudeMdEdit?.serial).toBe(3);
+    expect(useHive.getState().claudeMdEdits[0]?.serial).toBe(3);
   });
 
   test("the smallest edit is what differs", () => {
@@ -731,7 +731,7 @@ describe("undo and redo in the CLAUDE.md editor (item 162)", () => {
   let fake: Fake;
   const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
   const open = async () => {
-    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, claudeMdEdit: null, overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never }));
+    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, claudeMdEdits: [], overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never }));
     render(<ClaudeMdPane project={PROJECT} name="p" />);
     await screen.findByRole("heading", { name: "The project" });
     await waitFor(() => expect(screen.getByRole("tab", { name: /^Global/ }).textContent).toContain("about"));
@@ -815,7 +815,7 @@ describe("undo and redo in the CLAUDE.md editor (item 162)", () => {
 
   test("a session's accepted change is one step to undo", async () => {
     const box = await open();
-    act(() => useHive.setState({ claudeMdEdit: { project: PROJECT, file: "project", text: "from the session", serial: 9 } }));
+    act(() => useHive.setState({ claudeMdEdits: [{ project: PROJECT, file: "project", text: "from the session", serial: 9, arrivedMs: 0, version: null }] }));
     await waitFor(() => expect(box.value).toBe("from the session"));
     fireEvent.click(button("Undo"));
     expect(box.value).toBe(ORIGINAL);

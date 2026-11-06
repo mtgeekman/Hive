@@ -12,7 +12,7 @@ import { ClaudeMdGrip } from "../chat/PreviewGrip";
 import { type AgentEntry, type AgentFile, type AgentsHeld, CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type SkillScope } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { projectFolder, useHive } from "../store";
-import { aboutTokens, difference, TELL_MS } from "./ClaudeMd";
+import { aboutTokens, CHANGED_SINCE, difference, TELL_MS } from "./ClaudeMd";
 import { DraftDiff } from "./DraftDiff";
 import { type History, historyKey, NO_HISTORY, recorded, redone, undone } from "./editHistory";
 import { InstructionsTabs } from "./Instructions";
@@ -55,7 +55,9 @@ function Editor({ project, name }: { project: string; name: string }) {
   const closeAgents = useHive((s) => s.closeAgents);
   const setDirty = useHive((s) => s.setAgentsDirty);
   const setHeld = useHive((s) => s.setAgentsHeld);
-  const arrived = useHive((s) => (s.agentEdit?.project === project ? s.agentEdit : null));
+  // The oldest change waiting for this project, once its file's version is in (items 215, 216).
+  const arrived = useHive((s) => s.agentEdits.find((e) => e.project === project && e.version !== undefined) ?? null);
+  const waitingHere = useCallback(() => useHive.getState().agentEdits.some((e) => e.project === project), [project]);
   const editTaken = useHive((s) => s.agentEditTaken);
   // It takes the room and the width of the CLAUDE.md pane, whose divider it shares (item 174).
   const keptWidth = useHive((s) => s.settings?.claudeMdWidth ?? null);
@@ -96,11 +98,11 @@ function Editor({ project, name }: { project: string; name: string }) {
 
   /** Opens an agent, reading it the first time; `then` follows the read. One that is not there yet opens new, empty. */
   const show = useCallback(
-    (file: AgentFile, then?: (key: string) => void) => {
+    (file: AgentFile, then?: (key: string, fresh: ClaudeMd | null) => void) => {
       const key = keyOf(file);
       setShown(key);
       if (files[key]?.read) {
-        then?.(key);
+        then?.(key, null);
         return;
       }
       setFiles((was) => (was[key] ? was : { ...was, [key]: { ...NO_HISTORY, file, read: null, draft: "", problem: null, saved: false } }));
@@ -109,7 +111,7 @@ function Editor({ project, name }: { project: string; name: string }) {
         .then(
           (read) => {
             setFiles((was) => ({ ...was, [key]: { ...(was[key] ?? { ...NO_HISTORY, file }), read, draft: read.text, problem: null, saved: false } }));
-            then?.(key);
+            then?.(key, read);
           },
           (e: unknown) => {
             if (then === undefined) {
@@ -119,7 +121,7 @@ function Editor({ project, name }: { project: string; name: string }) {
             // A new agent a session proposed: no file yet, so it opens as one to make.
             const read: ClaudeMd = { text: "", path: `${file.name}.md`, version: null };
             setFiles((was) => ({ ...was, [key]: { ...(was[key] ?? { ...NO_HISTORY, file }), read, draft: "", problem: null, saved: false } }));
-            then(key);
+            then(key, null);
           },
         );
     },
@@ -166,12 +168,13 @@ function Editor({ project, name }: { project: string; name: string }) {
     else away.delete(project);
   });
   useEffect(() => {
-    setHeld(project, false);
+    // A change still waiting keeps the star until it is in, and core keeps what it built on (item 217).
+    if (!waitingHere()) setHeld(project, false);
     return () => {
-      if (!discarded.current && Object.values(now.current.files).some(dirty)) setHeld(project, true);
+      if (waitingHere() || (!discarded.current && Object.values(now.current.files).some(dirty))) setHeld(project, true);
       else void ipc().agentsEditor(project, null).catch(() => undefined);
     };
-  }, [project, setHeld]);
+  }, [project, setHeld, waitingHere]);
 
   // Core is told what the editor holds a moment after it changes.
   const state = agentsHeld(files);
@@ -183,24 +186,34 @@ function Editor({ project, name }: { project: string; name: string }) {
   const stateWords = JSON.stringify(state);
   useEffect(() => {
     const timer = setTimeout(() => {
+      // Not while a change waits: what the editor holds is not yet what core built on (item 217).
+      if (waitingHere()) return;
       const words = JSON.stringify(latest.current);
       if (words === told.current) return;
       told.current = words;
       void ipc().agentsEditor(project, latest.current).catch(() => undefined);
     }, TELL_MS);
     return () => clearTimeout(timer);
-  }, [stateWords, project]);
+  }, [stateWords, project, waitingHere]);
 
   // A change or a new agent the user accepted on a card arrives unsaved, as one step to undo.
   useEffect(() => {
     if (arrived === null) return;
-    const { file, text, serial } = arrived;
+    const { file, text, serial, version, arrivedMs } = arrived;
     // What a change from outside asks of the view: it arrives once, through the store.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setEditing(true);
-    show(file, (key) => edit(key, text, false));
+    show(file, (key, fresh) => {
+      edit(key, text, false);
+      // Read only now, after the change arrived, the file may have changed since core built it: the
+      // editor keeps the version it was made for, so Save is refused until a reload (item 216).
+      if (fresh && version !== null && version !== undefined && fresh.version !== version && Date.now() >= arrivedMs) {
+        change(key, { read: { ...fresh, version }, problem: CHANGED_SINCE });
+      }
+    });
     editTaken(serial);
-  }, [arrived, editTaken, edit, show]);
+    if (!waitingHere()) setHeld(project, false);
+  }, [arrived, editTaken, edit, show, change, project, setHeld, waitingHere]);
 
   const save = () => {
     if (open === null || open.read === null || shown === null) return;

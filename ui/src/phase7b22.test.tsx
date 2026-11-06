@@ -6,6 +6,7 @@ import { App } from "./App";
 import { type Attached, forgetSent, rememberSent, sentAttached } from "./chat/Attached";
 import { forgetComposers } from "./chat/Composer";
 import { SentRow } from "./chat/LiveRows";
+import { CHANGED_SINCE, ClaudeMdPane } from "./chrome/ClaudeMd";
 import { SourceFile } from "./chat/FilePane";
 import { ToolRow } from "./chat/ToolRow";
 import type { Finding, LiveState, SentPrompt, TextDelta, ToolCall } from "./generated/core";
@@ -98,6 +99,94 @@ describe("item 228: a finding's file link opens at its line", () => {
     await screen.findByRole("button", { name: "Formatted" });
     expect(screen.getByRole("button", { name: "Formatted" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByLabelText(/^Line /)).toBeNull();
+  });
+});
+
+describe("items 215 to 217: changes accepted while their editor is not open", () => {
+  const P = "E:\\p";
+  async function listening() {
+    act(() => useHive.setState({ view: { kind: "hive" }, claudeMdHeld: {}, claudeMdEdits: [], overview: { tiles: [{ key: P, name: "p", path: P }] } as never }));
+    let stop = () => undefined as void;
+    await act(async () => {
+      stop = useHive.getState().start();
+      await Promise.resolve();
+    });
+    return stop;
+  }
+  const versioned = () => waitFor(() => expect(useHive.getState().claudeMdEdits.every((e) => e.version !== undefined)).toBe(true));
+
+  test("215: a second, for another project or file, waits beside the first", async () => {
+    const stop = await listening();
+    act(() => fake.emitClaudeMdEdit({ project: P, file: "global", text: "# One" }));
+    act(() => fake.emitClaudeMdEdit({ project: "E:\\q", file: "project", text: "# Two" }));
+    expect(useHive.getState().claudeMdEdits.map((e) => e.text)).toEqual(["# One", "# Two"]);
+    await versioned();
+    stop();
+  });
+
+  test("215, in the twins: a skill's and an agent's changes each wait beside the first too", async () => {
+    const stop = await listening();
+    act(() => useHive.setState({ skillEdits: [], agentEdits: [] }));
+    act(() => {
+      fake.emitSkillEdit({ project: P, file: { scope: "global", skill: "a", path: "SKILL.md" }, text: "one" });
+      fake.emitSkillEdit({ project: "E:\\q", file: { scope: "global", skill: "b", path: "SKILL.md" }, text: "two" });
+      fake.emitAgentEdit({ project: P, file: { scope: "global", name: "x" }, text: "one" });
+      fake.emitAgentEdit({ project: "E:\\q", file: { scope: "global", name: "y" }, text: "two" });
+    });
+    expect(useHive.getState().skillEdits.map((e) => e.text)).toEqual(["one", "two"]);
+    expect(useHive.getState().agentEdits.map((e) => e.text)).toEqual(["one", "two"]);
+    await waitFor(() => expect(useHive.getState().skillEdits.every((e) => e.version !== undefined)).toBe(true));
+    stop();
+  });
+
+  test("216: the file changed before the editor opens: the change opens unsaved and Save is refused", async () => {
+    fake.claudeMd.global = { text: "before", path: "CLAUDE.md", version: "1" };
+    const stop = await listening();
+    act(() => fake.emitClaudeMdEdit({ project: P, file: "global", text: "# New" }));
+    await versioned();
+    expect(useHive.getState().claudeMdEdits[0]!.version).toBe("1");
+    fake.claudeMd.global = { text: "changed on disk", path: "CLAUDE.md", version: "2" };
+    act(() => useHive.setState({ claudeMdOpen: P, claudeMdDirty: false, claudeMdLeaving: false }));
+    render(<ClaudeMdPane project={P} name="p" />);
+    const box = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("# New"));
+    expect(screen.getByText(CHANGED_SINCE)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.startsWith("claudeMdSave global"))).toBe(true));
+    expect(fake.calls.find((c) => c.startsWith("claudeMdSave global"))!.endsWith(" 1")).toBe(true);
+    expect(fake.claudeMd.global.text).toBe("changed on disk");
+    stop();
+  });
+
+  test("216: with the file as it was, the change saves as before", async () => {
+    fake.claudeMd.global = { text: "before", path: "CLAUDE.md", version: "1" };
+    const stop = await listening();
+    act(() => fake.emitClaudeMdEdit({ project: P, file: "global", text: "# New" }));
+    await versioned();
+    act(() => useHive.setState({ claudeMdOpen: P, claudeMdDirty: false, claudeMdLeaving: false }));
+    render(<ClaudeMdPane project={P} name="p" />);
+    const box = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("# New"));
+    expect(screen.queryByText(CHANGED_SINCE)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.claudeMd.global.text).toBe("# New"));
+    stop();
+  });
+
+  test("217: the star stays, and core is told nothing, while a change waits on a file that will not read", async () => {
+    const stop = await listening();
+    fake.claudeMdRead = async () => {
+      throw "the file could not be read";
+    };
+    act(() => fake.emitClaudeMdEdit({ project: P, file: "global", text: "# New" }));
+    await versioned();
+    expect(useHive.getState().claudeMdHeld[P]).toBe(true);
+    act(() => useHive.setState({ claudeMdOpen: P, claudeMdDirty: false, claudeMdLeaving: false }));
+    render(<ClaudeMdPane project={P} name="p" />);
+    await act(async () => new Promise((r) => setTimeout(r, 1500)));
+    expect(useHive.getState().claudeMdHeld[P]).toBe(true);
+    expect(fake.calls.filter((c) => c.startsWith(`claudeMdEditor ${P}`))).toEqual([]);
+    stop();
   });
 });
 

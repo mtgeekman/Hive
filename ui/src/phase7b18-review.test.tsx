@@ -267,6 +267,6 @@ describe("re-review", () => {
     act(() => fake.emitSkillEdit({ project: PROJECT, file: { scope: "global", skill: "style", path: "run.sh" }, text: "x" }));
     expect(useHive.getState().skillsOpen).toBeNull();
     expect(useHive.getState().skillsHeld[PROJECT]).toBe(true);
-    expect(useHive.getState().skillEdit?.text).toBe("x");
+    expect(useHive.getState().skillEdits[0]?.text).toBe("x");
   });
 });
