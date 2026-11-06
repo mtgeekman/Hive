@@ -194,6 +194,21 @@ describe("the inspector", () => {
     expect(within(request).getByText("Body").tagName).toBe("STRONG");
   });
 
+  // 7b.22, item 231: only write_page sends a whole page; a section tool's content is a section's
+  // body, so lines that look like front matter there are text.
+  test("item 231: front matter is read off write_page's content only, not a section tool's", async () => {
+    const looks = "---\ntitle: not front matter\n---\nBody";
+    const conversation = await openWith([
+      tool("t1", "mcp__rustwiki__edit_section", { path: "a/b", section: "x", content: looks, summary: "s" }, "edited"),
+      tool("t2", "mcp__rustwiki__write_page", { path: "a/c", content: looks, summary: "w" }, "written"),
+    ]);
+    let sheet = await inspect(conversation, "mcp__rustwiki__edit_section");
+    expect(section(sheet, "Request").querySelector("pre.front-matter")).toBeNull();
+    fireEvent.click(within(conversation).getByRole("button", { name: "Open mcp__rustwiki__write_page in the inspector" }));
+    sheet = await screen.findByRole("region", { name: "Tool call rustwiki · write_page" });
+    expect(section(sheet, "Request").querySelector("pre.front-matter")).not.toBeNull();
+  });
+
   test("an edit: its old and new text as a diff, its file by its path", async () => {
     const conversation = await openWith([
       tool("t1", "Edit", { file_path: "E:\\dev\\atlas\\src\\a.rs", old_string: "fn a() {}", new_string: "fn b() {}" }, "updated", { subject: "E:\\dev\\atlas\\src\\a.rs" }),

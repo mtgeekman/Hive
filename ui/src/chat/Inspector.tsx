@@ -161,8 +161,9 @@ function Request({ layout, name, input, root }: { layout: Layout; name: string; 
           {"edits" in input && <Edits edits={input.edits} />}
           {text(input.content) !== null && (
             <div className="inspector-block">
-              {/* A file's whole text, a wiki page's front matter and all (7b.21 re-review). */}
-              <Markdown text={text(input.content)!} frontMatter />
+              {/* write_page sends a whole page, front matter and all (7b.21 re-review); the section
+                  tools send a section's body, where such lines are text (item 231). */}
+              <Markdown text={text(input.content)!} frontMatter={mcpName(name)?.tool === "write_page"} />
             </div>
           )}
           <Args input={input} skip={["path", "edits", "content"]} />
