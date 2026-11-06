@@ -552,7 +552,12 @@ compactAt: number | null,
  * (`--permission-mode`), one of [`PERMISSION_MODES`]; `None` is the CLI's own. A resumed
  * session starts in the mode its transcript last recorded.
  */
-defaultMode: string | null, };
+defaultMode: string | null, 
+/**
+ * Since version 17 (item 211): the spend limits for a day, a week and a month, each optional,
+ * for a login with no plan bars (an API key, an enterprise account).
+ */
+spendLimits: SpendLimits, };
 
 export type LinkClick = "preview" | "browser";
 
@@ -1330,6 +1335,16 @@ costMicros: number | null,
 baseMicros: number | null, };
 
 export type ProjectSpends = { spend: ProjectSpend, sessions: Array<SessionSpend>, };
+
+export type SpendPoint = { atMs: number, micros: number, };
+
+export type SpendLimits = { day: number | null, week: number | null, month: number | null, };
+
+export type PeriodSpend = { points: Array<SpendPoint>, 
+/**
+ * By session id.
+ */
+lastTotals: Record<string, number>, };
 
 export type ClaudeMdKind = "project" | "global";
 

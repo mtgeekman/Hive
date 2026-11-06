@@ -37,7 +37,7 @@ import type {
   ProjectCommand,
   ProjectNotes,
   UserMessage,
-  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, FileShown, FolderList, ProjectSpends, UsageGoal,
+  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, FileShown, FolderList, ProjectSpends, UsageGoal, PeriodSpend, SpendLimits,
   ToolDetail,
 } from "./generated/core";
 
@@ -213,6 +213,9 @@ export interface Ipc {
   skillSave(file: SkillFile, root: string | null, text: string, version: string | null): Promise<ClaudeMd>;
   /** What a project's sessions have spent, by the CLI's figures in their transcripts. */
   projectSpend(project: string): Promise<ProjectSpends>;
+  /** Every session's spend since a time, for the spend limits (item 211). */
+  spendSince(sinceMs: number): Promise<PeriodSpend>;
+  setSpendLimits(limits: SpendLimits): Promise<Settings>;
   /** One folder of a project; `relative` is empty for the project's own. */
   listFolder(root: string, relative: string): Promise<FolderList>;
   /** One file of a project, read-only. */
@@ -435,6 +438,8 @@ export const tauriIpc: Ipc = {
   skillRead: (file, root) => invoke("skill_read", { file, root }),
   skillSave: (file, root, text, version) => invoke("skill_save", { file, root, text, version }),
   projectSpend: (project) => invoke("project_spend", { project }),
+  spendSince: (sinceMs) => invoke("spend_since", { sinceMs }),
+  setSpendLimits: (limits) => invoke("set_spend_limits", { limits }),
   listFolder: (root, relative) => invoke("list_folder", { root, relative }),
   readFile: (root, relative) => invoke("read_file", { root, relative }),
   makeFolder: (root, parent, name) => invoke("make_folder", { root, parent, name }),

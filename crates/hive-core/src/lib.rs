@@ -35,6 +35,7 @@ pub mod settings;
 pub mod side_job;
 pub mod skills;
 pub mod spend;
+pub mod spend_period;
 pub mod state;
 pub mod terminal;
 pub mod transcript;

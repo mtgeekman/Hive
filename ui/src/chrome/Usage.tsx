@@ -4,11 +4,13 @@
 // a reply has streamed, not at every turn; the last one is kept across restarts and says when it
 // was seen until a process reports again.
 
+import { useEffect } from "react";
 import type { UsageWindow } from "../generated/core";
 import { useNow } from "../clock";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
 import { type GoalNow, goalNow, goalParts, goalText } from "./usageGoal";
+import { anyLimit, dollars, PERIODS, type Period, spent } from "./spendLimits";
 
 /** A share at or over this shows the bar in honey, and at or over FULL in coral. */
 export const HIGH = 0.8;
@@ -84,12 +86,66 @@ function Window({ name, long, window, seenMs, current, now, goal }: { name: stri
   );
 }
 
+/** How often the spend this month and week is read again while the bars show, as a fallback. */
+const SPEND_READ_MS = 60_000;
+
+/**
+ * The spend limits' bars (item 211), for a login with no plan bars: one per limit set, each its
+ * period's spend against the limit, red at or past it. Read when they show, again each minute and
+ * as a turn ends; a session Hive runs adds what it reported since its last cost line at once.
+ */
+function SpendBars() {
+  const limits = useHive((s) => s.settings?.spendLimits ?? null);
+  const period = useHive((s) => s.periodSpend);
+  const live = useHive((s) => s.live);
+  const load = useHive((s) => s.loadPeriodSpend);
+  const turns = useHive((s) => Object.values(s.live).reduce((all, l) => all + l.turns, 0));
+  const now = useNow();
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), SPEND_READ_MS);
+    return () => clearInterval(timer);
+  }, [load, turns]);
+  if (!limits) return null;
+  const used = spent(period, live, now);
+  const names: Record<Period, [string, string]> = { day: ["Today", "today's"], week: ["Week", "this week's"], month: ["Month", "this month's"] };
+  return (
+    <span className="chip usage">
+      {PERIODS.filter((p) => limits[p] !== null).map((p) => {
+        const limit = limits[p]!;
+        const share = used[p] / limit;
+        const percent = Math.round(share * 100);
+        const text = `${dollars(used[p])} of ${names[p][1]} ${dollars(limit)} spend limit${share >= 1 ? ": past it, so each new turn asks first" : ""}`;
+        return (
+          <span key={p} className="usage-window" title={text}>
+            <span className="usage-name">{names[p][0]}</span>
+            <span
+              className={`usage-bar${share >= FULL ? " full" : share >= HIGH ? " high" : ""}`}
+              role="meter"
+              aria-label={`${names[p][0]} spend limit`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.min(percent, 100)}
+              aria-valuetext={text}
+            >
+              <span style={{ width: `${Math.min(percent, 100)}%` }} />
+            </span>
+            <span className="usage-percent" aria-hidden="true">{`${percent}%`}</span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
 export function Usage() {
   const usage = useHive((s) => s.settings?.planUsage ?? null);
   const fresh = useHive((s) => s.usageFresh);
   const goal = useHive((s) => s.settings?.usageGoal ?? null);
+  const limits = useHive((s) => s.settings?.spendLimits ?? null);
   const now = useNow();
-  if (!usage || (!usage.fiveHour && !usage.sevenDay)) return null;
+  // A login with no plan bars (an API key, an enterprise account) has its spend limits' instead.
+  if (!usage || (!usage.fiveHour && !usage.sevenDay)) return anyLimit(limits) ? <SpendBars /> : null;
   // Read this run is not enough: an idle afternoon makes a morning's report old (review RV2).
   const current = fresh && now - usage.seenMs < STALE_MS;
   return (

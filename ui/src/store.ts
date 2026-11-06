@@ -46,8 +46,11 @@ import {
   type SkillFile,
   type AgentFile,
   type UsageGoal,
+  type PeriodSpend,
+  type SpendLimits,
 } from "./generated/core";
 import { type FocusSet, setKey } from "./focus/sets";
+import { periodStarts } from "./chrome/spendLimits";
 import { goalNotice } from "./chrome/usageGoal";
 import { type CloseAsked, errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
 
@@ -146,6 +149,7 @@ const NO_SETTINGS: Settings = {
   chatWidth: null,
   compactAt: null,
   defaultMode: null,
+  spendLimits: { day: null, week: null, month: null },
   usageGoal: null,
   optimizePrompt: null,
   defaultModel: null,
@@ -470,6 +474,10 @@ export type HiveStore = {
   /** The context size past which Hive suggests compacting, or none for off (item 192). */
   setCompactAt(tokens: number | null): Promise<void>;
   setUsageGoal(goal: UsageGoal | null): Promise<void>;
+  /** Every session's spend this month and week, for the spend limits (item 211); `null` until read. */
+  periodSpend: PeriodSpend | null;
+  loadPeriodSpend(): Promise<void>;
+  setSpendLimits(limits: SpendLimits): Promise<void>;
   /** What the daily goal on the 7-day limit last told the user, until dismissed. */
   goalNotice: string | null;
   dismissGoalNotice(): void;
@@ -1942,6 +1950,18 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setUsageGoal(goal) {
       pick({ usageGoal: goal });
       await kept(["usageGoal"], () => ipc().setUsageGoal(goal));
+    },
+    periodSpend: null,
+    async loadPeriodSpend() {
+      try {
+        set({ periodSpend: await ipc().spendSince(periodStarts(Date.now()).since) });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    async setSpendLimits(limits) {
+      pick({ spendLimits: limits });
+      await kept(["spendLimits"], () => ipc().setSpendLimits(limits));
     },
     filesOpen: {},
     toggleFileFolder(project, folder) {

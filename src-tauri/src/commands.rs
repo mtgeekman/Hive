@@ -450,6 +450,26 @@ pub async fn project_spend(hive: Hold<'_>, project: String) -> Result<ProjectSpe
         .await
 }
 
+/// Sets the spend limits (item 211).
+#[tauri::command]
+pub async fn set_spend_limits(
+    hive: Hold<'_>,
+    limits: hive_core::settings::SpendLimits,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_spend_limits(limits))
+        .await?
+}
+
+/// Every session's spend since `since_ms`, for the spend limits (item 211).
+#[tauri::command]
+pub async fn spend_since(
+    hive: Hold<'_>,
+    since_ms: u64,
+) -> Result<hive_core::spend_period::PeriodSpend, String> {
+    hive.with_window(move |window| window.spend_since(since_ms))
+        .await
+}
+
 /// Reads the project's or the global CLAUDE.md.
 #[tauri::command]
 pub async fn claude_md_read(kind: ClaudeMdKind, root: Option<String>) -> Result<ClaudeMd, String> {

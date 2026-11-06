@@ -117,6 +117,8 @@ fn main() {
                 commands::agent_save,
                 commands::list_folder,
                 commands::read_file,
+                commands::spend_since,
+                commands::set_spend_limits,
                 commands::make_folder,
                 commands::rename_entry,
                 commands::move_entry,

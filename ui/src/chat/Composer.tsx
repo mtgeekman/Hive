@@ -31,6 +31,7 @@ import {
 import { rank } from "../palette/match";
 import { useHive } from "../store";
 import { type Attached, AttachedPreview, attachedClass, forgetSent, rememberSent } from "./Attached";
+import { overLimits, type Period, spent } from "../chrome/spendLimits";
 import { ComposerGrip } from "./ComposerGrip";
 import { MessageJumps } from "./Jumps";
 import { listEdit, type ListEdit } from "./lists";
@@ -75,6 +76,14 @@ function giveBack(session: string, text: string, attached: Attached[]) {
   typed.set(session, [text, since].filter(Boolean).join("\n\n"));
   if (attached.length > 0) kept.set(session, [...attached, ...(kept.get(session) ?? [])]);
   showing.get(session)?.(holding);
+}
+
+/** The spend limits passed now, for a login with no plan bars (item 211). */
+function limitsPast(): Period[] {
+  const s = useHive.getState();
+  const plan = s.settings?.planUsage;
+  if (plan && (plan.fiveHour || plan.sevenDay)) return [];
+  return overLimits(spent(s.periodSpend, s.live, Date.now()), s.settings?.spendLimits);
 }
 
 /** Forgets what the composers keep, for a test's fresh start. */
@@ -133,6 +142,8 @@ export function Composer({ session }: { session: string }) {
   const [text, setTextOnly] = useState(() => typed.get(session) ?? "");
   const [attached, setAttached] = useState<Attached[]>(() => kept.get(session) ?? []);
   const [refused, setRefused] = useState<string | null>(null);
+  // The spend limits a send found passed, while it asks (item 211).
+  const [pastLimit, setPastLimit] = useState<Period[] | null>(null);
   const [sending, setSending] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -235,9 +246,18 @@ export function Composer({ session }: { session: string }) {
     setRefused(bad.length > 0 ? bad.join(" ") : null);
   }
 
-  async function submit(resumeUnknown = false) {
+  async function submit(resumeUnknown = false, pastLimitOk = false) {
     const message = text.trim();
     if ((message === "" && attached.length === 0) || sending || !allowed) return;
+    // Past a spend limit, each new turn asks first (item 211); a running turn is never stopped.
+    if (!pastLimitOk) {
+      const past = limitsPast();
+      if (past.length > 0) {
+        setPastLimit(past);
+        return;
+      }
+    }
+    setPastLimit(null);
     setSending(true);
     // What is on its way is not kept for a return while it goes, or Send would send it twice
     // (review F10); a refusal puts it back, ahead of anything newer.
@@ -468,6 +488,17 @@ export function Composer({ session }: { session: string }) {
           {refused}
           <button type="button" className="button" onClick={() => setRefused(null)}>
             Dismiss
+          </button>
+        </div>
+      )}
+      {pastLimit && (
+        <div className="composer-notice" role="alert">
+          {`Past ${pastLimit.map((p) => (p === "day" ? "today's" : `this ${p}'s`)).join(" and ")} spend limit. Send anyway?`}
+          <button type="button" className="button accent" onClick={() => void submit(false, true)}>
+            Send anyway
+          </button>
+          <button type="button" className="button" onClick={() => setPastLimit(null)}>
+            Not now
           </button>
         </div>
       )}

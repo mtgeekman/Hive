@@ -8,6 +8,7 @@ import { setKey } from "./focus/sets";
 import { MODES } from "./chat/live";
 import type {
   CallRecord,
+  PeriodSpend,
   Cell,
   ChangedFile,
   CliStatus,
@@ -142,6 +143,8 @@ export type Fake = Ipc & {
   finishHistory(session: string, moveToStart?: string): void;
   /** What each project's sessions have spent. */
   spends: Record<string, ProjectSpends>;
+  /** What spendSince answers (item 211). */
+  periodSpend: PeriodSpend;
   /** The two CLAUDE.md files by which they are; a missing one has `version` null. */
   claudeMd: Record<ClaudeMdKind, ClaudeMd>;
   /** The user accepted a session's change to a CLAUDE.md, as the shell says so. */
@@ -687,6 +690,7 @@ export function createFake(options: FakeOptions = {}): Fake {
 
   const fake: Fake = {
     spends: {},
+    periodSpend: { points: [], lastTotals: {} },
     skills: [
       { scope: "project", name: "local", description: "A project's own", folder: "E:\\p\\.claude\\skills\\local", files: ["SKILL.md"], more: false },
       { scope: "global", name: "style", description: "How to write", folder: "C:\\u\\.claude\\skills\\style", files: ["SKILL.md", "references/a.md", "run.sh"], more: false },
@@ -738,6 +742,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       chatWidth: null,
       compactAt: null,
       defaultMode: null,
+      spendLimits: { day: null, week: null, month: null },
       artifacts: false,
       linkClick: "browser",
       openSites: [],
@@ -1297,6 +1302,15 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`saveFile ${root} ${relative} ${version}`);
       if (version !== `v-${relative}`) throw "this file changed on disk since Hive read it, so nothing was saved";
       return { text, fullLen: text.length, binary: false, version: `v2-${relative}` };
+    },
+    async spendSince(sinceMs) {
+      fake.calls.push(`spendSince ${sinceMs}`);
+      return structuredClone(fake.periodSpend);
+    },
+    async setSpendLimits(limits) {
+      fake.calls.push(`setSpendLimits ${JSON.stringify(limits)}`);
+      fake.settingsState = { ...fake.settingsState, spendLimits: limits };
+      return structuredClone(fake.settingsState);
     },
     async readFile(root, relative) {
       fake.calls.push(`readFile ${root} ${relative}`);

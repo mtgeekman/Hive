@@ -491,3 +491,43 @@ fn the_file_pane_writes_only_in_a_listed_projects_folder() {
         .expect("not a project's folder");
     assert!(refused.contains("not the folder of a project"), "{refused}");
 }
+
+/// Item 211: the spend limits are kept in the settings, each optional, and a nonsense one refused.
+#[test]
+fn the_spend_limits_are_kept_and_checked() {
+    use hive_core::settings::{SPEND_LIMIT_MAX, SpendLimits};
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let open = || {
+        State::open(
+            ClaudeRoot::at(tmp.path().join("claude")),
+            &tmp.path().join("Hive"),
+        )
+    };
+    let mut state = open();
+    assert_eq!(state.settings().spend_limits, SpendLimits::default());
+    let limits = SpendLimits {
+        day: Some(5_000_000),
+        week: None,
+        month: Some(100_000_000),
+    };
+    assert_eq!(state.set_spend_limits(limits).unwrap().spend_limits, limits);
+    for bad in [0, SPEND_LIMIT_MAX + 1] {
+        assert!(
+            state
+                .set_spend_limits(SpendLimits {
+                    week: Some(bad),
+                    ..limits
+                })
+                .is_err(),
+            "{bad}"
+        );
+    }
+    drop(state);
+    assert_eq!(
+        open().settings().spend_limits,
+        limits,
+        "kept across a restart"
+    );
+}

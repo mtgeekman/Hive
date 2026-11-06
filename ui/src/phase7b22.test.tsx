@@ -7,6 +7,7 @@ import { type Attached, forgetSent, rememberSent, sentAttached } from "./chat/At
 import { forgetComposers } from "./chat/Composer";
 import { SentRow } from "./chat/LiveRows";
 import { CHANGED_SINCE, ClaudeMdPane } from "./chrome/ClaudeMd";
+import { overLimits, periodStarts, spent } from "./chrome/spendLimits";
 import { FilePane, SourceFile } from "./chat/FilePane";
 import { ToolRow } from "./chat/ToolRow";
 import type { Finding, LiveState, SentPrompt, TextDelta, ToolCall } from "./generated/core";
@@ -99,6 +100,78 @@ describe("item 228: a finding's file link opens at its line", () => {
     await screen.findByRole("button", { name: "Formatted" });
     expect(screen.getByRole("button", { name: "Formatted" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByLabelText(/^Line /)).toBeNull();
+  });
+});
+
+describe("item 211: spend limits for a login with no plan bars", () => {
+  const live = (session: string, spendUsd: number) => ({ [session]: { session, spendUsd } }) as never;
+
+  test("the periods start at local midnight, on Monday and on the 1st", () => {
+    // Wednesday 2026-11-04, 15:30 local.
+    const now = new Date(2026, 10, 4, 15, 30).getTime();
+    const starts = periodStarts(now);
+    expect(new Date(starts.day)).toEqual(new Date(2026, 10, 4));
+    expect(new Date(starts.week)).toEqual(new Date(2026, 10, 2));
+    expect(new Date(starts.month)).toEqual(new Date(2026, 10, 1));
+    expect(starts.since).toBe(starts.month);
+    // A week that began last month reads from its Monday.
+    expect(periodStarts(new Date(2026, 11, 2, 9).getTime()).since).toBe(new Date(2026, 10, 30).getTime());
+  });
+
+  test("spend adds core's points by period and what a live session reported since its last cost line", () => {
+    const now = new Date(2026, 10, 4, 15, 30).getTime();
+    const period = {
+      points: [
+        { atMs: new Date(2026, 10, 1, 10).getTime(), micros: 1_000_000 },
+        { atMs: new Date(2026, 10, 3, 10).getTime(), micros: 2_000_000 },
+        { atMs: new Date(2026, 10, 4, 9).getTime(), micros: 4_000_000 },
+      ],
+      lastTotals: { s: 10_000_000 },
+    };
+    const used = spent(period, live("s", 10.5), now);
+    expect(used).toEqual({ day: 4_500_000, week: 6_500_000, month: 7_500_000 });
+    expect(overLimits(used, { day: 4_500_000, week: null, month: 8_000_000 })).toEqual(["day"]);
+    expect(overLimits(used, { day: null, week: null, month: null })).toEqual([]);
+  });
+
+  async function chat(limits: { day: number | null; week: number | null; month: number | null }, micros: number) {
+    fake.settingsState = { ...fake.settingsState, planUsage: null, spendLimits: limits };
+    fake.periodSpend = { points: [{ atMs: Date.now(), micros }], lastTotals: {} };
+    forgetComposers();
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s0" }));
+    await waitFor(() => expect(useHive.getState().periodSpend).not.toBeNull());
+  }
+
+  test("the bars show where the plan's would, one for each limit set", async () => {
+    await chat({ day: 10_000_000, week: null, month: 100_000_000 }, 5_000_000);
+    const today = await screen.findByRole("meter", { name: "Today spend limit" });
+    expect(today.getAttribute("aria-valuenow")).toBe("50");
+    expect(screen.getByRole("meter", { name: "Month spend limit" }).getAttribute("aria-valuenow")).toBe("5");
+    expect(screen.queryByRole("meter", { name: "Week spend limit" })).toBeNull();
+  });
+
+  test("past a limit, a send asks first; Send anyway sends, Not now does not", async () => {
+    await chat({ day: 1_000_000, week: null, month: null }, 2_000_000);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "go on" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Past today's spend limit. Send anyway?")).toBeTruthy();
+    expect(fake.calls.some((c) => c.startsWith("send"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByText(/spend limit. Send anyway/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send anyway" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.startsWith("send"))).toBe(true));
+  });
+
+  test("under every limit, a send goes as before", async () => {
+    await chat({ day: 10_000_000, week: null, month: null }, 2_000_000);
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "go on" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.startsWith("send"))).toBe(true));
+    expect(screen.queryByText(/spend limit. Send anyway/)).toBeNull();
   });
 });
 

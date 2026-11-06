@@ -1022,6 +1022,28 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Sets the spend limits (item 211): each one dollar's millionth up to [`settings::SPEND_LIMIT_MAX`],
+    /// or `None`. The change holds for this run even when the file cannot be written, which the error
+    /// says.
+    pub fn set_spend_limits(&mut self, limits: settings::SpendLimits) -> Result<Settings, String> {
+        for (name, limit) in [
+            ("day", limits.day),
+            ("week", limits.week),
+            ("month", limits.month),
+        ] {
+            if let Some(limit) = limit
+                && (limit == 0 || limit > settings::SPEND_LIMIT_MAX)
+            {
+                return Err(format!(
+                    "{limit} millionths of a dollar is not a limit for a {name}"
+                ));
+            }
+        }
+        let saved = self.settings.change(|s| s.spend_limits = limits);
+        saved.map_err(|e| format!("the limits hold until Hive closes, but were not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Sets the daily goal on the 7-day limit (item 159), or `None` for none. The change holds for
     /// this run even when the file cannot be written, which the error says.
     pub fn set_usage_goal(&mut self, goal: Option<UsageGoal>) -> Result<Settings, String> {
@@ -1780,6 +1802,8 @@ pub struct Window {
     state: Mutex<State>,
     /// What each transcript's last cost line said, for the project's spend (item 158).
     spends: Mutex<crate::spend::Scans>,
+    /// Each transcript's cost lines with their times, for the spend limits (item 211).
+    periods: Mutex<crate::spend_period::Scans>,
 }
 
 impl Window {
@@ -1787,6 +1811,7 @@ impl Window {
         Self {
             state: Mutex::new(state),
             spends: Mutex::default(),
+            periods: Mutex::default(),
         }
     }
 
@@ -1806,6 +1831,24 @@ impl Window {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         crate::spend::read(&sessions, &mut scans)
+    }
+
+    /// Every session's spend since `since_ms`, for the spend limits (item 211), reading without
+    /// the state held: a first read goes through this month's transcripts' cost lines, later ones
+    /// only what each file grew by.
+    pub fn spend_since(&self, since_ms: u64) -> crate::spend_period::PeriodSpend {
+        let sessions: Vec<crate::index::Session> = self.with(|s| {
+            s.index
+                .projects
+                .iter()
+                .flat_map(|p| p.sessions.iter().cloned())
+                .collect()
+        });
+        let mut scans = self
+            .periods
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::spend_period::spend_since(&sessions, since_ms, &mut scans)
     }
 
     /// Runs `f` on the state, holding the lock.

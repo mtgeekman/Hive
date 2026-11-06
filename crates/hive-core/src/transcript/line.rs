@@ -117,6 +117,25 @@ pub fn cost_state(raw: &[u8]) -> Option<SessionCost> {
     })
 }
 
+/// When a `cost-state` line was written, in milliseconds since the epoch: as its process ended,
+/// its `startTime` plus its `totalDuration` (item 211); `None` when it holds neither.
+pub fn cost_state_ended(raw: &[u8]) -> Option<u64> {
+    #[derive(Deserialize)]
+    struct Times {
+        #[serde(rename = "startTime")]
+        start: Option<f64>,
+        #[serde(rename = "totalDuration")]
+        duration: Option<f64>,
+    }
+    let times: Times = serde_json::from_slice(raw).ok()?;
+    let start = times.start.filter(|t| t.is_finite() && *t > 0.0)?;
+    let duration = times
+        .duration
+        .filter(|d| d.is_finite() && *d >= 0.0)
+        .unwrap_or(0.0);
+    Some((start + duration) as u64)
+}
+
 /// A line and how many lone-surrogate escapes were replaced to read it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Parsed {

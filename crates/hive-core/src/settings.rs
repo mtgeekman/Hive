@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 16;
+pub const SETTINGS_VERSION: u32 = 17;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -160,7 +160,28 @@ pub struct Settings {
     /// session starts in the mode its transcript last recorded.
     #[serde(default)]
     pub default_mode: Option<String>,
+    /// Since version 17 (item 211): the spend limits for a day, a week and a month, each optional,
+    /// for a login with no plan bars (an API key, an enterprise account).
+    #[serde(default)]
+    pub spend_limits: SpendLimits,
 }
+
+/// Spend limits (item 211), each in millionths of a dollar, `None` for none. Past one the bar says
+/// so and each new turn asks first; a running turn is never stopped. Days, weeks (from Monday) and
+/// months (from the 1st) are local time, which the UI keeps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendLimits {
+    #[ts(type = "number | null")]
+    pub day: Option<u64>,
+    #[ts(type = "number | null")]
+    pub week: Option<u64>,
+    #[ts(type = "number | null")]
+    pub month: Option<u64>,
+}
+
+/// The largest spend limit Hive takes: a million dollars, in millionths of one.
+pub const SPEND_LIMIT_MAX: u64 = 1_000_000 * 1_000_000;
 
 /// The permission modes the composer offers and a new session may start in (item 210).
 pub const PERMISSION_MODES: [&str; 4] = ["default", "acceptEdits", "plan", "auto"];
@@ -528,7 +549,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 16);
+        assert_eq!(SETTINGS_VERSION, 17);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);
