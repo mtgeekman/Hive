@@ -159,10 +159,12 @@ describe("item 182: a project file's right click", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void writes.push(text) } });
   });
 
-  test("offers Explorer and both paths, and writes nothing in the project", async () => {
+  // Since 7b.22's item 220 (pillar 1 amendment 2026-11-05) a file's menu also renames, moves and
+  // deletes, each asked first; phase7b22 tests those.
+  test("offers Explorer and both paths, and the writing actions after them", async () => {
     fireEvent.contextMenu(await pane(), { clientX: 10, clientY: 20 });
     const menu = screen.getByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((b) => b.textContent)).toEqual(["Open in Explorer", "Copy path", "Copy relative path"]);
+    expect(within(menu).getAllByRole("menuitem").map((b) => b.textContent)).toEqual(["Open in Explorer", "Copy path", "Copy relative path", "Rename…", "Move to…", "Delete…"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Open in Explorer" }));
     await waitFor(() => expect(fake.calls).toContain("revealInExplorer E:\\Dev\\p src/main.rs"));
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());

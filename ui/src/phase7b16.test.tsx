@@ -310,17 +310,17 @@ describe("the file browser (item 154)", () => {
   });
 
   test("a file in the sheet: its text, read-only, with no Run; cut and binary say so", async () => {
-    fake.readFile = async () => ({ text: "cargo test\ncargo build", fullLen: 21, binary: false });
+    fake.readFile = async () => ({ text: "cargo test\ncargo build", fullLen: 21, binary: false, version: null });
     const { unmount } = render(<SourceFile root={ROOT} path="run.txt" />);
     expect((await screen.findByText(/cargo test/)).textContent).toContain("cargo build");
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(lineButtons()).toHaveLength(0);
     unmount();
-    fake.readFile = async () => ({ text: "start", fullLen: 9_000_000, binary: false });
+    fake.readFile = async () => ({ text: "start", fullLen: 9_000_000, binary: false, version: null });
     const cut = render(<SourceFile root={ROOT} path="big.txt" />);
     expect(await screen.findByText(/Only the start of this file/)).toBeTruthy();
     cut.unmount();
-    fake.readFile = async () => ({ text: "", fullLen: 9, binary: true });
+    fake.readFile = async () => ({ text: "", fullLen: 9, binary: true, version: null });
     render(<SourceFile root={ROOT} path="a.exe" />);
     expect(await screen.findByText(/not text/)).toBeTruthy();
   });

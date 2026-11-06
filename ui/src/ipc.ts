@@ -217,6 +217,13 @@ export interface Ipc {
   listFolder(root: string, relative: string): Promise<FolderList>;
   /** One file of a project, read-only. */
   readFile(root: string, relative: string): Promise<FileShown>;
+  /** The file pane's writes (item 220), each the user's own act, in a listed project's folder only. */
+  makeFolder(root: string, parent: string, name: string): Promise<string>;
+  renameEntry(root: string, relative: string, name: string): Promise<string>;
+  moveEntry(root: string, relative: string, into: string): Promise<string>;
+  /** To the Recycle Bin. */
+  deleteEntries(root: string, relatives: string[]): Promise<void>;
+  saveFile(root: string, relative: string, text: string, version: string): Promise<FileShown>;
   /** Shows a project's file or folder in Explorer; an empty `relative` is the project's own. */
   revealInExplorer(root: string, relative: string): Promise<void>;
   setArtifacts(on: boolean): Promise<Settings>;
@@ -430,6 +437,11 @@ export const tauriIpc: Ipc = {
   projectSpend: (project) => invoke("project_spend", { project }),
   listFolder: (root, relative) => invoke("list_folder", { root, relative }),
   readFile: (root, relative) => invoke("read_file", { root, relative }),
+  makeFolder: (root, parent, name) => invoke("make_folder", { root, parent, name }),
+  renameEntry: (root, relative, name) => invoke("rename_entry", { root, relative, name }),
+  moveEntry: (root, relative, into) => invoke("move_entry", { root, relative, into }),
+  deleteEntries: (root, relatives) => invoke("delete_entries", { root, relatives }),
+  saveFile: (root, relative, text, version) => invoke("save_file", { root, relative, text, version }),
   revealInExplorer: (root, relative) => invoke("reveal_in_explorer", { root, relative }),
   setArtifacts: (on) => invoke("set_artifacts", { on }),
   setOptimizePrompt: (prompt) => invoke("set_optimize_prompt", { prompt }),

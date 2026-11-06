@@ -458,3 +458,36 @@ fn a_cut_command_output_is_searched_whole() {
         "a match the row shows needs nothing opened"
     );
 }
+
+/// Item 220: the file pane writes only in the folder of a project Hive lists; the UI cannot name
+/// another.
+#[test]
+fn the_file_pane_writes_only_in_a_listed_projects_folder() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work");
+    let other = tmp.path().join("other");
+    fs::create_dir_all(&work).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    let cwd = work.to_string_lossy().into_owned();
+    let folder = hive_core::index::encode(&cwd);
+    let project = tmp.path().join("claude/projects").join(&folder);
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let mut line = base("user", "u1", None);
+    line["cwd"] = json!(cwd);
+    line["message"] = json!({"role": "user", "content": "hi"});
+    fs::write(project.join("s1.jsonl"), line.to_string() + "\n").unwrap();
+    let state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    );
+    let writable = state.writable(&cwd).expect("a listed project's folder");
+    writable.make_folder("", "made").unwrap();
+    assert!(work.join("made").is_dir());
+    let refused = state
+        .writable(&other.to_string_lossy())
+        .err()
+        .expect("not a project's folder");
+    assert!(refused.contains("not the folder of a project"), "{refused}");
+}

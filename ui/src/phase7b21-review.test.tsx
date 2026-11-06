@@ -113,7 +113,7 @@ describe("review finding 8: front matter", () => {
 // view is a file's, and a wiki page an Edit or Write in the inspector shows.
 describe("re-review: the file pane's Formatted view", () => {
   test("shows a SKILL.md's front matter as its text, not a heading", async () => {
-    fake.readFile = async () => ({ text: "---\nname: style\ndescription: Keep it plain.\n---\n\n# Style\n", fullLen: 48, binary: false });
+    fake.readFile = async () => ({ text: "---\nname: style\ndescription: Keep it plain.\n---\n\n# Style\n", fullLen: 48, binary: false, version: null });
     const { container } = render(<SourceFile root="E:/p" path="SKILL.md" />);
     await waitFor(() => expect(container.querySelector("pre.front-matter")?.textContent).toBe("---\nname: style\ndescription: Keep it plain.\n---"));
     expect(container.querySelector("h2")).toBeNull();

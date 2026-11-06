@@ -47,7 +47,7 @@ pub struct ClaudeMd {
     pub version: Option<String>,
 }
 
-fn version_of(bytes: &[u8]) -> String {
+pub(crate) fn version_of(bytes: &[u8]) -> String {
     let mut hash = DefaultHasher::new();
     hash.write(bytes);
     format!("{}-{:016x}", bytes.len(), hash.finish())

@@ -1049,6 +1049,23 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Where the file pane may write for project folder `root` (item 220): refused unless `root` is
+    /// the folder of a project Hive lists, so the UI cannot name another folder to write in. Each
+    /// path written is then checked inside it and outside the Claude data directory.
+    pub fn writable(&self, root: &str) -> Result<crate::project_files::Writable, String> {
+        let known = self
+            .index
+            .projects
+            .iter()
+            .filter_map(|p| p.path.as_deref())
+            .any(|path| overview::same_path(path) == overview::same_path(root));
+        if !known {
+            return Err(format!("{root} is not the folder of a project Hive lists"));
+        }
+        crate::project_files::Writable::new(Path::new(root), self.root.dir())
+            .map_err(|e| format!("Hive cannot write in {root}: {e}"))
+    }
+
     /// The key of the project whose folder is `path` (a session's folder), or `path` itself when
     /// no project read so far has it (a new project's first session): what the preview pages are
     /// kept by (Phase 7b.6).

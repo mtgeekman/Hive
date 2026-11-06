@@ -7,7 +7,7 @@ import { type Attached, forgetSent, rememberSent, sentAttached } from "./chat/At
 import { forgetComposers } from "./chat/Composer";
 import { SentRow } from "./chat/LiveRows";
 import { CHANGED_SINCE, ClaudeMdPane } from "./chrome/ClaudeMd";
-import { SourceFile } from "./chat/FilePane";
+import { FilePane, SourceFile } from "./chat/FilePane";
 import { ToolRow } from "./chat/ToolRow";
 import type { Finding, LiveState, SentPrompt, TextDelta, ToolCall } from "./generated/core";
 import { createFake, type Fake } from "./fake";
@@ -78,7 +78,7 @@ describe("item 228: a finding's file link opens at its line", () => {
   });
 
   test("the sheet marks the line and scrolls it into view, a Markdown file as text", async () => {
-    fake.readFile = async () => ({ text: "# One\n\ntwo\nthree\n", fullLen: 17, binary: false });
+    fake.readFile = async () => ({ text: "# One\n\ntwo\nthree\n", fullLen: 17, binary: false, version: null });
     const scrolled = vi.fn();
     const before = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = scrolled;
@@ -94,11 +94,97 @@ describe("item 228: a finding's file link opens at its line", () => {
   });
 
   test("with no line, nothing is marked and a Markdown file opens formatted", async () => {
-    fake.readFile = async () => ({ text: "# One\n", fullLen: 6, binary: false });
+    fake.readFile = async () => ({ text: "# One\n", fullLen: 6, binary: false, version: null });
     render(<SourceFile root={ROOT} path="notes/a.md" />);
     await screen.findByRole("button", { name: "Formatted" });
     expect(screen.getByRole("button", { name: "Formatted" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByLabelText(/^Line /)).toBeNull();
+  });
+});
+
+describe("item 220: the file pane writes, on the user's own act", () => {
+  const ROOT = "E:\\Dev\\p";
+  async function pane() {
+    setIpc({
+      ...fake,
+      listFolder: async (_root: string, folder: string) =>
+        folder === ""
+          ? { entries: [{ name: "src", kind: "folder" }, { name: "README.md", kind: "file" }], cut: false }
+          : { entries: [{ name: "main.rs", kind: "file" }], cut: false },
+    } as never);
+    act(() => useHive.setState({ filesOpen: { "E:/p": ["src"] } }));
+    render(<FilePane session="s" project="E:/p" root={ROOT} open />);
+    return screen.findByRole("button", { name: "main.rs" });
+  }
+  const menu = () => screen.getByRole("menu");
+
+  test("a file renames, asked first, and its open sheet follows it", async () => {
+    act(() => useHive.setState({ sheet: { session: "s", kind: "source", root: ROOT, path: "src/main.rs" } }));
+    fireEvent.contextMenu(await pane());
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: "Rename…" }));
+    const name = within(menu()).getByRole("textbox", { name: "New name" }) as HTMLInputElement;
+    expect(name.value).toBe("main.rs");
+    fireEvent.change(name, { target: { value: "lib.rs" } });
+    fireEvent.click(within(menu()).getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(fake.calls).toContain(`renameEntry ${ROOT} src/main.rs lib.rs`));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(useHive.getState().sheet).toMatchObject({ kind: "source", path: "src/lib.rs" });
+  });
+
+  test("a new folder in a folder, a move, and a delete to the Recycle Bin", async () => {
+    await pane();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "src" }));
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: "New folder…" }));
+    fireEvent.change(within(menu()).getByRole("textbox"), { target: { value: "deep" } });
+    fireEvent.click(within(menu()).getByRole("button", { name: "Make" }));
+    await waitFor(() => expect(fake.calls).toContain(`makeFolder ${ROOT} src deep`));
+
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    fireEvent.contextMenu(screen.getByRole("button", { name: "README.md" }));
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: "Move to…" }));
+    fireEvent.change(within(menu()).getByRole("textbox"), { target: { value: "src/" } });
+    fireEvent.click(within(menu()).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(fake.calls).toContain(`moveEntry ${ROOT} README.md src`));
+
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    fireEvent.contextMenu(screen.getByRole("button", { name: "README.md" }));
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: "Delete…" }));
+    expect(within(menu()).getByText("Move README.md to the Recycle Bin?")).toBeTruthy();
+    expect(fake.calls.some((c) => c.startsWith("deleteEntries"))).toBe(false);
+    fireEvent.click(within(menu()).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(fake.calls).toContain(`deleteEntries ${ROOT} README.md`));
+  });
+
+  test("a refusal is said in the menu, which stays", async () => {
+    fake.renameEntry = async () => Promise.reject("something of that name is there already");
+    fireEvent.contextMenu(await pane());
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: "Rename…" }));
+    fireEvent.click(within(menu()).getByRole("button", { name: "Rename" }));
+    expect(await within(menu()).findByText("something of that name is there already")).toBeTruthy();
+  });
+
+  test("a text file read whole is edited and saved at the version read; a file changed since is refused", async () => {
+    render(<SourceFile root={ROOT} path="src/main.rs" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const box = screen.getByRole("textbox", { name: "Edit src/main.rs" }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "fn main() {}" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.calls).toContain(`saveFile ${ROOT} src/main.rs v-src/main.rs`));
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    // Saved, its version moved on; the fake refuses the old one.
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fake.saveFile = async () => Promise.reject("this file changed on disk since Hive read it, so nothing was saved");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "again" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("this file changed on disk since Hive read it, so nothing was saved")).toBeTruthy();
+    expect(screen.getByRole("textbox")).toBeTruthy();
+  });
+
+  test("a file with no version (not text, or too large) offers no Edit", async () => {
+    fake.readFile = async () => ({ text: "x".repeat(10), fullLen: 99_999_999, binary: false, version: null });
+    render(<SourceFile root={ROOT} path="big.log" />);
+    await screen.findByText(/Only the start of this file is shown/);
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 });
 

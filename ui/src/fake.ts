@@ -1276,9 +1276,31 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`listFolder ${root} ${relative}`);
       return { entries: fake.projectFiles[relative] ?? [], cut: false };
     },
+    async makeFolder(root, parent, name) {
+      fake.calls.push(`makeFolder ${root} ${parent} ${name}`);
+      return parent ? `${parent}/${name}` : name;
+    },
+    async renameEntry(root, relative, name) {
+      fake.calls.push(`renameEntry ${root} ${relative} ${name}`);
+      const at = relative.lastIndexOf("/");
+      return at < 0 ? name : `${relative.slice(0, at)}/${name}`;
+    },
+    async moveEntry(root, relative, into) {
+      fake.calls.push(`moveEntry ${root} ${relative} ${into}`);
+      const name = relative.slice(relative.lastIndexOf("/") + 1);
+      return into ? `${into}/${name}` : name;
+    },
+    async deleteEntries(root, relatives) {
+      fake.calls.push(`deleteEntries ${root} ${relatives.join(",")}`);
+    },
+    async saveFile(root, relative, text, version) {
+      fake.calls.push(`saveFile ${root} ${relative} ${version}`);
+      if (version !== `v-${relative}`) throw "this file changed on disk since Hive read it, so nothing was saved";
+      return { text, fullLen: text.length, binary: false, version: `v2-${relative}` };
+    },
     async readFile(root, relative) {
       fake.calls.push(`readFile ${root} ${relative}`);
-      return { text: `the text of ${relative}`, fullLen: 12 + relative.length, binary: false };
+      return { text: `the text of ${relative}`, fullLen: 12 + relative.length, binary: false, version: `v-${relative}` };
     },
     async thirdPartyNotices() {
       return "# Third-party notices\n\n- a 1.0.0 (MIT)\n";

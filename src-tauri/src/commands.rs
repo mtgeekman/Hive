@@ -618,6 +618,89 @@ pub async fn read_file(root: String, relative: String) -> Result<FileShown, Stri
     .map_err(|e| e.to_string())
 }
 
+/// The file pane's writes (item 220, pillar 1 amendment 2026-11-05), each on the user's own act:
+/// only in the folder of a project Hive lists (`State::writable`), each path inside it and outside
+/// the Claude data directory. Nothing here is open to a session's tools.
+async fn writable(
+    hive: &Hold<'_>,
+    root: String,
+) -> Result<hive_core::project_files::Writable, String> {
+    hive.with_state(move |state| state.writable(&root)).await?
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Makes a folder in the project; answers its path.
+#[tauri::command]
+pub async fn make_folder(
+    hive: Hold<'_>,
+    root: String,
+    parent: String,
+    name: String,
+) -> Result<String, String> {
+    let w = writable(&hive, root).await?;
+    blocking(move || w.make_folder(&parent, &name)).await
+}
+
+/// Renames a file or folder in its own folder; answers its new path.
+#[tauri::command]
+pub async fn rename_entry(
+    hive: Hold<'_>,
+    root: String,
+    relative: String,
+    name: String,
+) -> Result<String, String> {
+    let w = writable(&hive, root).await?;
+    blocking(move || w.rename(&relative, &name)).await
+}
+
+/// Moves a file or folder into another folder of the project; answers its new path.
+#[tauri::command]
+pub async fn move_entry(
+    hive: Hold<'_>,
+    root: String,
+    relative: String,
+    into: String,
+) -> Result<String, String> {
+    let w = writable(&hive, root).await?;
+    blocking(move || w.move_into(&relative, &into)).await
+}
+
+/// Moves files or folders of the project to the Recycle Bin.
+#[tauri::command]
+pub async fn delete_entries(
+    hive: Hold<'_>,
+    root: String,
+    relatives: Vec<String>,
+) -> Result<(), String> {
+    let w = writable(&hive, root).await?;
+    blocking(move || {
+        let paths = w.to_recycle(&relatives)?;
+        hive_platform::recycle(&paths)
+    })
+    .await
+}
+
+/// Saves a text file the pane edited, read at `version`.
+#[tauri::command]
+pub async fn save_file(
+    hive: Hold<'_>,
+    root: String,
+    relative: String,
+    text: String,
+    version: String,
+) -> Result<FileShown, String> {
+    let w = writable(&hive, root).await?;
+    blocking(move || w.save(&relative, &text, &version)).await
+}
+
 /// Shows a project's file or folder in Explorer (item 182), which writes nothing.
 #[tauri::command]
 pub async fn reveal_in_explorer(root: String, relative: String) -> Result<(), String> {

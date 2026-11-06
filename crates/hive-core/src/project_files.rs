@@ -55,6 +55,9 @@ pub struct FileShown {
     pub full_len: u64,
     /// It holds a NUL early on, so it is not shown as text.
     pub binary: bool,
+    /// What was read, which an edit's Save hands back (item 220): only for a text file read whole,
+    /// the only kind the pane edits.
+    pub version: Option<String>,
 }
 
 /// `relative` under `root`, refused when it is not inside it: a part that is not a plain name, or
@@ -151,16 +154,187 @@ pub fn read_file(root: &Path, relative: &str) -> io::Result<FileShown> {
     }
     let mut bytes = Vec::new();
     file.take(FILE_SHOWN_MAX).read_to_end(&mut bytes)?;
+    Ok(shown(bytes, meta.len()))
+}
+
+fn shown(bytes: Vec<u8>, full_len: u64) -> FileShown {
     let binary = bytes[..bytes.len().min(SNIFF)].contains(&0);
-    Ok(FileShown {
+    let whole = full_len == bytes.len() as u64;
+    let version = (whole && !binary).then(|| crate::claude_md::version_of(&bytes));
+    FileShown {
         text: if binary {
             String::new()
         } else {
             String::from_utf8_lossy(&bytes).into_owned()
         },
-        full_len: meta.len(),
+        full_len,
         binary,
-    })
+        version,
+    }
+}
+
+/// Where the file pane may write on the user's own act (item 220, pillar 1 amendment 2026-11-05):
+/// inside a project's folder, links resolved, and never inside the Claude data directory. Made by
+/// [`crate::state::State::writable`], which knows the project's folder is one.
+pub struct Writable {
+    root: PathBuf,
+    /// The Claude data directory, resolved, when it can be: a project's folder may hold it (the
+    /// home folder as a project), so each path written is checked against it.
+    data: Option<PathBuf>,
+}
+
+fn refused(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, why.to_owned())
+}
+
+/// A file or folder name the user typed: one part, none of Windows's forbidden characters, and not
+/// ending in a dot or a space, which Windows drops.
+fn plain_name(name: &str) -> io::Result<&str> {
+    let bad = name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.ends_with(['.', ' '])
+        || name.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        });
+    if bad {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("\"{name}\" is not a name a file or folder can have"),
+        ));
+    }
+    Ok(name)
+}
+
+impl Writable {
+    /// `root`, a project's folder, with `data`, the Claude data directory.
+    pub fn new(root: &Path, data: &Path) -> io::Result<Self> {
+        Ok(Self {
+            root: root.canonicalize()?,
+            data: data.canonicalize().ok(),
+        })
+    }
+
+    /// `path`, refused when it is the Claude data directory or inside it.
+    fn not_data(&self, path: PathBuf) -> io::Result<PathBuf> {
+        match &self.data {
+            Some(data) if path.starts_with(data) => Err(refused(
+                "that is inside Claude's data folder, which Hive does not write",
+            )),
+            _ => Ok(path),
+        }
+    }
+
+    /// A folder inside the project, resolved; empty for the project's folder.
+    fn folder(&self, relative: &str) -> io::Result<PathBuf> {
+        let path = if relative.is_empty() {
+            self.root.clone()
+        } else {
+            inside(&self.root, relative)?.canonicalize()?
+        };
+        if !path.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "that is not a folder",
+            ));
+        }
+        self.not_data(path)
+    }
+
+    /// An entry inside the project, its folder resolved and the entry itself not followed, so a
+    /// link is renamed, moved or deleted as itself.
+    fn entry(&self, relative: &str) -> io::Result<PathBuf> {
+        let path = Path::new(relative);
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(refused("that is the project's folder itself"));
+        };
+        let folder = self.folder(&parent.to_string_lossy())?;
+        let entry = folder.join(name);
+        std::fs::symlink_metadata(&entry)?;
+        self.not_data(entry)
+    }
+
+    /// `relative` as the project's own path for the UI, with `/` between its parts.
+    fn relative(&self, path: &Path) -> String {
+        path.strip_prefix(&self.root)
+            .unwrap_or(path)
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    /// Makes folder `name` in `parent` (empty for the project's folder); refused when it is there.
+    pub fn make_folder(&self, parent: &str, name: &str) -> io::Result<String> {
+        let path = self.folder(parent)?.join(plain_name(name)?);
+        std::fs::create_dir(&path)?;
+        Ok(self.relative(&path))
+    }
+
+    /// Renames `relative` to `name` in its own folder; refused when that name is taken.
+    pub fn rename(&self, relative: &str, name: &str) -> io::Result<String> {
+        let from = self.entry(relative)?;
+        let to = from.with_file_name(plain_name(name)?);
+        no_entry_at(&to)?;
+        std::fs::rename(&from, &to)?;
+        Ok(self.relative(&to))
+    }
+
+    /// Moves `relative` into folder `into` (empty for the project's folder), keeping its name;
+    /// refused when the name is taken there, or for a folder into itself or below it.
+    pub fn move_into(&self, relative: &str, into: &str) -> io::Result<String> {
+        let from = self.entry(relative)?;
+        let folder = self.folder(into)?;
+        if folder.starts_with(&from) {
+            return Err(refused("a folder cannot go inside itself"));
+        }
+        let to = folder.join(from.file_name().expect("an entry has a name"));
+        no_entry_at(&to)?;
+        std::fs::rename(&from, &to)?;
+        Ok(self.relative(&to))
+    }
+
+    /// The paths of `relatives`, each checked, for the shell to move to the Recycle Bin.
+    pub fn to_recycle(&self, relatives: &[String]) -> io::Result<Vec<PathBuf>> {
+        relatives.iter().map(|r| self.entry(r)).collect()
+    }
+
+    /// Writes `text` over the text file `relative`, read at `version`; refused when the file
+    /// changed since, is not text, or is past what the pane reads whole. Replaced in place, so
+    /// nothing else in its folder is written.
+    pub fn save(&self, relative: &str, text: &str, version: &str) -> io::Result<FileShown> {
+        let path = self.not_data(inside(&self.root, relative)?.canonicalize()?)?;
+        let now = std::fs::read(&path)?;
+        let read = shown(now, std::fs::metadata(&path)?.len());
+        match &read.version {
+            None if read.binary => {
+                return Err(refused("that file is not text, so it is not edited here"));
+            }
+            None => return Err(refused("that file is too large to edit here")),
+            Some(v) if v != version => {
+                return Err(refused(
+                    "this file changed on disk since Hive read it, so nothing was saved",
+                ));
+            }
+            Some(_) => {}
+        }
+        std::fs::write(&path, text.as_bytes())?;
+        let bytes = text.as_bytes().to_vec();
+        let len = bytes.len() as u64;
+        Ok(shown(bytes, len))
+    }
+}
+
+/// Refused when something is at `path` already, a link included.
+fn no_entry_at(path: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "something of that name is there already",
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]
@@ -332,5 +506,149 @@ mod tests {
         assert_eq!(shown.text, "");
         assert!(read_file(dir.path(), "").is_err());
         assert!(read_file(dir.path(), "src").is_err());
+    }
+}
+
+/// Item 220 (pillar 1 amendment 2026-11-05): the file pane's writes, each the user's own act.
+#[cfg(test)]
+mod writes {
+    use std::fs;
+
+    use super::*;
+
+    /// A project folder `p` holding `src/a.rs` and `notes.md`, with the Claude data directory
+    /// inside it as `claude-data` (the home folder as a project), and a folder `outside` beside it.
+    fn project() -> (tempfile::TempDir, Writable) {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("p");
+        fs::create_dir_all(p.join("src")).unwrap();
+        fs::create_dir_all(p.join("claude-data/projects")).unwrap();
+        fs::create_dir_all(tmp.path().join("outside")).unwrap();
+        fs::write(p.join("src/a.rs"), "fn a() {}\n").unwrap();
+        fs::write(p.join("notes.md"), "# Notes\n").unwrap();
+        fs::write(p.join("claude-data/settings.json"), "{}").unwrap();
+        let w = Writable::new(&p, &p.join("claude-data")).unwrap();
+        (tmp, w)
+    }
+
+    #[test]
+    fn a_folder_is_made_renamed_and_moved_inside_the_project() {
+        let (tmp, w) = project();
+        let p = tmp.path().join("p");
+        assert_eq!(w.make_folder("src", "deep").unwrap(), "src/deep");
+        assert!(p.join("src/deep").is_dir());
+        assert_eq!(w.rename("notes.md", "readme.md").unwrap(), "readme.md");
+        assert!(p.join("readme.md").is_file() && !p.join("notes.md").exists());
+        assert_eq!(
+            w.move_into("readme.md", "src/deep").unwrap(),
+            "src/deep/readme.md"
+        );
+        assert!(p.join("src/deep/readme.md").is_file());
+        assert_eq!(w.move_into("src/deep/readme.md", "").unwrap(), "readme.md");
+    }
+
+    #[test]
+    fn what_is_refused() {
+        let (tmp, w) = project();
+        let p = tmp.path().join("p");
+        for name in ["", ".", "..", "a/b", "a\\b", "c:", "x.", "y ", "q?"] {
+            assert!(w.make_folder("", name).is_err(), "{name:?}");
+            assert!(w.rename("notes.md", name).is_err(), "{name:?}");
+        }
+        assert!(w.make_folder("", "src").is_err(), "there already");
+        assert!(w.rename("notes.md", "src").is_err(), "that name is taken");
+        // Windows refuses these too; Hive says why first.
+        let into = |to: &str| w.move_into("src", to).unwrap_err().to_string();
+        assert!(
+            into("src").contains("inside itself"),
+            "a folder into itself"
+        );
+        w.make_folder("src", "deep").unwrap();
+        assert!(
+            into("src/deep").contains("inside itself"),
+            "a folder below itself"
+        );
+        for outside in ["../outside", "..", "src/../../outside"] {
+            assert!(w.make_folder(outside, "x").is_err(), "{outside}");
+            assert!(w.rename(outside, "x").is_err(), "{outside}");
+            assert!(w.move_into("notes.md", outside).is_err(), "{outside}");
+            assert!(w.to_recycle(&[outside.to_owned()]).is_err(), "{outside}");
+        }
+        assert!(w.rename("", "x").is_err(), "the project's folder itself");
+        assert!(tmp.path().join("outside").is_dir());
+        assert!(p.join("notes.md").is_file());
+    }
+
+    #[test]
+    fn nothing_in_the_claude_data_directory_is_written() {
+        let (tmp, w) = project();
+        let p = tmp.path().join("p");
+        assert!(w.rename("claude-data", "gone").is_err());
+        assert!(w.make_folder("claude-data", "x").is_err());
+        assert!(w.make_folder("claude-data/projects", "x").is_err());
+        assert!(w.move_into("notes.md", "claude-data").is_err());
+        assert!(w.move_into("claude-data/settings.json", "").is_err());
+        assert!(w.to_recycle(&["claude-data".to_owned()]).is_err());
+        let read = read_file(&p, "claude-data/settings.json").unwrap();
+        assert!(
+            w.save(
+                "claude-data/settings.json",
+                "x",
+                read.version.as_deref().unwrap()
+            )
+            .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(p.join("claude-data/settings.json")).unwrap(),
+            "{}"
+        );
+    }
+
+    #[test]
+    fn a_save_writes_a_text_file_read_at_its_version_and_refuses_one_changed_since() {
+        let (tmp, w) = project();
+        let p = tmp.path().join("p");
+        let read = read_file(&p, "src/a.rs").unwrap();
+        let version = read.version.clone().unwrap();
+        let saved = w.save("src/a.rs", "fn b() {}\n", &version).unwrap();
+        assert_eq!(
+            fs::read_to_string(p.join("src/a.rs")).unwrap(),
+            "fn b() {}\n"
+        );
+        assert_ne!(saved.version, Some(version.clone()));
+        assert!(
+            w.save("src/a.rs", "fn c() {}\n", &version).is_err(),
+            "changed since that read"
+        );
+        assert_eq!(
+            fs::read_to_string(p.join("src/a.rs")).unwrap(),
+            "fn b() {}\n"
+        );
+        assert!(
+            w.save("src/a.rs", "fn c() {}\n", saved.version.as_deref().unwrap())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_file_not_text_or_too_large_has_no_version_and_is_not_saved() {
+        let (tmp, w) = project();
+        let p = tmp.path().join("p");
+        fs::write(p.join("blob.bin"), [0u8, 1, 2]).unwrap();
+        fs::write(p.join("big.txt"), vec![b'x'; FILE_SHOWN_MAX as usize + 1]).unwrap();
+        for name in ["blob.bin", "big.txt"] {
+            assert_eq!(read_file(&p, name).unwrap().version, None, "{name}");
+            assert!(w.save(name, "x", "any").is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_goes_to_the_recycle_bin_is_named_and_left_for_the_shell() {
+        let (tmp, w) = project();
+        let p = tmp.path().join("p");
+        let paths = w.to_recycle(&["notes.md".into(), "src".into()]).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert!(paths[0].ends_with("notes.md"));
+        assert!(p.join("notes.md").is_file(), "nothing moved here");
     }
 }

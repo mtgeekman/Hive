@@ -27,15 +27,44 @@ export function wholePath(root: string, relative: string): string {
   return `${root.replace(/[\\/]+$/, "")}\\${relative.replace(/\//g, "\\")}`;
 }
 
-type Menu = { path: string; x: number; y: number };
+type Menu = { path: string; x: number; y: number; folder: boolean };
+
+/** What the menu is asking for, once one of its writing actions is picked (item 220). */
+type Asking = "folder" | "rename" | "move" | "delete";
 
 /**
- * What a file's or folder's right click offers (item 182): Explorer, and its path to copy. Nothing
- * here writes in the project; making, renaming and deleting wait on a decision about pillar 1.
+ * What a file's or folder's right click offers (item 182): Explorer, and its path to copy; and since
+ * item 220 (pillar 1 amendment 2026-11-05), on the user's own act, a new folder in a folder, and
+ * renaming, moving and deleting (to the Recycle Bin), each asked in the menu first. Core writes only
+ * inside the project's folder and never in the Claude data directory. `changed` reads the open
+ * folders again, with the entry's new path, or `null` when it is gone.
  */
-function FileMenu({ root, menu, close }: { root: string; menu: Menu; close: () => void }) {
+function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; close: () => void; changed: (from: string, to: string | null) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const name = menu.path.slice(menu.path.lastIndexOf("/") + 1);
+  const parent = menu.path.includes("/") ? menu.path.slice(0, menu.path.lastIndexOf("/")) : "";
+  const [words, setWords] = useState("");
+  const act = (work: Promise<string | null>) =>
+    void work.then(
+      (to) => {
+        changed(menu.path, to);
+        close();
+      },
+      (e: unknown) => setProblem(errorText(e)),
+    );
+  const submit = () => {
+    if (asking === "folder") act(ipc().makeFolder(root, menu.path, words.trim()));
+    else if (asking === "rename") act(ipc().renameEntry(root, menu.path, words.trim()));
+    else if (asking === "move") act(ipc().moveEntry(root, menu.path, words.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")));
+    else if (asking === "delete") act(ipc().deleteEntries(root, [menu.path]).then(() => null));
+  };
+  const ask = (what: Asking, start: string) => {
+    setProblem(null);
+    setWords(start);
+    setAsking(what);
+  };
   useEffect(() => {
     ref.current?.querySelector("button")?.focus();
     const away = (e: PointerEvent) => {
@@ -80,6 +109,55 @@ function FileMenu({ root, menu, close }: { root: string; menu: Menu; close: () =
         <button type="button" role="menuitem" onClick={() => copy(menu.path)}>
           Copy relative path
         </button>
+      )}
+      {asking === null && menu.folder && (
+        <button type="button" role="menuitem" onClick={() => ask("folder", "")}>
+          New folder…
+        </button>
+      )}
+      {asking === null && menu.path !== "" && (
+        <>
+          <button type="button" role="menuitem" onClick={() => ask("rename", name)}>
+            Rename…
+          </button>
+          <button type="button" role="menuitem" onClick={() => ask("move", parent)}>
+            Move to…
+          </button>
+          <button type="button" role="menuitem" onClick={() => ask("delete", "")}>
+            Delete…
+          </button>
+        </>
+      )}
+      {asking !== null && (
+        <form
+          className="file-menu-ask"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          {asking === "delete" ? (
+            <p>Move {name} to the Recycle Bin?</p>
+          ) : (
+            <label>
+              {asking === "folder" ? "New folder's name" : asking === "rename" ? "New name" : "Into the folder (empty for the project's)"}
+              <input
+                // A question asked on the user's click; its answer is typed at once.
+                autoFocus
+                value={words}
+                onChange={(e) => setWords(e.target.value)}
+              />
+            </label>
+          )}
+          <div className="file-menu-buttons">
+            <button type="submit" className="button accent">
+              {asking === "delete" ? "Delete" : asking === "folder" ? "Make" : asking === "rename" ? "Rename" : "Move"}
+            </button>
+            <button type="button" className="button" onClick={() => setAsking(null)}>
+              Cancel
+            </button>
+          </div>
+        </form>
       )}
       {problem && <p className="panel-empty">{problem}</p>}
     </div>
@@ -135,7 +213,7 @@ function Folder({ session, project, root, folder, depth, read, onMenu }: { sessi
                 onClick={() => toggle(project, path)}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  onMenu({ path, x: e.clientX, y: e.clientY });
+                  onMenu({ path, x: e.clientX, y: e.clientY, folder: true });
                 }}
               >
                 <span className={`part-chevron${isOpen ? "" : " shut"}`} aria-hidden="true" />
@@ -165,7 +243,7 @@ function Folder({ session, project, root, folder, depth, read, onMenu }: { sessi
               onClick={() => openSheet({ session, kind: "source", root, path })}
               onContextMenu={(e) => {
                 e.preventDefault();
-                onMenu({ path, x: e.clientX, y: e.clientY });
+                onMenu({ path, x: e.clientX, y: e.clientY, folder: false });
               }}
             >
               <span className="file-row-name">{entry.name}</span>
@@ -186,6 +264,17 @@ export function FilePane({ session, project, root, open }: { session: string; pr
   const [read, setRead] = useState(0);
   const [menu, setMenu] = useState<Menu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const changed = useCallback(
+    (from: string, to: string | null) => {
+      setRead((n) => n + 1);
+      const sheet = useHive.getState().sheet;
+      if (sheet?.session !== session || sheet.kind !== "source") return;
+      if (sheet.path !== from && !sheet.path.startsWith(`${from}/`)) return;
+      if (to === null) useHive.getState().closeSheet();
+      else useHive.getState().openSheet({ session, kind: "source", root, path: to + sheet.path.slice(from.length) });
+    },
+    [session, root],
+  );
   const height = dragged ?? kept ?? FILE_PANE_HEIGHT_DEFAULT;
   const fit = (want: number, grip: HTMLElement) => {
     const panel = grip.closest(".right-panel")?.getBoundingClientRect().height ?? 0;
@@ -236,6 +325,20 @@ export function FilePane({ session, project, root, open }: { session: string; pr
           </Tip>
         )}
         {open && (
+          <Tip text="Make a folder in the project's folder">
+            <button
+              type="button"
+              className="panel-more"
+              onClick={(e) => {
+                const at = e.currentTarget.getBoundingClientRect();
+                setMenu({ path: "", x: at.left, y: at.bottom, folder: true });
+              }}
+            >
+              New folder
+            </button>
+          </Tip>
+        )}
+        {open && (
           <Tip text="Open the project's folder in Explorer">
             <button type="button" className="panel-more" aria-label="Open the project's folder in Explorer" onClick={() => void ipc().revealInExplorer(root, "").catch((e: unknown) => useHive.setState({ error: errorText(e) }))}>
               Explorer
@@ -248,17 +351,41 @@ export function FilePane({ session, project, root, open }: { session: string; pr
           <Folder session={session} project={project} root={root} folder="" depth={0} read={read} onMenu={setMenu} />
         </div>
       )}
-      {menu && <FileMenu root={root} menu={menu} close={closeMenu} />}
+      {menu && <FileMenu root={root} menu={menu} close={closeMenu} changed={changed} />}
     </section>
   );
 }
 
-/** A project's file, read-only, in the sheet; with `line` (a finding's, item 228), that line marked and in view. */
+/**
+ * A project's file in the sheet; with `line` (a finding's, item 228), that line marked and in view. A
+ * text file read whole is edited and saved here, on the user's own act (item 220).
+ */
 export function SourceFile({ root, path, line }: { root: string; path: string; line?: number }) {
   const [file, setFile] = useState<FileShown | null>(null);
   // A line is a line of the text, so a Markdown file asked for at one opens as text.
   const [formatted, setFormatted] = useState(line === undefined);
   const [problem, setProblem] = useState<string | null>(null);
+  // Editing (item 220): what is typed, and why a Save was refused. Only a text file read whole has
+  // a version, and only that is edited; Save hands the version back, so a file changed on disk
+  // since is refused rather than written over.
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saveProblem, setSaveProblem] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const save = () => {
+    if (draft === null || file?.version == null) return;
+    setSaving(true);
+    ipc()
+      .saveFile(root, path, draft, file.version)
+      .then(
+        (saved) => {
+          setFile(saved);
+          setDraft(null);
+          setSaveProblem(null);
+        },
+        (e: unknown) => setSaveProblem(errorText(e)),
+      )
+      .finally(() => setSaving(false));
+  };
   useEffect(() => {
     let current = true;
     ipc()
@@ -280,8 +407,38 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
   if (file.binary) return <p className="sheet-empty">This file is not text, so it is not shown.</p>;
   const language = languageOfFile(path);
   const markdown = language === "markdown";
+  if (draft !== null) {
+    return (
+      <>
+        <div role="group" aria-label="Editing" className="claude-md-tabs source-views">
+          <button type="button" className="button accent" disabled={saving || draft === file.text} onClick={save}>
+            Save
+          </button>
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              setDraft(null);
+              setSaveProblem(null);
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+        {saveProblem && <p className="sheet-note">{saveProblem}</p>}
+        <textarea className="source-edit mono" aria-label={`Edit ${path}`} spellCheck={false} value={draft} onChange={(e) => setDraft(e.target.value)} />
+      </>
+    );
+  }
   return (
     <>
+      {file.version !== null && (
+        <div role="group" aria-label="Change it" className="claude-md-tabs source-views">
+          <button type="button" className="button" onClick={() => setDraft(file.text)}>
+            Edit
+          </button>
+        </div>
+      )}
       {file.fullLen > new TextEncoder().encode(file.text).length && (
         <p className="sheet-note">Only the start of this file is shown, of {file.fullLen.toLocaleString()} bytes.</p>
       )}

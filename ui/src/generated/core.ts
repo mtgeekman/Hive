@@ -1373,7 +1373,12 @@ fullLen: number,
 /**
  * It holds a NUL early on, so it is not shown as text.
  */
-binary: boolean, };
+binary: boolean, 
+/**
+ * What was read, which an edit's Save hands back (item 220): only for a text file read whole,
+ * the only kind the pane edits.
+ */
+version: string | null, };
 
 export type Overlay = { messageId: string | null, blocks: Array<OverlayBlock>, };
 
