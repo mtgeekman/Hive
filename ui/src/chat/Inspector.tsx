@@ -331,7 +331,14 @@ function Facts({ session, call }: { session: string; call: ToolCall }) {
   if (call.job) facts.push(["Side job", `${call.job === "agent" ? "subagent" : "background shell"}, ${call.jobState ?? "started"}`]);
   // Known only for a card answered while Hive ran this session.
   if (decision && decision.choice !== "answered") {
-    const said = decision.choice === "always" ? `rule saved: ${decision.rule ?? decision.tool}` : decision.choice === "allowed" ? "allowed once" : "denied";
+    const said =
+      decision.choice === "always"
+        ? `rule saved: ${decision.rule ?? decision.tool}`
+        : decision.choice === "allowed"
+          ? "allowed once"
+          : decision.choice === "elsewhere"
+            ? "answered on another device"
+            : "denied";
     facts.push(["Permission", said]);
   }
   return (

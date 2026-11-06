@@ -99,6 +99,33 @@ describe("item 228: a finding's file link opens at its line", () => {
   });
 });
 
+describe("item 229: a card answered on another device", () => {
+  function bash(): ToolCall {
+    return {
+      id: "t",
+      name: "Bash",
+      subject: "ls",
+      agent: null,
+      background: false,
+      job: null,
+      jobState: null,
+      time: null,
+      input: { text: '{"command":"ls"}', fullLen: 16, source: { offset: 0, len: 16, block: 0 } },
+      reports: [],
+      result: null,
+    };
+  }
+
+  test("the row says where it was answered, not that the user denied it", () => {
+    useHive.setState({
+      live: { s: { decisions: [{ toolUseId: "t", tool: "Bash", choice: "elsewhere", rule: null, waitedMs: 4000 }] } } as never,
+    });
+    render(<ToolRow session="s" call={bash()} root={null} />);
+    expect(screen.getByText("Answered on another device")).toBeTruthy();
+    expect(screen.queryByText(/denied/i)).toBeNull();
+  });
+});
+
 describe("item 219: a tile kept with no sessions", () => {
   test("opening it shows its Focus view, where New session is", async () => {
     render(<App />);

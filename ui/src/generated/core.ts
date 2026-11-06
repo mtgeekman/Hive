@@ -1165,7 +1165,8 @@ preview: string | null, };
 
 export type Decision = { toolUseId: string | null, tool: string, 
 /**
- * `allowed`, `always`, `denied` or `answered`.
+ * `allowed`, `always`, `denied` or `answered`, or `elsewhere` for a card the CLI withdrew
+ * once it was answered on another device (p44, item 229).
  */
 choice: string, 
 /**

@@ -544,6 +544,20 @@ impl LiveSession {
             Event::ControlRequest(request) => effects.extend(self.asked_by_cli(request)),
             // Answered on the other device (p44): nothing is left to answer here.
             Event::ControlCancel { request_id } => {
+                // Kept as a decision, so the call's row and the inspector say how it went and
+                // how long the card waited, as for one answered here (item 229).
+                if let Some(card) = self.state.cards.iter().find(|c| c.request_id == request_id) {
+                    self.state.decisions.push(Decision {
+                        tool_use_id: card.tool_use_id.clone(),
+                        tool: card.tool.clone(),
+                        choice: "elsewhere".to_owned(),
+                        rule: None,
+                        waited_ms: now_ms().saturating_sub(card.since_ms),
+                    });
+                    if self.state.decisions.len() > DECISIONS_KEPT {
+                        self.state.decisions.remove(0);
+                    }
+                }
                 self.state.cards.retain(|c| c.request_id != request_id);
                 self.waiting.remove(&request_id);
                 self.changed = true;

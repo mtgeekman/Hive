@@ -537,7 +537,9 @@ function DecisionNote({ session, id }: { session: string; id: string }) {
       ? `Rule saved: ${decision.rule ?? decision.tool}`
       : decision.choice === "allowed"
         ? "Allowed once"
-        : `You denied ${decision.tool}`;
+        : decision.choice === "elsewhere"
+          ? "Answered on another device"
+          : `You denied ${decision.tool}`;
   return <div className={`note-row decision ${decision.choice}`}>{text}</div>;
 }
 

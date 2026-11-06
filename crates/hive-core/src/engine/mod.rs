@@ -36,6 +36,8 @@ mod phase7b16_tests;
 #[cfg(test)]
 mod phase7b1_review_tests;
 #[cfg(test)]
+mod phase7b22_tests;
+#[cfg(test)]
 mod phase7b2_tests;
 #[cfg(test)]
 mod phase7b3_review_tests;
@@ -647,7 +649,8 @@ pub struct QuestionOption {
 pub struct Decision {
     pub tool_use_id: Option<String>,
     pub tool: String,
-    /// `allowed`, `always`, `denied` or `answered`.
+    /// `allowed`, `always`, `denied` or `answered`, or `elsewhere` for a card the CLI withdrew
+    /// once it was answered on another device (p44, item 229).
     pub choice: String,
     /// The rule saved by `always`.
     pub rule: Option<String>,
