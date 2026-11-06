@@ -260,8 +260,11 @@ export function Composer({ session }: { session: string }) {
       else onWay.delete(session);
       giveBack(session, text, attached);
     } else {
-      setText("");
-      setAttached([]);
+      // Only what was sent leaves the box: text typed after it during the wait stays, and a box
+      // rewritten during the wait stays whole, as does a file added then (item 218).
+      const sentText = text;
+      setText((now) => (now === sentText ? "" : now.startsWith(sentText) ? now.slice(sentText.length).trimStart() : now));
+      setAttached((now) => now.filter((a) => !attached.includes(a)));
       setRefused(null);
     }
   }
