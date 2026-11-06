@@ -232,6 +232,7 @@ export function searchItems(items: Item[], query: string, complete: boolean): Se
               pos: item.pos,
               before: (from > 0 ? "\u2026" : "") + line(text.slice(from, at)),
               found: text.slice(at, end),
+              whole: null,
               after: line(text.slice(end, to)) + (to < text.length ? "\u2026" : ""),
             });
           }

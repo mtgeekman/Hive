@@ -9,7 +9,7 @@
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { type Place, rowKey, useHive } from "../store";
+import { type Place, rowKey, sourceKey, useHive } from "../store";
 import { ItemRow } from "./ItemRow";
 import { chatLook } from "./look";
 import { CardRow, ProposalRow, SentRow, SiteRow, StreamingRow } from "./LiveRows";
@@ -228,6 +228,13 @@ export function Transcript({
   useEffect(() => {
     if (hitPos !== undefined) void reach(session, hitPos);
   }, [hitKey, hitPos, reach, session]);
+  // A match past a command output's cut: that output opened whole, as its Show all does (item 214).
+  const loadPayload = useHive((s) => s.loadPayload);
+  const hitWhole = hit?.whole ?? null;
+  const wholeState = useHive((s) => (hitWhole ? s.payloads[sourceKey(session, hitWhole)]?.state : undefined));
+  useEffect(() => {
+    if (hitWhole) loadPayload(session, hitWhole);
+  }, [hitKey, hitWhole, loadPayload, session]);
   const jumped = useRef<string | null>(null);
   const hitItem = hit?.item;
   useLayoutEffect(() => {
@@ -265,6 +272,7 @@ export function Transcript({
     .map((v) => v.key)
     .join("|");
   const drew = useRef(false);
+  const wholeScrolled = useRef<string | null>(null);
   useEffect(() => {
     const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
     const el = scroller.current;
@@ -283,7 +291,16 @@ export function Transcript({
     registry.set(FOUND, new Highlight(...all));
     registry.set(FOUND_HERE, new Highlight(...here));
     drew.current = true;
-  }, [query, hitItem, drawnRows, lines, expanded]);
+    // Opened whole for a match past its cut, the output may run far below its row's middle: the
+    // match itself is brought there, once (item 214).
+    if (wholeState === "done" && hitKey !== null && wholeScrolled.current !== hitKey && here.length > 0) {
+      wholeScrolled.current = hitKey;
+      const match = here.find((range) => range.toString().length > 0) ?? here[0]!;
+      const at = match.getBoundingClientRect?.();
+      const box = el.getBoundingClientRect();
+      if (at) el.scrollTop += at.top - box.top - box.height / 2;
+    }
+  }, [query, hitItem, drawnRows, lines, expanded, wholeState, hitKey]);
   useEffect(
     () => () => {
       if (!drew.current || typeof CSS === "undefined" || !CSS.highlights) return;

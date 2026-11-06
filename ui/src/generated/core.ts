@@ -646,7 +646,12 @@ before: string,
 /**
  * The match as written.
  */
-found: string, after: string, };
+found: string, after: string, 
+/**
+ * The whole command output the match is in, when it is past what the row shows of it: the UI
+ * opens that output (its Show all) to show the match (item 214).
+ */
+whole: PayloadRef | null, };
 
 export type UserMessage = { item: string, 
 /**

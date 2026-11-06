@@ -101,6 +101,46 @@ describe("item 228: a finding's file link opens at its line", () => {
   });
 });
 
+describe("item 214: a match past a command output's cut", () => {
+  async function opened() {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().sessions["cinder-s0"]?.items.length).toBeGreaterThan(0));
+    return useHive.getState().sessions["cinder-s0"]!.items[0]!;
+  }
+  function searchWith(item: { id: string; pos: number }, whole: { offset: number; len: number; block: number } | null) {
+    act(() =>
+      useHive.setState({
+        search: {
+          session: "cinder-s0",
+          query: "zephyrine",
+          hits: [{ item: item.id, pos: item.pos, before: "", found: "zephyrine", after: "", whole }],
+          total: 1,
+          complete: true,
+          current: 0,
+          asked: 1,
+        },
+      }),
+    );
+  }
+
+  test("opens that output whole, as its Show all does", async () => {
+    const item = await opened();
+    searchWith(item, { offset: 4242, len: 10, block: 0 });
+    await waitFor(() => expect(fake.calls).toContain("payload cinder-s0 4242"));
+  });
+
+  test("a match the row shows opens nothing", async () => {
+    const item = await opened();
+    const payloads = () => fake.calls.filter((c) => c.startsWith("payload cinder-s0")).length;
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    const before = payloads();
+    searchWith(item, null);
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(payloads()).toBe(before);
+  });
+});
+
 describe("item 222: a delta shows once, whichever comes first, it or the state", () => {
   const SESSION = "cinder-s0";
   async function open() {

@@ -412,3 +412,49 @@ fn a_skill_a_subagent_ran_opens_from_the_subagents_transcript() {
     let text = serde_json::to_string(&turn.items).unwrap();
     assert!(text.contains("Tidied."), "{text}");
 }
+
+/// Item 214: a command output cut to its preview is searched whole, and a match past the cut says
+/// which output holds it, so the UI can open it.
+#[test]
+fn a_cut_command_output_is_searched_whole() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("claude/projects/E--r");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let long = format!(
+        "early words {} zephyrine",
+        "x".repeat(hive_core::render::PREVIEW_BYTES * 2)
+    );
+    let lines = [
+        with(
+            base("user", "b1", None),
+            json!({"message": {"role": "user", "content": "<bash-input>ls</bash-input>"}}),
+        ),
+        with(
+            base("user", "b2", Some("b1")),
+            json!({"message": {"role": "user", "content": format!("<bash-stdout>{long}</bash-stdout><bash-stderr></bash-stderr>")}}),
+        ),
+    ];
+    let text: String = lines.iter().map(|l| l.to_string() + "\n").collect();
+    fs::write(project.join("s1.jsonl"), text).unwrap();
+    let state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    );
+    let window = hive_core::state::Window::new(state);
+    let (_, shared) = window.open_session("s1").unwrap();
+    hive_core::state::read_history(&shared).unwrap();
+    let past = window.search("s1", "zephyrine").unwrap();
+    assert_eq!(past.hits.len(), 1, "found past the cut");
+    assert!(
+        past.hits[0].whole.is_some(),
+        "and says which output to open"
+    );
+    let early = window.search("s1", "early words").unwrap();
+    assert_eq!(early.hits.len(), 1);
+    assert!(
+        early.hits[0].whole.is_none(),
+        "a match the row shows needs nothing opened"
+    );
+}

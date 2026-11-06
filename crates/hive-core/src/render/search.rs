@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::{Item, ItemBody, ReplyBlock, ToolDetail, Transcript};
+use super::{Item, ItemBody, PayloadRef, ReplyBlock, ToolDetail, Transcript};
 
 /// The most matches a search returns; the count goes on past it.
 pub const SEARCH_HITS_MAX: usize = 1000;
@@ -30,6 +30,9 @@ pub struct SearchHit {
     /// The match as written.
     pub found: String,
     pub after: String,
+    /// The whole command output the match is in, when it is past what the row shows of it: the UI
+    /// opens that output (its Show all) to show the match (item 214).
+    pub whole: Option<PayloadRef>,
 }
 
 /// A search's matches in file order, up to [`SEARCH_HITS_MAX`], and how many there are in all.
@@ -45,6 +48,18 @@ pub struct Search {
 impl Transcript {
     /// Every match of `query` in the items read so far, in file order; none for an empty query.
     pub fn search(&self, query: &str, complete: bool) -> Search {
+        self.search_with(query, complete, &mut |_| None)
+    }
+
+    /// [`Transcript::search`], with a command's output that was cut to its preview searched whole
+    /// as `whole` reads it from disk (item 214): the row's Show all shows the rest, so it is text
+    /// the chat shows. A read that fails leaves the preview.
+    pub fn search_with(
+        &self,
+        query: &str,
+        complete: bool,
+        whole: &mut dyn FnMut(&PayloadRef) -> Option<String>,
+    ) -> Search {
         let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
         let mut search = Search {
             hits: Vec::new(),
@@ -55,11 +70,32 @@ impl Transcript {
             return search;
         }
         for item in self.each_item() {
-            for text in texts(&item) {
-                for (start, end) in matches(&text, &needle) {
+            let mut texts = texts(&item);
+            let mut cut: Vec<Option<(PayloadRef, usize)>> = vec![None; texts.len()];
+            if let ItemBody::Command(command) = &item.body {
+                // `texts` holds a command's name, its args, then its output and errors as it has them.
+                for (at, preview) in [command.output.as_ref(), command.errors.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(i, p)| (i + 2, p))
+                {
+                    if preview.full_len > preview.text.len() as u64
+                        && let Some(text) = whole(&preview.source)
+                    {
+                        cut[at] = Some((preview.source, preview.text.chars().count()));
+                        texts[at] = Cow::Owned(text);
+                    }
+                }
+            }
+            for (text, cut) in texts.iter().zip(cut) {
+                for (start, end) in matches(text, &needle) {
                     search.total += 1;
                     if search.hits.len() < SEARCH_HITS_MAX {
-                        search.hits.push(hit(&item, &text, start, end));
+                        let mut found = hit(&item, text, start, end);
+                        found.whole =
+                            cut.and_then(|(source, shown)| (end > shown).then_some(source));
+                        search.hits.push(found);
                     }
                 }
             }
@@ -267,6 +303,7 @@ fn hit(item: &Item, text: &str, start: usize, end: usize) -> SearchHit {
         before,
         found: chars[start..end].iter().collect(),
         after,
+        whole: None,
     }
 }
 

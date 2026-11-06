@@ -1814,7 +1814,14 @@ impl Window {
     pub fn search(&self, id: &str, query: &str) -> Result<Search, String> {
         let shared = self.with(|s| s.session(id))?;
         let open = hold(&shared);
-        Ok(open.model().search(query, open.history_done()))
+        // A command output cut to its preview is searched whole, read from disk (item 214).
+        let mut whole = |source: &crate::render::PayloadRef| match open.payload(*source) {
+            Ok(Payload::Text { text }) => Some(text),
+            _ => None,
+        };
+        Ok(open
+            .model()
+            .search_with(query, open.history_done(), &mut whole))
     }
 
     /// The messages the user typed and sent in an open session, as far as it has been read

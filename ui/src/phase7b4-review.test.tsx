@@ -109,7 +109,7 @@ describe("RV1: the words found are highlighted where they are", () => {
     };
     fake.search = async (session, query) => {
       fake.calls.push(`search ${session} ${query}`);
-      return { hits: [{ item: "line:p1", pos: 0, before: "\u0130stanbul has a ", found: "stash", after: "" }], total: 1, complete: true };
+      return { hits: [{ item: "line:p1", pos: 0, before: "\u0130stanbul has a ", found: "stash", after: "", whole: null }], total: 1, complete: true };
     };
     await openAtlas();
     await find("stash");
