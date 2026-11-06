@@ -278,13 +278,19 @@ impl Writable {
     pub fn rename(&self, relative: &str, name: &str) -> io::Result<String> {
         let from = self.entry(relative)?;
         let to = from.with_file_name(plain_name(name)?);
-        // A change of case only finds the entry itself where names are case-insensitive (review
-        // finding 9): something at the new name is refused unless it is this entry, by its
-        // resolved path, so no other entry is replaced (re-review 3).
-        if std::fs::symlink_metadata(&to).is_ok()
-            && to.canonicalize().ok() != from.canonicalize().ok()
-        {
-            no_entry_at(&to)?;
+        // Taken when another entry in the folder has the name, in any case: compared by name, so a
+        // change of case to the entry's own name goes through (review finding 9), a name another
+        // entry has where both cases can be (re-review 3) is refused, and no link is followed to
+        // decide, which let a link be renamed onto its own target (third round).
+        let names: Vec<std::ffi::OsString> =
+            std::fs::read_dir(from.parent().expect("an entry has a folder"))?
+                .filter_map(|e| e.ok().map(|e| e.file_name()))
+                .collect();
+        if taken(&names, from.file_name().expect("an entry has a name"), name) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "something of that name is there already",
+            ));
         }
         std::fs::rename(&from, &to)?;
         Ok(self.relative(&to))
@@ -341,6 +347,15 @@ impl Writable {
         let len = bytes.len() as u64;
         Ok(shown(bytes, len))
     }
+}
+
+/// Whether `name` is taken in a folder holding `names` by an entry other than `mine`: one whose name
+/// is the same without regard to case.
+fn taken(names: &[std::ffi::OsString], mine: &std::ffi::OsStr, name: &str) -> bool {
+    let wanted = name.to_lowercase();
+    names
+        .iter()
+        .any(|n| n.as_os_str() != mine && n.to_string_lossy().to_lowercase() == wanted)
 }
 
 /// Refused when something is at `path` already, a link included.
@@ -749,5 +764,30 @@ mod review {
             "another file, in another case"
         );
         assert_eq!(fs::read_to_string(tmp.path().join("b.md")).unwrap(), "b");
+    }
+
+    /// Third round: a rename's name is judged by the folder's names, never by following a link.
+    #[test]
+    fn r3_a_name_is_taken_by_any_other_entry_in_any_case() {
+        use std::ffi::{OsStr, OsString};
+        let names: Vec<OsString> = ["readme.md", "README.md", "link", "target"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        assert!(
+            taken(&names, OsStr::new("readme.md"), "README.md"),
+            "both cases there: the other is taken"
+        );
+        assert!(
+            taken(&names, OsStr::new("link"), "target"),
+            "a link onto its target"
+        );
+        assert!(taken(&names, OsStr::new("link"), "TARGET"));
+        let one: Vec<OsString> = vec!["readme.md".into()];
+        assert!(
+            !taken(&one, OsStr::new("readme.md"), "README.md"),
+            "its own name in another case"
+        );
+        assert!(!taken(&one, OsStr::new("readme.md"), "new.md"));
     }
 }
