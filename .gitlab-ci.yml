@@ -69,6 +69,26 @@ bench:synthetic:
     paths: [bench-synthetic.json]
     expire_in: 30 days
 
+# MiniServer keeps target/ warm between pipelines on its only volume, which Windows runs from, and
+# the tree grew to 90 GB unpruned (2026-11-03). Before building, each cargo job there wipes its own
+# checkout's target/ when it is over the cap; only that run builds cold. 30 GB is the point the
+# wiki's provisioning page set for pruning. Each runner slot has its own checkout, so its own tree.
+.prune-target:
+  script:
+    - |
+      $cap = 30GB
+      if (Test-Path target) {
+        $size = (Get-ChildItem target -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+        if ($null -eq $size) { $size = 0 }
+        Write-Host ("target/ holds {0:N1} GB (cap {1:N0} GB)." -f ($size / 1GB), ($cap / 1GB))
+        if ($size -gt $cap) {
+          Write-Host "Over the cap: removing target/, so this run builds cold."
+          Remove-Item target -Recurse -Force
+        }
+      } else {
+        Write-Host "No target/ yet: this run builds cold."
+      }
+
 # Hive's two cargo jobs on MiniServer share one resource_group, so only one runs at a time across
 # pipelines. MiniServer runs two jobs at once (15.4 GiB): pushing main and a version tag together
 # ran two check:windows builds side by side and both failed out of memory (v0.6.0, 2026-11-05).
@@ -79,9 +99,10 @@ check:windows:
   resource_group: miniserver-cargo
   variables:
     # Keep the cargo target dir between pipelines; a cold Tauri build on this mini PC is slow.
-    # MiniServer has one volume shared with the OS, so the provisioning page covers pruning it.
+    # MiniServer has one volume shared with the OS, so .prune-target caps it.
     GIT_CLEAN_FLAGS: -ffdx -e target/
   script:
+    - !reference [.prune-target, script]
     # Install the toolchain rust-toolchain.toml pins: rustup's auto-install on first use is
     # deprecated. --no-self-update keeps CI from replacing the rustup binary on the host.
     - rustup toolchain install --no-self-update
@@ -117,6 +138,7 @@ build:release:
       $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
       if ($env:CI_COMMIT_TAG -ne "v$version") { throw "The tag $env:CI_COMMIT_TAG is not v$version, the version in tauri.conf.json." }
       if (-not $env:CI_COMMIT_TAG_MESSAGE) { throw "The tag has no message, and the message is the release's notes: use git tag -a." }
+    - !reference [.prune-target, script]
     - rustup toolchain install --no-self-update
     - cd ui
     - npm ci --ignore-scripts
