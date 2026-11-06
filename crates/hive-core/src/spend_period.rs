@@ -94,17 +94,28 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
 
-/// The spend of `sessions` (all of them; only those changed since `since_ms` are read) at or after
+/// The spend of `sessions` (all of them; only those changed since `since_ms` count) at or after
 /// `since_ms`. A fork's first line holds its parent's total, so it counts from its family's
-/// smallest last total, the estimate the project's spend makes ([`crate::spend::read`]). A file
-/// that cannot be read is left out, as the project's spend leaves it.
+/// smallest last total, the estimate the project's spend makes ([`crate::spend::read`]): a family
+/// is the sessions that copied the same first prompt, those not changed in the period included, so
+/// a fork of an older session counts only what it added (review finding 6). A session in a family
+/// with no cost line yet names that base as its last total, which the UI takes from its live
+/// figure (review finding 7). A file that cannot be read is left out, as the project's spend
+/// leaves it.
 pub fn spend_since(sessions: &[Session], since_ms: u64, scans: &mut Scans) -> PeriodSpend {
     let mut out = PeriodSpend::default();
-    let changed: Vec<&Session> = sessions
+    let changed = |s: &Session| s.modified_ms >= since_ms;
+    let prompts: std::collections::HashSet<&str> = sessions
         .iter()
-        .filter(|s| s.modified_ms >= since_ms)
+        .filter(|s| changed(s))
+        .filter_map(|s| s.first_user.as_deref())
         .collect();
-    let lasts: Vec<Option<u64>> = changed
+    // The changed sessions, and the unchanged ones in a changed one's family.
+    let relevant: Vec<&Session> = sessions
+        .iter()
+        .filter(|s| changed(s) || s.first_user.as_deref().is_some_and(|f| prompts.contains(f)))
+        .collect();
+    let lasts: Vec<Option<u64>> = relevant
         .iter()
         .map(|s| {
             scans
@@ -113,28 +124,34 @@ pub fn spend_since(sessions: &[Session], since_ms: u64, scans: &mut Scans) -> Pe
                 .and_then(|p| p.last().map(|&(_, total)| total))
         })
         .collect();
-    // A family: sessions that copied the same first prompt; the least last total is its base.
-    let mut family: HashMap<&str, (usize, u64, u32)> = HashMap::new();
-    for (i, (session, last)) in changed.iter().zip(&lasts).enumerate() {
-        if let (Some(first), Some(last)) = (session.first_user.as_deref(), last) {
-            let held = family.entry(first).or_insert((i, *last, 0));
-            held.2 += 1;
+    let mut members: HashMap<&str, u32> = HashMap::new();
+    let mut least: HashMap<&str, (usize, u64)> = HashMap::new();
+    for (i, (session, last)) in relevant.iter().zip(&lasts).enumerate() {
+        let Some(first) = session.first_user.as_deref() else {
+            continue;
+        };
+        *members.entry(first).or_default() += 1;
+        if let Some(last) = last {
+            let held = least.entry(first).or_insert((i, *last));
             if *last < held.1 {
-                held.0 = i;
-                held.1 = *last;
+                *held = (i, *last);
             }
         }
     }
-    for (i, session) in changed.iter().enumerate() {
-        let Ok(points) = scans.points_of(&session.file, session.modified_ms) else {
+    for (i, session) in relevant.iter().enumerate() {
+        if !changed(session) {
             continue;
-        };
+        }
         let base = session
             .first_user
             .as_deref()
-            .and_then(|f| family.get(f))
-            .filter(|(least, _, members)| *members > 1 && *least != i)
-            .map_or(0, |(_, total, _)| *total);
+            .filter(|f| members.get(f).copied().unwrap_or(0) > 1)
+            .and_then(|f| least.get(f))
+            .filter(|(at, _)| *at != i)
+            .map_or(0, |(_, total)| *total);
+        let Ok(points) = scans.points_of(&session.file, session.modified_ms) else {
+            continue;
+        };
         let mut before = base;
         for &(at, total) in points {
             let added = total.saturating_sub(before);
@@ -146,8 +163,14 @@ pub fn spend_since(sessions: &[Session], since_ms: u64, scans: &mut Scans) -> Pe
                 });
             }
         }
-        if let Some(&(_, total)) = points.last() {
-            out.last_totals.insert(session.id.clone(), total);
+        match points.last() {
+            Some(&(_, total)) => {
+                out.last_totals.insert(session.id.clone(), total);
+            }
+            None if base > 0 => {
+                out.last_totals.insert(session.id.clone(), base);
+            }
+            None => {}
         }
     }
     out.points.sort_by_key(|p| p.at_ms);
@@ -286,5 +309,40 @@ mod tests {
                 micros: 2_000_000
             }]
         );
+    }
+
+    /// Review finding 6: a fork of a session not changed in the period still counts from its
+    /// parent's total, not from nothing.
+    #[test]
+    fn r6_a_fork_of_an_older_session_counts_only_what_it_added() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = session(tmp.path(), "p", Some("u1"), &[cost(40.0, 1_000, 10)], 100);
+        let fork = session(
+            tmp.path(),
+            "f",
+            Some("u1"),
+            &[cost(40.5, 20_000, 10)],
+            30_000,
+        );
+        let got = spend_since(&[parent, fork], 10_000, &mut Scans::default());
+        assert_eq!(
+            got.points,
+            [SpendPoint {
+                at_ms: 20_010,
+                micros: 500_000
+            }]
+        );
+    }
+
+    /// Review finding 7: a fork with no cost line yet says its family's base as its last total, so
+    /// the UI takes the inherited total from its live figure.
+    #[test]
+    fn r7_a_new_fork_names_its_base_as_its_last_total() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = session(tmp.path(), "p", Some("u1"), &[cost(40.0, 1_000, 10)], 100);
+        let fork = session(tmp.path(), "f", Some("u1"), &["{}".into()], 30_000);
+        let got = spend_since(&[parent, fork], 10_000, &mut Scans::default());
+        assert!(got.points.is_empty());
+        assert_eq!(got.last_totals.get("f"), Some(&40_000_000));
     }
 }
