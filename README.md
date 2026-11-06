@@ -12,7 +12,7 @@ Hive doesn't reimplement Claude Code. It runs your own `claude` CLI as child pro
 
 ### See everything at a glance
 
-Hive finds your projects from Claude Code's own session files, so there is nothing to import. Arrange the tiles and group them into painted regions, or let Hive tidy them by activity. Give a project a name of your own, or put one inside another as a sub-project, shown in its tile and under it in the rail. Live sessions glow, and a badge on the taskbar tells you when one needs you. `Ctrl+K` jumps to any project or session.
+Hive finds your projects from Claude Code's own session files, so there is nothing to import. Arrange the tiles and group them into painted regions, or let Hive tidy them by activity. The rail beside the chat shows those regions as groups, and groups of your own, which fold and pin. Give a project a name of your own, or put one inside another as a sub-project, shown in its tile and under it in the rail. Live sessions glow, and a badge on the taskbar tells you when one needs you. `Ctrl+K` jumps to any project or session.
 
 ### A chat built for long sessions
 
@@ -20,7 +20,7 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 
 - **Permission cards** with Deny, Allow once and Always allow, and **Stop** whenever you need it.
 - **Side jobs** (subagents and skills) listed beside the conversation, each opening to show what it did, also from its row in the conversation; a background shell's output opens from its row.
-- **Resume or fork** any session, and pick the model, effort and permission mode from the message box. New sessions start on the model and effort you set in Settings.
+- **Resume or fork** any session, and pick the model, effort and permission mode from the message box. New sessions start on the model, effort and permission mode you set in Settings, and a resumed session comes back in the mode it last ran in.
 - **Search the whole session** with `Ctrl+F`, not only the rows on screen, even in transcripts hundreds of megabytes long.
 - **Attachments**: drop or paste files and images on the message box, each image shown as itself. A long paste becomes an attachment you can open again from the conversation.
 - **A time on every message and tool call**, with the date when it isn't today.
@@ -42,7 +42,7 @@ Open any tool call to read it whole, see a session's calls as a table or a timel
 
 ![The Focus view: a project's sessions as large hexes, each ringed by its side jobs, with details of the selected session](.github/assets/focus.png)
 
-The Focus view puts all of one project's sessions side by side, each ringed by its side jobs, so you can tell at a glance what is running, what has finished and what is waiting on you.
+The Focus view puts all of one project's sessions side by side, each ringed by its subagents, so you can tell at a glance what is running, what has finished and what is waiting on you. Click a subagent to see what it did. Focus a group from the rail, or add projects, to watch several projects' sessions on one field.
 
 ### The commands that matter, one click away
 
@@ -54,21 +54,20 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 
 - **A built-in terminal** for each project, on `` Ctrl+` ``. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
 - **Run on a code block** in a reply: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
-- **A CLAUDE.md editor** beside a session, with token estimates and undo. Optimize asks the session to tighten the file, in words you can change in Settings, and its changes come back as cards, each with the session's summary and a marked diff, formatted or raw.
-- **A skills editor** beside a session: your global and project skills, every file in them, with syntax colours. A plugin's skills are read-only. Sessions can read them and propose changes as cards, shown the same way.
+- **Agent Instructions** beside a session: your CLAUDE.md files, skills and agents, each a tab, with token estimates, undo and a diff of what you have not saved against the file. Optimize asks the session to tighten a CLAUDE.md, in words you can change in Settings. Sessions can read all three and propose changes as cards, each with the session's summary and a marked diff that picks out the changed words. A plugin's skills and agents are read-only; you can make new agents.
 - **Clean up old sessions**: move one, or all those older than a month, to the Recycle Bin, where you can restore them.
 - **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known. A review run as a forked skill shows its findings under its row, a click away.
 - **A file browser** in the right panel: a Markdown file opens formatted, and a right click opens a file or folder in Explorer or copies its path.
 - **Spend per project**, and a **daily goal** on the 7-day limit.
 - **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. Sites other than your own machine need your approval on a card.
-- **Project notes and a wiki link**, which sessions can read, and can change only if you accept.
+- **Project notes, a wiki link and a repository link**, which sessions can read, and can change only if you accept. Hive can fill the repository link from the folder's git origin.
 - **Remote Control** for a session Hive runs, so you can carry on from your phone. A permission you answer there clears from Hive at once.
 - **A settings page** for the conversation's font, size, width and background, the terminal's key and more.
 
 ## How it treats your data
 
 - **The CLI is the engine.** Hive never touches the agent loop, tools or context. It never writes Claude Code's transcripts, settings or permission rules: the CLI does every such write, and a test checks that Hive leaves those files unchanged.
-- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are three exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. And Clean up moves a session's files to the Recycle Bin, never while it is running. A session can only propose a change to a CLAUDE.md or a skill, which goes into the editor unsaved.
+- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are four exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. And Clean up moves a session's files to the Recycle Bin, never while it is running. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved.
 - **Sessions say they're Hive's.** On a claude.ai login, Hive starts `claude` with `CLAUDE_CODE_ENTRYPOINT=hive`, in place of the CLI's default `sdk-cli`. In one test on one account, `sdk-cli` used about 1.5x as much of the 5-hour limit per token. Anthropic hasn't explained that gap, so it may not last. Any other login keeps the default.
 - **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do. A page you open in the preview pane is your own browsing.
 - **Switching views costs nothing.** Changing view or project never starts or stops a process, and never parses an already read transcript again.
@@ -79,17 +78,17 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 454 ms | 800 ms |
-| Switching view | 39 ms | 50 ms |
-| Opening a session, to its newest row | 124 ms | 300 ms |
-| Memory with 10 sessions open | 240 MB | 400 MB |
+| Launch to interactive | 509 ms | 800 ms |
+| Switching view | 38 ms | 50 ms |
+| Opening a session, to its newest row | 146 ms | 300 ms |
+| Memory with 10 sessions open | 222 MB | 400 MB |
 
 ## Getting started
 
 ### You'll need
 
 - Windows, with the WebView2 runtime. Hive is developed on Windows 11, which includes it, and hasn't been tried on Windows 10
-- [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311 and 2.1.316, and shows a banner on any other version
+- [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311, 2.1.316 and 2.1.318, and shows a banner on any other version
 
 ### Download
 
