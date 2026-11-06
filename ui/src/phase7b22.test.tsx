@@ -23,6 +23,23 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("item 219: a tile kept with no sessions", () => {
+  test("opening it shows its Focus view, where New session is", async () => {
+    render(<App />);
+    await findTile("cinder");
+    const overview = useHive.getState().overview!;
+    act(() =>
+      useHive.setState({
+        overview: { ...overview, tiles: overview.tiles.map((t) => (t.name === "cinder" ? { ...t, sessions: [] } : t)) },
+      }),
+    );
+    const key = overview.tiles.find((t) => t.name === "cinder")!.key;
+    act(() => useHive.getState().openProject(key));
+    expect(useHive.getState().view).toMatchObject({ kind: "focus" });
+    expect(await screen.findByRole("button", { name: "New session" })).toBeTruthy();
+  });
+});
+
 describe("item 218: what is typed during a send's wait stays when it lands", () => {
   const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
   const attachments = () => screen.queryByRole("list", { name: "Attachments" });

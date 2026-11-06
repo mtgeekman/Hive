@@ -1671,6 +1671,8 @@ export const useHive = create<HiveStore>()((set, get) => {
       const tile = get().overview?.tiles.find((t) => t.key === key);
       const latest = tile?.sessions[0];
       if (tile && latest) get().openSession(tile.key, latest.id);
+      // A project kept with no sessions (item 219) opens where New session is.
+      else if (tile) get().openFocus(tile.key);
     },
 
     openSession(project, session) {

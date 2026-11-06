@@ -185,8 +185,87 @@ impl State {
             revision: AtomicU64::new(0),
             tabs: preview_tabs::Ids::default(),
         };
+        state.keep_touched();
         state.settle();
         state
+    }
+
+    /// Item 219: projects come from their sessions, so a project whose last session went would
+    /// lose its tile. One the user touched keeps it, with no sessions: a name of theirs, a
+    /// sub-project or one of its own, one of their groups, a painted region under its tile, a pin,
+    /// or notes, links or commands. Whether Hive or the user chose a tile's cell is not recorded, so
+    /// a cell alone does not keep it (the user's decision, 2026-11-05). Run after every scan and
+    /// every layout change; a change to the notes alone counts at the next of those.
+    fn keep_touched(&mut self) {
+        self.index.projects.retain(|p| !p.sessions.is_empty());
+        let present: HashSet<String> = self
+            .index
+            .projects
+            .iter()
+            .map(|p| p.key().to_owned())
+            .collect();
+        let layout = self.layout.layout();
+        let regions: HashSet<Cell> = layout
+            .regions
+            .iter()
+            .flat_map(|r| r.cells.iter().copied())
+            .collect();
+        let notes = self.notes.lock();
+        let touched = |key: &str| {
+            let entry = layout.projects.get(key);
+            let has_notes = notes.all().get(key).is_some_and(|n| {
+                !n.text.trim().is_empty()
+                    || n.link.is_some()
+                    || n.repo.is_some()
+                    || !n.commands.is_empty()
+            });
+            entry.is_some_and(|e| e.alias.is_some() || e.parent.is_some())
+                || entry
+                    .and_then(|e| e.cell)
+                    .is_some_and(|c| regions.contains(&c))
+                || layout
+                    .projects
+                    .values()
+                    .any(|p| p.parent.as_deref() == Some(key))
+                || self.layout.pinned().iter().any(|p| p == key)
+                || self
+                    .layout
+                    .groups()
+                    .iter()
+                    .any(|g| g.members.iter().any(|m| m == key))
+                || has_notes
+        };
+        let candidates: std::collections::BTreeSet<&str> = layout
+            .projects
+            .keys()
+            .chain(notes.all().keys())
+            .map(String::as_str)
+            .chain(self.layout.pinned().iter().map(String::as_str))
+            .chain(
+                self.layout
+                    .groups()
+                    .iter()
+                    .flat_map(|g| g.members.iter().map(String::as_str)),
+            )
+            .filter(|key| !present.contains(*key) && !self.layout.is_group(key))
+            .collect();
+        let kept: Vec<crate::index::Project> = candidates
+            .into_iter()
+            .filter(|key| touched(key))
+            .map(|key| {
+                // A key is the project's path whenever a session gave one that encodes to its
+                // folder ([`crate::index::Project::key`]); otherwise it is the folder's name.
+                let folder = crate::index::encode(key);
+                let path = (folder != key).then(|| key.to_owned());
+                crate::index::Project {
+                    folder,
+                    path,
+                    sessions: Vec::new(),
+                }
+            })
+            .collect();
+        drop(notes);
+        self.index.projects.extend(kept);
     }
 
     /// The overview, stamped with the next revision.
@@ -1294,6 +1373,7 @@ impl State {
     pub fn rescan(&mut self) -> Option<Overview> {
         let before = self.model();
         self.index = Index::rescan(&self.root, &self.index).index;
+        self.keep_touched();
         self.settle();
         let after = self.model();
         (after != before).then(|| self.stamp(after))
@@ -1542,6 +1622,9 @@ impl State {
     }
 
     fn save(&mut self) {
+        // Every layout change comes through here, and may make or end a reason to keep a project
+        // with no sessions (item 219).
+        self.keep_touched();
         // A file Hive may not overwrite already says why in the load notice.
         if self.layout.read_only().is_some() {
             return;
