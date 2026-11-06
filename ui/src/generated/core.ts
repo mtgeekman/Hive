@@ -1029,6 +1029,12 @@ foreground: Array<ForegroundShell>,
  */
 overlay: Overlay | null, 
 /**
+ * The number of the last streamed delta this state holds ([`TextDelta::seq`]): a UI that
+ * takes this state drops a delta at or below it, which the state already has, so a delta in
+ * flight as a UI reloads shows once (item 222).
+ */
+textSeq: number, 
+/**
  * What went wrong last: a request that got no answer, a process that ended, a resume
  * refused.
  */
@@ -1385,7 +1391,11 @@ export type TextDelta = { session: string, messageId: string | null, index: numb
 /**
  * Appended to the block's text; empty when the block starts.
  */
-text: string, };
+text: string, 
+/**
+ * The session's deltas counted from 1 for the run, never reset ([`LiveState::text_seq`]).
+ */
+seq: number, };
 
 export type SessionInfo = { version: string | null, models: Array<ModelChoice>, commands: Array<CommandChoice>, };
 

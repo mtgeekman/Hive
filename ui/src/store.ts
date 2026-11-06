@@ -1014,8 +1014,9 @@ export const useHive = create<HiveStore>()((set, get) => {
   function takeLive(state: LiveState) {
     const shown = get().live[state.session];
     if (shown && shown.revision > state.revision) return;
-    // Text streamed before this state is in its overlay already.
-    pending = pending.filter((delta) => delta.session !== state.session);
+    // The deltas this state's overlay holds are those numbered up to its textSeq: one at or below it
+    // is dropped as it comes, and one past it, sent after the state was taken, is kept (item 222).
+    textSeq.set(state.session, state.textSeq);
     // The message reached a process, in the view or not: a later refusal must not bring it back.
     if (state.process.kind === "live") onWay.delete(state.session);
     const live = { ...get().live, [state.session]: state };
@@ -1043,6 +1044,8 @@ export const useHive = create<HiveStore>()((set, get) => {
    */
   let pending: TextDelta[] = [];
   let frame: number | null = null;
+  /** Per session, the number of the last delta its overlay holds ([`LiveState.textSeq`]). */
+  const textSeq = new Map<string, number>();
   function takeText(delta: TextDelta) {
     pending.push(delta);
     if (frame !== null) return;
@@ -1053,7 +1056,12 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (deltas.length === 0) return;
       const overlays = { ...get().overlays };
       const bySession = new Map<string, TextDelta[]>();
-      for (const delta of deltas) bySession.set(delta.session, [...(bySession.get(delta.session) ?? []), delta]);
+      for (const delta of deltas) {
+        const held = textSeq.get(delta.session) ?? 0;
+        if (delta.seq <= held) continue;
+        textSeq.set(delta.session, delta.seq);
+        bySession.set(delta.session, [...(bySession.get(delta.session) ?? []), delta]);
+      }
       for (const [session, list] of bySession) overlays[session] = applyDeltas(overlays[session], list);
       set({ overlays });
     };

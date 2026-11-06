@@ -52,6 +52,8 @@ export type FakeLive = {
   reply(session: string, text: string): void;
   /** Streams text into the reply being written, without ending the turn. */
   stream(session: string, messageId: string, text: string): void;
+  /** Sends one delta as core would, its number given (item 222). */
+  emitText(delta: TextDelta): void;
   /** Opens a permission card for a Bash command. */
   ask(session: string, command: string, rule?: string): PermissionCard;
   /** Opens AskUserQuestion's question card. */
@@ -142,6 +144,8 @@ export function createFakeLive(options: LiveOptions): FakeLive {
   const contextHandlers = new Set<(breakdown: ContextBreakdown) => void>();
   let revision = 0;
   let serial = 0;
+  /** The deltas sent, counted as core counts them (item 222). */
+  let deltaSerial = 0;
 
   async function listener<T>(handlers: Set<(value: T) => void>, handler: (value: T) => void) {
     await options.listenGate;
@@ -157,6 +161,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     return {
       session,
       revision: 0,
+      textSeq: 0,
       process: { kind: "asleep" },
       turn: { kind: "idle" },
       model: null,
@@ -435,7 +440,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
 
     stream(session, messageId, text) {
       for (const handler of textHandlers) {
-        handler({ session, messageId, index: 0, kind: "text", tool: null, text });
+        handler({ session, messageId, index: 0, kind: "text", tool: null, text, seq: ++deltaSerial });
       }
     },
 
@@ -549,6 +554,10 @@ export function createFakeLive(options: LiveOptions): FakeLive {
 
     emitState(state) {
       liveHandlers.forEach((h) => h(structuredClone(state)));
+    },
+
+    emitText(delta) {
+      for (const handler of textHandlers) handler({ ...delta });
     },
   };
   return live;

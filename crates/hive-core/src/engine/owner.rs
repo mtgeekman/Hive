@@ -455,7 +455,7 @@ impl Owner {
                     // A delta publishes no state, for what that would cost at each one; the state a
                     // reloading UI reads keeps up with it all the same (item 131).
                     if let Some(state) = self.shared.states.lock().get_mut(&delta.session) {
-                        delta.apply(&mut state.overlay);
+                        delta.apply_to(state);
                     }
                     let _ = self.updates.send(Update::Text(delta));
                 }

@@ -34,6 +34,7 @@ function refusedState(session: string, patch: Partial<LiveState>): LiveState {
   return {
     session,
     revision: 900,
+    textSeq: 0,
     process: { kind: "asleep" },
     turn: { kind: "idle" },
     model: null,

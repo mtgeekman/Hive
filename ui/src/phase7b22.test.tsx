@@ -8,7 +8,7 @@ import { forgetComposers } from "./chat/Composer";
 import { SentRow } from "./chat/LiveRows";
 import { SourceFile } from "./chat/FilePane";
 import { ToolRow } from "./chat/ToolRow";
-import type { Finding, SentPrompt, ToolCall } from "./generated/core";
+import type { Finding, LiveState, SentPrompt, TextDelta, ToolCall } from "./generated/core";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -98,6 +98,65 @@ describe("item 228: a finding's file link opens at its line", () => {
     await screen.findByRole("button", { name: "Formatted" });
     expect(screen.getByRole("button", { name: "Formatted" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByLabelText(/^Line /)).toBeNull();
+  });
+});
+
+describe("item 222: a delta shows once, whichever comes first, it or the state", () => {
+  const SESSION = "cinder-s0";
+  async function open() {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: SESSION }));
+  }
+  const delta = (seq: number, text: string): TextDelta => ({ session: SESSION, messageId: "m", index: 0, kind: "text", tool: null, text, seq });
+  function stateWith(text: string, textSeq: number): LiveState {
+    return {
+      session: SESSION,
+      revision: 500,
+      textSeq,
+      process: { kind: "live", pid: 1 },
+      turn: { kind: "working", sinceMs: Date.now() },
+      model: null,
+      typedModel: null,
+      mode: null,
+      effort: null,
+      cards: [],
+      decisions: [],
+      sent: [],
+      spendUsd: 0,
+      turns: 0,
+      jobs: [],
+      foreground: [],
+      overlay: { messageId: "m", blocks: [{ index: 0, kind: "text", text, tool: null }] },
+      notice: null,
+      refused: null,
+      info: null,
+      sites: [],
+      proposals: [],
+    };
+  }
+  const shown = () => useHive.getState().overlays[SESSION]?.blocks[0]?.text;
+  const frame = () => act(async () => new Promise((r) => setTimeout(r, 40)));
+
+  test("one the state already holds is not added again (a UI reloading mid-stream)", async () => {
+    await open();
+    act(() => fake.live.emitState(stateWith("Hello", 2)));
+    act(() => {
+      fake.live.emitText(delta(2, "lo"));
+      fake.live.emitText(delta(3, " world"));
+    });
+    await frame();
+    expect(shown()).toBe("Hello world");
+  });
+
+  test("one that arrived before a state that does not hold it is kept", async () => {
+    await open();
+    act(() => {
+      fake.live.emitText(delta(3, " world"));
+      fake.live.emitState(stateWith("Hello", 2));
+    });
+    await frame();
+    expect(shown()).toBe("Hello world");
   });
 });
 

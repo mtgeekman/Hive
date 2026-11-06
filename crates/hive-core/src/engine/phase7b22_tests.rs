@@ -100,3 +100,53 @@ fn a_cancel_of_a_proposal_cards_request_takes_the_card_away() {
         "a late Accept sends nothing"
     );
 }
+
+/// Item 222: the session numbers its streamed deltas from 1, and its state says the last one it
+/// holds, so a UI taking that state can tell which deltas it has.
+#[test]
+fn streamed_deltas_are_numbered_and_the_state_holds_the_last() {
+    let now = Instant::now();
+    let (mut s, _) = live(false, now);
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/cli-2.1.318/stream/p10.jsonl");
+    let lines: Vec<String> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["dir"] == "out" && row["msg"]["type"] == "stream_event")
+        .map(|row| row["msg"].to_string())
+        .collect();
+    let mut seqs = Vec::new();
+    for line in &lines {
+        for effect in s.on_event(hive_protocol::parse(line), now) {
+            if let super::session::Effect::Text(delta) = effect {
+                seqs.push(delta.seq);
+            }
+        }
+    }
+    assert!(seqs.len() >= 2, "{seqs:?}");
+    let counted: Vec<u64> = (1..=seqs.len() as u64).collect();
+    assert_eq!(seqs, counted);
+    assert_eq!(s.state.text_seq, *seqs.last().unwrap());
+}
+
+/// Item 222: the shared state a reloading UI reads takes each delta's number with its text, and a
+/// late one never takes the number back.
+#[test]
+fn the_shared_state_takes_each_deltas_number() {
+    let mut state = super::LiveState::new("s");
+    let delta = |seq: u64, text: &str| super::TextDelta {
+        session: "s".into(),
+        message_id: Some("m".into()),
+        index: 0,
+        kind: "text".into(),
+        tool: None,
+        text: text.into(),
+        seq,
+    };
+    delta(5, "Hel").apply_to(&mut state);
+    assert_eq!(state.text_seq, 5);
+    assert_eq!(state.overlay.as_ref().unwrap().blocks[0].text, "Hel");
+    delta(3, "x").apply_to(&mut state);
+    assert_eq!(state.text_seq, 5);
+}

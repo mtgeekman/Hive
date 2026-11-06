@@ -70,6 +70,7 @@ function working(session: string, sinceMs: number): LiveState {
   return {
     session,
     revision: 1,
+    textSeq: 0,
     process: { kind: "asleep" },
     turn: { kind: "working", sinceMs },
     model: null,

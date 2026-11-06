@@ -193,6 +193,7 @@ describe("phase 6 review", () => {
     const started = (session: string): LiveState => ({
       session,
       revision: 99,
+      textSeq: 0,
       process: { kind: "live", pid: 7 },
       turn: { kind: "idle" },
       model: null,

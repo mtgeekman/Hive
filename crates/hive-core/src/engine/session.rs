@@ -1577,6 +1577,7 @@ impl LiveSession {
                     text: text.clone(),
                     tool: tool.clone(),
                 });
+                self.state.text_seq += 1;
                 Some(TextDelta {
                     session,
                     message_id: overlay.message_id.clone(),
@@ -1584,6 +1585,7 @@ impl LiveSession {
                     kind: kind.to_owned(),
                     tool,
                     text,
+                    seq: self.state.text_seq,
                 })
             }
             StreamEvent::ContentBlockDelta { index, delta } => {
@@ -1595,6 +1597,7 @@ impl LiveSession {
                 let overlay = self.state.overlay.as_mut()?;
                 let block = overlay.blocks.iter_mut().find(|b| b.index == index)?;
                 block.text.push_str(&text);
+                self.state.text_seq += 1;
                 Some(TextDelta {
                     session,
                     message_id: overlay.message_id.clone(),
@@ -1602,6 +1605,7 @@ impl LiveSession {
                     kind: block.kind.clone(),
                     tool: block.tool.clone(),
                     text,
+                    seq: self.state.text_seq,
                 })
             }
             _ => None,

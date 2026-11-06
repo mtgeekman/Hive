@@ -347,6 +347,10 @@ pub struct LiveState {
     pub foreground: Vec<ForegroundShell>,
     /// The reply being written.
     pub overlay: Option<Overlay>,
+    /// The number of the last streamed delta this state holds ([`TextDelta::seq`]): a UI that
+    /// takes this state drops a delta at or below it, which the state already has, so a delta in
+    /// flight as a UI reloads shows once (item 222).
+    pub text_seq: u64,
     /// What went wrong last: a request that got no answer, a process that ended, a resume
     /// refused.
     pub notice: Option<String>,
@@ -541,6 +545,7 @@ impl LiveState {
             jobs: Vec::new(),
             foreground: Vec::new(),
             overlay: None,
+            text_seq: 0,
             notice: None,
             refused: None,
             info: None,
@@ -724,10 +729,17 @@ pub struct TextDelta {
     pub tool: Option<String>,
     /// Appended to the block's text; empty when the block starts.
     pub text: String,
+    /// The session's deltas counted from 1 for the run, never reset ([`LiveState::text_seq`]).
+    pub seq: u64,
 }
 
 impl TextDelta {
-    /// `overlay` with this delta in it, as the UI's `applyDeltas` has it: another reply's starts afresh.
+    /// `state` with this delta in it, as the UI's `applyDeltas` has it: another reply's starts afresh.
+    fn apply_to(&self, state: &mut LiveState) {
+        self.apply(&mut state.overlay);
+        state.text_seq = state.text_seq.max(self.seq);
+    }
+
     fn apply(&self, overlay: &mut Option<Overlay>) {
         let current = overlay.get_or_insert_with(|| Overlay {
             message_id: self.message_id.clone(),

@@ -58,6 +58,7 @@ function liveState(patch: Partial<LiveState>): LiveState {
   return {
     session: "s",
     revision: 1,
+    textSeq: 0,
     process: { kind: "live", pid: 1 },
     turn: { kind: "idle" },
     model: null,
@@ -107,6 +108,7 @@ describe("the live rules", () => {
       kind: "text",
       tool: null,
       text,
+      seq: 0,
     });
     const one = applyDeltas(null, [delta("m1", 0, "Hel"), delta("m1", 1, "B"), delta("m1", 0, "lo")]);
     expect(one?.blocks.map((b) => b.text)).toEqual(["Hello", "B"]);
@@ -350,11 +352,13 @@ describe("the live chat", () => {
   test("a live state that arrives before the frame keeps its text once, not twice", async () => {
     const session = await openCinder();
     const reply = { messageId: "m-race", blocks: [{ index: 0, kind: "text", text: "Hello world", tool: null }] };
+    const delta = (seq: number, text: string) => ({ session, messageId: "m-race", index: 0, kind: "text", tool: null, text, seq });
     act(() => {
-      fake.live.stream(session, "m-race", "Hello");
-      fake.live.stream(session, "m-race", " world");
-      // Before the next frame, the engine's newer state arrives, holding that text already.
-      fake.live.emitState(liveState({ session, revision: 99, overlay: reply }));
+      fake.live.emitText(delta(1, "Hello"));
+      fake.live.emitText(delta(2, " world"));
+      // Before the next frame, the engine's newer state arrives, holding that text already: its
+      // textSeq says so (numbered since 7b.22's item 222).
+      fake.live.emitState(liveState({ session, revision: 99, overlay: reply, textSeq: 2 }));
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(useHive.getState().overlays[session]?.blocks[0]?.text).toBe("Hello world");
