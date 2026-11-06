@@ -1,8 +1,11 @@
 //! Searching a session (Phase 7b.4, decided 2026-10-25): the text the chat shows of each item, as
 //! far as the transcript has been read, without regard to case. That is a prompt's text, a reply's
 //! text (not its thinking), a tool call's name, subject, the previews of its input and its result
-//! and its subagent's reports, a command, a compaction's summary, a notice, and a report handed
-//! back with no call to file it under. A payload past its preview stays on disk.
+//! and its subagent's reports (a review's report, the words of its row instead: item 227), a
+//! command, a compaction's summary, a notice, and a report handed back with no call to file it
+//! under. A payload past its preview stays on disk.
+
+use std::borrow::Cow;
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -53,10 +56,10 @@ impl Transcript {
         }
         for item in self.each_item() {
             for text in texts(&item) {
-                for (start, end) in matches(text, &needle) {
+                for (start, end) in matches(&text, &needle) {
                     search.total += 1;
                     if search.hits.len() < SEARCH_HITS_MAX {
-                        search.hits.push(hit(&item, text, start, end));
+                        search.hits.push(hit(&item, &text, start, end));
                     }
                 }
             }
@@ -65,34 +68,35 @@ impl Transcript {
     }
 }
 
-/// The text the chat shows of an item, in the order it shows it.
-fn texts(item: &Item) -> Vec<&str> {
-    let mut out = Vec::new();
+/// The text the chat shows of an item, in the order it shows it. Borrowed, but for the words a
+/// review's row composes ([`report_texts`]).
+fn texts(item: &Item) -> Vec<Cow<'_, str>> {
+    let mut out: Vec<Cow<'_, str>> = Vec::new();
     match &item.body {
-        ItemBody::Prompt(prompt) => out.push(prompt.text.as_str()),
+        ItemBody::Prompt(prompt) => out.push(Cow::Borrowed(&prompt.text)),
         ItemBody::Reply(reply) => {
             for block in &reply.blocks {
                 match block {
-                    ReplyBlock::Text { text } => out.push(text),
+                    ReplyBlock::Text { text } => out.push(Cow::Borrowed(text)),
                     ReplyBlock::Tool(call) => {
-                        out.push(&call.name);
-                        out.extend(call.subject.as_deref());
-                        let findings = match call.result.as_ref().and_then(|r| r.detail.as_ref()) {
-                            Some(ToolDetail::Findings { findings, .. }) => Some(findings),
-                            _ => None,
-                        };
-                        // A report's row shows its findings, not its input.
-                        if findings.is_none() {
-                            out.push(&call.input.text);
+                        if let Some(ToolDetail::Findings {
+                            level,
+                            findings,
+                            left_out,
+                        }) = call.result.as_ref().and_then(|r| r.detail.as_ref())
+                        {
+                            report_texts(&mut out, level.as_deref(), findings, *left_out);
+                            continue;
                         }
-                        for found in findings.into_iter().flatten() {
-                            out.extend(found.short_summary.as_deref());
-                            out.extend(found.file.as_deref());
-                            out.extend(found.summary.as_deref());
-                            out.extend(found.failure_scenario.as_deref());
-                        }
-                        out.extend(call.result.as_ref().map(|r| r.text.text.as_str()));
-                        out.extend(call.reports.iter().map(|r| r.text.as_str()));
+                        out.push(Cow::Borrowed(&call.name));
+                        out.extend(call.subject.as_deref().map(Cow::Borrowed));
+                        out.push(Cow::Borrowed(&call.input.text));
+                        out.extend(
+                            call.result
+                                .as_ref()
+                                .map(|r| Cow::Borrowed(r.text.text.as_str())),
+                        );
+                        out.extend(call.reports.iter().map(|r| Cow::Borrowed(r.text.as_str())));
                     }
                     ReplyBlock::Thinking { .. }
                     | ReplyBlock::Fallback { .. }
@@ -101,18 +105,92 @@ fn texts(item: &Item) -> Vec<&str> {
             }
         }
         ItemBody::Command(command) => {
-            out.push(&command.name);
-            out.push(&command.args);
-            out.extend(command.output.as_ref().map(|o| o.text.as_str()));
-            out.extend(command.errors.as_ref().map(|o| o.text.as_str()));
+            out.push(Cow::Borrowed(&command.name));
+            out.push(Cow::Borrowed(&command.args));
+            out.extend(
+                command
+                    .output
+                    .as_ref()
+                    .map(|o| Cow::Borrowed(o.text.as_str())),
+            );
+            out.extend(
+                command
+                    .errors
+                    .as_ref()
+                    .map(|o| Cow::Borrowed(o.text.as_str())),
+            );
         }
-        ItemBody::Compaction(compaction) => out.extend(compaction.summary.as_deref()),
-        ItemBody::Notice(notice) => out.push(&notice.text),
+        ItemBody::Compaction(compaction) => {
+            out.extend(compaction.summary.as_deref().map(Cow::Borrowed));
+        }
+        ItemBody::Notice(notice) => out.push(Cow::Borrowed(&notice.text)),
         // Filed under its call, the report shows in the call's row and is found there.
-        ItemBody::Handback(handback) if handback.call.is_none() => out.push(&handback.report),
+        ItemBody::Handback(handback) if handback.call.is_none() => {
+            out.push(Cow::Borrowed(&handback.report));
+        }
         ItemBody::Handback(_) | ItemBody::Unreadable(_) => {}
     }
     out
+}
+
+/// A review's row (item 163) as `ToolRow.tsx`'s `FindingsRow` and `FindingRow` write it, and
+/// nothing it hides, the call's name, input and result text (item 227): the head ("Review", the
+/// count, the level), then each finding's summary, how it went, its file and line, and what opens
+/// under it. The file is matched as the core holds it, which may be a whole path where the row
+/// shows one inside the project. The findings counted as left out were never read, so there is
+/// nothing of theirs to find; their note is the row's.
+fn report_texts<'a>(
+    out: &mut Vec<Cow<'a, str>>,
+    level: Option<&str>,
+    findings: &'a [super::Finding],
+    left_out: u32,
+) {
+    let count = findings.len() + left_out as usize;
+    let noun = if count == 1 { "finding" } else { "findings" };
+    let head = match level {
+        Some(level) => format!("Review {count} {noun} \u{b7} {level}"),
+        None => format!("Review {count} {noun}"),
+    };
+    out.push(Cow::Owned(head));
+    for found in findings {
+        out.extend(
+            found
+                .short_summary
+                .as_deref()
+                .or(found.summary.as_deref())
+                .map(Cow::Borrowed),
+        );
+        out.extend(found.outcome.as_deref().map(|o| {
+            Cow::Borrowed(match o {
+                "fixed" => "Fixed",
+                "skipped" => "Skipped",
+                "no_change_needed" => "Not needed",
+                other => other,
+            })
+        }));
+        if let Some(file) = found.file.as_deref() {
+            out.push(match found.line {
+                Some(line) => Cow::Owned(format!("{file}:{line}")),
+                None => Cow::Borrowed(file),
+            });
+        }
+        if found.short_summary.is_some() {
+            out.extend(found.summary.as_deref().map(Cow::Borrowed));
+        }
+        out.extend(found.failure_scenario.as_deref().map(Cow::Borrowed));
+        let meta: Vec<&str> = [found.category.as_deref(), found.verdict.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if !meta.is_empty() {
+            out.push(Cow::Owned(meta.join(" \u{b7} ")));
+        }
+    }
+    if left_out > 0 {
+        out.push(Cow::Owned(format!(
+            "{left_out} more could not be read. Open shows the call whole."
+        )));
+    }
 }
 
 /// Where `needle` (lowercased) is in `text` without regard to case, as character ranges of

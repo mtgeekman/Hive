@@ -169,3 +169,75 @@ fn a_new_session_joins_the_kept_tile() {
     assert_eq!(mine.len(), 1);
     assert_eq!(mine[0].sessions.len(), 1);
 }
+
+fn base(kind: &str, uuid: &str, parent: Option<&str>) -> serde_json::Value {
+    serde_json::json!({"type": kind, "uuid": uuid, "parentUuid": parent, "isSidechain": false,
+           "timestamp": "2026-11-02T10:00:00.000Z", "cwd": "E:/r", "sessionId": "s1"})
+}
+
+fn with(mut v: serde_json::Value, more: serde_json::Value) -> serde_json::Value {
+    for (k, x) in more.as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    v
+}
+
+/// A session holding one review's report.
+fn reviewed() -> (tempfile::TempDir, hive_core::state::Window) {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("claude/projects/E--r");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let finding = json!({"file": "src/deep.rs", "line": 3, "short_summary": "Quincunx in the head",
+        "category": "correctness", "verdict": "CONFIRMED"});
+    let input = json!({"level": "high", "findings": [finding]});
+    let lines = [
+        with(
+            base("user", "p1", None),
+            json!({"message": {"role": "user", "content": "go"}}),
+        ),
+        with(
+            base("assistant", "a1", Some("p1")),
+            json!({"message": {"id": "m1", "role": "assistant", "content": [
+                {"type": "tool_use", "id": "t1", "name": "ReportFindings", "input": input}]}}),
+        ),
+        with(
+            base("user", "r1", Some("a1")),
+            json!({"message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1",
+                       "content": "1 findings reported."}]},
+                   "sourceToolAssistantUUID": "a1",
+                   "toolUseResult": {"count": 1, "level": "high", "findings": [finding]}}),
+        ),
+    ];
+    let text: Vec<String> = lines.iter().map(serde_json::Value::to_string).collect();
+    fs::write(project.join("s1.jsonl"), text.join("\n") + "\n").unwrap();
+    let state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    );
+    let window = hive_core::state::Window::new(state);
+    let (_, shared) = window.open_session("s1").unwrap();
+    hive_core::state::read_history(&shared).unwrap();
+    (tmp, window)
+}
+
+/// Item 227: a report's row is searched by what it shows, and only that.
+#[test]
+fn a_reports_search_text_is_what_its_row_shows() {
+    let (_tmp, window) = reviewed();
+    let found = |q: &str| !window.search("s1", q).unwrap().hits.is_empty();
+    for shown in [
+        "Review",
+        "1 finding · high",
+        "correctness",
+        "CONFIRMED",
+        "src/deep.rs:3",
+        "Quincunx",
+    ] {
+        assert!(found(shown), "shown, so found: {shown}");
+    }
+    for hidden in ["ReportFindings", "findings reported"] {
+        assert!(!found(hidden), "not shown, so not found: {hidden}");
+    }
+}
