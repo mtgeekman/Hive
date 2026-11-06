@@ -86,10 +86,15 @@ describe("a change accepted to a CLAUDE.md, as the shell says so (item 161)", ()
 });
 
 describe("the daily goal's notice as a report arrives (item 159)", () => {
-  /** A report with the 7-day window in its fourth day. */
+  /**
+   * A report with the 7-day window in its fourth day. The window's end is fixed, as a real
+   * window's is: read from the clock per report, two reports a second apart had different ends,
+   * so a notice already told was told again (the goal's key holds the end).
+   */
+  const resetsAt = Math.round((NOW + 3.5 * 86_400_000) / 1000);
   const dayFour = (seven: number): PlanUsage => ({
     fiveHour: null,
-    sevenDay: { used: seven, resetsAt: Math.round((Date.now() + 3.5 * 86_400_000) / 1000) },
+    sevenDay: { used: seven, resetsAt },
     seenMs: Date.now(),
   });
 
