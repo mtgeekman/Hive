@@ -1,0 +1,125 @@
+# Changelog
+
+What each release of Hive brought, newest first. Each entry is that release's notes, the
+message of its annotated tag, which is also the GitHub release's text.
+
+## 0.7.0 (2026-11-05)
+
+Hive 0.7.0 puts your CLAUDE.md files, skills and agents in one place, groups projects in the rail, and lets the Focus view watch several projects at once.
+
+- **Agent Instructions:** one pane beside a session for your CLAUDE.md files, skills and agents, each a tab. Edit your agents, or make a new one
+- **Diff before you save:** each editor shows what you have not saved against the file, formatted or raw, beside the editor
+- **Clearer proposals:** a change a session proposes marks just the words it changes, even in the formatted view
+- **Groups in the rail:** your regions show there as groups, and you can make your own, fold them and pin them
+- **Focus on several projects:** focus a group, or add projects, to watch their sessions on one field; each session's ring shows its subagents, a click away
+- **The permission mode sticks:** a resumed session comes back in the mode it last ran in, and Settings has a default for new sessions
+- **A repository link** beside the wiki link in a project's notes, filled from the folder's git origin if you like
+- **Fixes:** a tool call opened inside a side job stays there, and a skill's front matter no longer shows as a heading
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, and moving sessions to the Recycle Bin.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316 and 2.1.318, and shows a banner on any other version.
+
+## 0.6.0 (2026-11-05)
+
+Hive 0.6.0 shows what a session wants to change in your CLAUDE.md or skills as a marked diff, keeps each session's panes as you left them, and makes switching into a session quicker on a large screen.
+
+- **Proposal cards:** a change a session proposes to a CLAUDE.md or a skill comes with the session's own summary and a marked diff, formatted or raw
+- **Each session's own panes:** the terminal, the CLAUDE.md editor and the skills pane stay open or closed per session when you switch away and back
+- **Side jobs from the conversation:** Open on a subagent's or skill's row goes to its side job
+- **Forked code reviews:** a review run as a forked skill shows its findings under its row, a click away
+- **Settings:** how wide the conversation runs, and a context size past which Hive suggests Compact
+- **Skills editor:** a skill's `.git` folder is left out, and an unsaved file's name is coloured instead of starred
+- **Faster switching:** entering a session no longer parses its replies again each time, which brought the switch at 2560 x 1400 from 52 ms to 39 ms
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md or skills editor, and moving sessions to the Recycle Bin.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311 and 2.1.316, and shows a banner on any other version.
+
+## 0.5.0 (2026-11-04)
+
+Hive 0.5.0 adds sub-projects and your own project names, default model and effort for new sessions, a closer look at what fills a session's context, and Explorer from the project's files.
+
+- **Sub-projects:** put a project inside another from a tile's or the rail's menu. It shows as a chip in its project's tile and under it in the rail, keeps its own sessions, and a toggle in the main project's tab bar shows its session tabs
+- **Project names:** rename a project in Hive without touching its folder
+- **New sessions:** set the model and effort they start with in Settings. A resumed or forked session keeps the model it ran on
+- **What fills the context:** Details beside the skills, memory files, MCP tools and agents opens each list whole, with a filter and each entry's server, source or file
+- **Project files:** a right click opens a file or folder in Explorer or copies its path, and a Markdown file opens formatted
+- **Fixes:** the Context row's count sits beside its label, the notices now carry a licence file for every package, and a code block with no language label no longer offers Run on its lines
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md or skills editor, and moving sessions to the Recycle Bin.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311 and 2.1.316, and shows a banner on any other version.
+
+## 0.4.0 (2026-11-02)
+
+Hive 0.4.0 adds a skills editor, a way to clean up old sessions, a time on every message, and pasted images and long pastes that show as themselves.
+
+- **Skills editor:** your global and project skills beside a session, every file in them, with syntax colours. A plugin's skills are read-only. A session can read them and propose changes as cards, and only your Save writes a file
+- **Clean up sessions:** right-click a session's tab to move it, or every session older than 7, 30 or 90 days, to the Recycle Bin. You can restore them from there. A running session is never moved
+- **Times:** each message and tool call shows when it was written
+- **Attachments:** a pasted or attached image shows as a thumbnail in place of its name, and a paste of 2,000 characters or more becomes an attachment you can open again from the conversation
+- **Smaller fixes:** the CLAUDE.md pane's divider drags, Run on a code block lines up with its command, Shift+Enter on a list no longer hides the new line, background shells no longer repeat in the Side jobs list, and a project counting a live process with no saved session says so
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md or skills editor, and moving sessions to the Recycle Bin.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311 and 2.1.316, and shows a banner on any other version.
+
+## 0.3.0 (2026-11-02)
+
+Hive 0.3.0 uses less of your 5-hour limit on a claude.ai login, shows a code review's report as a list, and adds Optimize to the CLAUDE.md editor. Hive is now under the MIT licence.
+
+- **Less of the 5-hour limit:** on a claude.ai login, sessions now identify as `hive` in place of the CLI's default `sdk-cli`. In one test on one account, `sdk-cli` used about 1.5x as much of the 5-hour limit per token, with no difference to the weekly limit. Anthropic hasn't explained the gap, so it may not last. API-key logins keep the default
+- **AI titles:** as a result of that change, new sessions get the CLI's own AI-written title, so tabs and rows read differently. Each title costs a small extra Haiku call
+- **A code review's report:** a list of ranked findings in place of raw JSON, each with its file, its detail a click away, and whether it was fixed, skipped or not needed once that's known
+- **Optimize:** a button on the CLAUDE.md pane asks an idle session to tighten the file. You can change what it asks in Settings, and its changes come back as cards for you to accept
+- **Licences:** Hive is under the MIT licence, and Settings lists what ships with it
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Save writing the two CLAUDE.md files is the one place Hive writes outside its own folders. Everything else stays with the CLI.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311 and 2.1.316, and shows a banner on any other version.
+
+## 0.2.0 (2026-11-02)
+
+Hive 0.2.0 adds a CLAUDE.md editor you can work on with a session, a file browser, and a view of what you're spending.
+
+- **CLAUDE.md viewer and editor:** read and edit the project's CLAUDE.md and your global one beside a session, with token estimates and undo. A session can read them and propose changes on a card; an accepted change goes into the editor unsaved, and only your Save writes the file
+- **File browser:** the project's files in the right panel
+- **Spend per project:** what a project's sessions have cost so far
+- **Daily goal:** a goal marker on the 7-day usage limit, green while you have room and red once you're over
+- **Run on a code block:** running a single line from a reply only types it in the project's terminal, and you press Enter. Running the whole block presses Enter for each line, after asking you first. Run clears anything left unsent at the prompt first
+- **Long commands and running commands:** a shell call's sheet shows the whole command, and a running call's output as it arrives
+- **Add project fixed:** it no longer fails once a preview page has been opened
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Save writing the two CLAUDE.md files is the one place Hive writes outside its own folders. Everything else stays with the CLI.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311 and 2.1.316, and shows a banner on any other version.
+
+## 0.1.0 (2026-11-01)
+
+The first release of Hive, a Windows desktop GUI for Claude Code. Hive runs your own `claude` CLI, so your login, settings, permission rules, skills and MCP servers work as they already do.
+
+- **The Hive view:** every project as a tile on a honeycomb, found from Claude Code's own session files, with live sessions glowing
+- **A chat for long sessions:** permission and question cards, Stop, resume and fork, attachments, and search across a whole session
+- **Side jobs and tool calls:** subagents, skills and background shells beside the conversation, with every tool call as a table or a timeline
+- **The Focus view:** all of a project's sessions side by side, each ringed by its side jobs
+- **Project tools:** a built-in terminal, notes, and commands in sections you can fold and drag
+- **A browser preview:** tabs beside the conversation, which a session can use only on sites you allow
+- **Remote Control:** carry on a session from your phone, with permissions answered there clearing from Hive straight away
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311 and 2.1.316, and shows a banner on any other version.
