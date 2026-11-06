@@ -228,6 +228,16 @@ describe("item 220: the file pane writes, on the user's own act", () => {
     await waitFor(() => expect(fake.calls).toContain(`deleteEntries ${ROOT} README.md`));
   });
 
+  test("the header's New folder asks for the name at once, with nothing else in the way (the user's check)", async () => {
+    await pane();
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    const name = within(menu()).getByRole("textbox", { name: "New folder's name" });
+    expect(within(menu()).queryAllByRole("menuitem")).toEqual([]);
+    fireEvent.change(name, { target: { value: "made" } });
+    fireEvent.click(within(menu()).getByRole("button", { name: "Make" }));
+    await waitFor(() => expect(fake.calls).toContain(`makeFolder ${ROOT}  made`));
+  });
+
   test("a refusal is said in the menu, which stays", async () => {
     fake.renameEntry = async () => Promise.reject("something of that name is there already");
     fireEvent.contextMenu(await pane());

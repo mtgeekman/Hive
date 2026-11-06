@@ -27,7 +27,8 @@ export function wholePath(root: string, relative: string): string {
   return `${root.replace(/[\\/]+$/, "")}\\${relative.replace(/\//g, "\\")}`;
 }
 
-type Menu = { path: string; x: number; y: number; folder: boolean };
+/** `ask`: what the menu asks at once, as the header's New folder does (the user's check, item 220). */
+type Menu = { path: string; x: number; y: number; folder: boolean; ask?: "folder" };
 
 /** What the menu is asking for, once one of its writing actions is picked (item 220). */
 type Asking = "folder" | "rename" | "move" | "delete";
@@ -42,7 +43,7 @@ type Asking = "folder" | "rename" | "move" | "delete";
 function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; close: () => void; changed: (from: string, to: string | null) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [asking, setAsking] = useState<Asking | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(menu.ask ?? null);
   const name = menu.path.slice(menu.path.lastIndexOf("/") + 1);
   const parent = menu.path.includes("/") ? menu.path.slice(0, menu.path.lastIndexOf("/")) : "";
   const [words, setWords] = useState("");
@@ -91,24 +92,29 @@ function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; cl
         close();
       }}
     >
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() =>
-          void ipc()
-            .revealInExplorer(root, menu.path)
-            .then(close, (e: unknown) => setProblem(errorText(e)))
-        }
-      >
-        Open in Explorer
-      </button>
-      <button type="button" role="menuitem" onClick={() => copy(wholePath(root, menu.path))}>
-        Copy path
-      </button>
-      {menu.path !== "" && (
-        <button type="button" role="menuitem" onClick={() => copy(menu.path)}>
-          Copy relative path
-        </button>
+      {/* While it asks, the question alone. */}
+      {asking === null && (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() =>
+              void ipc()
+                .revealInExplorer(root, menu.path)
+                .then(close, (e: unknown) => setProblem(errorText(e)))
+            }
+          >
+            Open in Explorer
+          </button>
+          <button type="button" role="menuitem" onClick={() => copy(wholePath(root, menu.path))}>
+            Copy path
+          </button>
+          {menu.path !== "" && (
+            <button type="button" role="menuitem" onClick={() => copy(menu.path)}>
+              Copy relative path
+            </button>
+          )}
+        </>
       )}
       {asking === null && menu.folder && (
         <button type="button" role="menuitem" onClick={() => ask("folder", "")}>
@@ -331,7 +337,7 @@ export function FilePane({ session, project, root, open }: { session: string; pr
               className="panel-more"
               onClick={(e) => {
                 const at = e.currentTarget.getBoundingClientRect();
-                setMenu({ path: "", x: at.left, y: at.bottom, folder: true });
+                setMenu({ path: "", x: at.left, y: at.bottom, folder: true, ask: "folder" });
               }}
             >
               New folder
