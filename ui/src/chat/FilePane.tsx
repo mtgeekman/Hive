@@ -391,6 +391,14 @@ function crlf(text: string): boolean {
 }
 
 /**
+ * Edits not saved, by project folder and path, kept for the run when their sheet closes (the user's
+ * decision, 2026-11-06): the text, the version the edit began on, which its Save still hands back so
+ * a file changed on disk since is refused, and whether that file's line ends were \r\n.
+ */
+const keptDrafts = new Map<string, { text: string; version: string; crlf: boolean }>();
+const draftKey = (root: string, path: string) => `${root}\n${path}`;
+
+/**
  * A project's file in the sheet; with `line` (a finding's, item 228), that line marked and in view. A
  * text file read whole is edited and saved here, on the user's own act (item 220).
  */
@@ -402,16 +410,30 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
   // Editing (item 220): what is typed, and why a Save was refused. Only a text file read whole has
   // a version, and only that is edited; Save hands the version back, so a file changed on disk
   // since is refused rather than written over.
-  const [draft, setDraft] = useState<string | null>(null);
+  const kept = keptDrafts.get(draftKey(root, path)) ?? null;
+  const [draft, setDraftOnly] = useState<string | null>(kept?.text ?? null);
+  // An edit is kept as it is typed, and let go when saved or cancelled.
+  const setDraft = (text: string | null, from?: FileShown) => {
+    setDraftOnly(text);
+    const key = draftKey(root, path);
+    if (text === null) keptDrafts.delete(key);
+    else {
+      const was = keptDrafts.get(key);
+      const base = from ?? file;
+      if (was) keptDrafts.set(key, { ...was, text });
+      else if (base?.version != null) keptDrafts.set(key, { text, version: base.version, crlf: crlf(base.text) });
+    }
+  };
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const save = () => {
-    if (draft === null || file?.version == null) return;
+    const held = keptDrafts.get(draftKey(root, path));
+    if (draft === null || !held) return;
     setSaving(true);
     ipc()
       // The box gives its text back with \n alone: a file written with \r\n keeps them (review
-      // finding 3).
-      .saveFile(root, path, crlf(file.text) ? draft.replace(/\r?\n/g, "\r\n") : draft, file.version)
+      // finding 3). The version is the one the edit began on.
+      .saveFile(root, path, held.crlf ? draft.replace(/\r?\n/g, "\r\n") : draft, held.version)
       .then(
         (saved) => {
           setFile(saved);
@@ -461,6 +483,10 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
             Cancel
           </button>
         </div>
+        {kept && draft === kept.text && kept.version !== file.version && (
+          <p className="sheet-note">Not saved: an edit kept from before. The file has changed on disk since, so Save will be refused; Cancel and Edit again to start from it.</p>
+        )}
+        {kept && kept.version === file.version && <p className="sheet-note">Not saved: an edit kept from before.</p>}
         {saveProblem && <p className="sheet-note">{saveProblem}</p>}
         <textarea className="source-edit mono" aria-label={`Edit ${path}`} spellCheck={false} value={draft} onChange={(e) => setDraft(e.target.value)} />
       </>
@@ -474,7 +500,7 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
       )}
       {file.version !== null && (
         <div role="group" aria-label="Change it" className="claude-md-tabs source-views">
-          <button type="button" className="button" onClick={() => setDraft(file.text)}>
+          <button type="button" className="button" onClick={() => setDraft(file.text, file)}>
             Edit
           </button>
         </div>

@@ -90,7 +90,8 @@ describe("item 228: a finding's file link opens at its line", () => {
       render(<SourceFile root={ROOT} path="notes/a.md" line={3} />);
       const mark = await screen.findByLabelText("Line 3");
       expect(mark.style.getPropertyValue("--mark-line")).toBe("2");
-      expect(scrolled).toHaveBeenCalled();
+      // The scroll runs in an effect after the mark is drawn: waited for, not read at once.
+      await waitFor(() => expect(scrolled).toHaveBeenCalled());
       expect(screen.getByRole("button", { name: "Text" }).getAttribute("aria-pressed")).toBe("true");
     } finally {
       Element.prototype.scrollIntoView = before;
@@ -378,6 +379,39 @@ describe("item 220: the file pane writes, on the user's own act", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Edit mixed.txt" }), { target: { value: "a" + LF + "b" + LF + "c" + LF } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saved).toBe("a" + LF + "b" + LF + "c" + LF));
+  });
+
+  test("an edit is kept when the sheet closes, and comes back unsaved on its version (the user's decision)", async () => {
+    fake.readFile = async () => ({ text: "first", fullLen: 5, binary: false, version: "v-kept" });
+    const sheet = render(<SourceFile root={ROOT} path="kept.txt" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit kept.txt" }), { target: { value: "typed" } });
+    sheet.unmount();
+    // The file changed on disk meanwhile; the draft still says what it was made on.
+    fake.readFile = async () => ({ text: "changed", fullLen: 7, binary: false, version: "v-new" });
+    let version = "";
+    fake.saveFile = async (_root, _path, text, v) => {
+      version = v;
+      return { text, fullLen: text.length, binary: false, version: "v3" };
+    };
+    render(<SourceFile root={ROOT} path="kept.txt" />);
+    const box = (await screen.findByRole("textbox", { name: "Edit kept.txt" })) as HTMLTextAreaElement;
+    expect(box.value).toBe("typed");
+    expect(screen.getByText(/Not saved:/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(version).toBe("v-kept"));
+  });
+
+  test("a saved or cancelled edit is not kept", async () => {
+    fake.readFile = async () => ({ text: "first", fullLen: 5, binary: false, version: "v-gone" });
+    const sheet = render(<SourceFile root={ROOT} path="gone.txt" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit gone.txt" }), { target: { value: "typed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    sheet.unmount();
+    render(<SourceFile root={ROOT} path="gone.txt" />);
+    await screen.findByRole("button", { name: "Edit" });
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   test("a refusal is said in the menu, which stays", async () => {
