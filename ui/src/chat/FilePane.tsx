@@ -253,10 +253,11 @@ export function FilePane({ session, project, root, open }: { session: string; pr
   );
 }
 
-/** A project's file, read-only, in the sheet. */
-export function SourceFile({ root, path }: { root: string; path: string }) {
+/** A project's file, read-only, in the sheet; with `line` (a finding's, item 228), that line marked and in view. */
+export function SourceFile({ root, path, line }: { root: string; path: string; line?: number }) {
   const [file, setFile] = useState<FileShown | null>(null);
-  const [formatted, setFormatted] = useState(true);
+  // A line is a line of the text, so a Markdown file asked for at one opens as text.
+  const [formatted, setFormatted] = useState(line === undefined);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
@@ -301,7 +302,7 @@ export function SourceFile({ root, path }: { root: string; path: string }) {
           <Markdown text={file.text} frontMatter />
         </div>
       ) : (
-        <CodeBlock code={file.text} language={language} />
+        <CodeBlock code={file.text} language={language} {...(line === undefined ? {} : { mark: line })} />
       )}
     </>
   );

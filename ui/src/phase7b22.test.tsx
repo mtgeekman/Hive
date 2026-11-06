@@ -4,6 +4,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { forgetComposers } from "./chat/Composer";
+import { SourceFile } from "./chat/FilePane";
+import { ToolRow } from "./chat/ToolRow";
+import type { Finding, ToolCall } from "./generated/core";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -21,6 +24,79 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("item 228: a finding's file link opens at its line", () => {
+  const ROOT = "E:/dev/atlas";
+  function findings(line: number | null): ToolCall {
+    const found: Finding = {
+      file: "crates/a.rs",
+      line,
+      shortSummary: "The guard is bypassed",
+      summary: null,
+      failureScenario: null,
+      category: null,
+      verdict: null,
+      outcome: null,
+    };
+    return {
+      id: "t",
+      name: "ReportFindings",
+      subject: null,
+      agent: null,
+      background: false,
+      job: null,
+      jobState: null,
+      time: null,
+      input: { text: "{}", fullLen: 2, source: { offset: 0, len: 2, block: 0 } },
+      reports: [],
+      result: {
+        text: { text: "1 finding reported.", fullLen: 19, source: { offset: 3, len: 19, block: 0 } },
+        isError: false,
+        images: [],
+        time: null,
+        detail: { kind: "findings", level: "high", findings: [found], leftOut: 0 },
+        launched: false,
+        task: null,
+      },
+    };
+  }
+
+  test("the link takes its line to the source sheet", () => {
+    render(<ToolRow session="s" call={findings(56)} root={ROOT} />);
+    fireEvent.click(screen.getByRole("button", { name: "crates/a.rs:56" }));
+    expect(useHive.getState().sheet).toEqual({ session: "s", kind: "source", root: ROOT, path: "crates/a.rs", line: 56 });
+  });
+
+  test("a finding with no line opens at the top, as before", () => {
+    render(<ToolRow session="s" call={findings(null)} root={ROOT} />);
+    fireEvent.click(screen.getByRole("button", { name: "crates/a.rs" }));
+    expect(useHive.getState().sheet).toEqual({ session: "s", kind: "source", root: ROOT, path: "crates/a.rs" });
+  });
+
+  test("the sheet marks the line and scrolls it into view, a Markdown file as text", async () => {
+    fake.readFile = async () => ({ text: "# One\n\ntwo\nthree\n", fullLen: 17, binary: false });
+    const scrolled = vi.fn();
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      render(<SourceFile root={ROOT} path="notes/a.md" line={3} />);
+      const mark = await screen.findByLabelText("Line 3");
+      expect(mark.style.getPropertyValue("--mark-line")).toBe("2");
+      expect(scrolled).toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Text" }).getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
+  test("with no line, nothing is marked and a Markdown file opens formatted", async () => {
+    fake.readFile = async () => ({ text: "# One\n", fullLen: 6, binary: false });
+    render(<SourceFile root={ROOT} path="notes/a.md" />);
+    await screen.findByRole("button", { name: "Formatted" });
+    expect(screen.getByRole("button", { name: "Formatted" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByLabelText(/^Line /)).toBeNull();
+  });
 });
 
 describe("item 219: a tile kept with no sessions", () => {

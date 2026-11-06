@@ -111,7 +111,7 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
       )}
       {sheet.kind === "source" && (
         <div className="sheet-body">
-          <SourceFile key={sheet.path} root={sheet.root} path={sheet.path} />
+          <SourceFile key={`${sheet.path}:${sheet.line ?? ""}`} root={sheet.root} path={sheet.path} {...(sheet.line === undefined ? {} : { line: sheet.line })} />
         </div>
       )}
       {sheet.kind === "call" && <Inspector key={sheet.call} session={sheet.of ?? sheet.session} id={sheet.call} root={root} />}

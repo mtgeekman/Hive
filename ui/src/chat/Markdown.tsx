@@ -4,7 +4,7 @@
 // and a right click offers both (Phase 7b.6); an image is shown as a link, never fetched (pillar 3).
 
 import type { Element, ElementContent, Root } from "hast";
-import { createContext, memo, type MouseEvent, type ReactElement, useContext, useState } from "react";
+import { createContext, memo, type MouseEvent, type ReactElement, useContext, useEffect, useRef, useState } from "react";
 import parseMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CopyButton } from "../chrome/CopyButton";
@@ -26,11 +26,23 @@ function textOf(nodes: ElementContent[]): string {
   return out;
 }
 
-export function CodeBlock({ code, language }: { code: string; language: string | null }) {
+/**
+ * A code block. `mark` (1-based) bands that line and brings it into view: a finding's line in the
+ * source sheet (item 228). The band sits over the text by the block's line height, so the
+ * highlighted HTML, whose spans may cross lines, is not split.
+ */
+export function CodeBlock({ code, language, mark }: { code: string; language: string | null; mark?: number }) {
   const project = useContext(RunIn);
   const html = highlight(code, language);
+  const markRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (mark !== undefined) markRef.current?.scrollIntoView?.({ block: "center" });
+  }, [mark]);
   const shown = (
-    <pre>
+    <pre className={mark === undefined ? undefined : "code-marked"}>
+      {mark !== undefined && (
+        <span ref={markRef} className="code-mark" aria-label={`Line ${mark}`} style={{ "--mark-line": String(mark - 1) } as React.CSSProperties} />
+      )}
       {html === null ? <code>{code}</code> : <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />}
     </pre>
   );

@@ -96,7 +96,8 @@ describe("a review's report", () => {
   test("opens a file in the project in the source sheet, at its relative path", () => {
     render(<ToolRow session="s" call={call([finding({ file: "E:/dev/atlas/crates/a.rs" })])} root={ROOT} />);
     fireEvent.click(screen.getByRole("button", { name: "crates/a.rs:56" }));
-    expect(useHive.getState().sheet).toEqual({ session: "s", kind: "source", root: ROOT, path: "crates/a.rs" });
+    // Since 7b.22's item 228 the sheet also takes the finding's line.
+    expect(useHive.getState().sheet).toEqual({ session: "s", kind: "source", root: ROOT, path: "crates/a.rs", line: 56 });
   });
 
   test.each(["E:/other/b.rs", "/etc/passwd", "../outside.rs", "crates/../../outside.rs"])("gives no link to %s", (file) => {

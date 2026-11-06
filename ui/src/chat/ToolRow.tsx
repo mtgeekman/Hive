@@ -367,7 +367,11 @@ function FindingRow({ session, id, found, root }: { session: string; id: string;
       </div>
       {where !== null &&
         (path !== null && root !== null ? (
-          <button type="button" className="finding-file mono" onClick={() => openSheet({ session, kind: "source", root, path })}>
+          <button
+            type="button"
+            className="finding-file mono"
+            onClick={() => openSheet({ session, kind: "source", root, path, ...(found.line === null ? {} : { line: found.line }) })}
+          >
             {where}
           </button>
         ) : (

@@ -88,7 +88,7 @@ export type Sheet =
       jobCall?: string;
     }
   | { session: string; kind: "calls"; view: CallsView }
-  | { session: string; kind: "source"; root: string; path: string };
+  | { session: string; kind: "source"; root: string; path: string; line?: number };
 
 export type View =
   | { kind: "hive" }

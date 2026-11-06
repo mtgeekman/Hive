@@ -1402,6 +1402,23 @@
   font-size: inherit;
 }
 
+/* A finding's line in the source sheet (item 228): a band one line of `.code-block pre` high,
+   under the text, placed by the pre's top padding and line height. */
+.code-block pre.code-marked {
+  position: relative;
+}
+
+.code-mark {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(10px + var(--mark-line) * 12.5px * 1.65);
+  height: calc(12.5px * 1.65);
+  background: rgba(242, 179, 61, 0.22);
+  box-shadow: inset 3px 0 0 var(--honey);
+  pointer-events: none;
+}
+
 /* Thinking, compactions, earlier attempts and notes. */
 
 .thinking-head,
