@@ -109,15 +109,14 @@ pub struct EngineConfig {
 }
 
 /// The pids `claude agents --json` may list a process of Hive's under, for a check on `session`,
-/// from `started` (each process Hive started, with its session). The CLI the listing names may sit
-/// below the process Hive started: npm's `claude.cmd` runs `node` (7b.14 review 1), and a Bun or
-/// Volta shim runs the CLI under it (item 213). So the set holds:
-/// - the process Hive started for `session` and what it started, two levels down, which reaches a
-///   CLI under a batch file or a shim; a `claude` that another session's tool started is not
-///   `session`'s process, so it stays foreign (the user's decision, 2026-11-05);
-/// - every started process's direct children, which a guess from the process list takes as Hive's
-///   when the listing failed. A tool's `claude` sits at least two levels below a native CLI (its
-///   shell between), so it is not among them.
+/// from `started` (each process Hive started, with its session): each started process and what it
+/// started directly. The CLI the listing names may sit there, below what Hive started: npm's
+/// `claude.cmd` runs `node` (7b.14 review 1), and a Bun or Volta shim runs the CLI under it (item
+/// 213). No further: a `claude` a session's tool starts sits two levels below a native CLI (its shell
+/// between), and it is another process, on another session or on this one (`claude -c`), whose
+/// collision must show (7b.22 review finding 8, which took back a second level). The same set
+/// serves every session, and the guess from the process list when the listing failed; `session` is
+/// kept for the callers, which ask per session.
 pub(crate) fn own_pids(started: &HashMap<u32, String>, session: &str) -> HashSet<u32> {
     own_pids_with(started, session, |roots| {
         hive_platform::processes_started_by(roots).unwrap_or_default()
@@ -126,22 +125,12 @@ pub(crate) fn own_pids(started: &HashMap<u32, String>, session: &str) -> HashSet
 
 fn own_pids_with(
     started: &HashMap<u32, String>,
-    session: &str,
+    _session: &str,
     children: impl Fn(&[u32]) -> Vec<u32>,
 ) -> HashSet<u32> {
     let all: Vec<u32> = started.keys().copied().collect();
     let mut own: HashSet<u32> = all.iter().copied().collect();
     own.extend(children(&all));
-    let mine: Vec<u32> = started
-        .iter()
-        .filter(|(_, s)| s.as_str() == session)
-        .map(|(&pid, _)| pid)
-        .collect();
-    if !mine.is_empty() {
-        let below = children(&mine);
-        own.extend(children(&below));
-        own.extend(below);
-    }
     own
 }
 

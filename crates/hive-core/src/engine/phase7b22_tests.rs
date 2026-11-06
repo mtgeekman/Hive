@@ -210,17 +210,30 @@ fn a_claude_a_sessions_tool_started_is_not_hives_for_its_own_session() {
     );
 }
 
-/// Item 213: the walk stops two levels below the process Hive started, and a guess from the process
-/// list takes only the started processes and their direct children as Hive's.
+/// Item 213, as review finding 8 left it: one level below each process Hive started, no further.
 #[test]
 fn the_walk_has_its_bounds() {
     use std::collections::HashMap;
     let started: HashMap<u32, String> = [(30, "s".to_owned()), (40, "t".to_owned())].into();
-    let edges = [(30, 31), (31, 32), (32, 33), (40, 41), (41, 42)];
+    let edges = [(30, 31), (31, 32), (40, 41), (41, 42)];
     let own = super::own_pids_with(&started, "s", tree(&edges));
-    for pid in [30, 31, 32, 40, 41] {
+    for pid in [30, 31, 40, 41] {
         assert!(own.contains(&pid), "{pid}: {own:?}");
     }
-    assert!(!own.contains(&33), "three levels down");
+    assert!(!own.contains(&32), "two levels down");
     assert!(!own.contains(&42), "another session's, two levels down");
+}
+
+/// Review finding 8: a `claude` a session's own tool starts on that same session (`claude -c`,
+/// native CLI 50 -> shell 51 -> claude 52) is not Hive's, so the collision shows.
+#[test]
+fn r8_a_claude_a_sessions_tool_started_on_that_session_is_not_hives() {
+    use std::collections::HashMap;
+    let started: HashMap<u32, String> = [(50, "x".to_owned())].into();
+    let own = super::own_pids_with(&started, "x", tree(&[(50, 51), (51, 52)]));
+    assert!(!own.contains(&52), "{own:?}");
+    assert!(
+        own.contains(&51),
+        "the CLI's direct child, as a shim's CLI is"
+    );
 }
