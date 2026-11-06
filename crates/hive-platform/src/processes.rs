@@ -337,6 +337,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// 7b.22 item 213, on real processes (the user's decision, 2026-11-05): an `.exe` between Hive
+    /// and the CLI, as a Bun or Volta shim is. PowerShell stands in for the shim, starts the "CLI"
+    /// (`ping`) below it and prints its pid; the walk finds that pid below the stand-in. Core's own
+    /// pids for a session take what this finds (engine `own_pids`, tested there with a tree).
+    #[cfg(windows)]
+    #[test]
+    fn the_process_a_shim_exe_started_is_below_it() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+
+        let script = "$p = Start-Process -FilePath ping -ArgumentList '-n','30','127.0.0.1' -PassThru -WindowStyle Hidden; Write-Output $p.Id; Start-Sleep -Seconds 30";
+        let mut shim = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(shim.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let cli: u32 = line
+            .trim()
+            .parse()
+            .expect("the stand-in printed its child's pid");
+        let below = processes_started_by(&[shim.id()]).unwrap();
+        let _ = Command::new("taskkill")
+            .args(["/F", "/PID", &cli.to_string()])
+            .output();
+        let _ = shim.kill();
+        let _ = shim.wait();
+        assert!(below.contains(&cli), "{cli}: {below:?}");
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_process_is_found_by_its_programs_name_in_any_case() {

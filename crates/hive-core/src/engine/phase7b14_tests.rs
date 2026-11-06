@@ -149,22 +149,16 @@ fn only_a_call_to_a_host_not_allowed_is_checked() {
     assert_eq!(s.state.sites.len(), 1);
 }
 
-/// 7b.14 review 1: the processes a batch file started are Hive's own; a `claude.exe`'s need no look.
+/// 7b.14 review 1: the process a batch file started (npm's `claude.cmd` running `node`) is Hive's
+/// own. Since 7b.22's item 213 that holds below any program, a shim's included, and per session:
+/// phase7b22_tests has the rest.
 #[test]
-fn own_pids_looks_below_a_batch_file_only() {
-    use std::collections::HashSet;
-    use std::ffi::OsStr;
+fn the_process_a_batch_file_started_is_hives_own() {
+    use std::collections::HashMap;
 
-    let started: HashSet<u32> = [5].into();
-    let children = |roots: &[u32]| {
-        assert_eq!(roots, [5]);
-        vec![6]
-    };
-    let own = |program: &str| super::own_pids_with(started.clone(), OsStr::new(program), children);
-    assert_eq!(own("x/claude.cmd"), [5, 6].into());
-    assert_eq!(own("x/claude.BAT"), [5, 6].into());
-    assert_eq!(own("claude.exe"), started);
-    assert_eq!(own("claude"), started);
+    let started: HashMap<u32, String> = [(5, "s".to_owned())].into();
+    let children = |roots: &[u32]| if roots == [5] { vec![6] } else { Vec::new() };
+    assert_eq!(super::own_pids_with(&started, "s", children), [5, 6].into());
 }
 
 /// Item 124: how long a card waited on the user, which history does not record.

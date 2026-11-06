@@ -613,7 +613,7 @@ impl State {
         &self,
         key: &str,
         sessions: &[String],
-        hive_pids: &HashSet<u32>,
+        hive_pids: &dyn Fn(&str) -> HashSet<u32>,
     ) -> Result<Vec<PathBuf>, String> {
         let project = self
             .index
@@ -629,7 +629,8 @@ impl State {
                 .iter()
                 .find(|s| &s.id == id)
                 .ok_or_else(|| format!("this project has no session {id}"))?;
-            match self.whereabouts(id, hive_pids) {
+            // Hive's own processes are asked for each session (item 213).
+            match self.whereabouts(id, &hive_pids(id)) {
                 Whereabouts::NotLive => {}
                 Whereabouts::Unknown => {
                     return Err(

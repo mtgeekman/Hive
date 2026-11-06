@@ -363,7 +363,7 @@ impl Owner {
 
     fn internal(&mut self, message: Internal) {
         let Internal::Checked { session, live } = message;
-        let pids = super::own_pids(self.shared.pids.lock().clone(), &self.config.program);
+        let pids = super::own_pids(&self.shared.pids.lock().clone(), &session);
         let Some(entry) = self.entries.get_mut(&session) else {
             return;
         };
@@ -416,7 +416,7 @@ impl Owner {
         };
         let pid = child.pid();
         self.children.insert(child.id(), session.to_owned());
-        self.shared.pids.lock().insert(pid);
+        self.shared.pids.lock().insert(pid, session.to_owned());
         // Started with `--effort`, the process runs at that level (p30); otherwise it is unknown
         // until read.
         entry.live.state.effort = entry.target.effort.clone();

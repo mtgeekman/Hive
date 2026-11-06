@@ -1080,11 +1080,19 @@ pub async fn delete_sessions(
             return Err(format!("the session {id} is live, so none were moved"));
         }
     }
-    let pids = hive.engine().pids();
+    // Hive's own processes, for each session asked about (item 213).
+    let pids: std::collections::HashMap<String, std::collections::HashSet<u32>> = sessions
+        .iter()
+        .map(|id| (id.clone(), hive.engine().pids_for(id)))
+        .collect();
     let files = {
         let (key, sessions) = (key.clone(), sessions.clone());
-        hive.with_state(move |state| state.sessions_to_move(&key, &sessions, &pids))
-            .await??
+        hive.with_state(move |state| {
+            state.sessions_to_move(&key, &sessions, &|id| {
+                pids.get(id).cloned().unwrap_or_default()
+            })
+        })
+        .await??
     };
     let moved = tauri::async_runtime::spawn_blocking(move || hive_platform::recycle(&files))
         .await
@@ -1103,7 +1111,7 @@ pub async fn delete_sessions(
 /// with Fork.
 #[tauri::command]
 pub async fn whereabouts(hive: Hold<'_>, session: String) -> Result<Whereabouts, String> {
-    let pids = hive.engine().pids();
+    let pids = hive.engine().pids_for(&session);
     hive.with_state(move |state| state.whereabouts(&session, &pids))
         .await
 }

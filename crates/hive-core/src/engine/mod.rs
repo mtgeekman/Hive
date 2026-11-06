@@ -108,36 +108,41 @@ pub struct EngineConfig {
     pub host_tools: bool,
 }
 
-/// The pids `claude agents --json` may list a process of Hive's under: `started`, and for a CLI run
-/// through a batch file, what that started. npm's `claude.cmd` runs `node`, which the listing names,
-/// so Hive would read its own session as live elsewhere (7b.14 review 1). Only the batch file's direct
-/// children: a `claude` a session's own tool started further down is another's (re-review 8).
-pub(crate) fn own_pids(started: HashSet<u32>, program: &std::ffi::OsStr) -> HashSet<u32> {
-    own_pids_with(started, program, |roots| {
+/// The pids `claude agents --json` may list a process of Hive's under, for a check on `session`,
+/// from `started` (each process Hive started, with its session). The CLI the listing names may sit
+/// below the process Hive started: npm's `claude.cmd` runs `node` (7b.14 review 1), and a Bun or
+/// Volta shim runs the CLI under it (item 213). So the set holds:
+/// - the process Hive started for `session` and what it started, two levels down, which reaches a
+///   CLI under a batch file or a shim; a `claude` that another session's tool started is not
+///   `session`'s process, so it stays foreign (the user's decision, 2026-11-05);
+/// - every started process's direct children, which a guess from the process list takes as Hive's
+///   when the listing failed. A tool's `claude` sits at least two levels below a native CLI (its
+///   shell between), so it is not among them.
+pub(crate) fn own_pids(started: &HashMap<u32, String>, session: &str) -> HashSet<u32> {
+    own_pids_with(started, session, |roots| {
         hive_platform::processes_started_by(roots).unwrap_or_default()
     })
 }
 
 fn own_pids_with(
-    started: HashSet<u32>,
-    program: &std::ffi::OsStr,
+    started: &HashMap<u32, String>,
+    session: &str,
     children: impl Fn(&[u32]) -> Vec<u32>,
 ) -> HashSet<u32> {
-    if !through_a_batch_file(program) {
-        return started;
+    let all: Vec<u32> = started.keys().copied().collect();
+    let mut own: HashSet<u32> = all.iter().copied().collect();
+    own.extend(children(&all));
+    let mine: Vec<u32> = started
+        .iter()
+        .filter(|(_, s)| s.as_str() == session)
+        .map(|(&pid, _)| pid)
+        .collect();
+    if !mine.is_empty() {
+        let below = children(&mine);
+        own.extend(children(&below));
+        own.extend(below);
     }
-    let roots: Vec<u32> = started.iter().copied().collect();
-    let mut own = started;
-    own.extend(children(&roots));
     own
-}
-
-/// Whether `program` is a batch file, run through `cmd.exe`.
-fn through_a_batch_file(program: &std::ffi::OsStr) -> bool {
-    std::path::Path::new(program)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
 }
 
 /// Changes a child's options just before it starts.
@@ -1084,9 +1089,8 @@ pub struct Engine {
 #[derive(Default)]
 struct Shared {
     states: Mutex<HashMap<String, LiveState>>,
-    pids: Mutex<HashSet<u32>>,
-    /// The `claude` the processes are, as `own_pids` reads it.
-    program: OsString,
+    /// Each process Hive started, with the session it runs (item 213).
+    pids: Mutex<HashMap<u32, String>>,
 }
 
 impl Engine {
@@ -1094,10 +1098,7 @@ impl Engine {
     pub fn start(config: EngineConfig) -> (Self, mpsc::UnboundedReceiver<Update>) {
         let (calls, received) = mpsc::unbounded_channel();
         let (updates, updates_rx) = mpsc::unbounded_channel();
-        let shared = Arc::new(Shared {
-            program: config.program.clone(),
-            ..Shared::default()
-        });
+        let shared = Arc::new(Shared::default());
         tokio::spawn(owner::run(config, received, updates, shared.clone()));
         (Self { calls, shared }, updates_rx)
     }
@@ -1283,9 +1284,15 @@ impl Engine {
         self.shared.states.lock().values().cloned().collect()
     }
 
-    /// The pids of the processes Hive runs, which are never collisions.
-    pub fn pids(&self) -> HashSet<u32> {
-        own_pids(self.shared.pids.lock().clone(), &self.shared.program)
+    /// The pids that are Hive's for a check on `session`: the process it runs that session in, the
+    /// CLI below it, and what a guess from the process list may take as Hive's ([`own_pids`]).
+    pub fn pids_for(&self, session: &str) -> HashSet<u32> {
+        own_pids(&self.shared.pids.lock().clone(), session)
+    }
+
+    /// The processes Hive started that have not exited yet.
+    pub fn started_pids(&self) -> HashSet<u32> {
+        self.shared.pids.lock().keys().copied().collect()
     }
 
     /// How many sessions wait on the user (a permission card), counted without copying their

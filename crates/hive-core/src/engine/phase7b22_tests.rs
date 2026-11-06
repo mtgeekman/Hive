@@ -150,3 +150,77 @@ fn the_shared_state_takes_each_deltas_number() {
     delta(3, "x").apply_to(&mut state);
     assert_eq!(state.text_seq, 5);
 }
+
+/// A process tree, as `processes_started_by` reads one: each pid's children.
+fn tree(edges: &[(u32, u32)]) -> impl Fn(&[u32]) -> Vec<u32> + '_ {
+    move |roots: &[u32]| {
+        edges
+            .iter()
+            .filter(|(parent, _)| roots.contains(parent))
+            .map(|&(_, child)| child)
+            .collect()
+    }
+}
+
+/// Item 213: a CLI under a shim (Bun, Volta: `claude.exe` starting the CLI) is Hive's own for its
+/// session, so its listing reads the session as in Hive, not elsewhere.
+#[test]
+fn a_cli_under_a_shim_is_hives_own_for_its_session() {
+    use std::collections::HashMap;
+    let started: HashMap<u32, String> = [(10, "s".to_owned())].into();
+    // shim 10 -> CLI 11 -> the CLI's tool shell 12.
+    let own = super::own_pids_with(&started, "s", tree(&[(10, 11), (11, 12)]));
+    assert!(own.contains(&11), "{own:?}");
+    let listed = crate::live::Live::Listed(vec![crate::live::Agent {
+        pid: 11,
+        session_id: "s".into(),
+        status: "idle".into(),
+        kind: None,
+        cwd: None,
+        name: None,
+        started_at_ms: None,
+    }]);
+    assert_eq!(
+        listed.whereabouts("s", &own),
+        crate::live::Whereabouts::InHive
+    );
+}
+
+/// Item 213: a `claude` a session's tool started (native CLI 20 -> shell 21 -> claude 22) runs
+/// another session, and is not Hive's for that one.
+#[test]
+fn a_claude_a_sessions_tool_started_is_not_hives_for_its_own_session() {
+    use std::collections::HashMap;
+    let started: HashMap<u32, String> = [(20, "x".to_owned())].into();
+    let edges = [(20, 21), (21, 22)];
+    let for_y = super::own_pids_with(&started, "y", tree(&edges));
+    assert!(!for_y.contains(&22), "{for_y:?}");
+    let listed = crate::live::Live::Listed(vec![crate::live::Agent {
+        pid: 22,
+        session_id: "y".into(),
+        status: "busy".into(),
+        kind: None,
+        cwd: None,
+        name: None,
+        started_at_ms: None,
+    }]);
+    assert_eq!(
+        listed.whereabouts("y", &for_y),
+        crate::live::Whereabouts::Elsewhere { busy: true }
+    );
+}
+
+/// Item 213: the walk stops two levels below the process Hive started, and a guess from the process
+/// list takes only the started processes and their direct children as Hive's.
+#[test]
+fn the_walk_has_its_bounds() {
+    use std::collections::HashMap;
+    let started: HashMap<u32, String> = [(30, "s".to_owned()), (40, "t".to_owned())].into();
+    let edges = [(30, 31), (31, 32), (32, 33), (40, 41), (41, 42)];
+    let own = super::own_pids_with(&started, "s", tree(&edges));
+    for pid in [30, 31, 32, 40, 41] {
+        assert!(own.contains(&pid), "{pid}: {own:?}");
+    }
+    assert!(!own.contains(&33), "three levels down");
+    assert!(!own.contains(&42), "another session's, two levels down");
+}

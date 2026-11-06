@@ -352,7 +352,7 @@ impl Rig {
     /// and still counts as Hive's, until then.
     async fn exited(&self) {
         let deadline = tokio::time::Instant::now() + WAIT;
-        while !self.engine.pids().is_empty() {
+        while !self.engine.started_pids().is_empty() {
             assert!(
                 tokio::time::Instant::now() < deadline,
                 "a process never exited"
@@ -406,7 +406,7 @@ async fn a_message_streams_and_its_rows_come_from_the_transcript() {
     })
     .await;
     assert!(matches!(rig.state(P10).process, Process::Live { .. }));
-    assert_eq!(rig.engine.pids().len(), 1);
+    assert_eq!(rig.engine.started_pids().len(), 1);
     assert!(rig.items(P10).is_empty(), "nothing sent, nothing written");
 
     let first = message("Reply with exactly: ok");
@@ -664,7 +664,10 @@ async fn the_context_is_read_as_p34_recorded_and_never_starts_a_process() {
     let mut rig = Rig::new(vec![replay_305("p34-context-usage", session)], Some("[]"));
     let refused = rig.engine.read_context(session).await.unwrap_err();
     assert!(refused.to_lowercase().contains("no process"), "{refused}");
-    assert!(rig.engine.pids().is_empty(), "reading started nothing");
+    assert!(
+        rig.engine.started_pids().is_empty(),
+        "reading started nothing"
+    );
 
     let target = rig.target(session, Start::New);
     rig.engine.warm(target.clone()).await.unwrap();
@@ -717,7 +720,7 @@ async fn remote_control_runs_as_p35_recorded_and_never_starts_a_process() {
         .unwrap_err();
     assert!(refused.to_lowercase().contains("no process"), "{refused}");
     assert!(
-        rig.engine.pids().is_empty(),
+        rig.engine.started_pids().is_empty(),
         "turning it on started nothing"
     );
 
@@ -1427,7 +1430,7 @@ async fn a_session_live_elsewhere_is_not_resumed() {
         "{state:?}"
     );
     assert!(state.sent.is_empty(), "the message was not sent");
-    assert!(rig.engine.pids().is_empty());
+    assert!(rig.engine.started_pids().is_empty());
 
     // With live status unknown, a resume needs the user's go-ahead.
     fs::remove_file(&rig.agents).unwrap();
@@ -1442,7 +1445,7 @@ async fn a_session_live_elsewhere_is_not_resumed() {
         })
     })
     .await;
-    assert!(rig.engine.pids().is_empty());
+    assert!(rig.engine.started_pids().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1676,8 +1679,12 @@ async fn a_process_on_any_other_login_or_before_it_is_read_keeps_the_clis_name()
 async fn the_artifacts_switch_leaves_a_running_process_alone() {
     let (rig, has) = started_after(&[]).await;
     assert!(!has);
-    let pids = rig.engine.pids();
+    let pids = rig.engine.started_pids();
     rig.engine.artifacts(true).await.unwrap();
-    assert_eq!(rig.engine.pids(), pids, "nothing stopped or started");
+    assert_eq!(
+        rig.engine.started_pids(),
+        pids,
+        "nothing stopped or started"
+    );
     assert_eq!(rig.started_with.lock().len(), 1);
 }

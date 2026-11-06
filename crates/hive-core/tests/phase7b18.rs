@@ -118,14 +118,14 @@ fn deleting_takes_a_sessions_transcript_and_its_folder_and_nothing_else() {
     let mut state = r.open();
     state.set_live(Live::Listed(Vec::new()));
     let files = state
-        .sessions_to_move(KEY, &ids(&[ONE]), &HashSet::new())
+        .sessions_to_move(KEY, &ids(&[ONE]), &|_| HashSet::new())
         .unwrap();
     assert_eq!(
         files,
         vec![project.join(format!("{ONE}.jsonl")), project.join(ONE)]
     );
     let no_folder = state
-        .sessions_to_move(KEY, &ids(&[TWO]), &HashSet::new())
+        .sessions_to_move(KEY, &ids(&[TWO]), &|_| HashSet::new())
         .unwrap();
     assert_eq!(no_folder, vec![project.join(format!("{TWO}.jsonl"))]);
     // Asking moved nothing.
@@ -139,18 +139,22 @@ fn deleting_is_refused_for_a_live_session_for_all_those_asked_and_while_status_i
     r.with_sessions();
     let mut state = r.open();
     let both = ids(&[ONE, TWO]);
-    let unknown = state.sessions_to_move(KEY, &both, &HashSet::new());
+    let unknown = state.sessions_to_move(KEY, &both, &|_| HashSet::new());
     assert!(unknown.unwrap_err().contains("cannot tell"));
     state.set_live(Live::Unavailable("no listing".into()));
-    assert!(state.sessions_to_move(KEY, &both, &HashSet::new()).is_err());
+    assert!(
+        state
+            .sessions_to_move(KEY, &both, &|_| HashSet::new())
+            .is_err()
+    );
     state.set_live(Live::Listed(vec![agent(TWO)]));
-    let elsewhere = state.sessions_to_move(KEY, &both, &HashSet::new());
+    let elsewhere = state.sessions_to_move(KEY, &both, &|_| HashSet::new());
     assert!(elsewhere.unwrap_err().contains(TWO));
-    let in_hive = state.sessions_to_move(KEY, &both, &HashSet::from([7]));
+    let in_hive = state.sessions_to_move(KEY, &both, &|_| HashSet::from([7]));
     assert!(in_hive.unwrap_err().contains("live"));
     assert!(
         state
-            .sessions_to_move(KEY, &ids(&[ONE]), &HashSet::new())
+            .sessions_to_move(KEY, &ids(&[ONE]), &|_| HashSet::new())
             .is_ok()
     );
 }
@@ -163,12 +167,12 @@ fn deleting_is_refused_for_a_session_of_another_project_or_none() {
     let mut state = r.open();
     state.set_live(Live::Listed(Vec::new()));
     for id in ["..\\..\\settings", "nothing", ""] {
-        let asked = state.sessions_to_move(KEY, &ids(&[id]), &HashSet::new());
+        let asked = state.sessions_to_move(KEY, &ids(&[id]), &|_| HashSet::new());
         assert!(asked.is_err(), "{id}");
     }
     assert!(
         state
-            .sessions_to_move("E--other", &ids(&[ONE]), &HashSet::new())
+            .sessions_to_move("E--other", &ids(&[ONE]), &|_| HashSet::new())
             .is_err()
     );
 }
