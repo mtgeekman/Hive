@@ -560,6 +560,16 @@ impl LiveSession {
                 }
                 self.state.cards.retain(|c| c.request_id != request_id);
                 self.waiting.remove(&request_id);
+                // A cancel can name an `mcp_message` too, whose site or proposal card waits under
+                // the same request id: it goes the same way, with nothing sent back (item 230,
+                // modeled on p44's permission cancel; no recording holds one).
+                self.state.sites.retain(|c| c.request_id != request_id);
+                self.state.proposals.retain(|c| c.request_id != request_id);
+                self.site_waiting.remove(&request_id);
+                self.leave_checks.remove(&request_id);
+                self.proposing.remove(&request_id);
+                self.previewing.remove(&request_id);
+                self.page_calls.remove(&request_id);
                 self.changed = true;
             }
             Event::System(system) => self.system(system, now),
