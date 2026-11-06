@@ -28,7 +28,7 @@ export const SKIPPED = "The user chose not to answer these questions.";
 
 export function SentRow({ session, prompt }: { session: string; prompt: SentPrompt }) {
   // Kept by the composer that sent it; another window's, or one from before a restart, says how many.
-  const attached = prompt.attachments > 0 ? sentAttached(session, prompt.text) : null;
+  const attached = prompt.attachments > 0 ? sentAttached(session, prompt.uuid) : null;
   return (
     <div className="prompt sent">
       <RowTime time={new Date(prompt.sentMs).toISOString()} />

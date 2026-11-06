@@ -3,10 +3,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { type Attached, forgetSent, rememberSent, sentAttached } from "./chat/Attached";
 import { forgetComposers } from "./chat/Composer";
+import { SentRow } from "./chat/LiveRows";
 import { SourceFile } from "./chat/FilePane";
 import { ToolRow } from "./chat/ToolRow";
-import type { Finding, ToolCall } from "./generated/core";
+import type { Finding, SentPrompt, ToolCall } from "./generated/core";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -96,6 +98,45 @@ describe("item 228: a finding's file link opens at its line", () => {
     await screen.findByRole("button", { name: "Formatted" });
     expect(screen.getByRole("button", { name: "Formatted" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByLabelText(/^Line /)).toBeNull();
+  });
+});
+
+describe("item 225: attachment-only messages each keep their own preview", () => {
+  const file = (name: string): Attached => ({ name, attachment: { kind: "text", title: name, text: `the text of ${name}` } });
+  const prompt = (uuid: string): SentPrompt => ({ uuid, text: "", attachments: 1, sentMs: Date.now(), joinedTurn: false });
+
+  test("two sent with no text show each its own file", () => {
+    forgetSent();
+    rememberSent("s", "u1", [file("first.txt")]);
+    rememberSent("s", "u2", [file("second.txt")]);
+    render(
+      <>
+        <SentRow session="s" prompt={prompt("u1")} />
+        <SentRow session="s" prompt={prompt("u2")} />
+      </>,
+    );
+    const rows = document.querySelectorAll(".prompt.sent");
+    expect(rows[0]!.textContent).toContain("first.txt");
+    expect(rows[0]!.textContent).not.toContain("second.txt");
+    expect(rows[1]!.textContent).toContain("second.txt");
+  });
+
+  test("the composer keeps a message's files under the uuid it sends", async () => {
+    let sentUuid = "";
+    const send = fake.send.bind(fake);
+    fake.send = async (target, message) => {
+      sentUuid = message.uuid;
+      return send(target, message);
+    };
+    forgetComposers();
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s0" }));
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "only.txt", { type: "text/plain" })] } });
+    await screen.findByRole("list", { name: "Attachments" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sentUuid).not.toBe(""));
+    expect(sentAttached("cinder-s0", sentUuid)?.map((a) => a.name)).toEqual(["only.txt"]);
   });
 });
 

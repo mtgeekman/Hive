@@ -252,8 +252,10 @@ export function Composer({ session }: { session: string }) {
         ? { text: [before.text, message].filter(Boolean).join("\n\n"), attached: [...before.attached, ...attached], since: before.since }
         : { text: message, attached, since: live?.revision ?? -1 },
     );
-    rememberSent(session, message, attached);
-    const sent = await send(session, message, attached.map((a) => a.attachment), resumeUnknown);
+    // The uuid the sent row will carry, which keeps its files apart from another's (item 225).
+    const uuid = crypto.randomUUID();
+    rememberSent(session, uuid, attached);
+    const sent = await send(session, message, attached.map((a) => a.attachment), resumeUnknown, uuid);
     setSending(false);
     if (!sent) {
       if (before) onWay.set(session, before);

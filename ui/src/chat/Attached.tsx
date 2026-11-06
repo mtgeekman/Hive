@@ -46,7 +46,8 @@ export function attachedClass(attached: Attached): string {
 /** How much sent messages keep of what they attached, in characters, across every session. */
 export const SENT_KEPT_CHARS = 20_000_000;
 
-type Sent = { session: string; text: string; attached: Attached[]; chars: number };
+/** By the message's uuid, which its sent row carries: by its text, two sent with none shared one (item 225). */
+type Sent = { session: string; uuid: string; attached: Attached[]; chars: number };
 
 /** Oldest first. */
 let sent: Sent[] = [];
@@ -60,17 +61,17 @@ function charsOf({ attachment }: Attached): number {
  * Keeps what a message attached for its sent row. Core tells the row only how many, since its state
  * goes to the page on every change and must not carry the images; the transcript's row takes over.
  */
-export function rememberSent(session: string, text: string, attached: Attached[]) {
+export function rememberSent(session: string, uuid: string, attached: Attached[]) {
   if (attached.length === 0) return;
-  sent.push({ session, text, attached, chars: attached.reduce((all, one) => all + charsOf(one), 0) });
+  sent.push({ session, uuid, attached, chars: attached.reduce((all, one) => all + charsOf(one), 0) });
   let total = sent.reduce((all, one) => all + one.chars, 0);
   // The newest stays whatever its size: its row is about to show.
   while (total > SENT_KEPT_CHARS && sent.length > 1) total -= sent.shift()!.chars;
 }
 
 /** What a sent message attached, if this window kept it. */
-export function sentAttached(session: string, text: string): Attached[] | null {
-  return [...sent].reverse().find((m) => m.session === session && m.text === text)?.attached ?? null;
+export function sentAttached(session: string, uuid: string): Attached[] | null {
+  return sent.find((m) => m.session === session && m.uuid === uuid)?.attached ?? null;
 }
 
 /** Forgets what sent rows keep, for a test's fresh start. */

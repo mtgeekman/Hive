@@ -94,7 +94,8 @@ describe("items 171 and 172: what is attached shows as itself", () => {
 
   test("a sent row shows the picture the composer kept, and says how many when it kept none", () => {
     const prompt = { uuid: "u", text: "see this", attachments: 1, sentMs: 0, joinedTurn: false } as SentPrompt;
-    rememberSent("s", "see this", [image]);
+    // Kept by the message's uuid since 7b.22's item 225 (by its text before).
+    rememberSent("s", "u", [image]);
     const shown = render(<SentRow session="s" prompt={prompt} />);
     expect(screen.getByRole("img", { name: "image.png" })).toBeDefined();
     expect(screen.queryByText("1 attachment")).toBeNull();

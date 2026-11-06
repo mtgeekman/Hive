@@ -537,7 +537,8 @@ export type HiveStore = {
   /** Starts the session's process unless one runs or the session is live elsewhere. */
   warm(session: string): void;
   /** Sends a message; false when it could not be sent (the reason is shown). */
-  send(session: string, text: string, attachments: OutgoingAttachment[], resumeUnknown?: boolean): Promise<boolean>;
+  /** `uuid` is the message's, which its sent row carries; a new one when not given. */
+  send(session: string, text: string, attachments: OutgoingAttachment[], resumeUnknown?: boolean, uuid?: string): Promise<boolean>;
   /** How many messages the user has sent this run: each brings the tab strip back (item 108). */
   sends: number;
   answer(session: string, requestId: string, choice: Choice): void;
@@ -2178,7 +2179,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       engineCommand(() => ipc().warm(target));
     },
 
-    async send(session, text, attachments, resumeUnknown = false) {
+    async send(session, text, attachments, resumeUnknown = false, uuid = crypto.randomUUID()) {
       const cwd = cwdOf(session);
       if (cwd === null) {
         set({ error: "Hive does not know this project's folder, so it cannot start a session there." });
@@ -2187,7 +2188,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown, get().facts[session]?.mode ?? null);
       set({ sends: get().sends + 1 });
       try {
-        await ipc().send(target, { uuid: crypto.randomUUID(), text, attachments });
+        await ipc().send(target, { uuid, text, attachments });
         return true;
       } catch (e) {
         set({ error: errorText(e) });
