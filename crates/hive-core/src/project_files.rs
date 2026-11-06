@@ -160,7 +160,10 @@ pub fn read_file(root: &Path, relative: &str) -> io::Result<FileShown> {
 fn shown(bytes: Vec<u8>, full_len: u64) -> FileShown {
     let binary = bytes[..bytes.len().min(SNIFF)].contains(&0);
     let whole = full_len == bytes.len() as u64;
-    let version = (whole && !binary).then(|| crate::claude_md::version_of(&bytes));
+    // Only text that reads as UTF-8 is edited: other bytes would come back from the box as U+FFFD
+    // (review finding 4).
+    let utf8 = std::str::from_utf8(&bytes).is_ok();
+    let version = (whole && !binary && utf8).then(|| crate::claude_md::version_of(&bytes));
     FileShown {
         text: if binary {
             String::new()
@@ -275,7 +278,14 @@ impl Writable {
     pub fn rename(&self, relative: &str, name: &str) -> io::Result<String> {
         let from = self.entry(relative)?;
         let to = from.with_file_name(plain_name(name)?);
-        no_entry_at(&to)?;
+        // A change of case only finds the entry itself on Windows; that is no other's name (review
+        // finding 9).
+        let same = from
+            .file_name()
+            .is_some_and(|was| was.to_string_lossy().eq_ignore_ascii_case(name));
+        if !same {
+            no_entry_at(&to)?;
+        }
         std::fs::rename(&from, &to)?;
         Ok(self.relative(&to))
     }
@@ -304,13 +314,21 @@ impl Writable {
     /// nothing else in its folder is written.
     pub fn save(&self, relative: &str, text: &str, version: &str) -> io::Result<FileShown> {
         let path = self.not_data(inside(&self.root, relative)?.canonicalize()?)?;
+        // By its size first, before it is read whole (review: the guard below never fired).
+        if std::fs::metadata(&path)?.len() > FILE_SHOWN_MAX {
+            return Err(refused("that file is too large to edit here"));
+        }
         let now = std::fs::read(&path)?;
         let read = shown(now, std::fs::metadata(&path)?.len());
         match &read.version {
             None if read.binary => {
                 return Err(refused("that file is not text, so it is not edited here"));
             }
-            None => return Err(refused("that file is too large to edit here")),
+            None => {
+                return Err(refused(
+                    "that file is not UTF-8 text, so it is not edited here",
+                ));
+            }
             Some(v) if v != version => {
                 return Err(refused(
                     "this file changed on disk since Hive read it, so nothing was saved",
@@ -650,5 +668,67 @@ mod writes {
         assert_eq!(paths.len(), 2);
         assert!(paths[0].ends_with("notes.md"));
         assert!(p.join("notes.md").is_file(), "nothing moved here");
+    }
+}
+
+/// Phase 7b.22's code review: each test names the finding it pins.
+#[cfg(test)]
+mod review {
+    use std::fs;
+
+    use super::*;
+
+    fn project() -> (tempfile::TempDir, Writable) {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = Writable::new(tmp.path(), &tmp.path().join("claude-data")).unwrap();
+        (tmp, w)
+    }
+
+    /// Finding 4: a file that is not UTF-8 is not edited, so Save never writes U+FFFD over it.
+    #[test]
+    fn f4_a_file_not_utf8_has_no_version_and_is_not_saved() {
+        let (tmp, w) = project();
+        fs::write(tmp.path().join("latin1.txt"), b"caf\xe9\n").unwrap();
+        assert_eq!(read_file(tmp.path(), "latin1.txt").unwrap().version, None);
+        assert!(w.save("latin1.txt", "x", "any").is_err());
+        assert_eq!(
+            fs::read(tmp.path().join("latin1.txt")).unwrap(),
+            b"caf\xe9\n"
+        );
+    }
+
+    /// Finding 9: a rename that changes only case goes through.
+    #[test]
+    fn f9_a_rename_of_case_only_goes_through() {
+        let (tmp, w) = project();
+        fs::write(tmp.path().join("readme.md"), "x").unwrap();
+        assert_eq!(w.rename("readme.md", "README.md").unwrap(), "README.md");
+        let names: Vec<String> = fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.eq_ignore_ascii_case("readme.md"))
+            .collect();
+        assert_eq!(names, ["README.md"]);
+        fs::write(tmp.path().join("other.md"), "y").unwrap();
+        assert!(
+            w.rename("other.md", "readme.MD").is_err(),
+            "another file's name, in any case, is taken"
+        );
+    }
+
+    /// The review's left-out third: a file past what the pane reads whole is refused before it is
+    /// read, whatever version is given.
+    #[test]
+    fn f11_a_file_too_large_is_refused_by_its_size() {
+        let (tmp, w) = project();
+        let big = vec![b'x'; FILE_SHOWN_MAX as usize + 1];
+        fs::write(tmp.path().join("big.txt"), &big).unwrap();
+        let version = crate::claude_md::version_of(&big);
+        let refused = w.save("big.txt", "x", &version).unwrap_err().to_string();
+        assert!(refused.contains("too large"), "{refused}");
+        assert_eq!(
+            fs::metadata(tmp.path().join("big.txt")).unwrap().len(),
+            big.len() as u64
+        );
     }
 }
