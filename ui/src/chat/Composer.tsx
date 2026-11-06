@@ -143,7 +143,8 @@ export function Composer({ session }: { session: string }) {
   const [attached, setAttached] = useState<Attached[]>(() => kept.get(session) ?? []);
   const [refused, setRefused] = useState<string | null>(null);
   // The spend limits a send found passed, while it asks (item 211).
-  const [pastLimit, setPastLimit] = useState<Period[] | null>(null);
+  // With whether the send was a Resume anyway, which Send anyway keeps (review finding 1).
+  const [pastLimit, setPastLimit] = useState<{ periods: Period[]; resumeUnknown: boolean } | null>(null);
   const [sending, setSending] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -253,7 +254,7 @@ export function Composer({ session }: { session: string }) {
     if (!pastLimitOk) {
       const past = limitsPast();
       if (past.length > 0) {
-        setPastLimit(past);
+        setPastLimit({ periods: past, resumeUnknown });
         return;
       }
     }
@@ -493,8 +494,8 @@ export function Composer({ session }: { session: string }) {
       )}
       {pastLimit && (
         <div className="composer-notice" role="alert">
-          {`Past ${pastLimit.map((p) => (p === "day" ? "today's" : `this ${p}'s`)).join(" and ")} spend limit. Send anyway?`}
-          <button type="button" className="button accent" onClick={() => void submit(false, true)}>
+          {`Past ${pastLimit.periods.map((p) => (p === "day" ? "today's" : `this ${p}'s`)).join(" and ")} spend limit. Send anyway?`}
+          <button type="button" className="button accent" onClick={() => void submit(pastLimit.resumeUnknown, true)}>
             Send anyway
           </button>
           <button type="button" className="button" onClick={() => setPastLimit(null)}>

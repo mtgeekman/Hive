@@ -7,6 +7,7 @@ import { type Attached, forgetSent, rememberSent, sentAttached } from "./chat/At
 import { forgetComposers } from "./chat/Composer";
 import { SentRow } from "./chat/LiveRows";
 import { CHANGED_SINCE, ClaudeMdPane } from "./chrome/ClaudeMd";
+import { SettingsPage } from "./chrome/Settings";
 import { overLimits, periodStarts, spent } from "./chrome/spendLimits";
 import { FilePane, SourceFile } from "./chat/FilePane";
 import { ToolRow } from "./chat/ToolRow";
@@ -166,6 +167,59 @@ describe("item 211: spend limits for a login with no plan bars", () => {
     await waitFor(() => expect(fake.calls.some((c) => c.startsWith("send"))).toBe(true));
   });
 
+  test("review 1: Send anyway after Resume anyway keeps resuming anyway", async () => {
+    await chat({ day: 1_000_000, week: null, month: null }, 2_000_000);
+    const targets: { resumeUnknown: boolean }[] = [];
+    const send = fake.send.bind(fake);
+    fake.send = async (target, message) => {
+      targets.push(target as never);
+      return send(target, message);
+    };
+    const refused: LiveState = {
+      session: "cinder-s0",
+      revision: 999,
+      textSeq: 0,
+      process: { kind: "asleep" },
+      turn: { kind: "idle" },
+      model: null,
+      typedModel: null,
+      mode: null,
+      effort: null,
+      cards: [],
+      decisions: [],
+      sent: [],
+      spendUsd: 0,
+      turns: 0,
+      jobs: [],
+      foreground: [],
+      overlay: null,
+      notice: "Live status is unknown.",
+      refused: { kind: "unknown" } as never,
+      info: null,
+      sites: [],
+      proposals: [],
+    };
+    act(() => fake.live.emitState(refused));
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "go on" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Resume anyway" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send anyway" }));
+    await waitFor(() => expect(targets.length).toBe(1));
+    expect(targets[0]!.resumeUnknown).toBe(true);
+  });
+
+  test("review 10: a limit is saved as typed in whole, not at each key", async () => {
+    fake.settingsState = { ...fake.settingsState, spendLimits: { day: null, week: null, month: null } };
+    act(() => useHive.setState({ settings: structuredClone(fake.settingsState) }));
+    render(<SettingsPage />);
+    const box = (await screen.findByRole("spinbutton", { name: /Spend limit for a day/ })) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "0" } });
+    expect(box.value).toBe("0");
+    fireEvent.change(box, { target: { value: "0.5" } });
+    expect(fake.calls.some((c) => c.startsWith("setSpendLimits"))).toBe(false);
+    fireEvent.blur(box);
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("setSpendLimits"))).toEqual(['setSpendLimits {"day":500000,"week":null,"month":null}']));
+  });
+
   test("under every limit, a send goes as before", async () => {
     await chat({ day: 10_000_000, week: null, month: null }, 2_000_000);
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "go on" } });
@@ -248,6 +302,40 @@ describe("item 220: the file pane writes, on the user's own act", () => {
     fireEvent.click(within(menu()).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("menu")).toBeNull();
     expect(fake.calls.some((c) => c.startsWith("makeFolder") || c.startsWith("renameEntry"))).toBe(false);
+  });
+
+  test("review 2: a new folder in a folder leaves an open sheet where it is", async () => {
+    act(() => useHive.setState({ sheet: { session: "s", kind: "source", root: ROOT, path: "src/main.rs" } }));
+    await pane();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "src" }));
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: "New folder…" }));
+    fireEvent.change(within(menu()).getByRole("textbox"), { target: { value: "deep" } });
+    fireEvent.click(within(menu()).getByRole("button", { name: "Make" }));
+    await waitFor(() => expect(fake.calls).toContain(`makeFolder ${ROOT} src deep`));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(useHive.getState().sheet).toMatchObject({ kind: "source", path: "src/main.rs" });
+  });
+
+  test("review 5: the header's New folder puts the cursor in the name box", async () => {
+    await pane();
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    await act(async () => {});
+    expect(document.activeElement).toBe(within(menu()).getByRole("textbox", { name: "New folder's name" }));
+  });
+
+  test("review 3: a file with Windows line ends keeps them when saved", async () => {
+    fake.readFile = async () => ({ text: "a\r\nb\r\n", fullLen: 6, binary: false, version: "v-crlf" });
+    let saved = "";
+    fake.saveFile = async (_root, _path, text) => {
+      saved = text;
+      return { text, fullLen: text.length, binary: false, version: "v2" };
+    };
+    render(<SourceFile root={ROOT} path="run.ps1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    // As the box gives it back: its value has \n alone.
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit run.ps1" }), { target: { value: "a\nb\nc\n" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saved).toBe("a\r\nb\r\nc\r\n"));
   });
 
   test("a refusal is said in the menu, which stays", async () => {

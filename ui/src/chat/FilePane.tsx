@@ -40,7 +40,7 @@ type Asking = "folder" | "rename" | "move" | "delete";
  * inside the project's folder and never in the Claude data directory. `changed` reads the open
  * folders again, with the entry's new path, or `null` when it is gone.
  */
-function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; close: () => void; changed: (from: string, to: string | null) => void }) {
+function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; close: () => void; changed: (from: string, to: string | null | undefined) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState<Asking | null>(menu.ask ?? null);
@@ -65,7 +65,9 @@ function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; cl
   const name = menu.path.slice(menu.path.lastIndexOf("/") + 1);
   const parent = menu.path.includes("/") ? menu.path.slice(0, menu.path.lastIndexOf("/")) : "";
   const [words, setWords] = useState("");
-  const act = (work: Promise<string | null>) =>
+  // What a write answers: the entry's new path, `null` when it is gone, or `undefined` when nothing
+  // moved (a new folder: review finding 2).
+  const act = (work: Promise<string | null | undefined>) =>
     void work.then(
       (to) => {
         changed(menu.path, to);
@@ -74,7 +76,7 @@ function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; cl
       (e: unknown) => setProblem(errorText(e)),
     );
   const submit = () => {
-    if (asking === "folder") act(ipc().makeFolder(root, menu.path, words.trim()));
+    if (asking === "folder") act(ipc().makeFolder(root, menu.path, words.trim()).then(() => undefined));
     else if (asking === "rename") act(ipc().renameEntry(root, menu.path, words.trim()));
     else if (asking === "move") act(ipc().moveEntry(root, menu.path, words.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")));
     else if (asking === "delete") act(ipc().deleteEntries(root, [menu.path]).then(() => null));
@@ -85,7 +87,8 @@ function FileMenu({ root, menu, close, changed }: { root: string; menu: Menu; cl
     setAsking(what);
   };
   useEffect(() => {
-    ref.current?.querySelector("button")?.focus();
+    // A question's box first, which autoFocus gave the cursor (review finding 5); else the first item.
+    (ref.current?.querySelector("input") ?? ref.current?.querySelector("button"))?.focus();
     const away = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) close();
     };
@@ -290,8 +293,9 @@ export function FilePane({ session, project, root, open }: { session: string; pr
   const [menu, setMenu] = useState<Menu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const changed = useCallback(
-    (from: string, to: string | null) => {
+    (from: string, to: string | null | undefined) => {
       setRead((n) => n + 1);
+      if (to === undefined) return;
       const sheet = useHive.getState().sheet;
       if (sheet?.session !== session || sheet.kind !== "source") return;
       if (sheet.path !== from && !sheet.path.startsWith(`${from}/`)) return;
@@ -400,7 +404,9 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
     if (draft === null || file?.version == null) return;
     setSaving(true);
     ipc()
-      .saveFile(root, path, draft, file.version)
+      // The box gives its text back with \n alone: a file written with \r\n keeps them (review
+      // finding 3).
+      .saveFile(root, path, file.text.includes("\r\n") ? draft.replace(/\r?\n/g, "\r\n") : draft, file.version)
       .then(
         (saved) => {
           setFile(saved);

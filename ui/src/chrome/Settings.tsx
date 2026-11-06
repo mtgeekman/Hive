@@ -251,6 +251,40 @@ function Licences() {
   );
 }
 
+/**
+ * One spend limit (item 211), in dollars as typed, saved once it is typed in whole: as the box loses
+ * the focus or on Enter. Saved at each key, a "0" on the way to "0.50" cleared the box and each
+ * partial figure was kept as a limit (review finding 10). Empty or not above 0 is no limit.
+ */
+function SpendLimitRow({ period }: { period: "day" | "week" | "month" }) {
+  const limits = useHive((s) => s.settings?.spendLimits ?? null);
+  const setSpendLimits = useHive((s) => s.setSpendLimits);
+  const kept = limits?.[period] ?? null;
+  const [typed, setTyped] = useState(kept === null ? "" : String(kept / 1e6));
+  const keep = () => {
+    if (!limits) return;
+    const value = Number(typed);
+    const micros = typed.trim() === "" || !(value > 0) ? null : Math.round(value * 1e6);
+    if (micros !== kept) void setSpendLimits({ ...limits, [period]: micros });
+  };
+  return (
+    <label className="settings-row">
+      <span>{`Spend limit for a ${period}, in dollars (an API key or enterprise login)`}</span>
+      <input
+        type="number"
+        min={0}
+        step="0.01"
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+        onBlur={keep}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") keep();
+        }}
+      />
+    </label>
+  );
+}
+
 export function SettingsPage() {
   const settings = useHive((s) => s.settings);
   const fonts = useHive((s) => s.fonts);
@@ -266,8 +300,6 @@ export function SettingsPage() {
   const setArtifacts = useHive((s) => s.setArtifacts);
   const setUsageGoal = useHive((s) => s.setUsageGoal);
   const goal = useHive((s) => s.settings?.usageGoal ?? null);
-  const limits = useHive((s) => s.settings?.spendLimits ?? null);
-  const setSpendLimits = useHive((s) => s.setSpendLimits);
   // Clearing the box on the way to another number takes the goal off and must not lose the rest.
   const lastGoal = useRef(goal);
   useEffect(() => {
@@ -502,21 +534,7 @@ export function SettingsPage() {
           </label>
           {/* For a login with no plan bars (item 211): its bars show where the plan's would. */}
           {(["day", "week", "month"] as const).map((p) => (
-            <label key={p} className="settings-row">
-              <span>{`Spend limit for a ${p}, in dollars (an API key or enterprise login)`}</span>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                value={limits?.[p] ? limits[p]! / 1e6 : ""}
-                onChange={(e) => {
-                  if (!limits) return;
-                  const value = e.target.valueAsNumber;
-                  const micros = e.target.value === "" || !(value > 0) ? null : Math.round(value * 1e6);
-                  void setSpendLimits({ ...limits, [p]: micros });
-                }}
-              />
-            </label>
+            <SpendLimitRow key={p} period={p} />
           ))}
           <p className="settings-note">
             14% a day uses 98% of the plan in a week. The 7d bar shows what is left of today's goal in green, and what is over it in red. A day counts from when the 7-day window started, not from
