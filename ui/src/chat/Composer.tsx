@@ -531,6 +531,16 @@ export function Composer({ session }: { session: string }) {
             onChange={(e) => {
               setText(e.target.value);
             }}
+            onInput={(e) => {
+              // Chromium's undo of a replace leaves the text it brought back selected, so the next
+              // key would replace it: after a renumbering's Ctrl+Z, the moved lines (item 226).
+              // The cursor goes to the selection's end instead, as after typing.
+              const kind = (e.nativeEvent as InputEvent).inputType;
+              const box = e.currentTarget;
+              if ((kind === "historyUndo" || kind === "historyRedo") && box.selectionStart !== box.selectionEnd) {
+                box.setSelectionRange(box.selectionEnd, box.selectionEnd);
+              }
+            }}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             onFocus={() => {

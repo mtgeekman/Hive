@@ -99,6 +99,33 @@ describe("item 228: a finding's file link opens at its line", () => {
   });
 });
 
+describe("item 226: an undo leaves no text selected", () => {
+  async function box() {
+    forgetComposers();
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ session: "cinder-s0" }));
+    return screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  }
+
+  test("text an undo brings back is not left selected, so typing does not replace it", async () => {
+    const message = await box();
+    fireEvent.change(message, { target: { value: "1. a\n2. b\n3. c" } });
+    // As Chromium leaves it after undoing a renumbering: the restored text selected.
+    message.setSelectionRange(5, 14);
+    fireEvent.input(message, { target: { value: "1. a\n2. b\n3. c" }, inputType: "historyUndo" });
+    expect([message.selectionStart, message.selectionEnd]).toEqual([14, 14]);
+  });
+
+  test("a selection made by typing or by hand stays", async () => {
+    const message = await box();
+    fireEvent.change(message, { target: { value: "hello there" } });
+    message.setSelectionRange(0, 5);
+    fireEvent.input(message, { target: { value: "hello there" }, inputType: "insertText" });
+    expect([message.selectionStart, message.selectionEnd]).toEqual([0, 5]);
+  });
+});
+
 describe("item 229: a card answered on another device", () => {
   function bash(): ToolCall {
     return {
