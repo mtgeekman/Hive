@@ -1884,7 +1884,14 @@ impl Window {
             let file = overview::session_file(&s.index, session).map(Path::to_path_buf);
             (file, s.cache.clone(), s.session(session))
         });
-        let file = file.ok_or_else(|| format!("there is no session {session}"))?;
+        // A skill a subagent ran is in the subagent's transcript, open under its `agent:` id since
+        // its sheet opened (item 221). Each of the 253 such calls in the user's transcripts
+        // (2026-11-05) ran inline; where a subagent's fork would be written is not recorded.
+        let file = match file {
+            Some(file) => file,
+            None if session.starts_with("agent:") => hold(&shared.clone()?).path().to_path_buf(),
+            None => return Err(format!("there is no session {session}")),
+        };
         let skill = hold(&shared?)
             .model()
             .skill(job, from)

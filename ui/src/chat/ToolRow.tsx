@@ -129,17 +129,31 @@ function ResultReport({ session, call }: { session: string; call: ToolCall }) {
   );
 }
 
+/**
+ * Opens a side job a row started. A row in a side job's own transcript is kept under that
+ * transcript's id, not the session on screen, so its job opens over the session on screen, read
+ * from that transcript, as a call there does (items 198, 221).
+ */
+function useOpenJob(session: string): (job: SideJob, callName: string) => void {
+  const openSheet = useHive((s) => s.openSheet);
+  const ofJob = useContext(RowsOfJob);
+  return (job, callName) =>
+    ofJob && session !== ofJob.session
+      ? openSheet({ session: ofJob.session, kind: "job", job, callName, of: session })
+      : openSheet({ session, kind: "job", job, callName });
+}
+
 function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
   const agent = call.job === "agent";
   const live = useHive((s) => s.live[session]?.jobs.find((j) => j.toolUseId === call.id)?.state);
   const up = useHive((s) => processRuns(s, session));
-  const openSheet = useHive((s) => s.openSheet);
+  const openJob = useOpenJob(session);
   const state = jobState(call, live, up);
   const failed = state === "failed";
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>
       <div className="tool-line">
-        <button type="button" className="job-head" onClick={() => openSheet({ session, kind: "job", job: jobOf(call, state), callName: call.name })}>
+        <button type="button" className="job-head" onClick={() => openJob(jobOf(call, state), call.name)}>
           <span className="job-hex hex" aria-hidden="true" />
           <span>
             Started <strong>{agent ? (call.agent ?? call.name) : "a background shell"}</strong> as a side job
@@ -185,10 +199,11 @@ export function HandbackRow({ session, id, name, report }: { session: string; id
  * did (Phase 7b.3). The page reaches the call itself (item 185).
  */
 function OpenJob({ session, call, job, tip, label }: { session: string; call: ToolCall; job: SideJob; tip: string; label: string }) {
-  const openSheet = useHive((s) => s.openSheet);
+  const openJob = useOpenJob(session);
+  const open = () => openJob(job, call.name);
   return (
     <Tip text={tip}>
-      <button type="button" className="tool-open" aria-label={label} onClick={() => openSheet({ session, kind: "job", job, callName: call.name })}>
+      <button type="button" className="tool-open" aria-label={label} onClick={open}>
         Open
       </button>
     </Tip>

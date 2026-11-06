@@ -69,7 +69,8 @@ export type CallsView = "table" | "timeline";
  */
 export type Sheet =
   | { session: string; kind: "file"; path: string }
-  | { session: string; kind: "job"; job: SideJob; callName?: string }
+  // `of`: the transcript the job's rows are in, when not the session's own: a job a subagent ran (item 221).
+  | { session: string; kind: "job"; job: SideJob; callName?: string; of?: string }
   /**
    * `of`: the transcript the call is read from when it is not `session`'s own, a side job's opened
    * from its sheet (item 198); the sheet stays over `session`, the conversation on screen.

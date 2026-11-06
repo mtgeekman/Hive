@@ -118,8 +118,9 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
       {sheet.kind === "calls" && <Calls session={sheet.session} view={sheet.view} />}
       {job && sheet.kind === "job" && (
         <RowsOfJob.Provider value={{ session: sheet.session, job: sheet.job, ...(sheet.callName === undefined ? {} : { callName: sheet.callName }) }}>
-          {job.kind === "agent" && <AgentTranscript key={job.id} session={sheet.session} job={job} root={root} onRows={setOwnRows} />}
-          {job.kind === "skill" && <SkillSheet key={job.id} session={sheet.session} job={job} root={root} onRows={setOwnRows} />}
+          {/* A job a subagent ran is read from the subagent's transcript (item 221). */}
+          {job.kind === "agent" && <AgentTranscript key={job.id} session={sheet.of ?? sheet.session} job={job} root={root} onRows={setOwnRows} />}
+          {job.kind === "skill" && <SkillSheet key={job.id} session={sheet.of ?? sheet.session} job={job} root={root} onRows={setOwnRows} />}
         </RowsOfJob.Provider>
       )}
       {job?.kind === "shell" && (

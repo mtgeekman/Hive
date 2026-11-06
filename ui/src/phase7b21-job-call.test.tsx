@@ -118,3 +118,43 @@ describe("item 198: a call opened inside a side job's transcript", () => {
     expect(useHive.getState().sheet).not.toHaveProperty("of");
   });
 });
+
+// 7b.22 item 221, what item 198 left unswept: Open on a side job's row inside a subagent's own
+// transcript filed the job under the transcript's id, so the sheet dropped it.
+describe("item 221: a side job opened inside a subagent's transcript", () => {
+  async function openNested() {
+    const page: SessionPage = {
+      session: "atlas-s0",
+      items: [reply("reply:j", 0, [tool("t1", "Agent", { subject: "map callers", agent: "Explore", job: "agent", jobState: "done" })])],
+      more: false,
+      complete: true,
+    };
+    const open = fake.openSession.bind(fake);
+    fake.openSession = async (s) => {
+      await open(s);
+      return page;
+    };
+    const openAgent = fake.openAgent.bind(fake);
+    fake.openAgent = async (session, job) => {
+      const own = await openAgent(session, job);
+      if (session !== "atlas-s0") return own;
+      const nested = tool("a2", "Agent", { subject: "look deeper", agent: "Deep", job: "agent", jobState: "done" });
+      return { ...own, items: [...own.items, reply(`${own.session}:r2`, 2000, [nested])] };
+    };
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    const conversation = await screen.findByRole("region", { name: "Conversation" });
+    fireEvent.click(within(conversation).getByRole("button", { name: /^Started Explore as a side job/ }));
+    return screen.findByRole("region", { name: "subagent Explore" });
+  }
+
+  test("opens in the sheet over the same session, read from the subagent's transcript", async () => {
+    const sheet = await openNested();
+    fireEvent.click(await within(sheet).findByRole("button", { name: /^Started Deep as a side job/ }));
+    expect(await screen.findByRole("region", { name: "subagent Deep" })).toBeDefined();
+    expect(useHive.getState().view).toMatchObject({ kind: "session", session: "atlas-s0" });
+    expect(useHive.getState().sheet).toMatchObject({ session: "atlas-s0", kind: "job", job: { id: "a2" }, of: "agent:t1" });
+    // Read from the subagent's transcript, where its row is.
+    await waitFor(() => expect(fake.calls).toContain("openAgent agent:t1 a2"));
+  });
+});

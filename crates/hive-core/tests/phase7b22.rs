@@ -337,3 +337,78 @@ fn a_prompt_mentioning_the_tag_keeps_its_words() {
     let bodies = bodies_of(&[("p1", None, json!(said))]);
     assert_eq!(bodies[0]["text"], said);
 }
+
+/// Item 221: a skill a subagent ran is read from the subagent's transcript. 253 Skill calls ran in
+/// the user's subagents (2026-11-05), every one inline (`commandName`, no fork), so its turn is in
+/// that transcript.
+#[test]
+fn a_skill_a_subagent_ran_opens_from_the_subagents_transcript() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("claude/projects/E--r");
+    let agents = project.join("s1/subagents");
+    fs::create_dir_all(&agents).unwrap();
+    fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let write = |path: std::path::PathBuf, lines: &[serde_json::Value]| {
+        let text: String = lines.iter().map(|l| l.to_string() + "\n").collect();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        project.join("s1.jsonl"),
+        &[
+            with(
+                base("user", "p1", None),
+                json!({"message": {"role": "user", "content": "go"}}),
+            ),
+            with(
+                base("assistant", "a1", Some("p1")),
+                json!({"message": {"id": "m1", "role": "assistant", "content": [
+                    {"type": "tool_use", "id": "t1", "name": "Agent", "input": {"description": "d", "prompt": "do it"}}]}}),
+            ),
+        ],
+    );
+    fs::write(agents.join("agent-abc.meta.json"), r#"{"toolUseId":"t1"}"#).unwrap();
+    let side = |kind: &str, uuid: &str, parent: Option<&str>| {
+        let mut l = base(kind, uuid, parent);
+        l["isSidechain"] = json!(true);
+        l["agentId"] = json!("abc");
+        l
+    };
+    write(
+        agents.join("agent-abc.jsonl"),
+        &[
+            with(
+                side("user", "q1", None),
+                json!({"message": {"role": "user", "content": "do it"}}),
+            ),
+            with(
+                side("assistant", "q2", Some("q1")),
+                json!({"message": {"id": "n1", "role": "assistant", "content": [
+                    {"type": "tool_use", "id": "k1", "name": "Skill", "input": {"skill": "tidy"}}]}}),
+            ),
+            with(
+                side("user", "q3", Some("q2")),
+                json!({"message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "k1",
+                        "content": "Launching skill: tidy"}]},
+                       "toolUseResult": {"success": true, "commandName": "tidy"}}),
+            ),
+            with(
+                side("assistant", "q4", Some("q3")),
+                json!({"message": {"id": "n2", "role": "assistant", "content": [{"type": "text", "text": "Tidied."}]}}),
+            ),
+        ],
+    );
+    let state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    );
+    let window = hive_core::state::Window::new(state);
+    let page = window.open_agent("s1", "t1").unwrap();
+    assert_eq!(page.session, "agent:abc");
+    let Ok(hive_core::state::SkillView::Turn(turn)) = window.open_skill("agent:abc", "k1", None)
+    else {
+        panic!("{:?}", window.open_skill("agent:abc", "k1", None));
+    };
+    let text = serde_json::to_string(&turn.items).unwrap();
+    assert!(text.contains("Tidied."), "{text}");
+}
