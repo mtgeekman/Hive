@@ -261,12 +261,23 @@ function SpendLimitRow({ period }: { period: "day" | "week" | "month" }) {
   const setSpendLimits = useHive((s) => s.setSpendLimits);
   const kept = limits?.[period] ?? null;
   const [typed, setTyped] = useState(kept === null ? "" : String(kept / 1e6));
+  const box = useRef<HTMLInputElement>(null);
+  // A limit read or set elsewhere shows, unless the box is being typed in (re-review 2).
+  useEffect(() => {
+    if (document.activeElement !== box.current) setTyped(kept === null ? "" : String(kept / 1e6));
+  }, [kept]);
   const keep = () => {
     if (!limits) return;
     const value = Number(typed);
     const micros = typed.trim() === "" || !(value > 0) ? null : Math.round(value * 1e6);
     if (micros !== kept) void setSpendLimits({ ...limits, [period]: micros });
   };
+  // Closing the page (Esc) takes the box with no blur: what was typed is kept then too (re-review 1).
+  const latest = useRef(keep);
+  useLayoutEffect(() => {
+    latest.current = keep;
+  });
+  useEffect(() => () => latest.current(), []);
   return (
     <label className="settings-row">
       <span>{`Spend limit for a ${period}, in dollars (an API key or enterprise login)`}</span>
@@ -274,6 +285,7 @@ function SpendLimitRow({ period }: { period: "day" | "week" | "month" }) {
         type="number"
         min={0}
         step="0.01"
+        ref={box}
         value={typed}
         onChange={(e) => setTyped(e.target.value)}
         onBlur={keep}

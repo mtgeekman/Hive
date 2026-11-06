@@ -385,6 +385,11 @@ export function FilePane({ session, project, root, open }: { session: string; pr
   );
 }
 
+/** Whether every line end of `text` is \r\n, so a Save writes them back (re-review 5: a file of mixed ends keeps the box's). */
+function crlf(text: string): boolean {
+  return text.includes("\r\n") && !/(^|[^\r])\n/.test(text);
+}
+
 /**
  * A project's file in the sheet; with `line` (a finding's, item 228), that line marked and in view. A
  * text file read whole is edited and saved here, on the user's own act (item 220).
@@ -406,7 +411,7 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
     ipc()
       // The box gives its text back with \n alone: a file written with \r\n keeps them (review
       // finding 3).
-      .saveFile(root, path, file.text.includes("\r\n") ? draft.replace(/\r?\n/g, "\r\n") : draft, file.version)
+      .saveFile(root, path, crlf(file.text) ? draft.replace(/\r?\n/g, "\r\n") : draft, file.version)
       .then(
         (saved) => {
           setFile(saved);
@@ -463,6 +468,10 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
   }
   return (
     <>
+      {/* Read whole and not text Hive can hand back as it was (review finding 4): why not edited. */}
+      {file.version === null && file.fullLen <= new TextEncoder().encode(file.text).length && (
+        <p className="sheet-note">This file is not UTF-8 text, so it is not edited here.</p>
+      )}
       {file.version !== null && (
         <div role="group" aria-label="Change it" className="claude-md-tabs source-views">
           <button type="button" className="button" onClick={() => setDraft(file.text)}>

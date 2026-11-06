@@ -278,12 +278,12 @@ impl Writable {
     pub fn rename(&self, relative: &str, name: &str) -> io::Result<String> {
         let from = self.entry(relative)?;
         let to = from.with_file_name(plain_name(name)?);
-        // A change of case only finds the entry itself on Windows; that is no other's name (review
-        // finding 9).
-        let same = from
-            .file_name()
-            .is_some_and(|was| was.to_string_lossy().eq_ignore_ascii_case(name));
-        if !same {
+        // A change of case only finds the entry itself where names are case-insensitive (review
+        // finding 9): something at the new name is refused unless it is this entry, by its
+        // resolved path, so no other entry is replaced (re-review 3).
+        if std::fs::symlink_metadata(&to).is_ok()
+            && to.canonicalize().ok() != from.canonicalize().ok()
+        {
             no_entry_at(&to)?;
         }
         std::fs::rename(&from, &to)?;
@@ -730,5 +730,24 @@ mod review {
             fs::metadata(tmp.path().join("big.txt")).unwrap().len(),
             big.len() as u64
         );
+    }
+
+    /// Re-review 3: a case-only rename goes through for any letters, and only when both names lead
+    /// to the same entry; another entry is never replaced.
+    #[test]
+    fn rr3_a_case_only_rename_needs_the_same_entry() {
+        let (tmp, w) = project();
+        fs::write(tmp.path().join("\u{e9}t\u{e9}.md"), "x").unwrap();
+        assert_eq!(
+            w.rename("\u{e9}t\u{e9}.md", "\u{c9}t\u{c9}.md").unwrap(),
+            "\u{c9}t\u{c9}.md"
+        );
+        fs::write(tmp.path().join("a.md"), "a").unwrap();
+        fs::write(tmp.path().join("b.md"), "b").unwrap();
+        assert!(
+            w.rename("a.md", "B.md").is_err(),
+            "another file, in another case"
+        );
+        assert_eq!(fs::read_to_string(tmp.path().join("b.md")).unwrap(), "b");
     }
 }

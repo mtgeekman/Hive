@@ -17,6 +17,8 @@ import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
 
+const CRLF = "\r\n";
+const LF = "\n";
 const initial = useHive.getState();
 let fake: Fake;
 
@@ -220,6 +222,25 @@ describe("item 211: spend limits for a login with no plan bars", () => {
     await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("setSpendLimits"))).toEqual(['setSpendLimits {"day":500000,"week":null,"month":null}']));
   });
 
+  test("re-review 1: a limit typed and left by closing the page is kept", async () => {
+    fake.settingsState = { ...fake.settingsState, spendLimits: { day: null, week: null, month: null } };
+    act(() => useHive.setState({ settings: structuredClone(fake.settingsState) }));
+    const page = render(<SettingsPage />);
+    fireEvent.change(await screen.findByRole("spinbutton", { name: /Spend limit for a day/ }), { target: { value: "5" } });
+    page.unmount();
+    await waitFor(() => expect(fake.calls).toContain('setSpendLimits {"day":5000000,"week":null,"month":null}'));
+  });
+
+  test("re-review 2: a limit read after the page opened shows, and a blur does not wipe it", async () => {
+    act(() => useHive.setState({ settings: { ...structuredClone(fake.settingsState), spendLimits: { day: null, week: null, month: null } } }));
+    render(<SettingsPage />);
+    const box = (await screen.findByRole("spinbutton", { name: /Spend limit for a day/ })) as HTMLInputElement;
+    act(() => useHive.setState({ settings: { ...useHive.getState().settings!, spendLimits: { day: 7_000_000, week: null, month: null } } }));
+    expect(box.value).toBe("7");
+    fireEvent.blur(box);
+    expect(fake.calls.some((c) => c.startsWith("setSpendLimits"))).toBe(false);
+  });
+
   test("under every limit, a send goes as before", async () => {
     await chat({ day: 10_000_000, week: null, month: null }, 2_000_000);
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "go on" } });
@@ -336,6 +357,27 @@ describe("item 220: the file pane writes, on the user's own act", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Edit run.ps1" }), { target: { value: "a\nb\nc\n" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saved).toBe("a\r\nb\r\nc\r\n"));
+  });
+
+  test("re-review 4: a text file not UTF-8 says why it is not edited", async () => {
+    fake.readFile = async () => ({ text: "caf\ufffd", fullLen: 4, binary: false, version: null });
+    render(<SourceFile root={ROOT} path="latin1.txt" />);
+    expect(await screen.findByText(/not UTF-8 text, so it is not edited here/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  test("re-review 5: a file of mixed line ends keeps the box's", async () => {
+    fake.readFile = async () => ({ text: "a" + CRLF + "b" + LF, fullLen: 5, binary: false, version: "v-mixed" });
+    let saved = "";
+    fake.saveFile = async (_root, _path, text) => {
+      saved = text;
+      return { text, fullLen: text.length, binary: false, version: "v2" };
+    };
+    render(<SourceFile root={ROOT} path="mixed.txt" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit mixed.txt" }), { target: { value: "a" + LF + "b" + LF + "c" + LF } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saved).toBe("a" + LF + "b" + LF + "c" + LF));
   });
 
   test("a refusal is said in the menu, which stays", async () => {
