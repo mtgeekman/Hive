@@ -241,3 +241,99 @@ fn a_reports_search_text_is_what_its_row_shows() {
         assert!(!found(hidden), "not shown, so not found: {hidden}");
     }
 }
+
+/// The bodies of the items a transcript of these user lines reads as, each line
+/// `(uuid, parent, content)` with content a string or a list of blocks.
+fn bodies_of(lines: &[(&str, Option<&str>, serde_json::Value)]) -> Vec<serde_json::Value> {
+    let tmp = tempfile::tempdir().unwrap();
+    let text: String = lines
+        .iter()
+        .map(|(uuid, parent, content)| {
+            let mut l = base("user", uuid, *parent);
+            l["message"] = serde_json::json!({"role": "user", "content": content});
+            l.to_string() + "\n"
+        })
+        .collect();
+    let path = tmp.path().join("s.jsonl");
+    fs::write(&path, text).unwrap();
+    let open = hive_core::transcript::open::OpenTranscript::open(&path).unwrap();
+    open.model()
+        .items()
+        .into_iter()
+        .map(|item| serde_json::to_value(&item.body).unwrap())
+        .collect()
+}
+
+/// Item 223: a `!` command's output joins its row through an injected line between them.
+#[test]
+fn a_bang_commands_output_joins_it_past_an_injected_line() {
+    use serde_json::json;
+    let bodies = bodies_of(&[
+        ("b1", None, json!("<bash-input>ls</bash-input>")),
+        (
+            "x1",
+            Some("b1"),
+            json!("<system-reminder>injected</system-reminder>"),
+        ),
+        (
+            "b2",
+            Some("x1"),
+            json!("<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>"),
+        ),
+    ]);
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert_eq!(bodies[0]["kind"], "command");
+    assert_eq!(bodies[0]["args"], "ls");
+    assert_eq!(bodies[0]["output"]["text"], "a.txt");
+}
+
+/// Item 223: output with no command above it stays on its own, as before.
+#[test]
+fn output_with_no_command_above_it_is_not_filed_under_another_row() {
+    use serde_json::json;
+    let bodies = bodies_of(&[
+        ("p1", None, json!("hello")),
+        ("b2", Some("p1"), json!("<bash-stdout>a.txt</bash-stdout>")),
+    ]);
+    assert_eq!(bodies[0]["kind"], "prompt");
+    assert_eq!(bodies[0]["text"], "hello");
+}
+
+/// Item 224: a `<bash-input>` block after the user's text is shown as the command, in the prompt.
+#[test]
+fn a_bash_input_block_after_text_reads_as_its_command_in_the_prompt() {
+    use serde_json::json;
+    let bodies = bodies_of(&[(
+        "p1",
+        None,
+        json!([{"type": "text", "text": "look"}, {"type": "text", "text": "<bash-input>ls</bash-input>"}]),
+    )]);
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert_eq!(bodies[0]["kind"], "prompt");
+    assert_eq!(bodies[0]["text"], "look\n! ls");
+}
+
+/// Item 224: beside an image it stays a prompt, so the image is kept.
+#[test]
+fn a_bash_input_block_beside_an_image_keeps_the_image() {
+    use serde_json::json;
+    let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}});
+    let bodies = bodies_of(&[(
+        "p1",
+        None,
+        json!([image, {"type": "text", "text": "<bash-input>ls</bash-input>"}]),
+    )]);
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert_eq!(bodies[0]["kind"], "prompt");
+    assert_eq!(bodies[0]["text"], "! ls");
+    assert_eq!(bodies[0]["attachments"].as_array().map(Vec::len), Some(1));
+}
+
+/// Item 224: a prompt that only mentions the tag keeps the user's words.
+#[test]
+fn a_prompt_mentioning_the_tag_keeps_its_words() {
+    use serde_json::json;
+    let said = "what does <bash-input>ls</bash-input> mean";
+    let bodies = bodies_of(&[("p1", None, json!(said))]);
+    assert_eq!(bodies[0]["text"], said);
+}

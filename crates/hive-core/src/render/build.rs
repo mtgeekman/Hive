@@ -592,15 +592,32 @@ impl Transcript {
         self.recs[index].time = None;
     }
 
+    /// The command a command's output answers: its parent, or the nearest command above it past
+    /// lines Hive hides (injected ones), which the CLI's schema allows between the two (item 223).
+    /// `None` when another kind of row comes first, or past a short walk.
+    fn command_above(&self, parent: Option<u32>) -> Option<u32> {
+        let mut at = parent?;
+        for _ in 0..16 {
+            let rec = &self.recs[*self.by_uuid.get(&at)?];
+            match rec.body {
+                RecBody::Command(_) => return Some(at),
+                RecBody::Hidden | RecBody::Instructions(_) => at = rec.parent?,
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// Files a new line under its item, or under the tool calls its results answer.
     fn attach(&mut self, index: usize, touched: &mut Touched) {
         let rec = &self.recs[index];
         let key = match &rec.body {
             RecBody::Prompt(_) => Some(Key::Line(rec.uuid)),
             RecBody::Command(_) => Some(Key::Command(rec.uuid)),
-            RecBody::CommandOutput(_) | RecBody::BashOutput(_) => {
-                Some(Key::Command(rec.parent.unwrap_or(rec.uuid)))
-            }
+            RecBody::CommandOutput(_) | RecBody::BashOutput(_) => Some(Key::Command(
+                self.command_above(rec.parent)
+                    .unwrap_or(rec.parent.unwrap_or(rec.uuid)),
+            )),
             RecBody::Reply(_) => Some(Key::Reply(rec.msg.unwrap_or(rec.uuid))),
             RecBody::Boundary(_) => Some(Key::Compaction(rec.uuid)),
             RecBody::Summary(_) => Some(Key::Compaction(rec.parent.unwrap_or(rec.uuid))),
@@ -1830,8 +1847,9 @@ impl Transcript {
             return RecBody::ToolResults(results.into_boxed_slice());
         }
         let text = text_of(&content);
-        // A `!` command, which the CLI writes as two user lines (item 146).
-        if let Some(line) = bash_input(&text) {
+        // A `!` command, which the CLI writes as two user lines (item 146). Beside an image or a
+        // document it stays a prompt, which keeps them (item 224).
+        if let Some(line) = bash_input(&text).filter(|_| !has_media(&content)) {
             return RecBody::Command(Box::new(CommandRec {
                 name: BASH_NAME.to_owned(),
                 args: line,
@@ -1885,7 +1903,7 @@ impl Transcript {
         }
         let attachments = self.attachments_of(&content, source);
         RecBody::Prompt(Box::new(Prompt {
-            text,
+            text: prompt_text(&content, text),
             attachments,
             queued: false,
             source: None,
@@ -2288,6 +2306,36 @@ pub(crate) fn command_output(text: &str) -> Option<&str> {
 
 /// A `!` command's [`Command::name`]; its line is the args.
 pub const BASH_NAME: &str = "!";
+
+/// Whether a user line holds an image or a document.
+fn has_media(content: &UserContent) -> bool {
+    matches!(content, UserContent::Blocks(blocks) if blocks
+        .iter()
+        .any(|b| matches!(b, ContentBlock::Image(_) | ContentBlock::Document(_))))
+}
+
+/// A prompt's text, `text` being its text blocks joined ([`text_of`]): a block that is nothing but
+/// a `!` command's `<bash-input>` tag shows as `! line`, not as the raw tag (item 224). Words the
+/// user typed, a mention of the tag among them, stay as typed.
+fn prompt_text(content: &UserContent, text: String) -> String {
+    let UserContent::Blocks(blocks) = content else {
+        return text;
+    };
+    let shown: Vec<Cow<'_, str>> = blocks
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::Text(t) => Some(match bash_input(&t.text) {
+                Some(line) => Cow::Owned(format!("{BASH_NAME} {line}")),
+                None => Cow::Borrowed(t.text.as_str()),
+            }),
+            _ => None,
+        })
+        .collect();
+    if shown.iter().all(|s| matches!(s, Cow::Borrowed(_))) {
+        return text;
+    }
+    shown.join("\n")
+}
 
 /// The line of a `!` command, if `text` is only its `<bash-input>` tag: a prompt that merely
 /// starts with one, or mentions one, stays a prompt. The CLI writes the line as typed, unescaped.
