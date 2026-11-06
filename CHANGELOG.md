@@ -3,6 +3,24 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.8.0 (2026-11-06)
+
+Hive 0.8.0 lets you change your project's files from the file browser, sets spend limits for an API or enterprise login, and fixes a long list of smaller things.
+
+- **Change files in the file browser:** make a folder, rename, move, or delete to the Recycle Bin, and edit and save a text file; each asked first, inside the project's folder only. An edit not saved is kept until you come back to it
+- **Spend limits:** for a login with no plan bars (an API key, an enterprise account), set a limit for a day, a week or a month; each shows as a bar, and past one, a new message asks before it goes
+- **Search finds it all:** Ctrl+F finds text past the cut of a long command's output, and opens it there
+- **Accepted changes wait safely:** changes you accept for files whose editor is not open each wait their turn, and Save is refused if the file changed meanwhile
+- **A Bun or Volta install of Claude Code** is recognised as Hive's own, not as a session elsewhere
+- **A named project keeps its tile** when you clean up all its sessions
+- **Fixes:** text typed while a message is sending stays; a finding's file link opens at its line; an undo no longer leaves text selected; a card answered on your phone says so; a review's search, sent attachments, `!` commands and streamed text read right
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, and moving sessions to the Recycle Bin.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316 and 2.1.318, and shows a banner on any other version.
+
 ## 0.7.0 (2026-11-05)
 
 Hive 0.7.0 puts your CLAUDE.md files, skills and agents in one place, groups projects in the rail, and lets the Focus view watch several projects at once.
