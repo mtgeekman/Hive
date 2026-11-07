@@ -53,7 +53,8 @@ describe("Run on a reply's code block (item 152)", () => {
     expect(document.querySelectorAll(".code-run-none")).toHaveLength(2);
   });
 
-  test("neither a block with no label (item 186) nor code in a language has it", () => {
+  test("neither a block with no label whose lines are no known commands (items 186, 232) nor code in a language has it", () => {
+    act(() => useHive.setState({ programs: new Set() }));
     const { unmount } = show(fence("", "cargo test"));
     expect(lineButtons()).toHaveLength(0);
     unmount();

@@ -254,6 +254,17 @@ pub async fn open_skill(
         .await?
 }
 
+/// The programs on PATH, by name (item 232): listed once, and again after a miss at most once a
+/// minute. Listing reads folders, so it runs off the command's thread.
+#[tauri::command]
+pub async fn path_programs(missed: bool) -> Result<Arc<Vec<String>>, String> {
+    static PROGRAMS: std::sync::LazyLock<hive_core::path_programs::PathPrograms> =
+        std::sync::LazyLock::new(Default::default);
+    tauri::async_runtime::spawn_blocking(move || PROGRAMS.names(missed, std::time::Instant::now()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// A session's background task's output, from byte `from` or, without it, its end.
 #[tauri::command]
 pub async fn task_output(

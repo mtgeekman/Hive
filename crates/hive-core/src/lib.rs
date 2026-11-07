@@ -26,6 +26,7 @@ pub mod layout;
 pub mod live;
 pub mod notes;
 pub mod overview;
+pub mod path_programs;
 pub mod preview_tabs;
 pub mod preview_tools;
 pub mod project_files;

@@ -11,7 +11,7 @@ import { CopyButton } from "../chrome/CopyButton";
 import { Tip } from "../chrome/Tip";
 import { useHive } from "../store";
 import { highlight, languageOf } from "./code";
-import { blockRuns, isShellBlock, lineRuns, linesOf } from "./runLines";
+import { blockRuns, isPlainBlock, isShellBlock, lineRuns, linesOf, missesProgram, plainBlockRuns } from "./runLines";
 
 /** The project whose terminal a block's Run types in; only a finished reply's text gives one. */
 const RunIn = createContext<string | null>(null);
@@ -46,7 +46,17 @@ export function CodeBlock({ code, language, mark }: { code: string; language: st
       {html === null ? <code>{code}</code> : <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />}
     </pre>
   );
-  if (project === null || !isShellBlock(language)) {
+  // A plain block runs only when its lines are commands (item 232), which needs PATH's programs.
+  const plain = project !== null && isPlainBlock(language);
+  const programs = useHive((s) => s.programs);
+  const loadPrograms = useHive((s) => s.loadPrograms);
+  const lines = plain ? linesOf(code) : null;
+  const missed = lines !== null && programs !== null && missesProgram(lines, programs);
+  useEffect(() => {
+    if (plain && (programs === null || missed)) loadPrograms(missed);
+  }, [plain, programs, missed, loadPrograms]);
+  const runs = isShellBlock(language) || (lines !== null && programs !== null && plainBlockRuns(lines, programs));
+  if (project === null || !runs) {
     return (
       <div className="code-block">
         <div className="code-head">

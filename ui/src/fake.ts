@@ -145,6 +145,8 @@ export type Fake = Ipc & {
   spends: Record<string, ProjectSpends>;
   /** What spendSince answers (item 211). */
   periodSpend: PeriodSpend;
+  /** The programs on PATH pathPrograms answers (item 232). */
+  programs: string[];
   /** The two CLAUDE.md files by which they are; a missing one has `version` null. */
   claudeMd: Record<ClaudeMdKind, ClaudeMd>;
   /** The user accepted a session's change to a CLAUDE.md, as the shell says so. */
@@ -691,6 +693,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   const fake: Fake = {
     spends: {},
     periodSpend: { points: [], lastTotals: {} },
+    programs: ["cargo", "git", "npm", "python"],
     skills: [
       { scope: "project", name: "local", description: "A project's own", folder: "E:\\p\\.claude\\skills\\local", files: ["SKILL.md"], more: false },
       { scope: "global", name: "style", description: "How to write", folder: "C:\\u\\.claude\\skills\\style", files: ["SKILL.md", "references/a.md", "run.sh"], more: false },
@@ -1055,6 +1058,10 @@ export function createFake(options: FakeOptions = {}): Fake {
         items: structuredClone(turn),
         ended: end >= 0,
       };
+    },
+    async pathPrograms(missed) {
+      fake.calls.push(`pathPrograms ${missed}`);
+      return [...fake.programs];
     },
     async taskOutput(session, task, from) {
       fake.calls.push(`taskOutput ${session} ${task} ${from ?? "end"}`);

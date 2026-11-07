@@ -209,6 +209,15 @@ export function placeOf(view: View): string | null {
 }
 
 /** The key a payload or patch is kept under: its session and where it is on disk. */
+/** When PATH's programs were last asked for (item 232), and how soon a miss may ask again. */
+let programsAsked: number | null = null;
+const PROGRAMS_AGAIN_MS = 60_000;
+
+/** Forgets that PATH's programs were asked for: for tests, which start each from nothing. */
+export function forgetPrograms() {
+  programsAsked = null;
+}
+
 /** A question card's key in `cardPicks`: a request id is only its session's own. */
 export function cardKey(session: string, requestId: string): string {
   return `${session}/${requestId}`;
@@ -432,6 +441,14 @@ export type HiveStore = {
    */
   cardPicks: Record<string, Picked[]>;
   setCardPicks(session: string, requestId: string, picks: Picked[]): void;
+  /** The programs on PATH, for a plain code block's Run (item 232); null until read. */
+  programs: ReadonlySet<string> | null;
+  /**
+   * Reads them: at most once a minute, since core lists PATH no more often than that, and a read
+   * that failed is tried again the same way. `missed` (a plain block's line named a program not
+   * among them) has core list PATH again.
+   */
+  loadPrograms(missed: boolean): void;
 
   start(): Unsubscribe;
   place(key: string, cell: Cell): Promise<void>;
@@ -1523,6 +1540,21 @@ export const useHive = create<HiveStore>()((set, get) => {
     cardPicks: {},
     setCardPicks(session, requestId, picks) {
       set({ cardPicks: { ...get().cardPicks, [cardKey(session, requestId)]: picks } });
+    },
+    programs: null,
+    loadPrograms(missed) {
+      const now = Date.now();
+      if (programsAsked !== null && now - programsAsked < PROGRAMS_AGAIN_MS) return;
+      programsAsked = now;
+      // No list leaves plain blocks without Run, as before item 232; a block drawn a minute on asks
+      // again, since the list is still null.
+      void (async () => {
+        try {
+          set({ programs: new Set(await ipc().pathPrograms(missed)) });
+        } catch {
+          /* kept as it was */
+        }
+      })();
     },
     messages: {},
     tops: {},

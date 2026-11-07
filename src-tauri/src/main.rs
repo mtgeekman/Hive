@@ -161,6 +161,7 @@ fn main() {
                 commands::open_agent,
                 commands::open_skill,
                 commands::task_output,
+                commands::path_programs,
                 commands::set_mode,
                 commands::stop_session,
                 commands::whereabouts,

@@ -117,6 +117,8 @@ export interface Ipc {
   skillFindings(session: string, job: string): Promise<ToolDetail | null>;
   /** A session's background task's output, from byte `from`, or its end when `from` is null. */
   taskOutput(session: string, task: string, from: number | null): Promise<TaskOutput>;
+  /** The programs on PATH, lowercase without their endings (item 232); `missed` lists PATH again, at most once a minute. */
+  pathPrograms(missed: boolean): Promise<string[]>;
   /** What Hive remembers across restarts. */
   settings(): Promise<Settings>;
   /** Remembers the tool calls timeline's zoom, in pixels a second. */
@@ -386,6 +388,7 @@ export const tauriIpc: Ipc = {
   openSkill: (session, job, from) => invoke("open_skill", { session, job, from }),
   skillFindings: (session, job) => invoke("skill_findings", { session, job }),
   taskOutput: (session, task, from) => invoke("task_output", { session, task, from }),
+  pathPrograms: (missed) => invoke("path_programs", { missed }),
   settings: () => invoke("settings"),
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),
   setRailOpen: (open) => invoke("set_rail_open", { open }),
