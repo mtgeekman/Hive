@@ -135,5 +135,7 @@ export async function makeScreen(openLink: (url: string) => void): Promise<Scree
     clearSelection: () => term.clearSelection(),
     focus: () => term.focus(),
     refresh: () => term.refresh(0, term.rows - 1),
+    // Its addons too: the WebGL renderer's context goes with it (7b.23 review finding 1).
+    dispose: () => term.dispose(),
   };
 }

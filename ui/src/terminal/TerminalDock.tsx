@@ -41,8 +41,22 @@ export function TerminalDock({ project }: { project: string }) {
   const addTermTab = useHive((s) => s.addTermTab);
   const showTermTab = useHive((s) => s.showTermTab);
   const closeTermTab = useHive((s) => s.closeTermTab);
-  // The tab whose close waits for the user's word: its shell runs a command.
+  // The tab whose close waits for the user's word: its shell runs a command. Asked only while that
+  // tab is still in the strip (7b.23 review finding 10).
   const [closing, setClosing] = useState<number | null>(null);
+  const asking = closing !== null && tabs.tabs.includes(closing) ? closing : null;
+  // Esc dismisses the question before anything under it sees the key: a turn stops only when
+  // nothing is open (7b.23 review finding 2).
+  useEffect(() => {
+    if (asking === null) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setClosing(null);
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [asking]);
   const open = useHive((s) => s.dockOpen);
   const height = useHive((s) => s.dockHeight);
   const asked = useHive((s) => s.terminalAsked);
@@ -266,15 +280,15 @@ export function TerminalDock({ project }: { project: string }) {
           )}
         </span>
       </header>
-      {open && closing !== null && (
+      {open && asking !== null && (
         <div className="terminal-confirm" role="alertdialog" aria-label="Close a terminal that runs a command">
           <span>
-            Terminal {tabs.tabs.indexOf(closing) + 1} runs a command. Closing it ends that command.
+            Terminal {tabs.tabs.indexOf(asking) + 1} runs a command. Closing it ends that command.
           </span>
           <button type="button" className="button" onClick={() => setClosing(null)}>
             Keep it
           </button>
-          <button type="button" className="button accent" onClick={() => void close(closing, true)}>
+          <button type="button" className="button accent" onClick={() => void close(asking, true)}>
             Close it
           </button>
         </div>

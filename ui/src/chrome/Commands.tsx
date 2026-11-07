@@ -88,6 +88,8 @@ function QuickCommands({ project }: { project: string }) {
   const groups = groupsOf(commands);
 
   const close = (refocus: boolean) => {
+    // A switch on its way would open a section after the menu closed (7b.23 review finding 6).
+    stay();
     setOpen(false);
     setSection(null);
     if (refocus) arrow.current?.focus();
@@ -98,6 +100,8 @@ function QuickCommands({ project }: { project: string }) {
     if (!open) return;
     const press = (e: MouseEvent) => {
       if (box.current?.contains(e.target as Node)) return;
+      if (pending.current !== null) clearTimeout(pending.current);
+      pending.current = null;
       setOpen(false);
       setSection(null);
     };

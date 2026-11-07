@@ -131,6 +131,7 @@ describe("item 44: the project's commands", () => {
     clearSelection() {}
     focus() {}
     refresh() {}
+    dispose() {}
   }
 
   async function commandsOf(more: Partial<ProjectNotes> = {}) {

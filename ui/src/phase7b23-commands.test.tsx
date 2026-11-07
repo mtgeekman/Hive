@@ -148,6 +148,23 @@ describe("the Commands button's menu (item 241)", () => {
     }
   });
 
+  test("7b.23 review finding 6: a switch on its way when the menu closes does not open a section later", () => {
+    vi.useFakeTimers();
+    try {
+      show([cmd("a", "Build"), cmd("c", "Test")]);
+      fireEvent.click(arrow());
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Build" }).parentElement!);
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Test" }).parentElement!);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Run a" }));
+      act(() => vi.advanceTimersByTime(1000));
+      fireEvent.click(arrow());
+      expect(screen.queryByRole("menu", { name: "Test" })).toBeNull();
+      expect(screen.queryByRole("menu", { name: "Build" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("resting on another section opens it after a moment", () => {
     vi.useFakeTimers();
     try {

@@ -64,6 +64,7 @@ class FakeScreen implements Screen {
   }
   focus() {}
   refresh() {}
+  dispose() {}
 }
 
 beforeEach(() => {

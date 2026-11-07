@@ -253,6 +253,7 @@ describe("Ctrl+F elsewhere", () => {
       clearSelection() {}
       focus() {}
       refresh() {}
+      dispose() {}
     }
     forgetScreens();
     const shown: XtermLike[] = [];

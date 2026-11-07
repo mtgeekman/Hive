@@ -52,6 +52,24 @@ describe("what a plain block's line must be", () => {
 });
 
 describe("a plain block in a reply", () => {
+  test("7b.23 review finding 7: a miss within the first minute asks again once the minute is up", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const asked = () => fake.calls.filter((c) => c.startsWith("pathPrograms"));
+      show(fence("", "rustc --version"));
+      await vi.waitFor(() => expect(useHive.getState().programs).not.toBeNull());
+      expect(asked()).toEqual(["pathPrograms false"]);
+      fake.programs.push("rustc");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(61_000);
+      });
+      await vi.waitFor(() => expect(lineButtons()).toHaveLength(1));
+      expect(asked()).toEqual(["pathPrograms false", "pathPrograms true"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a read of PATH that failed is tried again a minute on", async () => {
     const asked = () => fake.calls.filter((c) => c.startsWith("pathPrograms"));
     const read = fake.pathPrograms.bind(fake);

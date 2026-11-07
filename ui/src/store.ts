@@ -225,11 +225,15 @@ export function termTabsOf(state: Pick<HiveStore, "termTabs">, project: string):
 
 /** When PATH's programs were last asked for (item 232), and how soon a miss may ask again. */
 let programsAsked: number | null = null;
+/** A miss's ask, waiting for the minute to be up. */
+let programsRetry: ReturnType<typeof setTimeout> | null = null;
 const PROGRAMS_AGAIN_MS = 60_000;
 
 /** Forgets that PATH's programs were asked for: for tests, which start each from nothing. */
 export function forgetPrograms() {
   programsAsked = null;
+  if (programsRetry !== null) clearTimeout(programsRetry);
+  programsRetry = null;
 }
 
 /** A question card's key in `cardPicks`: a request id is only its session's own. */
@@ -1623,7 +1627,17 @@ export const useHive = create<HiveStore>()((set, get) => {
     programs: null,
     loadPrograms(missed) {
       const now = Date.now();
-      if (programsAsked !== null && now - programsAsked < PROGRAMS_AGAIN_MS) return;
+      if (programsAsked !== null && now - programsAsked < PROGRAMS_AGAIN_MS) {
+        // A miss within the minute asks once it is up: the block that missed draws no new effect
+        // to ask again (7b.23 review finding 7).
+        if (missed && programsRetry === null) {
+          programsRetry = setTimeout(() => {
+            programsRetry = null;
+            get().loadPrograms(true);
+          }, programsAsked + PROGRAMS_AGAIN_MS - now);
+        }
+        return;
+      }
       programsAsked = now;
       // No list leaves plain blocks without Run, as before item 232; a block drawn a minute on asks
       // again, since the list is still null.

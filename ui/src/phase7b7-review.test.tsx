@@ -50,6 +50,7 @@ class FakeScreen implements Screen {
   clearSelection() {}
   focus() {}
   refresh() {}
+  dispose() {}
 }
 
 /** Opens the commands dialog from the header and runs the command `test` (Run closes it). */

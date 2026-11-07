@@ -42,6 +42,10 @@ class FakeScreen implements Screen {
   clearSelection() {}
   focus() {}
   refresh() {}
+  disposed = false;
+  dispose() {
+    this.disposed = true;
+  }
 }
 
 beforeEach(() => {
@@ -80,6 +84,42 @@ async function second() {
   fireEvent.click(within(dock()).getByRole("button", { name: "New terminal" }));
   await waitFor(() => expect(running(1)).toBe(true));
 }
+
+describe("the 7b.23 review's fixes for terminal tabs", () => {
+  test("finding 1: a closed tab's screen is disposed, its WebGL context with it", async () => {
+    await first();
+    await second();
+    fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 2" }));
+    await waitFor(() => expect(tabs()).toEqual(["Terminal 1*"]));
+    await waitFor(() => expect(screens[1]!.disposed).toBe(true));
+    expect(screens[0]!.disposed).toBe(false);
+  });
+
+  test("finding 2: Esc dismisses the busy close's question, and stops no turn", async () => {
+    await first();
+    await second();
+    fake.terminal.busy.add(`${PROJECT}#1`);
+    fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 2" }));
+    await within(dock()).findByRole("alertdialog");
+    const before = fake.calls.length;
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(within(dock()).queryByRole("alertdialog")).toBeNull();
+    expect(fake.calls.slice(before).filter((c) => /interrupt|terminalClose/.test(c))).toEqual([]);
+    expect(useHive.getState().view.kind).toBe("session");
+    expect(tabs()).toEqual(["Terminal 1", "Terminal 2*"]);
+  });
+
+  test("finding 10: the question goes when its tab leaves the strip another way", async () => {
+    await first();
+    await second();
+    fake.terminal.busy.add(`${PROJECT}#1`);
+    fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 2" }));
+    await within(dock()).findByRole("alertdialog");
+    act(() => useHive.setState({ termTabs: { [PROJECT]: { tabs: [0], shown: 0, next: 2 } } }));
+    expect(within(dock()).queryByRole("alertdialog")).toBeNull();
+    expect(within(dock()).queryByText(/Terminal 0/)).toBeNull();
+  });
+});
 
 describe("terminal tabs (item 233)", () => {
   test("+ makes a tab with a shell of its own, shown; each tab shows its own screen", async () => {

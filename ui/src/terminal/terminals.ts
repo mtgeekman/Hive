@@ -31,6 +31,8 @@ export interface Screen {
   clearSelection(): void;
   focus(): void;
   refresh(): void;
+  /** Lets the terminal go, its renderer and its WebGL context with it: a closed tab's (item 233). */
+  dispose(): void;
 }
 
 export type ScreenMaker = (openLink: (url: string) => void) => Promise<Screen>;
@@ -199,7 +201,12 @@ export function hide(project: string, tab: number, host: HTMLElement): void {
 /** Lets a closed tab's screen go, with its scrollback (item 233): the tab's number is never used again. */
 export function forget(project: string, tab: number): void {
   const key = keyOf(project, tab);
-  void instances.get(key)?.then(({ screen }) => screen.element.remove());
+  // Disposed, not only taken out of the page: each screen holds a WebGL context, of which the
+  // browser keeps few (7b.23 review finding 1).
+  void instances.get(key)?.then(({ screen }) => {
+    screen.element.remove();
+    screen.dispose();
+  });
   instances.delete(key);
 }
 

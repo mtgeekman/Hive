@@ -263,6 +263,7 @@ describe("RR1 (re-review): Esc typed in the terminal", () => {
     clearSelection() {}
     focus() {}
     refresh() {}
+    dispose() {}
   }
 
   let shown: XtermLike[];

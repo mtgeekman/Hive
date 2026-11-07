@@ -99,6 +99,7 @@ function recording(into: { printed: string }): void {
       clearSelection: () => real.clearSelection(),
       focus: () => real.focus(),
       refresh: () => real.refresh(),
+      dispose: () => real.dispose(),
     };
     return screen;
   });

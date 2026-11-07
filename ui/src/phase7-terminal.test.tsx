@@ -60,6 +60,7 @@ class FakeScreen implements Screen {
     this.focused += 1;
   }
   refresh() {}
+  dispose() {}
   /** Keys typed into the terminal, as xterm hands them on. */
   type(text: string) {
     this.data?.(text);
