@@ -45,6 +45,8 @@ export function TerminalDock({ project }: { project: string }) {
   // The tab whose close waits for the user's word: its shell runs a command. Asked only while that
   // tab is still in the strip (7b.23 review finding 10).
   const [closing, setClosing] = useState<number | null>(null);
+  // Hiding the dock lets an unanswered question go; × asks again (the user's word, 7b.23 close).
+  if (!open && closing !== null) setClosing(null);
   const asking = closing !== null && tabs.tabs.includes(closing) ? closing : null;
   // Esc dismisses the question before anything under it sees the key: a turn stops only when
   // nothing is open (7b.23 review finding 2). What sits over the question takes it first, and a

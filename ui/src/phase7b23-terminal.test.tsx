@@ -154,6 +154,18 @@ describe("the 7b.23 review's fixes for terminal tabs", () => {
     expect(within(dock()).queryByRole("alertdialog")).toBeNull();
   });
 
+  test("the user's word at the close: hiding the dock lets the question go", async () => {
+    await first();
+    await second();
+    fake.terminal.busy.add(`${PROJECT}#1`);
+    fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 2" }));
+    await within(dock()).findByRole("alertdialog");
+    act(() => useHive.getState().setDockOpen(false));
+    act(() => useHive.getState().setDockOpen(true));
+    expect(within(dock()).queryByRole("alertdialog")).toBeNull();
+    expect(tabs()).toEqual(["Terminal 1", "Terminal 2*"]);
+  });
+
   test("finding 10: the question goes when its tab leaves the strip another way", async () => {
     await first();
     await second();
