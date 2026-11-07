@@ -17,7 +17,7 @@ import type {
   SiteCard,
 } from "../generated/core";
 import { Tip } from "../chrome/Tip";
-import { useHive } from "../store";
+import { cardKey, useHive } from "../store";
 import { AttachedPreview, attachedClass, sentAttached } from "./Attached";
 import { RowTime } from "./RowTime";
 import { answerText, artifactCard, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
@@ -119,12 +119,16 @@ function OptionPreview({ q, label }: { q: Question; label: string }) {
 function QuestionCard({ session, card }: { session: string; card: PermissionCard }) {
   const answer = useHive((s) => s.answer);
   const now = useNow(1000);
-  const [picked, setPicked] = useState<Picked[]>(() => card.questions.map(() => NOTHING_PICKED));
+  // The picks are the store's, so a switch of session that unmounts the card keeps them (item 237).
+  const kept = useHive((s) => s.cardPicks[cardKey(session, card.requestId)]);
+  const setCardPicks = useHive((s) => s.setCardPicks);
+  const picked: Picked[] = kept ?? card.questions.map(() => NOTHING_PICKED);
   const [shown, setShown] = useState<(string | null)[]>(() => card.questions.map(firstPreview));
   const show = (i: number, label: string) => setShown((all) => all.map((s, j) => (j === i ? label : s)));
   const answers = card.questions.map((q, i) => answerText(q, picked[i] ?? NOTHING_PICKED));
   const ready = answers.every((a) => a !== null);
-  const update = (i: number, next: Picked) => setPicked((all) => all.map((p, j) => (j === i ? next : p)));
+  const update = (i: number, next: Picked) =>
+    setCardPicks(session, card.requestId, card.questions.map((_, j) => (j === i ? next : picked[j] ?? NOTHING_PICKED)));
   const submit = () => {
     const sent: Record<string, string> = {};
     card.questions.forEach((q, i) => {

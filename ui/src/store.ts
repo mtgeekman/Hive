@@ -8,7 +8,7 @@
 import { create } from "zustand";
 import { canvasId, isCanvas } from "./chat/format";
 import { processUp } from "./focus/ring";
-import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, needsYou, onWay, targetFor } from "./chat/live";
+import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, needsYou, onWay, type Picked, targetFor } from "./chat/live";
 import {
   type ToolDetail,
   type AttachmentRef,
@@ -209,6 +209,22 @@ export function placeOf(view: View): string | null {
 }
 
 /** The key a payload or patch is kept under: its session and where it is on disk. */
+/** A question card's key in `cardPicks`: a request id is only its session's own. */
+export function cardKey(session: string, requestId: string): string {
+  return `${session}/${requestId}`;
+}
+
+/** `picks` without the entries of `state`'s session whose card it no longer has; `picks` itself when none goes. */
+function withoutGoneCards(picks: Record<string, Picked[]>, state: LiveState): Record<string, Picked[]> {
+  const prefix = `${state.session}/`;
+  const waiting = new Set(state.cards.map((c) => cardKey(state.session, c.requestId)));
+  const gone = Object.keys(picks).filter((k) => k.startsWith(prefix) && !waiting.has(k));
+  if (gone.length === 0) return picks;
+  const kept = { ...picks };
+  for (const k of gone) delete kept[k];
+  return kept;
+}
+
 /** The cards that have typed their line: a run not yet typed, about to be replaced or dropped, has not. */
 function withoutPending(state: Pick<HiveStore, "terminalRun" | "typedCards">): Record<string, true> {
   const typedCards = { ...state.typedCards };
@@ -408,6 +424,14 @@ export type HiveStore = {
   terminalRun: { project: string; data: string; serial: number; started: boolean; card?: string } | null;
   /** The proposal cards whose Run has typed their line (item 147), by request id. */
   typedCards: Record<string, true>;
+  /**
+   * What the user picked and typed on a question card not yet answered, one entry per question, by
+   * `cardKey` (item 237): held here, not in the card, so a switch of session keeps it. A card's
+   * entry goes when a live state of its session comes without the card (answered, skipped or
+   * withdrawn).
+   */
+  cardPicks: Record<string, Picked[]>;
+  setCardPicks(session: string, requestId: string, picks: Picked[]): void;
 
   start(): Unsubscribe;
   place(key: string, cell: Cell): Promise<void>;
@@ -1055,6 +1079,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     if (state.process.kind === "live") onWay.delete(state.session);
     const live = { ...get().live, [state.session]: state };
     set({ live, overlays: { ...get().overlays, [state.session]: state.overlay }, ...counts(live) });
+    // A question card no longer waiting lets its picks go (item 237).
+    const picks = withoutGoneCards(get().cardPicks, state);
+    if (picks !== get().cardPicks) set({ cardPicks: picks });
     // A level chosen for the session follows a level its process newly reports, a typed /effort
     // included, so the next start keeps it (review RV10). With none chosen, the CLI's own stays.
     // A level reported as before is not news: it may be the old one, still reported while a
@@ -1493,6 +1520,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     terminalAsked: 0,
     terminalRun: null,
     typedCards: {},
+    cardPicks: {},
+    setCardPicks(session, requestId, picks) {
+      set({ cardPicks: { ...get().cardPicks, [cardKey(session, requestId)]: picks } });
+    },
     messages: {},
     tops: {},
     jump: null,
