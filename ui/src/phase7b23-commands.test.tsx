@@ -2,7 +2,7 @@
 // command runs in two clicks. Sections are submenus; the menu only runs.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { CommandsButton } from "./chrome/Commands";
 import { projectNotes } from "./fake";
 import type { ProjectCommand } from "./generated/core";
@@ -105,6 +105,44 @@ describe("the Commands button's menu (item 241)", () => {
     expect(menu()).toBeNull();
     expect(document.activeElement).toBe(arrow());
     expect(under).toEqual([]);
+  });
+
+  test("the pointer crossing another item on its way into a section's commands keeps them open (the user's check)", () => {
+    vi.useFakeTimers();
+    try {
+      show([cmd("a", "Build"), cmd("c", "Test")]);
+      fireEvent.click(arrow());
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Build" }).parentElement!);
+      expect(screen.getByRole("menu", { name: "Build" })).toBeTruthy();
+      // On the way, diagonally, it passes over Test, then reaches Build's commands 200 ms later.
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Test" }).parentElement!);
+      act(() => vi.advanceTimersByTime(200));
+      fireEvent.mouseEnter(screen.getByRole("menu", { name: "Build" }));
+      // Past when the switch to Test would have come: it never does.
+      act(() => vi.advanceTimersByTime(150));
+      expect(screen.queryByRole("menu", { name: "Test" })).toBeNull();
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.getByRole("menu", { name: "Build" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Run a" }));
+      expect(useHive.getState().terminalRun?.data).toBe("run a\r");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("resting on another section opens it after a moment", () => {
+    vi.useFakeTimers();
+    try {
+      show([cmd("a", "Build"), cmd("c", "Test")]);
+      fireEvent.click(arrow());
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Build" }).parentElement!);
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Test" }).parentElement!);
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.queryByRole("menu", { name: "Build" })).toBeNull();
+      expect(screen.getByRole("menu", { name: "Test" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a press outside closes it", () => {

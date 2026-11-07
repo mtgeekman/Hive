@@ -39,6 +39,9 @@ export function CommandsButton({ project }: { project: string }) {
   );
 }
 
+/** How long the pointer rests on another item before it takes over from an open section. */
+const HOVER_MS = 300;
+
 /** The menu items of `menu` the arrow keys move among: its own, not a submenu's. */
 const itemsOf = (menu: Element | null) => [...(menu?.querySelectorAll<HTMLButtonElement>(":scope > [role=menuitem], :scope > [role=none] > [role=menuitem]") ?? [])];
 
@@ -62,6 +65,26 @@ function QuickCommands({ project }: { project: string }) {
   const box = useRef<HTMLSpanElement>(null);
   const arrow = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  // The pointer goes from a section's name to its commands across the items beside them (the
+  // user's check): with a section open, another item takes over only after HOVER_MS, and reaching
+  // the open section or its commands (inside it, so its enter fires too) first cancels that.
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stay = () => {
+    if (pending.current !== null) clearTimeout(pending.current);
+    pending.current = null;
+  };
+  const hoverTo = (next: string | null) => {
+    stay();
+    if (section === null) {
+      setSection(next);
+      return;
+    }
+    pending.current = setTimeout(() => {
+      pending.current = null;
+      setSection(next);
+    }, HOVER_MS);
+  };
+  useEffect(() => stay, []);
   const groups = groupsOf(commands);
 
   const close = (refocus: boolean) => {
@@ -133,7 +156,7 @@ function QuickCommands({ project }: { project: string }) {
     e.stopPropagation();
   };
   const item = (c: ProjectCommand) => (
-    <button key={c.name} type="button" role="menuitem" className="quick-command" aria-label={`Run ${c.name}`} onClick={() => run(c)} onMouseEnter={() => setSection(null)}>
+    <button key={c.name} type="button" role="menuitem" className="quick-command" aria-label={`Run ${c.name}`} onClick={() => run(c)} onMouseEnter={() => hoverTo(null)}>
       <span>{c.name}</span>
       <span className="quick-line mono" aria-hidden="true">
         {c.command}
@@ -186,7 +209,7 @@ function QuickCommands({ project }: { project: string }) {
               g.section === null ? (
                 g.commands.map(item)
               ) : (
-                <div key={`section:${g.section}`} className="quick-section" role="none" onMouseEnter={() => setSection(g.section)}>
+                <div key={`section:${g.section}`} className="quick-section" role="none" onMouseEnter={() => hoverTo(g.section)}>
                   <button
                     type="button"
                     role="menuitem"
