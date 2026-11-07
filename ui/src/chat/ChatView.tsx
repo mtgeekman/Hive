@@ -27,6 +27,7 @@ import { Sheet } from "./Sheet";
 import { GroupTabs } from "./GroupTabs";
 import { Tabs } from "./Tabs";
 import { Transcript } from "./Transcript";
+import { TerminalDock } from "../terminal/TerminalDock";
 import "./chat.css";
 import "./code.css";
 import "./live.css";
@@ -162,52 +163,59 @@ export function ChatView() {
   return (
     <div className="chat-view" style={PANE_LIMITS}>
       <Rail current={view.project} />
-      <section className="chat-main" aria-label="Chat">
-        <div className="project-head">
-          <span className="project-hex hex" style={colors ? { background: colors.rim } : undefined} aria-hidden="true">
-            <span className="hex" style={colors ? { background: colors.fill } : undefined} />
-          </span>
-          <div className="project-titles">
-            <h1>{tile?.name ?? folderName(view.project)}</h1>
-            <span className="mono project-where">{where}</span>
-          </div>
-          <div className="project-actions">
-            <NotesButtons project={view.project} />
-            <Tip text="A browser beside the session">
-              <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
-                Preview
-              </button>
-            </Tip>
-            {tile && (
-              <Tip text="This project's sessions and side jobs on one view">
-                <button type="button" className="button" onClick={() => openFocus(view.project)}>
-                  Focus project
+      {/* The rail and the right panel run the window's height; the terminal opens under the
+          conversation and the pane beside it (item 242, decided 2026-11-06). */}
+      <div className="chat-center">
+        <div className="chat-row">
+          <section className="chat-main" aria-label="Chat">
+            <div className="project-head">
+              <span className="project-hex hex" style={colors ? { background: colors.rim } : undefined} aria-hidden="true">
+                <span className="hex" style={colors ? { background: colors.fill } : undefined} />
+              </span>
+              <div className="project-titles">
+                <h1>{tile?.name ?? folderName(view.project)}</h1>
+                <span className="mono project-where">{where}</span>
+              </div>
+              <div className="project-actions">
+                <NotesButtons project={view.project} />
+                <Tip text="A browser beside the session">
+                  <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
+                    Preview
+                  </button>
+                </Tip>
+                {tile && (
+                  <Tip text="This project's sessions and side jobs on one view">
+                    <button type="button" className="button" onClick={() => openFocus(view.project)}>
+                      Focus project
+                    </button>
+                  </Tip>
+                )}
+                <button type="button" className="button" onClick={back}>
+                  {backTo === "focus" ? "Back to Focus" : "Back to the hive"} <kbd>Esc</kbd>
                 </button>
-              </Tip>
-            )}
-            <button type="button" className="button" onClick={back}>
-              {backTo === "focus" ? "Back to Focus" : "Back to the hive"} <kbd>Esc</kbd>
-            </button>
-          </div>
+              </div>
+            </div>
+            {(root || tabs.length > 0) && <Tabs project={view.project} sessions={tabs} current={view.session} root={root} />}
+            <GroupTabs project={view.project} current={view.session} />
+            <Banner session={view.session} />
+            {state?.error && <div className="chat-error">{state.error}</div>}
+            {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}
+            <div className="chat-body">
+              <Transcript key={view.session} session={view.session} root={root} />
+              {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
+              <NotesPanel project={view.project} name={tile?.name ?? folderName(view.project)} />
+              <ContextDialog session={view.session} />
+              <CleanupDialog project={view.project} sessions={tile?.sessions ?? []} />
+              <CommandsDialog project={view.project} name={tile?.name ?? folderName(view.project)} />
+            </div>
+            <SearchBar session={view.session} />
+            <Composer key={`composer:${view.session}`} session={view.session} />
+          </section>
+          {/* The two share the room beside the conversation; the preview's tabs stay to come back to. */}
+          {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={tile?.name ?? folderName(view.project)} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : agentsOpen === view.project ? <AgentsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : previewOpen && <PreviewPane project={view.project} />}
         </div>
-        {(root || tabs.length > 0) && <Tabs project={view.project} sessions={tabs} current={view.session} root={root} />}
-        <GroupTabs project={view.project} current={view.session} />
-        <Banner session={view.session} />
-        {state?.error && <div className="chat-error">{state.error}</div>}
-        {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}
-        <div className="chat-body">
-          <Transcript key={view.session} session={view.session} root={root} />
-          {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
-          <NotesPanel project={view.project} name={tile?.name ?? folderName(view.project)} />
-          <ContextDialog session={view.session} />
-          <CleanupDialog project={view.project} sessions={tile?.sessions ?? []} />
-          <CommandsDialog project={view.project} name={tile?.name ?? folderName(view.project)} />
-        </div>
-        <SearchBar session={view.session} />
-        <Composer key={`composer:${view.session}`} session={view.session} />
-      </section>
-      {/* The two share the room beside the conversation; the preview's tabs stay to come back to. */}
-      {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={tile?.name ?? folderName(view.project)} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : agentsOpen === view.project ? <AgentsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : previewOpen && <PreviewPane project={view.project} />}
+        <TerminalDock key={view.project} project={view.project} />
+      </div>
       <RightPanel key={view.session} session={view.session} project={view.project} summary={summary} root={root} />
     </div>
   );

@@ -1,8 +1,16 @@
-// Phase 7b.23, item 234: a group's icon is a hive frame of comb, its top bar's lugs past its sides.
+// Phase 7b.23. Item 234: a group's icon is a hive frame of comb, its top bar's lugs past its sides.
+// Item 242: the rail and the right panel run the window's height, the terminal under the chat.
 
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
+import { App } from "./App";
 import { FrameIcon } from "./chat/Rail";
+import { createFake } from "./fake";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+import { findTile } from "./testTiles";
+
+const initial = useHive.getState();
 
 afterEach(() => cleanup());
 
@@ -11,6 +19,25 @@ function points(d: string): [number, number][] {
   const n = (d.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
   return n.flatMap((_, i) => (i % 2 === 0 ? [[n[i]!, n[i + 1]!] as [number, number]] : []));
 }
+
+describe("the terminal under the message box (item 242)", () => {
+  test("sits under the conversation, between the rail and the right panel, which run the full height", async () => {
+    useHive.setState(initial, true);
+    setIpc(createFake({ now: Date.now() }));
+    const { container } = render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    const view = container.querySelector(".chat-view")!;
+    const children = [...view.children].map((c) => c.className.split(" ")[0]);
+    expect(children[0]).toBe("rail");
+    expect(children.at(-1)).toBe("right-panel");
+    const center = view.querySelector(":scope > .chat-center")!;
+    expect([...center.children].map((c) => c.className.split(" ")[0])).toEqual(["chat-row", "terminal-dock"]);
+    expect(center.querySelector(".chat-row > .chat-main .composer-area")).not.toBeNull();
+    // One dock, the chat's.
+    expect(container.querySelectorAll(".terminal-dock")).toHaveLength(1);
+  });
+});
 
 describe("a group's icon (item 234)", () => {
   test("is a frame whose top bar runs past its sides, holding two rows of four hexes", () => {
