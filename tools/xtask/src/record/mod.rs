@@ -39,6 +39,12 @@ use crate::layout::folder_name;
 const SKILL: &str = "---\nname: hive-probe\ndescription: Probe skill for the Hive Phase 0 spike. \
 Use when asked to run hive-probe.\n---\n\nReply with exactly: PROBE-SKILL-OK\n";
 
+/// The forked skill p47 runs (7b.23, item 240): `context: fork` makes the CLI run it as a
+/// subagent. It uses no tool, since a permission card would stall the probe.
+const FORK_SKILL: &str = "---\nname: hive-probe-fork\ndescription: Forked probe skill for Hive's \
+recordings. Use when asked to run hive-probe-fork.\ncontext: fork\n---\n\nCount from 1 to 20, \
+one number per line, then on its own line write exactly: PROBE-FORK-OK\n";
+
 /// The memory file p42 loads, so its context breakdown has one to list.
 const PROBE_MEMORY: &str = "This project is a sandbox for Hive's recordings.
 ";
@@ -445,6 +451,14 @@ pub(crate) fn prepare_sandbox(sandbox: &Path) -> Result<(), String> {
         .map_err(|e| format!("cannot create {}: {e}", skill_dir.display()))?;
     let path = skill_dir.join("SKILL.md");
     fs::write(&path, SKILL).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let fork_dir = sandbox
+        .join(".claude")
+        .join("skills")
+        .join("hive-probe-fork");
+    fs::create_dir_all(&fork_dir)
+        .map_err(|e| format!("cannot create {}: {e}", fork_dir.display()))?;
+    let path = fork_dir.join("SKILL.md");
+    fs::write(&path, FORK_SKILL).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     let path = sandbox.join("hive-slow-mcp.mjs");
     fs::write(&path, SLOW_MCP).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     // A memory file only p42 loads, by `--add-dir`: the other probes' sessions never see it.
@@ -945,7 +959,7 @@ mod tests {
     fn probe_selection_and_the_whole_folder_rule() {
         let dir = repo().join("tools/probes");
         let all = select_probes(&dir, None).unwrap();
-        assert_eq!(all.len(), 39);
+        assert_eq!(all.len(), 40);
         // The newest tested version is recorded with every probe; an older one may lack the
         // probes added after it (2.1.296 has none from p27 on).
         let newest = hive_protocol::TESTED.iter().max().unwrap();
@@ -981,5 +995,6 @@ mod tests {
         assert!(!s.join("hive-probe-always.txt").exists());
         assert!(s.join("notes.txt").exists());
         assert!(s.join(".claude/skills/hive-probe/SKILL.md").exists());
+        assert!(s.join(".claude/skills/hive-probe-fork/SKILL.md").exists());
     }
 }
