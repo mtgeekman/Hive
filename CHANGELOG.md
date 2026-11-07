@@ -3,6 +3,25 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.9.0 (2026-11-06)
+
+Hive 0.9.0 gives each project's terminal tabs and puts it under the message box, adds a pane to watch a session's agents side by side, and makes the Commands button and question cards quicker to use.
+
+- **Terminal tabs:** up to eight shells per project, so an app can keep one busy while you use git or the tests in another. Run goes to the tab you are looking at, and closing a tab that runs something asks first
+- **The terminal under the message box:** the project rail and the right panel now run the window's full height
+- **Active agents:** a pane beside the chat with a tab for each subagent running or ended in the last minutes (15 by default, 10 to 30 in Settings)
+- **A forked skill as it runs:** opening a running `code-review` or other forked skill shows its run, not just the session's rows
+- **A quick menu on Commands:** the arrow beside the button lists the project's commands, sections as submenus, so a command is two clicks
+- **Question cards:** your picks stay while you look at another session, and each question takes a note for Claude
+- **Run on a plain code block** whose every line is a command on your PATH
+- **Groups in the rail:** a hive-frame icon, and the group's projects set in
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, and moving sessions to the Recycle Bin.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316 and 2.1.318, and shows a banner on any other version.
+
 ## 0.8.0 (2026-11-06)
 
 Hive 0.8.0 lets you change your project's files from the file browser, sets spend limits for an API or enterprise login, and fixes a long list of smaller things.

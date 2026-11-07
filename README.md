@@ -30,7 +30,7 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 
 ![A question card: Claude asks which error a missing stash should return, with options, a code preview of the option and a box for your own answer](.github/assets/question.png)
 
-When Claude asks you something, you get a real card with the options, a preview of each and room for your own answer.
+When Claude asks you something, you get a real card with the options, a preview of each, room for your own answer and a note beside each answer. Your picks stay put while you look at another session.
 
 ### Every tool call, on the record
 
@@ -48,15 +48,16 @@ The Focus view puts all of one project's sessions side by side, each ringed by i
 
 ![The Commands dialog: a project's commands grouped into sections that fold, each with Copy and Run buttons](.github/assets/commands.png)
 
-Keep each project's commands in sections you can fold and drag, and run them in that project's built-in terminal. Sessions can propose new commands, and nothing changes until you accept. A proposed command can be typed into the terminal for you to try, but Hive never presses Enter on it.
+Keep each project's commands in sections you can fold and drag, and run them in that project's built-in terminal, from the dialog or from the quick menu on the Commands button's arrow. Sessions can propose new commands, and nothing changes until you accept. A proposed command can be typed into the terminal for you to try, but Hive never presses Enter on it.
 
 ### And also
 
-- **A built-in terminal** for each project, on `` Ctrl+` ``. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
-- **Run on a code block** in a reply: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
+- **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
+- **Run on a code block** in a reply, including a plain one whose lines are all commands on your PATH: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
+- **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, so you can watch several side by side.
 - **Agent Instructions** beside a session: your CLAUDE.md files, skills and agents, each a tab, with token estimates, undo and a diff of what you have not saved against the file. Optimize asks the session to tighten a CLAUDE.md, in words you can change in Settings. Sessions can read all three and propose changes as cards, each with the session's summary and a marked diff that picks out the changed words. A plugin's skills and agents are read-only; you can make new agents.
 - **Clean up old sessions**: move one, or all those older than a month, to the Recycle Bin, where you can restore them.
-- **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known. A review run as a forked skill shows its findings under its row, a click away.
+- **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known. A review run as a forked skill shows its findings under its row, a click away, and its run as it goes.
 - **A file browser** in the right panel: a Markdown file opens formatted, and a right click opens a file or folder in Explorer, copies its path, or makes a folder, renames, moves or deletes it (to the Recycle Bin). A text file can be edited and saved there, and an edit you have not saved waits for you.
 - **Spend per project**, a **daily goal** on the 7-day limit, and **spend limits** for a day, a week or a month when you log in with an API key or an enterprise account.
 - **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. Sites other than your own machine need your approval on a card.
@@ -78,10 +79,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 443 ms | 800 ms |
-| Switching view | 35 ms | 50 ms |
-| Opening a session, to its newest row | 110 ms | 300 ms |
-| Memory with 10 sessions open | 218 MB | 400 MB |
+| Launch to interactive | 476 ms | 800 ms |
+| Switching view | 36 ms | 50 ms |
+| Opening a session, to its newest row | 142 ms | 300 ms |
+| Memory with 10 sessions open | 219 MB | 400 MB |
 
 ## Getting started
 
