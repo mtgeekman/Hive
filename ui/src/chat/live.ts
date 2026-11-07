@@ -24,9 +24,11 @@ export type Picked = {
   labels: string[];
   /** What the user typed as their own answer; null while Other is not chosen. */
   other: string | null;
+  /** The user's note beside the answer (item 239); null while its box is not open. */
+  note: string | null;
 };
 
-export const NOTHING_PICKED: Picked = { labels: [], other: null };
+export const NOTHING_PICKED: Picked = { labels: [], other: null, note: null };
 
 /**
  * A question's answer as the CLI takes it: the chosen labels in the options' order, then what
@@ -41,7 +43,7 @@ export function answerText(question: Question, picked: Picked): string | null {
 
 /** `picked` after the user chose `label` (or Other, when `label` is null). */
 export function pick(question: Question, picked: Picked, label: string | null): Picked {
-  if (!question.multiSelect) return label === null ? { labels: [], other: picked.other ?? "" } : { labels: [label], other: null };
+  if (!question.multiSelect) return label === null ? { ...picked, labels: [], other: picked.other ?? "" } : { ...picked, labels: [label], other: null };
   if (label === null) return { ...picked, other: picked.other === null ? "" : null };
   const labels = picked.labels.includes(label) ? picked.labels.filter((l) => l !== label) : [...picked.labels, label];
   return { ...picked, labels };
@@ -49,7 +51,7 @@ export function pick(question: Question, picked: Picked, label: string | null): 
 
 /** `picked` after the user typed `text` as their own answer, which chooses Other. */
 export function typeOther(question: Question, picked: Picked, text: string): Picked {
-  return question.multiSelect ? { ...picked, other: text } : { labels: [], other: text };
+  return question.multiSelect ? { ...picked, other: text } : { ...picked, labels: [], other: text };
 }
 
 /**

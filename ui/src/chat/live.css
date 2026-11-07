@@ -556,6 +556,38 @@
   font: inherit;
 }
 
+/* A note beside a question's answer (item 239): a link until it is opened. */
+.question-add-note {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.question-add-note:hover,
+.question-add-note:focus-visible {
+  color: var(--text);
+}
+
+.question-note {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
 /* An option's preview: below the options, or beside them where the card is wide enough. */
 .question-card {
   container-type: inline-size;

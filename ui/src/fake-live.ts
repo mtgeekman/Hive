@@ -285,7 +285,9 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     },
     async answer(session, requestId, choice) {
       // The answers, and a deny's message, are part of what is checked when there are any.
-      const said = choice.kind === "answers" ? JSON.stringify(choice.answers) : choice.kind === "deny" ? choice.message : null;
+      // Notes only when there are any, so an answer with none reads as it did before item 239.
+      const noted = choice.kind === "answers" && Object.keys(choice.notes).length > 0 ? ` notes ${JSON.stringify(choice.notes)}` : "";
+      const said = choice.kind === "answers" ? JSON.stringify(choice.answers) + noted : choice.kind === "deny" ? choice.message : null;
       calls.push(`answer ${session} ${requestId} ${choice.kind}${said ? ` ${said}` : ""}`);
       const current = state(session);
       const card = current.cards.find((c) => c.requestId === requestId);

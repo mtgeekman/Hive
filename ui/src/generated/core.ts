@@ -985,7 +985,11 @@ uuid: string, text: string, attachments: Array<OutgoingAttachment>, };
 
 export type OutgoingAttachment = { "kind": "image", mediaType: string, data: string, } | { "kind": "pdf", title: string | null, data: string, } | { "kind": "text", title: string | null, text: string, };
 
-export type Choice = { "kind": "allow" } | { "kind": "always" } | { "kind": "deny", message: string | null, } | { "kind": "answers", answers: { [key in string]: string }, };
+export type Choice = { "kind": "allow" } | { "kind": "always" } | { "kind": "deny", message: string | null, } | { "kind": "answers", answers: { [key in string]: string }, 
+/**
+ * The user's note on a question, keyed as `answers` (item 239); sent beside its answer.
+ */
+notes: { [key in string]: string }, };
 
 export type LiveState = { session: string, 
 /**

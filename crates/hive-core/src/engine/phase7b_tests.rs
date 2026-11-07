@@ -46,6 +46,7 @@ fn answers(pairs: &[(&str, &str)]) -> Choice {
             .iter()
             .map(|(q, a)| ((*q).to_owned(), (*a).to_owned()))
             .collect::<BTreeMap<_, _>>(),
+        notes: BTreeMap::new(),
     }
 }
 

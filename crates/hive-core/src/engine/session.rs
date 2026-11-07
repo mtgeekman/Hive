@@ -316,8 +316,8 @@ impl LiveSession {
             (Choice::Answers { .. }, true) => {
                 return Err("That request is not a question.".into());
             }
-            (Choice::Answers { answers }, false) => {
-                Some(answer_questions(permission, questions, answers)?)
+            (Choice::Answers { answers, notes }, false) => {
+                Some(answer_questions(permission, questions, answers, notes)?)
             }
             _ => None,
         };
@@ -1776,14 +1776,25 @@ fn drop_odd_texts(questions: &mut Value) {
 
 /// The answer a question card's answers make: each must be to one of its questions, and say
 /// something. An answer that is one option of a single-choice question tells the CLI the preview
-/// that option showed, if it had one, as the CLI's own picker does (p33).
+/// that option showed, if it had one, as the CLI's own picker does (p33). A note goes beside its
+/// question's answer (p29, item 239); a blank one is no note, and one on a question not answered
+/// is refused, since the CLI takes a note only beside an answer.
 fn answer_questions(
     permission: &PermissionRequest,
     questions: &[Question],
     answers: &BTreeMap<String, String>,
+    notes: &BTreeMap<String, String>,
 ) -> Result<PermissionAnswer, String> {
     if answers.is_empty() {
         return Err("No question was answered.".into());
+    }
+    let unanswered = notes
+        .iter()
+        .find(|(q, n)| !n.trim().is_empty() && !answers.contains_key(*q));
+    if let Some((question, _)) = unanswered {
+        return Err(format!(
+            "The note on \"{question}\" has no answer beside it."
+        ));
     }
     let mut annotations = BTreeMap::new();
     for (question, answer) in answers {
@@ -1798,10 +1809,14 @@ fn answer_questions(
             .iter()
             .find(|o| !asked.multi_select && &o.label == answer)
             .and_then(|o| o.preview.clone());
-        if let Some(preview) = shown {
+        let note = notes
+            .get(question)
+            .filter(|n| !n.trim().is_empty())
+            .cloned();
+        if shown.is_some() || note.is_some() {
             let annotation = Annotation {
-                notes: None,
-                preview: Some(preview),
+                notes: note,
+                preview: shown,
             };
             annotations.insert(question.clone(), annotation);
         }

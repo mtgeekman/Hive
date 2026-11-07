@@ -43,6 +43,7 @@ fn answer(pairs: &[(&str, &str)]) -> Value {
             .iter()
             .map(|(q, a)| ((*q).to_owned(), (*a).to_owned()))
             .collect::<BTreeMap<_, _>>(),
+        notes: BTreeMap::new(),
     };
     let effects = s.answer("r1", choice, now).unwrap();
     let [Effect::Send(Outbound::Answer(answer))] = effects.as_slice() else {

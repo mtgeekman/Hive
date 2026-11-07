@@ -131,10 +131,13 @@ function QuestionCard({ session, card }: { session: string; card: PermissionCard
     setCardPicks(session, card.requestId, card.questions.map((_, j) => (j === i ? next : picked[j] ?? NOTHING_PICKED)));
   const submit = () => {
     const sent: Record<string, string> = {};
+    const notes: Record<string, string> = {};
     card.questions.forEach((q, i) => {
       sent[q.question] = answers[i]!;
+      const note = picked[i]?.note?.trim();
+      if (note) notes[q.question] = note;
     });
-    answer(session, card.requestId, { kind: "answers", answers: sent });
+    answer(session, card.requestId, { kind: "answers", answers: sent, notes });
   };
   const count = card.questions.length;
   return (
@@ -187,6 +190,21 @@ function QuestionCard({ session, card }: { session: string; card: PermissionCard
               </div>
               {previewed !== null && <OptionPreview q={q} label={previewed} />}
             </div>
+            {/* A note beside the answer, for the model (item 239); it needs an answer to go with. */}
+            {p.note === null ? (
+              <button type="button" className="question-add-note" onClick={() => update(i, { ...p, note: "" })}>
+                Add a note
+              </button>
+            ) : (
+              <textarea
+                className="question-note"
+                rows={2}
+                placeholder="A note for Claude, sent with your answer"
+                aria-label={`Your note on ${q.question}`}
+                value={p.note}
+                onChange={(e) => update(i, { ...p, note: e.target.value })}
+              />
+            )}
           </fieldset>
         );
       })}

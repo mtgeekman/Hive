@@ -580,7 +580,14 @@ async fn a_question_card_is_answered_with_the_users_answers() {
         ("Pick sizes".to_owned(), "Small, Large".to_owned()),
     ]);
     rig.engine
-        .answer(session, &card.request_id, Choice::Answers { answers })
+        .answer(
+            session,
+            &card.request_id,
+            Choice::Answers {
+                answers,
+                notes: BTreeMap::new(),
+            },
+        )
         .await
         .unwrap();
     rig.until("the turn's end", |r| {

@@ -38,6 +38,8 @@ mod phase7b1_review_tests;
 #[cfg(test)]
 mod phase7b22_tests;
 #[cfg(test)]
+mod phase7b23_tests;
+#[cfg(test)]
 mod phase7b2_tests;
 #[cfg(test)]
 mod phase7b3_review_tests;
@@ -301,6 +303,9 @@ pub enum Choice {
     /// several labels joined with ", " for a multiSelect question, or what the user typed.
     Answers {
         answers: BTreeMap<String, String>,
+        /// The user's note on a question, keyed as `answers` (item 239); sent beside its answer.
+        #[serde(default)]
+        notes: BTreeMap<String, String>,
     },
 }
 
