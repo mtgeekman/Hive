@@ -109,6 +109,30 @@ describe("the 7b.23 review's fixes for terminal tabs", () => {
     expect(tabs()).toEqual(["Terminal 1", "Terminal 2*"]);
   });
 
+  test("re-review RR2: the question's Esc yields to what is over it, and to a hidden dock", async () => {
+    await first();
+    await second();
+    fake.terminal.busy.add(`${PROJECT}#1`);
+    fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 2" }));
+    await within(dock()).findByRole("alertdialog");
+    // Settings over it: Esc is the page's, the question stays.
+    act(() => useHive.setState({ settingsOpen: true }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(within(dock()).getByRole("alertdialog")).toBeTruthy();
+    act(() => useHive.setState({ settingsOpen: false }));
+    // A hidden dock's question takes no key.
+    act(() => useHive.getState().setDockOpen(false));
+    const seen: string[] = [];
+    const listen = (e: KeyboardEvent) => seen.push(e.key);
+    window.addEventListener("keydown", listen);
+    try {
+      fireEvent.keyDown(window, { key: "Escape" });
+    } finally {
+      window.removeEventListener("keydown", listen);
+    }
+    expect(seen).toEqual(["Escape"]);
+  });
+
   test("finding 10: the question goes when its tab leaves the strip another way", async () => {
     await first();
     await second();

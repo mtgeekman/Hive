@@ -160,6 +160,9 @@ pub struct Terminals {
     /// Runs in a close between ending the terminal and forgetting it.
     #[cfg(test)]
     before_forget: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs in a close between finding the terminal and ending it.
+    #[cfg(test)]
+    before_close_end: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// A terminal's place in [`Terminals::starting`], given up however its start ends.
@@ -196,6 +199,8 @@ impl Terminals {
             before_spawn: Mutex::new(None),
             #[cfg(test)]
             before_forget: Mutex::new(None),
+            #[cfg(test)]
+            before_close_end: Mutex::new(None),
         }
     }
 
@@ -327,22 +332,7 @@ impl Terminals {
     /// worked as an error and one that failed as success (it tests `TerminateProcess`'s result
     /// the wrong way round), so the terminal's own state is the answer.
     pub fn end(&self, id: impl Into<TermId>) -> io::Result<()> {
-        let term = self.get(id)?;
-        if !term.running() {
-            return Ok(());
-        }
-        let _ = term.killer.lock().kill();
-        let deadline = std::time::Instant::now() + END_WAIT;
-        while term.running() {
-            if std::time::Instant::now() > deadline {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "the terminal's shell did not end",
-                ));
-            }
-            thread::sleep(END_POLL);
-        }
-        Ok(())
+        end_term(&*self.get(id)?)
     }
 
     /// Closes tab `id`: ends its terminal as [`Self::end`] does, then forgets it, so it is no
@@ -352,7 +342,14 @@ impl Terminals {
         let Some(term) = self.terms.lock().get(&id).cloned() else {
             return Ok(());
         };
-        self.end(&id)?;
+        #[cfg(test)]
+        {
+            let hold = self.before_close_end.lock().take();
+            if let Some(hold) = hold {
+                hold();
+            }
+        }
+        end_term(&term)?;
         #[cfg(test)]
         {
             let hold = self.before_forget.lock().take();
@@ -429,6 +426,26 @@ impl Term {
     fn running(&self) -> bool {
         self.info.lock().state == TerminalState::Running
     }
+}
+
+/// Ends `term` as [`Terminals::end`] says: the terminal found, not whatever holds its id by then
+/// (7b.23 re-review RR4: a Restart may have put a new one there).
+fn end_term(term: &Term) -> io::Result<()> {
+    if !term.running() {
+        return Ok(());
+    }
+    let _ = term.killer.lock().kill();
+    let deadline = std::time::Instant::now() + END_WAIT;
+    while term.running() {
+        if std::time::Instant::now() > deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the terminal's shell did not end",
+            ));
+        }
+        thread::sleep(END_POLL);
+    }
+    Ok(())
 }
 
 /// Whether Run presses Esc first: only with the shell's processes read and none below it. One
@@ -619,6 +636,25 @@ mod tests {
         start(&terms, "a").unwrap();
         let again = terms.clone();
         *terms.before_forget.lock() = Some(Box::new(move || start(&again, "a").unwrap()));
+        terms.close("a").unwrap();
+        let listed: Vec<_> = terms
+            .list()
+            .into_iter()
+            .map(|i| (i.project, i.state))
+            .collect();
+        assert_eq!(listed, [("a".to_owned(), TerminalState::Running)]);
+        terms.end("a").unwrap();
+    }
+
+    /// 7b.23 re-review RR4: a Restart of an ended tab that lands as a close finds it is not ended
+    /// by that close: the close ends the terminal it found, and the new one runs on, listed.
+    #[test]
+    fn a_restart_as_a_close_begins_is_not_ended_by_it() {
+        let terms = terms();
+        start(&terms, "a").unwrap();
+        terms.end("a").unwrap();
+        let again = terms.clone();
+        *terms.before_close_end.lock() = Some(Box::new(move || start(&again, "a").unwrap()));
         terms.close("a").unwrap();
         let listed: Vec<_> = terms
             .list()

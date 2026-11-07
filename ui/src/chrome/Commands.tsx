@@ -108,6 +108,9 @@ function QuickCommands({ project }: { project: string }) {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
+      // A switch on its way would undo the Esc (7b.23 re-review RR3).
+      if (pending.current !== null) clearTimeout(pending.current);
+      pending.current = null;
       const was = section;
       setSection(null);
       if (was !== null) setFocus({ to: "header", name: was });

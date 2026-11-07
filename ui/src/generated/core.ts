@@ -356,8 +356,9 @@ ended: string | null,
  */
 task: string | null, 
 /**
- * A skill's: whether it ran in a fork (its result names one) or in the session (its result
- * says it launched); `None` until its result is read, and for the other kinds. The active
+ * A skill's: whether it ran in a fork (its result names one) or not (its result says it
+ * launched in the session, or the call failed); `None` until its result is read, and for the
+ * other kinds. The active
  * agents pane shows forks (item 238).
  */
 forked?: boolean, };

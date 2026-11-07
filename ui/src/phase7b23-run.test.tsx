@@ -70,6 +70,21 @@ describe("a plain block in a reply", () => {
     }
   });
 
+  test("re-review RR1: a miss that stays a miss asks once more, not every minute", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const asked = () => fake.calls.filter((c) => c.startsWith("pathPrograms"));
+      show(fence("", "rustc --version"));
+      await vi.waitFor(() => expect(useHive.getState().programs).not.toBeNull());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 61_000);
+      });
+      expect(asked()).toEqual(["pathPrograms false", "pathPrograms true"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a read of PATH that failed is tried again a minute on", async () => {
     const asked = () => fake.calls.filter((c) => c.startsWith("pathPrograms"));
     const read = fake.pathPrograms.bind(fake);

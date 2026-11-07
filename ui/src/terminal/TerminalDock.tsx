@@ -36,6 +36,7 @@ async function launch(project: string, tab: number, cwd: string, host: HTMLEleme
 export function TerminalDock({ project }: { project: string }) {
   const tabs = useHive((s) => termTabsOf(s, project));
   const tab = tabs.shown;
+  const open = useHive((s) => s.dockOpen);
   const info = useHive((s) => s.terminals[project]?.[tab]);
   const terminals = useHive((s) => s.terminals[project]);
   const addTermTab = useHive((s) => s.addTermTab);
@@ -46,18 +47,20 @@ export function TerminalDock({ project }: { project: string }) {
   const [closing, setClosing] = useState<number | null>(null);
   const asking = closing !== null && tabs.tabs.includes(closing) ? closing : null;
   // Esc dismisses the question before anything under it sees the key: a turn stops only when
-  // nothing is open (7b.23 review finding 2).
+  // nothing is open (7b.23 review finding 2). What sits over the question takes it first, and a
+  // hidden dock's question takes none (re-review RR2).
   useEffect(() => {
-    if (asking === null) return;
+    if (asking === null || !open) return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      const over = useHive.getState();
+      if (over.closeAsked || over.image || over.settingsOpen || over.paletteOpen) return;
       e.stopPropagation();
       setClosing(null);
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [asking]);
-  const open = useHive((s) => s.dockOpen);
+  }, [asking, open]);
   const height = useHive((s) => s.dockHeight);
   const asked = useHive((s) => s.terminalAsked);
   const cwd = useHive((s) => projectFolder(s, project));

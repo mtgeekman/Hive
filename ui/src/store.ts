@@ -1643,7 +1643,12 @@ export const useHive = create<HiveStore>()((set, get) => {
       // again, since the list is still null.
       void (async () => {
         try {
-          set({ programs: new Set(await ipc().pathPrograms(missed)) });
+          const names = await ipc().pathPrograms(missed);
+          // The same names keep the same set: a new one would draw every block again, and one
+          // still missing a program would ask again, every minute (7b.23 re-review RR1).
+          const was = get().programs;
+          if (was && was.size === names.length && names.every((n) => was.has(n))) return;
+          set({ programs: new Set(names) });
         } catch {
           /* kept as it was */
         }

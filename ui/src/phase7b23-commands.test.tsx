@@ -165,6 +165,23 @@ describe("the Commands button's menu (item 241)", () => {
     }
   });
 
+  test("re-review RR3: Esc closing a section ends a switch on its way too", () => {
+    vi.useFakeTimers();
+    try {
+      show([cmd("a", "Build"), cmd("c", "Test")]);
+      fireEvent.click(arrow());
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Build" }).parentElement!);
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Test" }).parentElement!);
+      fireEvent.keyDown(window, { key: "Escape" });
+      act(() => vi.advanceTimersByTime(1000));
+      expect(menu()).not.toBeNull();
+      expect(screen.queryByRole("menu", { name: "Test" })).toBeNull();
+      expect(screen.queryByRole("menu", { name: "Build" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("resting on another section opens it after a moment", () => {
     vi.useFakeTimers();
     try {
