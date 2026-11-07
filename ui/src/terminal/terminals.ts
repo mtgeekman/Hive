@@ -131,13 +131,15 @@ export async function input(project: string, tab: number, data: string): Promise
  * The user's Run in terminal: as `input`, but core first clears a line left unsent at the prompt,
  * so a Run never runs on with it (item 152). Not for what must follow what is at the prompt.
  */
-export async function run(project: string, tab: number, data: string): Promise<void> {
+export async function run(project: string, tab: number, data: string): Promise<boolean> {
   const inst = await instance(project, tab);
   await inst.drained;
   try {
     await ipc().terminalRun(project, tab, data);
+    return true;
   } catch {
-    // The terminal has ended (the dock says so), as in `send`.
+    // The terminal has ended (the dock says so), as in `send`; the line was not typed.
+    return false;
   }
 }
 

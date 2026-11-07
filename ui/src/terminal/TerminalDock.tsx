@@ -135,6 +135,7 @@ export function TerminalDock({ project }: { project: string }) {
   const runStarted = useHive((s) => s.runStarted);
   const runDone = useHive((s) => s.runDone);
   const runFailed = useHive((s) => s.runFailed);
+  const untype = useHive((s) => s.untype);
   useEffect(() => {
     const now = useHive.getState().terminalRun;
     if (run === null || now === null || now.project !== project || !open) return;
@@ -150,8 +151,13 @@ export function TerminalDock({ project }: { project: string }) {
       return;
     }
     runDone(now.serial);
-    void runLine(project, tab, now.data).then(() => focus(project, tab));
-  }, [run, open, running, cwd, project, tab, begin, runStarted, runDone, runFailed]);
+    const card = now.card;
+    void runLine(project, tab, now.data).then((typed) => {
+      // A card whose line did not go gets its Run back (item 249).
+      if (!typed && card !== undefined) untype(card);
+      return focus(project, tab);
+    });
+  }, [run, open, running, cwd, project, tab, begin, runStarted, runDone, runFailed, untype]);
 
   // The shell's size follows the dock's.
   useEffect(() => {

@@ -252,6 +252,22 @@ function withoutGoneCards(picks: Record<string, Picked[]>, state: LiveState): Re
   return kept;
 }
 
+/**
+ * The tab each card's line was typed into, `${tab}:${project}`: the mark goes when that shell ends
+ * (item 249). Not drawn, so not in the store's state.
+ */
+const typedTab = new Map<string, string>();
+
+/** `typed` without the cards named, or `typed` itself when it has none of them. */
+function withoutTyped(typed: Record<string, true>, gone: string[]): Record<string, true> {
+  const drop = gone.filter((card) => typed[card] === true);
+  for (const card of gone) typedTab.delete(card);
+  if (drop.length === 0) return typed;
+  const kept = { ...typed };
+  for (const card of drop) delete kept[card];
+  return kept;
+}
+
 /** The cards that have typed their line: a run not yet typed, about to be replaced or dropped, has not. */
 function withoutPending(state: Pick<HiveStore, "terminalRun" | "typedCards">): Record<string, true> {
   const typedCards = { ...state.typedCards };
@@ -464,6 +480,8 @@ export type HiveStore = {
   terminalRun: { project: string; tab: number; data: string; serial: number; started: boolean; card?: string } | null;
   /** The proposal cards whose Run has typed their line (item 147), by request id. */
   typedCards: Record<string, true>;
+  /** A card's line was not typed after all (its shell refused the input): Run comes back (item 249). */
+  untype(card: string): void;
   /**
    * What the user picked and typed on a question card not yet answered, one entry per question, by
    * `cardKey` (item 237): held here, not in the card, so a switch of session keeps it. A card's
@@ -1129,6 +1147,13 @@ export const useHive = create<HiveStore>()((set, get) => {
     }
     const terminals = get().terminals;
     set({ terminals: { ...terminals, [info.project]: { ...terminals[info.project], [info.tab]: info } } });
+    // A line left unsent in a shell that ended is gone with it: its card may type it again (item 249).
+    if (info.state.kind === "exited") {
+      const tab = `${info.tab}:${info.project}`;
+      const gone = [...typedTab].filter(([, at]) => at === tab).map(([card]) => card);
+      const typed = withoutTyped(get().typedCards, gone);
+      if (typed !== get().typedCards) set({ typedCards: typed });
+    }
   }
 
   function takeLive(state: LiveState) {
@@ -1144,6 +1169,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     // A question card no longer waiting lets its picks go (item 237).
     const picks = withoutGoneCards(get().cardPicks, state);
     if (picks !== get().cardPicks) set({ cardPicks: picks });
+    // So does a proposal's Typed mark, once no session holds its card (item 249).
+    const held = new Set(Object.values(live).flatMap((l) => l.proposals.map((p) => p.requestId)));
+    const typed = withoutTyped(get().typedCards, Object.keys(get().typedCards).filter((card) => !held.has(card)));
+    if (typed !== get().typedCards) set({ typedCards: typed });
     // A level chosen for the session follows a level its process newly reports, a typed /effort
     // included, so the next start keeps it (review RV10). With none chosen, the CLI's own stays.
     // A level reported as before is not news: it may be the old one, still reported while a
@@ -2677,11 +2706,17 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (get().terminalRun?.serial === serial) set({ terminalRun: null });
     },
     runCard(project, line, card) {
+      const tab = termTabsOf(get(), project).shown;
+      typedTab.set(card, `${tab}:${project}`);
       set({
         dockOpen: true,
-        terminalRun: { project, tab: termTabsOf(get(), project).shown, data: line, serial: ++runs, started: false, card },
+        terminalRun: { project, tab, data: line, serial: ++runs, started: false, card },
         typedCards: { ...withoutPending(get()), [card]: true },
       });
+    },
+    untype(card) {
+      const typed = withoutTyped(get().typedCards, [card]);
+      if (typed !== get().typedCards) set({ typedCards: typed });
     },
     runFailed(serial) {
       const run = get().terminalRun;
