@@ -65,6 +65,9 @@ pub struct ToolUseResult {
     /// The subagent the result names (`agentId`): an Agent call's (1,749 in the user's
     /// transcripts, 2026-10-23) or a Skill's run as a subagent (7).
     pub agent: Option<String>,
+    /// The subagent a SendMessage resumed (`resumedAgentId`; probe p48, 2.1.318): it runs
+    /// again under its own id, and the notice naming this call ends that run.
+    pub resumed: Option<String>,
 }
 
 /// One finding of a ReportFindings call. Each is the CLI's own text, `None` when it does not say.
@@ -408,6 +411,7 @@ impl Shape for ToolUseResult {
                     r.task = r.task.take().or(task);
                 }
                 "agentId" => r.agent = map.next_value::<Lenient<String>>()?.0,
+                "resumedAgentId" => r.resumed = map.next_value::<Lenient<String>>()?.0,
                 "level" => r.level = map.next_value::<Lenient<String>>()?.0,
                 "findings" => {
                     if let Some(findings) = map.next_value::<Lenient<Findings>>()?.0 {

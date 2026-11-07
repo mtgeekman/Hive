@@ -179,6 +179,11 @@ pub struct ToolCall {
     /// The reports the subagent this call started handed back, oldest first: one, or one more
     /// each time it was resumed. Its result only points at them.
     pub reports: Vec<Report>,
+    /// On a SendMessage call that resumed a subagent: the call that started that subagent, whose
+    /// side job it ran again (item 245). `None` otherwise, or until both are read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resumed_call: Option<String>,
 }
 
 /// One tool call, for the session's table and timeline of calls (Phase 7b.2): what it was, when
@@ -243,6 +248,10 @@ pub struct ToolOutcome {
     #[serde(skip)]
     #[ts(skip)]
     pub agent: Option<String>,
+    /// The subagent a SendMessage's result says it resumed (`resumedAgentId`).
+    #[serde(skip)]
+    #[ts(skip)]
+    pub resumed: Option<String>,
 }
 
 /// A tool result's summary, read from its shape rather than the tool's name, so it does not
@@ -432,6 +441,11 @@ pub struct SideJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub forked: Option<bool>,
+    /// A subagent's: how many times a SendMessage resumed it (item 245); its state and end are
+    /// the newest resume's. `None` when none has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resumes: Option<u32>,
 }
 
 /// A Skill call with no result read yet, as [`crate::skill_fork::running_fork`] looks for its

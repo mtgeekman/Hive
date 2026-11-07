@@ -341,6 +341,11 @@ pub struct Transcript {
     agent_calls: HashMap<u32, (u32, u64)>,
     /// Tool-use id to the subagent its result names, the other way round.
     call_agents: HashMap<u32, u32>,
+    /// A subagent's id to the SendMessage calls whose results resumed it, by their results'
+    /// offsets (item 245).
+    resumes: HashMap<u32, BTreeMap<u64, u32>>,
+    /// A SendMessage call's id to the subagent its result resumed, the other way round.
+    resumed_by: HashMap<u32, u32>,
     /// A subagent's id to its hand-backs read, in file order.
     handbacks: HashMap<u32, Vec<usize>>,
     unreadable: HashMap<u64, Unreadable>,
@@ -562,6 +567,16 @@ impl Transcript {
                     }
                 }
             }
+            let pos = self.recs[index].pos;
+            let mut gone = Vec::new();
+            for (agent, by) in &mut self.resumes {
+                if by.remove(&pos).is_some() {
+                    gone.push(*agent);
+                }
+            }
+            for agent in gone {
+                self.touch_call(agent, touched);
+            }
         }
         if let RecBody::Notice(notice) = &self.recs[index].body
             && let Some((tool, _)) = notice.task
@@ -575,6 +590,9 @@ impl Transcript {
             };
             if let Some(&owner) = self.tool_owner.get(&tool) {
                 touched.keys.insert(owner);
+            }
+            if let Some(&agent) = self.resumed_by.get(&tool) {
+                self.touch_call(agent, touched);
             }
         }
         if let RecBody::Instructions(found) = &self.recs[index].body
@@ -630,6 +648,7 @@ impl Transcript {
         };
         // The subagents the results name, filed once the line is.
         let mut agents: Vec<(u32, String)> = Vec::new();
+        let mut resumed: Vec<(u32, String)> = Vec::new();
         if let RecBody::ToolResults(results) = &rec.body {
             let pos = rec.pos;
             let tools: Vec<(u32, usize)> = results
@@ -641,6 +660,11 @@ impl Transcript {
                 results
                     .iter()
                     .filter_map(|(t, o)| o.agent.clone().map(|a| (*t, a))),
+            );
+            resumed.extend(
+                results
+                    .iter()
+                    .filter_map(|(t, o)| o.resumed.clone().map(|a| (*t, a))),
             );
             for (tool, j) in tools {
                 let earlier = self
@@ -670,6 +694,9 @@ impl Transcript {
                 if let Some(&owner) = self.tool_owner.get(&tool) {
                     touched.keys.insert(owner);
                 }
+                if let Some(&agent) = self.resumed_by.get(&tool) {
+                    self.touch_call(agent, touched);
+                }
             }
         }
         let pos = self.recs[index].pos;
@@ -686,6 +713,12 @@ impl Transcript {
         for (tool, agent) in agents {
             let agent = self.names.id(&agent);
             self.name_agent(agent, tool, pos, touched);
+        }
+        for (tool, agent) in resumed {
+            let agent = self.names.id(&agent);
+            self.resumes.entry(agent).or_default().insert(pos, tool);
+            self.resumed_by.insert(tool, agent);
+            self.touch_call(agent, touched);
         }
         if let RecBody::Handback(handback) = &self.recs[index].body
             && let Some(agent) = handback.agent
@@ -1134,6 +1167,12 @@ impl Transcript {
         call.job = job.map(|(kind, _)| kind.to_owned());
         call.job_state = job.map(|(_, state)| state.to_owned());
         call.reports = self.reports(&call.id);
+        call.resumed_call = call
+            .result
+            .as_ref()
+            .and_then(|o| o.resumed.as_deref())
+            .and_then(|agent| self.names.get(agent))
+            .and_then(|agent| self.call_of(agent));
         ReplyBlock::Tool(call)
     }
 
@@ -1176,6 +1215,16 @@ impl Transcript {
     ) -> Option<(&'static str, &'static str)> {
         let launched = result.is_some_and(|o| o.launched);
         let (kind, detached) = job(&call.name, call.background || launched)?;
+        if let Some((resume, _)) = self.resumed(&call.id) {
+            // Resumed: the newest resume's notice ends it, and until then it runs (item 245).
+            let state = match self.ending_of(resume) {
+                Some("completed") => "done",
+                Some("failed") => "failed",
+                Some(_) => "stopped",
+                None => "started",
+            };
+            return Some((kind, state));
+        }
         let ending = self
             .ending(&call.id)
             .and_then(|n| match &self.recs[n].body {
@@ -1191,6 +1240,24 @@ impl Transcript {
             _ => "started",
         };
         Some((kind, state))
+    }
+
+    /// The newest SendMessage call that resumed the subagent the call `id` started, and how
+    /// many did (item 245); `None` when none has.
+    fn resumed(&self, id: &str) -> Option<(u32, u32)> {
+        let agent = self.names.get(id).and_then(|t| self.call_agents.get(&t))?;
+        let by = self.resumes.get(agent)?;
+        let (_, &newest) = by.last_key_value()?;
+        Some((newest, by.len() as u32))
+    }
+
+    /// The status of the newest task notification that names tool call `tool`.
+    fn ending_of(&self, tool: u32) -> Option<&str> {
+        let &n = self.endings.get(&tool)?;
+        match &self.recs[n].body {
+            RecBody::Notice(notice) => notice.task.as_ref().map(|(_, status)| &**status),
+            _ => None,
+        }
     }
 
     /// The newest task notification read that ends the job tool call `id` started.
@@ -1428,14 +1495,19 @@ impl Transcript {
                     }
                     if let Some((kind, state)) = self.job(call, result) {
                         // Ended by its notification, else by its result; not yet when started.
+                        let resumed = self.resumed(&call.id);
+                        let ending = match resumed {
+                            Some((resume, _)) => self.endings.get(&resume).copied(),
+                            None => self.ending(&call.id),
+                        };
                         let ended = match state {
                             "started" => None,
-                            _ => self
-                                .ending(&call.id)
+                            _ => ending
                                 .and_then(|n| self.recs[n].time.as_deref())
                                 .or(read.and_then(|(_, at)| at)),
                         };
                         let mut job = side_job(call, kind, state, time, ended);
+                        job.resumes = resumed.map(|(_, n)| n);
                         if kind == "shell" {
                             job.task = result.and_then(|o| o.task.clone());
                         }
@@ -1690,6 +1762,7 @@ impl Transcript {
                                 input: preview(&input, source(i)),
                                 result: None,
                                 reports: Vec::new(),
+                                resumed_call: None,
                             }))
                         }
                         ContentBlock::Fallback(f) => ReplyBlock::Fallback {
@@ -1839,6 +1912,7 @@ impl Transcript {
             let launched = structured.as_ref().is_some_and(|r| r.launched);
             let task = structured.as_ref().and_then(|r| r.task.clone());
             let agent = structured.as_ref().and_then(|r| r.agent.clone());
+            let resumed = structured.as_ref().and_then(|r| r.resumed.clone());
             let detail = structured.as_ref().and_then(detail);
             let mut results = Vec::new();
             for (j, block) in blocks.iter().enumerate() {
@@ -1858,6 +1932,7 @@ impl Transcript {
                                 launched,
                                 task: task.clone(),
                                 agent: agent.clone(),
+                                resumed: resumed.clone(),
                             },
                         ));
                     }
@@ -2220,6 +2295,7 @@ fn side_job(
         ended: ended.map(str::to_owned),
         task: None,
         forked: None,
+        resumes: None,
     }
 }
 

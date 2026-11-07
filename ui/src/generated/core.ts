@@ -120,7 +120,12 @@ result: ToolOutcome | null,
  * The reports the subagent this call started handed back, oldest first: one, or one more
  * each time it was resumed. Its result only points at them.
  */
-reports: Array<Report>, };
+reports: Array<Report>, 
+/**
+ * On a SendMessage call that resumed a subagent: the call that started that subagent, whose
+ * side job it ran again (item 245). `None` otherwise, or until both are read.
+ */
+resumedCall?: string, };
 
 export type Report = { 
 /**
@@ -361,7 +366,12 @@ task: string | null,
  * other kinds. The active
  * agents pane shows forks (item 238).
  */
-forked?: boolean, };
+forked?: boolean, 
+/**
+ * A subagent's: how many times a SendMessage resumed it (item 245); its state and end are
+ * the newest resume's. `None` when none has.
+ */
+resumes?: number, };
 
 export type SkillTurn = { 
 /**

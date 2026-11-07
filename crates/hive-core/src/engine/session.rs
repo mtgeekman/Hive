@@ -1504,7 +1504,17 @@ impl LiveSession {
         if task.owned_by_subagent == Some(true) {
             return;
         }
-        if self.state.jobs.iter().any(|j| j.task_id == task.task_id) {
+        // A known task started again is a subagent a SendMessage resumed (probe p48, 2.1.318: the
+        // same task id, the SendMessage call's id). It stays the job of the call that launched
+        // it, which the history's row names, and runs again (item 245).
+        if let Some(job) = self
+            .state
+            .jobs
+            .iter_mut()
+            .find(|j| j.task_id == task.task_id)
+        {
+            job.started_ms = now_ms();
+            self.set_job(&task.task_id, "started");
             return;
         }
         self.state.jobs.push(LiveJob {
@@ -1856,6 +1866,61 @@ mod tests {
         let bare = [json!({"type": "addRules", "rules": [{"toolName": "WebFetch"}]})];
         assert_eq!(rule_of(&bare).as_deref(), Some("WebFetch"));
         assert_eq!(rule_of(&[json!({"type": "setMode"})]), None);
+    }
+
+    /// Item 245, on probe p48's stream (2.1.318): a SendMessage resumes an ended background
+    /// agent, and the CLI starts its task again under the same id, naming the SendMessage call.
+    #[test]
+    fn a_resumed_agents_task_runs_again_under_its_first_call() {
+        let stream = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/cli-2.1.318/stream/p48-agent-resume.jsonl"),
+        )
+        .unwrap();
+        let start = Instant::now();
+        let mut s = LiveSession::new("s", start);
+        let mut starts = 0;
+        let mut mid = None;
+        let mut first_end = None;
+        for line in stream.lines() {
+            let rec: serde_json::Value = serde_json::from_str(line).unwrap();
+            if rec["dir"] != "out" {
+                continue;
+            }
+            let msg = &rec["msg"];
+            if msg["subtype"] == "task_started" && starts == 1 {
+                first_end = s.state.jobs[0].ended_ms;
+                // The resume comes later than the first run's end, on any clock.
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            s.on_event(hive_protocol::parse(&msg.to_string()), start);
+            if msg["subtype"] == "task_started" {
+                starts += 1;
+                if starts == 2 {
+                    mid = Some(s.state.jobs.clone());
+                }
+            }
+        }
+        let mid = mid.expect("the recording holds a second task_started");
+        assert_eq!(mid.len(), 1, "{mid:?}");
+        assert_eq!(
+            (mid[0].state.as_str(), mid[0].ended_ms),
+            ("started", None),
+            "{mid:?}"
+        );
+        assert!(
+            mid[0].started_ms > first_end.unwrap(),
+            "the run's start is the resume's: {mid:?}"
+        );
+        // Still the Agent call's job, which the history's row names.
+        assert_eq!(
+            mid[0].tool_use_id.as_deref(),
+            Some("toolu_01VL6VpiPph1p1SeuUHVoMrB")
+        );
+        let end = &s.state.jobs;
+        assert_eq!(end.len(), 1, "{end:?}");
+        assert_eq!(end[0].state, "done");
+        assert!(end[0].ended_ms.is_some());
     }
 
     #[test]
