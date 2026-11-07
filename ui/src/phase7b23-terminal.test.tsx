@@ -138,6 +138,22 @@ describe("the 7b.23 review's fixes for terminal tabs", () => {
     expect(seen).toEqual(["Escape"]);
   });
 
+  test("the user's word at the close: one Esc closes the Commands quick menu and leaves the question", async () => {
+    await first();
+    await second();
+    fake.terminal.busy.add(`${PROJECT}#1`);
+    fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 2" }));
+    await within(dock()).findByRole("alertdialog");
+    fireEvent.click(screen.getAllByRole("button", { name: "Run a command" })[0]!);
+    expect(screen.getByRole("menu", { name: "Run a command" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Run a command" })).toBeNull();
+    expect(within(dock()).getByRole("alertdialog")).toBeTruthy();
+    // The next Esc is the question's.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(within(dock()).queryByRole("alertdialog")).toBeNull();
+  });
+
   test("finding 10: the question goes when its tab leaves the strip another way", async () => {
     await first();
     await second();

@@ -374,6 +374,9 @@ export type HiveStore = {
   /** The active agents pane shows beside the chat (item 238); it and the preview take turns in one place. */
   activeAgentsOpen: boolean;
   setActiveAgentsOpen(open: boolean): void;
+  /** A Commands quick menu is open (item 241): it takes Esc before the terminal's close question. */
+  quickMenu: boolean;
+  setQuickMenu(open: boolean): void;
   /** Each project's preview tabs (Phase 7b.8, item 52), as core last gave them. */
   previewTabs: Record<string, TabsView>;
   /** Each tab's page's title as the page last said it, by project then tab id; this run only. */
@@ -1536,6 +1539,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     settingsAt: null,
     previewOpen: false,
     activeAgentsOpen: false,
+    quickMenu: false,
+    setQuickMenu(quickMenu) {
+      if (get().quickMenu !== quickMenu) set({ quickMenu });
+    },
     setActiveAgentsOpen(activeAgentsOpen) {
       set(activeAgentsOpen ? { activeAgentsOpen, previewOpen: false } : { activeAgentsOpen });
     },

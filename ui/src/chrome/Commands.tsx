@@ -86,6 +86,12 @@ function QuickCommands({ project }: { project: string }) {
   };
   useEffect(() => stay, []);
   const groups = groupsOf(commands);
+  // The terminal's close question yields Esc to the menu while it is open (the user's word, 7b.23 close).
+  const setQuickMenu = useHive((s) => s.setQuickMenu);
+  useEffect(() => {
+    setQuickMenu(open);
+    return () => setQuickMenu(false);
+  }, [open, setQuickMenu]);
 
   const close = (refocus: boolean) => {
     // A switch on its way would open a section after the menu closed (7b.23 review finding 6).
