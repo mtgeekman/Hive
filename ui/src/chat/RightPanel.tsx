@@ -63,7 +63,11 @@ function withTaskLines(history: SideJob[], live: LiveState | undefined): SideJob
     const now = byCall.get(job.id);
     if (!now) return job;
     const task = job.task ?? (job.kind === "shell" ? now.taskId : null);
-    return job.state === "started" ? { ...job, state: now.state, ended: job.ended ?? at(now.endedMs), task } : { ...job, task };
+    if (job.state === "started") return { ...job, state: now.state, ended: job.ended ?? at(now.endedMs), task };
+    // A task started again after the history's end: a SendMessage resumed the agent, and the
+    // transcript has not said so yet (item 245).
+    const again = now.state === "started" && job.ended !== null && now.startedMs > Date.parse(job.ended);
+    return again ? { ...job, state: "started", ended: null, task } : { ...job, task };
   });
   const known = new Set(history.map((job) => job.id));
   const fresh: SideJob[] = live.jobs
@@ -84,6 +88,12 @@ function withTaskLines(history: SideJob[], live: LiveState | undefined): SideJob
 /** A time the engine read, as the transcript writes times. */
 function at(ms: number | null): string | null {
   return ms === null ? null : new Date(ms).toISOString();
+}
+
+/** How many times a SendMessage resumed a subagent, for its row; nothing when none did (item 245). */
+export function resumedText(resumes: number | undefined): string {
+  if (!resumes) return "";
+  return resumes === 1 ? " · resumed once" : ` · resumed ${resumes} times`;
 }
 
 /** What kind of side job, in words. */
@@ -210,6 +220,7 @@ export function RightPanel({
                     <span className="job-detail">
                       {jobKind(job.kind)}
                       {job.detail ? ` · ${job.detail}` : ""}
+                      {resumedText(job.resumes)}
                     </span>
                   </div>
                 </>

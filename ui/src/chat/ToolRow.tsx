@@ -198,9 +198,9 @@ export function HandbackRow({ session, id, name, report }: { session: string; id
  * Opens the side job a row's call started, in the sheet: a subagent's transcript, or what a skill
  * did (Phase 7b.3). The page reaches the call itself (item 185).
  */
-function OpenJob({ session, call, job, tip, label }: { session: string; call: ToolCall; job: SideJob; tip: string; label: string }) {
+function OpenJob({ session, call, job, tip, label, callName }: { session: string; call: ToolCall; job: SideJob; tip: string; label: string; callName?: string }) {
   const openJob = useOpenJob(session);
-  const open = () => openJob(job, call.name);
+  const open = () => openJob(job, callName ?? call.name);
   return (
     <Tip text={tip}>
       <button type="button" className="tool-open" aria-label={label} onClick={open}>
@@ -220,8 +220,22 @@ export const EditsOfFile = createContext<string | null>(null);
  */
 export const RowsOfJob = createContext<{ session: string; job: SideJob; callName?: string } | null>(null);
 
-/** Shows the call whole in the inspector, in the sheet over the conversation. */
+/**
+ * Shows the call whole in the inspector, in the sheet over the conversation; a SendMessage that
+ * resumed a subagent shows that subagent's job instead, its whole transcript (item 245).
+ */
 function OpenCall({ session, call }: { session: string; call: ToolCall }) {
+  return call.resumedCall ? <OpenResumed session={session} call={call} id={call.resumedCall} /> : <OpenInspector session={session} call={call} />;
+}
+
+/** The job of the Agent call `id`, which the SendMessage `call` resumed. */
+function OpenResumed({ session, call, id }: { session: string; call: ToolCall; id: string }) {
+  const known = useHive((s) => s.facts[session]?.jobs.find((j) => j.id === id));
+  const job: SideJob = known ?? { id, kind: "agent", name: "subagent", detail: null, state: "started", started: null, ended: null, task: null };
+  return <OpenJob session={session} call={call} job={job} callName="Agent" tip="See the subagent this resumed" label={`See what ${job.detail ?? job.name} did`} />;
+}
+
+function OpenInspector({ session, call }: { session: string; call: ToolCall }) {
   const openSheet = useHive((s) => s.openSheet);
   const fromFile = useContext(EditsOfFile);
   const ofJob = useContext(RowsOfJob);
