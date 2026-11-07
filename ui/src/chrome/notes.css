@@ -688,13 +688,90 @@
   font-size: 13px;
 }
 
-.command-menu button:hover:not(:disabled) {
+.command-menu button:hover:not(:disabled),
+.command-menu button:focus-visible {
   background: var(--hover-ground);
 }
 
 .command-menu button:disabled {
   color: var(--text-muted);
   opacity: 0.5;
+}
+
+/* The Commands button with its arrow joined on (item 241). */
+.split-button {
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.split-button .split-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split-button .split-arrow {
+  height: 100%;
+  padding: 0 7px;
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.quick-commands {
+  position: relative;
+  display: inline-flex;
+}
+
+.quick-menu {
+  right: auto;
+  left: 0;
+  min-width: 180px;
+  max-width: 360px;
+}
+
+.quick-menu .quick-command {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.quick-line {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-none {
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.quick-section {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.quick-section > button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.quick-more {
+  color: var(--text-muted);
+}
+
+/* A section's commands open beside its header. */
+.command-menu.quick-sub {
+  top: -7px;
+  left: calc(100% + 6px);
+  right: auto;
+  min-width: 180px;
+  max-width: 360px;
 }
 
 .commands-enter {

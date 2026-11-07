@@ -11,7 +11,7 @@
 // under sections (item 145, `commandGroups.ts`): a header folds, kept per project in the settings,
 // and drags and moves as a row does. A command changes section by a drag or by its form.
 
-import { type PointerEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent as KeyEvent, type PointerEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { pinDrop } from "../chat/railRules";
 import { commandDropped, groupsOf, inOrder, inSection, rowKey, sectionKey, sectionMoved, sectionOf, sectionsOf } from "./commandGroups";
 import { CopyButton } from "./CopyButton";
@@ -28,11 +28,191 @@ export function CommandsButton({ project }: { project: string }) {
   const openCommands = useHive((s) => s.openCommands);
   const closeCommands = useHive((s) => s.closeCommands);
   return (
-    <Tip text="This project's commands, to copy or run">
-      <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeCommands() : openCommands(project))}>
-        Commands
-      </button>
-    </Tip>
+    <span className="split-button">
+      <Tip text="This project's commands, to copy or run">
+        <button type="button" className="button split-main" aria-expanded={open} onClick={() => (open ? closeCommands() : openCommands(project))}>
+          Commands
+        </button>
+      </Tip>
+      <QuickCommands project={project} />
+    </span>
+  );
+}
+
+/** The menu items of `menu` the arrow keys move among: its own, not a submenu's. */
+const itemsOf = (menu: Element | null) => [...(menu?.querySelectorAll<HTMLButtonElement>(":scope > [role=menuitem], :scope > [role=none] > [role=menuitem]") ?? [])];
+
+/**
+ * The arrow joined to the Commands button (item 241, decided 2026-11-06): a menu of the project's
+ * commands, those with no section first and then a submenu for each section, so a command runs in
+ * two clicks. Picking one does what the dialog's Run does: types its line in the project's
+ * terminal, pressing Enter as the project's "Run presses Enter" says, and shows the terminal. It
+ * only runs; Copy stays in the dialog. Tab reaches the arrow, Down or Enter opens it, the arrow
+ * keys move, Right opens a section and Left leaves it, and Esc closes a section, then the menu.
+ */
+function QuickCommands({ project }: { project: string }) {
+  const commands = useHive((s) => s.notes?.[project]?.commands) ?? NO_COMMANDS;
+  const pressEnter = useHive((s) => s.notes?.[project]?.pressEnter ?? true);
+  const runCommand = useHive((s) => s.runCommand);
+  const openCommands = useHive((s) => s.openCommands);
+  const [open, setOpen] = useState(false);
+  const [section, setSection] = useState<string | null>(null);
+  // Where the keyboard goes once the menu or a section is drawn: its first item, or a section's header.
+  const [focus, setFocus] = useState<{ to: "menu" | "section" | "header"; name?: string } | null>(null);
+  const box = useRef<HTMLSpanElement>(null);
+  const arrow = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const groups = groupsOf(commands);
+
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    setSection(null);
+    if (refocus) arrow.current?.focus();
+  };
+
+  // A press outside closes it, and Esc closes a section, then the menu, before anything under it.
+  useEffect(() => {
+    if (!open) return;
+    const press = (e: MouseEvent) => {
+      if (box.current?.contains(e.target as Node)) return;
+      setOpen(false);
+      setSection(null);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      const was = section;
+      setSection(null);
+      if (was !== null) setFocus({ to: "header", name: was });
+      else {
+        setOpen(false);
+        arrow.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", press);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("mousedown", press);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [open, section]);
+
+  useEffect(() => {
+    if (focus === null || !menu.current) return;
+    if (focus.to === "menu") itemsOf(menu.current)[0]?.focus();
+    else {
+      const header = [...menu.current.querySelectorAll<HTMLButtonElement>("[aria-haspopup=menu]")].find((h) => h.dataset.section === focus.name);
+      if (focus.to === "header") header?.focus();
+      else itemsOf(header?.nextElementSibling ?? null)[0]?.focus();
+    }
+    setFocus(null);
+  }, [focus, open, section]);
+
+  const show = () => {
+    setOpen(true);
+    setFocus({ to: "menu" });
+  };
+  const run = (c: ProjectCommand) => {
+    close(false);
+    runCommand(project, c.command, pressEnter);
+  };
+  const move = (e: KeyEvent<HTMLDivElement>) => {
+    const at = e.target as HTMLElement;
+    const items = itemsOf(at.closest("[role=menu]"));
+    const i = items.indexOf(at as HTMLButtonElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    } else if (e.key === "ArrowRight" && at.dataset.section !== undefined) {
+      setSection(at.dataset.section);
+      setFocus({ to: "section", name: at.dataset.section });
+    } else if (e.key === "ArrowLeft" && section !== null && at.closest("[role=menu]") !== menu.current) {
+      setSection(null);
+      setFocus({ to: "header", name: section });
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const item = (c: ProjectCommand) => (
+    <button key={c.name} type="button" role="menuitem" className="quick-command" aria-label={`Run ${c.name}`} onClick={() => run(c)} onMouseEnter={() => setSection(null)}>
+      <span>{c.name}</span>
+      <span className="quick-line mono" aria-hidden="true">
+        {c.command}
+      </span>
+    </button>
+  );
+  return (
+    <span className="quick-commands" ref={box}>
+      <Tip text="Run one of this project's commands">
+        <button
+          ref={arrow}
+          type="button"
+          className="button split-arrow"
+          aria-label="Run a command"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => (open ? close(false) : show())}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown" && !open) {
+              e.preventDefault();
+              show();
+            }
+          }}
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      </Tip>
+      {open && (
+        <div ref={menu} className="command-menu quick-menu" role="menu" aria-label="Run a command" onKeyDown={move}>
+          {commands.length === 0 ? (
+            <>
+              <div className="quick-none" role="none">
+                No commands yet
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  close(false);
+                  openCommands(project);
+                }}
+              >
+                Open Commands
+              </button>
+            </>
+          ) : (
+            groups.map((g) =>
+              g.section === null ? (
+                g.commands.map(item)
+              ) : (
+                <div key={`section:${g.section}`} className="quick-section" role="none" onMouseEnter={() => setSection(g.section)}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-label={g.section}
+                    aria-haspopup="menu"
+                    aria-expanded={section === g.section}
+                    data-section={g.section}
+                    onClick={() => setSection(section === g.section ? null : g.section)}
+                  >
+                    {g.section}
+                    <span className="quick-more" aria-hidden="true">
+                      ›
+                    </span>
+                  </button>
+                  {section === g.section && (
+                    <div className="command-menu quick-sub" role="menu" aria-label={g.section}>
+                      {g.commands.map(item)}
+                    </div>
+                  )}
+                </div>
+              )
+            )
+          )}
+        </div>
+      )}
+    </span>
   );
 }
 
