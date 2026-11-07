@@ -157,6 +157,9 @@ pub struct Terminals {
     /// Runs as a spawn begins, to hold one on its way.
     #[cfg(test)]
     before_spawn: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs in a close between ending the terminal and forgetting it.
+    #[cfg(test)]
+    before_forget: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// A terminal's place in [`Terminals::starting`], given up however its start ends.
@@ -191,6 +194,8 @@ impl Terminals {
             starting: Mutex::new(HashSet::new()),
             #[cfg(test)]
             before_spawn: Mutex::new(None),
+            #[cfg(test)]
+            before_forget: Mutex::new(None),
         }
     }
 
@@ -344,11 +349,23 @@ impl Terminals {
     /// longer listed (item 233). Nothing to do for one not known.
     pub fn close(&self, id: impl Into<TermId>) -> io::Result<()> {
         let id = id.into();
-        if self.terms.lock().get(&id).is_none() {
+        let Some(term) = self.terms.lock().get(&id).cloned() else {
             return Ok(());
-        }
+        };
         self.end(&id)?;
-        self.terms.lock().remove(&id);
+        #[cfg(test)]
+        {
+            let hold = self.before_forget.lock().take();
+            if let Some(hold) = hold {
+                hold();
+            }
+        }
+        // Only the terminal this close ended: a Restart of the tab meanwhile put a new one there,
+        // whose shell runs and must stay listed (7b.23 review finding 4).
+        let mut terms = self.terms.lock();
+        if terms.get(&id).is_some_and(|now| Arc::ptr_eq(now, &term)) {
+            terms.remove(&id);
+        }
         Ok(())
     }
 
@@ -592,6 +609,24 @@ mod tests {
         first.join().unwrap().unwrap();
         terms.end("a").unwrap();
         terms.end("b").unwrap();
+    }
+
+    /// 7b.23 review finding 4: a Restart of the tab between a close's end and its forgetting is
+    /// not forgotten with the old one: its shell stays listed, so End and the quit check see it.
+    #[test]
+    fn a_restart_during_a_close_is_not_forgotten() {
+        let terms = terms();
+        start(&terms, "a").unwrap();
+        let again = terms.clone();
+        *terms.before_forget.lock() = Some(Box::new(move || start(&again, "a").unwrap()));
+        terms.close("a").unwrap();
+        let listed: Vec<_> = terms
+            .list()
+            .into_iter()
+            .map(|i| (i.project, i.state))
+            .collect();
+        assert_eq!(listed, [("a".to_owned(), TerminalState::Running)]);
+        terms.end("a").unwrap();
     }
 
     /// Item 95: nor is a second one made by a start that comes while the first is on its way.

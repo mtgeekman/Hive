@@ -1413,3 +1413,27 @@ fn a_permission_mode_line_after_the_last_prompt_is_the_mode() {
         "a newer prompt wins"
     );
 }
+
+/// 7b.23 review finding 5: a Skill call whose result is an error ran no fork, so the active
+/// agents pane, which lists a skill unless it is known not to have forked, leaves it out.
+#[test]
+fn a_failed_skill_call_is_known_not_to_have_forked() {
+    let line = |l: Value| serde_json::to_string(&l).unwrap();
+    let lines = vec![
+        line(prompt("p1", None, "run it")),
+        line(reply("a1", "p1", "m1", json!([skill("s1", "nope")]))),
+        line(extend(
+            envelope("user", "r1", Some("a1")),
+            json!({"message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1",
+                       "content": "Unknown skill: nope", "is_error": true}]},
+                   "sourceToolAssistantUUID": "a1"}),
+        )),
+    ];
+    let job = forward(&lines)
+        .facts()
+        .jobs
+        .into_iter()
+        .find(|j| j.id == "s1")
+        .unwrap();
+    assert_eq!((job.state.as_str(), job.forked), ("failed", Some(false)));
+}

@@ -1452,7 +1452,8 @@ impl Transcript {
                             _ => ("started", None),
                         };
                         let mut job = side_job(call, "skill", state, time, ended);
-                        job.forked = result.filter(|o| !o.is_error).map(|o| o.agent.is_some());
+                        // A failed call ran no fork (7b.23 review finding 5).
+                        job.forked = result.map(|o| !o.is_error && o.agent.is_some());
                         facts.jobs.push(job);
                     }
                 }

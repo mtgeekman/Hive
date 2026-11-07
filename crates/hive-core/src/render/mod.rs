@@ -433,11 +433,6 @@ pub struct SideJob {
     pub forked: Option<bool>,
 }
 
-/// What a Skill call ran, for its sheet (Phase 7b.3). Most skills run in the session itself:
-/// the call's result says the skill launched, and the CLI gives the model the skill's
-/// instructions in a hidden message after it. A skill whose frontmatter asks for a fork runs in
-/// a subagent of its own, and the call's result names it (`agentId`, with `status: "forked"`;
-/// 11 of 525 Skill calls in the user's transcripts, 2026-10-24).
 /// A Skill call with no result read yet, as [`crate::skill_fork::running_fork`] looks for its
 /// fork (item 240).
 #[derive(Debug, Clone, PartialEq)]
@@ -449,6 +444,11 @@ pub struct SkillWaiting {
     pub claimed: Vec<String>,
 }
 
+/// What a Skill call ran, for its sheet (Phase 7b.3). Most skills run in the session itself:
+/// the call's result says the skill launched, and the CLI gives the model the skill's
+/// instructions in a hidden message after it. A skill whose frontmatter asks for a fork runs in
+/// a subagent of its own, and the call's result names it (`agentId`, with `status: "forked"`;
+/// 11 of 525 Skill calls in the user's transcripts, 2026-10-24).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Skill {
     Forked { agent: String },

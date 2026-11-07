@@ -10,7 +10,7 @@
 //! The CLI's files: read only, never written.
 
 use std::fs;
-use std::io::{self, BufRead, BufReader};
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use serde_json::Value;
@@ -35,21 +35,20 @@ pub fn running_fork(
     skill: &str,
     called: &str,
     claimed: &[String],
-) -> io::Result<Option<String>> {
-    let Some(from) = epoch_ms(called) else {
-        return Ok(None);
-    };
+) -> Option<String> {
+    let from = epoch_ms(called)?;
     let dir = subagents_of(transcript);
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
+    // A folder that is missing or does not list is no fork found, as a file in it that does not
+    // read is passed over (7b.23 review finding 3).
+    let entries = fs::read_dir(&dir).ok()?;
     // A plugin's skill is called `plugin:name`, and its folder is `name`.
     let folder = skill.rsplit(':').next().unwrap_or(skill);
     let mut found = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
+    // A file that does not read (held by the CLI as it writes, removed mid-scan) is passed over
+    // (7b.23 review finding 3): no match leaves the sheet on the skill's turn, as before the
+    // result, and the result names the fork when it comes.
+    for entry in entries.flatten() {
+        let path = entry.path();
         let Some(agent) = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -62,13 +61,16 @@ pub fn running_fork(
             continue;
         }
         // A meta file that does not read, or that names a call, is no running fork.
-        let Ok(meta) = serde_json::from_slice::<Value>(&fs::read(&path)?) else {
+        let Some(meta) = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        else {
             continue;
         };
         if meta.get("toolUseId").is_some_and(|v| !v.is_null()) {
             continue;
         }
-        let Some(first) = first_line(&dir.join(format!("agent-{agent}.jsonl")))? else {
+        let Some(first) = first_line(&dir.join(format!("agent-{agent}.jsonl"))) else {
             continue;
         };
         let Some(at) = first
@@ -86,22 +88,19 @@ pub fn running_fork(
         }
         found.push(agent.to_owned());
     }
-    Ok(match found.as_slice() {
+    match found.as_slice() {
         [one] => Some(one.clone()),
         _ => None,
-    })
+    }
 }
 
-/// The first line of a transcript, read; `None` when it is empty or the line does not read.
-fn first_line(path: &Path) -> io::Result<Option<Value>> {
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
+/// The first line of a transcript, read; `None` when the file or the line does not read.
+fn first_line(path: &Path) -> Option<Value> {
     let mut line = String::new();
-    BufReader::new(file).read_line(&mut line)?;
-    Ok(serde_json::from_str(&line).ok())
+    BufReader::new(fs::File::open(path).ok()?)
+        .read_line(&mut line)
+        .ok()?;
+    serde_json::from_str(&line).ok()
 }
 
 /// The skill folder a fork's first message names (its last path component), if it names one.
@@ -186,7 +185,7 @@ mod tests {
             ("old", fork_meta(), first("2026-11-07T01:04:20.000Z", P47)),
         ]);
         assert_eq!(
-            running_fork(&t, "hive-probe-fork", CALLED, &[]).unwrap(),
+            running_fork(&t, "hive-probe-fork", CALLED, &[]),
             Some("ac1c".into())
         );
     }
@@ -200,7 +199,7 @@ mod tests {
             first("2026-11-07T01:04:23.000Z", "Review target: x"),
         )]);
         assert_eq!(
-            running_fork(&t, "code-review", CALLED, &[]).unwrap(),
+            running_fork(&t, "code-review", CALLED, &[]),
             Some("a8fc".into())
         );
     }
@@ -220,7 +219,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            running_fork(&t, "hive-probe-fork", CALLED, &["done".into()]).unwrap(),
+            running_fork(&t, "hive-probe-fork", CALLED, &["done".into()]),
             None
         );
     }
@@ -239,7 +238,7 @@ mod tests {
                 first("2026-11-07T01:04:21.360Z", "Review target: y"),
             ),
         ]);
-        assert_eq!(running_fork(&t, "code-review", CALLED, &[]).unwrap(), None);
+        assert_eq!(running_fork(&t, "code-review", CALLED, &[]), None);
         // Each would be found alone; the folder rule tells a plugin's skill by its name.
         let (_tmp, t) = session(&[
             (
@@ -260,8 +259,24 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            running_fork(&t, "plug:review", CALLED, &[]).unwrap(),
+            running_fork(&t, "plug:review", CALLED, &[]),
             Some("a".into())
+        );
+    }
+
+    /// 7b.23 review finding 3: a subagent file that cannot be read (held by the CLI, removed
+    /// mid-scan) is passed over, and the fork is still found.
+    #[test]
+    fn a_subagent_that_cannot_be_read_is_passed_over() {
+        let (_tmp, t) = session(&[("ac1c", fork_meta(), first("2026-11-07T01:04:21.351Z", P47))]);
+        let dir = subagents_of(&t);
+        // A meta "file" that is a folder, and a transcript that is one: neither reads.
+        fs::create_dir_all(dir.join("agent-held.meta.json")).unwrap();
+        fs::write(dir.join("agent-gone.meta.json"), fork_meta().to_string()).unwrap();
+        fs::create_dir_all(dir.join("agent-gone.jsonl")).unwrap();
+        assert_eq!(
+            running_fork(&t, "hive-probe-fork", CALLED, &[]),
+            Some("ac1c".into())
         );
     }
 
@@ -269,7 +284,7 @@ mod tests {
     fn no_subagents_folder_is_no_fork() {
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(
-            running_fork(&tmp.path().join("s.jsonl"), "x", CALLED, &[]).unwrap(),
+            running_fork(&tmp.path().join("s.jsonl"), "x", CALLED, &[]),
             None
         );
     }

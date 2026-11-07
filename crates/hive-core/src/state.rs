@@ -478,9 +478,6 @@ impl State {
         Ok(self.settings())
     }
 
-    /// Keeps the context size past which Hive suggests compacting (item 192), or `None` for
-    /// off. Refused outside [`COMPACT_ATS`]. The change holds for this run even when the file
-    /// cannot be written, which the error says.
     /// For how many minutes an ended subagent keeps its tab in the active agents pane (item 238);
     /// `None` is the default.
     pub fn set_agents_recent(&mut self, minutes: Option<u32>) -> Result<Settings, String> {
@@ -499,6 +496,9 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Keeps the context size past which Hive suggests compacting (item 192), or `None` for
+    /// off. Refused outside [`COMPACT_ATS`]. The change holds for this run even when the file
+    /// cannot be written, which the error says.
     pub fn set_compact_at(&mut self, tokens: Option<u32>) -> Result<Settings, String> {
         if let Some(tokens) = tokens
             && !COMPACT_ATS.contains(&tokens)
@@ -1990,10 +1990,7 @@ impl Window {
         let agent = match skill {
             // A fork still running, which its result has not named yet (item 240).
             Skill::Turn(turn) => match waiting
-                .map(|w| skill_fork::running_fork(&file, &w.skill, &w.called, &w.claimed))
-                .transpose()
-                .map_err(|e| e.to_string())?
-                .flatten()
+                .and_then(|w| skill_fork::running_fork(&file, &w.skill, &w.called, &w.claimed))
             {
                 Some(agent) => agent,
                 None => return Ok(SkillView::Turn(turn)),
