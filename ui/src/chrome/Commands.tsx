@@ -155,8 +155,9 @@ function QuickCommands({ project }: { project: string }) {
     e.preventDefault();
     e.stopPropagation();
   };
-  const item = (c: ProjectCommand) => (
-    <button key={c.name} type="button" role="menuitem" className="quick-command" aria-label={`Run ${c.name}`} onClick={() => run(c)} onMouseEnter={() => hoverTo(null)}>
+  // A command outside every section closes an open one; one inside a section keeps it (the user's check).
+  const item = (c: ProjectCommand, inSection: boolean) => (
+    <button key={c.name} type="button" role="menuitem" className="quick-command" aria-label={`Run ${c.name}`} onClick={() => run(c)} onMouseEnter={inSection ? undefined : () => hoverTo(null)}>
       <span>{c.name}</span>
       <span className="quick-line mono" aria-hidden="true">
         {c.command}
@@ -207,7 +208,7 @@ function QuickCommands({ project }: { project: string }) {
           ) : (
             groups.map((g) =>
               g.section === null ? (
-                g.commands.map(item)
+                g.commands.map((c) => item(c, false))
               ) : (
                 <div key={`section:${g.section}`} className="quick-section" role="none" onMouseEnter={() => hoverTo(g.section)}>
                   <button
@@ -226,7 +227,7 @@ function QuickCommands({ project }: { project: string }) {
                   </button>
                   {section === g.section && (
                     <div className="command-menu quick-sub" role="menu" aria-label={g.section}>
-                      {g.commands.map(item)}
+                      {g.commands.map((c) => item(c, true))}
                     </div>
                   )}
                 </div>

@@ -130,6 +130,24 @@ describe("the Commands button's menu (item 241)", () => {
     }
   });
 
+  test("the pointer resting on one of a section's commands keeps them open (the user's second check)", () => {
+    vi.useFakeTimers();
+    try {
+      show([cmd("free"), cmd("a", "Build")]);
+      fireEvent.click(arrow());
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Build" }).parentElement!);
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Run a" }));
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.getByRole("menu", { name: "Build" })).toBeTruthy();
+      // A command with no section, outside it, still closes it.
+      fireEvent.mouseEnter(screen.getByRole("menuitem", { name: "Run free" }));
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.queryByRole("menu", { name: "Build" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("resting on another section opens it after a moment", () => {
     vi.useFakeTimers();
     try {
