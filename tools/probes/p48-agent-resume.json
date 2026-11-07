@@ -1,0 +1,113 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "Phase 7b.24, items 245 and 246: a background agent that ends, then a SendMessage that resumes it. What the stream says of the resume: a second task_started under the same task id, a task_notification naming the SendMessage call, the SendMessage result's resumedAgentId."
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the Agent tool with run_in_background set to true to launch a general-purpose subagent with this task: 'Use no tools. Reply with the word: first'. Do not wait for the subagent. Reply with the word: launched"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "wait": {
+        "type": "system",
+        "subtype": "task_notification"
+      },
+      "timeout_ms": 180000,
+      "as": "ended1"
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r2"
+    },
+    {
+      "note": "the agent has ended; resume it with SendMessage"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the SendMessage tool to send the subagent you launched (address it by its agent id) this message: 'Use no tools. Reply with the word: second'. Do not wait for its answer. Reply with the word: sent"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r3"
+    },
+    {
+      "wait": {
+        "type": "system",
+        "subtype": "task_notification"
+      },
+      "timeout_ms": 180000,
+      "as": "ended2"
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r4"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

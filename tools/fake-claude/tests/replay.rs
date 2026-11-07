@@ -115,9 +115,9 @@ fn every_fixture_process_replays_its_recorded_output() {
     // same 28 as 2.1.305 (re-recorded 2026-10-27), p36 (added 2026-10-28), p37 (added
     // 2026-10-29), p38 and p39 (added 2026-10-30), p40, p41 and p42 (added 2026-10-31); 2.1.316:
     // the same 35 as 2.1.311 (recorded 2026-11-01) , p43, p44 and p45 (added 2026-11-01), p46 (added 2026-11-02); 2.1.318: the
-    // same 39 as 2.1.316 (recorded 2026-11-05) and p47 (added 2026-11-06). In each, p21 recorded
+    // same 39 as 2.1.316 (recorded 2026-11-05) p47 (added 2026-11-06) and p48 (added 2026-11-07). In each, p21 recorded
     // three processes and p22 two.
-    assert_eq!(replayed, 24 + 31 + 38 + 42 + 43);
+    assert_eq!(replayed, 24 + 31 + 38 + 42 + 44);
 }
 
 fn procs_in(path: &Path) -> Vec<String> {
