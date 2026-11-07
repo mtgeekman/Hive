@@ -2941,8 +2941,17 @@
   border-radius: 8px;
 }
 
+/* A group's projects set in as a project's sub-projects are, with the line on their left but
+   their full hex (item 235, decided 2026-11-06); a sub-project in a group is set in twice. */
 .rail.open .rail-block .rail-item.in-block {
-  padding-left: 10px;
+  margin-left: 26px;
+  padding-left: 6px;
+  border-left: 1px solid var(--hairline);
+  border-radius: 0 8px 8px 0;
+}
+
+.rail.open .rail-block .rail-item.in-block.sub {
+  margin-left: 52px;
 }
 
 .rail-block + .rail-block {

@@ -295,11 +295,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
             onKeyDown={(e) => onKeyDown(b.id, "group", e)}
           >
             <span className="rail-hex rail-group-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-                <path d="M7 3.5l3 1.7v3.5l-3 1.7-3-1.7V5.2z" />
-                <path d="M14 3.5l3 1.7v3.5l-3 1.7-3-1.7V5.2z" />
-                <path d="M10.5 9.8l3 1.7V15l-3 1.7-3-1.7v-3.5z" />
-              </svg>
+              <FrameIcon />
             </span>
             {state && <span className={`rail-mark${needs > 0 ? " waiting" : ""}${busy && needs === 0 ? " pulse" : ""}`} aria-hidden="true" />}
             {open && (
@@ -440,6 +436,35 @@ export function pinRows(group: Element | null): HTMLElement[] {
 }
 
 /** Rename and Place, in both the rail's and the Hive view's menus (items 179, 178). */
+/** A pointy-topped hex `w` wide centred on (`cx`, `cy`), as an SVG path. */
+function hexPath(cx: number, cy: number, w: number): string {
+  const r = w / Math.sqrt(3);
+  const h = w / 2;
+  const p = (x: number, y: number) => `${+x.toFixed(2)} ${+y.toFixed(2)}`;
+  return `M${p(cx, cy - r)}L${p(cx + h, cy - r / 2)}L${p(cx + h, cy + r / 2)}L${p(cx, cy + r)}L${p(cx - h, cy + r / 2)}L${p(cx - h, cy - r / 2)}Z`;
+}
+
+/** The comb in a group's frame: two rows of four, the second set half a hex to the right (item 234). */
+const COMB_W = 4.4;
+const COMB = [0, 1].flatMap((row) =>
+  [0, 1, 2, 3].map((i) => hexPath(6.3 + i * COMB_W + row * (COMB_W / 2), 10.5 + row * (1.5 * (COMB_W / Math.sqrt(3))), COMB_W)),
+).join("");
+
+/**
+ * A group's icon (item 234, the user's ask, 2026-11-06): a Langstroth hive's frame of comb. The
+ * top bar runs past the frame's sides as the lugs a frame hangs by, which is what makes it read
+ * as a frame and not a box. Wider than tall, so the comb stays clear at the rail's size.
+ */
+export function FrameIcon() {
+  return (
+    <svg width="28" height="22" viewBox="0 0 28 22" fill="none" stroke="currentColor" strokeLinejoin="round" strokeLinecap="round">
+      <path d="M1 3H27" strokeWidth="1.8" />
+      <path d="M3 3V19.5H25V3" strokeWidth="1.3" />
+      <path d={COMB} strokeWidth="1" />
+    </svg>
+  );
+}
+
 export function ProjectItems({ project, sub, first, onDone }: { project: string; sub: boolean; first: boolean; onDone: () => void }) {
   const openProjectDialog = useHive((s) => s.openProjectDialog);
   return (
