@@ -120,6 +120,11 @@ describe("the 7b.23 review's fixes for terminal tabs", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(within(dock()).getByRole("alertdialog")).toBeTruthy();
     act(() => useHive.setState({ settingsOpen: false }));
+    // The Commands dialog over it, third round: the dialog's.
+    act(() => useHive.setState({ commandsOpen: PROJECT }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(within(dock()).getByRole("alertdialog")).toBeTruthy();
+    act(() => useHive.setState({ commandsOpen: null }));
     // A hidden dock's question takes no key.
     act(() => useHive.getState().setDockOpen(false));
     const seen: string[] = [];
