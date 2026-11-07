@@ -582,7 +582,12 @@ spendLimits: SpendLimits,
  * Since version 18 (item 238): for how many minutes an ended subagent keeps its tab in the
  * active agents pane ([`AGENTS_RECENTS`]); `None` is [`AGENTS_RECENT_DEFAULT`].
  */
-agentsRecent: number | null, };
+agentsRecent: number | null, 
+/**
+ * Since version 19 (item 243): the shell a new terminal tab runs (`pwsh`, `bash`, ...);
+ * `None`, or one not found on this machine, is the platform's default.
+ */
+defaultShell: string | null, };
 
 export type LinkClick = "preview" | "browser";
 
@@ -656,7 +661,12 @@ export type ProjectCommand = { name: string, command: string, description: strin
  * none for a command at the top, under no header. A section is only this name on its
  * commands, so one with no commands left is gone.
  */
-section?: string, };
+section?: string, 
+/**
+ * The shell it needs (version 5, item 243): Run sends it to a tab running that shell, or
+ * opens one; none runs it in the tab shown. One of [`hive_platform::SHELL_IDS`].
+ */
+shell?: string, };
 
 export type Search = { hits: Array<SearchHit>, total: number, 
 /**
@@ -1524,7 +1534,21 @@ tab: number,
 /**
  * The shell's program name, without its folder (`pwsh.exe`).
  */
-shell: string, state: TerminalState, };
+shell: string, 
+/**
+ * Which shell it is, as [`ShellChoice::id`] names it (item 243).
+ */
+shellId: string, state: TerminalState, };
+
+export type ShellChoice = { 
+/**
+ * `pwsh`, `powershell`, `bash`, `cmd`, or `sh` off Windows.
+ */
+id: string, 
+/**
+ * `PowerShell 7`, `Windows PowerShell`, `Git Bash`, `Command Prompt`.
+ */
+label: string, };
 
 export type TerminalState = { "kind": "running" } | { "kind": "exited", code: number | null, };
 

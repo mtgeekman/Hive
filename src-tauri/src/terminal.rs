@@ -23,7 +23,7 @@ pub fn start(app: &AppHandle) -> Terminals {
     let on_state: OnState = Arc::new(move |info: TerminalInfo| {
         let _ = app.emit(STATE_EVENT, info);
     });
-    Terminals::new(hive_platform::default_shell(), on_state)
+    Terminals::with_shells(hive_platform::shells(), on_state)
 }
 
 /// Sends what the terminal prints to the UI's channel.
@@ -46,26 +46,44 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())
 }
 
-/// Starts the project's terminal in `cwd` (the user asked for it: pillar 2 never starts one).
+/// Starts the project's terminal in `cwd` (the user asked for it: pillar 2 never starts one),
+/// running `shell` (item 243), or the default with none.
 #[tauri::command]
 pub async fn terminal_start(
     hive: State<'_, Arc<Hive>>,
     project: String,
     tab: u32,
+    shell: Option<String>,
     cwd: String,
-    cols: u16,
-    rows: u16,
+    size: Cells,
     output: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
     blocking(&hive, move |t| {
-        t.start(
+        t.start_in(
             (project.as_str(), tab),
+            shell.as_deref(),
             Path::new(&cwd),
-            Size { cols, rows },
+            Size {
+                cols: size.cols,
+                rows: size.rows,
+            },
             sink(output),
         )
     })
     .await
+}
+
+/// A terminal's size as the UI sends it, in character cells.
+#[derive(serde::Deserialize)]
+pub struct Cells {
+    cols: u16,
+    rows: u16,
+}
+
+/// The shells a tab may run on this machine, the default first (item 243).
+#[tauri::command]
+pub fn terminal_shells(hive: State<'_, Arc<Hive>>) -> Vec<hive_core::terminal::ShellChoice> {
+    hive.terminals().shells()
 }
 
 /// Sends the project's terminal output, from what it kept onward, to a new channel: a UI that

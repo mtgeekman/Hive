@@ -13,7 +13,7 @@ import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, R
 import { effortLabel, effortLevels, MODES } from "../chat/live";
 import { AGENTS_RECENT_DEFAULT, AGENTS_RECENT_MAX, AGENTS_RECENT_MIN, CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
 import { errorText, ipc } from "../ipc";
-import { useHive } from "../store";
+import { defaultShell, useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
 import "./settings.css";
 
@@ -50,6 +50,27 @@ export function widthWords(share: number): string {
  * already uses, and the reason shows under the row. While it listens, every key stops here (Esc
  * cancels; Tab leaves), so none reaches the window's own keys.
  */
+/** The shell + opens a new terminal tab in (item 243); the arrow beside + opens any shell found. */
+function DefaultShellRow() {
+  const shells = useHive((s) => s.shells);
+  const chosen = useHive((s) => defaultShell(s));
+  const setDefaultShell = useHive((s) => s.setDefaultShell);
+  if (shells.length === 0) return null;
+  return (
+    <label className="settings-row">
+      <span>New terminals run</span>
+      <select value={chosen ?? ""} onChange={(e) => void setDefaultShell(e.target.value === "" ? null : e.target.value)}>
+        <option value="">{shells[0]!.label} (the default)</option>
+        {shells.slice(1).map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function TerminalKeyRow() {
   const combo = useHive((s) => terminalKey(s.settings));
   const chosen = useHive((s) => s.settings?.terminalKey ?? null);
@@ -577,6 +598,7 @@ export function SettingsPage() {
         <section className="settings-section" aria-labelledby="settings-terminal">
           <h2 id="settings-terminal">Terminal</h2>
           <TerminalKeyRow />
+          <DefaultShellRow />
         </section>
 
         <section className="settings-section" aria-labelledby="settings-projects">

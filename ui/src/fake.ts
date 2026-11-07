@@ -745,6 +745,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       chatWidth: null,
       compactAt: null,
       agentsRecent: null,
+      defaultShell: null,
       defaultMode: null,
       spendLimits: { day: null, week: null, month: null },
       artifacts: false,
@@ -804,6 +805,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     terminalBusy: terminal.terminalBusy,
     terminals: terminal.terminals,
     onTerminalState: terminal.onTerminalState,
+    terminalShells: terminal.terminalShells,
 
     async overview() {
       fake.calls.push("overview");
@@ -1115,6 +1117,7 @@ export function createFake(options: FakeOptions = {}): Fake {
         command: c.command.trim(),
         description: c.description.trim(),
         ...(c.section?.trim() ? { section: c.section.trim() } : {}),
+        ...(c.shell?.trim() ? { shell: c.shell.trim() } : {}),
       }));
       for (const c of kept) {
         if (!c.name) throw "a command needs a name";
@@ -1196,6 +1199,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async flashWindow() {
       fake.calls.push("flashWindow");
+    },
+    async setDefaultShell(shell) {
+      fake.calls.push(`setDefaultShell ${shell}`);
+      fake.settingsState = { ...fake.settingsState, version: 19, defaultShell: shell };
+      return fake.settingsState;
     },
     async setAgentsRecent(minutes) {
       fake.calls.push(`setAgentsRecent ${minutes}`);

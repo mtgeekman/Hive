@@ -30,7 +30,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const NOTES_VERSION: u32 = 4;
+pub const NOTES_VERSION: u32 = 5;
 const FILE: &str = "notes.json";
 /// The longest note kept, in characters: far past a page of notes, short of a pasted log.
 pub const NOTE_MAX_CHARS: usize = 100_000;
@@ -96,6 +96,11 @@ pub struct ProjectCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub section: Option<String>,
+    /// The shell it needs (version 5, item 243): Run sends it to a tab running that shell, or
+    /// opens one; none runs it in the tab shown. One of [`hive_platform::SHELL_IDS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub shell: Option<String>,
 }
 
 /// Whether a character in a command line is one the user cannot see as the shell will get it:
@@ -203,7 +208,20 @@ pub fn check_command(
         command: command.to_owned(),
         description: description.to_owned(),
         section: None,
+        shell: None,
     })
+}
+
+/// A command's shell as kept: none when empty, else one Hive knows (item 243).
+pub fn check_shell(shell: Option<&str>) -> Result<Option<String>, String> {
+    match shell.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(id) if hive_platform::SHELL_IDS.contains(&id) => Ok(Some(id.to_owned())),
+        Some(id) => Err(format!(
+            "{id} is not a shell Hive runs (one of {})",
+            hive_platform::SHELL_IDS.join(", ")
+        )),
+    }
 }
 
 /// A section's name as kept: trimmed, and none when empty, one line within its length, holding
@@ -330,6 +348,7 @@ impl NotesStore {
                     check_command(&c.name, &c.command, &c.description)?
                 };
                 checked.section = check_section(c.section.as_deref().unwrap_or(""))?;
+                checked.shell = check_shell(c.shell.as_deref())?;
                 checked
             };
             if checked.iter().any(|kept| kept.name == c.name) {
@@ -479,6 +498,7 @@ mod tests {
             command: line.into(),
             description: String::new(),
             section: None,
+            shell: None,
         }
     }
 
@@ -495,7 +515,7 @@ mod tests {
             .keep_commands("E:\\a", vec![command("test", "cargo test")], false)
             .unwrap();
         let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 4"), "{text}");
+        assert!(text.contains("\"version\": 5"), "{text}");
     }
 
     #[test]
@@ -606,6 +626,33 @@ mod tests {
         );
     }
 
+    /// Item 243: a command may name the shell it needs; one Hive does not run is refused, and an
+    /// empty one is none. A command from version 4 reads with none, and none is not written.
+    #[test]
+    fn a_commands_shell_is_checked_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = NotesStore::load(dir.path());
+        let with = |shell: &str| ProjectCommand {
+            shell: Some(shell.into()),
+            ..command("t", "ls -la")
+        };
+        let kept = store
+            .keep_commands("E:\\p", vec![with(" bash ")], true)
+            .unwrap();
+        assert_eq!(kept.commands[0].shell.as_deref(), Some("bash"));
+        let kept = store.keep_commands("E:\\p", vec![with("")], true).unwrap();
+        assert_eq!(kept.commands[0].shell, None);
+        assert!(
+            store
+                .keep_commands("E:\\p", vec![with("zsh")], true)
+                .is_err()
+        );
+        let json = serde_json::to_string(&command("t", "x")).unwrap();
+        assert!(!json.contains("shell"), "{json}");
+        let old: ProjectCommand = serde_json::from_str(r#"{"name": "t", "command": "x"}"#).unwrap();
+        assert_eq!(old.shell, None);
+    }
+
     /// Item 74: a command already stored that the check now refuses blocks nothing else.
     #[test]
     fn a_stored_command_the_check_refuses_does_not_block_the_rest() {
@@ -690,6 +737,7 @@ mod tests {
                 command: "cargo test".into(),
                 description: "Runs the tests.".into(),
                 section: None,
+                shell: None,
             })
         );
         assert!(check_command("", "x", "").is_err());
@@ -728,7 +776,7 @@ mod tests {
         assert_eq!(again.all()["E:\\a"], wiki);
         assert_eq!(notice, None);
         let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 4"), "{text}");
+        assert!(text.contains("\"version\": 5"), "{text}");
     }
 
     #[test]

@@ -293,6 +293,7 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
             let mut command =
                 check_command(text("name")?, text("command")?, description.unwrap_or(""))?;
             command.section = check_section(section.unwrap_or(""))?;
+            command.shell = crate::notes::check_shell(args.get("shell").and_then(Value::as_str))?;
             ProjectTool::ProposeCommand {
                 command,
                 keep_section: section.is_none(),
@@ -417,14 +418,14 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
             name,
             before,
             after,
-        } if now.commands.iter().find(|c| &c.name == name) == before.as_ref() => {
+        } if now.commands.iter().find(|c| &c.name == name) == before.as_deref() => {
             let mut commands = now.commands.clone();
             match (commands.iter().position(|c| &c.name == name), after) {
-                (Some(at), Some(changed)) => commands[at] = changed.clone(),
+                (Some(at), Some(changed)) => commands[at] = (**changed).clone(),
                 (Some(at), None) => {
                     commands.remove(at);
                 }
-                (None, Some(added)) => commands.push(added.clone()),
+                (None, Some(added)) => commands.push((**added).clone()),
                 (None, None) => {}
             }
             store.keep_commands(project, commands, now.press_enter)
@@ -558,6 +559,7 @@ fn tools() -> Value {
                     "command": {"type": "string", "description": "The command line, one line."},
                     "description": {"type": "string", "description": "What it is for, and when to run it."},
                     "section": {"type": "string", "description": "The section it shows under; empty for none."},
+                    "shell": {"type": "string", "enum": ["pwsh", "powershell", "bash", "cmd"], "description": "The shell the command line is written for, when it needs one (pwsh PowerShell 7, powershell Windows PowerShell, bash Git Bash, cmd Command Prompt); leave it out for any."},
                 },
                 "required": ["name", "command"],
             },
@@ -1038,6 +1040,7 @@ mod tests {
             command: line.into(),
             description: description.into(),
             section: None,
+            shell: None,
         }
     }
 
@@ -1066,6 +1069,25 @@ mod tests {
                 }
             }
         );
+        // A shell named is kept (item 243); one Hive does not run is refused.
+        let Handled::Call {
+            tool: ProjectTool::ProposeCommand { command, .. },
+            ..
+        } = call(
+            "propose_command",
+            json!({"name": "t", "command": "x", "shell": "bash"}),
+        )
+        else {
+            panic!("not a proposal");
+        };
+        assert_eq!(command.shell.as_deref(), Some("bash"));
+        assert!(!matches!(
+            call(
+                "propose_command",
+                json!({"name": "t", "command": "x", "shell": "fish"})
+            ),
+            Handled::Call { .. }
+        ));
         // A section named is kept trimmed; an empty one takes the command out of any.
         let Handled::Call { tool, .. } = call(
             "propose_command",
@@ -1154,14 +1176,14 @@ mod tests {
         let add = Proposed::Command {
             name: "test".into(),
             before: None,
-            after: Some(cmd("test", "cargo test", "")),
+            after: Some(Box::new(cmd("test", "cargo test", ""))),
         };
         let added = settle(&mut store, "E:\\m", &add, true);
         assert_eq!(told(&added), "The user accepted: the commands are saved.");
         let change = Proposed::Command {
             name: "build".into(),
-            before: Some(cmd("build", "cargo build", "")),
-            after: Some(cmd("build", "cargo build --release", "")),
+            before: Some(Box::new(cmd("build", "cargo build", ""))),
+            after: Some(Box::new(cmd("build", "cargo build --release", ""))),
         };
         settle(&mut store, "E:\\m", &change, true);
         assert_eq!(
@@ -1180,7 +1202,7 @@ mod tests {
         assert!(stale.problem.is_some() && stale.saved.is_none());
         let remove = Proposed::Command {
             name: "test".into(),
-            before: Some(cmd("test", "cargo test", "")),
+            before: Some(Box::new(cmd("test", "cargo test", ""))),
             after: None,
         };
         assert!(!told(&settle(&mut store, "E:\\m", &remove, false)).contains("accepted"));

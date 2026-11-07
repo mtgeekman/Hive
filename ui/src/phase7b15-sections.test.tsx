@@ -225,7 +225,7 @@ describe("the dialog", () => {
     const box = await dialog();
     fireEvent.click(within(box).getByRole("button", { name: "Add command" }));
     const form = within(box).getByRole("form", { name: "New command" });
-    expect([...form.querySelectorAll("option")].map((o) => o.value)).toEqual(["Build", "Test"]);
+    expect([...form.querySelectorAll("datalist option")].map((o) => o.value)).toEqual(["Build", "Test"]);
     fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "ship" } });
     fireEvent.change(within(form).getByLabelText("Command line"), { target: { value: "npm run ship" } });
     fireEvent.change(within(form).getByLabelText("Section"), { target: { value: " Ship " } });

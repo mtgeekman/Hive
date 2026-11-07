@@ -315,7 +315,11 @@ export interface Ipc {
    * Starts a project's terminal in `cwd` (the user asked: a view switch never starts one); its
    * output goes to `output`. Refused while one runs; an ended one is replaced.
    */
-  terminalStart(project: string, tab: number, cwd: string, cols: number, rows: number, output: TerminalOutput): Promise<void>;
+  /** `shell` names one of `terminalShells` (item 243); null is the default. */
+  terminalStart(project: string, tab: number, shell: string | null, cwd: string, cols: number, rows: number, output: TerminalOutput): Promise<void>;
+  /** The shells a tab may run on this machine, the default first (item 243). */
+  terminalShells(): Promise<import("./generated/core").ShellChoice[]>;
+  setDefaultShell(shell: string | null): Promise<Settings>;
   /**
    * Sends a terminal's output, from what the shell kept, to `output` instead (after a reload);
    * answers how many bytes of kept output it replayed first.
@@ -507,8 +511,10 @@ export const tauriIpc: Ipc = {
   setParent: (key, parent) => invoke("set_parent", { key, parent }),
   userMessages: (session) => invoke("user_messages", { session }),
   quit: () => invoke("quit"),
-  terminalStart: (project, tab, cwd, cols, rows, output) =>
-    invoke("terminal_start", { project, tab, cwd, cols, rows, output: outputChannel(output) }),
+  terminalStart: (project, tab, shell, cwd, cols, rows, output) =>
+    invoke("terminal_start", { project, tab, shell, cwd, size: { cols, rows }, output: outputChannel(output) }),
+  terminalShells: () => invoke("terminal_shells"),
+  setDefaultShell: (shell) => invoke("set_default_shell", { shell }),
   terminalAttach: (project, tab, output) => invoke("terminal_attach", { project, tab, output: outputChannel(output) }),
   terminalWrite: (project, tab, data) => invoke("terminal_write", { project, tab, data }),
   terminalRun: (project, tab, data) => invoke("terminal_run", { project, tab, data }),

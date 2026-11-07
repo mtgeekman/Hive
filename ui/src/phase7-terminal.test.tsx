@@ -145,7 +145,8 @@ describe("the terminal dock", () => {
 
     expect(calls("terminalStart")).toEqual([`terminalStart ${key("cinder")} ${key("cinder")} 100x20`]);
     await waitFor(() => expect(shown.written).toContain(`PS ${key("cinder")}> `));
-    expect(within(dock()).getByText(/pwsh\.exe/)).toBeDefined();
+    // The shell by its name (item 243 changed it from the program, pwsh.exe).
+    expect(within(dock()).getByText(/PowerShell 7/)).toBeDefined();
     expect(within(dock()).getByText(/running/)).toBeDefined();
     expect(shown.focused).toBeGreaterThan(0);
   });

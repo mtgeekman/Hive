@@ -415,6 +415,13 @@ pub async fn skill_findings(
         .await?
 }
 
+/// Keeps the shell a new terminal tab runs (item 243); `None` for the platform's default.
+#[tauri::command]
+pub async fn set_default_shell(hive: Hold<'_>, shell: Option<String>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_default_shell(shell))
+        .await?
+}
+
 /// Keeps how many minutes an ended subagent keeps its tab in the active agents pane (item 238);
 /// `None` for the default.
 #[tauri::command]

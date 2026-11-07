@@ -179,3 +179,30 @@ fn the_resumes_row_names_the_agents_call() {
         ]
     );
 }
+
+/// Item 243: the shell a new terminal tab runs is kept across a restart, and only one Hive runs.
+#[test]
+fn the_default_shell_is_kept_and_checked() {
+    use hive_core::claude_paths::ClaudeRoot;
+    use hive_core::state::State;
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    let root = ClaudeRoot::at(tmp.path().join("claude"));
+    let dir = tmp.path().join("Hive");
+    let mut state = State::open(root.clone(), &dir);
+    assert_eq!(state.settings().default_shell, None);
+    assert!(state.set_default_shell(Some("fish".into())).is_err());
+    assert_eq!(
+        state
+            .set_default_shell(Some("bash".into()))
+            .unwrap()
+            .default_shell
+            .as_deref(),
+        Some("bash")
+    );
+    assert_eq!(
+        State::open(root, &dir).settings().default_shell.as_deref(),
+        Some("bash")
+    );
+    assert_eq!(state.set_default_shell(None).unwrap().default_shell, None);
+}

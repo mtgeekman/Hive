@@ -430,8 +430,8 @@ pub enum Proposed {
     /// The command of this name (item 44): none before is a new one, none after removes it.
     Command {
         name: String,
-        before: Option<crate::notes::ProjectCommand>,
-        after: Option<crate::notes::ProjectCommand>,
+        before: Option<Box<crate::notes::ProjectCommand>>,
+        after: Option<Box<crate::notes::ProjectCommand>>,
     },
     /// Text of a CLAUDE.md (item 161): `what` of `file`, which reads `before` at byte `start`, or
     /// all of it when `whole`. Accepted, it goes to the editor unsaved; only the user's Save writes

@@ -4,13 +4,16 @@
 // the dock's key (Ctrl+` unless the settings page chose another) when the project has none, or a
 // command's Run in terminal (Phase 7b.7) when none runs. A project's dock holds tabs, each a shell
 // of its own (item 233, decided 2026-11-06): a Run goes to the tab shown, at most eight, none kept
-// across a restart, and closing one asks first only while its shell runs a command.
+// across a restart, and closing one asks first only while its shell runs a command. A tab runs a
+// shell of the user's choice (item 243, decided 2026-11-07): + opens one in the default the
+// Settings page sets, the arrow beside it in any shell found, and each tab shows its shell's short
+// name in that shell's colour.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import type { TerminalInfo } from "../generated/core";
 import { errorText, ipc } from "../ipc";
-import { DOCK_MIN, projectFolder, projectName, TERM_TABS_MAX, termTabsOf, useHive } from "../store";
+import { DOCK_MIN, projectFolder, projectName, shellOfTab, shellShort, shellToStart, TERM_TABS_MAX, termTabsOf, useHive } from "../store";
 import { keyLabel, terminalKey } from "./shortcut";
 import { attach, fit, focus, forget, hide, NO_WEBGL, run as runLine, show, start } from "./terminals";
 import "./terminal.css";
@@ -22,15 +25,84 @@ function stateLabel(info: TerminalInfo | undefined): string {
 }
 
 /** Starts one of the project's terminals in `host` and gives it the keys; why it could not, or null. */
-async function launch(project: string, tab: number, cwd: string, host: HTMLElement): Promise<string | null> {
+async function launch(project: string, tab: number, shell: string | null, cwd: string, host: HTMLElement): Promise<string | null> {
   try {
     if (!(await show(project, tab, host))) return NO_WEBGL;
-    await start(project, tab, cwd);
+    await start(project, tab, shell, cwd);
     await focus(project, tab);
     return null;
   } catch (e) {
     return errorText(e);
   }
+}
+
+/**
+ * The arrow beside +: a menu of the shells found, each opening a new tab in it (item 243). Esc
+ * closes it before anything under it sees the key, as the Commands quick menu does.
+ */
+function ShellMenu({ project }: { project: string }) {
+  const shells = useHive((s) => s.shells);
+  const addTermTab = useHive((s) => s.addTermTab);
+  const setQuickMenu = useHive((s) => s.setQuickMenu);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const arrow = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    setQuickMenu(open);
+    if (!open) return;
+    box.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Taken: App's Esc, which would stop a turn or leave the session, passes a prevented key by.
+      e.preventDefault();
+      setOpen(false);
+      arrow.current?.focus();
+    };
+    const away = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("pointerdown", away, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("pointerdown", away, true);
+      setQuickMenu(false);
+    };
+  }, [open, setQuickMenu]);
+  const move = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const items = [...(box.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    e.preventDefault();
+  };
+  return (
+    <span className="shell-menu" ref={box}>
+      <Tip text="A new terminal in another shell">
+        <button ref={arrow} type="button" className="terminal-tab-add split-arrow" aria-label="New terminal in a shell" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+          ▾
+        </button>
+      </Tip>
+      {open && (
+        <div className="shell-menu-list" role="menu" aria-label="Shells" onKeyDown={move}>
+          {shells.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="menuitem"
+              className={`shell-${s.id}`}
+              onClick={() => {
+                setOpen(false);
+                addTermTab(project, s.id);
+              }}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
 }
 
 export function TerminalDock({ project }: { project: string }) {
@@ -42,6 +114,10 @@ export function TerminalDock({ project }: { project: string }) {
   const addTermTab = useHive((s) => s.addTermTab);
   const showTermTab = useHive((s) => s.showTermTab);
   const closeTermTab = useHive((s) => s.closeTermTab);
+  const shells = useHive((s) => s.shells);
+  // What a tab's shell reads: its tabs and terminals (above), the shells found and the default.
+  useHive((s) => s.settings?.defaultShell);
+  const tabShell = (t: number) => shellOfTab(useHive.getState(), project, t);
   // The tab whose close waits for the user's word: its shell runs a command. Asked only while that
   // tab is still in the strip (7b.23 review finding 10).
   const [closing, setClosing] = useState<number | null>(null);
@@ -105,7 +181,7 @@ export function TerminalDock({ project }: { project: string }) {
   const begin = useCallback(async () => {
     const el = host.current;
     if (cwd === null || !el) return null;
-    let problem = await launch(project, tab, cwd, el);
+    let problem = await launch(project, tab, shellToStart(useHive.getState(), project, tab), cwd, el);
     if (problem !== null && problem !== NO_WEBGL) {
       const runs = await ipc()
         .terminals()
@@ -242,9 +318,9 @@ export function TerminalDock({ project }: { project: string }) {
               const state = terminals?.[t]?.state.kind;
               return (
                 <span key={t} className={`terminal-tab${t === tab ? " shown" : ""}`}>
-                  <button type="button" role="tab" aria-selected={t === tab} aria-label={`Terminal ${i + 1}`} onClick={() => showTermTab(project, t)}>
+                  <button type="button" role="tab" className={`shell-${tabShell(t) ?? "none"}`} aria-selected={t === tab} aria-label={`Terminal ${i + 1}`} title={shells.find((s) => s.id === tabShell(t))?.label} onClick={() => showTermTab(project, t)}>
                     <span className={`terminal-dot ${state === "running" ? "running" : state ? "ended" : "none"}`} aria-hidden="true" />
-                    {i + 1}
+                    {shellShort(tabShell(t))} {i + 1}
                   </button>
                   {tabs.tabs.length > 1 && (
                     <Tip text="Close this terminal; its shell ends">
@@ -261,11 +337,12 @@ export function TerminalDock({ project }: { project: string }) {
                 +
               </button>
             </Tip>
+            {shells.length > 1 && tabs.tabs.length < TERM_TABS_MAX && <ShellMenu project={project} />}
           </span>
         )}
         <span className="terminal-where">
           {name}
-          {info && <span className="terminal-shell"> · {info.shell}</span>}
+          {info && <span className="terminal-shell"> · {shells.find((s) => s.id === info.shellId)?.label ?? info.shell}</span>}
           <span className="terminal-state"> · {state}</span>
         </span>
         <span className="terminal-actions">

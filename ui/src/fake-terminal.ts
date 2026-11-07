@@ -2,14 +2,24 @@
 // line, enough for the UI tests and the browser preview. `exit` ends it with code 0, `exit N`
 // with N; End ends it with code 127, a stand-in (portable-pty's Windows killer makes it 1).
 
-import type { TerminalInfo } from "./generated/core";
+import type { ShellChoice, TerminalInfo } from "./generated/core";
 import type { TerminalOutput, Unsubscribe } from "./ipc";
+
+/** The shells the fake finds (item 243), the default first, and each one's program. */
+export const FAKE_SHELLS: ShellChoice[] = [
+  { id: "pwsh", label: "PowerShell 7" },
+  { id: "powershell", label: "Windows PowerShell" },
+  { id: "bash", label: "Git Bash" },
+  { id: "cmd", label: "Command Prompt" },
+];
+const PROGRAMS: Record<string, string> = { pwsh: "pwsh.exe", powershell: "powershell.exe", bash: "bash.exe", cmd: "cmd.exe" };
 
 /** A terminal's key and its name in the call log: `project` for tab 0, as before tabs (item 233). */
 const at = (project: string, tab: number) => (tab === 0 ? project : `${project}#${tab}`);
 
 export type FakeTerminals = {
-  terminalStart(project: string, tab: number, cwd: string, cols: number, rows: number, output: TerminalOutput): Promise<void>;
+  terminalStart(project: string, tab: number, shell: string | null, cwd: string, cols: number, rows: number, output: TerminalOutput): Promise<void>;
+  terminalShells(): Promise<ShellChoice[]>;
   terminalAttach(project: string, tab: number, output: TerminalOutput): Promise<number>;
   terminalWrite(project: string, tab: number, data: string): Promise<void>;
   terminalRun(project: string, tab: number, data: string): Promise<void>;
@@ -76,11 +86,11 @@ export function createFakeTerminals(options: { calls: string[]; listenGate?: Pro
 
   const fake: FakeTerminals = {
     hold: false,
-    async terminalStart(project, tab, cwd, cols, rows, output) {
-      calls.push(`terminalStart ${at(project, tab)} ${cwd} ${cols}x${rows}`);
+    async terminalStart(project, tab, shell, cwd, cols, rows, output) {
+      calls.push(`terminalStart ${at(project, tab)}${shell === null ? "" : ` ${shell}`} ${cwd} ${cols}x${rows}`);
       if (terms.get(at(project, tab))?.info.state.kind === "running") throw "this terminal already runs";
       const term: Term = {
-        info: { project, tab, shell: "pwsh.exe", state: { kind: "running" } },
+        info: { project, tab, shell: PROGRAMS[shell ?? "pwsh"] ?? "pwsh.exe", shellId: shell ?? "pwsh", state: { kind: "running" } },
         output,
         kept: "",
         line: "",
@@ -89,6 +99,9 @@ export function createFakeTerminals(options: { calls: string[]; listenGate?: Pro
       terms.set(at(project, tab), term);
       emit(term);
       prompt(term);
+    },
+    async terminalShells() {
+      return FAKE_SHELLS;
     },
     async terminalAttach(project, tab, output) {
       calls.push(`terminalAttach ${at(project, tab)}`);
@@ -179,7 +192,7 @@ export function createFakeTerminals(options: { calls: string[]; listenGate?: Pro
     },
     seed(project, kept, tab = 0) {
       terms.set(at(project, tab), {
-        info: { project, tab, shell: "pwsh.exe", state: { kind: "running" } },
+        info: { project, tab, shell: "pwsh.exe", shellId: "pwsh", state: { kind: "running" } },
         output: null,
         kept,
         line: "",

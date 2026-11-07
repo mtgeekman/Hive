@@ -135,6 +135,68 @@
   cursor: default;
 }
 
+/* A tab's shell (item 243): its short name in the shell's colour, so a bash tab reads apart from a
+   PowerShell one at a glance. Dimmed on a tab not shown, as the tab's own text is. */
+.terminal-tabs .shell-pwsh,
+.shell-menu-list .shell-pwsh {
+  --shell: var(--blue);
+}
+.terminal-tabs .shell-powershell,
+.shell-menu-list .shell-powershell {
+  --shell: var(--blue-text);
+}
+.terminal-tabs .shell-bash,
+.shell-menu-list .shell-bash {
+  --shell: var(--green);
+}
+.terminal-tabs .shell-cmd,
+.shell-menu-list .shell-cmd {
+  --shell: var(--text-faint);
+}
+.terminal-tab [role="tab"] {
+  color: color-mix(in srgb, var(--shell, var(--text-muted)) 70%, var(--text-muted));
+}
+.terminal-tab.shown [role="tab"] {
+  color: var(--shell, var(--text));
+}
+
+/* The arrow beside + and the shells it lists. */
+.shell-menu {
+  position: relative;
+  display: inline-flex;
+}
+.shell-menu .split-arrow {
+  padding: 2px 4px;
+}
+.shell-menu-list {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 8px;
+  background: var(--panel-raised);
+}
+.shell-menu-list [role="menuitem"] {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--shell, var(--text));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.shell-menu-list [role="menuitem"]:hover,
+.shell-menu-list [role="menuitem"]:focus-visible {
+  background: var(--hover-ground);
+  outline: none;
+}
+
 /* Closing a tab whose shell runs a command waits for the user's word. */
 .terminal-confirm {
   display: flex;

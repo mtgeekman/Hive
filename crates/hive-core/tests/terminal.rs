@@ -1,5 +1,6 @@
 //! The projects' terminals on a real shell: PowerShell on Windows (without the user's profile)
-//! and `sh` elsewhere, so these run on Linux CI too. Never the Claude CLI.
+//! and `sh` elsewhere, so these run on Linux CI too, and on Windows each other shell found (item
+//! 243: Git Bash, Command Prompt). Never the Claude CLI.
 //!
 //! The console program a terminal runs is this test binary again, filtered to [`role`] with a
 //! role named after `--skip` (libtest takes any number of skip filters, and these match no
@@ -641,4 +642,95 @@ fn a_tab_runs_a_command_only_with_a_program_below_its_shell() {
     terms.close(("p", 1)).unwrap();
     assert!(!terms.runs_command(("p", 1)));
     terms.end("p").unwrap();
+}
+
+/// Item 243: each shell found runs in a tab of its own, and Run clears a line left at its prompt
+/// with its own keys (Esc for PowerShell and Command Prompt, Ctrl+E and Ctrl+U for bash).
+#[test]
+fn run_clears_a_line_left_at_the_prompt_in_every_shell_found() {
+    if hive_platform::console_programs(std::process::id()).is_err() {
+        return;
+    }
+    let mut shells = hive_platform::shells();
+    for shell in &mut shells {
+        if matches!(shell.id.as_str(), "pwsh" | "powershell") {
+            shell.args.push("-NoProfile".into());
+        }
+        if shell.id == "bash" {
+            // Without the user's own bash profile, as PowerShell runs without theirs.
+            shell.args = vec!["--noprofile".into(), "--norc".into(), "-i".into()];
+        }
+    }
+    let ids: Vec<String> = shells.iter().map(|s| s.id.clone()).collect();
+    let (tx, _rx) = mpsc::channel();
+    let terms = Arc::new(Terminals::with_shells(
+        shells,
+        Arc::new(move |info: TerminalInfo| {
+            let _ = tx.send(info);
+        }),
+    ));
+    let dir = folder("every-shell");
+    for (tab, id) in ids.iter().enumerate() {
+        let tab = tab as u32;
+        // A word Command Prompt prints joined with `^`, and the others with `""`; the line typed,
+        // echoed back, holds neither joined.
+        let say = |word: &str| {
+            if id == "cmd" {
+                format!("echo hive^-{word}\r")
+            } else {
+                format!("echo hive\"\"-{word}\r")
+            }
+        };
+        let (out_tx, out_rx) = mpsc::channel();
+        terms
+            .start_in(
+                ("p", tab),
+                Some(id),
+                &dir,
+                SIZE,
+                Box::new(move |b: &[u8]| {
+                    let _ = out_tx.send(b.to_vec());
+                }),
+            )
+            .unwrap();
+        let info = terms.list().into_iter().find(|t| t.tab == tab).unwrap();
+        assert_eq!(&info.shell_id, id);
+        let mut out = Seen {
+            chunks: out_rx,
+            bytes: Vec::new(),
+            answered: 0,
+            id: TermId::from(("p", tab)),
+        };
+        terms.write(("p", tab), say("ready").as_bytes()).unwrap();
+        assert!(out.wait_for(&terms, "hive-ready"), "{id} did not start");
+        thread::sleep(Duration::from_millis(500));
+        let held = say("held");
+        terms.write(("p", tab), held.trim_end().as_bytes()).unwrap();
+        thread::sleep(Duration::from_millis(500));
+
+        terms.run(("p", tab), say("ran").as_bytes()).unwrap();
+
+        assert!(
+            out.wait_for(&terms, "hive-ran"),
+            "{id}: Run's line did not run"
+        );
+        thread::sleep(Duration::from_millis(500));
+        assert!(
+            !contains(out.drain(), b"hive-held"),
+            "{id}: the line left at the prompt ran"
+        );
+        terms.end(("p", tab)).unwrap();
+    }
+    assert!(
+        terms
+            .start_in(
+                "q",
+                Some("no-such-shell"),
+                &dir,
+                SIZE,
+                Box::new(|_: &[u8]| {})
+            )
+            .is_err(),
+        "a shell not found is refused"
+    );
 }

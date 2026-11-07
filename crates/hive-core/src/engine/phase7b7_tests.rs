@@ -238,6 +238,7 @@ fn cmd(name: &str, line: &str) -> crate::notes::ProjectCommand {
         command: line.into(),
         description: String::new(),
         section: None,
+        shell: None,
     }
 }
 
@@ -336,17 +337,17 @@ fn the_commands_are_listed_at_once_and_a_command_proposal_waits_on_a_card() {
         [
             &Proposed::Command {
                 name: "build".into(),
-                before: Some(cmd("build", "cargo build")),
-                after: Some(cmd("build", "cargo build --release"))
+                before: Some(Box::new(cmd("build", "cargo build"))),
+                after: Some(Box::new(cmd("build", "cargo build --release")))
             },
             &Proposed::Command {
                 name: "test".into(),
                 before: None,
-                after: Some(cmd("test", "cargo test"))
+                after: Some(Box::new(cmd("test", "cargo test")))
             },
             &Proposed::Command {
                 name: "build".into(),
-                before: Some(cmd("build", "cargo build")),
+                before: Some(Box::new(cmd("build", "cargo build"))),
                 after: None
             },
         ]

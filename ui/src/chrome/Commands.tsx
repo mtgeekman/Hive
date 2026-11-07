@@ -150,7 +150,7 @@ function QuickCommands({ project }: { project: string }) {
   };
   const run = (c: ProjectCommand) => {
     close(false);
-    runCommand(project, c.command, pressEnter);
+    runCommand(project, c.command, pressEnter, c.shell);
   };
   const move = (e: KeyEvent<HTMLDivElement>) => {
     const at = e.target as HTMLElement;
@@ -253,7 +253,8 @@ function QuickCommands({ project }: { project: string }) {
   );
 }
 
-type Draft = { was: string | null; name: string; command: string; description: string; section: string };
+/** A command as the form edits it; `shell` is empty for any shell (item 243). */
+type Draft = { was: string | null; name: string; command: string; description: string; section: string; shell: string };
 
 const NO_COMMANDS: ProjectCommand[] = [];
 const NOTHING_FOLDED: string[] = [];
@@ -405,7 +406,8 @@ function Dialog({ project, name }: { project: string; name: string }) {
     if (JSON.stringify(next) !== JSON.stringify(ordered)) void save(next, pressEnter);
   };
   const commit = async (d: Draft) => {
-    const made = inSection({ name: d.name.trim(), command: d.command.trim(), description: d.description.trim() }, d.section.trim() || null);
+    const shell = d.shell === "" ? {} : { shell: d.shell };
+    const made = inSection({ name: d.name.trim(), command: d.command.trim(), description: d.description.trim(), ...shell }, d.section.trim() || null);
     const at = d.was === null ? -1 : ordered.findIndex((c) => c.name === d.was);
     const next = at < 0 ? [...ordered, made] : ordered.map((c, i) => (i === at ? made : c));
     if (await save(next, pressEnter)) {
@@ -493,7 +495,7 @@ function Dialog({ project, name }: { project: string; name: string }) {
               className="button accent"
               onClick={() => {
                 closeCommands();
-                runCommand(project, c.command, pressEnter);
+                runCommand(project, c.command, pressEnter, c.shell);
               }}
             >
               Run
@@ -505,7 +507,7 @@ function Dialog({ project, name }: { project: string; name: string }) {
             setOpen={(on) => setMenu(on ? rowKey(c.name) : null)}
             first={at === 0}
             last={at === group.length - 1}
-            onEdit={() => setDraft({ was: c.name, name: c.name, command: c.command, description: c.description, section: sectionOf(c) ?? "" })}
+            onEdit={() => setDraft({ was: c.name, name: c.name, command: c.command, description: c.description, section: sectionOf(c) ?? "", shell: c.shell ?? "" })}
             onRemove={() => {
               void save(
                 ordered.filter((other) => other.name !== c.name),
@@ -575,7 +577,7 @@ function Dialog({ project, name }: { project: string; name: string }) {
       {draft !== null && draft.was === null ? (
         <CommandForm draft={draft} sections={sections} onChange={setDraft} onSave={() => void commit(draft)} onCancel={() => setDraft(null)} />
       ) : (
-        <button type="button" className="button commands-add" onClick={() => setDraft({ was: null, name: "", command: "", description: "", section: "" })}>
+        <button type="button" className="button commands-add" onClick={() => setDraft({ was: null, name: "", command: "", description: "", section: "", shell: "" })}>
           Add command
         </button>
       )}
@@ -670,6 +672,7 @@ function CommandForm({
   onSave: () => void;
   onCancel: () => void;
 }) {
+  const shells = useHive((s) => s.shells);
   return (
     <form
       className="command-form"
@@ -700,6 +703,18 @@ function CommandForm({
             <option key={s} value={s} />
           ))}
         </datalist>
+      </label>
+      <label>
+        <span>Runs in</span>
+        <select value={draft.shell} onChange={(e) => onChange({ ...draft, shell: e.target.value })}>
+          <option value="">The terminal shown</option>
+          {shells.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+          {draft.shell !== "" && !shells.some((s) => s.id === draft.shell) && <option value={draft.shell}>{draft.shell} (not on this machine)</option>}
+        </select>
       </label>
       <label>
         <span>What it is for</span>

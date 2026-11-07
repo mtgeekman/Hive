@@ -27,7 +27,7 @@ use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, nativ
 use serde::Serialize;
 use ts_rs::TS;
 
-pub use hive_platform::Shell;
+pub use hive_platform::{ClearLine, Shell};
 
 /// How much of a terminal's latest output is kept for a UI that attaches again.
 pub const REPLAY_BYTES: usize = 256 * 1024;
@@ -100,6 +100,8 @@ pub struct TerminalInfo {
     pub tab: u32,
     /// The shell's program name, without its folder (`pwsh.exe`).
     pub shell: String,
+    /// Which shell it is, as [`ShellChoice::id`] names it (item 243).
+    pub shell_id: String,
     pub state: TerminalState,
 }
 
@@ -111,6 +113,16 @@ pub enum TerminalState {
     Exited {
         code: Option<u32>,
     },
+}
+
+/// A shell a tab can run, as the UI offers it (item 243).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellChoice {
+    /// `pwsh`, `powershell`, `bash`, `cmd`, or `sh` off Windows.
+    pub id: String,
+    /// `PowerShell 7`, `Windows PowerShell`, `Git Bash`, `Command Prompt`.
+    pub label: String,
 }
 
 /// A terminal's size in character cells.
@@ -147,7 +159,8 @@ pub fn started() -> u64 {
 
 /// The terminals of one Hive run, one per tab of a project at most.
 pub struct Terminals {
-    shell: Shell,
+    /// The shells found, the default first; never empty.
+    shells: Vec<Shell>,
     on_state: OnState,
     terms: Mutex<HashMap<TermId, Arc<Term>>>,
     /// The terminals on their way. A spawn takes tens of ms, which no other call
@@ -181,6 +194,8 @@ struct Term {
     info: Mutex<TerminalInfo>,
     /// The shell's process id, for the commands it runs.
     pid: Option<u32>,
+    /// How its prompt drops a line left unsent, for Run.
+    clear: ClearLine,
     /// Gone once the shell has ended, which closes the console.
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     writer: Mutex<Option<Box<dyn Write + Send>>>,
@@ -189,9 +204,19 @@ struct Term {
 }
 
 impl Terminals {
+    /// Terminals that all run `shell`.
     pub fn new(shell: Shell, on_state: OnState) -> Self {
+        Self::with_shells(vec![shell], on_state)
+    }
+
+    /// Terminals that may run any of `shells`, the first by default (item 243). An empty list
+    /// is taken as the platform's default shell alone.
+    pub fn with_shells(mut shells: Vec<Shell>, on_state: OnState) -> Self {
+        if shells.is_empty() {
+            shells.push(hive_platform::default_shell());
+        }
         Self {
-            shell,
+            shells,
             on_state,
             terms: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashSet::new()),
@@ -204,8 +229,18 @@ impl Terminals {
         }
     }
 
-    /// Starts terminal `id` in `cwd`, its output going to `sink`. Refused while it runs or is on
-    /// its way; one that has ended is replaced (Restart).
+    /// The shells a tab may run, the default first.
+    pub fn shells(&self) -> Vec<ShellChoice> {
+        self.shells
+            .iter()
+            .map(|s| ShellChoice {
+                id: s.id.clone(),
+                label: s.label.clone(),
+            })
+            .collect()
+    }
+
+    /// Starts terminal `id` in `cwd` with the default shell, its output going to `sink`.
     pub fn start(
         &self,
         id: impl Into<TermId>,
@@ -213,7 +248,30 @@ impl Terminals {
         size: Size,
         sink: Sink,
     ) -> io::Result<()> {
+        self.start_in(id, None, cwd, size, sink)
+    }
+
+    /// Starts terminal `id` in `cwd` with the shell `shell` names, or the default with none, its
+    /// output going to `sink`. Refused while it runs or is on its way, and for a shell not found
+    /// on this machine; one that has ended is replaced (Restart).
+    pub fn start_in(
+        &self,
+        id: impl Into<TermId>,
+        shell: Option<&str>,
+        cwd: &Path,
+        size: Size,
+        sink: Sink,
+    ) -> io::Result<()> {
         let id = id.into();
+        let shell = match shell {
+            None => &self.shells[0],
+            Some(name) => self.shells.iter().find(|s| s.id == name).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("the shell {name} is not on this machine"),
+                )
+            })?,
+        };
         let already = || io::Error::new(io::ErrorKind::AlreadyExists, "this terminal already runs");
         // Its place first: a start that has finished put its terminal in `terms` before it gave
         // the place up, so one that gets the place sees that terminal.
@@ -227,7 +285,7 @@ impl Terminals {
         if self.terms.lock().get(&id).is_some_and(|t| t.running()) {
             return Err(already());
         }
-        let term = self.spawn(&id, cwd, size, sink)?;
+        let term = self.spawn(&id, shell, cwd, size, sink)?;
         self.terms.lock().insert(id.clone(), term.clone());
         // Told under the lock its end is set under, so a shell that ends at once is never
         // reported running after it was reported ended.
@@ -236,7 +294,14 @@ impl Terminals {
         Ok(())
     }
 
-    fn spawn(&self, id: &TermId, cwd: &Path, size: Size, sink: Sink) -> io::Result<Arc<Term>> {
+    fn spawn(
+        &self,
+        id: &TermId,
+        shell: &Shell,
+        cwd: &Path,
+        size: Size,
+        sink: Sink,
+    ) -> io::Result<Arc<Term>> {
         #[cfg(test)]
         {
             let hold = self.before_spawn.lock().take();
@@ -247,7 +312,7 @@ impl Terminals {
         let pair = native_pty_system().openpty(size.pty()).map_err(other)?;
         let child = pair
             .slave
-            .spawn_command(command(&self.shell, cwd, &child_env::host_vars()))
+            .spawn_command(command(shell, cwd, &child_env::host_vars()))
             .map_err(other)?;
         STARTED.fetch_add(1, Ordering::Relaxed);
         // The console stays open while the master holds it; the slave's copy is not needed.
@@ -258,10 +323,12 @@ impl Terminals {
             info: Mutex::new(TerminalInfo {
                 project: id.project.clone(),
                 tab: id.tab,
-                shell: shell_name(&self.shell),
+                shell: shell_name(shell),
+                shell_id: shell.id.clone(),
                 state: TerminalState::Running,
             }),
             pid: child.process_id(),
+            clear: shell.clear,
             master: Mutex::new(Some(pair.master)),
             writer: Mutex::new(Some(writer)),
             killer: Mutex::new(child.clone_killer()),
@@ -303,15 +370,16 @@ impl Terminals {
     }
 
     /// Types `data` for the user's Run: in place of a line left unsent at the prompt, which
-    /// would run on with it, not after it. Esc clears PowerShell's prompt, and goes alone, a
+    /// would run on with it, not after it. The shell's own keys clear its prompt (Esc for
+    /// PowerShell and Command Prompt, Ctrl+E and Ctrl+U for bash: [`ClearLine`]), and go alone, a
     /// moment ahead, since the console reads Esc and a key in one write as Alt and that key
-    /// (`RUN_GAP`). A program running in the terminal would take the Esc itself, so it goes only
+    /// (`RUN_GAP`). A program running in the terminal would take the keys itself, so they go only
     /// when the shell is known to run none (`clears`); a program has no prompt to clear.
     pub fn run(&self, id: impl Into<TermId>, data: &[u8]) -> io::Result<()> {
         let id = id.into();
-        let pid = self.get(&id)?.pid;
-        if clears(pid.map(hive_platform::console_programs)) {
-            self.write(&id, b"\x1b")?;
+        let term = self.get(&id)?;
+        if clears(term.pid.map(hive_platform::console_programs)) {
+            self.write(&id, term.clear.bytes())?;
             thread::sleep(RUN_GAP);
         }
         self.write(&id, data)
@@ -463,6 +531,9 @@ fn command(shell: &Shell, cwd: &Path, strip: &[std::ffi::OsString]) -> CommandBu
     cmd.cwd(cwd);
     for name in strip {
         cmd.env_remove(name);
+    }
+    for (name, value) in &shell.env {
+        cmd.env(name, value);
     }
     cmd
 }
@@ -722,7 +793,7 @@ mod tests {
         let broken = Arc::new(Terminals::new(
             Shell {
                 program: "no-such-shell-for-hive-tests".into(),
-                args: Vec::new(),
+                ..hive_platform::default_shell()
             },
             Arc::new(|_| {}),
         ));
@@ -811,6 +882,8 @@ mod tests {
         let shell = Shell {
             program: PathBuf::from("shell"),
             args: vec!["-a".into()],
+            env: vec![("MSYSTEM".into(), "MINGW64".into())],
+            ..hive_platform::default_shell()
         };
         let strip: Vec<OsString> = vec!["PATH".into()];
 
@@ -822,5 +895,10 @@ mod tests {
             Some(std::ffi::OsStr::new("work"))
         );
         assert_eq!(cmd.get_argv(), &vec![OsString::from("shell"), "-a".into()]);
+        // The shell's own variables (Git Bash's, item 243).
+        assert_eq!(
+            cmd.get_env("MSYSTEM"),
+            Some(std::ffi::OsStr::new("MINGW64"))
+        );
     }
 }

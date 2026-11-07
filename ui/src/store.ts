@@ -33,6 +33,7 @@ import {
   type SiteAnswer,
   type Settings,
   type SideJob,
+  type ShellChoice,
   type TerminalInfo,
   type TextDelta,
   type Whereabouts,
@@ -149,6 +150,7 @@ const NO_SETTINGS: Settings = {
   chatWidth: null,
   compactAt: null,
   agentsRecent: null,
+  defaultShell: null,
   defaultMode: null,
   spendLimits: { day: null, week: null, month: null },
   usageGoal: null,
@@ -210,8 +212,12 @@ export function placeOf(view: View): string | null {
 }
 
 /** The key a payload or patch is kept under: its session and where it is on disk. */
-/** A project's terminal tabs (item 233): their numbers in the strip's order, the one shown, and the next number, never used before this run. */
-export type TermTabs = { tabs: number[]; shown: number; next: number };
+/**
+ * A project's terminal tabs (item 233): their numbers in the strip's order, the one shown, and the
+ * next number, never used before this run; and the shell each tab was made with (item 243), none
+ * for one made in the default.
+ */
+export type TermTabs = { tabs: number[]; shown: number; next: number; shells?: Record<number, string> };
 
 /** The most tabs a project's dock holds (decided 2026-11-06): each is a shell, and the strip stays one row. */
 export const TERM_TABS_MAX = 8;
@@ -221,6 +227,27 @@ const ONE_TAB: TermTabs = { tabs: [0], shown: 0, next: 1 };
 /** A project's tabs; one, tab 0, until another is made. */
 export function termTabsOf(state: Pick<HiveStore, "termTabs">, project: string): TermTabs {
   return state.termTabs[project] ?? ONE_TAB;
+}
+
+/** The shell the Settings page set for new tabs, when this machine has it; else null, core's default (item 243). */
+export function defaultShell(state: Pick<HiveStore, "settings" | "shells">): string | null {
+  const set = state.settings?.defaultShell ?? null;
+  return set !== null && state.shells.some((s) => s.id === set) ? set : null;
+}
+
+/** The shell tab `tab` starts with: the one it was made with, else the default; null is core's own default. */
+export function shellToStart(state: Pick<HiveStore, "settings" | "shells" | "termTabs">, project: string, tab: number): string | null {
+  return termTabsOf(state, project).shells?.[tab] ?? defaultShell(state);
+}
+
+/** The shell tab `tab` runs: what core says of its shell, else the one it will start; the first found for core's default. */
+export function shellOfTab(state: Pick<HiveStore, "settings" | "shells" | "termTabs" | "terminals">, project: string, tab: number): string | null {
+  return state.terminals[project]?.[tab]?.shellId ?? shellToStart(state, project, tab) ?? state.shells[0]?.id ?? null;
+}
+
+/** A shell's short name on its tab (item 243). */
+export function shellShort(id: string | null): string {
+  return id === "powershell" ? "ps" : (id ?? "shell");
 }
 
 /** When PATH's programs were last asked for (item 232), and how soon a miss may ask again. */
@@ -452,10 +479,17 @@ export type HiveStore = {
   glossaryOpen: boolean;
   /** Each terminal this run, by project key then tab (item 233), as the shell last told. */
   terminals: Record<string, Record<number, TerminalInfo>>;
+  /** The shells a terminal tab may run on this machine, the default first (item 243); none until read. */
+  shells: ShellChoice[];
+  setDefaultShell(shell: string | null): Promise<void>;
   /** Each project's terminal tabs in its dock, for the run only; a project not here has one, tab 0 (`termTabsOf`). */
   termTabs: Record<string, TermTabs>;
-  /** A new tab in the project's dock, shown, its shell started; none past `TERM_TABS_MAX`. */
-  addTermTab(project: string): void;
+  /**
+   * A new tab in the project's dock, shown, its shell started: `shell`, or the default the Settings
+   * page sets (item 243); none past `TERM_TABS_MAX`. Answers the tab, or null when none was made.
+   * With `start` false the shell is left for a Run to start, which starts it once.
+   */
+  addTermTab(project: string, shell?: string, start?: boolean): number | null;
   showTermTab(project: string, tab: number): void;
   /** Closes a tab: its shell and the console programs in it end. The dock asks first when it runs a command. */
   closeTermTab(project: string, tab: number): Promise<void>;
@@ -746,8 +780,10 @@ export type HiveStore = {
    * Run in terminal (Phase 7b.7): types `line` into the project's terminal as the keyboard would,
    * then Enter when `pressEnter`, or leaves it for the user to run. It goes to the tab shown in
    * the project's dock (item 233, decided 2026-11-06): Hive never guesses whether a shell is busy.
+   * A command that names its `shell` (item 243) goes to the tab shown when it runs that shell, else
+   * the first tab that does, else a new tab in it.
    */
-  runCommand(project: string, line: string, pressEnter: boolean): void;
+  runCommand(project: string, line: string, pressEnter: boolean, shell?: string): void;
   /** Run on a proposal's card: types `line` with no Enter, once for the card while the shell runs. */
   runCard(project: string, line: string, card: string): void;
   /** The project's shell did not start for this run: nothing was typed. */
@@ -1138,12 +1174,37 @@ export const useHive = create<HiveStore>()((set, get) => {
    * core still runs it), unless it is below the project's next number, a tab closed this run, whose
    * end is late news and is let go (item 233).
    */
+  /**
+   * The tab a command naming `shell` runs in (item 243): the one shown when it runs that shell, else
+   * the first that does, shown now, else a new tab in it. Null, with a notice, when no tab runs it
+   * and the dock holds no more, or the shell is not on this machine.
+   */
+  function tabForShell(project: string, shell: string): number | null {
+    const state = get();
+    const found = state.shells.find((s) => s.id === shell);
+    if (state.shells.length > 0 && found === undefined) {
+      set({ error: `This command runs in ${shell}, which is not on this machine.` });
+      return null;
+    }
+    const tabs = termTabsOf(state, project);
+    if (shellOfTab(state, project, tabs.shown) === shell) return tabs.shown;
+    const other = tabs.tabs.find((t) => shellOfTab(state, project, t) === shell);
+    if (other !== undefined) {
+      get().showTermTab(project, other);
+      return other;
+    }
+    // The Run starts the new tab's shell; the tab itself starts none (one start, not two).
+    const made = get().addTermTab(project, shell, false);
+    if (made === null) set({ error: `No terminal runs ${found?.label ?? shell}, and the dock holds ${TERM_TABS_MAX}: close one to run this.` });
+    return made;
+  }
+
   function takeTerminal(info: TerminalInfo) {
     const tabs = termTabsOf(get(), info.project);
     if (!tabs.tabs.includes(info.tab)) {
       if (info.tab < tabs.next) return;
       const all = [...tabs.tabs, info.tab].sort((a, b) => a - b);
-      set({ termTabs: { ...get().termTabs, [info.project]: { tabs: all, shown: tabs.shown, next: Math.max(tabs.next, info.tab + 1) } } });
+      set({ termTabs: { ...get().termTabs, [info.project]: { ...tabs, tabs: all, next: Math.max(tabs.next, info.tab + 1) } } });
     }
     const terminals = get().terminals;
     set({ terminals: { ...terminals, [info.project]: { ...terminals[info.project], [info.tab]: info } } });
@@ -1614,16 +1675,27 @@ export const useHive = create<HiveStore>()((set, get) => {
     glossaryOpen: true,
     terminals: {},
     termTabs: {},
-    addTermTab(project) {
+    shells: [],
+    async setDefaultShell(shell) {
+      try {
+        set({ settings: await ipc().setDefaultShell(shell) });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
+    addTermTab(project, shell, start = true) {
       const tabs = termTabsOf(get(), project);
-      if (tabs.tabs.length >= TERM_TABS_MAX) return;
+      if (tabs.tabs.length >= TERM_TABS_MAX) return null;
       const tab = tabs.next;
+      // A tab made in no named shell starts in the default as it starts (shellToStart).
+      const shells = shell === undefined ? tabs.shells : { ...tabs.shells, [tab]: shell };
       set({
-        termTabs: { ...get().termTabs, [project]: { tabs: [...tabs.tabs, tab], shown: tab, next: tab + 1 } },
+        termTabs: { ...get().termTabs, [project]: { tabs: [...tabs.tabs, tab], shown: tab, next: tab + 1, ...(shells === undefined ? {} : { shells }) } },
         // The dock starts the shown tab's shell when asked and it has none, as the dock's key does.
         dockOpen: true,
-        terminalAsked: get().terminalAsked + 1,
+        ...(start ? { terminalAsked: get().terminalAsked + 1 } : {}),
       });
+      return tab;
     },
     showTermTab(project, tab) {
       const tabs = termTabsOf(get(), project);
@@ -1646,7 +1718,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       const rest = { ...get().terminals[project] };
       delete rest[tab];
       set({
-        termTabs: { ...get().termTabs, [project]: { tabs: left, shown, next: now.next } },
+        termTabs: { ...get().termTabs, [project]: { ...now, tabs: left, shown } },
         terminals: { ...get().terminals, [project]: rest },
       });
     },
@@ -1875,6 +1947,10 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc()
           .liveStates()
           .then((states) => states.forEach(takeLive))
+          .catch((e) => set({ error: errorText(e) }));
+        ipc()
+          .terminalShells()
+          .then((shells) => set({ shells }))
           .catch((e) => set({ error: errorText(e) }));
         ipc()
           .terminals()
@@ -2666,11 +2742,13 @@ export const useHive = create<HiveStore>()((set, get) => {
         .terminalEnd(project, tab)
         .catch((e: unknown) => set({ error: errorText(e) }));
     },
-    runCommand(project, line, pressEnter) {
+    runCommand(project, line, pressEnter, shell) {
       const data = pressEnter ? `${line}\r` : line;
+      const tab = shell === undefined ? termTabsOf(get(), project).shown : tabForShell(project, shell);
+      if (tab === null) return;
       set({
         dockOpen: true,
-        terminalRun: { project, tab: termTabsOf(get(), project).shown, data, serial: ++runs, started: false },
+        terminalRun: { project, tab, data, serial: ++runs, started: false },
         typedCards: withoutPending(get()),
       });
     },

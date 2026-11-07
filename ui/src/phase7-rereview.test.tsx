@@ -127,7 +127,7 @@ describe("Phase 7a re-review", () => {
     fake.terminal.seed(key("cinder"), "kept\r\n");
     act(() =>
       useHive.setState({
-        terminals: { [key("cinder")]: { 0: { project: key("cinder"), tab: 0, shell: "pwsh.exe", state: { kind: "running" } } } },
+        terminals: { [key("cinder")]: { 0: { project: key("cinder"), tab: 0, shell: "pwsh.exe", shellId: "pwsh", state: { kind: "running" } } } },
       }),
     );
 

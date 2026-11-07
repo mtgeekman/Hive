@@ -34,7 +34,7 @@ use crate::settings::{
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
-use crate::terminal::{TerminalInfo, TerminalState};
+use crate::terminal::{ShellChoice, TerminalInfo, TerminalState};
 use crate::transcript::open::{Payload, Streams};
 
 /// Where the file goes, from the repository root.
@@ -169,6 +169,7 @@ pub fn typescript() -> String {
         FocusSession::decl(&cfg),
         FocusFacts::decl(&cfg),
         TerminalInfo::decl(&cfg),
+        ShellChoice::decl(&cfg),
         TerminalState::decl(&cfg),
         TaskOutput::decl(&cfg),
     ];

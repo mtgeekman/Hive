@@ -480,6 +480,15 @@ impl State {
 
     /// For how many minutes an ended subagent keeps its tab in the active agents pane (item 238);
     /// `None` is the default.
+    /// The shell a new terminal tab runs (item 243); `None` is the platform's default.
+    pub fn set_default_shell(&mut self, shell: Option<String>) -> Result<Settings, String> {
+        let shell = crate::notes::check_shell(shell.as_deref())?;
+        let saved = self.settings.change(|s| s.default_shell = shell);
+        saved
+            .map_err(|e| format!("the setting holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     pub fn set_agents_recent(&mut self, minutes: Option<u32>) -> Result<Settings, String> {
         if let Some(minutes) = minutes
             && !crate::settings::AGENTS_RECENTS.contains(&minutes)

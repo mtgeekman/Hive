@@ -1,20 +1,68 @@
-//! The shell a project's terminal runs (decided at the Phase 7 open): PowerShell 7 when
-//! `pwsh.exe` is on PATH, else Windows PowerShell. Off Windows, where v1 does not ship, it is
+//! The shells a project's terminal can run. By default (decided at the Phase 7 open) PowerShell
+//! 7 when `pwsh.exe` is on PATH, else Windows PowerShell; since Phase 7b.24 (item 243, the user,
+//! 2026-11-07) a tab may run any of PowerShell 7, Windows PowerShell, Git Bash and Command
+//! Prompt, each offered only when found. Off Windows, where v1 does not ship, there is one:
 //! `$SHELL`, else `/bin/sh`, so the terminal's tests run on Linux CI too.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-/// A shell and the arguments it starts with.
+/// Every id a shell can have, on any machine: what a setting or a command may name.
+pub const SHELL_IDS: [&str; 5] = ["pwsh", "powershell", "bash", "cmd", "sh"];
+
+/// A shell and how it starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shell {
+    /// What Hive's settings and a command name it by: `pwsh`, `powershell`, `bash`, `cmd`, or
+    /// `sh` off Windows.
+    pub id: String,
+    /// Its name for the user (`PowerShell 7`).
+    pub label: String,
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// Set in its environment, over Hive's own.
+    pub env: Vec<(String, String)>,
+    /// What Run sends first to clear a line left unsent at its prompt.
+    pub clear: ClearLine,
 }
 
-/// The shell for a terminal, found from Hive's own environment.
+/// How a shell's prompt drops a line typed and not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClearLine {
+    /// Esc: PowerShell's PSReadLine and Command Prompt's line editor.
+    Esc,
+    /// Ctrl+E then Ctrl+U, to the line's end and then all before it: bash's readline, where Esc
+    /// is a prefix key.
+    EndThenKill,
+}
+
+impl ClearLine {
+    pub fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Esc => b"\x1b",
+            Self::EndThenKill => b"\x05\x15",
+        }
+    }
+}
+
+/// The shell a terminal runs when none is chosen, found from Hive's own environment.
 pub fn default_shell() -> Shell {
-    imp::default_shell()
+    imp::shells().remove(0)
+}
+
+/// Every shell found on this machine, the default first. Never empty.
+pub fn shells() -> Vec<Shell> {
+    imp::shells()
+}
+
+/// Git for Windows' install folder, from a `git.exe` it holds: the folder above it, two or three
+/// up (`cmd\git.exe`, `bin\git.exe`, `mingw64\bin\git.exe`), that holds `usr\bin\bash.exe`.
+pub fn git_root(git: &Path) -> Option<PathBuf> {
+    git.ancestors()
+        .skip(1)
+        .take(3)
+        .find(|folder| folder.join("usr").join("bin").join("bash.exe").is_file())
+        .map(Path::to_owned)
 }
 
 /// The first `name` in the folders `path` lists (a PATH value), if any.
@@ -44,16 +92,71 @@ pub fn claude_on_path(path: &OsStr) -> Option<PathBuf> {
 mod imp {
     use super::*;
 
-    pub fn default_shell() -> Shell {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let program = find_on_path("pwsh.exe", &path).unwrap_or_else(|| {
-            let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-            Path::new(&windows).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe")
-        });
+    fn shell(id: &str, label: &str, program: PathBuf, args: &[&str], clear: ClearLine) -> Shell {
         Shell {
+            id: id.to_owned(),
+            label: label.to_owned(),
             program,
-            args: vec!["-NoLogo".to_owned()],
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            env: Vec::new(),
+            clear,
         }
+    }
+
+    pub fn shells() -> Vec<Shell> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let windows =
+            PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()));
+        let system = windows.join("System32");
+        let mut found = Vec::new();
+        if let Some(pwsh) = find_on_path("pwsh.exe", &path) {
+            found.push(shell(
+                "pwsh",
+                "PowerShell 7",
+                pwsh,
+                &["-NoLogo"],
+                ClearLine::Esc,
+            ));
+        }
+        // Always there on Windows, and the default when PowerShell 7 is not: kept even if the
+        // file cannot be seen, as before item 243, so a terminal always has a shell.
+        found.push(shell(
+            "powershell",
+            "Windows PowerShell",
+            system.join("WindowsPowerShell\\v1.0\\powershell.exe"),
+            &["-NoLogo"],
+            ClearLine::Esc,
+        ));
+        let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from);
+        let git = find_on_path("git.exe", &path)
+            .and_then(|git| git_root(&git))
+            .or_else(|| {
+                program_files
+                    .map(|p| p.join("Git"))
+                    .filter(|g| g.join("usr\\bin\\bash.exe").is_file())
+            });
+        if let Some(root) = git {
+            // Git's own bash, not its `bin\bash.exe` launcher, which would stand between the
+            // terminal and the shell whose console programs say a command runs. MSYSTEM picks
+            // Git Bash's own PATH in its profile, and CHERE_INVOKING keeps the project's folder.
+            let mut bash = shell(
+                "bash",
+                "Git Bash",
+                root.join("usr\\bin\\bash.exe"),
+                &["--login", "-i"],
+                ClearLine::EndThenKill,
+            );
+            bash.env = vec![
+                ("MSYSTEM".to_owned(), "MINGW64".to_owned()),
+                ("CHERE_INVOKING".to_owned(), "1".to_owned()),
+            ];
+            found.push(bash);
+        }
+        let cmd = system.join("cmd.exe");
+        if cmd.is_file() {
+            found.push(shell("cmd", "Command Prompt", cmd, &[], ClearLine::Esc));
+        }
+        found
     }
 }
 
@@ -61,15 +164,22 @@ mod imp {
 mod imp {
     use super::*;
 
-    pub fn default_shell() -> Shell {
+    pub fn shells() -> Vec<Shell> {
         let program = std::env::var_os("SHELL")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| Path::new("/bin/sh").to_owned());
-        Shell {
+        vec![Shell {
+            id: "sh".to_owned(),
+            label: program
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "sh".to_owned()),
             program,
             args: Vec::new(),
-        }
+            env: Vec::new(),
+            clear: ClearLine::Esc,
+        }]
     }
 }
 
@@ -88,6 +198,44 @@ mod tests {
         assert_eq!(find_on_path("other.exe", &path), None);
         for dir in [a, b, c] {
             std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// Item 243: Git for Windows' folder from each place its `git.exe` lives, and none without
+    /// its bash.
+    #[test]
+    fn gits_folder_is_found_from_its_git_exe() {
+        let root = tempfile_dir("git-root");
+        for git in ["cmd/git.exe", "bin/git.exe", "mingw64/bin/git.exe"] {
+            assert_eq!(git_root(&root.join(git)), None, "{git}: no bash yet");
+        }
+        std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+        std::fs::write(root.join("usr/bin/bash.exe"), b"").unwrap();
+        for git in ["cmd/git.exe", "bin/git.exe", "mingw64/bin/git.exe"] {
+            assert_eq!(
+                git_root(&root.join(git)).as_deref(),
+                Some(root.as_path()),
+                "{git}"
+            );
+        }
+        // Four up is past where Git puts it.
+        assert_eq!(git_root(&root.join("a/b/c/git.exe")), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Item 243: the default is first, as before, and each shell found is offered once.
+    #[test]
+    fn the_shells_found_start_with_the_default() {
+        let all = shells();
+        assert_eq!(all[0], default_shell());
+        let mut ids: Vec<&str> = all.iter().map(|s| s.id.as_str()).collect();
+        assert!(ids.iter().all(|id| SHELL_IDS.contains(id)), "{ids:?}");
+        ids.dedup();
+        assert_eq!(ids.len(), all.len(), "{ids:?}");
+        if cfg!(windows) {
+            assert!(ids.contains(&"powershell"), "{ids:?}");
+            let bash = all.iter().find(|s| s.id == "bash");
+            assert!(bash.is_none_or(|b| b.clear == ClearLine::EndThenKill));
         }
     }
 

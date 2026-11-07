@@ -1049,8 +1049,8 @@ impl LiveSession {
                 }
                 Proposed::Command {
                     name: command.name.clone(),
-                    before,
-                    after: Some(command),
+                    before: before.map(Box::new),
+                    after: Some(Box::new(command)),
                 }
             }
             ProjectTool::ProposeRemoveCommand { name } => {
@@ -1060,7 +1060,7 @@ impl LiveSession {
                 };
                 Proposed::Command {
                     name,
-                    before: Some(before),
+                    before: Some(Box::new(before)),
                     after: None,
                 }
             }
