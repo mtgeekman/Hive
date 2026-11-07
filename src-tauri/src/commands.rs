@@ -415,6 +415,14 @@ pub async fn skill_findings(
         .await?
 }
 
+/// Keeps how many minutes an ended subagent keeps its tab in the active agents pane (item 238);
+/// `None` for the default.
+#[tauri::command]
+pub async fn set_agents_recent(hive: Hold<'_>, minutes: Option<u32>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_agents_recent(minutes))
+        .await?
+}
+
 /// Keeps the context size past which Hive suggests compacting (item 192); `None` for off.
 #[tauri::command]
 pub async fn set_compact_at(hive: Hold<'_>, tokens: Option<u32>) -> Result<Settings, String> {

@@ -148,6 +148,7 @@ const NO_SETTINGS: Settings = {
   filePaneHeight: null,
   chatWidth: null,
   compactAt: null,
+  agentsRecent: null,
   defaultMode: null,
   spendLimits: { day: null, week: null, month: null },
   usageGoal: null,
@@ -366,6 +367,9 @@ export type HiveStore = {
   settingsAt: "optimize" | null;
   /** Whether the preview pane is open beside a session (Phase 7b.5); one pane, any project. */
   previewOpen: boolean;
+  /** The active agents pane shows beside the chat (item 238); it and the preview take turns in one place. */
+  activeAgentsOpen: boolean;
+  setActiveAgentsOpen(open: boolean): void;
   /** Each project's preview tabs (Phase 7b.8, item 52), as core last gave them. */
   previewTabs: Record<string, TabsView>;
   /** Each tab's page's title as the page last said it, by project then tab id; this run only. */
@@ -534,6 +538,7 @@ export type HiveStore = {
   setChatWidth(share: number | null): Promise<void>;
   /** The context size past which Hive suggests compacting, or none for off (item 192). */
   setCompactAt(tokens: number | null): Promise<void>;
+  setAgentsRecent(minutes: number | null): Promise<void>;
   setUsageGoal(goal: UsageGoal | null): Promise<void>;
   /** Every session's spend this month and week, for the spend limits (item 211); `null` until read. */
   periodSpend: PeriodSpend | null;
@@ -1057,7 +1062,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     previewShown.set(key, url);
     if (tabUrl(get(), project, tab) !== url) void get().setPreviewTabUrl(project, tab, url);
     const view = get().view;
-    if (view.kind === "session" && view.project === project && !get().previewOpen) set({ previewOpen: true });
+    if (view.kind === "session" && view.project === project && !get().previewOpen) set({ previewOpen: true, activeAgentsOpen: false });
   }
 
   /**
@@ -1526,6 +1531,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     settingsOpen: false,
     settingsAt: null,
     previewOpen: false,
+    activeAgentsOpen: false,
+    setActiveAgentsOpen(activeAgentsOpen) {
+      set(activeAgentsOpen ? { activeAgentsOpen, previewOpen: false } : { activeAgentsOpen });
+    },
     previewTabs: {},
     previewTitles: {},
     linkMenu: null,
@@ -1713,7 +1722,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           // last one closes the pane, as the user's does (review F7).
           const view = get().view;
           if (view.kind !== "session" || view.project !== project) return;
-          if (reveal) set({ previewOpen: true });
+          if (reveal) set({ previewOpen: true, activeAgentsOpen: false });
           else if (get().previewTabs[project]?.tabs.length === 0) set({ previewOpen: false });
         }),
         ipc().onPreviewTitle((project, tab, title) =>
@@ -1946,7 +1955,8 @@ export const useHive = create<HiveStore>()((set, get) => {
         .catch(() => undefined);
     },
     setPreviewOpen(previewOpen) {
-      set({ previewOpen });
+      // One side pane at a time: the preview takes the active agents pane's place (item 238).
+      set(previewOpen ? { previewOpen, activeAgentsOpen: false } : { previewOpen });
     },
     async loadPreviewTabs(project) {
       try {
@@ -2054,6 +2064,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setCompactAt(tokens) {
       pick({ compactAt: tokens });
       await kept(["compactAt"], () => ipc().setCompactAt(tokens));
+    },
+    async setAgentsRecent(minutes) {
+      pick({ agentsRecent: minutes });
+      await kept(["agentsRecent"], () => ipc().setAgentsRecent(minutes));
     },
     async setChatWidth(share) {
       pick({ chatWidth: share });
@@ -2333,14 +2347,14 @@ export const useHive = create<HiveStore>()((set, get) => {
         get().openLink(url);
         return;
       }
-      set({ previewOpen: true });
+      set({ previewOpen: true, activeAgentsOpen: false });
       const project = view.project;
       nextPreviewLoad(() => loadInPreview(project, url), { project, url: url.trim() });
     },
     openCanvas(url) {
       const view = get().view;
       if (view.kind !== "session") return;
-      set({ previewOpen: true });
+      set({ previewOpen: true, activeAgentsOpen: false });
       const project = view.project;
       const wanted = url.trim();
       nextPreviewLoad(async () => {

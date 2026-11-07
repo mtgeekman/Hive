@@ -90,3 +90,40 @@ fn a_running_skill_with_no_fork_shows_its_turn() {
         Ok(SkillView::Turn(_))
     ));
 }
+
+/// Item 238: a skill's job says whether it forked once its result is read, so the active agents
+/// pane lists forks and not skills run in the session; before the result it says nothing.
+#[test]
+fn a_skill_job_says_whether_it_forked_once_its_result_is_read() {
+    let forked = |window: &Window| {
+        let facts = window.facts(SESSION).unwrap();
+        facts.jobs.iter().find(|j| j.id == CALL).map(|j| j.forked)
+    };
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(forked(&running(dir.path(), false)), Some(None));
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(forked(&running(dir.path(), true)), Some(Some(true)));
+}
+
+/// Item 238: how long an ended agent keeps its tab, 10 to 30 minutes, kept across a restart.
+#[test]
+fn the_minutes_an_ended_agent_keeps_its_tab_are_kept_within_their_range() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    let root = ClaudeRoot::at(tmp.path().join("claude"));
+    let dir = tmp.path().join("Hive");
+    let mut state = State::open(root.clone(), &dir);
+    assert_eq!(state.settings().agents_recent, None);
+    assert!(state.set_agents_recent(Some(9)).is_err());
+    assert!(state.set_agents_recent(Some(31)).is_err());
+    assert_eq!(state.settings().agents_recent, None);
+    assert_eq!(
+        state.set_agents_recent(Some(25)).unwrap().agents_recent,
+        Some(25)
+    );
+    assert_eq!(
+        State::open(root.clone(), &dir).settings().agents_recent,
+        Some(25)
+    );
+    assert_eq!(state.set_agents_recent(None).unwrap().agents_recent, None);
+}

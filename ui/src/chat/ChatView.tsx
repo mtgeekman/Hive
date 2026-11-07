@@ -27,6 +27,7 @@ import { Sheet } from "./Sheet";
 import { GroupTabs } from "./GroupTabs";
 import { Tabs } from "./Tabs";
 import { Transcript } from "./Transcript";
+import { ActiveAgents } from "./ActiveAgents";
 import { TerminalDock } from "../terminal/TerminalDock";
 import "./chat.css";
 import "./code.css";
@@ -129,6 +130,8 @@ export function ChatView() {
   const skillsOpen = useHive((s) => s.skillsOpen);
   const agentsOpen = useHive((s) => s.agentsOpen);
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
+  const activeAgentsOpen = useHive((s) => s.activeAgentsOpen);
+  const setActiveAgentsOpen = useHive((s) => s.setActiveAgentsOpen);
   const checkWhereabouts = useHive((s) => s.checkWhereabouts);
   const sheet = useHive((s) => s.sheet);
   const now = useNow();
@@ -178,6 +181,11 @@ export function ChatView() {
               </div>
               <div className="project-actions">
                 <NotesButtons project={view.project} />
+                <Tip text="The session's subagents, running or lately ended, beside the chat">
+                  <button type="button" className="button" aria-pressed={activeAgentsOpen} onClick={() => setActiveAgentsOpen(!activeAgentsOpen)}>
+                    Active agents
+                  </button>
+                </Tip>
                 <Tip text="A browser beside the session">
                   <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
                     Preview
@@ -212,7 +220,7 @@ export function ChatView() {
             <Composer key={`composer:${view.session}`} session={view.session} />
           </section>
           {/* The two share the room beside the conversation; the preview's tabs stay to come back to. */}
-          {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={tile?.name ?? folderName(view.project)} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : agentsOpen === view.project ? <AgentsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : previewOpen && <PreviewPane project={view.project} />}
+          {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={tile?.name ?? folderName(view.project)} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : agentsOpen === view.project ? <AgentsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : activeAgentsOpen ? <ActiveAgents key={view.session} session={view.session} root={root} /> : previewOpen && <PreviewPane project={view.project} />}
         </div>
         <TerminalDock key={view.project} project={view.project} />
       </div>

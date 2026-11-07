@@ -2612,6 +2612,45 @@
   min-width: var(--chat-min);
 }
 
+/* The active agents pane (item 238): the preview's place and width, one at a time. */
+.active-agents {
+  position: relative;
+  flex: 0 1 max(var(--preview-min), var(--preview-width));
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--hairline);
+  background: var(--panel);
+}
+
+.chat-view:has(.active-agents) .chat-main {
+  flex: 1 1 var(--chat-min);
+  min-width: var(--chat-min);
+}
+
+.chat-view:has(.active-agents) .right-panel:not(.folded) {
+  flex: 0 0 320px;
+}
+
+.active-agents .sheet-conversation,
+.active-agents .sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.agent-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--idle);
+}
+
+.agent-dot.running {
+  background: var(--blue);
+}
+
 .chat-view:has(.claude-md-pane) .chat-main {
   flex: 1 1 var(--chat-min);
   min-width: var(--chat-min);

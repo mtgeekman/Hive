@@ -1451,7 +1451,9 @@ impl Transcript {
                             _ if turn_over => ("done", None),
                             _ => ("started", None),
                         };
-                        facts.jobs.push(side_job(call, "skill", state, time, ended));
+                        let mut job = side_job(call, "skill", state, time, ended);
+                        job.forked = result.filter(|o| !o.is_error).map(|o| o.agent.is_some());
+                        facts.jobs.push(job);
                     }
                 }
             }
@@ -2216,6 +2218,7 @@ fn side_job(
         started: started.map(str::to_owned),
         ended: ended.map(str::to_owned),
         task: None,
+        forked: None,
     }
 }
 

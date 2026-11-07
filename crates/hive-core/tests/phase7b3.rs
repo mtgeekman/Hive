@@ -241,3 +241,14 @@ fn the_plans_usage_last_reported_is_kept_for_the_next_run() {
     assert_eq!(again.settings().plan_usage, Some(usage(0.05, 2)));
     assert_eq!(again.settings().timeline_zoom, Some(25));
 }
+
+/// Phase 7b.23, item 238: a skill's job says it forked, or ran in the session, as its result says.
+#[test]
+fn a_skill_job_says_whether_it_forked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (window, session) = skills(dir.path(), "ag9");
+    let jobs = window.facts(&session).unwrap().jobs;
+    let forked = |id: &str| jobs.iter().find(|j| j.id == id).map(|j| j.forked);
+    assert_eq!(forked("s1"), Some(Some(true)));
+    assert_eq!(forked("s2"), Some(Some(false)));
+}

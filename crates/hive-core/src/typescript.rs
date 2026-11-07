@@ -210,6 +210,12 @@ pub fn typescript() -> String {
     );
     out += &format!("export const CLAUDE_MD_WIDTH_DEFAULT = {CLAUDE_MD_WIDTH_DEFAULT};\n");
     out += &format!(
+        "export const AGENTS_RECENT_MIN = {};\nexport const AGENTS_RECENT_MAX = {};\nexport const AGENTS_RECENT_DEFAULT = {};\n",
+        crate::settings::AGENTS_RECENTS.start(),
+        crate::settings::AGENTS_RECENTS.end(),
+        crate::settings::AGENTS_RECENT_DEFAULT
+    );
+    out += &format!(
         "export const CHAT_WIDTH_MIN = {};\nexport const CHAT_WIDTH_MAX = {};\n",
         CHAT_WIDTHS.start(),
         CHAT_WIDTHS.end()

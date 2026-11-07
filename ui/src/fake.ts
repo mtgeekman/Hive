@@ -744,6 +744,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       subTabs: [],
       chatWidth: null,
       compactAt: null,
+      agentsRecent: null,
       defaultMode: null,
       spendLimits: { day: null, week: null, month: null },
       artifacts: false,
@@ -1195,6 +1196,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async flashWindow() {
       fake.calls.push("flashWindow");
+    },
+    async setAgentsRecent(minutes) {
+      fake.calls.push(`setAgentsRecent ${minutes}`);
+      fake.settingsState = { ...fake.settingsState, version: 18, agentsRecent: minutes };
+      return fake.settingsState;
     },
     async setCompactAt(tokens) {
       fake.calls.push(`setCompactAt ${tokens}`);

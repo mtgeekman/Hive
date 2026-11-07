@@ -425,6 +425,12 @@ pub struct SideJob {
     /// A shell's background task, whose output its sheet shows; `None` for the others, and until
     /// the call's result is read.
     pub task: Option<String>,
+    /// A skill's: whether it ran in a fork (its result names one) or in the session (its result
+    /// says it launched); `None` until its result is read, and for the other kinds. The active
+    /// agents pane shows forks (item 238).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub forked: Option<bool>,
 }
 
 /// What a Skill call ran, for its sheet (Phase 7b.3). Most skills run in the session itself:

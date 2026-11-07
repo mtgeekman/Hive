@@ -183,7 +183,7 @@ function FileEdits({ session, path, root }: { session: string; path: string; roo
  * A subagent's own transcript, as the chat shows a session's: opened under its own id, and read
  * again as it grows while the subagent runs. One the CLI has not written yet is looked for again.
  */
-function AgentTranscript({ session, job, root, onRows }: { session: string; job: SideJob; root: string | null; onRows: (id: string | null) => void }) {
+export function AgentTranscript({ session, job, root, onRows }: { session: string; job: SideJob; root: string | null; onRows: (id: string | null) => void }) {
   const openAgent = useHive((s) => s.openAgent);
   const followSession = useHive((s) => s.followSession);
   const [view, setView] = useState<string | null>(null);
@@ -238,7 +238,7 @@ function AgentTranscript({ session, job, root, onRows }: { session: string; job:
  * read after it), and whole once more when a read finds its end, since rows before where that
  * read began may have changed meanwhile.
  */
-function SkillSheet({ session, job, root, onRows }: { session: string; job: SideJob; root: string | null; onRows: (id: string | null) => void }) {
+export function SkillSheet({ session, job, root, onRows }: { session: string; job: SideJob; root: string | null; onRows: (id: string | null) => void }) {
   const openSkill = useHive((s) => s.openSkill);
   const grown = useHive((s) => s.sessions[session]?.items);
   const [shown, setShown] = useState<SkillShown | null>(null);

@@ -18,6 +18,9 @@ export const PREVIEW_WIDTH_MIN = 100;
 export const PREVIEW_WIDTH_MAX = 900;
 export const PREVIEW_WIDTH_DEFAULT = 450;
 export const CLAUDE_MD_WIDTH_DEFAULT = 460;
+export const AGENTS_RECENT_MIN = 10;
+export const AGENTS_RECENT_MAX = 30;
+export const AGENTS_RECENT_DEFAULT = 15;
 export const CHAT_WIDTH_MIN = 0;
 export const CHAT_WIDTH_MAX = 1000;
 export const COMPACT_AT_MIN = 50000;
@@ -351,7 +354,13 @@ ended: string | null,
  * A shell's background task, whose output its sheet shows; `None` for the others, and until
  * the call's result is read.
  */
-task: string | null, };
+task: string | null, 
+/**
+ * A skill's: whether it ran in a fork (its result names one) or in the session (its result
+ * says it launched); `None` until its result is read, and for the other kinds. The active
+ * agents pane shows forks (item 238).
+ */
+forked?: boolean, };
 
 export type SkillTurn = { 
 /**
@@ -557,7 +566,12 @@ defaultMode: string | null,
  * Since version 17 (item 211): the spend limits for a day, a week and a month, each optional,
  * for a login with no plan bars (an API key, an enterprise account).
  */
-spendLimits: SpendLimits, };
+spendLimits: SpendLimits, 
+/**
+ * Since version 18 (item 238): for how many minutes an ended subagent keeps its tab in the
+ * active agents pane ([`AGENTS_RECENTS`]); `None` is [`AGENTS_RECENT_DEFAULT`].
+ */
+agentsRecent: number | null, };
 
 export type LinkClick = "preview" | "browser";
 

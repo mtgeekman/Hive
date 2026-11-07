@@ -11,7 +11,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, u
 import { compactMark } from "../chat/compact";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
 import { effortLabel, effortLevels, MODES } from "../chat/live";
-import { CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
+import { AGENTS_RECENT_DEFAULT, AGENTS_RECENT_MAX, AGENTS_RECENT_MIN, CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
@@ -306,6 +306,8 @@ export function SettingsPage() {
   const setChatGround = useHive((s) => s.setChatGround);
   const setChatWidth = useHive((s) => s.setChatWidth);
   const setCompactAt = useHive((s) => s.setCompactAt);
+  const setAgentsRecent = useHive((s) => s.setAgentsRecent);
+  const agentsRecent = settings?.agentsRecent ?? AGENTS_RECENT_DEFAULT;
   const setProjectFolder = useHive((s) => s.setProjectFolder);
   const setLinkClick = useHive((s) => s.setLinkClick);
   const setPreviewTabCap = useHive((s) => s.setPreviewTabCap);
@@ -471,6 +473,24 @@ export function SettingsPage() {
             </select>
           </label>
           <p className="settings-note">A session past it has its Compact stand out and a mark on its tab. Hive only suggests: it never compacts a session itself. People report compacting at 400k to 500k does better than waiting for a full context.</p>
+
+          <label className="settings-row">
+            <span>Ended agents stay</span>
+            <input
+              type="range"
+              min={AGENTS_RECENT_MIN}
+              max={AGENTS_RECENT_MAX}
+              step={5}
+              value={agentsRecent}
+              aria-label="Minutes an ended agent keeps its tab"
+              onChange={(e) => {
+                const minutes = Number(e.target.value);
+                void setAgentsRecent(minutes === AGENTS_RECENT_DEFAULT ? null : minutes);
+              }}
+            />
+            <span className="settings-value">{agentsRecent} minutes</span>
+          </label>
+          <p className="settings-note">How long a subagent that has ended keeps its tab in the Active agents pane beside the chat. A running one always has its tab.</p>
 
           <label className="settings-row">
             <span>A link clicked opens in</span>

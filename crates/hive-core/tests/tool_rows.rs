@@ -405,7 +405,8 @@ fn facts_come_from_the_active_branch() {
                 state: "started".into(),
                 started: time(16),
                 ended: None,
-                task: None
+                task: None,
+                forked: None
             },
             SideJob {
                 id: "t7".into(),
@@ -415,7 +416,8 @@ fn facts_come_from_the_active_branch() {
                 state: "done".into(),
                 started: time(14),
                 ended: time(15),
-                task: None
+                task: None,
+                forked: None
             },
         ]
     );

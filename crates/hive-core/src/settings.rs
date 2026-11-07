@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 17;
+pub const SETTINGS_VERSION: u32 = 18;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -164,6 +164,10 @@ pub struct Settings {
     /// for a login with no plan bars (an API key, an enterprise account).
     #[serde(default)]
     pub spend_limits: SpendLimits,
+    /// Since version 18 (item 238): for how many minutes an ended subagent keeps its tab in the
+    /// active agents pane ([`AGENTS_RECENTS`]); `None` is [`AGENTS_RECENT_DEFAULT`].
+    #[serde(default)]
+    pub agents_recent: Option<u32>,
 }
 
 /// Spend limits (item 211), each in millionths of a dollar, `None` for none. Past one the bar says
@@ -271,6 +275,11 @@ pub const COMPACT_ATS: std::ops::RangeInclusive<u32> = 50_000..=2_000_000;
 /// What the suggestion starts at when the user turns it on: past 400k to 500k tokens is when
 /// people report compacting does better than waiting for a full context (the user, 2026-11-04).
 pub const COMPACT_AT_DEFAULT: u32 = 400_000;
+
+/// How many minutes an ended subagent may keep its tab in the active agents pane (decided
+/// 2026-11-06: 10 to 30, 15 until the user sets it).
+pub const AGENTS_RECENTS: std::ops::RangeInclusive<u32> = 10..=30;
+pub const AGENTS_RECENT_DEFAULT: u32 = 15;
 
 /// The composer heights the chat keeps, in pixels: its smallest drawn height up to a tall screen.
 pub const COMPOSER_HEIGHTS: std::ops::RangeInclusive<u32> = 52..=2000;
@@ -549,7 +558,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 17);
+        assert_eq!(SETTINGS_VERSION, 18);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

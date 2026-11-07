@@ -481,6 +481,24 @@ impl State {
     /// Keeps the context size past which Hive suggests compacting (item 192), or `None` for
     /// off. Refused outside [`COMPACT_ATS`]. The change holds for this run even when the file
     /// cannot be written, which the error says.
+    /// For how many minutes an ended subagent keeps its tab in the active agents pane (item 238);
+    /// `None` is the default.
+    pub fn set_agents_recent(&mut self, minutes: Option<u32>) -> Result<Settings, String> {
+        if let Some(minutes) = minutes
+            && !crate::settings::AGENTS_RECENTS.contains(&minutes)
+        {
+            return Err(format!(
+                "{minutes} minutes is not a time Hive keeps an ended agent's tab ({} to {})",
+                crate::settings::AGENTS_RECENTS.start(),
+                crate::settings::AGENTS_RECENTS.end()
+            ));
+        }
+        let saved = self.settings.change(|s| s.agents_recent = minutes);
+        saved
+            .map_err(|e| format!("the setting holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     pub fn set_compact_at(&mut self, tokens: Option<u32>) -> Result<Settings, String> {
         if let Some(tokens) = tokens
             && !COMPACT_ATS.contains(&tokens)
