@@ -38,6 +38,7 @@ use crate::settings::{
     is_colour, key_problem,
 };
 use crate::side_job::{self, TaskOutput};
+use crate::skill_fork;
 use crate::transcript::open::{OpenTranscript, Payload, Streams};
 
 /// What [`State::aim_preview_tab`] came to.
@@ -1960,12 +1961,25 @@ impl Window {
             None if session.starts_with("agent:") => hold(&shared.clone()?).path().to_path_buf(),
             None => return Err(format!("there is no session {session}")),
         };
-        let skill = hold(&shared?)
-            .model()
-            .skill(job, from)
-            .ok_or_else(|| format!("session {session} has no skill call {job} read"))?;
+        let (skill, waiting) = {
+            let shared = shared?;
+            let held = hold(&shared);
+            let model = held.model();
+            (model.skill(job, from), model.skill_waiting(job))
+        };
+        let skill =
+            skill.ok_or_else(|| format!("session {session} has no skill call {job} read"))?;
         let agent = match skill {
-            Skill::Turn(turn) => return Ok(SkillView::Turn(turn)),
+            // A fork still running, which its result has not named yet (item 240).
+            Skill::Turn(turn) => match waiting
+                .map(|w| skill_fork::running_fork(&file, &w.skill, &w.called, &w.claimed))
+                .transpose()
+                .map_err(|e| e.to_string())?
+                .flatten()
+            {
+                Some(agent) => agent,
+                None => return Ok(SkillView::Turn(turn)),
+            },
             Skill::Forked { agent } => agent,
         };
         let path = claude_paths::agent_transcript(&file, &agent)

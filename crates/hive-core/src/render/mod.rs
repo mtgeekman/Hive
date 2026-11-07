@@ -432,6 +432,17 @@ pub struct SideJob {
 /// instructions in a hidden message after it. A skill whose frontmatter asks for a fork runs in
 /// a subagent of its own, and the call's result names it (`agentId`, with `status: "forked"`;
 /// 11 of 525 Skill calls in the user's transcripts, 2026-10-24).
+/// A Skill call with no result read yet, as [`crate::skill_fork::running_fork`] looks for its
+/// fork (item 240).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillWaiting {
+    pub skill: String,
+    /// When the reply that made the call was written.
+    pub called: String,
+    /// The forks the session's other Skill results name.
+    pub claimed: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Skill {
     Forked { agent: String },

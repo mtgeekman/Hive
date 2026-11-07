@@ -34,7 +34,8 @@ use super::{
     Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, ERROR_CHARS,
     Finding, Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES,
     PayloadRef, Preview, Prompt, RECENT_CALLS, Reply, ReplyBlock, Report, SUBJECT_BYTES,
-    SessionFacts, SideJob, Skill, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    SessionFacts, SideJob, Skill, SkillTurn, SkillWaiting, ToolCall, ToolDetail, ToolOutcome,
+    Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
@@ -1554,6 +1555,27 @@ impl Transcript {
             items,
             ended,
         }))
+    }
+
+    /// Skill call `id` while no result of it is read (item 240): its skill's name, when the
+    /// reply that made it was written, and the forks the session's other Skill results name.
+    /// `None` once its result is read, or when no reply read made it.
+    pub fn skill_waiting(&self, id: &str) -> Option<SkillWaiting> {
+        let calls = self.calls();
+        let call = calls.iter().find(|c| c.id == id && c.name == "Skill")?;
+        if self.result_of(id).is_some() {
+            return None;
+        }
+        let claimed = calls
+            .iter()
+            .filter(|c| c.name == "Skill")
+            .filter_map(|c| self.result_of(&c.id)?.0.agent.clone())
+            .collect();
+        Some(SkillWaiting {
+            skill: call.subject.clone()?,
+            called: call.started.clone()?,
+            claimed,
+        })
     }
 
     /// A reply's text blocks, joined and cut to [`LAST_REPLY_BYTES`]; `None` when it has none.

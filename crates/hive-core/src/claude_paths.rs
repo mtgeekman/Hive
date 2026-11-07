@@ -97,8 +97,8 @@ pub fn plugins_file(data: &Path) -> PathBuf {
 }
 
 /// Where a session's subagents' transcripts are: `<session>.jsonl`'s `<session>/subagents/`,
-/// each `agent-<id>.jsonl` beside an `agent-<id>.meta.json` that names the tool call that
-/// started it (`toolUseId`; every tested version).
+/// each `agent-<id>.jsonl` beside an `agent-<id>.meta.json` that names the Agent call that
+/// started it (`toolUseId`; every tested version). A forked skill's names no call (p47, 2.1.318).
 pub fn subagents_of(transcript: &Path) -> PathBuf {
     transcript.with_extension("").join("subagents")
 }
