@@ -755,10 +755,12 @@
   flex-direction: column;
 }
 
+/* A section's name is bold, to stand out from the commands with no section (the user, 2026-11-06). */
 .quick-section > button {
   display: flex;
   justify-content: space-between;
   gap: 12px;
+  font-weight: 600;
 }
 
 .quick-more {
