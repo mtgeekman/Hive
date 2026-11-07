@@ -1,4 +1,5 @@
-// Each project's terminal screen, kept outside React for the whole run: a view switch moves the
+// Each terminal's screen, a project's and one of its dock's tabs (item 233), kept outside React for
+// the whole run: a view switch moves the
 // screen's element out of the dock and back, so its scrollback stays and nothing is sent to the
 // shell (pillar 2). A screen is made on first need, which loads xterm.js. Input goes to the shell
 // one write at a time, the next carrying whatever was typed meanwhile, so keystrokes keep their
@@ -45,6 +46,7 @@ export function setScreenMaker(next: ScreenMaker): void {
 
 type Instance = {
   project: string;
+  tab: number;
   screen: Screen;
   /** Typed and not yet sent. */
   pending: string;
@@ -65,24 +67,28 @@ type Instance = {
 
 const instances = new Map<string, Promise<Instance>>();
 
+/** A screen's key: its tab, then its project, which may hold any character. */
+const keyOf = (project: string, tab: number) => `${tab}:${project}`;
+
 /** Forgets every screen (tests: each starts with none). */
 export function forgetScreens(): void {
   instances.clear();
 }
 
-function instance(project: string): Promise<Instance> {
-  let made = instances.get(project);
+function instance(project: string, tab: number): Promise<Instance> {
+  const key = keyOf(project, tab);
+  let made = instances.get(key);
   if (!made) {
     // A link clicked in a terminal opens in the user's browser, as a transcript's does.
     made = maker((url) => useHive.getState().openLink(url)).then((screen) => {
-      const inst: Instance = { project, screen, pending: "", sending: false, drained: Promise.resolve(), wired: false, told: null, muted: false };
+      const inst: Instance = { project, tab, screen, pending: "", sending: false, drained: Promise.resolve(), wired: false, told: null, muted: false };
       screen.onData((data) => type(inst, data));
       screen.onKey((e) => keep(screen, e));
       return inst;
     });
     // A screen that failed to load is tried again the next time.
-    made.catch(() => instances.delete(project));
-    instances.set(project, made);
+    made.catch(() => instances.delete(key));
+    instances.set(key, made);
   }
   return made;
 }
@@ -115,19 +121,19 @@ function keep(screen: Screen, e: KeyboardEvent): boolean {
  * Types `data` into the project's terminal, in order with what the screen typed. It is not the
  * screen's answer to old output, so a replay being taken in does not drop it (review F5).
  */
-export async function input(project: string, data: string): Promise<void> {
-  queue(await instance(project), data);
+export async function input(project: string, tab: number, data: string): Promise<void> {
+  queue(await instance(project, tab), data);
 }
 
 /**
  * The user's Run in terminal: as `input`, but core first clears a line left unsent at the prompt,
  * so a Run never runs on with it (item 152). Not for what must follow what is at the prompt.
  */
-export async function run(project: string, data: string): Promise<void> {
-  const inst = await instance(project);
+export async function run(project: string, tab: number, data: string): Promise<void> {
+  const inst = await instance(project, tab);
   await inst.drained;
   try {
-    await ipc().terminalRun(project, data);
+    await ipc().terminalRun(project, tab, data);
   } catch {
     // The terminal has ended (the dock says so), as in `send`.
   }
@@ -150,7 +156,7 @@ async function send(inst: Instance) {
     const data = inst.pending;
     inst.pending = "";
     try {
-      await ipc().terminalWrite(inst.project, data);
+      await ipc().terminalWrite(inst.project, inst.tab, data);
     } catch {
       // The terminal has ended (the dock says so); what was typed into it goes nowhere.
       inst.pending = "";
@@ -163,8 +169,8 @@ async function send(inst: Instance) {
  * Puts the project's screen in `host` and draws it; false when it cannot be drawn. Its output
  * reaches it once it is started or attached.
  */
-export async function show(project: string, host: HTMLElement): Promise<boolean> {
-  const inst = await instance(project);
+export async function show(project: string, tab: number, host: HTMLElement): Promise<boolean> {
+  const inst = await instance(project, tab);
   const { screen } = inst;
   if (screen.element.parentElement !== host) host.replaceChildren(screen.element);
   if (!screen.show()) return false;
@@ -178,21 +184,28 @@ export async function show(project: string, host: HTMLElement): Promise<boolean>
 async function tell(inst: Instance): Promise<void> {
   const { cols, rows } = inst.screen;
   const size = `${cols}x${rows}`;
-  if (inst.told === size || useHive.getState().terminals[inst.project]?.state.kind !== "running") return;
+  if (inst.told === size || useHive.getState().terminals[inst.project]?.[inst.tab]?.state.kind !== "running") return;
   inst.told = size;
-  await ipc().terminalResize(inst.project, cols, rows);
+  await ipc().terminalResize(inst.project, inst.tab, cols, rows);
 }
 
-/** Takes the project's screen out of `host`, if it is there. */
-export function hide(project: string, host: HTMLElement): void {
-  void instances.get(project)?.then(({ screen }) => {
+/** Takes the terminal's screen out of `host`, if it is there. */
+export function hide(project: string, tab: number, host: HTMLElement): void {
+  void instances.get(keyOf(project, tab))?.then(({ screen }) => {
     if (screen.element.parentElement === host) screen.element.remove();
   });
 }
 
+/** Lets a closed tab's screen go, with its scrollback (item 233): the tab's number is never used again. */
+export function forget(project: string, tab: number): void {
+  const key = keyOf(project, tab);
+  void instances.get(key)?.then(({ screen }) => screen.element.remove());
+  instances.delete(key);
+}
+
 /** Starts the project's terminal in `cwd` at its screen's size; its output goes to the screen. */
-export async function start(project: string, cwd: string): Promise<void> {
-  const inst = await instance(project);
+export async function start(project: string, tab: number, cwd: string): Promise<void> {
+  const inst = await instance(project, tab);
   const wired = inst.wired;
   if (wired) inst.screen.write("\r\n");
   const { cols, rows } = inst.screen;
@@ -203,7 +216,7 @@ export async function start(project: string, cwd: string): Promise<void> {
   inst.told = `${cols}x${rows}`;
   inst.muted = false;
   try {
-    await ipc().terminalStart(project, cwd, cols, rows, (bytes) => inst.screen.write(bytes));
+    await ipc().terminalStart(project, tab, cwd, cols, rows, (bytes) => inst.screen.write(bytes));
   } catch (e) {
     // Nothing started: an attach, or the size, is still to come (RR4).
     inst.wired = wired;
@@ -216,8 +229,8 @@ export async function start(project: string, cwd: string): Promise<void> {
  * Sends a running or ended terminal's output, from what core kept, to this page's screen:
  * after a reload, the shell's terminal outlives the page's screen.
  */
-export async function attach(project: string): Promise<void> {
-  const inst = await instance(project);
+export async function attach(project: string, tab: number): Promise<void> {
+  const inst = await instance(project, tab);
   if (inst.wired) return;
   inst.wired = true;
   // The replay comes first on the channel, before or after the command answers how long it is;
@@ -230,7 +243,7 @@ export async function attach(project: string): Promise<void> {
     if (replay !== null && taken >= replay) inst.muted = false;
   };
   try {
-    replay = await ipc().terminalAttach(project, (bytes) => {
+    replay = await ipc().terminalAttach(project, tab, (bytes) => {
       const end = (received += bytes.length);
       inst.screen.write(bytes, () => {
         taken = Math.max(taken, end);
@@ -247,14 +260,14 @@ export async function attach(project: string): Promise<void> {
 }
 
 /** Fits the screen to its host and tells the shell a new size. */
-export async function fit(project: string): Promise<void> {
-  const made = instances.get(project);
+export async function fit(project: string, tab: number): Promise<void> {
+  const made = instances.get(keyOf(project, tab));
   if (!made) return;
   const inst = await made;
   inst.screen.fit();
   await tell(inst);
 }
 
-export async function focus(project: string): Promise<void> {
-  (await instances.get(project))?.screen.focus();
+export async function focus(project: string, tab: number): Promise<void> {
+  (await instances.get(keyOf(project, tab)))?.screen.focus();
 }

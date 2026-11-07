@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hive_core::terminal::{self, Shell, Size, TerminalInfo, TerminalState, Terminals};
+use hive_core::terminal::{self, Shell, Size, TermId, TerminalInfo, TerminalState, Terminals};
 
 const SIZE: Size = Size {
     cols: 160,
@@ -88,7 +88,7 @@ struct Seen {
     chunks: Receiver<Vec<u8>>,
     bytes: Vec<u8>,
     answered: usize,
-    project: String,
+    id: TermId,
 }
 
 impl Seen {
@@ -122,7 +122,7 @@ impl Seen {
     fn answer(&mut self, terms: &Terminals) {
         let asked = count(&self.bytes, CURSOR_ASKED);
         while self.answered < asked {
-            let _ = terms.write(&self.project, CURSOR_AT);
+            let _ = terms.write(&self.id, CURSOR_AT);
             self.answered += 1;
         }
     }
@@ -136,11 +136,12 @@ impl Seen {
     }
 }
 
-fn start(terms: &Terminals, project: &str, cwd: &Path) -> Seen {
+fn start(terms: &Terminals, id: impl Into<TermId>, cwd: &Path) -> Seen {
+    let id = id.into();
     let (tx, rx) = mpsc::channel();
     terms
         .start(
-            project,
+            &id,
             cwd,
             SIZE,
             Box::new(move |b: &[u8]| {
@@ -152,7 +153,7 @@ fn start(terms: &Terminals, project: &str, cwd: &Path) -> Seen {
         chunks: rx,
         bytes: Vec::new(),
         answered: 0,
-        project: project.to_owned(),
+        id,
     }
 }
 
@@ -391,7 +392,7 @@ fn attaching_replays_the_kept_output_and_moves_new_output() {
         chunks: rx,
         bytes: Vec::new(),
         answered: count(&first.bytes, CURSOR_ASKED),
-        project: "p".into(),
+        id: "p".into(),
     };
     terms.write("p", say("after").as_bytes()).unwrap();
 
@@ -573,5 +574,71 @@ fn a_run_with_no_enter_is_replaced_by_the_next() {
         !contains(out.drain(), b"hive-first"),
         "the first Run ran on"
     );
+    terms.end("p").unwrap();
+}
+
+/// Item 233: a project's tabs are terminals of their own, side by side.
+#[test]
+fn a_projects_tabs_run_shells_of_their_own() {
+    let (terms, _states) = terminals();
+    let dir = folder("tabs");
+    let mut first = start(&terms, ("p", 0), &dir);
+    let mut second = start(&terms, ("p", 1), &dir);
+    terms.write(("p", 1), say("second").as_bytes()).unwrap();
+    assert!(second.wait_for(&terms, "hive-second"));
+    terms.write("p", say("first").as_bytes()).unwrap();
+    assert!(first.wait_for(&terms, "hive-first"));
+    assert!(
+        !contains(second.drain(), b"hive-first"),
+        "one tab's output reached the other"
+    );
+    let tabs: Vec<(String, u32)> = terms
+        .list()
+        .into_iter()
+        .map(|i| (i.project, i.tab))
+        .collect();
+    assert_eq!(tabs, [("p".to_owned(), 0), ("p".to_owned(), 1)]);
+
+    // Closing a tab ends its shell and forgets it; the other runs on.
+    terms.close(("p", 1)).unwrap();
+    let tabs: Vec<u32> = terms.list().into_iter().map(|i| i.tab).collect();
+    assert_eq!(tabs, [0]);
+    assert!(terms.write(("p", 1), b"x").is_err());
+    terms.write("p", say("still").as_bytes()).unwrap();
+    assert!(first.wait_for(&terms, "hive-still"));
+    // Closing one not known does nothing.
+    terms.close(("p", 7)).unwrap();
+    terms.close("p").unwrap();
+    assert!(terms.list().is_empty());
+}
+
+/// Item 233: a tab's close asks only while its shell runs a command; a quit names the project
+/// once however many of its tabs do.
+#[test]
+fn a_tab_runs_a_command_only_with_a_program_below_its_shell() {
+    let (terms, _states) = terminals();
+    let dir = folder("tab-busy");
+    let beat = dir.join("beat");
+    let mut idle = start(&terms, ("p", 0), &dir);
+    let mut busy = start(&terms, ("p", 1), &dir);
+    terms.write("p", say("idle").as_bytes()).unwrap();
+    assert!(idle.wait_for(&terms, "hive-idle"));
+    terms
+        .write(("p", 1), sleeper_line(&beat).as_bytes())
+        .unwrap();
+    assert!(
+        busy.wait(&terms, |_| grew(&beat), START),
+        "the sleeper never started"
+    );
+    thread::sleep(Duration::from_millis(500));
+    // Off Windows a shell's processes cannot be read, and no terminal counts as busy.
+    if hive_platform::console_programs(std::process::id()).is_ok() {
+        assert!(terms.runs_command(("p", 1)));
+        assert!(!terms.runs_command("p"));
+        assert_eq!(terms.running_commands(), vec!["p".to_owned()]);
+    }
+    assert!(!terms.runs_command(("p", 9)));
+    terms.close(("p", 1)).unwrap();
+    assert!(!terms.runs_command(("p", 1)));
     terms.end("p").unwrap();
 }

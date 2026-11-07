@@ -799,6 +799,8 @@ export function createFake(options: FakeOptions = {}): Fake {
     terminalRun: terminal.terminalRun,
     terminalResize: terminal.terminalResize,
     terminalEnd: terminal.terminalEnd,
+    terminalClose: terminal.terminalClose,
+    terminalBusy: terminal.terminalBusy,
     terminals: terminal.terminals,
     onTerminalState: terminal.onTerminalState,
 

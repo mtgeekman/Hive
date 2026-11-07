@@ -209,6 +209,19 @@ export function placeOf(view: View): string | null {
 }
 
 /** The key a payload or patch is kept under: its session and where it is on disk. */
+/** A project's terminal tabs (item 233): their numbers in the strip's order, the one shown, and the next number, never used before this run. */
+export type TermTabs = { tabs: number[]; shown: number; next: number };
+
+/** The most tabs a project's dock holds (decided 2026-11-06): each is a shell, and the strip stays one row. */
+export const TERM_TABS_MAX = 8;
+
+const ONE_TAB: TermTabs = { tabs: [0], shown: 0, next: 1 };
+
+/** A project's tabs; one, tab 0, until another is made. */
+export function termTabsOf(state: Pick<HiveStore, "termTabs">, project: string): TermTabs {
+  return state.termTabs[project] ?? ONE_TAB;
+}
+
 /** When PATH's programs were last asked for (item 232), and how soon a miss may ask again. */
 let programsAsked: number | null = null;
 const PROGRAMS_AGAIN_MS = 60_000;
@@ -410,8 +423,15 @@ export type HiveStore = {
   backTo: "hive" | "focus";
   /** The Focus view's glossary is open; for the run only. */
   glossaryOpen: boolean;
-  /** Each project's terminal this run, by project key, as the shell last told. */
-  terminals: Record<string, TerminalInfo>;
+  /** Each terminal this run, by project key then tab (item 233), as the shell last told. */
+  terminals: Record<string, Record<number, TerminalInfo>>;
+  /** Each project's terminal tabs in its dock, for the run only; a project not here has one, tab 0 (`termTabsOf`). */
+  termTabs: Record<string, TermTabs>;
+  /** A new tab in the project's dock, shown, its shell started; none past `TERM_TABS_MAX`. */
+  addTermTab(project: string): void;
+  showTermTab(project: string, tab: number): void;
+  /** Closes a tab: its shell and the console programs in it end. The dock asks first when it runs a command. */
+  closeTermTab(project: string, tab: number): Promise<void>;
   /**
    * The terminal dock under the chat and the Focus view is open, in the view showing; for the run
    * only. Each other place's is in `kept`.
@@ -430,7 +450,7 @@ export type HiveStore = {
    * opens, starts the terminal if none runs (`started`), and types it once the shell runs. Kept
    * here, not in the dock, so a dock shown again neither starts a second shell nor types it twice.
    */
-  terminalRun: { project: string; data: string; serial: number; started: boolean; card?: string } | null;
+  terminalRun: { project: string; tab: number; data: string; serial: number; started: boolean; card?: string } | null;
   /** The proposal cards whose Run has typed their line (item 147), by request id. */
   typedCards: Record<string, true>;
   /**
@@ -690,11 +710,12 @@ export type HiveStore = {
   setDockHeight(height: number): void;
   /** The dock's key (Ctrl+` unless chosen otherwise): opens the dock and asks for its terminal, or hides it. */
   toggleDock(): void;
-  /** Ends a project's terminal and the console programs running in it. */
-  endTerminal(project: string): void;
+  /** Ends one of a project's terminals and the console programs running in it. */
+  endTerminal(project: string, tab: number): void;
   /**
    * Run in terminal (Phase 7b.7): types `line` into the project's terminal as the keyboard would,
-   * then Enter when `pressEnter`, or leaves it for the user to run.
+   * then Enter when `pressEnter`, or leaves it for the user to run. It goes to the tab shown in
+   * the project's dock (item 233, decided 2026-11-06): Hive never guesses whether a shell is busy.
    */
   runCommand(project: string, line: string, pressEnter: boolean): void;
   /** Run on a proposal's card: types `line` with no Enter, once for the card while the shell runs. */
@@ -1082,8 +1103,20 @@ export const useHive = create<HiveStore>()((set, get) => {
   }
 
   /** Takes a live state unless a newer one is shown; its overlay is the reply as of then. */
+  /**
+   * Takes what the shell says of a terminal. A tab not in the strip comes back to it (a reload:
+   * core still runs it), unless it is below the project's next number, a tab closed this run, whose
+   * end is late news and is let go (item 233).
+   */
   function takeTerminal(info: TerminalInfo) {
-    set({ terminals: { ...get().terminals, [info.project]: info } });
+    const tabs = termTabsOf(get(), info.project);
+    if (!tabs.tabs.includes(info.tab)) {
+      if (info.tab < tabs.next) return;
+      const all = [...tabs.tabs, info.tab].sort((a, b) => a - b);
+      set({ termTabs: { ...get().termTabs, [info.project]: { tabs: all, shown: tabs.shown, next: Math.max(tabs.next, info.tab + 1) } } });
+    }
+    const terminals = get().terminals;
+    set({ terminals: { ...terminals, [info.project]: { ...terminals[info.project], [info.tab]: info } } });
   }
 
   function takeLive(state: LiveState) {
@@ -1531,6 +1564,43 @@ export const useHive = create<HiveStore>()((set, get) => {
     backTo: "hive",
     glossaryOpen: true,
     terminals: {},
+    termTabs: {},
+    addTermTab(project) {
+      const tabs = termTabsOf(get(), project);
+      if (tabs.tabs.length >= TERM_TABS_MAX) return;
+      const tab = tabs.next;
+      set({
+        termTabs: { ...get().termTabs, [project]: { tabs: [...tabs.tabs, tab], shown: tab, next: tab + 1 } },
+        // The dock starts the shown tab's shell when asked and it has none, as the dock's key does.
+        dockOpen: true,
+        terminalAsked: get().terminalAsked + 1,
+      });
+    },
+    showTermTab(project, tab) {
+      const tabs = termTabsOf(get(), project);
+      if (tabs.tabs.includes(tab) && tabs.shown !== tab) set({ termTabs: { ...get().termTabs, [project]: { ...tabs, shown: tab } } });
+    },
+    async closeTermTab(project, tab) {
+      const tabs = termTabsOf(get(), project);
+      if (tabs.tabs.length < 2 || !tabs.tabs.includes(tab)) return;
+      try {
+        await ipc().terminalClose(project, tab);
+      } catch (e) {
+        set({ error: errorText(e) });
+        return;
+      }
+      const now = termTabsOf(get(), project);
+      const at = now.tabs.indexOf(tab);
+      const left = now.tabs.filter((t) => t !== tab);
+      // The tab to its right shows, or the one to its left at the end.
+      const shown = now.shown === tab ? (left[at] ?? left[left.length - 1]!) : now.shown;
+      const rest = { ...get().terminals[project] };
+      delete rest[tab];
+      set({
+        termTabs: { ...get().termTabs, [project]: { tabs: left, shown, next: now.next } },
+        terminals: { ...get().terminals, [project]: rest },
+      });
+    },
     dockOpen: false,
     kept: {},
     dockHeight: DOCK_HEIGHT,
@@ -1745,7 +1815,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc()
           .terminals()
           // An event that came first is newer than the snapshot.
-          .then((list) => list.filter((info) => !get().terminals[info.project]).forEach(takeTerminal))
+          .then((list) => list.filter((info) => !get().terminals[info.project]?.[info.tab]).forEach(takeTerminal))
           .catch((e) => set({ error: errorText(e) }));
       });
       return () => {
@@ -2522,16 +2592,16 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (get().dockOpen) set({ dockOpen: false });
       else set({ dockOpen: true, terminalAsked: get().terminalAsked + 1 });
     },
-    endTerminal(project) {
+    endTerminal(project, tab) {
       ipc()
-        .terminalEnd(project)
+        .terminalEnd(project, tab)
         .catch((e: unknown) => set({ error: errorText(e) }));
     },
     runCommand(project, line, pressEnter) {
       const data = pressEnter ? `${line}\r` : line;
       set({
         dockOpen: true,
-        terminalRun: { project, data, serial: ++runs, started: false },
+        terminalRun: { project, tab: termTabsOf(get(), project).shown, data, serial: ++runs, started: false },
         typedCards: withoutPending(get()),
       });
     },
@@ -2569,7 +2639,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     runCard(project, line, card) {
       set({
         dockOpen: true,
-        terminalRun: { project, data: line, serial: ++runs, started: false, card },
+        terminalRun: { project, tab: termTabsOf(get(), project).shown, data: line, serial: ++runs, started: false, card },
         typedCards: { ...withoutPending(get()), [card]: true },
       });
     },

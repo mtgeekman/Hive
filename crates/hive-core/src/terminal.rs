@@ -1,5 +1,5 @@
-//! The built-in terminal (Phase 7): one shell per project on a pseudoconsole (ConPTY on
-//! Windows, through `portable-pty`). A terminal starts only when the user asks for one and ends
+//! The built-in terminal (Phase 7): shells on a pseudoconsole (ConPTY on Windows, through
+//! `portable-pty`), one per tab of a project's dock (item 233; a project had one before 7b.23). A terminal starts only when the user asks for one and ends
 //! when its shell exits, when the user ends it, or when Hive exits; a view switch never starts or
 //! stops one (pillar 2).
 //!
@@ -53,11 +53,51 @@ pub type Sink = Box<dyn FnMut(&[u8]) + Send>;
 /// Told whenever a terminal starts or ends.
 pub type OnState = Arc<dyn Fn(TerminalInfo) + Send + Sync>;
 
+/// Which terminal: a project's, and which of its dock's tabs (item 233). A project's name alone
+/// is its first tab, 0, the one terminal a project had before tabs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TermId {
+    pub project: String,
+    pub tab: u32,
+}
+
+impl From<&str> for TermId {
+    fn from(project: &str) -> Self {
+        Self {
+            project: project.to_owned(),
+            tab: 0,
+        }
+    }
+}
+
+impl From<&String> for TermId {
+    fn from(project: &String) -> Self {
+        project.as_str().into()
+    }
+}
+
+impl From<(&str, u32)> for TermId {
+    fn from((project, tab): (&str, u32)) -> Self {
+        Self {
+            project: project.to_owned(),
+            tab,
+        }
+    }
+}
+
+impl From<&TermId> for TermId {
+    fn from(id: &TermId) -> Self {
+        id.clone()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalInfo {
     /// The project's key ([`crate::index::Project::key`]).
     pub project: String,
+    /// Which of the project's tabs (item 233).
+    pub tab: u32,
     /// The shell's program name, without its folder (`pwsh.exe`).
     pub shell: String,
     pub state: TerminalState,
@@ -105,29 +145,29 @@ pub fn started() -> u64 {
     STARTED.load(Ordering::Relaxed)
 }
 
-/// The terminals of one Hive run, one per project at most.
+/// The terminals of one Hive run, one per tab of a project at most.
 pub struct Terminals {
     shell: Shell,
     on_state: OnState,
-    terms: Mutex<HashMap<String, Arc<Term>>>,
-    /// The projects whose terminal is on its way. A spawn takes tens of ms, which no other call
+    terms: Mutex<HashMap<TermId, Arc<Term>>>,
+    /// The terminals on their way. A spawn takes tens of ms, which no other call
     /// should wait for (review R8), so it runs under no lock, and two starts of a project still
     /// make one shell by this.
-    starting: Mutex<HashSet<String>>,
+    starting: Mutex<HashSet<TermId>>,
     /// Runs as a spawn begins, to hold one on its way.
     #[cfg(test)]
     before_spawn: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
-/// A project's place in [`Terminals::starting`], given up however its start ends.
+/// A terminal's place in [`Terminals::starting`], given up however its start ends.
 struct Starting<'a> {
-    of: &'a Mutex<HashSet<String>>,
-    project: &'a str,
+    of: &'a Mutex<HashSet<TermId>>,
+    id: &'a TermId,
 }
 
 impl Drop for Starting<'_> {
     fn drop(&mut self) {
-        self.of.lock().remove(self.project);
+        self.of.lock().remove(self.id);
     }
 }
 
@@ -154,29 +194,31 @@ impl Terminals {
         }
     }
 
-    /// Starts `project`'s terminal in `cwd`, its output going to `sink`. Refused while one runs or
-    /// is on its way; a terminal that has ended is replaced (Restart).
-    pub fn start(&self, project: &str, cwd: &Path, size: Size, sink: Sink) -> io::Result<()> {
-        let already = || {
-            io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "a terminal already runs in this project",
-            )
-        };
+    /// Starts terminal `id` in `cwd`, its output going to `sink`. Refused while it runs or is on
+    /// its way; one that has ended is replaced (Restart).
+    pub fn start(
+        &self,
+        id: impl Into<TermId>,
+        cwd: &Path,
+        size: Size,
+        sink: Sink,
+    ) -> io::Result<()> {
+        let id = id.into();
+        let already = || io::Error::new(io::ErrorKind::AlreadyExists, "this terminal already runs");
         // Its place first: a start that has finished put its terminal in `terms` before it gave
         // the place up, so one that gets the place sees that terminal.
-        if !self.starting.lock().insert(project.to_owned()) {
+        if !self.starting.lock().insert(id.clone()) {
             return Err(already());
         }
         let _place = Starting {
             of: &self.starting,
-            project,
+            id: &id,
         };
-        if self.terms.lock().get(project).is_some_and(|t| t.running()) {
+        if self.terms.lock().get(&id).is_some_and(|t| t.running()) {
             return Err(already());
         }
-        let term = self.spawn(project, cwd, size, sink)?;
-        self.terms.lock().insert(project.to_owned(), term.clone());
+        let term = self.spawn(&id, cwd, size, sink)?;
+        self.terms.lock().insert(id.clone(), term.clone());
         // Told under the lock its end is set under, so a shell that ends at once is never
         // reported running after it was reported ended.
         let info = term.info.lock();
@@ -184,7 +226,7 @@ impl Terminals {
         Ok(())
     }
 
-    fn spawn(&self, project: &str, cwd: &Path, size: Size, sink: Sink) -> io::Result<Arc<Term>> {
+    fn spawn(&self, id: &TermId, cwd: &Path, size: Size, sink: Sink) -> io::Result<Arc<Term>> {
         #[cfg(test)]
         {
             let hold = self.before_spawn.lock().take();
@@ -204,7 +246,8 @@ impl Terminals {
         let writer = pair.master.take_writer().map_err(other)?;
         let term = Arc::new(Term {
             info: Mutex::new(TerminalInfo {
-                project: project.to_owned(),
+                project: id.project.clone(),
+                tab: id.tab,
                 shell: shell_name(&self.shell),
                 state: TerminalState::Running,
             }),
@@ -232,15 +275,15 @@ impl Terminals {
         Ok(term)
     }
 
-    /// Sends `project`'s terminal output, from what is kept onward, to `sink` instead; answers
-    /// how many kept bytes it replayed first, so the UI can tell the replay from new output.
-    pub fn attach(&self, project: &str, sink: Sink) -> io::Result<usize> {
-        Ok(self.get(project)?.out.lock().attach(sink))
+    /// Sends terminal `id`'s output, from what is kept onward, to `sink` instead; answers how many
+    /// kept bytes it replayed first, so the UI can tell the replay from new output.
+    pub fn attach(&self, id: impl Into<TermId>, sink: Sink) -> io::Result<usize> {
+        Ok(self.get(id)?.out.lock().attach(sink))
     }
 
-    /// Types `data` into `project`'s terminal.
-    pub fn write(&self, project: &str, data: &[u8]) -> io::Result<()> {
-        let term = self.get(project)?;
+    /// Types `data` into terminal `id`.
+    pub fn write(&self, id: impl Into<TermId>, data: &[u8]) -> io::Result<()> {
+        let term = self.get(id)?;
         let mut writer = term.writer.lock();
         let writer = writer
             .as_mut()
@@ -254,31 +297,32 @@ impl Terminals {
     /// moment ahead, since the console reads Esc and a key in one write as Alt and that key
     /// (`RUN_GAP`). A program running in the terminal would take the Esc itself, so it goes only
     /// when the shell is known to run none (`clears`); a program has no prompt to clear.
-    pub fn run(&self, project: &str, data: &[u8]) -> io::Result<()> {
-        let pid = self.get(project)?.pid;
+    pub fn run(&self, id: impl Into<TermId>, data: &[u8]) -> io::Result<()> {
+        let id = id.into();
+        let pid = self.get(&id)?.pid;
         if clears(pid.map(hive_platform::console_programs)) {
-            self.write(project, b"\x1b")?;
+            self.write(&id, b"\x1b")?;
             thread::sleep(RUN_GAP);
         }
-        self.write(project, data)
+        self.write(&id, data)
     }
 
-    pub fn resize(&self, project: &str, size: Size) -> io::Result<()> {
-        let term = self.get(project)?;
+    pub fn resize(&self, id: impl Into<TermId>, size: Size) -> io::Result<()> {
+        let term = self.get(id)?;
         match term.master.lock().as_ref() {
             Some(master) => master.resize(size.pty()).map_err(other),
             None => Ok(()),
         }
     }
 
-    /// Ends `project`'s terminal: its shell is killed and its console closes, which ends the
+    /// Ends terminal `id`: its shell is killed and its console closes, which ends the
     /// console programs attached to it. Nothing to do once it has ended. Returns once the
     /// terminal has ended, or fails when it has not within `END_WAIT` (review R4): what the
     /// killer answers says nothing, since portable-pty 0.9.0's Windows killer reports a kill that
     /// worked as an error and one that failed as success (it tests `TerminateProcess`'s result
     /// the wrong way round), so the terminal's own state is the answer.
-    pub fn end(&self, project: &str) -> io::Result<()> {
-        let term = self.get(project)?;
+    pub fn end(&self, id: impl Into<TermId>) -> io::Result<()> {
+        let term = self.get(id)?;
         if !term.running() {
             return Ok(());
         }
@@ -296,6 +340,28 @@ impl Terminals {
         Ok(())
     }
 
+    /// Closes tab `id`: ends its terminal as [`Self::end`] does, then forgets it, so it is no
+    /// longer listed (item 233). Nothing to do for one not known.
+    pub fn close(&self, id: impl Into<TermId>) -> io::Result<()> {
+        let id = id.into();
+        if self.terms.lock().get(&id).is_none() {
+            return Ok(());
+        }
+        self.end(&id)?;
+        self.terms.lock().remove(&id);
+        Ok(())
+    }
+
+    /// Whether terminal `id` runs a command, which closing its tab would end: as
+    /// [`Self::running_commands`] judges a terminal (item 233: the close asks only then). One not
+    /// known, or ended, runs none.
+    pub fn runs_command(&self, id: impl Into<TermId>) -> bool {
+        let Some(term) = self.terms.lock().get(&id.into()).cloned() else {
+            return false;
+        };
+        term.running() && busy(&term)
+    }
+
     /// Every terminal of this run, running or ended.
     pub fn list(&self) -> Vec<TerminalInfo> {
         let mut list: Vec<_> = self
@@ -304,36 +370,41 @@ impl Terminals {
             .values()
             .map(|t| t.info.lock().clone())
             .collect();
-        list.sort_by(|a, b| a.project.cmp(&b.project));
+        list.sort_by(|a, b| (&a.project, a.tab).cmp(&(&b.project, b.tab)));
         list
     }
 
-    /// The projects whose terminal runs a command: its shell has a console program below it, which
-    /// ending the terminal would end; a GUI program it started keeps running, so it does not count
+    /// The projects with a terminal that runs a command, each once: its shell has a console
+    /// program below it, which ending the terminal would end; a GUI program it started keeps running, so it does not count
     /// (7b.13, item 107). A terminal whose processes cannot be read counts, so quitting asks rather
     /// than ending it unasked; off Windows, where they cannot be read at all, none counts.
     pub fn running_commands(&self) -> Vec<String> {
         let terms: Vec<_> = self.terms.lock().values().cloned().collect();
         let mut busy: Vec<_> = terms
             .iter()
-            .filter(|t| t.running())
-            .filter(|t| match t.pid.map(hive_platform::console_programs) {
-                Some(Ok(below)) => !below.is_empty(),
-                Some(Err(e)) => e.kind() != io::ErrorKind::Unsupported,
-                None => false,
-            })
+            .filter(|t| t.running() && busy(t))
             .map(|t| t.info.lock().project.clone())
             .collect();
         busy.sort();
+        busy.dedup();
         busy
     }
 
-    fn get(&self, project: &str) -> io::Result<Arc<Term>> {
-        self.terms
-            .lock()
-            .get(project)
-            .cloned()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "this project has no terminal"))
+    fn get(&self, id: impl Into<TermId>) -> io::Result<Arc<Term>> {
+        self.terms.lock().get(&id.into()).cloned().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "this project has no such terminal")
+        })
+    }
+}
+
+/// Whether a terminal's shell has a console program below it: one whose processes cannot be read
+/// counts, so a close or a quit asks rather than ending it unasked; off Windows, where they cannot
+/// be read at all, none counts.
+fn busy(term: &Term) -> bool {
+    match term.pid.map(hive_platform::console_programs) {
+        Some(Ok(below)) => !below.is_empty(),
+        Some(Err(e)) => e.kind() != io::ErrorKind::Unsupported,
+        None => false,
     }
 }
 

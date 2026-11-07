@@ -313,19 +313,23 @@ export interface Ipc {
    * Starts a project's terminal in `cwd` (the user asked: a view switch never starts one); its
    * output goes to `output`. Refused while one runs; an ended one is replaced.
    */
-  terminalStart(project: string, cwd: string, cols: number, rows: number, output: TerminalOutput): Promise<void>;
+  terminalStart(project: string, tab: number, cwd: string, cols: number, rows: number, output: TerminalOutput): Promise<void>;
   /**
    * Sends a terminal's output, from what the shell kept, to `output` instead (after a reload);
    * answers how many bytes of kept output it replayed first.
    */
-  terminalAttach(project: string, output: TerminalOutput): Promise<number>;
+  terminalAttach(project: string, tab: number, output: TerminalOutput): Promise<number>;
   /** Types into a terminal; one write at a time, so input keeps its order. */
-  terminalWrite(project: string, data: string): Promise<void>;
+  terminalWrite(project: string, tab: number, data: string): Promise<void>;
   /** Types for the user's Run: in place of a line left unsent at the prompt (core's `run`). */
-  terminalRun(project: string, data: string): Promise<void>;
-  terminalResize(project: string, cols: number, rows: number): Promise<void>;
+  terminalRun(project: string, tab: number, data: string): Promise<void>;
+  terminalResize(project: string, tab: number, cols: number, rows: number): Promise<void>;
   /** Ends a terminal and the console programs running in it. */
-  terminalEnd(project: string): Promise<void>;
+  terminalEnd(project: string, tab: number): Promise<void>;
+  /** Closes a terminal tab: ends it as terminalEnd does, then core forgets it (item 233). */
+  terminalClose(project: string, tab: number): Promise<void>;
+  /** Whether a tab's shell runs a command, which closing it would end (item 233). */
+  terminalBusy(project: string, tab: number): Promise<boolean>;
   /** Every terminal of this run, for a UI that has just loaded. */
   terminals(): Promise<TerminalInfo[]>;
   /**
@@ -500,13 +504,15 @@ export const tauriIpc: Ipc = {
   setParent: (key, parent) => invoke("set_parent", { key, parent }),
   userMessages: (session) => invoke("user_messages", { session }),
   quit: () => invoke("quit"),
-  terminalStart: (project, cwd, cols, rows, output) =>
-    invoke("terminal_start", { project, cwd, cols, rows, output: outputChannel(output) }),
-  terminalAttach: (project, output) => invoke("terminal_attach", { project, output: outputChannel(output) }),
-  terminalWrite: (project, data) => invoke("terminal_write", { project, data }),
-  terminalRun: (project, data) => invoke("terminal_run", { project, data }),
-  terminalResize: (project, cols, rows) => invoke("terminal_resize", { project, cols, rows }),
-  terminalEnd: (project) => invoke("terminal_end", { project }),
+  terminalStart: (project, tab, cwd, cols, rows, output) =>
+    invoke("terminal_start", { project, tab, cwd, cols, rows, output: outputChannel(output) }),
+  terminalAttach: (project, tab, output) => invoke("terminal_attach", { project, tab, output: outputChannel(output) }),
+  terminalWrite: (project, tab, data) => invoke("terminal_write", { project, tab, data }),
+  terminalRun: (project, tab, data) => invoke("terminal_run", { project, tab, data }),
+  terminalResize: (project, tab, cols, rows) => invoke("terminal_resize", { project, tab, cols, rows }),
+  terminalEnd: (project, tab) => invoke("terminal_end", { project, tab }),
+  terminalClose: (project, tab) => invoke("terminal_close", { project, tab }),
+  terminalBusy: (project, tab) => invoke("terminal_busy", { project, tab }),
   terminals: () => invoke("terminals"),
   onOverview: (handler) => subscribe("overview", handler),
   onCliStatus: (handler) => subscribe("cli-status", handler),

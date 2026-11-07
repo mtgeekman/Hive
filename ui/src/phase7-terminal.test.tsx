@@ -106,7 +106,7 @@ async function started(project: string): Promise<FakeScreen> {
   fireEvent.click(toggle());
   fireEvent.click(await within(dock()).findByRole("button", { name: "Start terminal" }));
   await waitFor(() => expect(calls("terminalStart")).toHaveLength(1));
-  await waitFor(() => expect(useHive.getState().terminals[key(project)]?.state.kind).toBe("running"));
+  await waitFor(() => expect(useHive.getState().terminals[key(project)]?.[0]?.state.kind).toBe("running"));
   return screens[0]!;
 }
 
@@ -173,7 +173,7 @@ describe("the terminal dock", () => {
     ctrlBackquote();
     await waitFor(() => expect(calls("terminalStart")).toHaveLength(1));
     expect(useHive.getState().dockOpen).toBe(true);
-    await waitFor(() => expect(useHive.getState().terminals[key("cinder")]?.state.kind).toBe("running"));
+    await waitFor(() => expect(useHive.getState().terminals[key("cinder")]?.[0]?.state.kind).toBe("running"));
     ctrlBackquote(screens[0]!.input);
     expect(useHive.getState().dockOpen).toBe(false);
     const before = screens[0]!.focused;

@@ -281,7 +281,7 @@ describe("RR1 (re-review): Esc typed in the terminal", () => {
     fireEvent.click(within(dock).getByRole("button", { name: /Terminal/ }));
     fireEvent.click(await within(dock).findByRole("button", { name: "Start terminal" }));
     await waitFor(() => expect(shown).toHaveLength(1));
-    await waitFor(() => expect(Object.values(useHive.getState().terminals).some((t) => t.state.kind === "running")).toBe(true));
+    await waitFor(() => expect(Object.values(useHive.getState().terminals).flatMap((tabs) => Object.values(tabs)).some((t) => t.state.kind === "running")).toBe(true));
     return conversation;
   }
 

@@ -96,7 +96,7 @@ describe("Phase 7b.7 review", () => {
     // The user starts the terminal later, from the dock's key.
     act(() => useHive.getState().toggleDock());
     act(() => useHive.getState().toggleDock());
-    await waitFor(() => expect(useHive.getState().terminals[key("atlas")]?.state.kind).toBe("running"));
+    await waitFor(() => expect(useHive.getState().terminals[key("atlas")]?.[0]?.state.kind).toBe("running"));
     await new Promise((r) => setTimeout(r, 50));
     expect(fake.calls.filter((c) => c.startsWith(`terminalWrite ${key("atlas")}`))).toEqual([]);
   });
@@ -148,7 +148,7 @@ describe("Phase 7b.7 review", () => {
     runTest();
     await act(() => new Promise((r) => setTimeout(r, 5)));
     runTest();
-    await waitFor(() => expect(useHive.getState().terminals[key("atlas")]?.state.kind).toBe("running"));
+    await waitFor(() => expect(useHive.getState().terminals[key("atlas")]?.[0]?.state.kind).toBe("running"));
   }
 
   test("RR4: a jump whose page was still loading when the view moved is not kept for a later visit", async () => {
@@ -175,10 +175,10 @@ describe("Phase 7b.7 review", () => {
     forgetScreens();
     setScreenMaker(async () => new FakeScreen(false));
     fake.terminal.seed(key("atlas"), "kept output\r\n");
-    await show(key("atlas"), document.createElement("div"));
-    void attach(key("atlas"));
+    await show(key("atlas"), 0, document.createElement("div"));
+    void attach(key("atlas"), 0);
     await waitFor(() => expect(fake.calls).toContain(`terminalAttach ${key("atlas")}`));
-    await input(key("atlas"), "cargo test\r");
+    await input(key("atlas"), 0, "cargo test\r");
     await waitFor(() => expect(fake.calls).toContain(`terminalWrite ${key("atlas")} "cargo test\\r"`));
   });
 

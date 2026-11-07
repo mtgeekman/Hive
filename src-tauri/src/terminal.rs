@@ -1,5 +1,6 @@
-//! The shell's side of the projects' terminals: the commands, the `terminal-state` event, and
-//! each terminal's output, sent in order as raw bytes over the channel the UI hands in.
+//! The shell's side of the projects' terminals, one per tab of a project's dock (item 233): the
+//! commands, the `terminal-state` event, and each terminal's output, sent in order as raw bytes
+//! over the channel the UI hands in.
 //!
 //! The UI sends a terminal's input one write at a time (the next waits for the last), so
 //! keystrokes keep their order across commands.
@@ -50,13 +51,19 @@ async fn blocking<T: Send + 'static>(
 pub async fn terminal_start(
     hive: State<'_, Arc<Hive>>,
     project: String,
+    tab: u32,
     cwd: String,
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
     blocking(&hive, move |t| {
-        t.start(&project, Path::new(&cwd), Size { cols, rows }, sink(output))
+        t.start(
+            (project.as_str(), tab),
+            Path::new(&cwd),
+            Size { cols, rows },
+            sink(output),
+        )
     })
     .await
 }
@@ -67,18 +74,26 @@ pub async fn terminal_start(
 pub async fn terminal_attach(
     hive: State<'_, Arc<Hive>>,
     project: String,
+    tab: u32,
     output: Channel<InvokeResponseBody>,
 ) -> Result<usize, String> {
-    blocking(&hive, move |t| t.attach(&project, sink(output))).await
+    blocking(&hive, move |t| {
+        t.attach((project.as_str(), tab), sink(output))
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn terminal_write(
     hive: State<'_, Arc<Hive>>,
     project: String,
+    tab: u32,
     data: String,
 ) -> Result<(), String> {
-    blocking(&hive, move |t| t.write(&project, data.as_bytes())).await
+    blocking(&hive, move |t| {
+        t.write((project.as_str(), tab), data.as_bytes())
+    })
+    .await
 }
 
 /// Types a line for the user's Run, in place of one left unsent at the prompt.
@@ -86,25 +101,59 @@ pub async fn terminal_write(
 pub async fn terminal_run(
     hive: State<'_, Arc<Hive>>,
     project: String,
+    tab: u32,
     data: String,
 ) -> Result<(), String> {
-    blocking(&hive, move |t| t.run(&project, data.as_bytes())).await
+    blocking(&hive, move |t| {
+        t.run((project.as_str(), tab), data.as_bytes())
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn terminal_resize(
     hive: State<'_, Arc<Hive>>,
     project: String,
+    tab: u32,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    blocking(&hive, move |t| t.resize(&project, Size { cols, rows })).await
+    blocking(&hive, move |t| {
+        t.resize((project.as_str(), tab), Size { cols, rows })
+    })
+    .await
 }
 
-/// Ends the project's terminal and the console programs running in it.
+/// Ends one of the project's terminals and the console programs running in it.
 #[tauri::command]
-pub async fn terminal_end(hive: State<'_, Arc<Hive>>, project: String) -> Result<(), String> {
-    blocking(&hive, move |t| t.end(&project)).await
+pub async fn terminal_end(
+    hive: State<'_, Arc<Hive>>,
+    project: String,
+    tab: u32,
+) -> Result<(), String> {
+    blocking(&hive, move |t| t.end((project.as_str(), tab))).await
+}
+
+/// Closes one of the project's terminal tabs: ends it as `terminal_end` does, then forgets it
+/// (item 233).
+#[tauri::command]
+pub async fn terminal_close(
+    hive: State<'_, Arc<Hive>>,
+    project: String,
+    tab: u32,
+) -> Result<(), String> {
+    blocking(&hive, move |t| t.close((project.as_str(), tab))).await
+}
+
+/// Whether a tab's shell runs a command, which closing it would end: its close asks then (item
+/// 233). Reads the shell's processes, so off the async threads.
+#[tauri::command]
+pub async fn terminal_busy(
+    hive: State<'_, Arc<Hive>>,
+    project: String,
+    tab: u32,
+) -> Result<bool, String> {
+    blocking(&hive, move |t| Ok(t.runs_command((project.as_str(), tab)))).await
 }
 
 /// Every terminal of this run, for a UI that has just loaded; changes come as `terminal-state`.

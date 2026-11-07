@@ -1,0 +1,171 @@
+// Phase 7b.23, item 233: more than one terminal per project, as tabs in the dock, each a shell of
+// its own. A Run goes to the tab shown; at most eight; none kept across a restart; a close asks
+// first only while its shell runs a command. xterm.js needs WebGL, which jsdom lacks, so a fake
+// screen stands in for it.
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { App } from "./App";
+import { createFake, type Fake } from "./fake";
+import { setIpc } from "./ipc";
+import { TERM_TABS_MAX, termTabsOf, useHive } from "./store";
+import { forgetScreens, type Screen, setScreenMaker } from "./terminal/terminals";
+import { findTile } from "./testTiles";
+
+const initial = useHive.getState();
+let fake: Fake;
+let screens: FakeScreen[];
+
+class FakeScreen implements Screen {
+  readonly element = document.createElement("div");
+  readonly cols = 100;
+  readonly rows = 20;
+  written = "";
+  constructor() {
+    this.element.className = "terminal-screen";
+  }
+  show() {
+    return true;
+  }
+  fit() {
+    return false;
+  }
+  write(data: Uint8Array | string, done?: () => void) {
+    this.written += typeof data === "string" ? data : new TextDecoder().decode(data);
+    done?.();
+  }
+  onData() {}
+  onKey() {}
+  selection() {
+    return "";
+  }
+  clearSelection() {}
+  focus() {}
+  refresh() {}
+}
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+  fake = createFake({ now: Date.now() });
+  setIpc(fake);
+  forgetScreens();
+  screens = [];
+  setScreenMaker(async () => {
+    const made = new FakeScreen();
+    screens.push(made);
+    return made;
+  });
+});
+
+afterEach(() => cleanup());
+
+const PROJECT = "E:\\dev\\cinder";
+const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
+const dock = () => screen.getByRole("region", { name: "Terminal" });
+const tabs = () => within(dock()).queryAllByRole("tab").map((t) => `${t.getAttribute("aria-label")}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
+const running = (tab: number) => useHive.getState().terminals[PROJECT]?.[tab]?.state.kind === "running";
+
+/** The chat on cinder, the dock open and its first terminal started. */
+async function first() {
+  render(<App />);
+  fireEvent.click(await findTile("cinder"));
+  await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+  fireEvent.click(within(dock()).getByRole("button", { name: /Terminal/ }));
+  fireEvent.click(await within(dock()).findByRole("button", { name: "Start terminal" }));
+  await waitFor(() => expect(running(0)).toBe(true));
+}
+
+/** A second tab, made with +, its shell started. */
+async function second() {
+  fireEvent.click(within(dock()).getByRole("button", { name: "New terminal" }));
+  await waitFor(() => expect(running(1)).toBe(true));
+}
+
+describe("terminal tabs (item 233)", () => {
+  test("+ makes a tab with a shell of its own, shown; each tab shows its own screen", async () => {
+    await first();
+    expect(tabs()).toEqual(["Terminal 1*"]);
+    await second();
+    expect(tabs()).toEqual(["Terminal 1", "Terminal 2*"]);
+    expect(calls("terminalStart")).toEqual([`terminalStart ${PROJECT} ${PROJECT} 100x20`, `terminalStart ${PROJECT}#1 ${PROJECT} 100x20`]);
+    const host = dock().querySelector(".terminal-host")!;
+    expect(host.firstElementChild).toBe(screens[1]!.element);
+    fireEvent.click(within(dock()).getByRole("tab", { name: "Terminal 1" }));
+    await waitFor(() => expect(host.firstElementChild).toBe(screens[0]!.element));
+    // Switching tabs starts nothing.
+    expect(calls("terminalStart")).toHaveLength(2);
+  });
+
+  test("a Run goes to the tab shown", async () => {
+    await first();
+    await second();
+    act(() => useHive.getState().runCommand(PROJECT, "cargo test", true));
+    await waitFor(() => expect(calls("terminalRun")).toEqual([`terminalRun ${PROJECT}#1 "cargo test\\r"`]));
+    fireEvent.click(within(dock()).getByRole("tab", { name: "Terminal 1" }));
+    act(() => useHive.getState().runCommand(PROJECT, "git status", true));
+    await waitFor(() => expect(calls("terminalRun")).toHaveLength(2));
+    expect(calls("terminalRun")[1]).toBe(`terminalRun ${PROJECT} "git status\\r"`);
+  });
+
+  test("an idle tab closes at once; the one to its right shows, and its number is never used again", async () => {
+    await first();
+    await second();
+    fireEvent.click(within(dock()).getByRole("tab", { name: "Terminal 1" }));
+    fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 1" }));
+    await waitFor(() => expect(tabs()).toEqual(["Terminal 1*"]));
+    expect(calls("terminalClose")).toEqual([`terminalClose ${PROJECT}`]);
+    expect(termTabsOf(useHive.getState(), PROJECT)).toEqual({ tabs: [1], shown: 1, next: 2 });
+    expect(useHive.getState().terminals[PROJECT]?.[0]).toBeUndefined();
+    // The last tab has no close.
+    expect(within(dock()).queryByRole("button", { name: /Close terminal/ })).toBeNull();
+    fireEvent.click(within(dock()).getByRole("button", { name: "New terminal" }));
+    await waitFor(() => expect(running(2)).toBe(true));
+    fireEvent.click(within(dock()).getByRole("button", { name: "New terminal" }));
+    await waitFor(() => expect(running(3)).toBe(true));
+    // The middle one, shown, closes: the one to its right shows, not the first.
+    fireEvent.click(within(dock()).getByRole("tab", { name: "Terminal 2" }));
+    fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 2" }));
+    await waitFor(() => expect(termTabsOf(useHive.getState(), PROJECT)).toEqual({ tabs: [1, 3], shown: 3, next: 4 }));
+  });
+
+  test("a tab running a command asks first, and Keep it keeps it", async () => {
+    await first();
+    await second();
+    fake.terminal.busy.add(`${PROJECT}#1`);
+    fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 2" }));
+    const ask = await within(dock()).findByRole("alertdialog", { name: "Close a terminal that runs a command" });
+    expect(within(ask).getByText(/Terminal 2 runs a command/)).toBeTruthy();
+    expect(calls("terminalClose")).toEqual([]);
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep it" }));
+    expect(within(dock()).queryByRole("alertdialog")).toBeNull();
+    expect(tabs()).toEqual(["Terminal 1", "Terminal 2*"]);
+    fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 2" }));
+    fireEvent.click(within(await within(dock()).findByRole("alertdialog")).getByRole("button", { name: "Close it" }));
+    await waitFor(() => expect(tabs()).toEqual(["Terminal 1*"]));
+    expect(calls("terminalClose")).toEqual([`terminalClose ${PROJECT}#1`]);
+  });
+
+  test(`no more than ${TERM_TABS_MAX} tabs`, async () => {
+    await first();
+    for (let i = 1; i < TERM_TABS_MAX; i++) act(() => useHive.getState().addTermTab(PROJECT));
+    expect(termTabsOf(useHive.getState(), PROJECT).tabs).toHaveLength(TERM_TABS_MAX);
+    expect((within(dock()).getByRole("button", { name: "New terminal" }) as HTMLButtonElement).disabled).toBe(true);
+    act(() => useHive.getState().addTermTab(PROJECT));
+    expect(termTabsOf(useHive.getState(), PROJECT).tabs).toHaveLength(TERM_TABS_MAX);
+  });
+
+  test("after a reload, the tabs core still runs come back, and a late end of a closed one is let go", async () => {
+    fake.terminal.seed(PROJECT, "first\r\n");
+    fake.terminal.seed(PROJECT, "third\r\n", 2);
+    render(<App />);
+    await waitFor(() => expect(termTabsOf(useHive.getState(), PROJECT).tabs).toEqual([0, 2]));
+    expect(termTabsOf(useHive.getState(), PROJECT).next).toBe(3);
+    // Late news of tab 1's end, closed before: below next, not in the strip.
+    act(() => useHive.setState({ termTabs: { [PROJECT]: { tabs: [0, 2], shown: 0, next: 3 } } }));
+    fake.terminal.seed(PROJECT, "", 1);
+    fake.terminal.exit(PROJECT, 0, 1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(termTabsOf(useHive.getState(), PROJECT).tabs).toEqual([0, 2]);
+    expect(useHive.getState().terminals[PROJECT]?.[1]).toBeUndefined();
+  });
+});

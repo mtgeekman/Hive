@@ -2,15 +2,17 @@
 // of the project in view. Closed, it is a bar; open, a resizable panel. Switching view or project
 // moves the screen out and starts nothing (pillar 2): a terminal starts only on Start, Restart,
 // the dock's key (Ctrl+` unless the settings page chose another) when the project has none, or a
-// command's Run in terminal (Phase 7b.7) when none runs.
+// command's Run in terminal (Phase 7b.7) when none runs. A project's dock holds tabs, each a shell
+// of its own (item 233, decided 2026-11-06): a Run goes to the tab shown, at most eight, none kept
+// across a restart, and closing one asks first only while its shell runs a command.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import type { TerminalInfo } from "../generated/core";
 import { errorText, ipc } from "../ipc";
-import { DOCK_MIN, projectFolder, projectName, useHive } from "../store";
+import { DOCK_MIN, projectFolder, projectName, TERM_TABS_MAX, termTabsOf, useHive } from "../store";
 import { keyLabel, terminalKey } from "./shortcut";
-import { attach, fit, focus, hide, NO_WEBGL, run as runLine, show, start } from "./terminals";
+import { attach, fit, focus, forget, hide, NO_WEBGL, run as runLine, show, start } from "./terminals";
 import "./terminal.css";
 
 function stateLabel(info: TerminalInfo | undefined): string {
@@ -19,12 +21,12 @@ function stateLabel(info: TerminalInfo | undefined): string {
   return info.state.code === null ? "ended" : `ended, exit code ${info.state.code}`;
 }
 
-/** Starts the project's terminal in `host` and gives it the keys; why it could not, or null. */
-async function launch(project: string, cwd: string, host: HTMLElement): Promise<string | null> {
+/** Starts one of the project's terminals in `host` and gives it the keys; why it could not, or null. */
+async function launch(project: string, tab: number, cwd: string, host: HTMLElement): Promise<string | null> {
   try {
-    if (!(await show(project, host))) return NO_WEBGL;
-    await start(project, cwd);
-    await focus(project);
+    if (!(await show(project, tab, host))) return NO_WEBGL;
+    await start(project, tab, cwd);
+    await focus(project, tab);
     return null;
   } catch (e) {
     return errorText(e);
@@ -32,7 +34,15 @@ async function launch(project: string, cwd: string, host: HTMLElement): Promise<
 }
 
 export function TerminalDock({ project }: { project: string }) {
-  const info = useHive((s) => s.terminals[project]);
+  const tabs = useHive((s) => termTabsOf(s, project));
+  const tab = tabs.shown;
+  const info = useHive((s) => s.terminals[project]?.[tab]);
+  const terminals = useHive((s) => s.terminals[project]);
+  const addTermTab = useHive((s) => s.addTermTab);
+  const showTermTab = useHive((s) => s.showTermTab);
+  const closeTermTab = useHive((s) => s.closeTermTab);
+  // The tab whose close waits for the user's word: its shell runs a command.
+  const [closing, setClosing] = useState<number | null>(null);
   const open = useHive((s) => s.dockOpen);
   const height = useHive((s) => s.dockHeight);
   const asked = useHive((s) => s.terminalAsked);
@@ -47,24 +57,24 @@ export function TerminalDock({ project }: { project: string }) {
   const exists = info !== undefined;
   const running = info?.state.kind === "running";
 
-  // The project's screen shows while the dock is open and the project has a terminal; one made
+  // The shown tab's screen shows while the dock is open and the tab has a terminal; one made
   // before this page loaded (a reload) is attached to, never started again.
   useEffect(() => {
     const el = host.current;
     if (!open || !exists || !el) return;
     let gone = false;
-    void show(project, el)
+    void show(project, tab, el)
       .then(async (drawn) => {
         if (gone) return;
         setProblem(drawn ? null : NO_WEBGL);
-        await attach(project);
+        await attach(project, tab);
       })
       .catch((e: unknown) => !gone && setProblem(errorText(e)));
     return () => {
       gone = true;
-      hide(project, el);
+      hide(project, tab, el);
     };
-  }, [open, exists, project]);
+  }, [open, exists, project, tab]);
 
   /**
    * Starts the project's terminal; what went wrong, or null. A start refused because another
@@ -75,17 +85,17 @@ export function TerminalDock({ project }: { project: string }) {
   const begin = useCallback(async () => {
     const el = host.current;
     if (cwd === null || !el) return null;
-    let problem = await launch(project, cwd, el);
+    let problem = await launch(project, tab, cwd, el);
     if (problem !== null && problem !== NO_WEBGL) {
       const runs = await ipc()
         .terminals()
-        .then((all) => all.some((t) => t.project === project && t.state.kind === "running"))
+        .then((all) => all.some((t) => t.project === project && t.tab === tab && t.state.kind === "running"))
         .catch(() => false);
       if (runs) problem = null;
     }
     setProblem(problem);
     return problem;
-  }, [project, cwd]);
+  }, [project, tab, cwd]);
 
   // The dock's key opened the dock: start the project's terminal if none runs, and give it the keys.
   const handled = useRef(asked);
@@ -93,15 +103,15 @@ export function TerminalDock({ project }: { project: string }) {
     if (asked === handled.current) return;
     handled.current = asked;
     if (!open) return;
-    if (running) void focus(project);
+    if (running) void focus(project, tab);
     else if (!exists && cwd !== null) void begin();
-  }, [asked, open, running, exists, cwd, project, begin]);
+  }, [asked, open, running, exists, cwd, project, tab, begin]);
 
   // Run in terminal (Phase 7b.7, item 44): the dock is open; the project's terminal starts if none
   // runs, once per run, and the command is typed once the shell runs, as the keyboard types. The
   // run is read from the store as it is now, not as this render saw it: strict mode runs an effect
   // twice on the same render, and a dock shown again must not start or type the run again.
-  const run = useHive((s) => (s.terminalRun?.project === project ? s.terminalRun : null));
+  const run = useHive((s) => (s.terminalRun?.project === project && s.terminalRun.tab === tab ? s.terminalRun : null));
   const runStarted = useHive((s) => s.runStarted);
   const runDone = useHive((s) => s.runDone);
   const runFailed = useHive((s) => s.runFailed);
@@ -120,8 +130,8 @@ export function TerminalDock({ project }: { project: string }) {
       return;
     }
     runDone(now.serial);
-    void runLine(project, now.data).then(() => focus(project));
-  }, [run, open, running, cwd, project, begin, runStarted, runDone, runFailed]);
+    void runLine(project, tab, now.data).then(() => focus(project, tab));
+  }, [run, open, running, cwd, project, tab, begin, runStarted, runDone, runFailed]);
 
   // The shell's size follows the dock's.
   useEffect(() => {
@@ -131,7 +141,7 @@ export function TerminalDock({ project }: { project: string }) {
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        fit(project).catch((e: unknown) => setProblem(errorText(e)));
+        fit(project, tab).catch((e: unknown) => setProblem(errorText(e)));
       });
     });
     observer.observe(el);
@@ -139,7 +149,23 @@ export function TerminalDock({ project }: { project: string }) {
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [open, exists, running, project]);
+  }, [open, exists, running, project, tab]);
+
+  /** Closes tab `t`, asking first while its shell runs a command (one that cannot be read counts). */
+  const close = async (t: number, asked = false) => {
+    if (!asked && terminals?.[t]?.state.kind === "running") {
+      const busy = await ipc()
+        .terminalBusy(project, t)
+        .catch(() => true);
+      if (busy) {
+        setClosing(t);
+        return;
+      }
+    }
+    setClosing(null);
+    await closeTermTab(project, t);
+    if (!termTabsOf(useHive.getState(), project).tabs.includes(t)) forget(project, t);
+  };
 
   const onResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
     const startY = e.clientY;
@@ -184,6 +210,33 @@ export function TerminalDock({ project }: { project: string }) {
             Terminal
           </button>
         </Tip>
+        {open && (
+          <span className="terminal-tabs" role="tablist" aria-label="Terminals">
+            {tabs.tabs.map((t, i) => {
+              const state = terminals?.[t]?.state.kind;
+              return (
+                <span key={t} className={`terminal-tab${t === tab ? " shown" : ""}`}>
+                  <button type="button" role="tab" aria-selected={t === tab} aria-label={`Terminal ${i + 1}`} onClick={() => showTermTab(project, t)}>
+                    <span className={`terminal-dot ${state === "running" ? "running" : state ? "ended" : "none"}`} aria-hidden="true" />
+                    {i + 1}
+                  </button>
+                  {tabs.tabs.length > 1 && (
+                    <Tip text="Close this terminal; its shell ends">
+                      <button type="button" className="terminal-tab-close" aria-label={`Close terminal ${i + 1}`} onClick={() => void close(t)}>
+                        ×
+                      </button>
+                    </Tip>
+                  )}
+                </span>
+              );
+            })}
+            <Tip text={tabs.tabs.length >= TERM_TABS_MAX ? `At most ${TERM_TABS_MAX} terminals` : "A new terminal, a shell of its own"}>
+              <button type="button" className="terminal-tab-add" aria-label="New terminal" disabled={tabs.tabs.length >= TERM_TABS_MAX} onClick={() => addTermTab(project)}>
+                +
+              </button>
+            </Tip>
+          </span>
+        )}
         <span className="terminal-where">
           {name}
           {info && <span className="terminal-shell"> · {info.shell}</span>}
@@ -199,7 +252,7 @@ export function TerminalDock({ project }: { project: string }) {
           )}
           {open && running && (
             <Tip text="End the terminal's shell">
-              <button type="button" className="button" onClick={() => endTerminal(project)}>
+              <button type="button" className="button" onClick={() => endTerminal(project, tab)}>
                 End
               </button>
             </Tip>
@@ -213,6 +266,19 @@ export function TerminalDock({ project }: { project: string }) {
           )}
         </span>
       </header>
+      {open && closing !== null && (
+        <div className="terminal-confirm" role="alertdialog" aria-label="Close a terminal that runs a command">
+          <span>
+            Terminal {tabs.tabs.indexOf(closing) + 1} runs a command. Closing it ends that command.
+          </span>
+          <button type="button" className="button" onClick={() => setClosing(null)}>
+            Keep it
+          </button>
+          <button type="button" className="button accent" onClick={() => void close(closing, true)}>
+            Close it
+          </button>
+        </div>
+      )}
       {open && (
         <div className="terminal-body">
           {/* Always laid out, so a screen opened into it measures the dock's size. */}

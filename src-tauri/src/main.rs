@@ -182,6 +182,8 @@ fn main() {
                 terminal::terminal_run,
                 terminal::terminal_resize,
                 terminal::terminal_end,
+                terminal::terminal_close,
+                terminal::terminal_busy,
                 terminal::terminals,
                 bench::bench_mode,
                 bench::bench_config,

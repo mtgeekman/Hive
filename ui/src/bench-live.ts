@@ -170,7 +170,7 @@ export async function runLive(): Promise<void> {
   const out = { printed: "" };
   recording(out);
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "`", code: "Backquote", ctrlKey: true }));
-  result.terminalStarted = await untilFrame(() => store.getState().terminals[tile.key]?.state.kind === "running");
+  result.terminalStarted = await untilFrame(() => store.getState().terminals[tile.key]?.[0]?.state.kind === "running");
   result.terminalDrawn = await untilFrame(() => document.querySelector(".terminal-screen canvas") !== null);
   let seen = -1;
   await untilFrame(() => {
@@ -186,11 +186,11 @@ export async function runLive(): Promise<void> {
   const terminalFrames = timeFrames(printedDone);
   await new Promise((resolve) => setTimeout(resolve, 200));
   // Through the screen's input queue, so Enter follows the pasted command (review R12).
-  await input(tile.key, "\r");
+  await input(tile.key, 0, "\r");
   result.terminalPrinted = await printedDone;
   result.terminalFrameMs = await terminalFrames;
-  store.getState().endTerminal(tile.key);
-  result.terminalEnded = await untilFrame(() => store.getState().terminals[tile.key]?.state.kind === "exited");
+  store.getState().endTerminal(tile.key, 0);
+  result.terminalEnded = await untilFrame(() => store.getState().terminals[tile.key]?.[0]?.state.kind === "exited");
   result.refused = refused;
   result.scrollbarStyles = scrollbarStyles;
 

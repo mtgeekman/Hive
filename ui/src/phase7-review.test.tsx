@@ -100,7 +100,7 @@ async function started(project: string): Promise<FakeScreen> {
   await chat(project);
   fireEvent.click(toggle());
   fireEvent.click(await within(dock()).findByRole("button", { name: "Start terminal" }));
-  await waitFor(() => expect(useHive.getState().terminals[key(project)]?.state.kind).toBe("running"));
+  await waitFor(() => expect(useHive.getState().terminals[key(project)]?.[0]?.state.kind).toBe("running"));
   return screens[0]!;
 }
 
@@ -165,9 +165,9 @@ describe("Phase 7a review", () => {
     fake.terminal.seed(key("cinder"), "kept\r\n");
     const real = fake.terminalAttach;
     let refused = 0;
-    fake.terminalAttach = async (project, output) => {
+    fake.terminalAttach = async (project, tab, output) => {
       if (refused++ === 0) throw "not ready";
-      return real(project, output);
+      return real(project, tab, output);
     };
     render(<App />);
     await chat("cinder");

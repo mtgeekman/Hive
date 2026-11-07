@@ -103,7 +103,7 @@ describe("Phase 7a re-review", () => {
     await chat("cinder");
     fireEvent.click(toggle());
     fireEvent.click(await within(dock()).findByRole("button", { name: "Start terminal" }));
-    await waitFor(() => expect(useHive.getState().terminals[key("cinder")]?.state.kind).toBe("running"));
+    await waitFor(() => expect(useHive.getState().terminals[key("cinder")]?.[0]?.state.kind).toBe("running"));
     // Time for the dock's effects to show the screen again.
     await new Promise((resolve) => setTimeout(resolve, 50));
     act(() => release());
@@ -126,7 +126,7 @@ describe("Phase 7a re-review", () => {
     fake.terminal.seed(key("cinder"), "kept\r\n");
     act(() =>
       useHive.setState({
-        terminals: { [key("cinder")]: { project: key("cinder"), shell: "pwsh.exe", state: { kind: "running" } } },
+        terminals: { [key("cinder")]: { 0: { project: key("cinder"), tab: 0, shell: "pwsh.exe", state: { kind: "running" } } } },
       }),
     );
 
@@ -140,7 +140,7 @@ describe("Phase 7a re-review", () => {
     await waitFor(() => expect(useHive.getState().terminals[key("cinder")]).toBeDefined());
     // The old shell has ended; its replay is long, and not yet taken in when Restart is clicked.
     fake.terminal.exit(key("cinder"), 0);
-    await waitFor(() => expect(useHive.getState().terminals[key("cinder")]?.state.kind).toBe("exited"));
+    await waitFor(() => expect(useHive.getState().terminals[key("cinder")]?.[0]?.state.kind).toBe("exited"));
     setScreenMaker(async () => {
       const made = new FakeScreen();
       made.hold = true;
@@ -161,11 +161,11 @@ describe("Phase 7a re-review", () => {
   test("R3, the other order: a replay that arrives after the attach answered is still not answered", async () => {
     fake.terminal.seed(key("cinder"), `PS> ${CURSOR_ASKED}`);
     const real = fake.terminalAttach;
-    fake.terminalAttach = async (project, output: TerminalOutput) => {
+    fake.terminalAttach = async (project, tab, output: TerminalOutput) => {
       // The command answers first; the replay's bytes come after, as a large one does.
       const pending: Uint8Array[] = [];
       let delivered = false;
-      const count = await real(project, (bytes) => (delivered ? output(bytes) : pending.push(bytes)));
+      const count = await real(project, tab, (bytes: Uint8Array) => (delivered ? output(bytes) : pending.push(bytes)));
       setTimeout(() => {
         pending.forEach((bytes) => output(bytes));
         delivered = true;

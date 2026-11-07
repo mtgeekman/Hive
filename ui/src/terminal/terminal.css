@@ -85,6 +85,76 @@
   gap: 6px;
 }
 
+/* A project's terminal tabs (item 233): one row, at most eight, then +. */
+.terminal-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.terminal-tab {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+}
+
+.terminal-tab.shown {
+  background: var(--hover-ground);
+}
+
+.terminal-tab button,
+.terminal-tab-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.terminal-tab.shown [role="tab"] {
+  color: var(--text);
+}
+
+.terminal-tab .terminal-tab-close {
+  padding: 2px 6px 2px 0;
+}
+
+.terminal-tab button:hover,
+.terminal-tab-add:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.terminal-tab-add:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Closing a tab whose shell runs a command waits for the user's word. */
+.terminal-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.terminal-confirm span {
+  flex: 1 1 auto;
+}
+
+.terminal-confirm .button {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
 .terminal-actions .button {
   padding: 2px 10px;
   font-size: 12px;

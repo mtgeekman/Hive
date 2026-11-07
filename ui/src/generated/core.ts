@@ -1493,6 +1493,10 @@ export type TerminalInfo = {
  */
 project: string, 
 /**
+ * Which of the project's tabs (item 233).
+ */
+tab: number, 
+/**
  * The shell's program name, without its folder (`pwsh.exe`).
  */
 shell: string, state: TerminalState, };
