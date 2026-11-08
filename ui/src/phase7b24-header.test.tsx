@@ -68,7 +68,7 @@ afterEach(() => {
 const head = () => screen.getByRole("heading", { level: 1 }).closest(".project-head") as HTMLElement;
 
 async function inSession() {
-  fake.notesState[fake.state.tiles[0]!.key] = { text: "", link: "https://wiki.example/atlas", commands: [], pressEnter: true, repo: null };
+  fake.notesState[fake.state.tiles[0]!.key] = { text: "", link: "http://localhost:8080/w/atlas", commands: [], pressEnter: true, repo: null };
   render(<App />);
   fireEvent.click(await findTile(fake.state.tiles[0]!.name));
   await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
@@ -122,7 +122,7 @@ describe("item 248: the header's buttons beside the project's name", () => {
     expect(useHive.getState().view.kind).toBe("session");
     fireEvent.click(bar.getByRole("button", { name: /^More/ }));
     fireEvent.click(within(bar.getByRole("menu")).getByRole("menuitem", { name: "Wiki" }));
-    await waitFor(() => expect(fake.calls).toContain("openLink https://wiki.example/atlas"));
+    await waitFor(() => expect(fake.calls).toContain("openLink http://localhost:8080/w/atlas"));
     fireEvent.click(bar.getByRole("button", { name: /^More/ }));
     fireEvent.click(within(bar.getByRole("menu")).getByRole("menuitem", { name: "Focus project" }));
     await waitFor(() => expect(useHive.getState().view.kind).toBe("focus"));
