@@ -51,8 +51,12 @@ export function noteLines(text: string | undefined): string[] {
     .slice(0, CARD_LINES);
 }
 
-/** The Wiki button (when a link is kept) and the Notes button, for a project's header. */
-export function NotesButtons({ project }: { project: string }) {
+/**
+ * The Wiki and Repo buttons (when their links are kept), Notes, Commands and Agent Instructions,
+ * for a project's header. A `compact` header (item 248) leaves Wiki, Repo and Agent Instructions to
+ * its More menu.
+ */
+export function NotesButtons({ project, compact = false }: { project: string; compact?: boolean }) {
   const link = useHive((s) => s.notes?.[project]?.link ?? null);
   const repo = useHive((s) => s.notes?.[project]?.repo ?? null);
   const open = useHive((s) => s.notesOpen === project);
@@ -62,14 +66,14 @@ export function NotesButtons({ project }: { project: string }) {
   return (
     <>
       <Spend key={project} project={project} />
-      {link && (
+      {link && !compact && (
         <Tip text={link}>
           <button type="button" className="button" onClick={() => openLink(link)}>
             Wiki
           </button>
         </Tip>
       )}
-      {repo && (
+      {repo && !compact && (
         <Tip text={repo}>
           <button type="button" className="button" onClick={() => openLink(repo)}>
             Repo
@@ -82,7 +86,7 @@ export function NotesButtons({ project }: { project: string }) {
         </button>
       </Tip>
       <CommandsButton project={project} />
-      <InstructionsButton project={project} />
+      {!compact && <InstructionsButton project={project} />}
     </>
   );
 }

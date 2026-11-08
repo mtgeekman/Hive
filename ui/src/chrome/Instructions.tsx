@@ -47,7 +47,8 @@ export function InstructionsTabs({ project, current }: { project: string; curren
 }
 
 /** The one button that opens the room, at the tab last open; a star while any tab holds unsaved text. */
-export function InstructionsButton({ project }: { project: string }) {
+/** What the Agent Instructions button shows and does: the pane it has open, unsaved text, its toggle. */
+export function useInstructions(project: string): { showing: InstructionsTab | null; held: boolean; toggle: () => void; beside: boolean } {
   const beside = useHive((s) => s.view.kind === "session");
   const showing = useHive((s): InstructionsTab | null =>
     s.claudeMdOpen === project ? "claudeMd" : s.skillsOpen === project ? "skills" : s.agentsOpen === project ? "agents" : null,
@@ -65,6 +66,11 @@ export function InstructionsButton({ project }: { project: string }) {
     else if (last === "skills") s.openSkills(project);
     else s.openAgents(project);
   };
+  return { showing, held, toggle, beside };
+}
+
+export function InstructionsButton({ project }: { project: string }) {
+  const { showing, held, toggle, beside } = useInstructions(project);
   return (
     <Tip text={beside ? "This project's CLAUDE.md and the global one, your skills and your agents" : "View or edit this project's CLAUDE.md and the global one"}>
       <button type="button" className="button" aria-expanded={showing !== null} onClick={toggle}>

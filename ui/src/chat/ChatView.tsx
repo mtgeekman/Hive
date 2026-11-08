@@ -3,7 +3,8 @@
 // A session with no live process reads from its transcript and resumes on send; one live in
 // another window is read-only, with Fork into Hive (spec D9).
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { HeaderMore, useCompactHeader } from "./HeaderMore";
 import { useNow } from "../clock";
 import type { SessionSummary, Whereabouts } from "../generated/core";
 import { freshness, tint } from "../hive/fade";
@@ -131,6 +132,10 @@ export function ChatView() {
   const agentsOpen = useHive((s) => s.agentsOpen);
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
   const activeAgentsOpen = useHive((s) => s.activeAgentsOpen);
+  // A header too narrow for its buttons folds some into More (item 248).
+  const [head, setHead] = useState<HTMLDivElement | null>(null);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const compact = useCompactHeader(head, actions);
   const setActiveAgentsOpen = useHive((s) => s.setActiveAgentsOpen);
   const checkWhereabouts = useHive((s) => s.checkWhereabouts);
   const sheet = useHive((s) => s.sheet);
@@ -171,7 +176,7 @@ export function ChatView() {
       <div className="chat-center">
         <div className="chat-row">
           <section className="chat-main" aria-label="Chat">
-            <div className="project-head">
+            <div className="project-head" ref={setHead}>
               <span className="project-hex hex" style={colors ? { background: colors.rim } : undefined} aria-hidden="true">
                 <span className="hex" style={colors ? { background: colors.fill } : undefined} />
               </span>
@@ -179,8 +184,11 @@ export function ChatView() {
                 <h1>{tile?.name ?? folderName(view.project)}</h1>
                 <span className="mono project-where">{where}</span>
               </div>
-              <div className="project-actions">
-                <NotesButtons project={view.project} />
+              <div className="project-actions" ref={setActions}>
+                <NotesButtons project={view.project} compact={compact} />
+                {compact && <HeaderMore project={view.project} canFocus={tile !== undefined} />}
+                {!compact && (
+                  <>
                 <Tip text="The session's subagents, running or lately ended, beside the chat">
                   <button type="button" className="button" aria-pressed={activeAgentsOpen} onClick={() => setActiveAgentsOpen(!activeAgentsOpen)}>
                     Active agents
@@ -197,6 +205,8 @@ export function ChatView() {
                       Focus project
                     </button>
                   </Tip>
+                )}
+                  </>
                 )}
                 <button type="button" className="button" onClick={back}>
                   {backTo === "focus" ? "Back to Focus" : "Back to the hive"} <kbd>Esc</kbd>

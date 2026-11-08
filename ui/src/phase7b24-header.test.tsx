@@ -1,0 +1,130 @@
+// Phase 7b.24, item 248 (deferred from 7b.16; decided 2026-11-07): a chat header too narrow for its
+// buttons beside the project's name folds Wiki, Repo, Agent Instructions, Active agents, Preview and
+// Focus project into More; Notes, Commands and Back stay. jsdom lays nothing out, so the header's
+// widths are given here, and ResizeObserver tells as the browser would.
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { App } from "./App";
+import { buttonsFit, TITLE_ROOM } from "./chat/HeaderMore";
+import { createFake, type Fake } from "./fake";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+import { findTile } from "./testTiles";
+
+const initial = useHive.getState();
+let fake: Fake;
+/** The header's width, and what all its buttons need: the real layout's at 1500 px with a pane. */
+let headWidth = 607;
+const FULL = 761;
+let observers: ((entries: unknown[]) => void)[] = [];
+
+class FakeObserver {
+  constructor(private readonly cb: (entries: unknown[]) => void) {}
+  observe() {
+    observers.push(this.cb);
+  }
+  disconnect() {
+    observers = observers.filter((o) => o !== this.cb);
+  }
+  unobserve() {}
+}
+
+const saved = {
+  observer: globalThis.ResizeObserver,
+  client: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth"),
+  scroll: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollWidth"),
+};
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+  fake = createFake({ now: Date.now() });
+  setIpc(fake);
+  observers = [];
+  headWidth = 607;
+  globalThis.ResizeObserver = FakeObserver as unknown as typeof ResizeObserver;
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.classList.contains("project-head") ? headWidth : 0;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
+    configurable: true,
+    get(this: HTMLElement) {
+      // Folded, the buttons need what the real layout measured: 412 px.
+      return this.classList.contains("project-actions") ? (this.querySelector(".header-more") ? 412 : FULL) : 0;
+    },
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  globalThis.ResizeObserver = saved.observer;
+  if (saved.client) Object.defineProperty(HTMLElement.prototype, "clientWidth", saved.client);
+  if (saved.scroll) Object.defineProperty(HTMLElement.prototype, "scrollWidth", saved.scroll);
+});
+
+const head = () => screen.getByRole("heading", { level: 1 }).closest(".project-head") as HTMLElement;
+
+async function inSession() {
+  fake.notesState[fake.state.tiles[0]!.key] = { text: "", link: "https://wiki.example/atlas", commands: [], pressEnter: true, repo: null };
+  render(<App />);
+  fireEvent.click(await findTile(fake.state.tiles[0]!.name));
+  await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+}
+
+const resize = (width: number) =>
+  act(() => {
+    headWidth = width;
+    observers.forEach((o) => o([]));
+  });
+
+describe("item 248: the header's buttons beside the project's name", () => {
+  test("fit when the header holds them and a short name", () => {
+    expect(buttonsFit(FULL + TITLE_ROOM, FULL)).toBe(true);
+    expect(buttonsFit(FULL + TITLE_ROOM - 1, FULL)).toBe(false);
+    // The real layout's widths (2026-11-07): 2560 px fits, 1500 px with a pane does not.
+    expect(buttonsFit(1190, FULL)).toBe(true);
+    expect(buttonsFit(607, FULL)).toBe(false);
+  });
+
+  test("a narrow header folds the rest into More, and a wide one shows them all again", async () => {
+    await inSession();
+    const bar = within(head());
+    await waitFor(() => expect(bar.getByRole("button", { name: /^More/ })).toBeDefined());
+    for (const name of ["Notes", "Commands", /^Back to/]) expect(bar.getByRole("button", { name })).toBeDefined();
+    for (const name of ["Wiki", "Active agents", "Preview", "Focus project", /^Agent Instructions/]) expect(bar.queryByRole("button", { name })).toBeNull();
+    resize(1190);
+    await waitFor(() => expect(bar.queryByRole("button", { name: /^More/ })).toBeNull());
+    for (const name of ["Wiki", "Active agents", "Preview", "Focus project", /^Agent Instructions/]) expect(bar.getByRole("button", { name })).toBeDefined();
+    // Narrow again: the full width read while they showed is kept, so a header with room for the
+    // folded buttons but not for all of them stays folded.
+    resize(607);
+    await waitFor(() => expect(bar.getByRole("button", { name: /^More/ })).toBeDefined());
+    resize(700);
+    expect(bar.getByRole("button", { name: /^More/ })).toBeDefined();
+  });
+
+  test("More holds them, each doing what its button does, and Esc closes it and stops no turn", async () => {
+    await inSession();
+    const bar = within(head());
+    fireEvent.click(await bar.findByRole("button", { name: /^More/ }));
+    const menu = bar.getByRole("menu", { name: "More" });
+    expect([...menu.querySelectorAll("[role^=menuitem]")].map((m) => m.textContent)).toEqual(["Wiki", "Agent Instructions", "Active agents", "Preview", "Focus project"]);
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Preview" }));
+    expect(useHive.getState().previewOpen).toBe(true);
+    expect(bar.queryByRole("menu")).toBeNull();
+    fireEvent.click(bar.getByRole("button", { name: /^More/ }));
+    expect(within(bar.getByRole("menu")).getByRole("menuitemcheckbox", { name: "Preview" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(bar.queryByRole("menu")).toBeNull();
+    expect(useHive.getState().view.kind).toBe("session");
+    fireEvent.click(bar.getByRole("button", { name: /^More/ }));
+    fireEvent.click(within(bar.getByRole("menu")).getByRole("menuitem", { name: "Wiki" }));
+    await waitFor(() => expect(fake.calls).toContain("openLink https://wiki.example/atlas"));
+    fireEvent.click(bar.getByRole("button", { name: /^More/ }));
+    fireEvent.click(within(bar.getByRole("menu")).getByRole("menuitem", { name: "Focus project" }));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("focus"));
+  });
+});

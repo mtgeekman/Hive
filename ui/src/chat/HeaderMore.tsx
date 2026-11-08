@@ -1,0 +1,128 @@
+// The chat header's More menu (Phase 7b.24, item 248, decided 2026-11-07). At 1500 px with a pane
+// beside the chat the header is about 600 px wide, and its buttons need about 760, so they fell
+// under the project's name and still ran past the edge (measured in the real layout). When the
+// buttons do not fit beside the name, Wiki, Repo, Agent Instructions, Active agents, Preview and
+// Focus project go into More; Notes, Commands and Back stay. A wide header shows them all, as before.
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useInstructions } from "../chrome/Instructions";
+import { Tip } from "../chrome/Tip";
+import { useHive } from "../store";
+
+/** What the header keeps beside its buttons: its padding, the hex, two gaps and a short name. */
+export const TITLE_ROOM = 48 + 26 + 2 * 16 + 120;
+
+/** Whether buttons `full` wide fit in a header `width` wide beside the project's name. */
+export function buttonsFit(width: number, full: number): boolean {
+  return full + TITLE_ROOM <= width;
+}
+
+/**
+ * Whether the header is too narrow for all its buttons: measured as it changes size. Their full
+ * width is read while they all show, and kept for when they do not. The elements come as they are
+ * drawn (callback refs): the chat view draws no header until a session shows.
+ */
+export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null): boolean {
+  const [compact, setCompact] = useState(false);
+  const now = useRef(compact);
+  const full = useRef(0);
+  useLayoutEffect(() => {
+    now.current = compact;
+  });
+  useEffect(() => {
+    if (!h || !a || typeof ResizeObserver === "undefined") return;
+    const check = () => {
+      if (!now.current) full.current = a.scrollWidth;
+      setCompact(!buttonsFit(h.clientWidth, full.current));
+    };
+    const watch = new ResizeObserver(check);
+    watch.observe(h);
+    check();
+    return () => watch.disconnect();
+  }, [h, a]);
+  return compact;
+}
+
+/** The buttons a narrow header folds away, as a menu; Esc closes it and stops no turn. */
+export function HeaderMore({ project, canFocus }: { project: string; canFocus: boolean }) {
+  const link = useHive((s) => s.notes?.[project]?.link ?? null);
+  const repo = useHive((s) => s.notes?.[project]?.repo ?? null);
+  const previewOpen = useHive((s) => s.previewOpen);
+  const activeAgentsOpen = useHive((s) => s.activeAgentsOpen);
+  const instructions = useInstructions(project);
+  const setQuickMenu = useHive((s) => s.setQuickMenu);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    setQuickMenu(open);
+    if (!open) return;
+    box.current?.querySelector<HTMLButtonElement>("[role^=menuitem]")?.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Taken: App's Esc, which would stop a turn or leave the session, passes a prevented key by.
+      e.preventDefault();
+      setOpen(false);
+      button.current?.focus();
+    };
+    const away = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("pointerdown", away, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("pointerdown", away, true);
+      setQuickMenu(false);
+    };
+  }, [open, setQuickMenu]);
+  const act = (f: () => void) => () => {
+    setOpen(false);
+    f();
+  };
+  const s = useHive.getState;
+  const move = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const items = [...(box.current?.querySelectorAll<HTMLButtonElement>("[role^=menuitem]") ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    e.preventDefault();
+  };
+  return (
+    <span className="header-more" ref={box}>
+      <Tip text="The rest of this header's buttons">
+        <button ref={button} type="button" className="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+          More ▾
+        </button>
+      </Tip>
+      {open && (
+        <div className="header-more-list" role="menu" aria-label="More" onKeyDown={move}>
+          {link && (
+            <button type="button" role="menuitem" onClick={act(() => s().openLink(link))}>
+              Wiki
+            </button>
+          )}
+          {repo && (
+            <button type="button" role="menuitem" onClick={act(() => s().openLink(repo))}>
+              Repo
+            </button>
+          )}
+          <button type="button" role="menuitemcheckbox" aria-checked={instructions.showing !== null} onClick={act(instructions.toggle)}>
+            Agent Instructions{instructions.held ? " *" : ""}
+          </button>
+          <button type="button" role="menuitemcheckbox" aria-checked={activeAgentsOpen} onClick={act(() => s().setActiveAgentsOpen(!activeAgentsOpen))}>
+            Active agents
+          </button>
+          <button type="button" role="menuitemcheckbox" aria-checked={previewOpen} onClick={act(() => s().setPreviewOpen(!previewOpen))}>
+            Preview
+          </button>
+          {canFocus && (
+            <button type="button" role="menuitem" onClick={act(() => s().openFocus(project))}>
+              Focus project
+            </button>
+          )}
+        </div>
+      )}
+    </span>
+  );
+}
