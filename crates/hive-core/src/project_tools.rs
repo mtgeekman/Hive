@@ -29,7 +29,7 @@ pub const SERVER: &str = "hive-project";
 const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps on this \
     project in Hive: Markdown about where the project stands, a link to the project's main wiki \
     page, and the commands that matter for the project, which the user runs in the project's \
-    terminal (PowerShell) from Hive. Reading needs nothing. A change is a proposal: the user sees \
+    terminal (PowerShell by default, or another shell found) from Hive. Reading needs nothing. A change is a proposal: the user sees \
     it beside what it replaces on a card in Hive, and the call answers once they accept or decline \
     it. Propose the whole new text of the notes, built on what read_notes gave, short and to the \
     point: where the project stands and what is next. The claude_md \
@@ -555,7 +555,7 @@ fn tools() -> Value {
             "name": "propose_command",
             "description": "Propose a command for the project's list: a new one, or a change to \
                 the one of the same name. The command line is one line, as it would be typed in \
-                the project's terminal (PowerShell), run from the project's folder. It may name a \
+                the project's terminal (PowerShell by default; name a shell when the line needs another), run from the project's folder. It may name a \
                 section, such as Build or Test, to group it with others; use a name list_commands \
                 shows where one fits. A change that names none keeps the section it has. The user \
                 accepts or declines it on a card in Hive; the call answers which.",
