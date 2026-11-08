@@ -1038,6 +1038,7 @@ impl LiveSession {
             ProjectTool::ProposeCommand {
                 mut command,
                 keep_section,
+                keep_shell,
             } => {
                 let before = now
                     .commands
@@ -1046,6 +1047,9 @@ impl LiveSession {
                     .cloned();
                 if keep_section && let Some(before) = &before {
                     command.section = before.section.clone();
+                }
+                if keep_shell && let Some(before) = &before {
+                    command.shell = before.shell.clone();
                 }
                 Proposed::Command {
                     name: command.name.clone(),

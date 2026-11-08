@@ -454,3 +454,54 @@ fn a_session_with_no_editors_is_refused_a_claude_md_call() {
     );
     assert!(text_of(&replied(&refused, "c1")).contains("no CLAUDE.md editor"));
 }
+
+/// 7b.24 review finding 3: a change that names no shell keeps the command's (item 243), as one
+/// with no section keeps its section; one that names any takes it, empty for none; and
+/// `list_commands` says a command's shell, so a session can tell.
+#[test]
+fn a_proposal_with_no_shell_keeps_the_commands() {
+    let (_dir, mut s, _, store) = with_notes("# Marigold");
+    let tests = crate::notes::ProjectCommand {
+        shell: Some("bash".into()),
+        ..cmd("test", "./run-tests.sh")
+    };
+    store
+        .lock()
+        .keep_commands(PROJECT, vec![tests], true)
+        .unwrap();
+    let now = Instant::now();
+    let listed = s.on_event(project_call("l1", 2, "list_commands", json!({})), now);
+    assert!(
+        text_of(&replied(&listed, "l1")).contains("./run-tests.sh\n  Shell: bash"),
+        "{listed:?}"
+    );
+    for (id, at, args, shell) in [
+        (
+            "s1",
+            3,
+            json!({"name": "test", "command": "./run-tests.sh -v"}),
+            Some("bash"),
+        ),
+        (
+            "s2",
+            4,
+            json!({"name": "test", "command": "./run-tests.sh -v", "shell": "cmd"}),
+            Some("cmd"),
+        ),
+        (
+            "s3",
+            5,
+            json!({"name": "test", "command": "./run-tests.sh -v", "shell": ""}),
+            None,
+        ),
+    ] {
+        s.on_event(project_call(id, at, "propose_command", args), now);
+        let Some(Proposed::Command {
+            after: Some(after), ..
+        }) = s.state.proposals.last().map(|c| c.change.clone())
+        else {
+            panic!("no card for {id}");
+        };
+        assert_eq!(after.shell.as_deref(), shell, "{id}");
+    }
+}

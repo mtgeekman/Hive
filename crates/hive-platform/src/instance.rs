@@ -74,6 +74,9 @@ mod imp {
 
     use super::MESSAGE_MAX;
 
+    /// How long a later start's message may take to arrive: it writes a few hundred bytes at once.
+    const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
     fn wide(name: &str) -> Vec<u16> {
         std::ffi::OsStr::new(name)
             .encode_wide()
@@ -180,7 +183,18 @@ mod imp {
                     if !connected {
                         continue;
                     }
-                    if let Some(text) = read_all(pipe) {
+                    // Read on a thread of its own, waited for a moment: a client that connects
+                    // and never closes (review finding 8) holds up no later start, only that
+                    // thread, until it closes.
+                    let (got, read) = std::sync::mpsc::channel();
+                    let reader = std::thread::Builder::new()
+                        .name("hive-instance-read".into())
+                        .spawn(move || {
+                            let _ = got.send(read_all(pipe));
+                        });
+                    if reader.is_ok()
+                        && let Ok(Some(text)) = read.recv_timeout(READ_WAIT)
+                    {
                         on(text);
                     }
                 }
@@ -258,5 +272,28 @@ mod tests {
             "open hive://session/abc?uuid=u1"
         );
         assert!(hand_over(&name, &"x".repeat(MESSAGE_MAX + 1)).is_err());
+    }
+
+    /// 7b.24 review finding 8: a client that connects and never closes holds up no later start's
+    /// message.
+    #[cfg(windows)]
+    #[test]
+    fn a_client_that_never_closes_holds_up_no_later_start() {
+        let name = pipe_name(
+            &std::env::temp_dir().join(format!("hive-instance-stuck-{}", std::process::id())),
+        );
+        let (tx, rx) = mpsc::channel();
+        listen(&name, move |m| {
+            let _ = tx.send(m);
+        })
+        .unwrap();
+        let stuck = std::fs::OpenOptions::new().write(true).open(&name).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        hand_over(&name, "open hive://session/abc").unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "open hive://session/abc"
+        );
+        drop(stuck);
     }
 }

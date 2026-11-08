@@ -62,10 +62,12 @@ pub enum ProjectTool {
     },
     ListCommands,
     /// A command to add, or to change the one of its name. With no section in the call, a change
-    /// keeps the one the command has (item 145), which only the engine can read.
+    /// keeps the one the command has (item 145), which only the engine can read; and with no
+    /// shell, its shell (item 243, review finding 3).
     ProposeCommand {
         command: ProjectCommand,
         keep_section: bool,
+        keep_shell: bool,
     },
     /// The name of a command to remove.
     ProposeRemoveCommand {
@@ -293,10 +295,12 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
             let mut command =
                 check_command(text("name")?, text("command")?, description.unwrap_or(""))?;
             command.section = check_section(section.unwrap_or(""))?;
-            command.shell = crate::notes::check_shell(args.get("shell").and_then(Value::as_str))?;
+            let shell = args.get("shell").and_then(Value::as_str);
+            command.shell = crate::notes::check_shell(shell)?;
             ProjectTool::ProposeCommand {
                 command,
                 keep_section: section.is_none(),
+                keep_shell: shell.is_none(),
             }
         }
         "propose_remove_command" => ProjectTool::ProposeRemoveCommand {
@@ -348,6 +352,9 @@ pub fn commands_text(notes: &ProjectNotes) -> String {
         out.push_str(&format!("\n\n{}\n  {}", c.name, c.command));
         if let Some(section) = &c.section {
             out.push_str(&format!("\n  Section: {section}"));
+        }
+        if let Some(shell) = &c.shell {
+            out.push_str(&format!("\n  Shell: {shell}"));
         }
         if !c.description.is_empty() {
             out.push_str(&format!("\n  {}", c.description));
@@ -559,7 +566,7 @@ fn tools() -> Value {
                     "command": {"type": "string", "description": "The command line, one line."},
                     "description": {"type": "string", "description": "What it is for, and when to run it."},
                     "section": {"type": "string", "description": "The section it shows under; empty for none."},
-                    "shell": {"type": "string", "enum": ["pwsh", "powershell", "bash", "cmd"], "description": "The shell the command line is written for, when it needs one (pwsh PowerShell 7, powershell Windows PowerShell, bash Git Bash, cmd Command Prompt); leave it out for any."},
+                    "shell": {"type": "string", "enum": ["pwsh", "powershell", "bash", "cmd"], "description": "The shell the command line is written for, when it needs one (pwsh PowerShell 7, powershell Windows PowerShell, bash Git Bash, cmd Command Prompt); empty for any; left out, a change keeps the command's own."},
                 },
                 "required": ["name", "command"],
             },
@@ -1056,6 +1063,7 @@ mod tests {
                 tool: ProjectTool::ProposeCommand {
                     command: cmd("test", "cargo test --workspace", "All but the UI."),
                     keep_section: true,
+                    keep_shell: true,
                 }
             }
         );
@@ -1066,6 +1074,7 @@ mod tests {
                 tool: ProjectTool::ProposeCommand {
                     command: cmd("t", "x", ""),
                     keep_section: true,
+                    keep_shell: true,
                 }
             }
         );
@@ -1098,6 +1107,7 @@ mod tests {
         let ProjectTool::ProposeCommand {
             command,
             keep_section,
+            ..
         } = tool
         else {
             panic!("not a proposal");
@@ -1115,6 +1125,7 @@ mod tests {
             ProjectTool::ProposeCommand {
                 command: cmd("t", "x", ""),
                 keep_section: false,
+                keep_shell: true,
             }
         );
         assert!(

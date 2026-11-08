@@ -91,7 +91,8 @@ pub fn parse(text: &str) -> Result<HiveLink, String> {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         let value = decoded(value).filter(|v| !v.is_empty());
         match name {
-            "uuid" => uuid = value.filter(|v| id_like(v)),
+            // As the CLI writes a line's id, lowercase, whatever case the link has (review 9).
+            "uuid" => uuid = value.filter(|v| id_like(v)).map(|v| v.to_ascii_lowercase()),
             "machine" => machine = value.map(|v| v.chars().take(200).collect()),
             _ => {}
         }
@@ -167,6 +168,17 @@ mod tests {
         assert_eq!(link.project, None, "placed later, from the index");
         let bare = parse("HIVE://session/abc/").unwrap();
         assert_eq!((bare.session.as_str(), bare.uuid), ("abc", None));
+    }
+
+    /// 7b.24 review finding 9: a line's id is matched as the CLI writes it, lowercase, whatever
+    /// case the link carries.
+    #[test]
+    fn a_lines_id_is_read_lowercase() {
+        let link = parse("hive://session/abc?uuid=5E8C54C5-C9AE-4143-9DAC-17CA39E1D3E6").unwrap();
+        assert_eq!(
+            link.uuid.as_deref(),
+            Some("5e8c54c5-c9ae-4143-9dac-17ca39e1d3e6")
+        );
     }
 
     #[test]
