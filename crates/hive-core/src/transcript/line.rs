@@ -180,6 +180,10 @@ pub struct Message {
     pub sidechain: bool,
     /// `isMeta`: injected by the CLI, not typed by the user.
     pub meta: bool,
+    /// On a user line another session or the parent session put there (`origin`, top-level): who.
+    /// A SendMessage to a subagent arrives so in the subagent's transcript, marked `isMeta`,
+    /// `origin: {kind: "coordinator"}` (probe p48, 2.1.318; the user's report, 2026-11-08).
+    pub from_other: Option<FromOther>,
     pub timestamp: Option<String>,
     pub cwd: Option<String>,
     /// The CLI version that wrote the line.
@@ -486,6 +490,9 @@ struct RawMessage {
     is_sidechain: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     is_meta: bool,
+    /// Who put a user line there, when not the user (read whole: a few fields).
+    #[serde(default)]
+    origin: Option<Value>,
     #[serde(default)]
     timestamp: Option<String>,
     #[serde(default)]
@@ -628,6 +635,7 @@ impl RawMessage {
             logical_parent: self.logical_parent_uuid,
             sidechain: self.is_sidechain,
             meta: self.is_meta,
+            from_other: self.origin.as_ref().and_then(from_other),
             timestamp: self.timestamp,
             cwd: self.cwd,
             version: self.version,

@@ -289,3 +289,34 @@ fn a_link_is_placed_in_the_project_that_holds_its_session() {
     assert_eq!(placed.project, None);
     assert_eq!(placed.machine.as_deref(), Some("MiniServer"));
 }
+
+/// The user's report (2026-11-08): a SendMessage to a subagent showed in the session but not in
+/// the subagent's own transcript. The CLI writes it there as a user line marked `isMeta`, with
+/// `origin: {kind: "coordinator"}` (probe p48; the user's agent aa643713ebf2b6c61 the same), which
+/// Hive hid with every meta line. It shows as the parent session's message, without its frame.
+#[test]
+fn a_message_the_session_sent_shows_in_the_subagents_transcript() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/cli-2.1.318/transcripts/p48-agent-resume")
+        .join(SESSION)
+        .join("subagents");
+    let file = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .unwrap();
+    let open = OpenTranscript::open(&file).unwrap();
+    let messages: Vec<String> = open
+        .model()
+        .items()
+        .iter()
+        .filter_map(|i| match &i.body {
+            ItemBody::Notice(n) if n.subtype == "message" => Some(n.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        messages,
+        ["From the parent session: Use no tools. Reply with the word: second"]
+    );
+}

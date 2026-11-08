@@ -1732,7 +1732,22 @@ impl Transcript {
                     .source_tool_assistant
                     .as_deref()
                     .map(|s| self.names.id(s));
-                let body = if m.meta {
+                let body = if m.meta
+                    && let Some(other) = &m.from_other
+                {
+                    // A message the parent session (or another) sent this one: not the user's
+                    // and not the CLI's own, so shown, without the frame the CLI puts round it.
+                    let words = other
+                        .body
+                        .clone()
+                        .unwrap_or_else(|| unframed(&text_of(&user.content)).to_owned());
+                    notice(
+                        "message".into(),
+                        None,
+                        format!("From {}: {words}", other.who),
+                        Vec::new(),
+                    )
+                } else if m.meta {
                     let hidden = self.hide("user: isMeta");
                     // A skill's instructions name the call that loaded them: its sheet shows them.
                     match &user.source_tool_use {
@@ -2109,6 +2124,16 @@ fn unreachable_offset() -> ItemBody {
         reason: "an offset key with lines".into(),
         len: 0,
     })
+}
+
+/// A message to a running subagent as the CLI frames it in the subagent's transcript (p48, 2.1.318).
+const SENT_WHILE_WORKING: &str = "The coordinator sent a message while you were working:\n";
+const ADDRESS_IT: &str = "\n\nAddress this before completing your current task.";
+
+/// `text` without the CLI's frame round a message sent to a subagent, when it has that frame.
+fn unframed(text: &str) -> &str {
+    let inner = text.strip_prefix(SENT_WHILE_WORKING).unwrap_or(text);
+    inner.strip_suffix(ADDRESS_IT).unwrap_or(inner)
 }
 
 fn notice(kind: String, level: Option<String>, text: String, retracted: Vec<u32>) -> RecBody {
