@@ -241,6 +241,14 @@ export function isHiveLink(url: string): boolean {
   return /^hive:\/\//i.test(url);
 }
 
+/** `shells` without tab `tab`'s entry. */
+function withoutKey(shells: Record<number, string> | undefined, tab: number): Record<number, string> | undefined {
+  if (shells === undefined || !(tab in shells)) return shells;
+  const kept = { ...shells };
+  delete kept[tab];
+  return kept;
+}
+
 /** A project's tabs; one, tab 0, until another is made. */
 export function termTabsOf(state: Pick<HiveStore, "termTabs">, project: string): TermTabs {
   return state.termTabs[project] ?? ONE_TAB;
@@ -635,8 +643,7 @@ export type HiveStore = {
   /** The permission mode a new session starts in, `null` for the CLI's (item 210). */
   setDefaultMode(mode: string | null): Promise<void>;
   setSubTabs(key: string, shown: boolean): Promise<void>;
-  /** Opens the settings page at one setting (item 165), or as it opens by itself. */
-  /** Opens the Settings page at a section, or at Optimize's box (in Agent Instructions). */
+  /** Opens the Settings page at a section (item 250), or at Optimize's box in Agent Instructions (item 165). */
   openSettingsAt(at: "optimize" | SettingsSection): void;
   /** Clears the banner's notice, by its text, for this run. */
   dismissNotice(notice: string): Promise<void>;
@@ -815,14 +822,19 @@ export type HiveStore = {
    * the first tab that does, else a new tab in it.
    */
   runCommand(project: string, line: string, pressEnter: boolean, shell?: string): void;
-  /** Run on a proposal's card: types `line` with no Enter, once for the card while the shell runs. */
-  runCard(project: string, line: string, card: string): void;
+  /**
+   * Run on a proposal's card: types `line` with no Enter, once for the card while the shell runs;
+   * in a tab of the `shell` its command names, as `runCommand` (7b.24 review finding 2).
+   */
+  runCard(project: string, line: string, card: string, shell?: string): void;
   /** The project's shell did not start for this run: nothing was typed. */
   runFailed(serial: number): void;
   /** The row at the top of a session's view is now the item at file offset `pos`. */
   setTop(session: string, pos: number): void;
-  /** Goes to a message of the user's: its page loaded if it is above the rows shown, then its row at the top. */
-  /** Scrolls to the item that holds a message, or a hive:// link's line (item 244). */
+  /**
+   * Goes to the item that holds a message of the user's, or a hive:// link's line (item 244): its
+   * page loaded if it is above the rows shown, then its row at the top.
+   */
   jumpTo(session: string, message: Pick<UserMessage, "pos" | "item">): Promise<void>;
   /** The transcript scrolled to jump `serial`'s row: it is taken, and a transcript shown later does not take it again. */
   jumpDone(serial: number): void;
@@ -894,7 +906,7 @@ const previewShown = new Map<string, string>();
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
 export function previewCovered(s: HiveStore): boolean {
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null;
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null || s.linkCard !== null;
 }
 
 /** A list of the Context breakdown that opens whole (item 184). */
@@ -1202,11 +1214,6 @@ export const useHive = create<HiveStore>()((set, get) => {
 
   /** Takes a live state unless a newer one is shown; its overlay is the reply as of then. */
   /**
-   * Takes what the shell says of a terminal. A tab not in the strip comes back to it (a reload:
-   * core still runs it), unless it is below the project's next number, a tab closed this run, whose
-   * end is late news and is let go (item 233).
-   */
-  /**
    * The tab a command naming `shell` runs in (item 243): the one shown when it runs that shell, else
    * the first that does, shown now, else a new tab in it. Null, with a notice, when no tab runs it
    * and the dock holds no more, or the shell is not on this machine.
@@ -1243,12 +1250,23 @@ export const useHive = create<HiveStore>()((set, get) => {
     for (const followed of all) await get().followHive(followed);
   }
 
+  /**
+   * Takes what the shell says of a terminal. A tab not in the strip comes back to it (a reload:
+   * core still runs it), unless it is below the project's next number, a tab closed this run, whose
+   * end is late news and is let go (item 233).
+   */
   function takeTerminal(info: TerminalInfo) {
     const tabs = termTabsOf(get(), info.project);
     if (!tabs.tabs.includes(info.tab)) {
       if (info.tab < tabs.next) return;
       const all = [...tabs.tabs, info.tab].sort((a, b) => a - b);
       set({ termTabs: { ...get().termTabs, [info.project]: { ...tabs, tabs: all, next: Math.max(tabs.next, info.tab + 1) } } });
+    }
+    // A tab keeps the shell it first ran: a Restart starts that one again, whatever the default
+    // says by then, as a command routed to it by that shell expects (7b.24 review finding 1).
+    const now = termTabsOf(get(), info.project);
+    if (info.state.kind === "running" && now.shells?.[info.tab] === undefined) {
+      set({ termTabs: { ...get().termTabs, [info.project]: { ...now, shells: { ...now.shells, [info.tab]: info.shellId } } } });
     }
     const terminals = get().terminals;
     set({ terminals: { ...terminals, [info.project]: { ...terminals[info.project], [info.tab]: info } } });
@@ -1800,7 +1818,8 @@ export const useHive = create<HiveStore>()((set, get) => {
       const rest = { ...get().terminals[project] };
       delete rest[tab];
       set({
-        termTabs: { ...get().termTabs, [project]: { ...now, tabs: left, shown } },
+        // A closed tab's shell goes with it (7b.24 review, finding 1's sibling).
+        termTabs: { ...get().termTabs, [project]: { ...now, tabs: left, shown, shells: withoutKey(now.shells, tab) } },
         terminals: { ...get().terminals, [project]: rest },
       });
     },
@@ -2881,8 +2900,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     runDone(serial) {
       if (get().terminalRun?.serial === serial) set({ terminalRun: null });
     },
-    runCard(project, line, card) {
-      const tab = termTabsOf(get(), project).shown;
+    runCard(project, line, card, shell) {
+      const tab = shell === undefined ? termTabsOf(get(), project).shown : tabForShell(project, shell);
+      if (tab === null) return;
       typedTab.set(card, `${tab}:${project}`);
       set({
         dockOpen: true,

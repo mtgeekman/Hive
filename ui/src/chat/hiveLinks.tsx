@@ -29,9 +29,11 @@ function split(text: string): Node[] {
   let at = 0;
   for (const m of text.matchAll(BARE)) {
     const start = m.index;
+    // A sentence's stop after a link is the sentence's, not the link's (review finding 7).
+    const url = m[0].replace(/[.,;:!?]+$/, "");
     if (start > at) out.push({ type: "text", value: text.slice(at, start) });
-    out.push({ type: "link", url: m[0], children: [{ type: "text", value: m[0] }] });
-    at = start + m[0].length;
+    out.push({ type: "link", url, children: [{ type: "text", value: url }] });
+    at = start + url.length;
   }
   if (at < text.length) out.push({ type: "text", value: text.slice(at) });
   return out;

@@ -17,18 +17,26 @@ let fake: Fake;
 /** The header's width, and what all its buttons need: the real layout's at 1500 px with a pane. */
 let headWidth = 607;
 const FULL = 761;
-let observers: ((entries: unknown[]) => void)[] = [];
+/** What all the buttons need now: FULL, or another when a test changes them. */
+let full = FULL;
+let observers: { cb: (entries: unknown[]) => void; el: Element }[] = [];
 
 class FakeObserver {
   constructor(private readonly cb: (entries: unknown[]) => void) {}
-  observe() {
-    observers.push(this.cb);
+  observe(el: Element) {
+    observers.push({ cb: this.cb, el });
   }
   disconnect() {
-    observers = observers.filter((o) => o !== this.cb);
+    observers = observers.filter((o) => o.cb !== this.cb);
   }
   unobserve() {}
 }
+
+/** Tells the observers of the elements of class `name` they changed size, as the browser would. */
+const changed = (name: string) =>
+  act(() => {
+    observers.filter((o) => o.el.classList.contains(name)).forEach((o) => o.cb([]));
+  });
 
 const saved = {
   observer: globalThis.ResizeObserver,
@@ -42,6 +50,7 @@ beforeEach(() => {
   setIpc(fake);
   observers = [];
   headWidth = 607;
+  full = FULL;
   globalThis.ResizeObserver = FakeObserver as unknown as typeof ResizeObserver;
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
@@ -53,7 +62,7 @@ beforeEach(() => {
     configurable: true,
     get(this: HTMLElement) {
       // Folded, the buttons need what the real layout measured: 412 px.
-      return this.classList.contains("project-actions") ? (this.querySelector(".header-more") ? 412 : FULL) : 0;
+      return this.classList.contains("project-actions") ? (this.querySelector(".header-more") ? 412 : full) : 0;
     },
   });
 });
@@ -74,11 +83,10 @@ async function inSession() {
   await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
 }
 
-const resize = (width: number) =>
-  act(() => {
-    headWidth = width;
-    observers.forEach((o) => o([]));
-  });
+const resize = (width: number) => {
+  headWidth = width;
+  changed("project-head");
+};
 
 describe("item 248: the header's buttons beside the project's name", () => {
   test("fit when the header holds them and a short name", () => {
@@ -126,5 +134,21 @@ describe("item 248: the header's buttons beside the project's name", () => {
     fireEvent.click(bar.getByRole("button", { name: /^More/ }));
     fireEvent.click(within(bar.getByRole("menu")).getByRole("menuitem", { name: "Focus project" }));
     await waitFor(() => expect(useHive.getState().view.kind).toBe("focus"));
+  });
+
+  test("review finding 6: buttons that grow while all show fold them, and another project is measured anew", async () => {
+    await inSession();
+    const bar = within(head());
+    resize(1190);
+    await waitFor(() => expect(bar.queryByRole("button", { name: /^More/ })).toBeNull());
+    // A Spend chip, or a project's Wiki and Repo, make the buttons wider with the header as it was.
+    full = 1000;
+    changed("project-actions");
+    await waitFor(() => expect(bar.getByRole("button", { name: /^More/ })).toBeDefined());
+    // Another project whose buttons fit: measured again, not held to the last one's width.
+    full = 400;
+    const other = fake.state.tiles.find((t) => t.sessions.length > 0 && t.key !== fake.state.tiles[0]!.key)!;
+    act(() => useHive.getState().openSession(other.key, other.sessions[0]!.id));
+    await waitFor(() => expect(within(head()).queryByRole("button", { name: /^More/ })).toBeNull());
   });
 });

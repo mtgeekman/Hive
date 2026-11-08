@@ -22,8 +22,14 @@ export function buttonsFit(width: number, full: number): boolean {
  * width is read while they all show, and kept for when they do not. The elements come as they are
  * drawn (callback refs): the chat view draws no header until a session shows.
  */
-export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null): boolean {
+export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null, project: string): boolean {
   const [compact, setCompact] = useState(false);
+  // Another project's buttons are measured anew: its Wiki, Repo and Spend are its own (review 6).
+  const [measured, setMeasured] = useState(project);
+  if (measured !== project) {
+    setMeasured(project);
+    setCompact(false);
+  }
   const now = useRef(compact);
   const full = useRef(0);
   useLayoutEffect(() => {
@@ -37,9 +43,12 @@ export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null): 
     };
     const watch = new ResizeObserver(check);
     watch.observe(h);
+    // The buttons too: a Spend chip, or Wiki and Repo, change their width with the header's the
+    // same (review finding 6).
+    watch.observe(a);
     check();
     return () => watch.disconnect();
-  }, [h, a]);
+  }, [h, a, measured]);
   return compact;
 }
 

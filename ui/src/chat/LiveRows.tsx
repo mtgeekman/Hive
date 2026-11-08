@@ -284,6 +284,7 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
   // none of the CLI's permission rules, so Run only types it, whatever the project's "Run presses
   // Enter" says, and the user presses Enter in the terminal (the user, 2026-11-01).
   const toRun = change.kind === "command" ? change.after?.command : undefined;
+  const runShell = change.kind === "command" ? (change.after?.shell ?? undefined) : undefined;
   // Once: the line is typed, and Typed says so. The store keeps it, so it outlasts a switch of
   // tabs, and a shell that does not start gives it back.
   const title = proposalTitle(change);
@@ -303,6 +304,12 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
             <>
               <dt>Section</dt>
               <dd>{value.section}</dd>
+            </>
+          )}
+          {value.shell && (
+            <>
+              <dt>Shell</dt>
+              <dd>{value.shell}</dd>
             </>
           )}
           {value.description && (
@@ -355,7 +362,7 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
               type="button"
               className="button"
               disabled={typed}
-              onClick={() => runCard(card.project, toRun, card.requestId)}
+              onClick={() => runCard(card.project, toRun, card.requestId, runShell)}
             >
               {typed ? "Typed" : "Run"}
             </button>

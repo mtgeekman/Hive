@@ -211,7 +211,9 @@ describe("terminal tabs (item 233)", () => {
     fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 1" }));
     await waitFor(() => expect(tabs()).toEqual(["Terminal 1*"]));
     expect(calls("terminalClose")).toEqual([`terminalClose ${PROJECT}`]);
-    expect(termTabsOf(useHive.getState(), PROJECT)).toEqual({ tabs: [1], shown: 1, next: 2 });
+    expect(termTabsOf(useHive.getState(), PROJECT)).toMatchObject({ tabs: [1], shown: 1, next: 2 });
+    // Its shell goes with it (7b.24 review); the open tab keeps the one it ran.
+    expect(termTabsOf(useHive.getState(), PROJECT).shells).toEqual({ 1: "pwsh" });
     expect(useHive.getState().terminals[PROJECT]?.[0]).toBeUndefined();
     // The last tab has no close.
     expect(within(dock()).queryByRole("button", { name: /Close terminal/ })).toBeNull();
@@ -222,7 +224,7 @@ describe("terminal tabs (item 233)", () => {
     // The middle one, shown, closes: the one to its right shows, not the first.
     fireEvent.click(within(dock()).getByRole("tab", { name: "Terminal 2" }));
     fireEvent.click(within(dock()).getByRole("button", { name: "Close terminal 2" }));
-    await waitFor(() => expect(termTabsOf(useHive.getState(), PROJECT)).toEqual({ tabs: [1, 3], shown: 3, next: 4 }));
+    await waitFor(() => expect(termTabsOf(useHive.getState(), PROJECT)).toMatchObject({ tabs: [1, 3], shown: 3, next: 4 }));
   });
 
   test("a tab running a command asks first, and Keep it keeps it", async () => {

@@ -135,7 +135,7 @@ export function ChatView() {
   // A header too narrow for its buttons folds some into More (item 248).
   const [head, setHead] = useState<HTMLDivElement | null>(null);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
-  const compact = useCompactHeader(head, actions);
+  const compact = useCompactHeader(head, actions, view.kind === "session" ? view.project : "");
   const setActiveAgentsOpen = useHive((s) => s.setActiveAgentsOpen);
   const checkWhereabouts = useHive((s) => s.checkWhereabouts);
   const sheet = useHive((s) => s.sheet);
