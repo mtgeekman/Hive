@@ -225,7 +225,10 @@ mod imp {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    // Only the Windows tests hand over: off Windows these would go unused (CI's check:rust).
+    #[cfg(windows)]
     use std::sync::mpsc;
+    #[cfg(windows)]
     use std::time::Duration;
 
     #[test]
