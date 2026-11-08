@@ -1,5 +1,6 @@
 //! The built-in terminal (Phase 7): shells on a pseudoconsole (ConPTY on Windows, through
-//! `portable-pty`), one per tab of a project's dock (item 233; a project had one before 7b.23). A terminal starts only when the user asks for one and ends
+//! `portable-pty`), one per tab of a project's dock (item 233; a project had one before 7b.23), each
+//! running a shell the user picked from those found (item 243; [`hive_platform::shells`]). A terminal starts only when the user asks for one and ends
 //! when its shell exits, when the user ends it, or when Hive exits; a view switch never starts or
 //! stops one (pillar 2).
 //!
@@ -144,8 +145,8 @@ impl Size {
     }
 }
 
-/// Between Run's Esc and its line. Measured 2026-11-02 on PowerShell: nothing between them fails
-/// and 20 ms is enough; this leaves room for a busy machine, and a click cannot feel it.
+/// Between Run's clearing keys and its line. Measured 2026-11-02 on PowerShell, where the keys are
+/// Esc: nothing between them fails and 20 ms is enough; this leaves room for a busy machine, and a click cannot feel it.
 const RUN_GAP: Duration = Duration::from_millis(50);
 
 /// Every terminal [`Terminals::start`] has started this run: part of the pillar 2 spawn
@@ -516,9 +517,9 @@ fn end_term(term: &Term) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether Run presses Esc first: only with the shell's processes read and none below it. One
-/// that cannot be read may be running a program, which the Esc would reach, and off Windows,
-/// where none can be, the shell is not PowerShell, which is what Esc clears.
+/// Whether Run sends the shell's clearing keys first: only with the shell's processes read and
+/// none below it. One that cannot be read may be running a program, which the keys would reach,
+/// and off Windows, where none can be, the shell has no prompt Hive knows how to clear.
 fn clears<T>(below: Option<io::Result<Vec<T>>>) -> bool {
     matches!(below, Some(Ok(programs)) if programs.is_empty())
 }
