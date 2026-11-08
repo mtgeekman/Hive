@@ -303,6 +303,7 @@ describe("item 180: a default model and effort for new sessions", () => {
       { value: "haiku", label: "Haiku", description: null, resolved: "claude-haiku-5-5", efforts: [] },
     ];
     act(() => useHive.setState({ settings: fake.settingsState, live: { s: { info: { models, version: null, commands: [] } } } as never }));
+    useHive.setState({ settingsSection: "sessions" });
     render(<SettingsPage />);
     const section = screen.getByRole("region", { name: "New sessions" });
     const [model, effort] = within(section).getAllByRole("combobox") as HTMLSelectElement[];
@@ -314,6 +315,7 @@ describe("item 180: a default model and effort for new sessions", () => {
 
   test("a model kept still shows with no session running", () => {
     act(() => useHive.setState({ settings: { ...fake.settingsState, defaultModel: "claude-opus-5-5" }, live: {} }));
+    useHive.setState({ settingsSection: "sessions" });
     render(<SettingsPage />);
     const [model] = within(screen.getByRole("region", { name: "New sessions" })).getAllByRole("combobox") as HTMLSelectElement[];
     expect(model!.value).toBe("claude-opus-5-5");

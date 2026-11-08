@@ -110,7 +110,7 @@ describe("item 243: a shell for each terminal tab", () => {
     const arrow = within(dock()).getByRole("button", { name: "New terminal in a shell" });
     fireEvent.click(arrow);
     const menu = within(dock()).getByRole("menu", { name: "Shells" });
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["PowerShell 7", "Windows PowerShell", "Git Bash", "Command Prompt"]);
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["PowerShell 7", "Windows PowerShell", "Git Bash", "Command Prompt", "Default shell…"]);
     const before = fake.calls.length;
     fireEvent.keyDown(window, { key: "Escape" });
     expect(within(dock()).queryByRole("menu")).toBeNull();
@@ -153,6 +153,7 @@ describe("item 243: a shell for each terminal tab", () => {
 describe("item 243: where a shell is chosen", () => {
   test("the Settings page sets the shell + opens new tabs in", async () => {
     await first();
+    useHive.setState({ settingsSection: "terminal" });
     act(() => useHive.setState({ settingsOpen: true }));
     const row = await screen.findByLabelText("New terminals run");
     expect([...(row as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["PowerShell 7 (the default)", "Windows PowerShell", "Git Bash", "Command Prompt"]);

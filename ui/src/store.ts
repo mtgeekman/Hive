@@ -227,6 +227,9 @@ export const TERM_TABS_MAX = 8;
 
 const ONE_TAB: TermTabs = { tabs: [0], shown: 0, next: 1 };
 
+/** The Settings page's sections (item 250), as `SECTIONS` in chrome/Settings.tsx lists them. */
+export type SettingsSection = "conversation" | "sessions" | "preview" | "usage" | "terminal" | "projects" | "instructions" | "about";
+
 /** What the link card says (item 244). */
 export type LinkCard =
   | { kind: "elsewhere"; session: string; machine: string | null }
@@ -426,6 +429,9 @@ export type HiveStore = {
   settingsOpen: boolean;
   /** The setting the page opened at, which takes the focus. */
   settingsAt: "optimize" | null;
+  /** The Settings page's section shown (item 250): the last one this run, Conversation at first. */
+  settingsSection: SettingsSection;
+  setSettingsSection(section: SettingsSection): void;
   /** Whether the preview pane is open beside a session (Phase 7b.5); one pane, any project. */
   previewOpen: boolean;
   /** The active agents pane shows beside the chat (item 238); it and the preview take turns in one place. */
@@ -630,7 +636,8 @@ export type HiveStore = {
   setDefaultMode(mode: string | null): Promise<void>;
   setSubTabs(key: string, shown: boolean): Promise<void>;
   /** Opens the settings page at one setting (item 165), or as it opens by itself. */
-  openSettingsAt(field: "optimize"): void;
+  /** Opens the Settings page at a section, or at Optimize's box (in Agent Instructions). */
+  openSettingsAt(at: "optimize" | SettingsSection): void;
   /** Clears the banner's notice, by its text, for this run. */
   dismissNotice(notice: string): Promise<void>;
   /** Where a plain click on a chat link opens it. */
@@ -2249,8 +2256,13 @@ export const useHive = create<HiveStore>()((set, get) => {
       await kept(["previewTabCap"], () => ipc().setPreviewTabCap(cap));
       for (const project of Object.keys(get().previewTabs)) void get().loadPreviewTabs(project);
     },
-    openSettingsAt(field) {
-      set({ settingsAt: field });
+    settingsSection: "conversation",
+    setSettingsSection(settingsSection) {
+      if (get().settingsSection !== settingsSection) set({ settingsSection });
+    },
+    openSettingsAt(at) {
+      if (at === "optimize") set({ settingsAt: at, settingsSection: "instructions" });
+      else set({ settingsSection: at });
       get().setSettingsOpen(true);
     },
     setSettingsOpen(settingsOpen) {

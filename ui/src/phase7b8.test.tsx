@@ -627,6 +627,7 @@ describe("item 52: new windows, titles and the cap", () => {
     await paneWith(["http://localhost:3000/", "http://localhost:4000/"]);
     const plus = () => within(strip()).getByRole("button", { name: "New tab" }) as HTMLButtonElement;
     expect(plus().disabled).toBe(false);
+    useHive.setState({ settingsSection: "preview" });
     act(() => useHive.getState().setSettingsOpen(true));
     const cap = (await screen.findByRole("combobox", { name: "Preview tabs a project may hold" })) as HTMLSelectElement;
     expect(cap.value).toBe("8");

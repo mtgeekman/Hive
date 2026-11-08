@@ -116,6 +116,7 @@ fn main() {
                 links::locate_line,
                 links::set_hive_links,
                 links::hive_links_program,
+                links::hive_version,
                 commands::skill_findings,
                 commands::set_usage_goal,
                 commands::flash_window,

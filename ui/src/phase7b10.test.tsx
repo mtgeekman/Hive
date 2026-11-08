@@ -82,6 +82,7 @@ describe("the artifacts switch on the settings page", () => {
   async function open() {
     render(<App />);
     await screen.findByRole("button", { name: "Settings" });
+    useHive.setState({ settingsSection: "preview" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("dialog", { name: "Settings" });
   }

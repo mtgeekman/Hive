@@ -83,6 +83,8 @@
 
 /* The plan's usage limits beside the plan (Phase 7b.3): a small bar a window. */
 .chip.usage {
+  /* A click opens Settings at Usage (item 250). */
+  cursor: pointer;
   gap: 12px;
 }
 

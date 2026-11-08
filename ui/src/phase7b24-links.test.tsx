@@ -119,6 +119,7 @@ describe("item 244: the Settings switch", () => {
   test("turns links on and off, saying what it writes", async () => {
     render(<App />);
     await findTile(fake.state.tiles[0]!.name);
+    useHive.setState({ settingsSection: "preview" });
     act(() => useHive.setState({ settingsOpen: true }));
     const box = (await screen.findByLabelText("Open hive:// links in Hive")) as HTMLInputElement;
     expect(box.checked).toBe(false);

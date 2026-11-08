@@ -26,6 +26,7 @@ describe("the licences on the settings page", () => {
       asked += 1;
       return notices();
     };
+    useHive.setState({ settingsSection: "about" });
     render(<SettingsPage />);
     expect(screen.getByText(/Hive is under the MIT licence/)).toBeDefined();
     expect(asked).toBe(0);
@@ -38,6 +39,7 @@ describe("the licences on the settings page", () => {
 
   test("says so when they cannot be read, and the button stays", async () => {
     fake.thirdPartyNotices = () => Promise.reject("no notices");
+    useHive.setState({ settingsSection: "about" });
     render(<SettingsPage />);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Show third-party notices" }));

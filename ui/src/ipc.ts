@@ -364,6 +364,8 @@ export interface Ipc {
   setHiveLinks(on: boolean): Promise<Settings>;
   /** The program hive:// links start, when registered. */
   hiveLinksProgram(): Promise<string | null>;
+  /** Hive's own version, as its program was built (the Settings page's About). */
+  hiveVersion(): Promise<string>;
   /** A process Hive runs reported the plan's usage limits. */
   onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
   /** A session's process said what fills its context, as `readContext` asked. */
@@ -551,6 +553,7 @@ export const tauriIpc: Ipc = {
   locateLine: (session, uuid) => invoke("locate_line", { session, uuid }),
   setHiveLinks: (on) => invoke("set_hive_links", { on }),
   hiveLinksProgram: () => invoke("hive_links_program"),
+  hiveVersion: () => invoke("hive_version"),
 };
 
 let current: Ipc = tauriIpc;

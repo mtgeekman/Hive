@@ -213,6 +213,7 @@ describe("item 211: spend limits for a login with no plan bars", () => {
   test("review 10: a limit is saved as typed in whole, not at each key", async () => {
     fake.settingsState = { ...fake.settingsState, spendLimits: { day: null, week: null, month: null } };
     act(() => useHive.setState({ settings: structuredClone(fake.settingsState) }));
+    useHive.setState({ settingsSection: "usage" });
     render(<SettingsPage />);
     const box = (await screen.findByRole("spinbutton", { name: /Spend limit for a day/ })) as HTMLInputElement;
     fireEvent.change(box, { target: { value: "0" } });
@@ -226,6 +227,7 @@ describe("item 211: spend limits for a login with no plan bars", () => {
   test("re-review 1: a limit typed and left by closing the page is kept", async () => {
     fake.settingsState = { ...fake.settingsState, spendLimits: { day: null, week: null, month: null } };
     act(() => useHive.setState({ settings: structuredClone(fake.settingsState) }));
+    useHive.setState({ settingsSection: "usage" });
     const page = render(<SettingsPage />);
     fireEvent.change(await screen.findByRole("spinbutton", { name: /Spend limit for a day/ }), { target: { value: "5" } });
     page.unmount();
@@ -234,6 +236,7 @@ describe("item 211: spend limits for a login with no plan bars", () => {
 
   test("re-review 2: a limit read after the page opened shows, and a blur does not wipe it", async () => {
     act(() => useHive.setState({ settings: { ...structuredClone(fake.settingsState), spendLimits: { day: null, week: null, month: null } } }));
+    useHive.setState({ settingsSection: "usage" });
     render(<SettingsPage />);
     const box = (await screen.findByRole("spinbutton", { name: /Spend limit for a day/ })) as HTMLInputElement;
     act(() => useHive.setState({ settings: { ...useHive.getState().settings!, spendLimits: { day: 7_000_000, week: null, month: null } } }));

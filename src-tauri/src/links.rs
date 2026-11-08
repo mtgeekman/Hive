@@ -197,6 +197,12 @@ pub async fn set_hive_links(
         .await?
 }
 
+/// Hive's own version, as this program was built: the Settings page's About.
+#[tauri::command]
+pub fn hive_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
 /// The program `hive://` links start, when they are registered: the Settings page says when it is
 /// not this one (a build tried beside Hive, or Hive moved).
 #[tauri::command]

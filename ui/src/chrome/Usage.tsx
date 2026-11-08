@@ -110,7 +110,7 @@ function SpendBars() {
   const used = spent(period, live, now);
   const names: Record<Period, [string, string]> = { day: ["Today", "today's"], week: ["Week", "this week's"], month: ["Month", "this month's"] };
   return (
-    <span className="chip usage">
+    <span className="chip usage" onClick={openUsage}>
       {PERIODS.filter((p) => limits[p] !== null).map((p) => {
         const limit = limits[p]!;
         const share = used[p] / limit;
@@ -138,6 +138,14 @@ function SpendBars() {
   );
 }
 
+/**
+ * A click on the bars opens the Settings page at Usage, where the goal and the limits are set
+ * (item 250). The bars stay meters to a reader; the page's own list reaches Usage by the keyboard.
+ */
+function openUsage() {
+  useHive.getState().openSettingsAt("usage");
+}
+
 export function Usage() {
   const usage = useHive((s) => s.settings?.planUsage ?? null);
   const fresh = useHive((s) => s.usageFresh);
@@ -149,7 +157,7 @@ export function Usage() {
   // Read this run is not enough: an idle afternoon makes a morning's report old (review RV2).
   const current = fresh && now - usage.seenMs < STALE_MS;
   return (
-    <span className={`chip usage${current ? "" : " stale"}`}>
+    <span className={`chip usage${current ? "" : " stale"}`} onClick={openUsage}>
       {usage.fiveHour && <Window name="5h" long="5-hour" window={usage.fiveHour} seenMs={usage.seenMs} current={current} now={now} goal={null} />}
       {usage.sevenDay && <Window name="7d" long="7-day" window={usage.sevenDay} seenMs={usage.seenMs} current={current} now={now} goal={goalNow(usage.sevenDay, goal, now)} />}
     </span>

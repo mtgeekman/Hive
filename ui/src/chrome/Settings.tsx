@@ -1,9 +1,10 @@
 // The settings page (Phase 7b.5, enhancement settings-page), opened from the top bar over whatever
-// view shows; Esc or Close puts the view back as it was. It holds the conversation's font and
-// size, the conversation's background (decided 2026-10-27: the conversation only), where a link
-// clicked opens and the terminal dock's key (Phase 7b.6; a Ctrl+Alt key is warned of, not refused),
-// the folder Add project opens in, and
-// whether sessions may publish artifacts (Phase 7b.10).
+// view shows; Esc or Close puts the view back as it was. Since item 250 (decided 2026-11-07) it is
+// in sections, picked from a list down its left side (a row of tabs in a narrow window):
+// Conversation, Sessions, Preview and links, Usage, Terminal, Projects, Agent Instructions and
+// About. It opens on the section shown last this run, or on one another place asks for (the usage
+// bars open Usage); a search box finds a setting by its label in any section. Every setting
+// behaves as it did on the one long page.
 // Each choice shows at once and is kept in Hive's settings file; the fonts offered are the bundled
 // faces and those installed on the machine, listed by the shell, never fetched.
 
@@ -13,7 +14,7 @@ import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, R
 import { effortLabel, effortLevels, MODES } from "../chat/live";
 import { AGENTS_RECENT_DEFAULT, AGENTS_RECENT_MAX, AGENTS_RECENT_MIN, CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
 import { errorText, ipc } from "../ipc";
-import { defaultShell, useHive } from "../store";
+import { defaultShell, type SettingsSection, useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
 import "./settings.css";
 
@@ -44,12 +45,6 @@ export function widthWords(share: number): string {
   return `${Math.round((share / CHAT_WIDTH_MAX) * 100)}% of the way to full width`;
 }
 
-/**
- * The key that opens and closes the terminal dock (Phase 7b.6, item 35, decided 2026-10-28):
- * click it, then press the combination. Core refuses one Hive, WebView2, Windows or the shell
- * already uses, and the reason shows under the row. While it listens, every key stops here (Esc
- * cancels; Tab leaves), so none reaches the window's own keys.
- */
 /**
  * hive:// links (item 244): on, Windows starts Hive for a followed link, which the running Hive
  * opens at its line. Turning it on writes the scheme's key in the user's registry, and off takes
@@ -104,6 +99,12 @@ function DefaultShellRow() {
   );
 }
 
+/**
+ * The key that opens and closes the terminal dock (Phase 7b.6, item 35, decided 2026-10-28):
+ * click it, then press the combination. Core refuses one Hive, WebView2, Windows or the shell
+ * already uses, and the reason shows under the row. While it listens, every key stops here (Esc
+ * cancels; Tab leaves), so none reaches the window's own keys.
+ */
 function TerminalKeyRow() {
   const combo = useHive((s) => terminalKey(s.settings));
   const chosen = useHive((s) => s.settings?.terminalKey ?? null);
@@ -172,10 +173,6 @@ function TerminalKeyRow() {
 }
 
 /**
- * What the CLAUDE.md pane's Optimize button asks (item 165). It is kept as the box is left, or the
- * page closed, not as it is typed in, since an empty box goes back to the default.
- */
-/**
  * The model and effort a new session starts with (item 180). The models are those a running
  * session's CLI offers; with none running, the one kept still shows. A resumed session keeps what
  * it ran with.
@@ -190,9 +187,14 @@ function SessionDefaults() {
   const listed = model === null || models.some((m) => m.value === model) ? models : [{ value: model, label: model, description: null, efforts: [], resolved: null }, ...models];
   const levels = effortLevels(models, model, null);
   const efforts = effort !== null && !levels.includes(effort) ? [effort, ...levels] : levels;
+  const setCompactAt = useHive((s) => s.setCompactAt);
+  const compactAt = useHive((s) => s.settings?.compactAt ?? null);
+  const setAgentsRecent = useHive((s) => s.setAgentsRecent);
+  const agentsRecent = useHive((s) => s.settings?.agentsRecent ?? AGENTS_RECENT_DEFAULT);
   return (
-    <section className="settings-section" aria-labelledby="settings-new-sessions">
-      <h2 id="settings-new-sessions">New sessions</h2>
+    <>
+      <section aria-labelledby="settings-new-sessions">
+      <h3 id="settings-new-sessions">New sessions</h3>
       <label className="settings-row">
         <span>Model</span>
         <select value={model ?? ""} onChange={(e) => void setDefaults(e.target.value || null, effort)}>
@@ -230,12 +232,50 @@ function SessionDefaults() {
         A new session starts on these, and its message box can still change them. A resumed session keeps the model it ran on, and the permission mode it last used.
         {models.length === 0 && " The models listed are those a running session offers; with none running, the one kept still shows."}
       </p>
-    </section>
+      </section>
+
+      <h3>While a session runs</h3>
+      <label className="settings-row">
+        <span>Suggest compacting</span>
+        <input type="checkbox" checked={compactAt !== null} onChange={(e) => void setCompactAt(e.target.checked ? COMPACT_AT_DEFAULT : null)} />
+        <select aria-label="Past how many tokens" value={compactAt ?? COMPACT_AT_DEFAULT} disabled={compactAt === null} onChange={(e) => void setCompactAt(Number(e.target.value))}>
+          {compactMarks(compactAt).map((tokens) => (
+            <option key={tokens} value={tokens}>
+              {`past ${compactMark(tokens)} tokens`}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="settings-note">A session past it has its Compact stand out and a mark on its tab. Hive only suggests: it never compacts a session itself. People report compacting at 400k to 500k does better than waiting for a full context.</p>
+
+      <label className="settings-row">
+        <span>Ended agents stay</span>
+        <input
+          type="range"
+          min={AGENTS_RECENT_MIN}
+          max={AGENTS_RECENT_MAX}
+          step={5}
+          value={agentsRecent}
+          aria-label="Minutes an ended agent keeps its tab"
+          onChange={(e) => {
+            const minutes = Number(e.target.value);
+            void setAgentsRecent(minutes === AGENTS_RECENT_DEFAULT ? null : minutes);
+          }}
+        />
+        <span className="settings-value">{agentsRecent} minutes</span>
+      </label>
+      <p className="settings-note">How long a subagent that has ended keeps its tab in the Active agents pane beside the chat. A running one always has its tab.</p>
+    </>
   );
 }
 
 const NO_MODELS: ModelChoice[] = [];
 
+/**
+ * What the CLAUDE.md pane's Optimize button asks (item 165). It is kept as the box is left, or the
+ * page closed, or another section shown, not as it is typed in, since an empty box goes back to
+ * the default.
+ */
 function OptimizePrompt() {
   const saved = useHive((s) => s.settings?.optimizePrompt ?? null);
   const setPrompt = useHive((s) => s.setOptimizePrompt);
@@ -258,8 +298,8 @@ function OptimizePrompt() {
     box.current?.scrollIntoView?.({ block: "center" });
   }, [at]);
   return (
-    <section className="settings-section" aria-labelledby="settings-claude-md">
-      <h2 id="settings-claude-md">CLAUDE.md</h2>
+    <>
+      <h3>CLAUDE.md</h3>
       <label className="settings-prompt">
         <span>What Optimize asks the session</span>
         <textarea
@@ -272,7 +312,7 @@ function OptimizePrompt() {
         />
       </label>
       <p className="settings-note">Hive adds which file the pane is showing. Empty the box to go back to the default.</p>
-    </section>
+    </>
   );
 }
 
@@ -281,9 +321,11 @@ function Licences() {
   const [text, setText] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   return (
-    <section className="settings-section" aria-labelledby="settings-licences">
-      <h2 id="settings-licences">Licences</h2>
-      <p className="settings-note">Hive is under the MIT licence. It ships with other people's work, each under its own.</p>
+    <>
+      <div className="settings-row">
+        <span>Licences</span>
+        <span className="settings-value">Hive is under the MIT licence. It ships with other people's work, each under its own.</span>
+      </div>
       {text === null ? (
         <button
           type="button"
@@ -301,7 +343,7 @@ function Licences() {
         </pre>
       )}
       {problem !== null && <p className="settings-note warn">{problem}</p>}
-    </section>
+    </>
   );
 }
 
@@ -351,46 +393,95 @@ function SpendLimitRow({ period }: { period: "day" | "week" | "month" }) {
   );
 }
 
+/** Words a setting is found by besides its label, for a search in other words than the page's. */
+const ALSO: Record<string, string> = {
+  "New terminals run": "shell bash powershell pwsh cmd command prompt",
+  "Open and close the terminal": "shortcut key dock",
+  "Open hive:// links in Hive": "session history registry scheme",
+  "Ended agents stay": "active agents subagent",
+  "Suggest compacting": "context tokens",
+  "Background": "colour color theme",
+  "Font": "typeface",
+  "Width": "column",
+  "Licences": "license notices third-party",
+  "What Optimize asks the session": "claude.md prompt",
+};
+/**
+ * The page's sections (item 250, decided 2026-11-07), in the list's order, each with the labels of
+ * its settings, which the search box reads. A test checks each label is a setting's in its section.
+ */
+export const SECTIONS = [
+  { id: "conversation", label: "Conversation", settings: ["Font", "Text size", "Background", "Width"] },
+  { id: "sessions", label: "Sessions", settings: ["Model", "Effort", "Permission mode", "Suggest compacting", "Ended agents stay"] },
+  { id: "preview", label: "Preview and links", settings: ["A link clicked opens in", "Open hive:// links in Hive", "Preview tabs a project may hold", "Sessions may publish artifacts to claude.ai"] },
+  {
+    id: "usage",
+    label: "Usage",
+    settings: [
+      "Daily goal on the 7-day limit, % a day",
+      "Tell me when usage comes close to the goal",
+      "How close, in points",
+      "Spend limit for a day, in dollars (an API key or enterprise login)",
+      "Spend limit for a week, in dollars (an API key or enterprise login)",
+      "Spend limit for a month, in dollars (an API key or enterprise login)",
+    ],
+  },
+  { id: "terminal", label: "Terminal", settings: ["Open and close the terminal", "New terminals run"] },
+  { id: "projects", label: "Projects", settings: ["Add project opens in"] },
+  { id: "instructions", label: "Agent Instructions", settings: ["What Optimize asks the session"] },
+  { id: "about", label: "About", settings: ["Version", "Licences"] },
+] as const satisfies readonly { id: SettingsSection; label: string; settings: readonly string[] }[];
+
+/** The settings whose label holds `query`, across every section, in the list's order. */
+export function settingsMatching(query: string): { section: SettingsSection; sectionLabel: string; setting: string }[] {
+  const q = query.trim().toLowerCase();
+  if (q === "") return [];
+  const finds = (setting: string, section: string) => `${setting} ${ALSO[setting] ?? ""} ${section}`.toLowerCase().includes(q);
+  return SECTIONS.flatMap((s) => s.settings.filter((setting) => finds(setting, s.label)).map((setting) => ({ section: s.id, sectionLabel: s.label, setting })));
+}
+
+/** The row on the page whose label is `setting`: its first control takes the focus. */
+function focusSetting(body: HTMLElement | null, setting: string) {
+  const rows = [...(body?.querySelectorAll<HTMLElement>(".settings-row, .settings-prompt") ?? [])];
+  const row = rows.find((r) => r.querySelector(":scope > span")?.textContent === setting);
+  row?.scrollIntoView?.({ block: "center" });
+  row?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
+}
+
 export function SettingsPage() {
-  const settings = useHive((s) => s.settings);
-  const fonts = useHive((s) => s.fonts);
-  const fontsError = useHive((s) => s.fontsError);
+  const section = useHive((s) => s.settingsSection);
+  const setSection = useHive((s) => s.setSettingsSection);
   const close = () => useHive.getState().setSettingsOpen(false);
-  const setChatFont = useHive((s) => s.setChatFont);
-  const setChatGround = useHive((s) => s.setChatGround);
-  const setChatWidth = useHive((s) => s.setChatWidth);
-  const setCompactAt = useHive((s) => s.setCompactAt);
-  const setAgentsRecent = useHive((s) => s.setAgentsRecent);
-  const agentsRecent = settings?.agentsRecent ?? AGENTS_RECENT_DEFAULT;
-  const setProjectFolder = useHive((s) => s.setProjectFolder);
-  const setLinkClick = useHive((s) => s.setLinkClick);
-  const setPreviewTabCap = useHive((s) => s.setPreviewTabCap);
-  const setArtifacts = useHive((s) => s.setArtifacts);
-  const setUsageGoal = useHive((s) => s.setUsageGoal);
-  const goal = useHive((s) => s.settings?.usageGoal ?? null);
-  // Clearing the box on the way to another number takes the goal off and must not lose the rest.
-  const lastGoal = useRef(goal);
-  useEffect(() => {
-    if (goal !== null) lastGoal.current = goal;
-  }, [goal]);
-  const tabCap = settings?.previewTabCap ?? 8;
-  const chooseProjectFolder = useHive((s) => s.chooseProjectFolder);
+  const [query, setQuery] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  // A hit picked waits for its section to draw, then takes the focus to its setting.
+  const picked = useRef<string | null>(null);
   useEffect(() => {
     if (!useHive.getState().settingsAt) heading.current?.focus();
   }, []);
-
-  const font = settings?.chatFont ?? null;
-  const size = settings?.chatFontSize ?? null;
-  const ground = settings?.chatGround ?? null;
-  const width = settings?.chatWidth ?? CHAT_WIDTH_MIN;
-  const compactAt = settings?.compactAt ?? null;
-  const folder = settings?.projectFolder ?? null;
-  const linkClick = settings?.linkClick ?? "browser";
-  const installed = (fonts ?? []).filter((f) => !BUNDLED_FONTS.includes(f));
-  // A font kept from before that is no longer installed still shows as chosen.
-  const missing = font !== null && !BUNDLED_FONTS.includes(font) && fonts !== null && !fonts.includes(font);
-  const readable = contrast(REPLY_TEXT, ground ?? READ_GROUND) >= READABLE;
+  useEffect(() => {
+    if (picked.current === null || query !== "") return;
+    focusSetting(body.current, picked.current);
+    picked.current = null;
+  }, [section, query]);
+  const hits = settingsMatching(query);
+  const shown = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
+  const list = useRef<HTMLDivElement>(null);
+  // Arrows move along the list and show the section they reach, Home and End go to its ends.
+  const move = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const at = SECTIONS.findIndex((s) => s.id === shown.id);
+    const next =
+      e.key === "ArrowDown" || e.key === "ArrowRight" ? (at + 1) % SECTIONS.length
+      : e.key === "ArrowUp" || e.key === "ArrowLeft" ? (at + SECTIONS.length - 1) % SECTIONS.length
+      : e.key === "Home" ? 0
+      : e.key === "End" ? SECTIONS.length - 1
+      : null;
+    if (next === null) return;
+    e.preventDefault();
+    setSection(SECTIONS[next]!.id);
+    list.current?.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus();
+  };
 
   return (
     <div className="settings-page" role="dialog" aria-modal="true" aria-labelledby="settings-title">
@@ -402,257 +493,368 @@ export function SettingsPage() {
           Close
         </button>
       </div>
-      <div className="settings-body">
-        <section className="settings-section" aria-labelledby="settings-sessions">
-          <h2 id="settings-sessions">Sessions</h2>
-          <p className="settings-note">How a session's conversation reads. The rail, the panels and the Hive view keep their own look.</p>
-
-          <label className="settings-row">
-            <span>Font</span>
-            <select
-              value={font ?? ""}
-              onChange={(e) => void setChatFont(e.target.value === "" ? null : e.target.value, size)}
-            >
-              <option value="">{`Hive's own (${READ_FONT})`}</option>
-              <optgroup label="Bundled with Hive">
-                {BUNDLED_FONTS.filter((f) => f !== READ_FONT).map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </optgroup>
-              {missing && (
-                <optgroup label="Chosen before">
-                  <option value={font}>{`${font} (not installed)`}</option>
-                </optgroup>
-              )}
-              {installed.length > 0 && (
-                <optgroup label="Installed on this computer">
-                  {installed.map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-          </label>
-          {fonts === null && <p className="settings-note">Reading the installed fonts…</p>}
-          {fontsError !== null && <p className="settings-note warn">{`The installed fonts could not be read: ${fontsError}`}</p>}
-
-          <label className="settings-row">
-            <span>Text size</span>
-            <select
-              value={size === null ? "" : String(size)}
-              onChange={(e) => void setChatFont(font, e.target.value === "" ? null : Number(e.target.value))}
-            >
-              <option value="">{`Hive's own (${READ_SIZE} px)`}</option>
-              {SIZES.map((px) => (
-                <option key={px} value={String(px)}>
-                  {`${px} px`}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="settings-row" role="radiogroup" aria-label="Background">
-            <span>Background</span>
-            <div className="settings-grounds">
-              {GROUNDS.map((g) => {
-                const chosen = (ground ?? READ_GROUND) === g.colour;
-                return (
-                  <button
-                    key={g.name}
-                    type="button"
-                    role="radio"
-                    aria-checked={chosen}
-                    className={`settings-swatch${chosen ? " chosen" : ""}`}
-                    title={g.name}
-                    aria-label={g.name}
-                    style={{ background: g.colour }}
-                    onClick={() => void setChatGround(g.colour === READ_GROUND ? null : g.colour)}
-                  />
-                );
-              })}
-              <label className="settings-own">
-                <input
-                  type="color"
-                  aria-label="A colour of your own"
-                  value={ground ?? READ_GROUND}
-                  onChange={(e) => void setChatGround(e.target.value === READ_GROUND ? null : e.target.value)}
-                />
-                <span>Your own</span>
-              </label>
-            </div>
-          </div>
-          {!readable && <p className="settings-note warn">Text may be hard to read on this background.</p>}
-
-          <div className="settings-preview" style={chatLook(settings)} aria-label="Preview">
-            <div className="settings-preview-ground">
-              <div className="prompt-bubble">How does the rail decide its order?</div>
-              <div className="reply-body">
-                <p>Pinned projects come first, in the order you put them, then the live ones, then the rest by when they were last active.</p>
-              </div>
-            </div>
-          </div>
-
-          <label className="settings-row">
-            <span>Width</span>
-            <input
-              type="range"
-              className="settings-range"
-              min={CHAT_WIDTH_MIN}
-              max={CHAT_WIDTH_MAX}
-              step={50}
-              value={width}
-              aria-valuetext={widthWords(width)}
-              onChange={(e) => {
-                const share = Number(e.target.value);
-                void setChatWidth(share === CHAT_WIDTH_MIN ? null : share);
-              }}
-            />
-            <span className="settings-value">{widthWords(width)}</span>
-          </label>
-          <p className="settings-note">From the conversation's own column up to the full width beside the panels, for every session.</p>
-
-          <label className="settings-row">
-            <span>Suggest compacting</span>
-            <input type="checkbox" checked={compactAt !== null} onChange={(e) => void setCompactAt(e.target.checked ? COMPACT_AT_DEFAULT : null)} />
-            <select aria-label="Past how many tokens" value={compactAt ?? COMPACT_AT_DEFAULT} disabled={compactAt === null} onChange={(e) => void setCompactAt(Number(e.target.value))}>
-              {compactMarks(compactAt).map((tokens) => (
-                <option key={tokens} value={tokens}>
-                  {`past ${compactMark(tokens)} tokens`}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="settings-note">A session past it has its Compact stand out and a mark on its tab. Hive only suggests: it never compacts a session itself. People report compacting at 400k to 500k does better than waiting for a full context.</p>
-
-          <label className="settings-row">
-            <span>Ended agents stay</span>
-            <input
-              type="range"
-              min={AGENTS_RECENT_MIN}
-              max={AGENTS_RECENT_MAX}
-              step={5}
-              value={agentsRecent}
-              aria-label="Minutes an ended agent keeps its tab"
-              onChange={(e) => {
-                const minutes = Number(e.target.value);
-                void setAgentsRecent(minutes === AGENTS_RECENT_DEFAULT ? null : minutes);
-              }}
-            />
-            <span className="settings-value">{agentsRecent} minutes</span>
-          </label>
-          <p className="settings-note">How long a subagent that has ended keeps its tab in the Active agents pane beside the chat. A running one always has its tab.</p>
-
-          <label className="settings-row">
-            <span>A link clicked opens in</span>
-            <select value={linkClick} onChange={(e) => void setLinkClick(e.target.value === "preview" ? "preview" : "browser")}>
-              <option value="browser">Your browser</option>
-              <option value="preview">The preview beside the session</option>
-            </select>
-          </label>
-          <p className="settings-note">A right click on a link offers both. Links that are not web addresses, and links outside a session, open in the browser. A published artifact opens in the preview either way.</p>
-
-          <HiveLinksRow />
-
-          <label className="settings-row">
-            <span>Preview tabs a project may hold</span>
-            <select value={tabCap} onChange={(e) => void setPreviewTabCap(Number(e.target.value))}>
-              {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="settings-note">Lowering it closes no tab: new ones wait until a project holds fewer.</p>
-
-          <label className="settings-row">
-            <span>Sessions may publish artifacts to claude.ai</span>
-            <input type="checkbox" checked={settings?.artifacts ?? false} onChange={(e) => void setArtifacts(e.target.checked)} />
-          </label>
-          <p className="settings-note">
-            Gives a session /design, /slides and the Artifact tools. Pages are private to your account until you share them. In auto mode a session can
-            publish without asking. A session already running keeps what it started with, on or off, until its process next starts; a new session follows the switch at once.
-          </p>
-        </section>
-
-        {settings && <SessionDefaults />}
-
-        {/* Not before the settings arrive: it starts from them, and writes what it holds when it goes. */}
-        {settings && <OptimizePrompt />}
-
-        <Licences />
-
-        <section className="settings-section" aria-labelledby="settings-goal">
-          <h2 id="settings-goal">Usage</h2>
-          <label className="settings-row">
-            <span>Daily goal on the 7-day limit, % a day</span>
-            <input
-              type="number"
-              min={1}
-              max={100}
-              value={goal?.perDay ?? ""}
-              onChange={(e) => {
-                const value = e.target.valueAsNumber;
-                if (e.target.value === "" || value === 0) void setUsageGoal(null);
-                else if (Number.isInteger(value) && value >= 1 && value <= 100) void setUsageGoal({ perDay: value, notify: lastGoal.current?.notify ?? false, within: lastGoal.current?.within ?? 5 });
-              }}
-            />
-          </label>
-          <label className="settings-row">
-            <span>Tell me when usage comes close to the goal</span>
-            <input type="checkbox" disabled={!goal} checked={goal?.notify ?? false} onChange={(e) => goal && void setUsageGoal({ ...goal, notify: e.target.checked })} />
-          </label>
-          <label className="settings-row">
-            <span>How close, in points</span>
-            <input
-              type="number"
-              min={1}
-              max={50}
-              disabled={!goal?.notify}
-              value={goal?.within ?? 5}
-              onChange={(e) => {
-                const value = e.target.valueAsNumber;
-                if (goal && Number.isInteger(value) && value >= 1 && value <= 50) void setUsageGoal({ ...goal, within: value });
-              }}
-            />
-          </label>
-          {/* For a login with no plan bars (item 211): its bars show where the plan's would. */}
-          {(["day", "week", "month"] as const).map((p) => (
-            <SpendLimitRow key={p} period={p} />
-          ))}
-          <p className="settings-note">
-            14% a day uses 98% of the plan in a week. The 7d bar shows what is left of today's goal in green, and what is over it in red. A day counts from when the 7-day window started, not from
-            midnight. Usage is as of the CLI's last report, after a reply in a session Hive runs, and nothing is stopped by the goal.
-          </p>
-        </section>
-
-        <section className="settings-section" aria-labelledby="settings-terminal">
-          <h2 id="settings-terminal">Terminal</h2>
-          <TerminalKeyRow />
-          <DefaultShellRow />
-        </section>
-
-        <section className="settings-section" aria-labelledby="settings-projects">
-          <h2 id="settings-projects">Projects</h2>
-          <div className="settings-row">
-            <span>Add project opens in</span>
-            <span className="settings-folder mono">{folder ?? "Wherever Windows opens it"}</span>
-            <button type="button" className="button" onClick={() => void chooseProjectFolder()}>
-              Choose…
-            </button>
-            {folder !== null && (
-              <button type="button" className="button" onClick={() => void setProjectFolder(null)}>
-                Reset
+      <div className="settings-frame">
+        <nav className="settings-nav" aria-label="Settings sections">
+          <input
+            type="search"
+            className="settings-search"
+            placeholder="Search settings"
+            aria-label="Search settings"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Sections" ref={list} onKeyDown={move}>
+            {SECTIONS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                role="tab"
+                id={`settings-tab-${s.id}`}
+                aria-selected={s.id === shown.id && query.trim() === ""}
+                aria-controls="settings-panel"
+                tabIndex={s.id === shown.id ? 0 : -1}
+                onClick={() => {
+                  setQuery("");
+                  setSection(s.id);
+                }}
+              >
+                {s.label}
               </button>
-            )}
+            ))}
           </div>
-          {folder !== null && <p className="settings-note">A folder that is gone by then is passed over: the picker opens where Windows would.</p>}
-        </section>
+        </nav>
+        <div className="settings-body" ref={body}>
+          {query.trim() !== "" ? (
+            <section className="settings-section" aria-label="Settings found">
+              <h2>{hits.length === 0 ? "No setting matches" : `Settings matching “${query.trim()}”`}</h2>
+              <ul className="settings-hits">
+                {hits.map((h) => (
+                  <li key={`${h.section}/${h.setting}`}>
+                    <button
+                      type="button"
+                      className="settings-hit"
+                      onClick={() => {
+                        setQuery("");
+                        setSection(h.section);
+                        picked.current = h.setting;
+                      }}
+                    >
+                      <span>{h.setting}</span>
+                      <span className="settings-hit-where">{h.sectionLabel}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : (
+            <section className="settings-section" id="settings-panel" role="tabpanel" aria-labelledby={`settings-${shown.id}`}>
+              <h2 id={`settings-${shown.id}`}>{shown.label}</h2>
+              <SectionBody section={shown.id} />
+            </section>
+          )}
+        </div>
       </div>
     </div>
+  );
+}
+
+/** One section's settings. */
+function SectionBody({ section }: { section: SettingsSection }) {
+  const settings = useHive((s) => s.settings);
+  // Not before the settings arrive: some start from them, and write what they hold when they go.
+  if (section === "conversation") return <ConversationLook />;
+  if (section === "sessions") return settings ? <SessionDefaults /> : null;
+  if (section === "preview") return <PreviewAndLinks />;
+  if (section === "usage") return <UsageSettings />;
+  if (section === "terminal")
+    return (
+      <>
+        <TerminalKeyRow />
+        <DefaultShellRow />
+      </>
+    );
+  if (section === "projects") return <ProjectsSettings />;
+  if (section === "instructions") return settings ? <OptimizePrompt /> : null;
+  return <About />;
+}
+
+/** How a session's conversation reads: its font, size, background and width. */
+function ConversationLook() {
+  const settings = useHive((s) => s.settings);
+  const fonts = useHive((s) => s.fonts);
+  const fontsError = useHive((s) => s.fontsError);
+  const setChatFont = useHive((s) => s.setChatFont);
+  const setChatGround = useHive((s) => s.setChatGround);
+  const setChatWidth = useHive((s) => s.setChatWidth);
+  const font = settings?.chatFont ?? null;
+  const size = settings?.chatFontSize ?? null;
+  const ground = settings?.chatGround ?? null;
+  const width = settings?.chatWidth ?? CHAT_WIDTH_MIN;
+  const installed = (fonts ?? []).filter((f) => !BUNDLED_FONTS.includes(f));
+  // A font kept from before that is no longer installed still shows as chosen.
+  const missing = font !== null && !BUNDLED_FONTS.includes(font) && fonts !== null && !fonts.includes(font);
+  const readable = contrast(REPLY_TEXT, ground ?? READ_GROUND) >= READABLE;
+  return (
+    <>
+      <p className="settings-note">How a session's conversation reads. The rail, the panels and the Hive view keep their own look.</p>
+      <label className="settings-row">
+        <span>Font</span>
+        <select
+          value={font ?? ""}
+          onChange={(e) => void setChatFont(e.target.value === "" ? null : e.target.value, size)}
+        >
+          <option value="">{`Hive's own (${READ_FONT})`}</option>
+          <optgroup label="Bundled with Hive">
+            {BUNDLED_FONTS.filter((f) => f !== READ_FONT).map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </optgroup>
+          {missing && (
+            <optgroup label="Chosen before">
+              <option value={font}>{`${font} (not installed)`}</option>
+            </optgroup>
+          )}
+          {installed.length > 0 && (
+            <optgroup label="Installed on this computer">
+              {installed.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+      </label>
+      {fonts === null && <p className="settings-note">Reading the installed fonts…</p>}
+      {fontsError !== null && <p className="settings-note warn">{`The installed fonts could not be read: ${fontsError}`}</p>}
+
+      <label className="settings-row">
+        <span>Text size</span>
+        <select
+          value={size === null ? "" : String(size)}
+          onChange={(e) => void setChatFont(font, e.target.value === "" ? null : Number(e.target.value))}
+        >
+          <option value="">{`Hive's own (${READ_SIZE} px)`}</option>
+          {SIZES.map((px) => (
+            <option key={px} value={String(px)}>
+              {`${px} px`}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div className="settings-row" role="radiogroup" aria-label="Background">
+        <span>Background</span>
+        <div className="settings-grounds">
+          {GROUNDS.map((g) => {
+            const chosen = (ground ?? READ_GROUND) === g.colour;
+            return (
+              <button
+                key={g.name}
+                type="button"
+                role="radio"
+                aria-checked={chosen}
+                className={`settings-swatch${chosen ? " chosen" : ""}`}
+                title={g.name}
+                aria-label={g.name}
+                style={{ background: g.colour }}
+                onClick={() => void setChatGround(g.colour === READ_GROUND ? null : g.colour)}
+              />
+            );
+          })}
+          <label className="settings-own">
+            <input
+              type="color"
+              aria-label="A colour of your own"
+              value={ground ?? READ_GROUND}
+              onChange={(e) => void setChatGround(e.target.value === READ_GROUND ? null : e.target.value)}
+            />
+            <span>Your own</span>
+          </label>
+        </div>
+      </div>
+      {!readable && <p className="settings-note warn">Text may be hard to read on this background.</p>}
+
+      <div className="settings-preview" style={chatLook(settings)} aria-label="Preview">
+        <div className="settings-preview-ground">
+          <div className="prompt-bubble">How does the rail decide its order?</div>
+          <div className="reply-body">
+            <p>Pinned projects come first, in the order you put them, then the live ones, then the rest by when they were last active.</p>
+          </div>
+        </div>
+      </div>
+
+      <label className="settings-row">
+        <span>Width</span>
+        <input
+          type="range"
+          className="settings-range"
+          min={CHAT_WIDTH_MIN}
+          max={CHAT_WIDTH_MAX}
+          step={50}
+          value={width}
+          aria-valuetext={widthWords(width)}
+          onChange={(e) => {
+            const share = Number(e.target.value);
+            void setChatWidth(share === CHAT_WIDTH_MIN ? null : share);
+          }}
+        />
+        <span className="settings-value">{widthWords(width)}</span>
+      </label>
+      <p className="settings-note">From the conversation's own column up to the full width beside the panels, for every session.</p>
+    </>
+  );
+}
+
+/** Where a link opens, hive:// links, the preview's tabs and artifacts. */
+function PreviewAndLinks() {
+  const settings = useHive((s) => s.settings);
+  const setLinkClick = useHive((s) => s.setLinkClick);
+  const setPreviewTabCap = useHive((s) => s.setPreviewTabCap);
+  const setArtifacts = useHive((s) => s.setArtifacts);
+  const linkClick = settings?.linkClick ?? "browser";
+  const tabCap = settings?.previewTabCap ?? 8;
+  return (
+    <>
+      <label className="settings-row">
+        <span>A link clicked opens in</span>
+        <select value={linkClick} onChange={(e) => void setLinkClick(e.target.value === "preview" ? "preview" : "browser")}>
+          <option value="browser">Your browser</option>
+          <option value="preview">The preview beside the session</option>
+        </select>
+      </label>
+      <p className="settings-note">A right click on a link offers both. Links that are not web addresses, and links outside a session, open in the browser. A published artifact opens in the preview either way.</p>
+
+      <HiveLinksRow />
+
+      <label className="settings-row">
+        <span>Preview tabs a project may hold</span>
+        <select value={tabCap} onChange={(e) => void setPreviewTabCap(Number(e.target.value))}>
+          {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="settings-note">Lowering it closes no tab: new ones wait until a project holds fewer.</p>
+
+      <label className="settings-row">
+        <span>Sessions may publish artifacts to claude.ai</span>
+        <input type="checkbox" checked={settings?.artifacts ?? false} onChange={(e) => void setArtifacts(e.target.checked)} />
+      </label>
+      <p className="settings-note">
+        Gives a session /design, /slides and the Artifact tools. Pages are private to your account until you share them. In auto mode a session can
+        publish without asking. A session already running keeps what it started with, on or off, until its process next starts; a new session follows the switch at once.
+      </p>
+    </>
+  );
+}
+
+/** The daily goal on the 7-day limit and the spend limits. */
+function UsageSettings() {
+  const setUsageGoal = useHive((s) => s.setUsageGoal);
+  const goal = useHive((s) => s.settings?.usageGoal ?? null);
+  // Clearing the box on the way to another number takes the goal off and must not lose the rest.
+  const lastGoal = useRef(goal);
+  useEffect(() => {
+    if (goal !== null) lastGoal.current = goal;
+  }, [goal]);
+  return (
+    <>
+      <label className="settings-row">
+        <span>Daily goal on the 7-day limit, % a day</span>
+        <input
+          type="number"
+          min={1}
+          max={100}
+          value={goal?.perDay ?? ""}
+          onChange={(e) => {
+            const value = e.target.valueAsNumber;
+            if (e.target.value === "" || value === 0) void setUsageGoal(null);
+            else if (Number.isInteger(value) && value >= 1 && value <= 100) void setUsageGoal({ perDay: value, notify: lastGoal.current?.notify ?? false, within: lastGoal.current?.within ?? 5 });
+          }}
+        />
+      </label>
+      <label className="settings-row">
+        <span>Tell me when usage comes close to the goal</span>
+        <input type="checkbox" disabled={!goal} checked={goal?.notify ?? false} onChange={(e) => goal && void setUsageGoal({ ...goal, notify: e.target.checked })} />
+      </label>
+      <label className="settings-row">
+        <span>How close, in points</span>
+        <input
+          type="number"
+          min={1}
+          max={50}
+          disabled={!goal?.notify}
+          value={goal?.within ?? 5}
+          onChange={(e) => {
+            const value = e.target.valueAsNumber;
+            if (goal && Number.isInteger(value) && value >= 1 && value <= 50) void setUsageGoal({ ...goal, within: value });
+          }}
+        />
+      </label>
+      {/* For a login with no plan bars (item 211): its bars show where the plan's would. */}
+      {(["day", "week", "month"] as const).map((p) => (
+        <SpendLimitRow key={p} period={p} />
+      ))}
+      <p className="settings-note">
+        14% a day uses 98% of the plan in a week. The 7d bar shows what is left of today's goal in green, and what is over it in red. A day counts from when the 7-day window started, not from
+        midnight. Usage is as of the CLI's last report, after a reply in a session Hive runs, and nothing is stopped by the goal.
+      </p>
+    </>
+  );
+}
+
+/** The folder Add project opens in. */
+function ProjectsSettings() {
+  const folder = useHive((s) => s.settings?.projectFolder ?? null);
+  const setProjectFolder = useHive((s) => s.setProjectFolder);
+  const chooseProjectFolder = useHive((s) => s.chooseProjectFolder);
+  return (
+    <>
+      <div className="settings-row">
+        <span>Add project opens in</span>
+        <span className="settings-folder mono">{folder ?? "Wherever Windows opens it"}</span>
+        <button type="button" className="button" onClick={() => void chooseProjectFolder()}>
+          Choose…
+        </button>
+        {folder !== null && (
+          <button type="button" className="button" onClick={() => void setProjectFolder(null)}>
+            Reset
+          </button>
+        )}
+      </div>
+      {folder !== null && <p className="settings-note">A folder that is gone by then is passed over: the picker opens where Windows would.</p>}
+    </>
+  );
+}
+
+/** Hive's version and Claude Code's, and the licences (item 250). */
+function About() {
+  const [version, setVersion] = useState<string | null>(null);
+  const cli = useHive((s) => s.cli.version);
+  useEffect(() => {
+    let gone = false;
+    ipc()
+      .hiveVersion()
+      .then((v) => !gone && setVersion(v))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, []);
+  const claude = cli.kind === "tested" || cli.kind === "untested" ? cli.version : cli.kind === "checking" ? "being checked" : "not found";
+  return (
+    <>
+      <div className="settings-row">
+        <span>Version</span>
+        <span className="settings-value mono">{version === null ? "Hive" : `Hive ${version}`}</span>
+      </div>
+      <p className="settings-note">{`Claude Code ${claude}.`}</p>
+      <Licences />
+    </>
   );
 }

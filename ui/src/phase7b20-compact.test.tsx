@@ -84,6 +84,7 @@ describe("item 192: the session's tab", () => {
 describe("7b.20 review finding 6: a mark between the select's steps", () => {
   test("is offered as it is, not shown as another", () => {
     markAt(420_000);
+    useHive.setState({ settingsSection: "sessions" });
     render(<SettingsPage />);
     const marks = screen.getByRole("combobox", { name: "Past how many tokens" }) as HTMLSelectElement;
     expect(marks.value).toBe("420000");
@@ -95,6 +96,7 @@ describe("7b.20 review finding 6: a mark between the select's steps", () => {
 
 describe("item 192: Settings", () => {
   test("off by default; turned on it starts at 400k, and the mark can move", async () => {
+    useHive.setState({ settingsSection: "sessions" });
     render(<SettingsPage />);
     const box = screen.getByRole("checkbox", { name: /Suggest compacting/ }) as HTMLInputElement;
     const marks = screen.getByRole("combobox", { name: "Past how many tokens" }) as HTMLSelectElement;

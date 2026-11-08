@@ -144,6 +144,7 @@ describe("item 35: the terminal's key on the settings page", () => {
   async function settingsPage() {
     render(<App />);
     await findTile("atlas");
+    useHive.setState({ settingsSection: "terminal" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("dialog", { name: "Settings" });
     return screen.getByRole("button", { name: /^Terminal key/ });
@@ -294,6 +295,7 @@ describe("item 38: a chat link opens in the preview pane", () => {
   test("the settings page sets where a click opens", async () => {
     render(<App />);
     await findTile("atlas");
+    useHive.setState({ settingsSection: "preview" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     const select = (await screen.findByRole("combobox", { name: "A link clicked opens in" })) as HTMLSelectElement;
     expect(select.value).toBe("browser");

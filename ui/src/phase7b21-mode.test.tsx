@@ -79,6 +79,7 @@ describe("item 210: a default mode for new sessions", () => {
 
   test("the settings page sets it, and The CLI's default clears it", async () => {
     act(() => useHive.setState({ settings: fake.settingsState }));
+    useHive.setState({ settingsSection: "sessions" });
     render(<SettingsPage />);
     const section = screen.getByRole("region", { name: "New sessions" });
     const mode = within(section).getByRole("combobox", { name: "Permission mode" }) as HTMLSelectElement;

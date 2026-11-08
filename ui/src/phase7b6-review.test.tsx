@@ -227,6 +227,7 @@ describe("review finding 13: a refused terminal key says why once, on the settin
   test("the reason shows under the row, not again in the window's banner", async () => {
     render(<App />);
     await findTile("atlas");
+    useHive.setState({ settingsSection: "terminal" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     const page = await screen.findByRole("dialog", { name: "Settings" });
     const button = within(page).getByRole("button", { name: /^Terminal key/ });

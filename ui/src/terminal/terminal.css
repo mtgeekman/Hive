@@ -290,3 +290,9 @@
 .terminal-screen .xterm .xterm-scrollable-element > .scrollbar > .slider.active {
   background: rgba(213, 219, 228, 0.5);
 }
+.shell-menu-list .shell-menu-settings {
+  margin-top: 4px;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0 0 6px 6px;
+  color: var(--text-muted);
+}

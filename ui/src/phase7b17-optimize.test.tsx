@@ -110,6 +110,7 @@ describe("the prompt in Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change what Optimize asks" }));
     expect(useHive.getState().settingsOpen).toBe(true);
     cleanup();
+    useHive.setState({ settingsSection: "instructions" });
     render(<SettingsPage />);
     const box = screen.getByRole("textbox", { name: "What Optimize asks the session" });
     await waitFor(() => expect(document.activeElement).toBe(box));
@@ -118,6 +119,7 @@ describe("the prompt in Settings", () => {
   });
 
   test("is kept as the box is left, not as it is typed in", async () => {
+    useHive.setState({ settingsSection: "instructions" });
     render(<SettingsPage />);
     const box = screen.getByRole("textbox", { name: "What Optimize asks the session" });
     fireEvent.change(box, { target: { value: "Make it shorter" } });
@@ -127,6 +129,7 @@ describe("the prompt in Settings", () => {
   });
 
   test("is kept when the page closes with the box still focused", async () => {
+    useHive.setState({ settingsSection: "instructions" });
     const view = render(<SettingsPage />);
     fireEvent.change(screen.getByRole("textbox", { name: "What Optimize asks the session" }), { target: { value: "Closing" } });
     view.unmount();
@@ -135,6 +138,7 @@ describe("the prompt in Settings", () => {
 
   test("an emptied box goes back to the default", async () => {
     act(() => useHive.setState({ settings: { ...fake.settingsState, optimizePrompt: "Mine" } }));
+    useHive.setState({ settingsSection: "instructions" });
     render(<SettingsPage />);
     const box = screen.getByRole("textbox", { name: "What Optimize asks the session" }) as HTMLTextAreaElement;
     expect(box.value).toBe("Mine");
@@ -148,6 +152,7 @@ describe("the prompt in Settings", () => {
 describe("the 7b.17 review's findings", () => {
   test("rv3: a page opened before the settings arrive never overwrites the saved prompt", async () => {
     act(() => useHive.setState({ settings: null }));
+    useHive.setState({ settingsSection: "instructions" });
     const view = render(<SettingsPage />);
     act(() => useHive.setState({ settings: { ...fake.settingsState, optimizePrompt: "Mine" } }));
     const box = (await screen.findByRole("textbox", { name: "What Optimize asks the session" })) as HTMLTextAreaElement;

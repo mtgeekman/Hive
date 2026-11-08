@@ -99,6 +99,17 @@ function ShellMenu({ project }: { project: string }) {
               {s.label}
             </button>
           ))}
+          <button
+            type="button"
+            role="menuitem"
+            className="shell-menu-settings"
+            onClick={() => {
+              setOpen(false);
+              useHive.getState().openSettingsAt("terminal");
+            }}
+          >
+            Default shell…
+          </button>
         </div>
       )}
     </span>

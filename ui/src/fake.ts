@@ -1452,6 +1452,9 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.settingsState = { ...fake.settingsState, version: 19, hiveLinks: on };
       return fake.settingsState;
     },
+    async hiveVersion() {
+      return "0.9.0";
+    },
     async hiveLinksProgram() {
       return fake.schemeProgram;
     },

@@ -132,6 +132,7 @@ describe("the settings page", () => {
   test("Add project's folder is chosen with the picker, shown, and reset", async () => {
     render(<App />);
     await findTile("atlas");
+    useHive.setState({ settingsSection: "projects" });
     const p = await openSettings();
     expect(within(p).getByText("Wherever Windows opens it")).not.toBeNull();
     fake.live.folder = "E:\\Development";
@@ -148,6 +149,7 @@ describe("the settings page", () => {
     fake.settingsState = { ...fake.settingsState, projectFolder: "E:\\kept" };
     render(<App />);
     await findTile("atlas");
+    useHive.setState({ settingsSection: "projects" });
     const p = await openSettings();
     fake.live.folder = null;
     fireEvent.click(within(p).getByRole("button", { name: "Choose…" }));

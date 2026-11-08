@@ -124,6 +124,7 @@ describe("finding 8: clearing the goal's box keeps what it notifies", () => {
         settings: { ...useHive.getState().settings!, usageGoal: { perDay: 14, notify: true, within: 10 } },
       }),
     );
+    useHive.setState({ settingsSection: "usage" });
     render(<SettingsPage />);
     const box = screen.getByRole("spinbutton", { name: /Daily goal/ });
     fireEvent.change(box, { target: { value: "" } });
