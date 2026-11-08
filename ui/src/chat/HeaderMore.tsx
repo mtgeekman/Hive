@@ -20,20 +20,23 @@ export function buttonsFit(width: number, full: number): boolean {
 /**
  * Whether the header is too narrow for all its buttons: measured as it changes size. Their full
  * width is read while they all show, and kept for when they do not. The elements come as they are
- * drawn (callback refs): the chat view draws no header until a session shows.
+ * drawn (callback refs): the chat view draws no header until a session shows. `buttons` names what
+ * sets which buttons there are (the project, whether it has Wiki and Repo): a change measures them
+ * anew, before paint, as those fold out of sight and change no folded width.
  */
-export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null, project: string): boolean {
+export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null, buttons: string): boolean {
   const [compact, setCompact] = useState(false);
   // Another project's buttons are measured anew: its Wiki, Repo and Spend are its own (review 6).
-  const [measured, setMeasured] = useState(project);
-  if (measured !== project) {
-    setMeasured(project);
+  const [measured, setMeasured] = useState(buttons);
+  if (measured !== buttons) {
+    setMeasured(buttons);
     setCompact(false);
   }
   const now = useRef(compact);
   const full = useRef(0);
-  // The folded buttons' width: a change in it while folded means the buttons changed (a Wiki
-  // link taken away), so they are measured again whole (re-review RR2).
+  // The folded buttons' width: a change in it while folded is a button that shows folded too (the
+  // Spend chip), so all of them now need as much more or less (re-review RR2). Told so, not by
+  // unfolding to look, which painted every button past the edge for a frame (third round).
   const folded = useRef<number | null>(null);
   useLayoutEffect(() => {
     now.current = compact;
@@ -48,10 +51,8 @@ export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null, p
       } else if (folded.current === null) {
         folded.current = a.scrollWidth;
       } else if (a.scrollWidth !== folded.current) {
-        folded.current = null;
-        now.current = false;
-        setCompact(false);
-        return;
+        full.current += a.scrollWidth - folded.current;
+        folded.current = a.scrollWidth;
       }
       setCompact(!buttonsFit(h.clientWidth, full.current));
     };

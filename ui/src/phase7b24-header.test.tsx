@@ -154,15 +154,40 @@ describe("item 248: the header's buttons beside the project's name", () => {
     await waitFor(() => expect(within(head()).queryByRole("button", { name: /^More/ })).toBeNull());
   });
 
-  test("re-review RR2: buttons that shrink while folded are measured again, and unfold when they fit", async () => {
+  test("re-review RR2: buttons that change while folded are measured without unfolding", async () => {
     await inSession();
     const bar = within(head());
     resize(700);
     await waitFor(() => expect(bar.getByRole("button", { name: /^More/ })).toBeDefined());
-    // The Wiki link taken away while folded: all the buttons now fit in 700.
-    full = 400;
+    // Watched as the DOM changes: an unfold to measure would show every button for a frame.
+    let unfolded = false;
+    const watch = new MutationObserver(() => {
+      if (!head().querySelector(".header-more")) unfolded = true;
+    });
+    watch.observe(head(), { childList: true, subtree: true });
+    // A Spend chip in the folded buttons grows by 38: all of them now need 799, still too wide.
+    folded = 450;
+    full = 799;
+    changed("project-actions");
+    await act(async () => {});
+    expect(unfolded).toBe(false);
+    // It shrinks by 150 instead: all of them would need 611, which fits in 900, so they unfold.
+    resize(900);
     folded = 300;
     changed("project-actions");
+    await waitFor(() => expect(bar.queryByRole("button", { name: /^More/ })).toBeNull());
+    watch.disconnect();
+  });
+
+  test("third round: the Wiki link taken away while folded measures the buttons again", async () => {
+    await inSession();
+    const bar = within(head());
+    resize(800);
+    await waitFor(() => expect(bar.getByRole("button", { name: /^More/ })).toBeDefined());
+    // Wiki is in More, so the folded width does not change; its going does.
+    full = 500;
+    const key = fake.state.tiles[0]!.key;
+    act(() => useHive.setState({ notes: { ...useHive.getState().notes, [key]: { ...useHive.getState().notes![key]!, link: null } } }));
     await waitFor(() => expect(bar.queryByRole("button", { name: /^More/ })).toBeNull());
   });
 });
