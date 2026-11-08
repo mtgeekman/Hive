@@ -3,6 +3,25 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.10.0 (2026-11-08)
+
+Hive 0.10.0 lets each terminal tab run the shell you choose, opens a session at its line from a hive:// link, puts Settings in sections, and shows a subagent picked up again as running.
+
+- **A shell per terminal tab:** PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have. + opens your default from Settings, and the arrow beside it any of them. Each tab shows its shell's name in its colour, and Run clears a line you left unsent in that shell's own way
+- **A command's shell:** a project's command can say the shell it needs, and Run sends it to a tab running that shell, or opens one
+- **hive:// links:** a link to a session, such as a session-search hit, opens it in Hive at its line. Off until you turn it on in Settings, which writes the `hive` scheme's key for you in the registry; turning it off takes the key away. A session on another machine gets a card saying so
+- **One Hive at a time:** starting Hive again brings the running one forward
+- **Settings in sections:** Conversation, Sessions, Preview and links, Usage, Terminal, Projects, Agent Instructions and About, with a search across them all. The usage bars open Usage
+- **A subagent picked up again:** one a session resumes with SendMessage shows as running again, with how many times it was resumed, and Open on the SendMessage row shows its whole transcript
+- **A narrow chat header:** with a pane open on a smaller screen, the buttons that don't fit go into a More menu
+- **Run on a proposed command:** its Typed mark goes once the line is gone, so you can type it again
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, moving sessions to the Recycle Bin, and turning on hive:// links.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316 and 2.1.318, and shows a banner on any other version.
+
 ## 0.9.0 (2026-11-06)
 
 Hive 0.9.0 gives each project's terminal tabs and puts it under the message box, adds a pane to watch a session's agents side by side, and makes the Commands button and question cards quicker to use.

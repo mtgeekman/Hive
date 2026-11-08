@@ -52,9 +52,10 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 
 ### And also
 
-- **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
+- **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. A tab can run PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have, and a project's command can say which shell it needs. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
 - **Run on a code block** in a reply, including a plain one whose lines are all commands on your PATH: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
-- **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, so you can watch several side by side.
+- **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, so you can watch several side by side. A subagent a session picks up again with SendMessage shows as running again.
+- **hive:// links**: a link to a session, such as a session-search hit, opens it in Hive at its line, once you turn the links on in Settings. A second start of Hive brings the running one forward.
 - **Agent Instructions** beside a session: your CLAUDE.md files, skills and agents, each a tab, with token estimates, undo and a diff of what you have not saved against the file. Optimize asks the session to tighten a CLAUDE.md, in words you can change in Settings. Sessions can read all three and propose changes as cards, each with the session's summary and a marked diff that picks out the changed words. A plugin's skills and agents are read-only; you can make new agents.
 - **Clean up old sessions**: move one, or all those older than a month, to the Recycle Bin, where you can restore them.
 - **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known. A review run as a forked skill shows its findings under its row, a click away, and its run as it goes.
@@ -63,12 +64,12 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 - **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. Sites other than your own machine need your approval on a card.
 - **Project notes, a wiki link and a repository link**, which sessions can read, and can change only if you accept. Hive can fill the repository link from the folder's git origin.
 - **Remote Control** for a session Hive runs, so you can carry on from your phone. A permission you answer there clears from Hive at once.
-- **A settings page** for the conversation's font, size, width and background, the terminal's key and more.
+- **A settings page** in sections, with a search, for the conversation's font, size, width and background, the terminal's key and shell, and more.
 
 ## How it treats your data
 
 - **The CLI is the engine.** Hive never touches the agent loop, tools or context. It never writes Claude Code's transcripts, settings or permission rules: the CLI does every such write, and a test checks that Hive leaves those files unchanged.
-- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are five exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own. And Clean up moves a session's files to the Recycle Bin, never while it is running. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved.
+- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are six exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own. Clean up moves a session's files to the Recycle Bin, never while it is running. And turning on hive:// links in Settings writes the `hive` scheme's key for you in the registry (`HKCU\Software\Classes\hive`), which turning them off takes away. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved.
 - **Sessions say they're Hive's.** On a claude.ai login, Hive starts `claude` with `CLAUDE_CODE_ENTRYPOINT=hive`, in place of the CLI's default `sdk-cli`. In one test on one account, `sdk-cli` used about 1.5x as much of the 5-hour limit per token. Anthropic hasn't explained that gap, so it may not last. Any other login keeps the default.
 - **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do. A page you open in the preview pane is your own browsing.
 - **Switching views costs nothing.** Changing view or project never starts or stops a process, and never parses an already read transcript again.
@@ -79,10 +80,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 476 ms | 800 ms |
-| Switching view | 36 ms | 50 ms |
-| Opening a session, to its newest row | 142 ms | 300 ms |
-| Memory with 10 sessions open | 219 MB | 400 MB |
+| Launch to interactive | 493 ms | 800 ms |
+| Switching view | 38 ms | 50 ms |
+| Opening a session, to its newest row | 113 ms | 300 ms |
+| Memory with 10 sessions open | 212 MB | 400 MB |
 
 ## Getting started
 
