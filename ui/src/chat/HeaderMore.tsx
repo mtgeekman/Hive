@@ -32,13 +32,27 @@ export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null, p
   }
   const now = useRef(compact);
   const full = useRef(0);
+  // The folded buttons' width: a change in it while folded means the buttons changed (a Wiki
+  // link taken away), so they are measured again whole (re-review RR2).
+  const folded = useRef<number | null>(null);
   useLayoutEffect(() => {
     now.current = compact;
   });
-  useEffect(() => {
+  // Before paint, so a project's first frame does not show every button past the edge (RR3).
+  useLayoutEffect(() => {
     if (!h || !a || typeof ResizeObserver === "undefined") return;
     const check = () => {
-      if (!now.current) full.current = a.scrollWidth;
+      if (!now.current) {
+        full.current = a.scrollWidth;
+        folded.current = null;
+      } else if (folded.current === null) {
+        folded.current = a.scrollWidth;
+      } else if (a.scrollWidth !== folded.current) {
+        folded.current = null;
+        now.current = false;
+        setCompact(false);
+        return;
+      }
       setCompact(!buttonsFit(h.clientWidth, full.current));
     };
     const watch = new ResizeObserver(check);

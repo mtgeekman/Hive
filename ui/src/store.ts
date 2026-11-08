@@ -1265,7 +1265,8 @@ export const useHive = create<HiveStore>()((set, get) => {
     // A tab keeps the shell it first ran: a Restart starts that one again, whatever the default
     // says by then, as a command routed to it by that shell expects (7b.24 review finding 1).
     const now = termTabsOf(get(), info.project);
-    if (info.state.kind === "running" && now.shells?.[info.tab] === undefined) {
+    // Running or already ended (a reload's snapshot, re-review RR4): either way, the shell it ran.
+    if (now.shells?.[info.tab] === undefined) {
       set({ termTabs: { ...get().termTabs, [info.project]: { ...now, shells: { ...now.shells, [info.tab]: info.shellId } } } });
     }
     const terminals = get().terminals;

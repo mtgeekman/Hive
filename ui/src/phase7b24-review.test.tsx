@@ -127,4 +127,14 @@ describe("7b.24 review", () => {
     expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["hive://session/abc?uuid=5e8c-e6", "hive://session/def", "hive://session/ghi?uuid=x1"]);
     expect(linkedSession("hive://session/def")).toBe("def");
   });
+
+  test("re-review RR4: a tab first heard of as ended keeps the shell it ran", async () => {
+    await first();
+    // As after a reload: the tab is known again, its shell not recorded yet.
+    act(() => useHive.setState({ termTabs: { [PROJECT]: { tabs: [0], shown: 0, next: 1 } }, settings: { ...useHive.getState().settings!, defaultShell: "bash" } }));
+    act(() => fake.terminal.exit(PROJECT, 0));
+    fireEvent.click(await within(dock()).findByRole("button", { name: "Restart" }));
+    await waitFor(() => expect(calls("terminalStart")).toHaveLength(2));
+    expect(calls("terminalStart")[1]).toBe(`terminalStart ${PROJECT} pwsh ${PROJECT} 100x20`);
+  });
 });

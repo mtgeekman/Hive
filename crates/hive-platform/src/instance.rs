@@ -92,7 +92,9 @@ mod imp {
                 Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
                     let name = wide(name);
                     // SAFETY: `name` is NUL-terminated and outlives the call.
-                    if unsafe { WaitNamedPipeW(name.as_ptr(), 2_000) } == 0 {
+                    // Longer than the listener's READ_WAIT, so a stuck client's wait is over
+                    // and its next instance made before this one gives up (re-review RR5).
+                    if unsafe { WaitNamedPipeW(name.as_ptr(), 5_000) } == 0 {
                         return Err(io::Error::last_os_error());
                     }
                 }

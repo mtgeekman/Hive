@@ -566,7 +566,7 @@ fn tools() -> Value {
                     "command": {"type": "string", "description": "The command line, one line."},
                     "description": {"type": "string", "description": "What it is for, and when to run it."},
                     "section": {"type": "string", "description": "The section it shows under; empty for none."},
-                    "shell": {"type": "string", "enum": ["pwsh", "powershell", "bash", "cmd"], "description": "The shell the command line is written for, when it needs one (pwsh PowerShell 7, powershell Windows PowerShell, bash Git Bash, cmd Command Prompt); empty for any; left out, a change keeps the command's own."},
+                    "shell": {"type": "string", "enum": ["", "pwsh", "powershell", "bash", "cmd"], "description": "The shell the command line is written for, when it needs one (pwsh PowerShell 7, powershell Windows PowerShell, bash Git Bash, cmd Command Prompt); empty for any; left out, a change keeps the command's own."},
                 },
                 "required": ["name", "command"],
             },
@@ -1078,6 +1078,15 @@ mod tests {
                 }
             }
         );
+        // Re-review RR1: the schema offers the empty shell its text names, to clear one.
+        let all = tools();
+        let shell = &all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "propose_command")
+            .unwrap()["inputSchema"]["properties"]["shell"]["enum"];
+        assert!(shell.as_array().unwrap().contains(&json!("")), "{shell}");
         // A shell named is kept (item 243); one Hive does not run is refused.
         let Handled::Call {
             tool: ProjectTool::ProposeCommand { command, .. },

@@ -17,8 +17,9 @@ let fake: Fake;
 /** The header's width, and what all its buttons need: the real layout's at 1500 px with a pane. */
 let headWidth = 607;
 const FULL = 761;
-/** What all the buttons need now: FULL, or another when a test changes them. */
+/** What all the buttons need now: FULL, or another when a test changes them; and folded. */
 let full = FULL;
+let folded = 412;
 let observers: { cb: (entries: unknown[]) => void; el: Element }[] = [];
 
 class FakeObserver {
@@ -51,6 +52,7 @@ beforeEach(() => {
   observers = [];
   headWidth = 607;
   full = FULL;
+  folded = 412;
   globalThis.ResizeObserver = FakeObserver as unknown as typeof ResizeObserver;
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
@@ -62,7 +64,7 @@ beforeEach(() => {
     configurable: true,
     get(this: HTMLElement) {
       // Folded, the buttons need what the real layout measured: 412 px.
-      return this.classList.contains("project-actions") ? (this.querySelector(".header-more") ? 412 : full) : 0;
+      return this.classList.contains("project-actions") ? (this.querySelector(".header-more") ? folded : full) : 0;
     },
   });
 });
@@ -150,5 +152,17 @@ describe("item 248: the header's buttons beside the project's name", () => {
     const other = fake.state.tiles.find((t) => t.sessions.length > 0 && t.key !== fake.state.tiles[0]!.key)!;
     act(() => useHive.getState().openSession(other.key, other.sessions[0]!.id));
     await waitFor(() => expect(within(head()).queryByRole("button", { name: /^More/ })).toBeNull());
+  });
+
+  test("re-review RR2: buttons that shrink while folded are measured again, and unfold when they fit", async () => {
+    await inSession();
+    const bar = within(head());
+    resize(700);
+    await waitFor(() => expect(bar.getByRole("button", { name: /^More/ })).toBeDefined());
+    // The Wiki link taken away while folded: all the buttons now fit in 700.
+    full = 400;
+    folded = 300;
+    changed("project-actions");
+    await waitFor(() => expect(bar.queryByRole("button", { name: /^More/ })).toBeNull());
   });
 });
