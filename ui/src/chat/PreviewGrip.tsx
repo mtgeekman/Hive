@@ -46,6 +46,26 @@ export function PreviewGrip({ width, onDrag }: { width: number; onDrag: (share: 
   );
 }
 
+/**
+ * The Active agents pane's divider (item 238): the preview's width, since the two take turns in one
+ * place, but its own pane to measure. With the preview's grip it found no `.preview` around it, so
+ * a drag and the arrow keys did nothing (the user's report, 2026-11-08).
+ */
+export function AgentsGrip({ width, onDrag }: { width: number; onDrag: (share: number | null) => void }) {
+  const setPreviewWidth = useHive((s) => s.setPreviewWidth);
+  return (
+    <PaneGrip
+      pane=".active-agents"
+      label="Active agents width"
+      tip="Drag to resize the agents pane; double-click for its default width"
+      least={PANE_MIN}
+      width={width}
+      onDrag={onDrag}
+      keep={setPreviewWidth}
+    />
+  );
+}
+
 /** The CLAUDE.md pane's least width: its toolbar's room. The stylesheet has it too. */
 const CLAUDE_MD_MIN = 380;
 

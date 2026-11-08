@@ -3,7 +3,7 @@
 // link card covers the preview (5), and a bare hive:// link leaves a sentence's last stop out (7).
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { linkedSession } from "./chat/hiveLinks";
 import { ProposalRow } from "./chat/LiveRows";
@@ -136,5 +136,26 @@ describe("7b.24 review", () => {
     fireEvent.click(await within(dock()).findByRole("button", { name: "Restart" }));
     await waitFor(() => expect(calls("terminalStart")).toHaveLength(2));
     expect(calls("terminalStart")[1]).toBe(`terminalStart ${PROJECT} pwsh ${PROJECT} 100x20`);
+  });
+
+  test("the user's report: the Active agents pane's divider drags and steps, as the preview's does", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
+    const pane = await screen.findByRole("region", { name: "Active agents" });
+    const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 800, height: 800, x: left, y: 0, toJSON: () => ({}) });
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(rect(550, 450));
+    vi.spyOn(pane.previousElementSibling!, "getBoundingClientRect").mockReturnValue(rect(0, 550));
+    vi.spyOn(pane.parentElement!, "getBoundingClientRect").mockReturnValue(rect(0, 1000));
+    const grip = within(pane).getByRole("separator", { name: "Active agents width" });
+    const share = () => pane.style.getPropertyValue("--preview-width");
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 550 });
+    fireEvent.pointerMove(grip, { buttons: 1, pointerId: 1, clientX: 400 });
+    expect(share()).toBe("60%");
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 400 });
+    await waitFor(() => expect(fake.calls.some((c) => c.startsWith("setPreviewWidth 600"))).toBe(true));
+    fireEvent.keyDown(grip, { key: "ArrowLeft" });
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("setPreviewWidth"))).toHaveLength(2));
   });
 });

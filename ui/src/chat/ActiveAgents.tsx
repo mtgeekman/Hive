@@ -9,7 +9,7 @@ import { type CSSProperties, useCallback, useMemo, useState } from "react";
 import { useNow } from "../clock";
 import { AGENTS_RECENT_DEFAULT, PREVIEW_WIDTH_DEFAULT, type SideJob } from "../generated/core";
 import { processRuns, useHive } from "../store";
-import { PreviewGrip } from "./PreviewGrip";
+import { AgentsGrip } from "./PreviewGrip";
 import { sideJobs } from "./RightPanel";
 import { AgentTranscript, SkillSheet } from "./Sheet";
 
@@ -48,7 +48,7 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
   const noRows = useCallback(() => {}, []);
   return (
     <section className="active-agents" aria-label="Active agents" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
-      <PreviewGrip width={width} onDrag={setDragged} />
+      <AgentsGrip width={width} onDrag={setDragged} />
       <div className="preview-tabs" role="tablist" aria-label="Agents">
         {jobs.map((job) => {
           const name = job.detail ?? job.name;
