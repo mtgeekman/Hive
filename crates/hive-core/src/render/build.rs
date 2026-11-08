@@ -506,6 +506,29 @@ impl Transcript {
         items
     }
 
+    /// The item holding the line `uuid`, and where it starts, as far as the history has been read
+    /// (item 244, a `hive://` link's line): its own item, or for a line with no row of its own (a
+    /// tool's result, an attachment) the nearest line above it that has one.
+    pub fn locate(&self, uuid: &str) -> Option<crate::links::LinePlace> {
+        let mut at = self.names.get(uuid)?;
+        for _ in 0..64 {
+            let &r = self.by_uuid.get(&at)?;
+            let rec = &self.recs[r];
+            // A tool's result has no row of its own: its parent, the call's line, is in the reply.
+            if let Some(key) = rec.key
+                && let Some(pos) = self.key_pos(key)
+                && self.order.get(&pos) == Some(&key)
+            {
+                return Some(crate::links::LinePlace {
+                    item: self.key_id(key),
+                    pos,
+                });
+            }
+            at = rec.parent?;
+        }
+        None
+    }
+
     /// Prompts and replies on the active branch: what "the last screen of messages" counts.
     pub fn messages(&self) -> usize {
         self.order

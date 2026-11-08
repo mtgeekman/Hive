@@ -8,6 +8,8 @@ import { setKey } from "./focus/sets";
 import { MODES } from "./chat/live";
 import type {
   CallRecord,
+  Followed,
+  LinePlace,
   PeriodSpend,
   Cell,
   ChangedFile,
@@ -84,6 +86,13 @@ export type FakeOptions = {
 
 export type Fake = Ipc & {
   calls: string[];
+  /** Links followed and not yet taken (item 244); `follow` adds one as a later start would. */
+  links: Followed[];
+  follow(text: string): void;
+  /** Where a session's line shows, by `session/uuid`, for locateLine; any other is not found. */
+  linePlaces: Record<string, LinePlace>;
+  /** The program the scheme's key starts, as registry would hold it. */
+  schemeProgram: string | null;
   state: Overview;
   /** Hive's settings as the shell would have them on disk. */
   settingsState: Settings;
@@ -602,6 +611,16 @@ export function createFake(options: FakeOptions = {}): Fake {
   const tabsHandlers = new Set<(e: { project: string; tabs: TabsView; reveal?: boolean }) => void>();
   const titleHandlers = new Set<(e: { project: string; tab: number; title: string }) => void>();
   const notesHandlers = new Set<(e: NotesChanged) => void>();
+  const linkHandlers = new Set<(e: null) => void>();
+  /** A hive:// link read and placed as core does: the project whose tile lists its session. */
+  const readLink = (text: string): Followed => {
+    const m = /^hive:\/\/session\/([A-Za-z0-9-]+)\/?(?:\?(.*))?$/i.exec(text.trim());
+    if (!m) return { kind: "refused", text, why: `${text} names no session Hive can open` };
+    const query = new URLSearchParams(m[2] ?? "");
+    const session = m[1]!.toLowerCase();
+    const tile = fake.state.tiles.find((t) => t.sessions.some((x) => x.id === session));
+    return { kind: "link", link: { link: text, session, uuid: query.get("uuid"), machine: query.get("machine"), project: tile?.key ?? null } };
+  };
   const claudeMdEditHandlers = new Set<(e: { project: string; file: ClaudeMdKind; text: string }) => void>();
   const skillEditHandlers = new Set<(e: { project: string; file: SkillFile; text: string }) => void>();
   const agentEditHandlers = new Set<(e: { project: string; file: AgentFile; text: string }) => void>();
@@ -746,6 +765,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       compactAt: null,
       agentsRecent: null,
       defaultShell: null,
+      hiveLinks: false,
       defaultMode: null,
       spendLimits: { day: null, week: null, month: null },
       artifacts: false,
@@ -1406,6 +1426,35 @@ export function createFake(options: FakeOptions = {}): Fake {
       notesHandlers.forEach((h) => h({ project: card.project, notes: keepNotes(card.project, kept) }));
     },
     onNotes: (handler) => listener(notesHandlers, handler),
+    onLink: (handler) => listener(linkHandlers, () => handler()),
+    links: [],
+    follow(text) {
+      fake.links.push(readLink(text));
+      for (const h of linkHandlers) h(null);
+    },
+    async takeLinks() {
+      fake.calls.push("takeLinks");
+      return fake.links.splice(0);
+    },
+    async readLink(text) {
+      fake.calls.push(`readLink ${text}`);
+      return readLink(text);
+    },
+    linePlaces: {},
+    async locateLine(session, uuid) {
+      fake.calls.push(`locateLine ${session} ${uuid}`);
+      return fake.linePlaces[`${session}/${uuid}`] ?? null;
+    },
+    schemeProgram: null,
+    async setHiveLinks(on) {
+      fake.calls.push(`setHiveLinks ${on}`);
+      fake.schemeProgram = on ? "C:\\Hive\\hive-app.exe" : null;
+      fake.settingsState = { ...fake.settingsState, version: 19, hiveLinks: on };
+      return fake.settingsState;
+    },
+    async hiveLinksProgram() {
+      return fake.schemeProgram;
+    },
     onClaudeMdEdit: (handler) => listener(claudeMdEditHandlers, handler),
     onSkillEdit: (handler) => listener(skillEditHandlers, handler),
     onAgentEdit: (handler) => listener(agentEditHandlers, handler),

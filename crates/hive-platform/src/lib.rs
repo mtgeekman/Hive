@@ -5,11 +5,13 @@
 
 mod capture;
 mod fonts;
+mod instance;
 mod link;
 mod memory;
 mod processes;
 mod recycle;
 mod reveal;
+mod scheme;
 mod shell;
 mod tree;
 mod window;
@@ -18,11 +20,15 @@ pub use capture::Captured;
 #[cfg(windows)]
 pub use capture::{Controller, capture_preview};
 pub use fonts::installed_fonts;
+pub use instance::{MESSAGE_MAX, hand_over, hands_over, listen, pipe_name};
 pub use link::{MAX_LINK, check_link, open_link};
 pub use memory::{ProcessMemory, TreeMemory, private_working_set};
 pub use processes::{console_programs, processes_named, processes_started_by};
 pub use recycle::recycle;
 pub use reveal::{explorer_argument, reveal};
+pub use scheme::{
+    SCHEME_KEY, open_command, register_scheme, registered_program, unregister_scheme,
+};
 pub use shell::{
     ClearLine, SHELL_IDS, Shell, claude_on_path, default_shell, find_on_path, git_root, shells,
 };

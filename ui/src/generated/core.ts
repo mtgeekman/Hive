@@ -587,7 +587,12 @@ agentsRecent: number | null,
  * Since version 19 (item 243): the shell a new terminal tab runs (`pwsh`, `bash`, ...);
  * `None`, or one not found on this machine, is the platform's default.
  */
-defaultShell: string | null, };
+defaultShell: string | null, 
+/**
+ * Since version 19 (item 244): `hive://` links open in Hive, the scheme registered for the
+ * user (`HKCU\Software\Classes\hive`, written by the shell on the switch). Off by default.
+ */
+hiveLinks: boolean, };
 
 export type LinkClick = "preview" | "browser";
 
@@ -1549,6 +1554,28 @@ id: string,
  * `PowerShell 7`, `Windows PowerShell`, `Git Bash`, `Command Prompt`.
  */
 label: string, };
+
+export type HiveLink = { 
+/**
+ * The link as given.
+ */
+link: string, session: string, 
+/**
+ * The line to scroll to (`uuid=`); none opens the session at its end.
+ */
+uuid: string | null, 
+/**
+ * The machine the session is on (`machine=`), when the link names one.
+ */
+machine: string | null, 
+/**
+ * The key of the project on this disk that holds the session; none when it is not here.
+ */
+project: string | null, };
+
+export type LinePlace = { item: string, pos: number, };
+
+export type Followed = { "kind": "link", link: HiveLink, } | { "kind": "refused", text: string, why: string, };
 
 export type TerminalState = { "kind": "running" } | { "kind": "exited", code: number | null, };
 

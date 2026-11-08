@@ -33,6 +33,8 @@ import {
   type SiteAnswer,
   type Settings,
   type SideJob,
+  type Followed,
+  type LinePlace,
   type ShellChoice,
   type TerminalInfo,
   type TextDelta,
@@ -151,6 +153,7 @@ const NO_SETTINGS: Settings = {
   compactAt: null,
   agentsRecent: null,
   defaultShell: null,
+  hiveLinks: false,
   defaultMode: null,
   spendLimits: { day: null, week: null, month: null },
   usageGoal: null,
@@ -223,6 +226,17 @@ export type TermTabs = { tabs: number[]; shown: number; next: number; shells?: R
 export const TERM_TABS_MAX = 8;
 
 const ONE_TAB: TermTabs = { tabs: [0], shown: 0, next: 1 };
+
+/** What the link card says (item 244). */
+export type LinkCard =
+  | { kind: "elsewhere"; session: string; machine: string | null }
+  | { kind: "noLine"; session: string }
+  | { kind: "refused"; text: string; why: string };
+
+/** A link of Hive's own scheme (item 244). */
+export function isHiveLink(url: string): boolean {
+  return /^hive:\/\//i.test(url);
+}
 
 /** A project's tabs; one, tab 0, until another is made. */
 export function termTabsOf(state: Pick<HiveStore, "termTabs">, project: string): TermTabs {
@@ -654,6 +668,16 @@ export type HiveStore = {
    * since every link Markdown draws opens it.
    */
   linkMenu: { url: string; x: number; y: number } | null;
+  /**
+   * A hive:// link Hive could not open where it points (item 244): its session is not on this
+   * disk (another machine's, or gone), its line is not in it, or it is no link of Hive's. A card
+   * says so, never nothing.
+   */
+  linkCard: LinkCard | null;
+  closeLinkCard(): void;
+  /** Opens a hive:// link: its session at its line, or the card. */
+  followHive(followed: Followed): Promise<void>;
+  setHiveLinks(on: boolean): Promise<void>;
   openLinkMenu(url: string, x: number, y: number): void;
   closeLinkMenu(): void;
   /** Whether `url` can open in the preview pane now: a session shows and it is http or https. */
@@ -791,7 +815,8 @@ export type HiveStore = {
   /** The row at the top of a session's view is now the item at file offset `pos`. */
   setTop(session: string, pos: number): void;
   /** Goes to a message of the user's: its page loaded if it is above the rows shown, then its row at the top. */
-  jumpTo(session: string, message: UserMessage): Promise<void>;
+  /** Scrolls to the item that holds a message, or a hive:// link's line (item 244). */
+  jumpTo(session: string, message: Pick<UserMessage, "pos" | "item">): Promise<void>;
   /** The transcript scrolled to jump `serial`'s row: it is taken, and a transcript shown later does not take it again. */
   jumpDone(serial: number): void;
   openMessages(session: string): void;
@@ -1197,6 +1222,18 @@ export const useHive = create<HiveStore>()((set, get) => {
     const made = get().addTermTab(project, shell, false);
     if (made === null) set({ error: `No terminal runs ${found?.label ?? shell}, and the dock holds ${TERM_TABS_MAX}: close one to run this.` });
     return made;
+  }
+
+  /** The links followed and not yet opened, each opened in turn (item 244). */
+  async function takeLinks() {
+    let all: Followed[];
+    try {
+      all = await ipc().takeLinks();
+    } catch (e) {
+      set({ error: errorText(e) });
+      return;
+    }
+    for (const followed of all) await get().followHive(followed);
   }
 
   function takeTerminal(info: TerminalInfo) {
@@ -1639,6 +1676,44 @@ export const useHive = create<HiveStore>()((set, get) => {
     previewTabs: {},
     previewTitles: {},
     linkMenu: null,
+    linkCard: null,
+    closeLinkCard: () => set({ linkCard: null }),
+    async followHive(followed) {
+      if (followed.kind === "refused") {
+        set({ linkCard: { kind: "refused", text: followed.text, why: followed.why } });
+        return;
+      }
+      const { session, uuid, machine, project } = followed.link;
+      if (project === null) {
+        set({ linkCard: { kind: "elsewhere", session, machine } });
+        return;
+      }
+      get().openSession(project, session);
+      if (uuid === null) return;
+      // After the open, in the session's own queue: core has it open by then.
+      await queued(session, async () => {});
+      let place: LinePlace | null;
+      try {
+        place = await ipc().locateLine(session, uuid);
+      } catch (e) {
+        set({ error: errorText(e) });
+        return;
+      }
+      if (place === null) {
+        set({ linkCard: { kind: "noLine", session } });
+        return;
+      }
+      const view = get().view;
+      if (view.kind !== "session" || view.session !== session) return;
+      await get().jumpTo(session, place);
+    },
+    async setHiveLinks(on) {
+      try {
+        set({ settings: await ipc().setHiveLinks(on) });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
     fonts: null,
     fontsError: null,
     railHover: null,
@@ -1786,6 +1861,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onGrew((event) => void grew(event)),
         ipc().onCloseAsked((closeAsked) => set({ closeAsked })),
         ipc().onTerminalState(takeTerminal),
+        ipc().onLink(() => void takeLinks()),
         ipc().onPlanUsage(takeUsage),
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
         // An accepted proposal changed a project's notes (Phase 7b.7).
@@ -1948,6 +2024,8 @@ export const useHive = create<HiveStore>()((set, get) => {
           .liveStates()
           .then((states) => states.forEach(takeLive))
           .catch((e) => set({ error: errorText(e) }));
+        // A link this start was given, or one followed before the page listened.
+        void takeLinks();
         ipc()
           .terminalShells()
           .then((shells) => set({ shells }))
@@ -2504,6 +2582,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       });
     },
     followLink(url) {
+      // Hive's own scheme opens a session in Hive, never a browser (item 244).
+      if (isHiveLink(url)) {
+        void ipc()
+          .readLink(url)
+          .then((followed) => get().followHive(followed))
+          .catch((e) => set({ error: errorText(e) }));
+        return;
+      }
       // A published artifact opens beside the session whatever the setting says (decided
       // 2026-10-30); the right-click menu still offers the browser.
       if (isCanvas(url) && get().canPreview(url)) get().openCanvas(url);

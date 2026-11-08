@@ -32,7 +32,7 @@ pub fn mark_start() {
     STARTED.get_or_init(Instant::now);
 }
 
-fn enabled() -> bool {
+pub fn enabled() -> bool {
     std::env::var_os("HIVE_BENCH").is_some_and(|v| v == "1")
 }
 

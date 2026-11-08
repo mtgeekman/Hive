@@ -1472,6 +1472,19 @@ impl State {
         self.opening(id)?.open()
     }
 
+    /// `link` with the project on this disk that holds its session, if any (item 244).
+    pub fn place_link(&self, link: crate::links::HiveLink) -> crate::links::HiveLink {
+        crate::links::placed(&self.index, link)
+    }
+
+    /// Whether `hive://` links are on (item 244); the shell writes the scheme's key.
+    pub fn set_hive_links(&mut self, on: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.hive_links = on);
+        saved
+            .map_err(|e| format!("the setting holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// What opening session `id` needs, to open it without the state.
     pub fn opening(&self, id: &str) -> Result<Opening, String> {
         let file = overview::session_file(&self.index, id)
@@ -1911,6 +1924,19 @@ impl Window {
         Ok(open
             .model()
             .search_with(query, open.history_done(), &mut whole))
+    }
+
+    /// Where the line `uuid` of an open session shows (item 244): its history read whole first,
+    /// one chunk per lock as [`read_history`] reads, since a link's line may be old. `None` when
+    /// no line of the session has that id.
+    pub fn locate_line(
+        &self,
+        id: &str,
+        uuid: &str,
+    ) -> Result<Option<crate::links::LinePlace>, String> {
+        let shared = self.with(|s| s.session(id))?;
+        read_history(&shared).map_err(|e| format!("cannot read session {id}: {e}"))?;
+        Ok(hold(&shared).model().locate(uuid))
     }
 
     /// The messages the user typed and sent in an open session, as far as it has been read

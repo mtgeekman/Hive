@@ -172,6 +172,10 @@ pub struct Settings {
     /// `None`, or one not found on this machine, is the platform's default.
     #[serde(default)]
     pub default_shell: Option<String>,
+    /// Since version 19 (item 244): `hive://` links open in Hive, the scheme registered for the
+    /// user (`HKCU\Software\Classes\hive`, written by the shell on the switch). Off by default.
+    #[serde(default)]
+    pub hive_links: bool,
 }
 
 /// Spend limits (item 211), each in millionths of a dollar, `None` for none. Past one the bar says

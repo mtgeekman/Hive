@@ -932,3 +932,16 @@
 .claude-md-pane .draft-split > .claude-md-view {
   height: auto;
 }
+
+/* A hive:// link's card (item 244). */
+.link-card-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.link-card-id code,
+.link-card-text {
+  overflow-wrap: anywhere;
+  color: var(--text-soft);
+}

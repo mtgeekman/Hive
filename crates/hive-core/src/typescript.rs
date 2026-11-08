@@ -170,6 +170,9 @@ pub fn typescript() -> String {
         FocusFacts::decl(&cfg),
         TerminalInfo::decl(&cfg),
         ShellChoice::decl(&cfg),
+        crate::links::HiveLink::decl(&cfg),
+        crate::links::LinePlace::decl(&cfg),
+        crate::links::Followed::decl(&cfg),
         TerminalState::decl(&cfg),
         TaskOutput::decl(&cfg),
     ];

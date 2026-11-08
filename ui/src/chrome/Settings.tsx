@@ -50,6 +50,39 @@ export function widthWords(share: number): string {
  * already uses, and the reason shows under the row. While it listens, every key stops here (Esc
  * cancels; Tab leaves), so none reaches the window's own keys.
  */
+/**
+ * hive:// links (item 244): on, Windows starts Hive for a followed link, which the running Hive
+ * opens at its line. Turning it on writes the scheme's key in the user's registry, and off takes
+ * it away (spec amendment 2026-11-07); the note says so before the user turns it on.
+ */
+function HiveLinksRow() {
+  const on = useHive((s) => s.settings?.hiveLinks ?? false);
+  const setHiveLinks = useHive((s) => s.setHiveLinks);
+  const [program, setProgram] = useState<string | null>(null);
+  useEffect(() => {
+    let gone = false;
+    ipc()
+      .hiveLinksProgram()
+      .then((p) => !gone && setProgram(p))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [on]);
+  return (
+    <>
+      <label className="settings-row">
+        <span>Open hive:// links in Hive</span>
+        <input type="checkbox" checked={on} onChange={(e) => void setHiveLinks(e.target.checked)} />
+      </label>
+      <p className="settings-note">
+        A hive:// link (Session History's search hits) opens its session here, at its line. On, Hive writes the hive scheme's key for you in the registry (HKCU\Software\Classes\hive); off takes it away. Nothing else is written.
+        {on && program !== null && <> Links start {program}.</>}
+      </p>
+    </>
+  );
+}
+
 /** The shell + opens a new terminal tab in (item 243); the arrow beside + opens any shell found. */
 function DefaultShellRow() {
   const shells = useHive((s) => s.shells);
@@ -521,6 +554,8 @@ export function SettingsPage() {
             </select>
           </label>
           <p className="settings-note">A right click on a link offers both. Links that are not web addresses, and links outside a session, open in the browser. A published artifact opens in the preview either way.</p>
+
+          <HiveLinksRow />
 
           <label className="settings-row">
             <span>Preview tabs a project may hold</span>

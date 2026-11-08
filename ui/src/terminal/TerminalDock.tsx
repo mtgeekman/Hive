@@ -133,7 +133,7 @@ export function TerminalDock({ project }: { project: string }) {
       if (e.key !== "Escape") return;
       const over = useHive.getState();
       // What sits over the window takes Esc first; a pane beside the chat does not sit over the dock.
-      if (over.closeAsked || over.image || over.settingsOpen || over.paletteOpen || over.linkMenu || over.projectDialog || over.contextList || over.cleanup || over.commandsOpen || over.quickMenu) return;
+      if (over.closeAsked || over.image || over.settingsOpen || over.paletteOpen || over.linkMenu || over.projectDialog || over.contextList || over.cleanup || over.commandsOpen || over.quickMenu || over.linkCard) return;
       e.stopPropagation();
       setClosing(null);
     };

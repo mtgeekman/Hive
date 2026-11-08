@@ -7,6 +7,7 @@ mod bench;
 mod commands;
 mod engine;
 mod hive;
+mod links;
 mod main_guard;
 #[cfg(test)]
 mod phase4_rereview;
@@ -19,17 +20,25 @@ mod terminal;
 
 fn main() {
     bench::mark_start();
+    // One Hive per data folder (item 244): a start on a folder a Hive already runs on hands it
+    // its link, or asks it to come forward, and ends here.
+    let link = hive_core::links::link_argument(std::env::args());
+    let later = match links::claim(link.as_deref()) {
+        links::Claim::HandedOver => return,
+        links::Claim::Run(later) => later,
+    };
     let mut context = tauri::generate_context!();
     bench::open_unfocused(&mut context);
     tauri::Builder::default()
         .plugin(main_guard::plugin())
         .manage(preview::Pages::default())
-        .setup(|app| {
+        .setup(move |app| {
             // Below the others before the size: sent after it, the window kept its first size
             // (2026-11-05, the maximized launch bench at 1024 x 728).
             bench::send_below(app.handle());
             bench::shape_window(app.handle());
             bench::mark_tried(app.handle());
+            links::serve(app.handle(), link, later);
             Ok(hive::start(app.handle())?)
         })
         .on_window_event(|window, event| match event {
@@ -102,6 +111,11 @@ fn main() {
                 commands::set_compact_at,
                 commands::set_agents_recent,
                 commands::set_default_shell,
+                links::take_links,
+                links::read_link,
+                links::locate_line,
+                links::set_hive_links,
+                links::hive_links_program,
                 commands::skill_findings,
                 commands::set_usage_goal,
                 commands::flash_window,

@@ -9,8 +9,9 @@ import parseMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CopyButton } from "../chrome/CopyButton";
 import { Tip } from "../chrome/Tip";
-import { useHive } from "../store";
+import { isHiveLink, useHive } from "../store";
 import { highlight, languageOf } from "./code";
+import { HiveLinkText, remarkHiveLinks, urlTransform } from "./hiveLinks";
 import { blockRuns, isPlainBlock, isShellBlock, lineRuns, linesOf, missesProgram, plainBlockRuns } from "./runLines";
 
 /** The project whose terminal a block's Run types in; only a finished reply's text gives one. */
@@ -179,6 +180,22 @@ const components: Components = {
     return <CodeBlock code={textOf(code.children).replace(/\n$/, "")} language={languageOf(className)} />;
   },
   a({ href, children }) {
+    // Hive's own: a session in Hive, named, with no browser menu (item 244).
+    if (href !== undefined && isHiveLink(href)) {
+      return (
+        <a
+          href={href}
+          className="hive-link"
+          title="Open this session in Hive"
+          onClick={(e) => {
+            e.preventDefault();
+            open(href);
+          }}
+        >
+          <HiveLinkText href={href} />
+        </a>
+      );
+    }
     return (
       <a
         href={href}
@@ -211,7 +228,7 @@ const components: Components = {
   },
 };
 
-const plugins = [remarkGfm];
+const plugins = [remarkGfm, remarkHiveLinks];
 
 /** How many texts' parses are kept: about 300 replies, the rows of many visits' windows. */
 export const PARSED_KEPT = 300;
@@ -234,7 +251,7 @@ function parsedOf(text: string): ReactElement {
     parsed.set(text, kept);
     return kept;
   }
-  const made = parseMarkdown({ children: text, remarkPlugins: plugins, components });
+  const made = parseMarkdown({ children: text, remarkPlugins: plugins, components, urlTransform });
   parsed.set(text, made);
   if (parsed.size > PARSED_KEPT) parsed.delete(parsed.keys().next().value!);
   return made;
@@ -271,8 +288,8 @@ export const Markdown = memo(function Markdown({
   const bodyMarks = marks?.flatMap(([s, e]) => (e <= head ? [] : [[Math.max(s, head) - head, e - head] as const]));
   let parsed: ReactElement;
   if (kept && head === 0) parsed = parsedOf(text);
-  else if (bodyMarks && bodyMarks.length > 0) parsed = parseMarkdown({ children: body, remarkPlugins: plugins, rehypePlugins: [[markRuns, { text: body, marks: bodyMarks }]], components });
-  else parsed = parseMarkdown({ children: body, remarkPlugins: plugins, components });
+  else if (bodyMarks && bodyMarks.length > 0) parsed = parseMarkdown({ children: body, remarkPlugins: plugins, rehypePlugins: [[markRuns, { text: body, marks: bodyMarks }]], components, urlTransform });
+  else parsed = parseMarkdown({ children: body, remarkPlugins: plugins, components, urlTransform });
   return (
     <div className="markdown">
       {head > 0 && <FrontMatter text={text.slice(0, head).replace(/\n+$/, "")} marks={marks ?? []} />}

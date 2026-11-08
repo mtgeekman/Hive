@@ -206,3 +206,86 @@ fn the_default_shell_is_kept_and_checked() {
     );
     assert_eq!(state.set_default_shell(None).unwrap().default_shell, None);
 }
+
+/// The uuid of the first line of the recording that `pick` picks.
+fn uuid_of(pick: impl Fn(&serde_json::Value) -> bool) -> String {
+    recorded()
+        .iter()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|e| pick(e))
+        .and_then(|e| e["uuid"].as_str().map(str::to_owned))
+        .unwrap()
+}
+
+/// Item 244: a `hive://` link's line is found as the row that shows it.
+#[test]
+fn a_links_line_is_found_as_the_row_that_shows_it() {
+    let all = recorded().join("\n") + "\n";
+    let (_dir, _path, open) = open(&all);
+    let model = open.model();
+    let content = |e: &serde_json::Value| e["message"]["content"].clone();
+    // A prompt is its own row.
+    let prompt = uuid_of(|e| {
+        content(e)
+            .as_str()
+            .is_some_and(|t| t.starts_with("Use the Agent tool"))
+    });
+    let place = model.locate(&prompt).unwrap();
+    assert_eq!(place.item, format!("line:{prompt}"));
+    let item = model
+        .items()
+        .into_iter()
+        .find(|i| i.id == place.item)
+        .unwrap();
+    assert_eq!(item.pos, place.pos);
+    // A line Hive shows no row of (an attachment under the prompt) is the prompt's row.
+    let attachment = uuid_of(|e| e["type"] == "attachment" && e["parentUuid"] == prompt.as_str());
+    assert_eq!(model.locate(&attachment), Some(place));
+    // A tool's result is the reply that made the call.
+    let result = uuid_of(|e| e["toolUseResult"]["resumedAgentId"].is_string());
+    let reply = model
+        .items()
+        .into_iter()
+        .find(|i| match &i.body {
+            ItemBody::Reply(r) => r
+                .blocks
+                .iter()
+                .any(|b| matches!(b, ReplyBlock::Tool(c) if c.name == "SendMessage")),
+            _ => false,
+        })
+        .unwrap();
+    let found = model.locate(&result).unwrap();
+    assert_eq!(
+        (found.item.as_str(), found.pos),
+        (reply.id.as_str(), reply.pos)
+    );
+    assert_eq!(model.locate("no-such-line"), None);
+}
+
+/// Item 244: what a link names, read; where its session is, from the index.
+#[test]
+fn a_link_is_placed_in_the_project_that_holds_its_session() {
+    use hive_core::claude_paths::ClaudeRoot;
+    use hive_core::state::State;
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("claude/projects/E--p");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(
+        project.join(format!("{SESSION}.jsonl")),
+        recorded().join("\n") + "\n",
+    )
+    .unwrap();
+    let state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    );
+    let here = hive_core::links::parse(&format!("hive://session/{SESSION}?uuid=x")).unwrap();
+    assert!(state.place_link(here).project.is_some());
+    let elsewhere = hive_core::links::parse(
+        "hive://session/00000000-0000-0000-0000-000000000000?machine=MiniServer",
+    )
+    .unwrap();
+    let placed = state.place_link(elsewhere);
+    assert_eq!(placed.project, None);
+    assert_eq!(placed.machine.as_deref(), Some("MiniServer"));
+}

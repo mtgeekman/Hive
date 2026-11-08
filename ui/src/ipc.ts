@@ -352,6 +352,18 @@ export interface Ipc {
   onCloseAsked(handler: (asked: CloseAsked) => void): Promise<Unsubscribe>;
   /** A terminal started or ended. */
   onTerminalState(handler: (info: TerminalInfo) => void): Promise<Unsubscribe>;
+  /** A hive:// link was followed (item 244): `takeLinks` has it. */
+  onLink(handler: () => void): Promise<Unsubscribe>;
+  /** The hive:// links followed since last asked, each placed in its project when it is here. */
+  takeLinks(): Promise<import("./generated/core").Followed[]>;
+  /** A hive:// link from the chat, read and placed as a followed one is. */
+  readLink(text: string): Promise<import("./generated/core").Followed>;
+  /** Where a line of an open session shows; its history is read whole first. */
+  locateLine(session: string, uuid: string): Promise<import("./generated/core").LinePlace | null>;
+  /** hive:// links on (the scheme's key written for this program) or off (taken away). */
+  setHiveLinks(on: boolean): Promise<Settings>;
+  /** The program hive:// links start, when registered. */
+  hiveLinksProgram(): Promise<string | null>;
   /** A process Hive runs reported the plan's usage limits. */
   onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
   /** A session's process said what fills its context, as `readContext` asked. */
@@ -533,6 +545,12 @@ export const tauriIpc: Ipc = {
   onGrew: (handler) => subscribe("session-grew", handler),
   onCloseAsked: (handler) => subscribe("close-asked", handler),
   onTerminalState: (handler) => subscribe("terminal-state", handler),
+  onLink: (handler) => subscribe("hive-link", handler),
+  takeLinks: () => invoke("take_links"),
+  readLink: (text) => invoke("read_link", { text }),
+  locateLine: (session, uuid) => invoke("locate_line", { session, uuid }),
+  setHiveLinks: (on) => invoke("set_hive_links", { on }),
+  hiveLinksProgram: () => invoke("hive_links_program"),
 };
 
 let current: Ipc = tauriIpc;
