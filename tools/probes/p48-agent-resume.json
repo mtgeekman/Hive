@@ -82,11 +82,7 @@
       }
     },
     {
-      "wait": {
-        "type": "result"
-      },
-      "timeout_ms": 180000,
-      "as": "r3"
+      "note": "the resumed agent's notice may come before the turn's result (2.1.321: the agent ended during the turn) or after it (2.1.318): wait for the notice, then for the turn that reports its word"
     },
     {
       "wait": {
@@ -98,7 +94,10 @@
     },
     {
       "wait": {
-        "type": "result"
+        "type": "result",
+        "result": {
+          "$contains": "second"
+        }
       },
       "timeout_ms": 180000,
       "as": "r4"

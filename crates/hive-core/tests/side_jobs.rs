@@ -67,7 +67,8 @@ fn a_background_shell_ends_with_its_notification() {
             "2.1.305" => "bg7sovfgs",
             "2.1.311" => "btbt4k25w",
             "2.1.316" => "brl23bwyj",
-            _ => "bel3daknf",
+            "2.1.318" => "bel3daknf",
+            _ => "buznpyf4e",
         };
         assert_eq!(job.task.as_deref(), Some(task), "{version}");
     });
@@ -96,7 +97,8 @@ fn a_monitor_is_a_background_shell() {
             "2.1.305" => "bfq2so03m",
             "2.1.311" => "bt3qlt3js",
             "2.1.316" => "b0rj1havy",
-            _ => "b7dm38v59",
+            "2.1.318" => "b7dm38v59",
+            _ => "bvkqg93r3",
         };
         assert_eq!(job.task.as_deref(), Some(task), "{version}");
     });
