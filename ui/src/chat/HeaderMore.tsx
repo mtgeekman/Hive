@@ -7,7 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useInstructions } from "../chrome/Instructions";
 import { Tip } from "../chrome/Tip";
-import { useHive } from "../store";
+import { agentsPaneOpen, previewIsOpen, useHive } from "../store";
 
 /** What the header keeps beside its buttons: its padding, the hex, two gaps and a short name. */
 export const TITLE_ROOM = 48 + 26 + 2 * 16 + 120;
@@ -71,8 +71,8 @@ export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null, b
 export function HeaderMore({ project, canFocus }: { project: string; canFocus: boolean }) {
   const link = useHive((s) => s.notes?.[project]?.link ?? null);
   const repo = useHive((s) => s.notes?.[project]?.repo ?? null);
-  const previewOpen = useHive((s) => s.previewOpen);
-  const activeAgentsOpen = useHive((s) => s.activeAgentsOpen);
+  const previewOpen = useHive(previewIsOpen);
+  const activeAgentsOpen = useHive(agentsPaneOpen);
   const instructions = useInstructions(project);
   const setQuickMenu = useHive((s) => s.setQuickMenu);
   const [open, setOpen] = useState(false);

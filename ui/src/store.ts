@@ -440,10 +440,14 @@ export type HiveStore = {
   /** The Settings page's section shown (item 250): the last one this run, Conversation at first. */
   settingsSection: SettingsSection;
   setSettingsSection(section: SettingsSection): void;
-  /** Whether the preview pane is open beside a session (Phase 7b.5); one pane, any project. */
-  previewOpen: boolean;
-  /** The active agents pane shows beside the chat (item 238); it and the preview take turns in one place. */
-  activeAgentsOpen: boolean;
+  /**
+   * The side pane open beside a project's sessions, by project: the preview (Phase 7b.5) or the
+   * active agents pane (item 238), which take turns in one place; none when a project is missing.
+   * Each project keeps its own (the user, 2026-11-09). Read through `previewIsOpen` and
+   * `agentsPaneOpen`, for the project in view.
+   */
+  sidePane: Record<string, SidePane>;
+  /** Opens or closes the active agents pane in the project in view. */
   setActiveAgentsOpen(open: boolean): void;
   /** A Commands quick menu is open (item 241): it takes Esc before the terminal's close question. */
   quickMenu: boolean;
@@ -905,6 +909,28 @@ const previewShown = new Map<string, string>();
  * can be drawn over: the settings page, Ctrl K, the close dialog, an image, a link's menu (7b.6
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
+/** A pane beside a project's sessions (see `sidePane`). */
+export type SidePane = "preview" | "agents";
+
+/** `sidePane` with `project`'s set to `pane`, or taken away for `null`. */
+function withPane(panes: Record<string, SidePane>, project: string, pane: SidePane | null): Record<string, SidePane> {
+  if ((panes[project] ?? null) === pane) return panes;
+  const next = { ...panes };
+  if (pane === null) delete next[project];
+  else next[project] = pane;
+  return next;
+}
+
+/** Whether the preview pane is open beside the session in view, as its project keeps it. */
+export function previewIsOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean {
+  return s.view.kind === "session" && s.sidePane[s.view.project] === "preview";
+}
+
+/** Whether the active agents pane is open beside the session in view, as its project keeps it. */
+export function agentsPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean {
+  return s.view.kind === "session" && s.sidePane[s.view.project] === "agents";
+}
+
 export function previewCovered(s: HiveStore): boolean {
   return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null || s.linkCard !== null;
 }
@@ -1155,9 +1181,16 @@ export const useHive = create<HiveStore>()((set, get) => {
     if (previewable(url) && tabUrl(get(), project, tab) !== url) void get().setPreviewTabUrl(project, tab, url);
   }
 
+  /** Closes `project`'s preview pane, leaving its active agents pane, if that is the one open. */
+  function closePreviewIn(project: string) {
+    const panes = get().sidePane;
+    if (panes[project] === "preview") set({ sidePane: withPane(panes, project, null) });
+  }
+
   /**
-   * A session's call took a tab's page to `url` (Phase 7b.6): the tab keeps the address at once, so a pane opening now shows the page where the session took it, and the pane opens
-   * when the session's project is the one in view.
+   * A session's call took a tab's page to `url` (Phase 7b.6): the tab keeps the address at once, so a pane opening now shows the page where the session took it, and its
+   * project's pane opens, shown now if that project is in view and when it next shows if not
+   * (each project keeps its own pane, the user 2026-11-09).
    */
   function previewDriven(project: string, tab: number, url: string) {
     const key = pageKey(project, tab);
@@ -1166,8 +1199,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     // page's own routes may have moved it since (third round T1).
     previewShown.set(key, url);
     if (tabUrl(get(), project, tab) !== url) void get().setPreviewTabUrl(project, tab, url);
-    const view = get().view;
-    if (view.kind === "session" && view.project === project && !get().previewOpen) set({ previewOpen: true, activeAgentsOpen: false });
+    set({ sidePane: withPane(get().sidePane, project, "preview") });
   }
 
   /**
@@ -1690,14 +1722,18 @@ export const useHive = create<HiveStore>()((set, get) => {
     paletteOpen: false,
     settingsOpen: false,
     settingsAt: null,
-    previewOpen: false,
-    activeAgentsOpen: false,
+    sidePane: {},
     quickMenu: false,
     setQuickMenu(quickMenu) {
       if (get().quickMenu !== quickMenu) set({ quickMenu });
     },
-    setActiveAgentsOpen(activeAgentsOpen) {
-      set(activeAgentsOpen ? { activeAgentsOpen, previewOpen: false } : { activeAgentsOpen });
+    setActiveAgentsOpen(open) {
+      const view = get().view;
+      if (view.kind !== "session") return;
+      const panes = get().sidePane;
+      // One side pane at a time: the agents pane takes the preview's place (item 238).
+      if (open) set({ sidePane: withPane(panes, view.project, "agents") });
+      else if (panes[view.project] === "agents") set({ sidePane: withPane(panes, view.project, null) });
     },
     previewTabs: {},
     previewTitles: {},
@@ -1948,12 +1984,10 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onPreviewDriven(previewDriven),
         ipc().onPreviewTabs((project, tabs, reveal) => {
           takeTabs(project, tabs);
-          // In the project in view, a session's switch_tab shows its tab, and its close_tab of the
-          // last one closes the pane, as the user's does (review F7).
-          const view = get().view;
-          if (view.kind !== "session" || view.project !== project) return;
-          if (reveal) set({ previewOpen: true, activeAgentsOpen: false });
-          else if (get().previewTabs[project]?.tabs.length === 0) set({ previewOpen: false });
+          // A session's switch_tab shows its tab, and its close_tab of the last one closes the
+          // pane, as the user's does (review F7), in the session's project, which keeps its own.
+          if (reveal) set({ sidePane: withPane(get().sidePane, project, "preview") });
+          else if (get().previewTabs[project]?.tabs.length === 0) closePreviewIn(project);
         }),
         ipc().onPreviewTitle((project, tab, title) =>
           set({ previewTitles: { ...get().previewTitles, [project]: { ...get().previewTitles[project], [tab]: title } } }),
@@ -2190,9 +2224,12 @@ export const useHive = create<HiveStore>()((set, get) => {
         .setRailOpen(open)
         .catch(() => undefined);
     },
-    setPreviewOpen(previewOpen) {
+    setPreviewOpen(open) {
+      const view = get().view;
+      if (view.kind !== "session") return;
       // One side pane at a time: the preview takes the active agents pane's place (item 238).
-      set(previewOpen ? { previewOpen, activeAgentsOpen: false } : { previewOpen });
+      if (open) set({ sidePane: withPane(get().sidePane, view.project, "preview") });
+      else closePreviewIn(view.project);
     },
     async loadPreviewTabs(project) {
       try {
@@ -2222,7 +2259,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         takeTabs(project, tabs);
         // Closing the last tab closes the pane (decided 2026-10-29), unless an answer newer than
         // this one has brought another.
-        if (get().previewTabs[project]?.tabs.length === 0) set({ previewOpen: false });
+        if (get().previewTabs[project]?.tabs.length === 0) closePreviewIn(project);
       } catch (e) {
         set({ error: errorText(e) });
       }
@@ -2588,14 +2625,14 @@ export const useHive = create<HiveStore>()((set, get) => {
         get().openLink(url);
         return;
       }
-      set({ previewOpen: true, activeAgentsOpen: false });
+      set({ sidePane: withPane(get().sidePane, view.project, "preview") });
       const project = view.project;
       nextPreviewLoad(() => loadInPreview(project, url), { project, url: url.trim() });
     },
     openCanvas(url) {
       const view = get().view;
       if (view.kind !== "session") return;
-      set({ previewOpen: true, activeAgentsOpen: false });
+      set({ sidePane: withPane(get().sidePane, view.project, "preview") });
       const project = view.project;
       const wanted = url.trim();
       nextPreviewLoad(async () => {

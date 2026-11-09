@@ -11,7 +11,7 @@ import { artifactCard, onTheirWay } from "./chat/live";
 import { createFake, type Fake } from "./fake";
 import type { Item, LiveState } from "./generated/core";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { previewIsOpen, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -152,7 +152,7 @@ describe("a link to a published artifact", () => {
     expect(useHive.getState().settings?.linkClick).toBe("browser");
     useHive.getState().followLink(canvas);
     await waitFor(() => expect(tabs()).toEqual([canvas]));
-    expect(useHive.getState().previewOpen).toBe(true);
+    expect(previewIsOpen(useHive.getState())).toBe(true);
     expect(opened()).toEqual([]);
   });
 
@@ -161,7 +161,7 @@ describe("a link to a published artifact", () => {
     const other = web("docs.example", "/guide");
     useHive.getState().followLink(other);
     await waitFor(() => expect(opened()).toEqual([`openLink ${other}`]));
-    expect(useHive.getState().previewOpen).toBe(false);
+    expect(previewIsOpen(useHive.getState())).toBe(false);
     expect(tabs()).toEqual([]);
   });
 

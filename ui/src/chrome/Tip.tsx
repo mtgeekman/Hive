@@ -11,7 +11,7 @@
 
 import { type ReactElement, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { previewCovered, useHive } from "../store";
+import { previewCovered, previewIsOpen, useHive } from "../store";
 import "./tip.css";
 
 /** How long the pointer rests on a control before its tip shows. */
@@ -120,7 +120,7 @@ export function Tip({ text, children }: Props) {
   useLayoutEffect(() => {
     if (!showing || !anchor || !tip.current) return;
     const state = useHive.getState();
-    const page = state.previewOpen && !previewCovered(state) ? document.querySelector(".preview-surface") : null;
+    const page = previewIsOpen(state) && !previewCovered(state) ? document.querySelector(".preview-surface") : null;
     setAt(
       placed(
         anchor.getBoundingClientRect(),

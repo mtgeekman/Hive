@@ -6,7 +6,7 @@ import { App } from "./App";
 import { forgetComposers } from "./chat/Composer";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { previewIsOpen, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -94,9 +94,9 @@ describe("F7: a session's tab calls and the pane", () => {
     await act(() => useHive.getState().loadPreviewTabs(atlas));
     const second = useHive.getState().previewTabs[atlas]!.tabs[1]!.id;
     act(() => fake.emitSwitchTab("E:\\dev\\beacon", 99));
-    expect(useHive.getState().previewOpen).toBe(false);
+    expect(previewIsOpen(useHive.getState())).toBe(false);
     act(() => fake.emitSwitchTab(atlas, second));
-    await waitFor(() => expect(useHive.getState().previewOpen).toBe(true));
+    await waitFor(() => expect(previewIsOpen(useHive.getState())).toBe(true));
     await waitFor(() => expect(selected()).toBe("localhost:4000"));
   });
 
@@ -106,9 +106,9 @@ describe("F7: a session's tab calls and the pane", () => {
     const [first, second] = useHive.getState().previewTabs[atlas]!.tabs;
     act(() => fake.emitCloseTab(atlas, first!.id));
     await waitFor(() => expect(labels()).toEqual(["localhost:4000"]));
-    expect(useHive.getState().previewOpen).toBe(true);
+    expect(previewIsOpen(useHive.getState())).toBe(true);
     act(() => fake.emitCloseTab(atlas, second!.id));
-    await waitFor(() => expect(useHive.getState().previewOpen).toBe(false));
+    await waitFor(() => expect(previewIsOpen(useHive.getState())).toBe(false));
   });
 
   test("another project's last tab closing leaves this pane open", async () => {
@@ -116,7 +116,7 @@ describe("F7: a session's tab calls and the pane", () => {
     await waitFor(() => expect(labels()).toHaveLength(1));
     act(() => fake.emitCloseTab("E:\\dev\\beacon", 1234));
     await act(async () => {});
-    expect(useHive.getState().previewOpen).toBe(true);
+    expect(previewIsOpen(useHive.getState())).toBe(true);
   });
 });
 
@@ -512,7 +512,7 @@ describe("the review's last check: a stale answer and the pane", () => {
     act(() => useHive.setState({ previewTabs: { [atlas]: { ...view, revision: 1000 } } }));
     act(() => fake.emitCloseTab(atlas, only));
     await act(async () => {});
-    expect(useHive.getState().previewOpen).toBe(true);
+    expect(previewIsOpen(useHive.getState())).toBe(true);
     expect(labels()).toHaveLength(1);
   });
 
@@ -534,7 +534,7 @@ describe("the review's last check: a stale answer and the pane", () => {
     await waitFor(() => expect(labels()).toContain("localhost:6000"));
     await act(async () => land());
     await act(async () => {});
-    expect(useHive.getState().previewOpen).toBe(true);
+    expect(previewIsOpen(useHive.getState())).toBe(true);
     expect(labels()).toContain("localhost:6000");
   });
 });

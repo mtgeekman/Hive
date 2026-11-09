@@ -8,7 +8,7 @@ import { HeaderMore, useCompactHeader } from "./HeaderMore";
 import { useNow } from "../clock";
 import type { SessionSummary, Whereabouts } from "../generated/core";
 import { freshness, tint } from "../hive/fade";
-import { useHive } from "../store";
+import { agentsPaneOpen, previewIsOpen, useHive } from "../store";
 import { Composer } from "./Composer";
 import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
@@ -126,12 +126,12 @@ export function ChatView() {
   const back = useHive((s) => s.back);
   const backTo = useHive((s) => s.backTo);
   const openFocus = useHive((s) => s.openFocus);
-  const previewOpen = useHive((s) => s.previewOpen);
+  const previewOpen = useHive(previewIsOpen);
   const claudeMdOpen = useHive((s) => s.claudeMdOpen);
   const skillsOpen = useHive((s) => s.skillsOpen);
   const agentsOpen = useHive((s) => s.agentsOpen);
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
-  const activeAgentsOpen = useHive((s) => s.activeAgentsOpen);
+  const activeAgentsOpen = useHive(agentsPaneOpen);
   // A header too narrow for its buttons folds some into More (item 248).
   const [head, setHead] = useState<HTMLDivElement | null>(null);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);

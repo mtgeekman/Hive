@@ -9,7 +9,7 @@ import { App } from "./App";
 import { buttonsFit, TITLE_ROOM } from "./chat/HeaderMore";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { previewIsOpen, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -123,7 +123,7 @@ describe("item 248: the header's buttons beside the project's name", () => {
     const menu = bar.getByRole("menu", { name: "More" });
     expect([...menu.querySelectorAll("[role^=menuitem]")].map((m) => m.textContent)).toEqual(["Wiki", "Agent Instructions", "Active agents", "Preview", "Focus project"]);
     fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Preview" }));
-    expect(useHive.getState().previewOpen).toBe(true);
+    expect(previewIsOpen(useHive.getState())).toBe(true);
     expect(bar.queryByRole("menu")).toBeNull();
     fireEvent.click(bar.getByRole("button", { name: /^More/ }));
     expect(within(bar.getByRole("menu")).getByRole("menuitemcheckbox", { name: "Preview" }).getAttribute("aria-checked")).toBe("true");

@@ -8,7 +8,7 @@ import { recentAgents } from "./chat/ActiveAgents";
 import { createFake, type Fake } from "./fake";
 import type { SideJob } from "./generated/core";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { previewIsOpen, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -83,7 +83,7 @@ describe("the active agents pane (item 238)", () => {
     expect(screen.getByRole("region", { name: "Preview" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
     expect(screen.queryByRole("region", { name: "Preview" })).toBeNull();
-    expect(useHive.getState().previewOpen).toBe(false);
+    expect(previewIsOpen(useHive.getState())).toBe(false);
   });
 
   test("an ended agent past the settings' minutes has no tab", async () => {

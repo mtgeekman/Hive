@@ -160,10 +160,15 @@ describe("the preview pane", () => {
     await openPane();
     await waitFor(() => expect(fake.preview.url).toBe("http://localhost:3000/"));
     act(() => useHive.getState().openProject(key("beacon")));
+    // Each project keeps its own pane open or closed (the user, 2026-11-09): beacon's is closed.
+    await waitFor(() => expect(fake.preview.shown).toBe(false));
+    expect(pane()).toBeNull();
+    await openPane();
     await waitFor(() => expect(fake.preview.url).toBe("http://localhost:4000/"));
     expect(address().value).toBe("http://localhost:4000/");
     // A project with none kept: the bar is empty, the page hidden, and the word shows.
     act(() => useHive.getState().openProject(key("cinder")));
+    await openPane();
     await waitFor(() => expect(fake.preview.shown).toBe(false));
     expect(address().value).toBe("");
     expect(within(pane()!).getByText(/Type an address above/)).not.toBeNull();

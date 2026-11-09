@@ -57,6 +57,8 @@ describe("RR1: a load event from the page before a switch is not the next projec
       return show(project, tab, url, at, go);
     };
     act(() => useHive.getState().openProject(key("beacon")));
+    // Each project keeps its own pane open or closed (the user, 2026-11-09): open beacon's.
+    act(() => useHive.getState().setPreviewOpen(true));
     await tick();
     // atlas's page, still loading as the switch happens, starts its redirect.
     act(() => fake.emitPreviewUrl("http://localhost:3000/login", key("atlas")));
