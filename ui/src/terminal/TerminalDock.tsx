@@ -9,7 +9,7 @@
 // Settings page sets, the arrow beside it in any shell found, and each tab shows its shell's short
 // name in that shell's colour.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import type { TerminalInfo } from "../generated/core";
 import { errorText, ipc } from "../ipc";
@@ -137,8 +137,11 @@ export function TerminalDock({ project }: { project: string }) {
   const asking = closing !== null && tabs.tabs.includes(closing) ? closing : null;
   // Esc dismisses the question before anything under it sees the key: a turn stops only when
   // nothing is open (7b.23 review finding 2). What sits over the question takes it first, and a
-  // hidden dock's question takes none (re-review RR2).
-  useEffect(() => {
+  // hidden dock's question takes none (re-review RR2). A layout effect, so the listener is there
+  // as the question shows: the question comes after core's answer, not the click, so a passive
+  // effect ran a moment later, and an Esc in between went to App and left the session (CI's
+  // check:windows, 2026-11-09).
+  useLayoutEffect(() => {
     if (asking === null || !open) return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;

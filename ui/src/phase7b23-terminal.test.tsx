@@ -268,3 +268,29 @@ describe("terminal tabs (item 233)", () => {
     expect(useHive.getState().terminals[PROJECT]?.[1]).toBeUndefined();
   });
 });
+
+describe("Esc as the busy close's question appears (CI's check:windows, 2026-11-09)", () => {
+  // On a slow runner, finding 2's test pressed Esc between the question landing on the screen and
+  // its Esc listener being added, a passive effect React runs a moment later; App's Esc then left
+  // the session, taking the dock with it. Esc pressed the instant the question shows is its.
+  test("Esc pressed the moment the question shows dismisses it and leaves the session in view", async () => {
+    await first();
+    await second();
+    fake.terminal.busy.add(`${PROJECT}#1`);
+    const region = dock();
+    let pressed = false;
+    const watch = new MutationObserver(() => {
+      if (pressed || !region.querySelector("[role=alertdialog]")) return;
+      pressed = true;
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    watch.observe(region, { childList: true, subtree: true });
+    fireEvent.click(within(region).getByRole("button", { name: "Close terminal 2" }));
+    await waitFor(() => expect(pressed).toBe(true));
+    watch.disconnect();
+    await act(async () => {});
+    expect(useHive.getState().view.kind).toBe("session");
+    expect(within(dock()).queryByRole("alertdialog")).toBeNull();
+    expect(tabs()).toEqual(["Terminal 1", "Terminal 2*"]);
+  });
+});
