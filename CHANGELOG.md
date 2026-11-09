@@ -3,6 +3,23 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.10.2 (2026-11-09)
+
+Hive 0.10.2 gives each project its own side pane and is tested on Claude Code 2.1.321.
+
+- **The preview and Active agents panes are per project:** opening one beside a project's sessions no longer opens it beside every other project's, and each project's pane is open or closed as you left it there. A page a session opens in another project's preview waits there for you, and closing a project's last preview tab closes only that project's pane
+- **Claude Code 2.1.321:** Hive is tested on it, so that version shows no banner
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, moving sessions to the Recycle Bin, and turning on hive:// links.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318 and 2.1.321, and shows a banner on any other version.
+
 ## 0.10.1 (2026-11-09)
 
 Hive 0.10.1 fixes two things in 0.10.0's agents views.
