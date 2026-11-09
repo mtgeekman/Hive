@@ -3,6 +3,19 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.10.1 (2026-11-09)
+
+Hive 0.10.1 fixes two things in 0.10.0's agents views.
+
+- **A message sent to a subagent shows in its transcript:** when a session sends one of its subagents a message (SendMessage), the subagent's own transcript now shows it, as "From the parent session", where before it showed nothing
+- **The Active agents pane's divider drags:** it showed as movable but did not move; a drag, the arrow keys and a double click now resize the pane, as the preview's do
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, moving sessions to the Recycle Bin, and turning on hive:// links.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316 and 2.1.318, and shows a banner on any other version.
+
 ## 0.10.0 (2026-11-08)
 
 Hive 0.10.0 lets each terminal tab run the shell you choose, opens a session at its line from a hive:// link, puts Settings in sections, and shows a subagent picked up again as running.
