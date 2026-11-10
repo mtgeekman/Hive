@@ -1,0 +1,120 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "Phase 7b.25, item 256: a message sent while a long Bash call runs, then Send now on it (an interrupt with send_now and its uuid): what happens to the call, and when the message is answered"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the Bash tool to run exactly: sleep 20 && echo finished  Then reply with its output."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "system",
+        "subtype": "task_started"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "send": {
+        "type": "user",
+        "uuid": "${uuid:urgent}",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with exactly: urgent"
+        }
+      }
+    },
+    {
+      "sleep_ms": 500
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "now1",
+        "request": {
+          "subtype": "interrupt",
+          "send_now": true,
+          "message_uuid": "${uuid:urgent}"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "now1"
+      },
+      "timeout_ms": 30000,
+      "as": "now"
+    },
+    {
+      "note": "the Bash call running when Send now came is stopped (2.1.322: status stopped, the turn ends aborted_tools), then the message is answered"
+    },
+    {
+      "wait": {
+        "type": "system",
+        "subtype": "task_notification"
+      },
+      "timeout_ms": 60000,
+      "as": "ended"
+    },
+    {
+      "wait": {
+        "type": "result",
+        "result": {
+          "$contains": "urgent"
+        }
+      },
+      "timeout_ms": 180000,
+      "as": "answered"
+    },
+    {
+      "sleep_ms": 15000
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

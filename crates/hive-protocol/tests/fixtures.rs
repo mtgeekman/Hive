@@ -90,10 +90,12 @@ fn recorded_permission_requests_are_read_whole() {
             assert!(permission.tool_use_id.is_some(), "{}", row.probe);
             // The Bash requests suggested rules; p19b's Monitor request suggested none, so it
             // gets no "Always allow"; p29's AskUserQuestion requests ask the user, and only they
-            // say so. p36's and p37's tools are their host servers', and say which.
+            // say so. p36's and p37's tools are their host servers', and say which. p44 on
+            // 2.1.322 ran the user's command through the PowerShell tool, whose request
+            // suggested no rule.
             let (rules, asks) = match permission.tool_name.as_str() {
                 "Bash" => (true, false),
-                "Monitor" | "Write" => (false, false),
+                "Monitor" | "Write" | "PowerShell" => (false, false),
                 "AskUserQuestion" => (false, true),
                 "mcp__hive-preview__navigate" | "mcp__hive-preview__screenshot" => (true, false),
                 "mcp__hive-project__read_notes" | "mcp__hive-project__propose_notes" => {
@@ -161,8 +163,8 @@ fn mcp_messages_are_read_whole() {
         );
     }
     assert_eq!(
-        versions, 4,
-        "p36 and p37 are on 2.1.311, 2.1.316, 2.1.318 and 2.1.321"
+        versions, 5,
+        "p36 and p37 are on 2.1.311, 2.1.316, 2.1.318, 2.1.321 and 2.1.322"
     );
 }
 

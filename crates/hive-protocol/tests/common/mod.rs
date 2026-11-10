@@ -80,7 +80,14 @@ pub fn request_from(msg: &Value) -> Option<Request> {
                 .map(|s| s.as_str().unwrap().to_owned())
                 .collect(),
         },
+        // Send now (p50, 2.1.322) is an interrupt naming the message it is for.
+        "interrupt" if msg["request"]["send_now"] == true => Request::SendNow {
+            message: msg["request"]["message_uuid"].as_str().unwrap().to_owned(),
+        },
         "interrupt" => Request::Interrupt,
+        "cancel_async_message" => Request::CancelQueued {
+            message: msg["request"]["message_uuid"].as_str().unwrap().to_owned(),
+        },
         "set_permission_mode" => Request::SetPermissionMode {
             mode: field("mode"),
         },

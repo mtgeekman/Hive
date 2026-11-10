@@ -1,0 +1,152 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "Phase 7b.25, item 256: a message sent while a turn runs, withdrawn with cancel_async_message before the turn takes it in; then the same request for a message no longer waiting"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Use the Bash tool to run exactly: sleep 8 && echo first  Then reply with its output."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "system",
+        "subtype": "task_started"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "note": "a second message while the first turn runs, then withdrawn"
+    },
+    {
+      "send": {
+        "type": "user",
+        "uuid": "${uuid:queued}",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with exactly: second"
+        }
+      }
+    },
+    {
+      "sleep_ms": 500
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "cancel1",
+        "request": {
+          "subtype": "cancel_async_message",
+          "message_uuid": "${uuid:queued}"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "cancel1"
+      },
+      "timeout_ms": 30000,
+      "as": "cancelled"
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "note": "time for a withdrawn message's turn to run, if it were still queued"
+    },
+    {
+      "sleep_ms": 15000
+    },
+    {
+      "note": "the same request again: the message is no longer in the queue"
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "cancel2",
+        "request": {
+          "subtype": "cancel_async_message",
+          "message_uuid": "${uuid:queued}"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "cancel2"
+      },
+      "timeout_ms": 30000,
+      "as": "again"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with exactly: third"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result",
+        "result": {
+          "$contains": "third"
+        }
+      },
+      "timeout_ms": 180000,
+      "as": "r3"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}
