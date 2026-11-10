@@ -50,6 +50,18 @@ pub enum Request {
         enabled: bool,
         name: Option<String>,
     },
+    /// Withdraws a message sent while a turn runs, before the turn takes it in
+    /// (`cancel_async_message`, probe p49, 2.1.322): `message` is the uuid Hive gave it. The reply
+    /// says whether it was still waiting.
+    CancelQueued {
+        message: String,
+    },
+    /// Send now on a waiting message (an `interrupt` with `send_now`, probe p50, 2.1.322): the
+    /// running turn stops, a tool it runs included, and the message is answered at once.
+    /// Nothing else queued is cancelled. `message` is the uuid Hive gave it.
+    SendNow {
+        message: String,
+    },
 }
 
 impl Request {
@@ -71,6 +83,8 @@ impl Request {
             Self::GetContextUsage => "get_context_usage",
             Self::McpStatus => "mcp_status",
             Self::RemoteControl { .. } => "remote_control",
+            Self::CancelQueued { .. } => "cancel_async_message",
+            Self::SendNow { .. } => "interrupt",
         }
     }
 
@@ -99,6 +113,12 @@ impl Request {
                 }
                 body
             }
+            Self::CancelQueued { message } => {
+                json!({"subtype": "cancel_async_message", "message_uuid": message})
+            }
+            Self::SendNow { message } => {
+                json!({"subtype": "interrupt", "send_now": true, "message_uuid": message})
+            }
             other => json!({"subtype": other.subtype()}),
         }
     }
@@ -114,6 +134,15 @@ impl Request {
         struct Mode {
             #[serde(default)]
             mode: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Cancelled {
+            cancelled: bool,
+        }
+        #[derive(Deserialize)]
+        struct SendNow {
+            #[serde(default, deserialize_with = "crate::json::or_none")]
+            send_now: Option<String>,
         }
         #[derive(Deserialize)]
         struct Mcp {
@@ -141,6 +170,12 @@ impl Request {
                 Ok(Reply::RemoteControl(RemoteControl::default()))
             }
             Self::RemoteControl { .. } => typed(&payload, Reply::RemoteControl),
+            Self::CancelQueued { .. } => typed(&payload, |c: Cancelled| Reply::CancelQueued {
+                cancelled: c.cancelled,
+            }),
+            Self::SendNow { .. } => typed(&payload, |s: SendNow| Reply::SendNow {
+                outcome: s.send_now,
+            }),
         };
         decoded.unwrap_or_else(|error| Reply::BadShape {
             error,
@@ -166,6 +201,17 @@ pub enum Reply {
     ContextUsage(ContextUsage),
     McpStatus(Vec<McpServer>),
     RemoteControl(RemoteControl),
+    /// Whether the message was still waiting, and so is withdrawn: false once the turn has taken
+    /// it in, or for a message never queued (p49).
+    CancelQueued {
+        cancelled: bool,
+    },
+    /// What Send now did, as the CLI says (`send_now`): `stopped` (the turn under way was
+    /// stopped, p50), `delivering` (nothing to stop) or `nothing_waiting`; none from a CLI that
+    /// does not report it.
+    SendNow {
+        outcome: Option<String>,
+    },
     /// The reply did not have the shape this request's replies had on the tested version.
     BadShape {
         error: String,
@@ -1185,6 +1231,40 @@ mod tests {
             read(json!({"name": "mine", "aliases": "cost"}))
                 .aliases
                 .is_empty()
+        );
+    }
+
+    /// Item 256: the replies p49 and p50 recorded (2.1.322), and a cancel's reply of the wrong
+    /// shape kept as such, not read as withdrawn.
+    #[test]
+    fn a_cancel_and_a_send_now_reply_decode() {
+        let cancel = Request::CancelQueued {
+            message: "u1".into(),
+        };
+        assert_eq!(
+            cancel.reply(json!({"cancelled": true})),
+            Reply::CancelQueued { cancelled: true }
+        );
+        assert_eq!(
+            cancel.reply(json!({"cancelled": false})),
+            Reply::CancelQueued { cancelled: false }
+        );
+        assert!(matches!(
+            cancel.reply(json!({"withdrawn": true})),
+            Reply::BadShape { .. }
+        ));
+        let now = Request::SendNow {
+            message: "u1".into(),
+        };
+        assert_eq!(
+            now.reply(json!({"still_queued": ["u1"], "send_now": "stopped"})),
+            Reply::SendNow {
+                outcome: Some("stopped".into())
+            }
+        );
+        assert_eq!(
+            now.reply(json!({"still_queued": []})),
+            Reply::SendNow { outcome: None }
         );
     }
 

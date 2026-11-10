@@ -773,7 +773,10 @@ impl LiveSession {
             }
             Reply::RemoteControl(info) => self.remote_answered(&request, info.session_url),
             Reply::ContextUsage(usage) => return vec![Effect::Context(Box::new(usage))],
-            Reply::Interrupt { .. } | Reply::McpStatus(_) => {}
+            Reply::Interrupt { .. }
+            | Reply::McpStatus(_)
+            | Reply::CancelQueued { .. }
+            | Reply::SendNow { .. } => {}
         }
         Vec::new()
     }

@@ -218,6 +218,19 @@ mod tests {
             json!({"subtype": "set_permission_mode", "mode": "acceptEdits"})
         );
         assert_eq!(line(Request::Interrupt), json!({"subtype": "interrupt"}));
+        // Item 256, as p49 and p50 sent them (2.1.322).
+        assert_eq!(
+            line(Request::CancelQueued {
+                message: "u1".into()
+            }),
+            json!({"subtype": "cancel_async_message", "message_uuid": "u1"})
+        );
+        assert_eq!(
+            line(Request::SendNow {
+                message: "u1".into()
+            }),
+            json!({"subtype": "interrupt", "send_now": true, "message_uuid": "u1"})
+        );
         assert_eq!(
             line(Request::GetContextUsage),
             json!({"subtype": "get_context_usage"})
