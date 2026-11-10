@@ -284,6 +284,15 @@ export function SkillSheet({ session, job, root, onRows }: { session: string; jo
   }, [session, job.id, openSkill]);
   // A fork is a subagent, with a model of its own; a turn's rows are the session's.
   const fork = shown?.kind === "forked" ? shown.id : null;
+  // A fork still running grows as a subagent's transcript does, so it is followed as
+  // AgentTranscript follows one; the session's own growth reads none of it (item 254).
+  const followSession = useHive((s) => s.followSession);
+  const running = job.state === "started";
+  useEffect(() => {
+    if (!fork || !running) return;
+    const timer = setInterval(() => void followSession(fork), FOLLOW_MS);
+    return () => clearInterval(timer);
+  }, [fork, running, followSession]);
   useEffect(() => {
     onRows(fork);
     return () => onRows(null);

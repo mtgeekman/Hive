@@ -180,6 +180,16 @@ describe("a skill run in a fork", () => {
     expect(within(sheet).getByText("Nothing found.")).toBeDefined();
     expect(within(sheet).queryByRole("button", { name: /^Instructions/ })).toBeNull();
   });
+
+  // Item 254 (the user's report, 2026-11-10): a forked skill's tab showed its fork as it stood when
+  // it opened, until closed and opened again, where an Agent call's follows its transcript.
+  test("a fork still running is followed, as a subagent's transcript is", async () => {
+    const page: SessionPage = { session: "agent:ag9", items: [], more: false, complete: true };
+    await cinder(() => ({ kind: "forked", page }));
+    fireEvent.click(await screen.findByRole("button", { name: /^doc-reconcile: see what it is doing$/ }));
+    await screen.findByRole("region", { name: "skill doc-reconcile" });
+    await waitFor(() => expect(fake.calls).toContain("followSession agent:ag9"), { timeout: 3000 });
+  });
 });
 
 describe("the chat's Skill row", () => {
