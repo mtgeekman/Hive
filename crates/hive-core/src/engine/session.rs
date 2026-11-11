@@ -130,6 +130,9 @@ pub(super) struct LiveSession {
     /// Hosts the user allowed this process's preview calls to open (decided 2026-10-28: for the
     /// rest of the run).
     allowed_hosts: HashSet<String>,
+    /// The session's own folder's files, as an allowed host (`files in <cwd>`; 7b.25 review,
+    /// decided with the user 2026-11-11): set by the owner as the process starts.
+    pub own_files: Option<String>,
     /// The user chose Always allow for this session (7b.6 review finding 2): its preview opens
     /// any host but a closed site. The session's, kept in Hive's settings and set by the owner, so a process's end
     /// leaves it.
@@ -179,6 +182,7 @@ impl LiveSession {
             site_waiting: HashMap::new(),
             leave_checks: HashMap::new(),
             allowed_hosts: HashSet::new(),
+            own_files: None,
             any_host: false,
             notes_at: None,
             claude_md_at: None,
@@ -1296,7 +1300,14 @@ impl LiveSession {
         if self.any_host {
             Hosts::Any
         } else {
-            Hosts::Only(self.allowed_hosts.iter().cloned().collect())
+            // The session's own project folder's files are allowed from its start (7b.25 review).
+            Hosts::Only(
+                self.allowed_hosts
+                    .iter()
+                    .cloned()
+                    .chain(self.own_files.clone())
+                    .collect(),
+            )
         }
     }
 
@@ -2041,6 +2052,21 @@ mod tests {
         assert_eq!(s.state.sent.len(), 1);
         s.tick(ended + SENT_KEPT, Duration::from_secs(30));
         assert!(s.state.sent.is_empty());
+    }
+
+    /// The 7b.25 review (decided with the user 2026-11-11): a session's preview tools open files
+    /// in its own project folder from its start, and no other's until the user allows that folder.
+    #[test]
+    fn a_session_opens_files_in_its_own_folder_only() {
+        let mut s = LiveSession::new("s", Instant::now());
+        assert!(!s.hosts().allows("file:///E:/dev/cinder/docs/a.html"));
+        s.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
+            "E:/dev/cinder",
+        )));
+        assert!(s.hosts().allows("file:///E:/dev/cinder/docs/a.html"));
+        assert!(!s.hosts().allows("file:///E:/dev/other/a.html"));
+        s.set_any_host(true);
+        assert!(s.hosts().allows("file:///E:/dev/other/a.html"));
     }
 
     /// Item 256 (p49): a waiting message the CLI withdrew leaves the waiting rows and owes no

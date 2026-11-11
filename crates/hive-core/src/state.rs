@@ -165,6 +165,8 @@ impl State {
     /// Scans `root` and loads the layout from `layout_dir`; projects without a cell are placed
     /// and the layout saved.
     pub fn open(root: ClaudeRoot, layout_dir: &Path) -> Self {
+        // No session's preview tools open a file in the Claude data directory (7b.25 review).
+        crate::preview_tools::close_folder(root.dir());
         let index = Index::scan(&root);
         let Loaded { store, notice } = LayoutStore::load(layout_dir);
         let (settings, settings_notice) = SettingsStore::load(layout_dir);

@@ -23,6 +23,7 @@
 //! sites ([`CLOSED`], decided 2026-10-30) are shut to all of it, whatever the user allowed.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -328,11 +329,73 @@ pub fn kept_address(address: &str) -> Result<String, String> {
     })
 }
 
+/// How a folder of files on this machine's drives is named among a session's allowed hosts and on
+/// its site card (7b.25 review, decided with the user 2026-11-11): `files in c:/users/me/pages`.
+/// Allowed, it lets the session into that folder and every folder below it.
+pub const FILES_IN: &str = "files in ";
+
+/// A folder as the hosts compare it: forward slashes, lowercase (Windows reads paths so), no
+/// trailing slash.
+fn folder_key(path: &str) -> String {
+    path.replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+/// The allowed-host name of the files in `folder` and below: a session's own project folder is
+/// one from its start.
+pub fn files_host(folder: &Path) -> String {
+    format!("{FILES_IN}{}", folder_key(&folder.to_string_lossy()))
+}
+
+/// The folder key of a file on this machine's drives, or `None` for any other address.
+fn file_folder(parsed: &url::Url) -> Option<String> {
+    if parsed.scheme() != "file" || parsed.host_str().is_some_and(|h| !h.is_empty()) {
+        return None;
+    }
+    let path = parsed.to_file_path().ok()?;
+    let text = folder_key(&path.to_string_lossy());
+    // Off Windows the url crate reads `/C:/x` as a rooted path: the drive is the name.
+    let text = match text.strip_prefix('/') {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+        _ => text,
+    };
+    Some(
+        text.rsplit_once('/')
+            .map_or(text.clone(), |(folder, _)| folder.to_owned()),
+    )
+}
+
+/// Whether `folder` is `key` or a folder below it.
+fn within(folder: &str, key: &str) -> bool {
+    folder == key
+        || folder
+            .strip_prefix(key)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The folders no session's preview tools open a file in, whatever the user allowed: the Claude
+/// data directory, where the CLI keeps its credentials, settings and transcripts (7b.25 review,
+/// decided with the user 2026-11-11). `State::open` closes the one it reads; the list only grows.
+static CLOSED_FOLDERS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// Closes `folder` to every session's preview tools (see [`CLOSED_FOLDERS`]).
+pub fn close_folder(folder: &Path) {
+    let key = folder_key(&folder.to_string_lossy());
+    let mut closed = CLOSED_FOLDERS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !closed.contains(&key) {
+        closed.push(key);
+    }
+}
+
 /// The host an address opens, as the browser reads it (lowercase; an IPv6 address in brackets):
-/// a web address's, or a network share's server. `None` for a file on this machine's drives, or an
-/// address the preview cannot open.
+/// a web address's, a network share's server, or for a file on this machine's drives the folder
+/// it is in, as `files in <folder>`. `None` for an address the preview cannot open.
 pub fn host(address: &str) -> Option<String> {
     let parsed = preview_address(address).ok()?;
+    if let Some(folder) = file_folder(&parsed) {
+        return Some(format!("{FILES_IN}{folder}"));
+    }
     parsed
         .host_str()
         .filter(|h| !h.is_empty())
@@ -340,11 +403,12 @@ pub fn host(address: &str) -> Option<String> {
 }
 
 /// Whether an address is on this machine, where a session may go without asking: localhost, a
-/// name under `.localhost`, 127.0.0.1 or `[::1]`, or a file on one of this machine's drives. A
-/// file on a network share is on its server, which a session asks for as it would a web host.
+/// name under `.localhost`, 127.0.0.1 or `[::1]`. A file is not (7b.25 review, decided with the
+/// user 2026-11-11): one in the session's own project folder is allowed from its start, any other
+/// asks on a card, and a network share's file is on its server.
 pub fn is_local(address: &str) -> bool {
     match preview_address(address) {
-        Ok(parsed) if parsed.scheme() == "file" => parsed.host_str().is_none_or(str::is_empty),
+        Ok(parsed) if parsed.scheme() == "file" => false,
         Ok(_) => host(address).is_some_and(|h| {
             let h = h.trim_end_matches('.');
             h == "localhost" || h.ends_with(".localhost") || h == "127.0.0.1" || h == "[::1]"
@@ -378,6 +442,12 @@ fn closed_host(host: &str) -> bool {
 
 /// Whether a page at `address` is on a closed site.
 pub fn is_closed(address: &str) -> bool {
+    if let Some(folder) = preview_address(address).ok().as_ref().and_then(file_folder) {
+        let closed = CLOSED_FOLDERS
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        return closed.iter().any(|key| within(&folder, key));
+    }
     host(address).is_some_and(|h| closed_host(&h))
 }
 
@@ -396,11 +466,19 @@ pub enum Hosts {
 impl Hosts {
     /// Whether the session may open or act on a page at `address`.
     pub fn allows(&self, address: &str) -> bool {
+        let file = preview_address(address).ok().as_ref().and_then(file_folder);
         !is_closed(address)
             && (is_local(address)
                 || match self {
                     Self::Any => true,
-                    Self::Only(hosts) => host(address).is_some_and(|h| hosts.contains(&h)),
+                    // A file: in an allowed folder or one below it.
+                    Self::Only(hosts) => match &file {
+                        Some(folder) => hosts.iter().any(|h| {
+                            h.strip_prefix(FILES_IN)
+                                .is_some_and(|key| within(folder, key))
+                        }),
+                        None => host(address).is_some_and(|h| hosts.contains(&h)),
+                    },
                 })
     }
 
@@ -465,9 +543,10 @@ fn tools() -> Value {
             "description": "Open an http or https address, or a file, in this project's preview \
                 page, beside the session in Hive, and wait for it to load (up to 30 s). Answers the \
                 address it ended at and the page's title. A local address (localhost, 127.0.0.1, \
-                [::1], *.localhost) or a file on this machine's drives (a path such as \
-                C:\\pages\\index.html, or a file:// address) opens at once; the first visit to any \
-                other host, a network share's server included, asks the user. \
+                [::1], *.localhost) or a file in this session's project folder (a path such as \
+                C:\\project\\index.html, or a file:// address) opens at once; the first visit to any \
+                other host, a file's folder elsewhere and a network share's server included, asks \
+                the user. Claude's own data folder is refused. \
                 claude.ai, claude.com and anthropic.com are refused: give the user a link. A tab \
                 on one of them stays as it is: open_tab opens another page.",
             "inputSchema": {
@@ -916,16 +995,20 @@ mod tests {
         ] {
             assert!(!is_local(elsewhere), "{elsewhere}");
         }
-        // A file on this machine's drives is on this machine (item 251): before it, the preview
-        // opened no file at all, and this test listed file:///c:/localhost as elsewhere.
-        for file in [
-            "file:///c:/localhost",
-            "F:\\Insight\\jobs\\2026-11-09-hatch.html",
-            "f:/insight/a.html",
-            "file://localhost/c:/x.html",
+        // A file on this machine's drives is not "this machine" for a session (the 7b.25 review,
+        // decided with the user 2026-11-11): its host is its folder, which a session may open
+        // only once allowed (its own project folder from its start).
+        for (file, folder) in [
+            ("file:///c:/localhost", "c:"),
+            (
+                "F:\\Insight\\jobs\\2026-11-09-hatch.html",
+                "f:/insight/jobs",
+            ),
+            ("f:/insight/a.html", "f:/insight"),
+            ("file://localhost/c:/x.html", "c:"),
         ] {
-            assert!(is_local(file), "{file}");
-            assert_eq!(host(file), None, "{file}");
+            assert!(!is_local(file), "{file}");
+            assert_eq!(host(file), Some(format!("files in {folder}")), "{file}");
         }
         assert_eq!(host("\\\\NAS\\jobs\\a.html"), Some("nas".into()));
         assert_eq!(

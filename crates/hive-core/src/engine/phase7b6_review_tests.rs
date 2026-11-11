@@ -228,14 +228,41 @@ fn rv2_hosts_allow_this_machine_and_what_the_user_allowed() {
     assert!(docs.allows("https://docs.example/guide"));
     assert!(!docs.allows("https://evil.example/"));
     assert!(!docs.allows("http://docs.example@evil.example/"));
-    // Item 251: a file on this machine's drives is on this machine; one on a network share is on
-    // its server, allowed as a web host is.
-    assert!(docs.allows("file:///C:/x"));
-    assert!(docs.allows(r"F:\jobs\a.html"));
+    // Item 251 as the 7b.25 review left it (decided with the user 2026-11-11): a file is allowed
+    // in a folder the session may open, its own project's from its start, and the folders below
+    // it; any other asks on a card naming its folder. One on a network share is on its server,
+    // allowed as a web host is.
+    assert!(!docs.allows("file:///C:/x"));
+    assert_eq!(
+        docs.refuses("file:///C:/x/y.html"),
+        Some("files in c:/x".into())
+    );
+    let project = Hosts::Only(
+        [crate::preview_tools::files_host(std::path::Path::new(
+            r"F:\Jobs",
+        ))]
+        .into(),
+    );
+    assert!(project.allows(r"F:\jobs\a.html"));
+    assert!(project.allows("file:///F:/JOBS/sub/b.html"));
+    assert!(!project.allows(r"F:\jobs2\c.html"));
+    assert!(!project.allows(r"C:\Users\me\.ssh\id_rsa"));
     assert!(!docs.allows(r"\\nas\jobs\a.html"));
     assert!(only(&["nas"]).allows(r"\\nas\jobs\a.html"));
     assert_eq!(docs.refuses("file://nas/jobs/a.html"), Some("nas".into()));
-    assert_eq!(docs.refuses("file:///C:/x"), None);
+    // The Claude data directory is closed, whatever the user allowed, Always allow included.
+    crate::preview_tools::close_folder(std::path::Path::new(r"Z:\rv2-claude-data"));
+    assert!(!Hosts::Any.allows(r"Z:\rv2-claude-data\.credentials.json"));
+    assert!(
+        !Hosts::Only(
+            [crate::preview_tools::files_host(std::path::Path::new(
+                r"Z:\"
+            ))]
+            .into()
+        )
+        .allows(r"Z:\rv2-claude-data\projects\x.jsonl")
+    );
+    assert!(Hosts::Any.allows(r"Z:\elsewhere\a.html"));
     assert!(Hosts::Any.allows("https://evil.example/"));
     assert_eq!(docs.listed(), Some(vec!["docs.example"]));
     assert_eq!(Hosts::Any.listed(), None);

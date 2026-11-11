@@ -460,6 +460,9 @@ impl Owner {
         entry.live.state.effort = entry.target.effort.clone();
         // The project's tools are served on the project's notes, once the store is here.
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
+        entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
+            &entry.target.cwd,
+        )));
         entry.live.claude_md_at = self.editors.clone().map(|e| (entry.target.cwd.clone(), e));
         let mut effects = entry.live.spawned(pid, self.config.host_tools, now);
         effects.extend(
