@@ -42,7 +42,7 @@ export function HandoffDialog() {
  */
 export function noHandoff(live: LiveState | undefined, turnsBefore: number): string | null {
   if (!live || live.turn.kind === "working") return null;
-  if (live.refused !== null) return live.notice ?? "The session did not take the request.";
+  if (live.refused != null) return live.notice ?? "The session did not take the request.";
   if (live.turns > turnsBefore) return "The session's turn ended without a handoff. Close this and ask again, or ask it yourself.";
   return null;
 }

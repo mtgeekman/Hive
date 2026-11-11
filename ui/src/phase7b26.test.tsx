@@ -114,6 +114,18 @@ describe("item 258: servers in Settings", () => {
     expect(fake.calls).toContain("testLocalServer qwen");
   });
 
+  test("a new server never takes the id of a removed one whose sessions are recorded", async () => {
+    // Re-review RR3: those sessions would resume on a different server, model and key.
+    withServers([], { s1: "qwen" });
+    openLocal();
+    fireEvent.click(screen.getByRole("button", { name: "Add a server" }));
+    fireEvent.change(input("Name"), { target: { value: "Qwen" } });
+    fireEvent.change(input("Address"), { target: { value: "http://localhost:8080" } });
+    fireEvent.change(input("Model id"), { target: { value: "other-model" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.calls).toContain("saveLocalServer qwen-2 keep"));
+  });
+
   test("a server's id comes from its name and never repeats one kept", () => {
     expect(serverId("Qwen on llama!", [])).toBe("qwen-on-llama");
     expect(serverId("Qwen", ["qwen"])).toBe("qwen-2");
@@ -290,6 +302,20 @@ describe("item 262: continue on another model through a handoff", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("ended without a handoff");
     act(() => useHive.setState({ sessions: items([reply("r1"), reply("r2", "Late handoff.")]) }));
     expect((await screen.findByLabelText<HTMLTextAreaElement>("Handoff")).value).toBe("Late handoff.");
+  });
+
+  test("asked while a turn runs, that turn's end is not taken for the handoff's", async () => {
+    const from = useHive.getState().newSession("E:/p", "E:/p");
+    const base = { ...fake.live.liveState(from)!, process: { kind: "live" as const, pid: 7 } };
+    act(() => useHive.setState({ live: { [from]: { ...base, turns: 3, turn: { kind: "working" as const, sinceMs: 0 } } } }));
+    render(<HandoffDialog />);
+    await act(() => useHive.getState().askHandoff(from));
+    // Re-review RR4: the running turn ends; the request's own has not begun.
+    act(() => useHive.setState({ live: { [from]: { ...base, turns: 4, turn: { kind: "idle" as const } } } }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("writing its handoff");
+    act(() => useHive.setState({ live: { [from]: { ...base, turns: 5, turn: { kind: "idle" as const } } } }));
+    expect((await screen.findByRole("alert")).textContent).toContain("ended without a handoff");
   });
 
   test("a refusal after the request was taken says why", async () => {

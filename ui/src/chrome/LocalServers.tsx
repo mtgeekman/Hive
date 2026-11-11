@@ -11,6 +11,7 @@ import { errorText, ipc, type KeyChange } from "../ipc";
 import { useHive } from "../store";
 
 const NO_SERVERS: LocalServer[] = [];
+const NO_RECORDS: Record<string, string> = {};
 
 /** The context window a new server starts with, which most local models take. */
 const DEFAULT_CONTEXT = 65_536;
@@ -39,6 +40,7 @@ function formOf(server: LocalServer): Form {
 
 export function LocalServers() {
   const servers = useHive((s) => s.settings?.localServers) ?? NO_SERVERS;
+  const recorded = useHive((s) => s.settings?.localSessions) ?? NO_RECORDS;
   const save = useHive((s) => s.saveLocalServer);
   const remove = useHive((s) => s.removeLocalServer);
   const [keys, setKeys] = useState<Record<string, boolean>>({});
@@ -68,7 +70,10 @@ export function LocalServers() {
       setProblem("A context window is a whole number of tokens.");
       return;
     }
-    const id = form.id ?? serverId(form.name, servers.map((s) => s.id));
+    // Never an id a removed server's sessions are recorded to (re-review RR3): they would resume
+    // on this one, its model and its key.
+    const taken = [...servers.map((s) => s.id), ...Object.values(recorded)];
+    const id = form.id ?? serverId(form.name, taken);
     const key: KeyChange = form.removeKey ? { kind: "remove" } : form.key.trim() !== "" ? { kind: "set", key: form.key } : { kind: "keep" };
     setSaving(true);
     try {

@@ -2897,8 +2897,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     handoff: null,
     async askHandoff(session) {
       const uuid = crypto.randomUUID();
-      // The turns ended before the request, so the dialog knows the handoff's turn has ended.
-      const turns = get().live[session]?.turns ?? 0;
+      // The turns that end before the handoff's own: those ended, and the one running (re-review
+      // RR4), so the dialog knows when the handoff's turn has ended.
+      const now = get().live[session];
+      const turns = (now?.turns ?? 0) + (now?.turn.kind === "working" ? 1 : 0);
       set({ handoff: { from: session, uuid, error: null, turns } });
       const sent = await get().send(session, HANDOFF_PROMPT, [], false, uuid);
       if (!sent && get().handoff?.uuid === uuid) {
