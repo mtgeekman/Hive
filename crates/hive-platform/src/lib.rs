@@ -4,6 +4,7 @@
 //! one `cfg(not(windows))`. `cargo xtask gates` fails on either anywhere else.
 
 mod capture;
+mod credentials;
 mod fonts;
 mod instance;
 mod link;
@@ -20,6 +21,7 @@ mod window;
 pub use capture::Captured;
 #[cfg(windows)]
 pub use capture::{Controller, capture_preview};
+pub use credentials::{TARGET_PREFIX, read_key, remove_key, save_key};
 pub use fonts::installed_fonts;
 pub use instance::{MESSAGE_MAX, hand_over, hands_over, listen, pipe_name};
 pub use link::{MAX_LINK, check_link, open_link};
