@@ -16,7 +16,11 @@
 //!
 //! Where a session may go (decided 2026-10-28): any http or https address; a local one opens at
 //! once, the first visit to any other host asks the user (the engine's site card), and Always
-//! allow on a card lets the session go anywhere but the closed sites below. Every tool acts only on a page on a host the
+//! allow on a card lets the session go anywhere but the closed sites below. Since 7b.25 (item 251,
+//! decided 2026-11-11) a file is an address too: one in the session's own project folder opens at
+//! once, any other asks on a card naming its folder (`files in <folder>`), a network share's file
+//! asks as its server's host does, and the Claude data directory, the CLI's `~/.claude.json` and
+//! the shares of this machine are closed outright ([`close_path`], [`is_closed`]). Every tool acts only on a page on a host the
 //! session may open ([`Hosts`], review finding 2). Hosts are read as a browser reads them
 //! (WHATWG, the `url` crate), so an address cannot look local here and open elsewhere. A script of the session's own (`run_script`) runs on a local page only: on
 //! another host it could send the page's data anywhere, past the host rule. The user's Anthropic
