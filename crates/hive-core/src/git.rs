@@ -1,0 +1,779 @@
+//! The git pane in a project's dock (Phase 7b.25, item 255, decided with the user 2026-11-11): the
+//! terminal on the left, the repository on the right. Every read and every act is a run of the
+//! user's own `git` in the repository that holds a listed project's folder, so the pane does
+//! exactly what the user's terminal would; Hive writes nothing in `.git` itself.
+//!
+//! Pillar 1's amendment of 2026-11-11 lets the acts (stage, unstage, commit, switch or make a
+//! branch, pull) write the repository on the user's click; pillar 3's lets fetch, pull and push
+//! reach origin on the user's click. Pull is fast-forward only, Push makes a branch's upstream on
+//! origin when it has none, and Commit takes only what is staged (decided 2026-11-11).
+//!
+//! Each run: no terminal prompt (`GIT_TERMINAL_PROMPT=0`; git's credential manager still signs in
+//! in its own window), no stdin (a hook that waits for input ends), no optional index lock (a
+//! read writes nothing, `GIT_OPTIONAL_LOCKS=0`), literal pathspecs (a file's name is never a
+//! pattern), and no console window.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// The most diff lines the pane is given for one file; the rest is cut, and said so.
+pub const DIFF_LINES_MAX: usize = 4000;
+/// The most commits the history lists.
+pub const LOG_MAX: usize = 200;
+
+/// A repository the pane acts on.
+#[derive(Debug, Clone)]
+pub struct Repo {
+    root: PathBuf,
+    git_dir: PathBuf,
+}
+
+/// A file the status, a commit or a diff names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFile {
+    /// Relative to the repository's root, with `/`.
+    pub path: String,
+    /// A rename's or a copy's old path.
+    pub old_path: Option<String>,
+    /// `M` changed, `A` added, `D` deleted, `R` renamed, `C` copied, `T` type changed, `U` in
+    /// conflict, `?` untracked.
+    pub kind: String,
+    /// Lines added and removed; none for a binary file or an untracked one.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+}
+
+/// The repository as `git status` reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStatus {
+    pub root: String,
+    /// The branch checked out; none when the HEAD is detached.
+    pub branch: Option<String>,
+    /// The commit checked out, shortened; none before the first commit.
+    pub head: Option<String>,
+    pub upstream: Option<String>,
+    /// Commits ahead of and behind the upstream, as of the last fetch.
+    pub ahead: u32,
+    pub behind: u32,
+    /// When the user last fetched (or pulled), from `FETCH_HEAD`'s time; none before the first.
+    pub fetched_ms: Option<u64>,
+    pub staged: Vec<GitFile>,
+    pub changed: Vec<GitFile>,
+    pub conflicted: Vec<GitFile>,
+}
+
+/// One line of a diff as the pane draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLine {
+    /// `hunk` (an `@@` header), `add`, `del` or `ctx`.
+    pub kind: String,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitDiff {
+    pub lines: Vec<DiffLine>,
+    pub binary: bool,
+    /// More lines than [`DIFF_LINES_MAX`] were cut.
+    pub cut: bool,
+}
+
+/// A commit in the history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommit {
+    pub sha: String,
+    pub short: String,
+    pub author: String,
+    pub time_ms: u64,
+    pub subject: String,
+    /// Branch and tag names on it (`%D`), as git says them.
+    pub refs: String,
+}
+
+/// A commit opened in the history: its whole message and its files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitDetail {
+    pub commit: GitCommit,
+    pub message: String,
+    pub files: Vec<GitFile>,
+}
+
+/// What the user clicked in the pane.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum GitAct {
+    Stage { paths: Vec<String> },
+    Unstage { paths: Vec<String> },
+    StageAll,
+    UnstageAll,
+    Commit { message: String },
+    Switch { branch: String },
+    CreateBranch { name: String },
+    Fetch,
+    Pull,
+    Push,
+}
+
+/// A run of `git`, as it ended.
+struct Run {
+    ok: bool,
+    code: Option<i32>,
+    stdout: Vec<u8>,
+    stderr: String,
+}
+
+impl Run {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+
+    /// What git said, for the pane: its error, else its output.
+    fn said(&self) -> String {
+        let err = self.stderr.trim();
+        if !err.is_empty() {
+            return err.to_owned();
+        }
+        self.text().trim().to_owned()
+    }
+}
+
+fn git_at(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    hive_platform::no_window(&mut cmd);
+    cmd
+}
+
+fn run(dir: &Path, args: &[&str]) -> Result<Run, String> {
+    let out = git_at(dir)
+        .args(args)
+        .output()
+        .map_err(|e| format!("Hive could not run git: {e}. Is git installed and on PATH?"))?;
+    Ok(Run {
+        ok: out.status.success(),
+        code: out.status.code(),
+        stdout: out.stdout,
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    })
+}
+
+impl Repo {
+    /// The repository holding `folder`, or `None` when it is in none. Refused when the repository
+    /// holds `data` (the Claude data directory), so no act of the pane could reach Claude's files.
+    pub fn holding(folder: &Path, data: &Path) -> Result<Option<Self>, String> {
+        let found = run(
+            folder,
+            &["rev-parse", "--show-toplevel", "--absolute-git-dir"],
+        )?;
+        if !found.ok {
+            if found.stderr.contains("not a git repository") {
+                return Ok(None);
+            }
+            return Err(found.said());
+        }
+        let text = found.text();
+        let mut lines = text.lines();
+        let (Some(root), Some(git_dir)) = (lines.next(), lines.next()) else {
+            return Err("git did not name the repository's folders".into());
+        };
+        let root = PathBuf::from(root.trim());
+        let git_dir = PathBuf::from(git_dir.trim());
+        let resolved = root.canonicalize().unwrap_or_else(|_| root.clone());
+        if let Ok(data) = data.canonicalize()
+            && data.starts_with(&resolved)
+        {
+            return Err(format!(
+                "The repository at {} holds Claude's data folder, so the git pane does not act on it.",
+                root.display()
+            ));
+        }
+        Ok(Some(Self { root, git_dir }))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn run(&self, args: &[&str]) -> Result<Run, String> {
+        run(&self.root, args)
+    }
+
+    /// `args`' output, or what git said when it failed.
+    fn read(&self, args: &[&str]) -> Result<String, String> {
+        let done = self.run(args)?;
+        if done.ok {
+            Ok(done.text())
+        } else {
+            Err(done.said())
+        }
+    }
+
+    pub fn status(&self) -> Result<GitStatus, String> {
+        let text = self.read(&[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=all",
+        ])?;
+        let mut status = parse_status(&text);
+        status.root = self.root.to_string_lossy().replace('\\', "/");
+        // Line counts: the working tree against the index, and the index against HEAD.
+        let changed = numstat(&self.read(&["diff", "--numstat", "-z", "--no-ext-diff"])?);
+        let staged =
+            numstat(&self.read(&["diff", "--cached", "--numstat", "-z", "--no-ext-diff"])?);
+        for (files, counts) in [
+            (&mut status.changed, &changed),
+            (&mut status.staged, &staged),
+        ] {
+            for file in files.iter_mut() {
+                if let Some(&(added, removed)) = counts.get(&file.path) {
+                    file.added = added;
+                    file.removed = removed;
+                }
+            }
+        }
+        status.fetched_ms = std::fs::metadata(self.git_dir.join("FETCH_HEAD"))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64);
+        Ok(status)
+    }
+
+    /// A file's diff: the working tree's against the index, or with `staged` the index's
+    /// against HEAD; an untracked file whole, as added.
+    pub fn diff(&self, path: &str, staged: bool, untracked: bool) -> Result<GitDiff, String> {
+        let path = checked_path(path)?;
+        if untracked {
+            // `--no-index` ends 1 when the two differ, which they do.
+            let done = self.run(&[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-index",
+                "--",
+                "/dev/null",
+                path,
+            ])?;
+            if done.code.is_some_and(|c| c > 1) {
+                return Err(done.said());
+            }
+            return Ok(parse_diff(&done.text()));
+        }
+        let mut args = vec!["diff", "--no-color", "--no-ext-diff", "-U3"];
+        if staged {
+            args.push("--cached");
+        }
+        args.extend(["--", path]);
+        Ok(parse_diff(&self.read(&args)?))
+    }
+
+    /// The newest commits of the branch checked out; none before the first commit.
+    pub fn log(&self) -> Result<Vec<GitCommit>, String> {
+        let max = format!("-n{LOG_MAX}");
+        let done = self.run(&[
+            "log",
+            &max,
+            "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1f%D%x1e",
+        ])?;
+        if !done.ok {
+            if done.stderr.contains("does not have any commits") {
+                return Ok(Vec::new());
+            }
+            return Err(done.said());
+        }
+        Ok(done
+            .text()
+            .split('\u{1e}')
+            .filter_map(|record| commit_of(record.trim_start_matches('\n')))
+            .collect())
+    }
+
+    pub fn commit_detail(&self, sha: &str) -> Result<GitCommitDetail, String> {
+        let sha = checked_sha(sha)?;
+        let head = self.read(&[
+            "show",
+            "-s",
+            "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1f%D%x1f%B",
+            sha,
+        ])?;
+        let mut parts = head.splitn(7, '\u{1f}');
+        let fields: Vec<&str> = parts.by_ref().take(6).collect();
+        let message = parts.next().unwrap_or_default().trim_end().to_owned();
+        let commit = commit_of(&fields.join("\u{1f}")).ok_or("git did not describe the commit")?;
+        let kinds = self.read(&[
+            "diff-tree",
+            "--no-commit-id",
+            "--root",
+            "-r",
+            "-M",
+            "-z",
+            "--name-status",
+            sha,
+        ])?;
+        let counts = numstat(&self.read(&[
+            "diff-tree",
+            "--no-commit-id",
+            "--root",
+            "-r",
+            "-M",
+            "-z",
+            "--numstat",
+            sha,
+        ])?);
+        let mut files = name_status(&kinds);
+        for file in &mut files {
+            if let Some(&(added, removed)) = counts.get(&file.path) {
+                file.added = added;
+                file.removed = removed;
+            }
+        }
+        Ok(GitCommitDetail {
+            commit,
+            message,
+            files,
+        })
+    }
+
+    /// One file's diff in a commit.
+    pub fn commit_diff(&self, sha: &str, path: &str) -> Result<GitDiff, String> {
+        let sha = checked_sha(sha)?;
+        let path = checked_path(path)?;
+        Ok(parse_diff(&self.read(&[
+            "show",
+            "--no-color",
+            "--no-ext-diff",
+            "-M",
+            "--format=",
+            sha,
+            "--",
+            path,
+        ])?))
+    }
+
+    /// The local branches, by name.
+    pub fn branches(&self) -> Result<Vec<String>, String> {
+        Ok(self
+            .read(&["for-each-ref", "--format=%(refname:short)", "refs/heads"])?
+            .lines()
+            .map(str::to_owned)
+            .filter(|b| !b.is_empty())
+            .collect())
+    }
+
+    /// Does what the user clicked; answers what git said.
+    pub fn act(&self, act: &GitAct) -> Result<String, String> {
+        let done = match act {
+            GitAct::Stage { paths } => {
+                let paths = checked_paths(paths)?;
+                let mut args = vec!["add", "--"];
+                args.extend(paths);
+                self.run(&args)?
+            }
+            GitAct::Unstage { paths } => {
+                let paths = checked_paths(paths)?;
+                self.unstage(&paths)?
+            }
+            GitAct::StageAll => self.run(&["add", "-A"])?,
+            GitAct::UnstageAll => self.unstage(&["."])?,
+            GitAct::Commit { message } => {
+                if message.trim().is_empty() {
+                    return Err("A commit needs a message.".into());
+                }
+                // Only what is staged (decided 2026-11-11): git refuses an empty commit itself.
+                self.run(&["commit", "-m", message])?
+            }
+            GitAct::Switch { branch } => self.run(&["switch", checked_branch(self, branch)?])?,
+            GitAct::CreateBranch { name } => {
+                self.run(&["switch", "-c", checked_branch(self, name)?])?
+            }
+            GitAct::Fetch => self.run(&["fetch"])?,
+            GitAct::Pull => self.run(&["pull", "--ff-only"])?,
+            GitAct::Push => {
+                let status = self.status()?;
+                match (&status.upstream, &status.branch) {
+                    (Some(_), _) => self.run(&["push"])?,
+                    // A branch origin does not have yet is made there and tracked (2026-11-11).
+                    (None, Some(branch)) => self.run(&["push", "-u", "origin", branch])?,
+                    (None, None) => return Err("No branch is checked out to push.".into()),
+                }
+            }
+        };
+        if done.ok {
+            Ok(done.said())
+        } else {
+            Err(done.said())
+        }
+    }
+
+    /// Takes `paths` out of the index, back to HEAD's; before the first commit, out of it.
+    fn unstage(&self, paths: &[&str]) -> Result<Run, String> {
+        let mut args = vec!["restore", "--staged", "--"];
+        args.extend(paths);
+        let done = self.run(&args)?;
+        if done.ok
+            || !self
+                .read(&["rev-parse", "--verify", "-q", "HEAD"])
+                .map_or(true, |h| h.trim().is_empty())
+        {
+            return Ok(done);
+        }
+        let mut args = vec!["rm", "-r", "-q", "--cached", "--"];
+        args.extend(paths);
+        self.run(&args)
+    }
+}
+
+/// A path the pane names: relative to the repository, never an option.
+fn checked_path(path: &str) -> Result<&str, String> {
+    if path.is_empty() || path.starts_with('-') || Path::new(path).is_absolute() {
+        return Err(format!("{path} is not a path in the repository"));
+    }
+    Ok(path)
+}
+
+fn checked_paths(paths: &[String]) -> Result<Vec<&str>, String> {
+    if paths.is_empty() {
+        return Err("No file was named.".into());
+    }
+    paths.iter().map(|p| checked_path(p)).collect()
+}
+
+/// A commit's id: hex only, so it is never an option or a range.
+fn checked_sha(sha: &str) -> Result<&str, String> {
+    if (4..=64).contains(&sha.len()) && sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        Ok(sha)
+    } else {
+        Err(format!("{sha} is not a commit id"))
+    }
+}
+
+/// A branch name git accepts, never an option.
+fn checked_branch<'a>(repo: &Repo, name: &'a str) -> Result<&'a str, String> {
+    if name.is_empty() || name.starts_with('-') {
+        return Err(format!("\"{name}\" is not a branch name"));
+    }
+    let done = repo.run(&["check-ref-format", "--branch", name])?;
+    if done.ok {
+        Ok(name)
+    } else {
+        Err(format!("\"{name}\" is not a branch name git takes"))
+    }
+}
+
+/// `git status --porcelain=v2 --branch -z`, without line counts.
+fn parse_status(text: &str) -> GitStatus {
+    let mut status = GitStatus {
+        root: String::new(),
+        branch: None,
+        head: None,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+        fetched_ms: None,
+        staged: Vec::new(),
+        changed: Vec::new(),
+        conflicted: Vec::new(),
+    };
+    let file = |path: &str, old: Option<&str>, kind: char| GitFile {
+        path: path.to_owned(),
+        old_path: old.map(str::to_owned),
+        kind: kind.to_string(),
+        added: None,
+        removed: None,
+    };
+    let mut records = text.split('\0').filter(|r| !r.is_empty());
+    while let Some(record) = records.next() {
+        if let Some(header) = record.strip_prefix("# ") {
+            let (key, value) = header.split_once(' ').unwrap_or((header, ""));
+            match key {
+                "branch.oid" if value != "(initial)" => {
+                    status.head = Some(value.chars().take(7).collect())
+                }
+                "branch.head" if value != "(detached)" => status.branch = Some(value.to_owned()),
+                "branch.upstream" => status.upstream = Some(value.to_owned()),
+                "branch.ab" => {
+                    for part in value.split(' ') {
+                        if let Some(n) = part.strip_prefix('+') {
+                            status.ahead = n.parse().unwrap_or(0);
+                        } else if let Some(n) = part.strip_prefix('-') {
+                            status.behind = n.parse().unwrap_or(0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        let kind = record.chars().next().unwrap_or(' ');
+        match kind {
+            '1' | '2' => {
+                let fields = if kind == '1' { 9 } else { 10 };
+                let parts: Vec<&str> = record.splitn(fields, ' ').collect();
+                let Some(&path) = parts.last() else { continue };
+                let xy: Vec<char> = parts
+                    .get(1)
+                    .map(|s| s.chars().collect())
+                    .unwrap_or_default();
+                // A rename's or copy's old path is the record after it.
+                let old = if kind == '2' { records.next() } else { None };
+                if let Some(&x) = xy.first()
+                    && x != '.'
+                {
+                    status.staged.push(file(path, old, x));
+                }
+                if let Some(&y) = xy.get(1)
+                    && y != '.'
+                {
+                    status.changed.push(file(path, old, y));
+                }
+            }
+            'u' => {
+                if let Some(path) = record.splitn(11, ' ').nth(10) {
+                    status.conflicted.push(file(path, None, 'U'));
+                }
+            }
+            '?' => {
+                if let Some(path) = record.get(2..) {
+                    status.changed.push(file(path, None, '?'));
+                }
+            }
+            _ => {}
+        }
+    }
+    status
+}
+
+/// `--numstat -z` lines: each path's lines added and removed (`None` for a binary file).
+fn numstat(text: &str) -> HashMap<String, (Option<u32>, Option<u32>)> {
+    let mut counts = HashMap::new();
+    let mut records = text.split('\0');
+    while let Some(record) = records.next() {
+        let mut fields = record.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let added = added.trim_start_matches('\n');
+        // A rename names no path here: its old and new paths are the next two records.
+        let path = if path.is_empty() {
+            records.next();
+            records.next().unwrap_or_default()
+        } else {
+            path
+        };
+        counts.insert(path.to_owned(), (added.parse().ok(), removed.parse().ok()));
+    }
+    counts
+}
+
+/// `--name-status -z`: each file and its kind.
+fn name_status(text: &str) -> Vec<GitFile> {
+    let mut files = Vec::new();
+    let mut records = text.split('\0').filter(|r| !r.is_empty());
+    while let Some(status) = records.next() {
+        let kind = status.chars().next().unwrap_or('M');
+        let (old, path) = if matches!(kind, 'R' | 'C') {
+            (records.next(), records.next())
+        } else {
+            (None, records.next())
+        };
+        let Some(path) = path else { break };
+        files.push(GitFile {
+            path: path.to_owned(),
+            old_path: old.map(str::to_owned),
+            kind: kind.to_string(),
+            added: None,
+            removed: None,
+        });
+    }
+    files
+}
+
+/// One `%H%x1f%h%x1f%an%x1f%at%x1f%s%x1f%D` record.
+fn commit_of(record: &str) -> Option<GitCommit> {
+    let mut f = record.split('\u{1f}');
+    let sha = f.next()?.trim();
+    if sha.is_empty() {
+        return None;
+    }
+    Some(GitCommit {
+        sha: sha.to_owned(),
+        short: f.next()?.to_owned(),
+        author: f.next()?.to_owned(),
+        time_ms: f.next()?.trim().parse::<u64>().ok()? * 1000,
+        subject: f.next()?.to_owned(),
+        refs: f.next().unwrap_or_default().trim().to_owned(),
+    })
+}
+
+/// A unified diff as the pane draws it: hunks and their lines, numbered, up to the cap.
+fn parse_diff(text: &str) -> GitDiff {
+    let mut diff = GitDiff {
+        lines: Vec::new(),
+        binary: false,
+        cut: false,
+    };
+    let (mut old, mut new) = (0u32, 0u32);
+    let mut in_hunk = false;
+    for line in text.lines() {
+        if diff.lines.len() >= DIFF_LINES_MAX {
+            diff.cut = true;
+            break;
+        }
+        if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") {
+            diff.binary = true;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("@@ ") {
+            // `@@ -a,b +c,d @@ context`
+            let mut nums = rest.split(' ');
+            old = nums.next().and_then(|o| start_of(o, '-')).unwrap_or(0);
+            new = nums.next().and_then(|n| start_of(n, '+')).unwrap_or(0);
+            in_hunk = true;
+            diff.lines.push(DiffLine {
+                kind: "hunk".into(),
+                old: None,
+                new: None,
+                text: line.to_owned(),
+            });
+            continue;
+        }
+        if !in_hunk || line.starts_with("\\ ") {
+            continue;
+        }
+        let (kind, o, n) = match line.chars().next() {
+            Some('+') => ("add", None, Some(new)),
+            Some('-') => ("del", Some(old), None),
+            _ => ("ctx", Some(old), Some(new)),
+        };
+        if o.is_some() {
+            old += 1;
+        }
+        if n.is_some() {
+            new += 1;
+        }
+        diff.lines.push(DiffLine {
+            kind: kind.into(),
+            old: o,
+            new: n,
+            text: line.get(1..).unwrap_or_default().to_owned(),
+        });
+    }
+    diff
+}
+
+fn start_of(range: &str, sign: char) -> Option<u32> {
+    range.strip_prefix(sign)?.split(',').next()?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_reads_branch_counts_staged_changed_untracked_renamed_and_conflicted() {
+        let text = [
+            "# branch.oid 1234567890abcdef",
+            "# branch.head main",
+            "# branch.upstream origin/main",
+            "# branch.ab +4 -2",
+            "1 M. N... 100644 100644 100644 aaa bbb crates/a.rs",
+            "1 .M N... 100644 100644 100644 aaa bbb ui/b c.tsx",
+            "1 MM N... 100644 100644 100644 aaa bbb both.rs",
+            "2 R. N... 100644 100644 100644 aaa bbb R100 new name.rs",
+            "old name.rs",
+            "u UU N... 100644 100644 100644 100644 a b c conflict.rs",
+            "? fresh.txt",
+            "",
+        ]
+        .join("\0");
+        let s = parse_status(&text);
+        assert_eq!(s.branch.as_deref(), Some("main"));
+        assert_eq!(s.head.as_deref(), Some("1234567"));
+        assert_eq!(s.upstream.as_deref(), Some("origin/main"));
+        assert_eq!((s.ahead, s.behind), (4, 2));
+        let names = |f: &[GitFile]| {
+            f.iter()
+                .map(|f| format!("{} {}", f.kind, f.path))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&s.staged),
+            ["M crates/a.rs", "M both.rs", "R new name.rs"]
+        );
+        assert_eq!(s.staged[2].old_path.as_deref(), Some("old name.rs"));
+        assert_eq!(
+            names(&s.changed),
+            ["M ui/b c.tsx", "M both.rs", "? fresh.txt"]
+        );
+        assert_eq!(names(&s.conflicted), ["U conflict.rs"]);
+    }
+
+    #[test]
+    fn a_detached_head_or_no_commit_yet_names_no_branch_or_head() {
+        let s = parse_status("# branch.oid (initial)\0# branch.head (detached)\0");
+        assert_eq!((s.branch, s.head), (None, None));
+    }
+
+    #[test]
+    fn numstat_counts_lines_a_binary_file_none_and_a_rename_by_its_new_path() {
+        let counts = numstat("3\t1\ta.rs\0-\t-\timg.png\x005\t0\t\0old.rs\0new.rs\0");
+        assert_eq!(counts["a.rs"], (Some(3), Some(1)));
+        assert_eq!(counts["img.png"], (None, None));
+        assert_eq!(counts["new.rs"], (Some(5), Some(0)));
+    }
+
+    #[test]
+    fn a_diff_is_numbered_by_its_hunks() {
+        let text = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -10,3 +10,4 @@ fn f()\n keep\n-gone\n+came\n+also\n keep2\n\\ No newline at end of file\n";
+        let d = parse_diff(text);
+        let got: Vec<(String, Option<u32>, Option<u32>, String)> = d
+            .lines
+            .into_iter()
+            .map(|l| (l.kind, l.old, l.new, l.text))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("hunk".into(), None, None, "@@ -10,3 +10,4 @@ fn f()".into()),
+                ("ctx".into(), Some(10), Some(10), "keep".into()),
+                ("del".into(), Some(11), None, "gone".into()),
+                ("add".into(), None, Some(11), "came".into()),
+                ("add".into(), None, Some(12), "also".into()),
+                ("ctx".into(), Some(12), Some(13), "keep2".into()),
+            ]
+        );
+        assert!(parse_diff("Binary files a/x and b/x differ\n").binary);
+    }
+
+    #[test]
+    fn a_path_sha_or_branch_that_could_be_an_option_is_refused() {
+        assert!(checked_path("--output=x").is_err());
+        assert!(checked_path("").is_err());
+        assert!(checked_path("src/a b.rs").is_ok());
+        assert!(checked_sha("--all").is_err());
+        assert!(checked_sha("HEAD~1").is_err());
+        assert!(checked_sha("abc1234").is_ok());
+    }
+}

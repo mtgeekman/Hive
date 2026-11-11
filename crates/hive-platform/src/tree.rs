@@ -23,6 +23,13 @@ pub fn prepare(cmd: &mut Command) {
     imp::prepare(cmd);
 }
 
+/// Sets up `cmd` so the short-lived child it spawns (a `git` the git pane runs, item 255) opens no
+/// console window: Hive is a GUI app, so Windows would give each one a window of its own. The
+/// child runs at once, in no tree of Hive's. Replaces any creation flags set on `cmd` before.
+pub fn no_window(cmd: &mut Command) {
+    imp::no_window(cmd);
+}
+
 /// The process tree of one child. Dropping it kills every process in the tree.
 #[derive(Debug)]
 pub struct ProcessTree {
@@ -78,6 +85,10 @@ mod imp {
 
     pub fn prepare(cmd: &mut Command) {
         cmd.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+    }
+
+    pub fn no_window(cmd: &mut Command) {
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
     #[derive(Debug)]
@@ -208,6 +219,8 @@ mod imp {
     use std::process::Command;
 
     pub fn prepare(_cmd: &mut Command) {}
+
+    pub fn no_window(_cmd: &mut Command) {}
 
     #[derive(Debug)]
     pub struct Tree;

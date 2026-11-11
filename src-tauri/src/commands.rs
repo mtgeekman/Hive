@@ -689,6 +689,101 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())
 }
 
+/// The git pane (item 255, pillar 1 and 3 amendments 2026-11-11): every read and act a run of the
+/// user's own git, off the command's thread, in the repository holding a listed project's folder
+/// (`State::git_folder`), never one holding the Claude data directory. Nothing here is open to a
+/// session's tools.
+async fn git_repo(hive: &Hold<'_>, root: String) -> Result<Option<hive_core::git::Repo>, String> {
+    let (folder, data) = hive
+        .with_state(move |state| state.git_folder(&root))
+        .await??;
+    tauri::async_runtime::spawn_blocking(move || hive_core::git::Repo::holding(&folder, &data))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+async fn in_repo<T: Send + 'static>(
+    hive: &Hold<'_>,
+    root: String,
+    work: impl FnOnce(&hive_core::git::Repo) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let repo = git_repo(hive, root)
+        .await?
+        .ok_or("The project's folder is not in a git repository.")?;
+    tauri::async_runtime::spawn_blocking(move || work(&repo))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The repository's status; none when the project's folder is in no repository.
+#[tauri::command]
+pub async fn git_status(
+    hive: Hold<'_>,
+    root: String,
+) -> Result<Option<hive_core::git::GitStatus>, String> {
+    let Some(repo) = git_repo(&hive, root).await? else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || repo.status())
+        .await
+        .map_err(|e| e.to_string())?
+        .map(Some)
+}
+
+/// A changed file's diff: the working tree's, the staged one, or an untracked file whole.
+#[tauri::command]
+pub async fn git_diff(
+    hive: Hold<'_>,
+    root: String,
+    path: String,
+    staged: bool,
+    untracked: bool,
+) -> Result<hive_core::git::GitDiff, String> {
+    in_repo(&hive, root, move |r| r.diff(&path, staged, untracked)).await
+}
+
+#[tauri::command]
+pub async fn git_log(
+    hive: Hold<'_>,
+    root: String,
+) -> Result<Vec<hive_core::git::GitCommit>, String> {
+    in_repo(&hive, root, |r| r.log()).await
+}
+
+#[tauri::command]
+pub async fn git_commit_detail(
+    hive: Hold<'_>,
+    root: String,
+    sha: String,
+) -> Result<hive_core::git::GitCommitDetail, String> {
+    in_repo(&hive, root, move |r| r.commit_detail(&sha)).await
+}
+
+#[tauri::command]
+pub async fn git_commit_diff(
+    hive: Hold<'_>,
+    root: String,
+    sha: String,
+    path: String,
+) -> Result<hive_core::git::GitDiff, String> {
+    in_repo(&hive, root, move |r| r.commit_diff(&sha, &path)).await
+}
+
+#[tauri::command]
+pub async fn git_branches(hive: Hold<'_>, root: String) -> Result<Vec<String>, String> {
+    in_repo(&hive, root, |r| r.branches()).await
+}
+
+/// What the user clicked in the pane; answers what git said.
+#[tauri::command]
+pub async fn git_act(
+    hive: Hold<'_>,
+    root: String,
+    act: hive_core::git::GitAct,
+) -> Result<String, String> {
+    in_repo(&hive, root, move |r| r.act(&act)).await
+}
+
 /// Makes a folder in the project; answers its path.
 #[tauri::command]
 pub async fn make_folder(

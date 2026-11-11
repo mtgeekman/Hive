@@ -1439,6 +1439,65 @@ binary: boolean,
  */
 version: string | null, };
 
+export type GitFile = { 
+/**
+ * Relative to the repository's root, with `/`.
+ */
+path: string, 
+/**
+ * A rename's or a copy's old path.
+ */
+oldPath: string | null, 
+/**
+ * `M` changed, `A` added, `D` deleted, `R` renamed, `C` copied, `T` type changed, `U` in
+ * conflict, `?` untracked.
+ */
+kind: string, 
+/**
+ * Lines added and removed; none for a binary file or an untracked one.
+ */
+added: number | null, removed: number | null, };
+
+export type GitStatus = { root: string, 
+/**
+ * The branch checked out; none when the HEAD is detached.
+ */
+branch: string | null, 
+/**
+ * The commit checked out, shortened; none before the first commit.
+ */
+head: string | null, upstream: string | null, 
+/**
+ * Commits ahead of and behind the upstream, as of the last fetch.
+ */
+ahead: number, behind: number, 
+/**
+ * When the user last fetched (or pulled), from `FETCH_HEAD`'s time; none before the first.
+ */
+fetchedMs: number | null, staged: Array<GitFile>, changed: Array<GitFile>, conflicted: Array<GitFile>, };
+
+export type DiffLine = { 
+/**
+ * `hunk` (an `@@` header), `add`, `del` or `ctx`.
+ */
+kind: string, old: number | null, new: number | null, text: string, };
+
+export type GitDiff = { lines: Array<DiffLine>, binary: boolean, 
+/**
+ * More lines than [`DIFF_LINES_MAX`] were cut.
+ */
+cut: boolean, };
+
+export type GitCommit = { sha: string, short: string, author: string, timeMs: number, subject: string, 
+/**
+ * Branch and tag names on it (`%D`), as git says them.
+ */
+refs: string, };
+
+export type GitCommitDetail = { commit: GitCommit, message: string, files: Array<GitFile>, };
+
+export type GitAct = { "kind": "stage", paths: Array<string>, } | { "kind": "unstage", paths: Array<string>, } | { "kind": "stageAll" } | { "kind": "unstageAll" } | { "kind": "commit", message: string, } | { "kind": "switch", branch: string, } | { "kind": "createBranch", name: string, } | { "kind": "fetch" } | { "kind": "pull" } | { "kind": "push" };
+
 export type Overlay = { messageId: string | null, blocks: Array<OverlayBlock>, };
 
 export type OverlayBlock = { 

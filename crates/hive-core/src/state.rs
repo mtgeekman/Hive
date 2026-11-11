@@ -1116,6 +1116,23 @@ impl State {
             .map_err(|e| format!("Hive cannot write in {root}: {e}"))
     }
 
+    /// The git pane's folder for project folder `root` (item 255, pillar 1 and 3 amendments
+    /// 2026-11-11): refused unless `root` is the folder of a project Hive lists, as the file pane's
+    /// writes are; answers it with the Claude data directory, which the repository must not hold
+    /// (`git::Repo::holding`). git itself runs without the state held.
+    pub fn git_folder(&self, root: &str) -> Result<(PathBuf, PathBuf), String> {
+        let known = self
+            .index
+            .projects
+            .iter()
+            .filter_map(|p| p.path.as_deref())
+            .any(|path| overview::same_path(path) == overview::same_path(root));
+        if !known {
+            return Err(format!("{root} is not the folder of a project Hive lists"));
+        }
+        Ok((PathBuf::from(root), self.root.dir().to_path_buf()))
+    }
+
     /// The key of the project whose folder is `path` (a session's folder), or `path` itself when
     /// no project read so far has it (a new project's first session): what the preview pages are
     /// kept by (Phase 7b.6).

@@ -34,5 +34,5 @@ pub use scheme::{
 pub use shell::{
     ClearLine, SHELL_IDS, Shell, claude_on_path, default_shell, find_on_path, git_root, shells,
 };
-pub use tree::{ProcessTree, prepare};
+pub use tree::{ProcessTree, no_window, prepare};
 pub use window::{BADGE_SIZE, HONEY, badge_pixels, pick_folder, send_to_bottom, set_badge};
