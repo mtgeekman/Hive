@@ -43,6 +43,7 @@ import {
   dollars,
   effortLabel,
   effortLevels,
+  HANDOFF_CHOICE,
   history,
   localChoice,
   MODES,
@@ -160,6 +161,7 @@ export function Composer({ session }: { session: string }) {
   const send = useHive((s) => s.send);
   const interrupt = useHive((s) => s.interrupt);
   const setModel = useHive((s) => s.setModel);
+  const askHandoff = useHive((s) => s.askHandoff);
   const setEffort = useHive((s) => s.setEffort);
   const setMode = useHive((s) => s.setMode);
   const now = useNow();
@@ -473,7 +475,7 @@ export function Composer({ session }: { session: string }) {
   const models = live?.info?.models ?? [];
   // A new session picks Claude or a local server; one started stays on its own (item 259).
   const fresh = draft?.start.kind === "new";
-  const server = sessionServer(servers, fresh, choices?.local ?? null, recordedServer, live?.model ?? facts?.model ?? null);
+  const server = sessionServer(servers, fresh, choices?.local ?? null, live?.local ?? recordedServer, live?.model ?? facts?.model ?? null);
   const model = server ? localChoice(server.id) : (choices?.model ?? "");
   const claudeModels = models.map((m) => (
     <option key={m.value} value={m.value}>
@@ -639,7 +641,7 @@ export function Composer({ session }: { session: string }) {
                 className="composer-select"
                 value={model}
                 disabled={!allowed}
-                onChange={(e) => setModel(session, e.target.value)}
+                onChange={(e) => (e.target.value === HANDOFF_CHOICE ? void askHandoff(session) : setModel(session, e.target.value))}
               >
                 {server && !fresh ? (
                   // On a local server only that server shows: a session's server is fixed for its life.
@@ -665,6 +667,8 @@ export function Composer({ session }: { session: string }) {
                     )}
                   </>
                 )}
+                {/* A started session's model and server are its own; another is a new session (item 262). */}
+                {!fresh && (live || facts) && <option value={HANDOFF_CHOICE}>Continue on another model...</option>}
               </select>
             </Tip>
             <Tip text="How much effort the model puts in">

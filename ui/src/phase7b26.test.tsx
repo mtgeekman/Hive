@@ -5,15 +5,18 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { App } from "./App";
 import { Composer, sessionServer } from "./chat/Composer";
-import { targetFor } from "./chat/live";
+import { HandoffDialog, handoffReply } from "./chat/Handoff";
+import { HANDOFF_PROMPT, targetFor } from "./chat/live";
 import { serverId } from "./chrome/LocalServers";
 import { SettingsPage } from "./chrome/Settings";
 import { spent } from "./chrome/spendLimits";
 import { createFake, type Fake } from "./fake";
-import type { LocalServer } from "./generated/core";
+import type { Item, LocalServer, Target } from "./generated/core";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { previewCovered, useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -195,5 +198,88 @@ describe("item 261: local sessions are not counted in spend", () => {
     act(() => useHive.setState({ live: { a } }));
     const shown = render(<Composer session="a" />);
     expect(shown.container.querySelector(".composer-readout")?.textContent).toContain("$1.50");
+  });
+});
+
+describe("item 262: continue on another model through a handoff", () => {
+  const prompt = (uuid: string, text: string) => ({ id: `line:${uuid}`, pos: 0, time: null, abandoned: false, body: { kind: "prompt", text, attachments: [], queued: false } }) as unknown as Item;
+  const reply = (id: string, ...texts: string[]) =>
+    ({ id: `reply:${id}`, pos: 1, time: null, abandoned: false, body: { kind: "reply", model: null, apiError: null, blocks: texts.map((text) => ({ kind: "text", text })) } }) as unknown as Item;
+
+  test("the handoff is the last reply with text after the prompt Hive sent", () => {
+    const items = [reply("old", "before"), prompt("u", HANDOFF_PROMPT), reply("r1", "Reading the files."), reply("r2", "## Goal", "Ship 7b.26."), reply("r3")];
+    expect(handoffReply(items, "u")).toBe("## Goal\n\nShip 7b.26.");
+    expect(handoffReply(items.slice(0, 2), "u")).toBeNull();
+    expect(handoffReply(items, "other")).toBeNull();
+  });
+
+  test("a started session's picker offers it, and picking it asks the session, changing no model", async () => {
+    withServers([]);
+    act(() => useHive.setState({ facts: { started: { model: "claude-opus-5-5" } } as never }));
+    render(<Composer session="started" />);
+    const picker = screen.getByRole<HTMLSelectElement>("combobox", { name: "Model" });
+    expect([...picker.options].map((o) => o.textContent)).toContain("Continue on another model...");
+    act(() => useHive.getState().newSession("E:/p", "E:/p"));
+    const fresh = Object.keys(useHive.getState().drafts)[0]!;
+    cleanup();
+    render(<Composer session={fresh} />);
+    expect([...screen.getByRole<HTMLSelectElement>("combobox", { name: "Model" }).options].map((o) => o.textContent)).not.toContain("Continue on another model...");
+  });
+
+  test("the reply opens to edit, and Start opens a new session on the model picked with it", async () => {
+    withServers([QWEN]);
+    const targets: Target[] = [];
+    const send = fake.send.bind(fake);
+    fake.send = async (target, message) => {
+      targets.push(target);
+      return send(target, message);
+    };
+    const from = useHive.getState().newSession("E:/p", "E:/p");
+    render(<HandoffDialog />);
+    await act(() => useHive.getState().askHandoff(from));
+    const asked = useHive.getState().handoff!;
+    expect(fake.calls).toContain(`send ${from} new ${HANDOFF_PROMPT}`);
+    expect(screen.getByRole("status").textContent).toContain("writing its handoff");
+    act(() =>
+      useHive.setState({
+        sessions: { ...useHive.getState().sessions, [from]: { items: [prompt(asked.uuid, HANDOFF_PROMPT), reply("r", "Goal: ship.")], more: false, complete: true, loading: false, waiting: false, error: null } },
+      }),
+    );
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Handoff");
+    expect(box.value).toBe("Goal: ship.");
+    fireEvent.change(box, { target: { value: "Goal: ship, edited." } });
+    fireEvent.change(screen.getByLabelText("Continue on"), { target: { value: "local:qwen" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start the new session" }));
+    await waitFor(() => expect(useHive.getState().handoff).toBeNull());
+    const started = targets.at(-1)!;
+    expect(started.session).not.toBe(from);
+    expect(started.start).toEqual({ kind: "new" });
+    expect(started.cwd).toBe("E:/p");
+    expect(started.local).toBe("qwen");
+    expect(fake.calls).toContain(`send ${started.session} new Goal: ship, edited.`);
+  });
+
+  test("a session that cannot be asked says why, and the dialog covers the preview", async () => {
+    fake.send = async () => {
+      throw "This session is live in another window, so Hive did not resume it.";
+    };
+    const from = useHive.getState().newSession("E:/p", "E:/p");
+    render(<HandoffDialog />);
+    await act(() => useHive.getState().askHandoff(from));
+    expect((await screen.findByRole("alert")).textContent).toContain("another window");
+    expect(previewCovered(useHive.getState())).toBe(true);
+  });
+});
+
+describe("item 262 in the window", () => {
+  test("Esc closes the handoff's dialog first", async () => {
+    render(<App />);
+    await findTile("atlas");
+    const from = useHive.getState().newSession("E:/p", "E:/p");
+    await act(() => useHive.getState().askHandoff(from));
+    expect(screen.getByRole("dialog", { name: "Continue on another model" })).toBeDefined();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useHive.getState().handoff).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Continue on another model" })).toBeNull();
   });
 });

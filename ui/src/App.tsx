@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { working } from "./chat/live";
+import { HandoffDialog } from "./chat/Handoff";
 import { Banners } from "./chrome/Banners";
 import { Header } from "./chrome/Header";
 import { SettingsPage } from "./chrome/Settings";
@@ -141,6 +142,9 @@ export function App() {
       } else if (e.key === "Escape" && useHive.getState().linkCard !== null && !paletteOpen && !e.defaultPrevented) {
         // A hive:// link's card sits over every view (item 244).
         useHive.getState().closeLinkCard();
+      } else if (e.key === "Escape" && useHive.getState().handoff !== null && !paletteOpen && !e.defaultPrevented) {
+        // Continue on another model's dialog sits over every view (item 262).
+        useHive.getState().closeHandoff();
       } else if (e.key === "Escape" && useHive.getState().projectDialog !== null && !paletteOpen && !e.defaultPrevented) {
         // A project's Rename or Place dialog sits over every view.
         useHive.getState().closeProjectDialog();
@@ -218,6 +222,7 @@ export function App() {
       {settingsOpen && <SettingsPage />}
       <ImageViewer />
       <ProjectDialog />
+      <HandoffDialog />
       <LinkCard />
       {closeAsked && (
         <div className="dialog-backdrop">

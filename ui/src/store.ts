@@ -8,7 +8,7 @@
 import { create } from "zustand";
 import { canvasId, isCanvas } from "./chat/format";
 import { processUp } from "./focus/ring";
-import { applyChanges, applyDeltas, type Choices, type Draft, localOf, NO_CHOICES, needsYou, onWay, type Picked, targetFor } from "./chat/live";
+import { applyChanges, applyDeltas, type Choices, type Draft, HANDOFF_PROMPT, localOf, NO_CHOICES, needsYou, onWay, type Picked, targetFor } from "./chat/live";
 import {
   type ToolDetail,
   type AttachmentRef,
@@ -806,8 +806,17 @@ export type HiveStore = {
   /** Sets the effort level: on the running process, or for the next start. */
   setEffort(session: string, level: string): void;
   setMode(session: string, mode: string): void;
-  /** A tab for a new session in `project`, run in `cwd`. */
-  newSession(project: string, cwd: string): void;
+  /** A tab for a new session in `project`, run in `cwd`; its id. */
+  newSession(project: string, cwd: string): string;
+  /**
+   * Continue on another model (item 262): the session asked for a handoff, its prompt sent as
+   * `uuid`; the dialog shows the reply to edit. `error` says why there will be none.
+   */
+  handoff: { from: string; uuid: string; error: string | null } | null;
+  askHandoff(session: string): Promise<void>;
+  closeHandoff(): void;
+  /** A new session in `from`'s folder on `model` (a picker's value), `text` its first message. */
+  continueOn(from: string, text: string, model: string): Promise<boolean>;
   /** A tab for a copy of `session` under a new id, run in Hive. */
   fork(session: string): void;
   /** Asks for a folder and opens a new session there; its tile appears once it is written. */
@@ -983,7 +992,7 @@ export function agentsPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean
 export function previewCovered(s: HiveStore): boolean {
   // A quick menu (Commands, the header's More, the terminal's shell picker) drops down over the
   // preview too (the user's report, 2026-11-11).
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null || s.linkCard !== null || s.quickMenu;
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null || s.handoff !== null || s.linkCard !== null || s.quickMenu;
 }
 
 /** A list of the Context breakdown that opens whole (item 184). */
@@ -2880,6 +2889,30 @@ export const useHive = create<HiveStore>()((set, get) => {
         set({ choices: { ...get().choices, [id]: { ...NO_CHOICES, model: defaultModel, effort: defaultEffort, mode: defaultMode } } });
       }
       draftTab(project, id, { project, cwd, start: { kind: "new" } });
+      return id;
+    },
+    handoff: null,
+    async askHandoff(session) {
+      const uuid = crypto.randomUUID();
+      set({ handoff: { from: session, uuid, error: null } });
+      const sent = await get().send(session, HANDOFF_PROMPT, [], false, uuid);
+      if (!sent && get().handoff?.uuid === uuid) {
+        set({ handoff: { from: session, uuid, error: get().error ?? "The session could not be asked for a handoff." } });
+      }
+    },
+    closeHandoff() {
+      set({ handoff: null });
+    },
+    async continueOn(from, text, model) {
+      const project = projectOf(from);
+      const cwd = cwdOf(from);
+      if (project === null || cwd === null) {
+        set({ error: "Hive does not know this session's folder, so it cannot start another there." });
+        return false;
+      }
+      const id = get().newSession(project, cwd);
+      get().setModel(id, model);
+      return get().send(id, text, []);
     },
     fork(session) {
       const project = projectOf(session);
