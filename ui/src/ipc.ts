@@ -157,6 +157,8 @@ export interface Ipc {
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
   /** Stops the running turn. */
   interrupt(session: string): Promise<void>;
+  /** The Windows build Hive runs on, for the terminals (item 257); null off Windows or unknown. */
+  windowsBuild(): Promise<number | null>;
   /** Withdraws a message waiting behind the running turn (item 256): true once withdrawn, false when the turn already took it in. */
   cancelQueued(session: string, message: string): Promise<boolean>;
   /** Send now on a message waiting behind the running turn (item 256): the turn stops and the message is answered at once. */
@@ -436,6 +438,7 @@ export const tauriIpc: Ipc = {
   send: (target, message) => invoke("send", { target, message }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
   interrupt: (session) => invoke("interrupt", { session }),
+  windowsBuild: () => invoke("windows_build"),
   cancelQueued: (session, message) => invoke("cancel_queued", { session, message }),
   sendNow: (session, message) => invoke("send_now", { session, message }),
   setModel: (session, model) => invoke("set_model", { session, model }),

@@ -254,6 +254,12 @@ pub async fn open_skill(
         .await?
 }
 
+/// The Windows build Hive runs on, for the terminals' xterm.js (item 257): `None` off Windows.
+#[tauri::command]
+pub fn windows_build() -> Option<u32> {
+    hive_platform::windows_build()
+}
+
 /// The programs on PATH, by name (item 232): listed once, and again after a miss at most once a
 /// minute. Listing reads folders, so it runs off the command's thread.
 #[tauri::command]

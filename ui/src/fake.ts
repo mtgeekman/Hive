@@ -799,6 +799,9 @@ export function createFake(options: FakeOptions = {}): Fake {
     answer: live.answer,
     interrupt: live.interrupt,
     cancelQueued: live.cancelQueued,
+    async windowsBuild() {
+      return 26200;
+    },
     sendNow: live.sendNow,
     setModel: live.setModel,
     setEffort: live.setEffort,

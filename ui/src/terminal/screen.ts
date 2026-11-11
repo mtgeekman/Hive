@@ -7,7 +7,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal } from "@xterm/xterm";
+import { type IWindowsPty, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { Screen } from "./terminals";
 
@@ -46,7 +46,7 @@ function webgl2(): boolean {
   return context !== null;
 }
 
-export async function makeScreen(openLink: (url: string) => void): Promise<Screen> {
+export async function makeScreen(openLink: (url: string) => void, pty?: IWindowsPty): Promise<Screen> {
   // xterm measures its cells when it opens: the bundled face must be ready by then.
   await document.fonts.load(`${FONT_SIZE}px "IBM Plex Mono"`);
   const term = new Terminal({
@@ -56,6 +56,8 @@ export async function makeScreen(openLink: (url: string) => void): Promise<Scree
     scrollback: 5000,
     cursorBlink: true,
     allowProposedApi: false,
+    // The ConPTY the shell runs on, so a resize does not draw lines twice (item 257).
+    ...(pty ? { windowsPty: pty } : {}),
   });
   const fit = new FitAddon();
   term.loadAddon(fit);

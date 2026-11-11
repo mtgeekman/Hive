@@ -189,6 +189,7 @@ fn main() {
                 commands::open_skill,
                 commands::task_output,
                 commands::path_programs,
+                commands::windows_build,
                 commands::set_mode,
                 commands::stop_session,
                 commands::whereabouts,

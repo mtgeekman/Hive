@@ -39,7 +39,29 @@ export type ScreenMaker = (openLink: (url: string) => void) => Promise<Screen>;
 
 export const NO_WEBGL = "This window cannot draw the terminal: it needs WebGL, which is turned off or not available.";
 
-let maker: ScreenMaker = async (openLink) => (await import("./screen")).makeScreen(openLink);
+let maker: ScreenMaker = async (openLink) => (await import("./screen")).makeScreen(openLink, await ptyHost());
+
+/**
+ * What xterm.js is told of the pty it draws (its `windowsPty`, item 257): on Windows a terminal's
+ * shell runs on a ConPTY (portable-pty), which redraws its screen itself when the dock is
+ * resized; told so, xterm.js leaves rows a resize adds empty rather than drawing lines from the
+ * scrollback into them, which ConPTY's redraw then drew again (the user's report, 2026-11-10).
+ * Reflow is ConPTY's own from build 21376 on, which xterm.js reads from the build. Off Windows,
+ * or with the build unknown, nothing.
+ */
+export function windowsPty(build: number | null): { backend: "conpty"; buildNumber: number } | undefined {
+  return build === null ? undefined : { backend: "conpty", buildNumber: build };
+}
+
+let pty: Promise<ReturnType<typeof windowsPty>> | null = null;
+
+/** The pty's word for xterm.js, asked once: a failure is no word (the terminal still draws). */
+function ptyHost(): Promise<ReturnType<typeof windowsPty>> {
+  pty ??= ipc()
+    .windowsBuild()
+    .then(windowsPty, () => undefined);
+  return pty;
+}
 
 /** Swaps in another screen maker (tests: jsdom has no WebGL). */
 export function setScreenMaker(next: ScreenMaker): void {
