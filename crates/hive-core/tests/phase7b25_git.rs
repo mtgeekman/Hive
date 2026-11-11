@@ -266,3 +266,85 @@ fn push_makes_the_upstream_fetch_counts_and_pull_fast_forwards_only() {
     assert!(r.act(&GitAct::Pull).is_err(), "fast-forward only");
     assert_eq!(r.log().unwrap()[0].subject, "mine");
 }
+
+/// Tags (decided 2026-11-11): annotated with a message or lightweight, on the commit checked out,
+/// listed newest first; one pushed to origin by name; a name git refuses, refused.
+#[test]
+fn tags_are_made_listed_and_pushed_one_by_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let origin = tmp.path().join("origin.git");
+    fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "-q", "--bare", "-b", "main"]);
+    let mine = tmp.path().join("mine");
+    repo(&mine, true);
+    git(
+        &mine,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    let r = open(&mine, tmp.path());
+    r.act(&GitAct::Push).unwrap();
+    r.act(&GitAct::Tag {
+        name: "v0.1.0".into(),
+        message: Some("First release\n\nNotes.".into()),
+    })
+    .unwrap();
+    r.act(&GitAct::Tag {
+        name: "light".into(),
+        message: None,
+    })
+    .unwrap();
+    let tags = r.tags().unwrap();
+    let head = r.status().unwrap().head.unwrap();
+    let mut seen: Vec<(String, bool, String)> = tags
+        .iter()
+        .map(|t| (t.name.clone(), t.annotated, t.subject.clone()))
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            ("light".into(), false, "first".into()),
+            ("v0.1.0".into(), true, "First release".into())
+        ]
+    );
+    assert!(
+        tags.iter()
+            .all(|t| head.starts_with(&t.commit) || t.commit.starts_with(&head)),
+        "{tags:?}"
+    );
+    assert!(
+        r.act(&GitAct::Tag {
+            name: "v0.1.1".into(),
+            message: Some("  ".into())
+        })
+        .is_err()
+    );
+    for bad in ["-x", "a..b", "with space", ""] {
+        assert!(
+            r.act(&GitAct::Tag {
+                name: bad.into(),
+                message: None
+            })
+            .is_err(),
+            "{bad}"
+        );
+    }
+    // Push sends no tags; Push tag sends that one only.
+    let on_origin = || {
+        let out = Command::new("git")
+            .current_dir(&origin)
+            .args(["tag", "--list"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert!(on_origin().is_empty());
+    r.act(&GitAct::PushTag {
+        name: "v0.1.0".into(),
+    })
+    .unwrap();
+    assert_eq!(on_origin(), ["v0.1.0"]);
+}

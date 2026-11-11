@@ -12,7 +12,7 @@
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useNow } from "../clock";
 import { Tip } from "../chrome/Tip";
-import type { GitAct, GitCommit, GitCommitDetail, GitDiff, GitFile, GitStatus } from "../generated/core";
+import type { GitAct, GitCommit, GitCommitDetail, GitDiff, GitFile, GitStatus, GitTag } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { GIT_WIDTH_DEFAULT, useHive } from "../store";
 
@@ -20,6 +20,7 @@ import { GIT_WIDTH_DEFAULT, useHive } from "../store";
 type Shown =
   | { kind: "changes" }
   | { kind: "history" }
+  | { kind: "tags" }
   | { kind: "diff"; file: GitFile; staged: boolean }
   | { kind: "commitDiff"; sha: string; file: GitFile };
 
@@ -249,6 +250,9 @@ export function GitPane({ project, root }: { project: string; root: string }) {
               <button type="button" role="tab" aria-selected={shown.kind === "history"} onClick={() => setShown({ kind: "history" })}>
                 History
               </button>
+              <button type="button" role="tab" aria-selected={shown.kind === "tags"} onClick={() => setShown({ kind: "tags" })}>
+                Tags
+              </button>
             </div>
             {shown.kind === "changes" ? (
               <Changes
@@ -259,6 +263,8 @@ export function GitPane({ project, root }: { project: string; root: string }) {
                 onOpen={(file, staged) => setShown({ kind: "diff", file, staged })}
                 onAct={act}
               />
+            ) : shown.kind === "tags" ? (
+              <Tags root={root} head={status.head} busy={busy !== null} onAct={act} />
             ) : (
               <History root={root} onOpen={(sha, file) => setShown({ kind: "commitDiff", sha, file })} />
             )}
@@ -497,6 +503,91 @@ function History({ root, onOpen }: { root: string; onOpen: (sha: string, file: G
             <FileRow key={f.path} file={f} staged={false} busy={false} onOpen={() => onOpen(detail.commit.sha, f)} onAct={null} />
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The Tags tab (decided with the user 2026-11-11): the tags, newest first, each with its own Push
+ * (that one tag to origin; Push in the header sends no tags), and a form tagging the commit checked
+ * out, annotated with a message or lightweight. Whether origin has a tag is not known without asking
+ * it, so every tag offers Push; git says when there was nothing to send.
+ */
+function Tags({ root, head, busy, onAct }: { root: string; head: string | null; busy: boolean; onAct: (act: GitAct, doing: string) => Promise<boolean> }) {
+  const [tags, setTags] = useState<GitTag[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [annotated, setAnnotated] = useState(true);
+  const [message, setMessage] = useState("");
+  const [reads, setReads] = useState(0);
+  useEffect(() => {
+    let current = true;
+    ipc()
+      .gitTags(root)
+      .then(
+        (t) => current && setTags(t),
+        (e: unknown) => current && setProblem(errorText(e)),
+      );
+    return () => {
+      current = false;
+    };
+  }, [root, reads]);
+  const ready = name.trim() !== "" && (!annotated || message.trim() !== "") && head !== null;
+  return (
+    <div className="git-tags">
+      <form
+        className="git-tag-form"
+        aria-label="New tag"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const tag = name.trim();
+          if (await onAct({ kind: "tag", name: tag, message: annotated ? message : null }, `Tagging ${head} as ${tag}…`)) {
+            setName("");
+            setMessage("");
+          }
+          setReads((n) => n + 1);
+        }}
+      >
+        <div className="git-tag-row">
+          <input aria-label="Tag name" placeholder="v1.2.3" value={name} onChange={(e) => setName(e.target.value)} />
+          <label className="git-check">
+            <input type="checkbox" checked={annotated} onChange={(e) => setAnnotated(e.target.checked)} />
+            Annotated
+          </label>
+          <button type="submit" className="button accent" disabled={busy || !ready}>
+            Tag {head ?? "HEAD"}
+          </button>
+        </div>
+        {annotated && (
+          <label className="git-tag-message">
+            <span>Tag message</span>
+            <textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} />
+          </label>
+        )}
+        {head === null && <span className="git-note">Make a first commit to tag it.</span>}
+      </form>
+      {problem ? (
+        <p className="git-empty" role="alert">{problem}</p>
+      ) : !tags ? (
+        <p className="git-empty">Reading the tags…</p>
+      ) : tags.length === 0 ? (
+        <p className="git-empty">No tags yet.</p>
+      ) : (
+        <ul className="git-tag-list" aria-label="Tags">
+          {tags.map((t) => (
+            <li key={t.name}>
+              <span className="git-tag-name">{t.name}</span>
+              <span className="git-sha">{t.commit}</span>
+              <span className="git-subject" title={t.subject}>
+                {t.annotated ? t.subject : `${t.subject} · lightweight`}
+              </span>
+              <button type="button" className="button" aria-label={`Push tag ${t.name}`} disabled={busy} onClick={() => void onAct({ kind: "pushTag", name: t.name }, `Pushing ${t.name}…`)}>
+                Push
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

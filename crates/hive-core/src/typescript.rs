@@ -163,6 +163,7 @@ pub fn typescript() -> String {
         crate::git::GitDiff::decl(&cfg),
         crate::git::GitCommit::decl(&cfg),
         crate::git::GitCommitDetail::decl(&cfg),
+        crate::git::GitTag::decl(&cfg),
         crate::git::GitAct::decl(&cfg),
         Overlay::decl(&cfg),
         OverlayBlock::decl(&cfg),

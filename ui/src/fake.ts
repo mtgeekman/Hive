@@ -12,6 +12,7 @@ import type {
   GitCommitDetail,
   GitFile,
   GitStatus,
+  GitTag,
   Followed,
   LinePlace,
   PeriodSpend,
@@ -161,7 +162,7 @@ export type Fake = Ipc & {
   /** The programs on PATH pathPrograms answers (item 232). */
   programs: string[];
   /** The git pane's repository (item 255): its status, history and branches; null for a folder in none. */
-  git: { status: GitStatus | null; log: GitCommit[]; details: Record<string, GitCommitDetail>; branches: string[]; fail: string | null };
+  git: { status: GitStatus | null; log: GitCommit[]; details: Record<string, GitCommitDetail>; branches: string[]; tags: GitTag[]; fail: string | null };
   /** The two CLAUDE.md files by which they are; a missing one has `version` null. */
   claudeMd: Record<ClaudeMdKind, ClaudeMd>;
   /** The user accepted a session's change to a CLAUDE.md, as the shell says so. */
@@ -1127,6 +1128,10 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`gitCommitDiff ${sha} ${path}`);
       return { lines: [{ kind: "add", old: null, new: 1, text: `in ${sha}` }], binary: false, cut: false };
     },
+    async gitTags() {
+      fake.calls.push("gitTags");
+      return structuredClone(fake.git.tags);
+    },
     async gitBranches(root) {
       fake.calls.push(`gitBranches ${root}`);
       return [...fake.git.branches];
@@ -1183,6 +1188,14 @@ export function createFake(options: FakeOptions = {}): Fake {
           if (!st.upstream) st.upstream = `origin/${st.branch}`;
           st.ahead = 0;
           return "To origin";
+        case "tag": {
+          if (fake.git.tags.some((t) => t.name === act.name)) throw `fatal: tag '${act.name}' already exists`;
+          const subject = act.message === null ? (fake.git.log[0]?.subject ?? "") : act.message.split("\n")[0]!;
+          fake.git.tags.unshift({ name: act.name, commit: st.head ?? "", annotated: act.message !== null, subject, timeMs: now });
+          return "";
+        }
+        case "pushTag":
+          return ` * [new tag]         ${act.name} -> ${act.name}`;
       }
     },
     async pathPrograms(missed) {
@@ -1969,6 +1982,10 @@ function fakeGit(now: number): Fake["git"] {
     log,
     details,
     branches: ["feature/git-pane", "main"],
+    tags: [
+      { name: "v0.10.2", commit: "57942b5", annotated: true, subject: "Hive 0.10.2 gives each project its own side pane", timeMs: now - 3_600_000 },
+      { name: "v0.10.1", commit: "67e0469", annotated: true, subject: "Hive 0.10.1 fixes two things", timeMs: now - 86_400_000 },
+    ],
     fail: null,
   };
 }

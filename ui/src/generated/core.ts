@@ -1496,7 +1496,21 @@ refs: string, };
 
 export type GitCommitDetail = { commit: GitCommit, message: string, files: Array<GitFile>, };
 
-export type GitAct = { "kind": "stage", paths: Array<string>, } | { "kind": "unstage", paths: Array<string>, } | { "kind": "stageAll" } | { "kind": "unstageAll" } | { "kind": "commit", message: string, } | { "kind": "switch", branch: string, } | { "kind": "createBranch", name: string, } | { "kind": "fetch" } | { "kind": "pull" } | { "kind": "push" };
+export type GitTag = { name: string, 
+/**
+ * The tagged commit, shortened.
+ */
+commit: string, annotated: boolean, 
+/**
+ * An annotated tag's message's first line; a lightweight one's commit's subject.
+ */
+subject: string, 
+/**
+ * When the tag (annotated) or its commit (lightweight) was made.
+ */
+timeMs: number, };
+
+export type GitAct = { "kind": "stage", paths: Array<string>, } | { "kind": "unstage", paths: Array<string>, } | { "kind": "stageAll" } | { "kind": "unstageAll" } | { "kind": "commit", message: string, } | { "kind": "switch", branch: string, } | { "kind": "createBranch", name: string, } | { "kind": "fetch" } | { "kind": "pull" } | { "kind": "push" } | { "kind": "tag", name: string, message: string | null, } | { "kind": "pushTag", name: string, };
 
 export type Overlay = { messageId: string | null, blocks: Array<OverlayBlock>, };
 

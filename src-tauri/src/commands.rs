@@ -774,6 +774,12 @@ pub async fn git_branches(hive: Hold<'_>, root: String) -> Result<Vec<String>, S
     in_repo(&hive, root, |r| r.branches()).await
 }
 
+/// The tags, newest first (the Tags tab, 2026-11-11).
+#[tauri::command]
+pub async fn git_tags(hive: Hold<'_>, root: String) -> Result<Vec<hive_core::git::GitTag>, String> {
+    in_repo(&hive, root, |r| r.tags()).await
+}
+
 /// What the user clicked in the pane; answers what git said.
 #[tauri::command]
 pub async fn git_act(

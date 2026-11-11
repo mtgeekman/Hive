@@ -110,20 +110,54 @@ pub struct GitCommitDetail {
     pub files: Vec<GitFile>,
 }
 
+/// A tag, as the Tags tab lists it (decided with the user 2026-11-11). Whether origin has it is not
+/// known without asking origin, a network call the user did not make, so it is not said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitTag {
+    pub name: String,
+    /// The tagged commit, shortened.
+    pub commit: String,
+    pub annotated: bool,
+    /// An annotated tag's message's first line; a lightweight one's commit's subject.
+    pub subject: String,
+    /// When the tag (annotated) or its commit (lightweight) was made.
+    pub time_ms: u64,
+}
+
 /// What the user clicked in the pane.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum GitAct {
-    Stage { paths: Vec<String> },
-    Unstage { paths: Vec<String> },
+    Stage {
+        paths: Vec<String>,
+    },
+    Unstage {
+        paths: Vec<String>,
+    },
     StageAll,
     UnstageAll,
-    Commit { message: String },
-    Switch { branch: String },
-    CreateBranch { name: String },
+    Commit {
+        message: String,
+    },
+    Switch {
+        branch: String,
+    },
+    CreateBranch {
+        name: String,
+    },
     Fetch,
     Pull,
     Push,
+    /// Tags the commit checked out: annotated with `message`, or lightweight without one.
+    Tag {
+        name: String,
+        message: Option<String>,
+    },
+    /// Pushes one tag to origin (`git push origin refs/tags/<name>`); Push sends no tags.
+    PushTag {
+        name: String,
+    },
 }
 
 /// A run of `git`, as it ended.
@@ -380,6 +414,37 @@ impl Repo {
             .collect())
     }
 
+    /// The tags, newest first.
+    pub fn tags(&self) -> Result<Vec<GitTag>, String> {
+        let text = self.read(&[
+            "for-each-ref",
+            "--sort=-creatordate",
+            "--format=%(refname:short)%1f%(objecttype)%1f%(objectname:short)%1f%(*objectname:short)%1f%(creatordate:unix)%1f%(contents:subject)%1e",
+            "refs/tags",
+        ])?;
+        Ok(text
+            .split('\u{1e}')
+            .filter_map(|record| {
+                let mut f = record.trim_start_matches('\n').split('\u{1f}');
+                let name = f.next()?.trim();
+                if name.is_empty() {
+                    return None;
+                }
+                let annotated = f.next()? == "tag";
+                let own = f.next()?;
+                let target = f.next()?;
+                let time = f.next()?.trim().parse::<u64>().unwrap_or(0) * 1000;
+                Some(GitTag {
+                    name: name.to_owned(),
+                    commit: if annotated { target } else { own }.to_owned(),
+                    annotated,
+                    subject: f.next().unwrap_or_default().trim().to_owned(),
+                    time_ms: time,
+                })
+            })
+            .collect())
+    }
+
     /// Does what the user clicked; answers what git said.
     pub fn act(&self, act: &GitAct) -> Result<String, String> {
         let done = match act {
@@ -405,6 +470,20 @@ impl Repo {
             GitAct::Switch { branch } => self.run(&["switch", checked_branch(self, branch)?])?,
             GitAct::CreateBranch { name } => {
                 self.run(&["switch", "-c", checked_branch(self, name)?])?
+            }
+            GitAct::Tag { name, message } => {
+                let name = checked_tag(self, name)?;
+                match message {
+                    Some(message) if message.trim().is_empty() => {
+                        return Err("An annotated tag needs a message.".into());
+                    }
+                    Some(message) => self.run(&["tag", "-a", name, "-m", message])?,
+                    None => self.run(&["tag", name])?,
+                }
+            }
+            GitAct::PushTag { name } => {
+                let refspec = format!("refs/tags/{}", checked_tag(self, name)?);
+                self.run(&["push", "origin", &refspec])?
             }
             GitAct::Fetch => self.run(&["fetch"])?,
             GitAct::Pull => self.run(&["pull", "--ff-only"])?,
@@ -477,6 +556,20 @@ fn checked_branch<'a>(repo: &Repo, name: &'a str) -> Result<&'a str, String> {
         Ok(name)
     } else {
         Err(format!("\"{name}\" is not a branch name git takes"))
+    }
+}
+
+/// A tag name git accepts, never an option.
+fn checked_tag<'a>(repo: &Repo, name: &'a str) -> Result<&'a str, String> {
+    if name.is_empty() || name.starts_with('-') {
+        return Err(format!("\"{name}\" is not a tag name"));
+    }
+    let full = format!("refs/tags/{name}");
+    let done = repo.run(&["check-ref-format", &full])?;
+    if done.ok {
+        Ok(name)
+    } else {
+        Err(format!("\"{name}\" is not a tag name git takes"))
     }
 }
 

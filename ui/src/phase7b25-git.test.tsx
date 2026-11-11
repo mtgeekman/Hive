@@ -156,3 +156,45 @@ describe("the git pane beside the terminal", () => {
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
 });
+
+describe("the Tags tab", () => {
+  test("lists the tags, each with its own Push, and Push in the header sends none", async () => {
+    await opened();
+    fireEvent.click(within(pane()).getByRole("tab", { name: "Tags" }));
+    const list = await within(pane()).findByRole("list", { name: "Tags" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.querySelector(".git-tag-name")?.textContent)).toEqual(["v0.10.2", "v0.10.1"]);
+    fireEvent.click(within(list).getByRole("button", { name: "Push tag v0.10.1" }));
+    await waitFor(() => expect(acts()).toEqual(["gitAct pushTag v0.10.1"]));
+    expect(await within(pane()).findByText(/new tag/)).toBeTruthy();
+  });
+
+  test("tags the commit checked out, annotated with a message or lightweight", async () => {
+    await opened();
+    fireEvent.click(within(pane()).getByRole("tab", { name: "Tags" }));
+    const form = await within(pane()).findByRole("form", { name: "New tag" });
+    const tag = within(form).getByRole("button", { name: "Tag 57942b5" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Tag name" }), { target: { value: "v0.11.0" } });
+    // Annotated by default: no message, no tag.
+    expect((tag as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(form).getByRole("textbox", { name: "Tag message" }), { target: { value: "Hive 0.11.0" } });
+    fireEvent.click(tag);
+    await waitFor(() => expect(fake.git.tags[0]).toMatchObject({ name: "v0.11.0", annotated: true, subject: "Hive 0.11.0" }));
+    await within(within(pane()).getByRole("list", { name: "Tags" })).findByText("v0.11.0");
+    // Lightweight: a name is enough.
+    fireEvent.click(within(form).getByRole("checkbox", { name: "Annotated" }));
+    expect(within(form).queryByRole("textbox", { name: "Tag message" })).toBeNull();
+    fireEvent.change(within(form).getByRole("textbox", { name: "Tag name" }), { target: { value: "checkpoint" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Tag 57942b5" }));
+    await waitFor(() => expect(fake.git.tags.find((t) => t.name === "checkpoint")?.annotated).toBe(false));
+  });
+
+  test("a tag git refuses says why", async () => {
+    await opened();
+    fireEvent.click(within(pane()).getByRole("tab", { name: "Tags" }));
+    const form = await within(pane()).findByRole("form", { name: "New tag" });
+    fireEvent.click(within(form).getByRole("checkbox", { name: "Annotated" }));
+    fireEvent.change(within(form).getByRole("textbox", { name: "Tag name" }), { target: { value: "v0.10.2" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Tag 57942b5" }));
+    expect((await within(pane()).findByRole("alert")).textContent).toContain("already exists");
+  });
+});

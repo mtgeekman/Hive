@@ -196,6 +196,7 @@ fn main() {
                 commands::git_commit_detail,
                 commands::git_commit_diff,
                 commands::git_branches,
+                commands::git_tags,
                 commands::git_act,
                 commands::set_mode,
                 commands::stop_session,

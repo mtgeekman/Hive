@@ -10,6 +10,7 @@ import type {
   GitCommitDetail,
   GitDiff,
   GitStatus,
+  GitTag,
   CallRecord,
   Cell,
   Change,
@@ -131,6 +132,7 @@ export interface Ipc {
   gitCommitDetail(root: string, sha: string): Promise<GitCommitDetail>;
   gitCommitDiff(root: string, sha: string, path: string): Promise<GitDiff>;
   gitBranches(root: string): Promise<string[]>;
+  gitTags(root: string): Promise<GitTag[]>;
   /** What the user clicked; answers what git said. */
   gitAct(root: string, act: GitAct): Promise<string>;
   /** What Hive remembers across restarts. */
@@ -439,6 +441,7 @@ export const tauriIpc: Ipc = {
   gitCommitDetail: (root, sha) => invoke("git_commit_detail", { root, sha }),
   gitCommitDiff: (root, sha, path) => invoke("git_commit_diff", { root, sha, path }),
   gitBranches: (root) => invoke("git_branches", { root }),
+  gitTags: (root) => invoke("git_tags", { root }),
   gitAct: (root, act) => invoke("git_act", { root, act }),
   settings: () => invoke("settings"),
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),
