@@ -22,6 +22,7 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 - **Side jobs** (subagents and skills) listed beside the conversation, each opening to show what it did, also from its row in the conversation; a background shell's output opens from its row.
 - **Resume or fork** any session, and pick the model, effort and permission mode from the message box. New sessions start on the model, effort and permission mode you set in Settings, and a resumed session comes back in the mode it last ran in.
 - **Search the whole session** with `Ctrl+F`, not only the rows on screen, even in transcripts hundreds of megabytes long.
+- **A message sent while Claude works** waits behind the turn, and you can **Edit** it (it comes back to the box), **Cancel** it, or **Send now**, which stops what Claude is doing and answers it at once.
 - **Attachments**: drop or paste files and images on the message box, each image shown as itself. A long paste becomes an attachment you can open again from the conversation.
 - **A time on every message and tool call**, with the date when it isn't today.
 - **Your plan's usage limits** in the top bar, and a breakdown of what fills the context, each list of skills, memory files, MCP tools and agents a click from its whole, with a filter. Past a context size you set, Hive suggests Compact.
@@ -53,6 +54,7 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 ### And also
 
 - **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. A tab can run PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have, and a project's command can say which shell it needs. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
+- **A git pane beside the terminal**, run by your own `git`: the branch (switch or make one), Fetch, Pull and Push with how far ahead and behind you are, your changes to stage and commit, each file's diff, the history, and tags to make and push one at a time. It folds to a strip while the terminal keeps the dock, and the folded dock still shows the branch and how much changed.
 - **Run on a code block** in a reply, including a plain one whose lines are all commands on your PATH: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
 - **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, so you can watch several side by side. A subagent a session picks up again with SendMessage shows as running again.
 - **hive:// links**: a link to a session, such as a session-search hit, opens it in Hive at its line, once you turn the links on in Settings. A second start of Hive brings the running one forward.
@@ -60,8 +62,8 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 - **Clean up old sessions**: move one, or all those older than a month, to the Recycle Bin, where you can restore them.
 - **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known. A review run as a forked skill shows its findings under its row, a click away, and its run as it goes.
 - **A file browser** in the right panel: a Markdown file opens formatted, and a right click opens a file or folder in Explorer, copies its path, or makes a folder, renames, moves or deletes it (to the Recycle Bin). A text file can be edited and saved there, and an edit you have not saved waits for you.
-- **Spend per project**, a **daily goal** on the 7-day limit, and **spend limits** for a day, a week or a month when you log in with an API key or an enterprise account.
-- **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. Sites other than your own machine need your approval on a card.
+- **Spend per project**, a **daily goal** on the 7-day limit, and **spend limits** for a day, a week or a month when you log in with an API key or an enterprise account. They count what the CLI recorded in this machine's sessions, so your account's own figure can be higher.
+- **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. It opens web pages and files, on your drives or a network share. Sites other than your own machine, and files outside a session's project folder, need your approval on a card; Claude Code's own data folder is closed to sessions. Each project keeps its preview and Active agents pane open or closed as you left them.
 - **Project notes, a wiki link and a repository link**, which sessions can read, and can change only if you accept. Hive can fill the repository link from the folder's git origin.
 - **Remote Control** for a session Hive runs, so you can carry on from your phone. A permission you answer there clears from Hive at once.
 - **A settings page** in sections, with a search, for the conversation's font, size, width and background, the terminal's key and shell, and more.
@@ -69,9 +71,9 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 ## How it treats your data
 
 - **The CLI is the engine.** Hive never touches the agent loop, tools or context. It never writes Claude Code's transcripts, settings or permission rules: the CLI does every such write, and a test checks that Hive leaves those files unchanged.
-- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are six exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own. Clean up moves a session's files to the Recycle Bin, never while it is running. And turning on hive:// links in Settings writes the `hive` scheme's key for you in the registry (`HKCU\Software\Classes\hive`), which turning them off takes away. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved.
+- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are seven exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own. Clean up moves a session's files to the Recycle Bin, never while it is running. And turning on hive:// links in Settings writes the `hive` scheme's key for you in the registry (`HKCU\Software\Classes\hive`), which turning them off takes away. And the git pane's buttons (stage, commit, switch or make a branch, make a tag, pull) run your own `git` in the project's repository, never one inside or holding Claude Code's folder. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved.
 - **Sessions say they're Hive's.** On a claude.ai login, Hive starts `claude` with `CLAUDE_CODE_ENTRYPOINT=hive`, in place of the CLI's default `sdk-cli`. In one test on one account, `sdk-cli` used about 1.5x as much of the 5-hour limit per token. Anthropic hasn't explained that gap, so it may not last. Any other login keeps the default.
-- **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do. A page you open in the preview pane is your own browsing.
+- **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do. A page you open in the preview pane is your own browsing. The git pane's Fetch, Pull and Push run your own `git` against origin, only when you click them.
 - **Switching views costs nothing.** Changing view or project never starts or stops a process, and never parses an already read transcript again.
 
 ## Performance
@@ -80,9 +82,9 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 493 ms | 800 ms |
-| Switching view | 38 ms | 50 ms |
-| Opening a session, to its newest row | 113 ms | 300 ms |
+| Launch to interactive | 504 ms | 800 ms |
+| Switching view | 41 ms | 50 ms |
+| Opening a session, to its newest row | 138 ms | 300 ms |
 | Memory with 10 sessions open | 212 MB | 400 MB |
 
 ## Getting started

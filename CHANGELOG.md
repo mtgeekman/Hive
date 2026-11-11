@@ -3,6 +3,29 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.11.0 (2026-11-11)
+
+Hive 0.11.0 adds a git pane beside the terminal, opens files in the preview, and lets you edit, cancel or send now a message waiting behind a turn.
+
+- **A git pane beside the terminal:** your own `git`, in the project's repository: the branch (switch or make one), Fetch, Pull (fast-forward only) and Push with how far ahead and behind you are, your changes to stage and commit, each file's diff, the history, and a Tags tab to make a tag (annotated or lightweight) and push one at a time. It folds to a strip while the terminal keeps the dock; the folded dock opens on a click anywhere on its bar and shows the branch and how much changed
+- **Files in the preview:** type a path such as `F:\jobs\page.html`, or follow a link to one, and it opens in the preview, on your drives or a network share. A session opens files in its own project folder at once, asks you on a card for any other folder, and never reaches Claude Code's own data folder
+- **A message waiting behind a turn:** Edit puts it back in the box above what you were typing, Cancel withdraws it, and Send now stops what Claude is doing and answers it at once
+- **Spend that adds up:** Hive now lets each Claude process finish when it closes, so the process records what it spent; before, closing Hive cut that off. The spend limits say they count this machine's sessions, so an account's own figure can be higher
+- **A forked skill's tab** in Active agents follows the skill as it works
+- **The terminal** no longer repeats lines when you resize the dock
+- **The Commands menu** and the header's More menu no longer open behind a page in the preview
+- **Claude Code 2.1.321 and 2.1.322** are tested versions
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, and the git pane's buttons.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321 and 2.1.322, and shows a banner on any other version.
+
 ## 0.10.2 (2026-11-09)
 
 Hive 0.10.2 gives each project its own side pane and is tested on Claude Code 2.1.321.
