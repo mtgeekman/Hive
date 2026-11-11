@@ -198,3 +198,36 @@ describe("the Tags tab", () => {
     expect((await within(pane()).findByRole("alert")).textContent).toContain("already exists");
   });
 });
+
+describe("the folded dock (the user's ask, 2026-11-11)", () => {
+  async function folded() {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    expect(useHive.getState().dockOpen).toBe(false);
+  }
+
+  test("a click anywhere on its bar opens it", async () => {
+    await folded();
+    fireEvent.click(dock().querySelector(".terminal-where")!);
+    expect(useHive.getState().dockOpen).toBe(true);
+    await within(pane()).findByRole("button", { name: "main" });
+  });
+
+  test("says the git pane is there, and its word opens the dock with the pane shown", async () => {
+    await folded();
+    useHive.getState().setGitHidden("E:\\dev\\cinder", true);
+    const open = await within(dock()).findByRole("button", { name: "Open git: main ↑2 ↓1, 3 changes" });
+    expect(open.textContent).toBe("Gitmain ↑2 ↓13 changes");
+    fireEvent.click(open);
+    expect(useHive.getState().dockOpen).toBe(true);
+    await within(pane()).findByRole("button", { name: "main" });
+  });
+
+  test("a folder in no repository has no git word", async () => {
+    fake.git.status = null;
+    await folded();
+    await waitFor(() => expect(fake.calls.some((c) => c.startsWith("gitStatus"))).toBe(true));
+    expect(within(dock()).queryByRole("button", { name: /Open git/ })).toBeNull();
+  });
+});

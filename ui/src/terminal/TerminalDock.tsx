@@ -14,7 +14,7 @@ import { Tip } from "../chrome/Tip";
 import type { TerminalInfo } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { DOCK_MIN, projectFolder, projectName, shellOfTab, shellShort, shellToStart, TERM_TABS_MAX, termTabsOf, useHive } from "../store";
-import { GitPane, GitStrip } from "./GitPane";
+import { GitPane, GitStrip, GitSummary } from "./GitPane";
 import { keyLabel, terminalKey } from "./shortcut";
 import { attach, fit, focus, forget, hide, NO_WEBGL, run as runLine, show, start } from "./terminals";
 import "./terminal.css";
@@ -322,7 +322,9 @@ export function TerminalDock({ project }: { project: string }) {
           onPointerDown={onResizeStart}
         />
       )}
-      <header className="terminal-bar">
+      {/* Folded, the whole bar opens the dock (the user's ask, 2026-11-11); the Terminal button stays
+          its keyboard way in. */}
+      <header className={`terminal-bar${open ? "" : " folded"}`} onClick={open ? undefined : () => setDockOpen(true)}>
         <Tip text={`Show or hide the terminal (${keyLabel(dockKey)})`}>
           <button type="button" className="terminal-toggle" aria-expanded={open} onClick={() => setDockOpen(!open)}>
             <span className={`terminal-dot ${running ? "running" : exists ? "ended" : "none"}`} aria-hidden="true" />
@@ -363,6 +365,7 @@ export function TerminalDock({ project }: { project: string }) {
           <span className="terminal-state"> · {state}</span>
         </span>
         <span className="terminal-actions">
+          {!open && cwd !== null && <GitSummary key={cwd} project={project} root={cwd} />}
           {open && exists && !running && cwd !== null && (
             <Tip text="Start a new shell">
               <button type="button" className="button" onClick={() => void begin()}>

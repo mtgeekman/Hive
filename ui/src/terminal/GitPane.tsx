@@ -276,8 +276,11 @@ export function GitPane({ project, root }: { project: string; root: string }) {
 }
 
 /** The collapsed pane: a strip that still says the branch and how much changed (item 255). */
-export function GitStrip({ project, root }: { project: string; root: string }) {
-  const setGitHidden = useHive((s) => s.setGitHidden);
+/**
+ * The repository in a few words, for the strip and the collapsed dock: read as it shows and when
+ * the window gains the focus (decided 2026-11-11); none for a folder in no repository.
+ */
+function useGitSummary(root: string): { status: GitStatus | null; count: number; where: string } {
   const [status, setStatus] = useState<GitStatus | null>(null);
   useEffect(() => {
     let current = true;
@@ -294,6 +297,40 @@ export function GitStrip({ project, root }: { project: string; root: string }) {
   }, [root]);
   const count = status ? status.staged.length + status.changed.length + status.conflicted.length : 0;
   const where = status ? `${status.branch ?? "detached"}${status.ahead ? ` ↑${status.ahead}` : ""}${status.behind ? ` ↓${status.behind}` : ""}` : "";
+  return { status, count, where };
+}
+
+/**
+ * The git pane's word in the collapsed dock's bar (the user's ask, 2026-11-11), so the pane is
+ * known to be there: its branch, ahead and behind, and how much changed. A click opens the dock
+ * with the pane shown.
+ */
+export function GitSummary({ project, root }: { project: string; root: string }) {
+  const setGitHidden = useHive((s) => s.setGitHidden);
+  const setDockOpen = useHive((s) => s.setDockOpen);
+  const { status, count, where } = useGitSummary(root);
+  if (!status) return null;
+  return (
+    <button
+      type="button"
+      className="git-summary"
+      aria-label={`Open git: ${where}, ${count} ${count === 1 ? "change" : "changes"}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        setGitHidden(project, false);
+        setDockOpen(true);
+      }}
+    >
+      <span className="git-summary-name">Git</span>
+      <span>{where}</span>
+      <span className={count > 0 ? "git-summary-count" : "git-summary-clean"}>{count > 0 ? `${count} ${count === 1 ? "change" : "changes"}` : "clean"}</span>
+    </button>
+  );
+}
+
+export function GitStrip({ project, root }: { project: string; root: string }) {
+  const setGitHidden = useHive((s) => s.setGitHidden);
+  const { status, count, where } = useGitSummary(root);
   return (
     <div className="git-strip">
       <Tip text="Show git">

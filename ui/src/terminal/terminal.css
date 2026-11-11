@@ -936,3 +936,45 @@
   font-family: var(--font-mono);
   color: var(--honey);
 }
+
+/* The folded dock: the whole bar opens it, and says the git pane is there (2026-11-11). */
+.terminal-bar.folded {
+  cursor: pointer;
+}
+
+.terminal-bar.folded:hover {
+  background: var(--hover-ground);
+}
+
+.git-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.git-summary:hover {
+  color: var(--text);
+  border-color: var(--edge-strong);
+}
+
+.git-summary-name {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.git-summary-count {
+  color: var(--honey);
+}
+
+.git-summary-clean {
+  color: var(--green);
+}
