@@ -1097,7 +1097,7 @@ pub async fn warm(hive: Hold<'_>, target: Target) -> Result<(), String> {
 
 /// Records a local session's server once the engine took its target (7b.26 review finding 1).
 async fn record_local(hive: &Hold<'_>, target: Target) -> Result<(), String> {
-    if target.local.is_none() {
+    if target.local.is_none() && target.start != hive_core::engine::Start::New {
         return Ok(());
     }
     hive.with_window(move |window| window.record_local(&target))

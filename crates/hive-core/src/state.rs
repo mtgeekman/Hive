@@ -510,8 +510,8 @@ impl State {
     }
 
     /// Removes local server `id` (item 258). The records of its sessions stay (review finding 2):
-    /// such a session is then refused, not resumed on the user's own login, and runs on the
-    /// server again if one is added back under the same id.
+    /// such a session is then refused, never resumed on the user's own login; a fork of it goes on
+    /// with another model. Settings gives no new server a recorded id (re-review RR3).
     pub fn remove_local_server(&mut self, id: &str) -> Result<Settings, String> {
         let saved = self
             .settings
@@ -528,6 +528,24 @@ impl State {
             .iter()
             .find(|s| s.id == id)
             .cloned()
+    }
+
+    /// Drops the record of the server `session` runs on, if any.
+    pub fn forget_local_session(&mut self, session: &str) -> Result<(), String> {
+        if !self
+            .settings
+            .settings()
+            .local_sessions
+            .contains_key(session)
+        {
+            return Ok(());
+        }
+        self.settings
+            .change(|s| {
+                s.local_sessions.remove(session);
+            })
+            .map_err(|e| format!("the session's server record was not removed: {e}"))?;
+        Ok(())
     }
 
     /// Records that `session` runs on local server `id` (item 260), so it resumes there.
@@ -2054,7 +2072,7 @@ impl Window {
             (Some(server), _) => server,
             (None, Some(id)) => {
                 return Err(format!(
-                    "This session runs on the local server \"{id}\", which Settings no longer has."
+                    "This session runs on the local server \"{id}\", which Settings no longer has.                      Fork it to go on with another model."
                 ));
             }
             (None, None) => return Ok(target),
@@ -2071,10 +2089,15 @@ impl Window {
         Ok(target)
     }
 
-    /// Records that `target`'s session runs on its local server, once the engine took it.
+    /// Records which server `target`'s session runs on, once the engine took it: its server, or,
+    /// for a new session on the login, none, so one warmed on a server and moved back to Claude
+    /// before its first message is not put on the server once it resumes (third round).
     pub fn record_local(&self, target: &crate::engine::Target) -> Result<(), String> {
         match &target.local {
             Some(id) => self.with(|s| s.remember_local_session(&target.session, id)),
+            None if matches!(target.start, crate::engine::Start::New) => {
+                self.with(|s| s.forget_local_session(&target.session))
+            }
             None => Ok(()),
         }
     }

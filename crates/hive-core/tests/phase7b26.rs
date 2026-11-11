@@ -164,7 +164,7 @@ fn a_server_is_kept_without_its_key_and_removed_keeping_its_sessions_records() {
     let left = state.remove("qwen").unwrap();
     assert!(left.local_servers.is_empty());
     // Review finding 2: its sessions' records stay, so such a session is refused rather than
-    // resumed on the user's login, and runs there again if the server is added back.
+    // resumed on the user's login, and runs there again if a server is saved under that id (Settings gives none out).
     assert_eq!(
         left.local_sessions.get("s1").map(String::as_str),
         Some("qwen")
@@ -468,6 +468,10 @@ fn a_new_session_moved_back_to_claude_is_not_put_on_its_record() {
     let back = state.place(target("n2", Start::New), key).unwrap();
     assert_eq!(back.local, None);
     assert!(back.local_env.is_empty());
+    // Third round: its record goes, so once it is a resume it is not put on the server.
+    assert!(!state.settings().local_sessions.contains_key("n2"));
+    let resumed = state.place(target("n2", Start::Resume), key).unwrap();
+    assert_eq!(resumed.local, None);
 }
 
 /// Re-review RR2: a message already sent, before its turn has begun, holds the process to its
