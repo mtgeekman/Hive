@@ -147,6 +147,17 @@ describe("item 259: the model picker's Local section", () => {
     expect(fake.calls.some((c) => c.startsWith("setModel"))).toBe(false);
   });
 
+  test("a Claude model picked on a new session whose process runs on a server is not sent to it", async () => {
+    withServers([QWEN]);
+    const session = useHive.getState().newSession("E:/p", "E:/p");
+    await fake.live.warm({ session, cwd: "E:/p", start: { kind: "new" }, model: null, effort: null, mode: null, resumeUnknown: false, local: "qwen" });
+    act(() => useHive.setState({ live: { [session]: { ...fake.live.liveState(session)!, process: { kind: "live", pid: 7 }, local: "qwen" } } }));
+    act(() => useHive.getState().setModel(session, "opus"));
+    // Review finding 4: the next start takes it, on the login; the server's process never hears it.
+    expect(fake.calls.some((c) => c.startsWith("setModel"))).toBe(false);
+    expect(useHive.getState().choices[session]).toMatchObject({ model: "opus", local: null });
+  });
+
   test("with no servers the picker is as it was", () => {
     withServers([]);
     act(() => useHive.getState().newSession("E:\\p", "E:\\p"));

@@ -550,58 +550,6 @@ impl State {
         Ok(())
     }
 
-    /// `target` placed on its local server, if it runs on one (item 260, decided 2026-11-11): the
-    /// server the picker named, else the one Hive recorded for the session (for a fork, the
-    /// session it forks), else the one whose model its open transcript names. Placed, it gets
-    /// that server's model and environment, `key` reading the server's key, and the session is
-    /// recorded to it. A server named or recorded that Settings no longer keeps is an error, so a
-    /// local session never falls back to the user's own login.
-    pub fn place_local(
-        &mut self,
-        mut target: crate::engine::Target,
-        key: impl FnOnce(&str) -> std::io::Result<Option<String>>,
-    ) -> Result<crate::engine::Target, String> {
-        let from = match &target.start {
-            crate::engine::Start::Fork { from } => from.clone(),
-            _ => target.session.clone(),
-        };
-        let settings = self.settings.settings();
-        let recorded = target
-            .local
-            .clone()
-            .or_else(|| settings.local_sessions.get(&from).cloned());
-        let model = match recorded {
-            Some(_) => None,
-            None => self.facts(&from).ok().and_then(|f| f.model),
-        };
-        let server = crate::local::server_for(
-            &settings.local_servers,
-            recorded.as_deref(),
-            model.as_deref(),
-        )
-        .cloned();
-        let server = match (server, recorded) {
-            (Some(server), _) => server,
-            (None, Some(id)) => {
-                return Err(format!(
-                    "This session runs on the local server \"{id}\", which Settings no longer has."
-                ));
-            }
-            (None, None) => return Ok(target),
-        };
-        let key = key(&server.id).map_err(|e| {
-            format!(
-                "The key of local server \"{}\" could not be read: {e}",
-                server.name
-            )
-        })?;
-        target.local = Some(server.id.clone());
-        target.model = Some(server.model.clone());
-        target.local_env = crate::local::LocalEnv::for_server(&server, key);
-        self.remember_local_session(&target.session, &server.id)?;
-        Ok(target)
-    }
-
     /// For how many minutes an ended subagent keeps its tab in the active agents pane (item 238);
     /// `None` is the default.
     pub fn set_agents_recent(&mut self, minutes: Option<u32>) -> Result<Settings, String> {
@@ -2063,6 +2011,69 @@ impl Window {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         crate::spend_period::spend_since(&changed, since_ms, &mut scans)
+    }
+
+    /// `target` placed on its local server, if it runs on one (item 260, decided 2026-11-11): the
+    /// server the picker named, else the one Hive recorded for the session (for a fork, the
+    /// session it forks), else the one whose model its open transcript names. Placed, it gets
+    /// that server's model and environment, `key` reading the server's key. A server named or
+    /// recorded that Settings no longer keeps is an error, so a local session never falls back to
+    /// the user's own login. Nothing is recorded here: [`Window::record_local`] does that once
+    /// the engine took the target (review finding 1). Reads without the state held, and reads no
+    /// transcript while Settings keeps no server (review finding 3).
+    pub fn place_local(
+        &self,
+        mut target: crate::engine::Target,
+        key: impl FnOnce(&str) -> std::io::Result<Option<String>>,
+    ) -> Result<crate::engine::Target, String> {
+        let from = match &target.start {
+            crate::engine::Start::Fork { from } => from.clone(),
+            _ => target.session.clone(),
+        };
+        let (servers, recorded) = self.with(|s| {
+            let settings = s.settings.settings();
+            let recorded = target
+                .local
+                .clone()
+                .or_else(|| settings.local_sessions.get(&from).cloned());
+            (settings.local_servers.clone(), recorded)
+        });
+        if recorded.is_none() && servers.is_empty() {
+            return Ok(target);
+        }
+        let model = match recorded {
+            Some(_) => None,
+            None => self.facts(&from).ok().and_then(|f| f.model),
+        };
+        let server =
+            crate::local::server_for(&servers, recorded.as_deref(), model.as_deref()).cloned();
+        let server = match (server, recorded) {
+            (Some(server), _) => server,
+            (None, Some(id)) => {
+                return Err(format!(
+                    "This session runs on the local server \"{id}\", which Settings no longer has."
+                ));
+            }
+            (None, None) => return Ok(target),
+        };
+        let key = key(&server.id).map_err(|e| {
+            format!(
+                "The key of local server \"{}\" could not be read: {e}",
+                server.name
+            )
+        })?;
+        target.local = Some(server.id.clone());
+        target.model = Some(server.model.clone());
+        target.local_env = crate::local::LocalEnv::for_server(&server, key);
+        Ok(target)
+    }
+
+    /// Records that `target`'s session runs on its local server, once the engine took it.
+    pub fn record_local(&self, target: &crate::engine::Target) -> Result<(), String> {
+        match &target.local {
+            Some(id) => self.with(|s| s.remember_local_session(&target.session, id)),
+            None => Ok(()),
+        }
     }
 
     /// Runs `f` on the state, holding the lock.

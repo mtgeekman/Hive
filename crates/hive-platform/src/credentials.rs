@@ -1,6 +1,7 @@
 //! A local model server's key in the Windows Credential Manager (Phase 7b.26, item 258; the spec's
 //! pillar 1 amendment of 2026-11-11). Hive writes a generic credential under a target name of its
-//! own, only on the user's act in Settings, and reads it only as it starts a local session. Off
+//! own, only on the user's act in Settings, and reads it as a local session is warmed or sent to
+//! (off core's state lock) and on a Test. Off
 //! Windows there is no store: saving fails and reading finds nothing.
 
 use std::io;

@@ -2868,7 +2868,10 @@ export const useHive = create<HiveStore>()((set, get) => {
       const model = value === "" || server !== null ? null : value;
       const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), model, local: server } };
       set({ choices });
-      if (model !== null && reachable(session)) engineCommand(() => ipc().setModel(session, model));
+      // A process on a local server never hears a Claude model: the next start takes it, on the
+      // login (7b.26 review finding 4).
+      const onServer = (get().live[session]?.local ?? null) !== null;
+      if (model !== null && reachable(session) && !onServer) engineCommand(() => ipc().setModel(session, model));
     },
     setEffort(session, value) {
       const effort = value === "" ? null : value;

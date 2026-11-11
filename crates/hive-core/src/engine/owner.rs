@@ -379,7 +379,22 @@ impl Owner {
             }
         });
         entry.live.last_used = now;
-        if entry.child.is_some() || entry.live.state.process == Process::Starting {
+        let running = entry.child.is_some() || entry.live.state.process == Process::Starting;
+        // A server picked after the process started (the composer's focus warms it first) is a
+        // different process: before any turn it starts again on the new target; after one, the
+        // session's server is its own (7b.26 review findings 1 and 4).
+        if running && entry.target.local != target.local {
+            if entry.live.state.turns > 0 || entry.live.working() {
+                return Err(
+                    "This session's model server is its own once a turn has run. \
+                     Continue on another model to change it."
+                        .into(),
+                );
+            }
+            self.stop(&session, now);
+            return self.ensure(target, now);
+        }
+        if running {
             return Ok(());
         }
         entry.target = target;

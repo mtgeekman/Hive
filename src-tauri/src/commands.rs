@@ -1082,7 +1082,7 @@ async fn with_project(hive: &Hold<'_>, mut target: Target) -> Result<Target, Str
         .await?;
     target.project = Some(key);
     // On a local server, by core's rule (item 260); its key comes from the Credential Manager.
-    hive.with_state(move |state| state.place_local(target, hive_platform::read_key))
+    hive.with_window(move |window| window.place_local(target, hive_platform::read_key))
         .await?
 }
 
@@ -1091,7 +1091,17 @@ async fn with_project(hive: &Hold<'_>, mut target: Target) -> Result<Target, Str
 pub async fn warm(hive: Hold<'_>, target: Target) -> Result<(), String> {
     let target = with_project(&hive, target).await?;
     hive.login_told().await;
-    hive.engine().warm(target).await
+    hive.engine().warm(target.clone()).await?;
+    record_local(&hive, target).await
+}
+
+/// Records a local session's server once the engine took its target (7b.26 review finding 1).
+async fn record_local(hive: &Hold<'_>, target: Target) -> Result<(), String> {
+    if target.local.is_none() {
+        return Ok(());
+    }
+    hive.with_window(move |window| window.record_local(&target))
+        .await?
 }
 
 /// Sends a message, starting or resuming the session's process first if none runs.
@@ -1099,7 +1109,8 @@ pub async fn warm(hive: Hold<'_>, target: Target) -> Result<(), String> {
 pub async fn send(hive: Hold<'_>, target: Target, message: Outgoing) -> Result<(), String> {
     let target = with_project(&hive, target).await?;
     hive.login_told().await;
-    hive.engine().send(target, message).await
+    hive.engine().send(target.clone(), message).await?;
+    record_local(&hive, target).await
 }
 
 /// The user's answer on a permission card.
