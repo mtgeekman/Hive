@@ -355,17 +355,23 @@ pub fn files_host(folder: &Path) -> String {
 }
 
 /// The folder key of a file on this machine's drives, or `None` for any other address.
+/// A file's path as a key. Off Windows the url crate reads `file:///C:/x` as the rooted path
+/// `/C:/x`: the drive is the name, so the slash before it goes. `file_folder` and `is_closed` read
+/// a path the same way through this (CI's check:rust on Linux, 2026-11-11: `is_closed` kept the
+/// slash, so a closed `z:/...` never held `/z:/...`).
+fn path_key(path: &Path) -> String {
+    let text = folder_key(&path.to_string_lossy());
+    match text.strip_prefix('/') {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+        _ => text,
+    }
+}
+
 fn file_folder(parsed: &url::Url) -> Option<String> {
     if parsed.scheme() != "file" || parsed.host_str().is_some_and(|h| !h.is_empty()) {
         return None;
     }
-    let path = parsed.to_file_path().ok()?;
-    let text = folder_key(&path.to_string_lossy());
-    // Off Windows the url crate reads `/C:/x` as a rooted path: the drive is the name.
-    let text = match text.strip_prefix('/') {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
-        _ => text,
-    };
+    let text = path_key(&parsed.to_file_path().ok()?);
     Some(
         text.rsplit_once('/')
             .map_or(text.clone(), |(folder, _)| folder.to_owned()),
@@ -509,10 +515,7 @@ pub fn is_closed(address: &str) -> bool {
             return false;
         };
         // The file as written and as Windows resolves it: either inside a closed path closes it.
-        let keys = [
-            Some(folder_key(&path.to_string_lossy())),
-            resolved_key(&path),
-        ];
+        let keys = [Some(path_key(&path)), resolved_key(&path)];
         let closed = CLOSED_FOLDERS
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1093,6 +1096,15 @@ mod tests {
             Some("evil.example".into())
         );
         assert_eq!(host("mailto:dev@hive.localhost"), None);
+    }
+
+    /// CI's check:rust on Linux (2026-11-11): a rooted `/Z:/...`, as the url crate gives a drive
+    /// path off Windows, is keyed by its drive, as on Windows; a plain rooted path keeps its slash.
+    #[test]
+    fn a_drive_path_is_keyed_by_its_drive_with_or_without_a_slash_before_it() {
+        assert_eq!(path_key(Path::new("/Z:/data/a.json")), "z:/data/a.json");
+        assert_eq!(path_key(Path::new("Z:/Data/a.json")), "z:/data/a.json");
+        assert_eq!(path_key(Path::new("/home/me/a.json")), "/home/me/a.json");
     }
 
     /// The 7b.25 review's third round: a drive path whose resolved form is a share on this machine

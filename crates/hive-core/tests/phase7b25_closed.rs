@@ -48,8 +48,10 @@ fn a_closed_file_is_closed_and_its_neighbour_is_not() {
     fs::write(&config, "{}").unwrap();
     fs::write(tmp.path().join("notes.html"), "x").unwrap();
     close_path(&config);
-    assert!(is_closed(&config.to_string_lossy()));
-    assert!(!is_closed(&tmp.path().join("notes.html").to_string_lossy()));
+    // As file addresses, which name the file on any platform (a Linux temp path is no drive path).
+    let address = |p: &std::path::Path| url::Url::from_file_path(p).unwrap().to_string();
+    assert!(is_closed(&address(&config)));
+    assert!(!is_closed(&address(&tmp.path().join("notes.html"))));
 }
 
 /// RR1: a share on this machine itself (the loopback address) reaches its drives past the folder
