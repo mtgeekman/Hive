@@ -1281,8 +1281,9 @@ pub async fn follow_session(app: AppHandle, hive: Hold<'_>, session: String) -> 
     Ok(())
 }
 
-/// Closes Hive once the user has agreed to stop what runs (`close-asked`).
+/// Closes Hive once the user has agreed to stop what runs (`close-asked`), its processes ended
+/// first (item 252).
 #[tauri::command]
 pub fn quit(app: AppHandle) {
-    app.exit(0);
+    crate::hive::close(&app);
 }

@@ -1042,6 +1042,8 @@ enum Command {
     SetRemote(String, bool, Option<String>),
     SetMode(String, String),
     Stop(String),
+    /// Ends every process, as Hive closes.
+    EndAll,
     /// What a preview tool call came to, from the shell.
     PreviewDone {
         session: String,
@@ -1266,6 +1268,19 @@ impl Engine {
     /// 5 s later.
     pub async fn stop(&self, session: &str) -> Result<(), String> {
         self.call(Command::Stop(session.to_owned())).await
+    }
+
+    /// Ends every process the engine runs, as Hive closes (item 252), and returns once each has
+    /// exited, or once the stop's grace has passed and the stragglers are killed. A turn under
+    /// way is stopped first; then each process's stdin closes, as Stop does, so the CLI writes the
+    /// session's `cost-state` line as it exits, where Hive's own exit would have its Job Object
+    /// kill the process first and the session's spend since its last line would be lost.
+    pub async fn end_all(&self) {
+        let _ = self.call(Command::EndAll).await;
+        let deadline = std::time::Instant::now() + owner::STOP_GRACE + Duration::from_secs(1);
+        while !self.shared.pids.lock().is_empty() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
     }
 
     /// The session's live state; `None` for a session the engine has never run.

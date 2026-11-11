@@ -266,6 +266,35 @@ pub fn close_asked(app: &AppHandle) -> Option<CloseAsked> {
         .then_some(asked)
 }
 
+/// Set once Hive has begun to close: the window's close then goes ahead.
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether Hive has begun to close (see [`close`]).
+pub fn closing() -> bool {
+    CLOSING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Closes Hive (item 252): the window hides at once, every process Hive runs ends as Stop ends
+/// one ([`Engine::end_all`]: a turn under way stopped, stdin closed, a few seconds at most), and
+/// then Hive exits. Exiting straight away had its Job Object kill those processes before the CLI
+/// wrote each session's `cost-state` line, so the spend bars lost what they had spent since.
+/// A second call while closing does nothing.
+pub fn close(app: &AppHandle) {
+    if CLOSING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    if let Some(window) = app.get_window(crate::preview::MAIN) {
+        let _ = window.hide();
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(hive) = app.try_state::<Arc<Hive>>() {
+            hive.engine.end_all().await;
+        }
+        app.exit(0);
+    });
+}
+
 /// Tells the tick the window gained or lost focus.
 pub fn focused(app: &AppHandle, focused: bool) {
     if let Some(hive) = app.try_state::<Arc<Hive>>() {

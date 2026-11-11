@@ -46,10 +46,18 @@ fn main() {
             // Closing ends every process Hive runs, so a running turn, a waiting card or a
             // command running in a terminal is not dropped without the user's say: the UI asks,
             // and calls `quit` on a yes.
+            // Either way Hive ends its processes before it exits (item 252), so the CLI writes each
+            // session's spend; once closing, the close goes ahead.
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                if let Some(asked) = hive::close_asked(window.app_handle()) {
-                    api.prevent_close();
-                    let _ = window.emit(engine::CLOSE_EVENT, asked);
+                if hive::closing() {
+                    return;
+                }
+                api.prevent_close();
+                match hive::close_asked(window.app_handle()) {
+                    Some(asked) => {
+                        let _ = window.emit(engine::CLOSE_EVENT, asked);
+                    }
+                    None => hive::close(window.app_handle()),
                 }
             }
             _ => {}

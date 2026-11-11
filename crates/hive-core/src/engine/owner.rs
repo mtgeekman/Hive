@@ -24,7 +24,7 @@ const TICK: Duration = Duration::from_millis(100);
 /// How often the warm pool's policy runs (and after every start).
 const POOL_EVERY: Duration = Duration::from_secs(5);
 /// How long a process Hive ends has to exit before it is killed.
-const STOP_GRACE: Duration = Duration::from_secs(5);
+pub(super) const STOP_GRACE: Duration = Duration::from_secs(5);
 
 struct Entry {
     live: LiveSession,
@@ -298,6 +298,26 @@ impl Owner {
             }
             Command::Stop(session) => {
                 self.stop(&session, now);
+                Ok(())
+            }
+            Command::EndAll => {
+                let sessions: Vec<String> = self.entries.keys().cloned().collect();
+                for session in sessions {
+                    // The user agreed to stop what runs (the close question): a turn under way
+                    // is stopped first, so the process ends on its closed stdin at once instead
+                    // of finishing the turn past the grace.
+                    let working = self
+                        .entries
+                        .get(&session)
+                        .is_some_and(|e| matches!(e.live.state.turn, super::Turn::Working { .. }));
+                    if working
+                        && let Ok(effects) =
+                            self.running(&session).and_then(|live| live.interrupt(now))
+                    {
+                        self.apply(&session, effects);
+                    }
+                    self.stop(&session, now);
+                }
                 Ok(())
             }
         }
