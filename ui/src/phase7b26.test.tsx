@@ -158,6 +158,14 @@ describe("item 259: the model picker's Local section", () => {
     expect(useHive.getState().choices[session]).toMatchObject({ model: "opus", local: null });
   });
 
+  test("a fork of a session on a server shows only that server", () => {
+    withServers([QWEN, NEMO], { onqwen: "qwen" });
+    act(() => useHive.setState({ drafts: { f1: { project: "E:/p", cwd: "E:/p", start: { kind: "fork", from: "onqwen" } } } }));
+    render(<Composer session="f1" />);
+    // Review finding 5: core places a fork on its parent's server, so the picker says so.
+    expect([...screen.getByRole<HTMLSelectElement>("combobox", { name: "Model" }).options].map((o) => o.textContent)).toEqual(["Qwen on llama"]);
+  });
+
   test("with no servers the picker is as it was", () => {
     withServers([]);
     act(() => useHive.getState().newSession("E:\\p", "E:\\p"));

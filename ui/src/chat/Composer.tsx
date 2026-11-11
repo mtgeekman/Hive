@@ -156,7 +156,10 @@ export function Composer({ session }: { session: string }) {
   const facts = useHive((s) => s.facts[session]);
   const choices = useHive((s) => s.choices[session]);
   const servers = useHive((s) => s.settings?.localServers) ?? NO_SERVERS;
-  const recordedServer = useHive((s) => s.settings?.localSessions[session] ?? null);
+  // Core places a fork by the session it forks (review finding 5), so the picker does too.
+  const placedBy = draft?.start.kind === "fork" ? draft.start.from : session;
+  const recordedServer = useHive((s) => (placedBy === session ? null : s.live[placedBy]?.local) ?? s.settings?.localSessions[placedBy] ?? null);
+  const placedModel = useHive((s) => (placedBy === session ? null : (s.live[placedBy]?.model ?? s.facts[placedBy]?.model ?? null)));
   const warm = useHive((s) => s.warm);
   const send = useHive((s) => s.send);
   const interrupt = useHive((s) => s.interrupt);
@@ -475,7 +478,7 @@ export function Composer({ session }: { session: string }) {
   const models = live?.info?.models ?? [];
   // A new session picks Claude or a local server; one started stays on its own (item 259).
   const fresh = draft?.start.kind === "new";
-  const server = sessionServer(servers, fresh, choices?.local ?? null, live?.local ?? recordedServer, live?.model ?? facts?.model ?? null);
+  const server = sessionServer(servers, fresh, choices?.local ?? null, live?.local ?? recordedServer, live?.model ?? facts?.model ?? placedModel);
   const model = server ? localChoice(server.id) : (choices?.model ?? "");
   const claudeModels = models.map((m) => (
     <option key={m.value} value={m.value}>
