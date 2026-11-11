@@ -424,7 +424,20 @@ fn this_machine(server: &str) -> bool {
     let own = std::env::var("COMPUTERNAME")
         .ok()
         .is_some_and(|name| name.eq_ignore_ascii_case(&server));
-    own || server == "localhost" || server.starts_with("127.") || server == "[::1]"
+    // The url crate writes the IPv4-mapped loopback as `[::ffff:7f00:1]` (third round).
+    own || server == "localhost"
+        || server.starts_with("127.")
+        || server == "[::1]"
+        || server.starts_with("[::ffff:7f")
+}
+
+/// Whether a path key (`folder_key`'s form) is on a share of this machine: a drive path that
+/// resolves to one (a drive mapped to `\\127.0.0.1\c$`, a link to it) reaches its drives past
+/// the folder rules (third round).
+fn on_this_machine(key: &str) -> bool {
+    key.strip_prefix("//")
+        .and_then(|rest| rest.split('/').next())
+        .is_some_and(this_machine)
 }
 
 /// The host an address opens, as the browser reads it (lowercase; an IPv6 address in brackets):
@@ -502,7 +515,7 @@ pub fn is_closed(address: &str) -> bool {
         return keys
             .iter()
             .flatten()
-            .any(|file| closed.iter().any(|key| within(file, key)));
+            .any(|file| on_this_machine(file) || closed.iter().any(|key| within(file, key)));
     }
     host(address).is_some_and(|h| closed_host(&h))
 }
@@ -1076,6 +1089,16 @@ mod tests {
             Some("evil.example".into())
         );
         assert_eq!(host("mailto:dev@hive.localhost"), None);
+    }
+
+    /// The 7b.25 review's third round: a drive path whose resolved form is a share on this machine
+    /// is on this machine; another server's share is not.
+    #[test]
+    fn a_path_resolving_to_this_machines_share_is_on_it() {
+        assert!(on_this_machine("//127.0.0.1/c$/users/me/data"));
+        assert!(on_this_machine("//[::ffff:7f00:1]/c$/x"));
+        assert!(!on_this_machine("//nas/jobs/x"));
+        assert!(!on_this_machine("c:/users/me/data"));
     }
 
     /// Item 251: what the user or a session types, read as the address the preview loads.

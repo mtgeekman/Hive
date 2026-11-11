@@ -58,6 +58,8 @@ fn a_closed_file_is_closed_and_its_neighbour_is_not() {
 fn a_share_on_this_machine_is_closed() {
     assert!(is_closed(r"\\127.0.0.1\c$\Users\me\x.html"));
     assert!(is_closed("file://[::1]/c$/x.html"));
+    // Third round: the IPv4-mapped loopback is this machine too.
+    assert!(is_closed("file://[::ffff:127.0.0.1]/c$/x.html"));
     assert!(!is_closed(r"\\nas\jobs\a.html"));
 }
 
