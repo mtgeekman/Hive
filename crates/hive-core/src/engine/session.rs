@@ -55,6 +55,12 @@ pub(super) enum Effect {
     Usage(hive_protocol::event::UsageWindows),
     /// What fills the context, as `get_context_usage` answered.
     Context(Box<hive_protocol::control::ContextUsage>),
+    /// The CLI's word on withdrawing the waiting message `message` (item 256): whether it was
+    /// withdrawn, or why it has no word.
+    Withdrawn {
+        message: String,
+        cancelled: Result<bool, String>,
+    },
     /// A preview tool call for the shell to run (Phase 7b.6), on a page on one of `hosts` only.
     Preview {
         request_id: String,
@@ -373,6 +379,40 @@ impl LiveSession {
         Ok(vec![self.ask(Request::Interrupt, now)])
     }
 
+    /// Withdraws the message `message` while it waits behind a running turn (item 256, probe p49):
+    /// the CLI answers whether it was still waiting ([`Effect::Withdrawn`]).
+    pub fn cancel_queued(&mut self, message: &str, now: Instant) -> Result<Vec<Effect>, String> {
+        if !self.state.sent.iter().any(|s| s.uuid == message) {
+            return Err("That message is no longer waiting.".into());
+        }
+        self.last_used = now;
+        Ok(vec![self.ask(
+            Request::CancelQueued {
+                message: message.to_owned(),
+            },
+            now,
+        )])
+    }
+
+    /// Send now on the waiting message `message` (item 256, probe p50): the turn under way stops,
+    /// a tool it runs included, and the message is answered at once in a turn of its own, whose
+    /// result Hive still awaits (unlike Stop, which leaves what was queued owing none).
+    pub fn send_now(&mut self, message: &str, now: Instant) -> Result<Vec<Effect>, String> {
+        if !self.state.sent.iter().any(|s| s.uuid == message) {
+            return Err("That message is no longer waiting.".into());
+        }
+        if !self.working() {
+            return Err("Nothing is running: the message goes on its own.".into());
+        }
+        self.last_used = now;
+        Ok(vec![self.ask(
+            Request::SendNow {
+                message: message.to_owned(),
+            },
+            now,
+        )])
+    }
+
     pub fn set_model(&mut self, model: &str, now: Instant) -> Vec<Effect> {
         self.last_used = now;
         vec![self.ask(
@@ -677,6 +717,12 @@ impl LiveSession {
             Ok(reply) => reply,
             Err(e) => {
                 let why = format!("{} failed: {}", request.subtype(), e.message);
+                if let Request::CancelQueued { message } = &request {
+                    return vec![Effect::Withdrawn {
+                        message: message.clone(),
+                        cancelled: Err(why),
+                    }];
+                }
                 self.context_failed(&request, &why);
                 self.remote_failed(&request);
                 self.remote_off |= matches!(request, Request::RemoteControl { enabled: true, .. });
@@ -773,10 +819,22 @@ impl LiveSession {
             }
             Reply::RemoteControl(info) => self.remote_answered(&request, info.session_url),
             Reply::ContextUsage(usage) => return vec![Effect::Context(Box::new(usage))],
-            Reply::Interrupt { .. }
-            | Reply::McpStatus(_)
-            | Reply::CancelQueued { .. }
-            | Reply::SendNow { .. } => {}
+            // Withdrawn, the message never runs: it leaves the waiting rows, and owes no result.
+            Reply::CancelQueued { cancelled } => {
+                let Request::CancelQueued { message } = request else {
+                    return Vec::new();
+                };
+                if cancelled {
+                    self.state.sent.retain(|s| s.uuid != message);
+                    self.sent_until.remove(&message);
+                    self.results_owed = self.results_owed.saturating_sub(1);
+                }
+                return vec![Effect::Withdrawn {
+                    message,
+                    cancelled: Ok(cancelled),
+                }];
+            }
+            Reply::Interrupt { .. } | Reply::McpStatus(_) | Reply::SendNow { .. } => {}
         }
         Vec::new()
     }
@@ -1983,5 +2041,51 @@ mod tests {
         assert_eq!(s.state.sent.len(), 1);
         s.tick(ended + SENT_KEPT, Duration::from_secs(30));
         assert!(s.state.sent.is_empty());
+    }
+
+    /// Item 256 (p49): a waiting message the CLI withdrew leaves the waiting rows and owes no
+    /// result, so a typed /effort or /model sent after it is read at its own turn's end; one the
+    /// turn had already taken in stays, owing its result.
+    #[test]
+    fn a_withdrawn_message_leaves_and_owes_no_result_one_taken_in_stays() {
+        for (cancelled, owed, waiting) in [(true, 1, 0), (false, 2, 1)] {
+            let start = Instant::now();
+            let mut s = LiveSession::new("s", start);
+            let mut first = hive_protocol::UserInput::text("first");
+            first.uuid = Some("u1".into());
+            s.prompt(first, start);
+            s.on_event(
+                hive_protocol::parse(r#"{"type":"system","subtype":"init"}"#),
+                start,
+            );
+            let mut second = hive_protocol::UserInput::text("second");
+            second.uuid = Some("u2".into());
+            s.prompt(second, start);
+            assert_eq!(s.results_owed, 2);
+            let effects = s.cancel_queued("u2", start).unwrap();
+            let [Effect::Send(Outbound::Request { request_id, .. })] = effects.as_slice() else {
+                panic!("{effects:?}")
+            };
+            let reply = json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": request_id, "response": {"cancelled": cancelled}}});
+            let effects = s.on_event(hive_protocol::parse(&reply.to_string()), start);
+            assert_eq!(
+                effects,
+                [Effect::Withdrawn {
+                    message: "u2".into(),
+                    cancelled: Ok(cancelled)
+                }],
+                "{cancelled}"
+            );
+            assert_eq!(s.results_owed, owed, "{cancelled}");
+            assert_eq!(
+                s.state.sent.iter().filter(|m| m.uuid == "u2").count(),
+                waiting,
+                "{cancelled}"
+            );
+        }
+        // A message not waiting is not withdrawn.
+        let mut s = LiveSession::new("s", Instant::now());
+        assert!(s.cancel_queued("nothing", Instant::now()).is_err());
     }
 }

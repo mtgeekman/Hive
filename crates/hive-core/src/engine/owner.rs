@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hive_protocol::{Child, ChildEvent, ChildEventKind, ChildId, Driver, Outbound};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::MissedTickBehavior;
 
 use super::pool::{self, Slot};
@@ -47,6 +47,8 @@ struct Owner {
     children: HashMap<ChildId, String>,
     /// Children Hive is ending, kept until they exit.
     retiring: HashMap<ChildId, Child>,
+    /// Who waits for the CLI's word on withdrawing a message (item 256), by session and message.
+    withdrawals: HashMap<(String, String), oneshot::Sender<Result<bool, String>>>,
     updates: mpsc::UnboundedSender<Update>,
     shared: Arc<Shared>,
     internal: mpsc::UnboundedSender<Internal>,
@@ -81,6 +83,7 @@ pub(super) async fn run(
         entries: HashMap::new(),
         children: HashMap::new(),
         retiring: HashMap::new(),
+        withdrawals: HashMap::new(),
         updates,
         shared,
         internal,
@@ -300,6 +303,21 @@ impl Owner {
                 self.stop(&session, now);
                 Ok(())
             }
+            Command::CancelQueued {
+                session,
+                message,
+                answer,
+            } => {
+                let effects = self.running(&session)?.cancel_queued(&message, now)?;
+                self.withdrawals.insert((session.clone(), message), answer);
+                self.apply(&session, effects);
+                Ok(())
+            }
+            Command::SendNow(session, message) => {
+                let effects = self.running(&session)?.send_now(&message, now)?;
+                self.apply(&session, effects);
+                Ok(())
+            }
             Command::EndAll => {
                 let sessions: Vec<String> = self.entries.keys().cloned().collect();
                 for session in sessions {
@@ -459,6 +477,9 @@ impl Owner {
         let Some(entry) = self.entries.get_mut(session) else {
             return;
         };
+        // The CLI's word on a withdrawal, told once the state it changed is published, so the
+        // caller reads the message gone (as every call's state is published before its answer).
+        let mut answers = Vec::new();
         for effect in effects {
             match effect {
                 Effect::Send(line) => match &entry.child {
@@ -505,6 +526,17 @@ impl Owner {
                     };
                     let _ = self.updates.send(Update::Preview(Box::new(call)));
                 }
+                Effect::Withdrawn { message, cancelled } => {
+                    if let Some(answer) = self.withdrawals.remove(&(session.to_owned(), message)) {
+                        answers.push((answer, cancelled));
+                    }
+                }
+            }
+        }
+        if !answers.is_empty() {
+            self.publish();
+            for (answer, cancelled) in answers {
+                let _ = answer.send(cancelled);
             }
         }
     }
@@ -535,6 +567,8 @@ impl Owner {
                     self.shared.pids.lock().remove(&child.pid());
                 }
                 entry.live.exited(Some(&exit), now);
+                // A withdrawal still waiting has no word coming: its caller hears so.
+                self.withdrawals.retain(|(s, _), _| *s != session);
             }
             ChildEventKind::Oversize(bytes) => {
                 entry.live.state.notice = Some(format!(
@@ -552,6 +586,8 @@ impl Owner {
 
     /// Ends the session's process, or calls off a start still being checked.
     fn stop(&mut self, session: &str, now: Instant) {
+        // A withdrawal still waiting has no word coming: its caller hears so.
+        self.withdrawals.retain(|(s, _), _| s != session);
         let Some(entry) = self.entries.get_mut(session) else {
             return;
         };

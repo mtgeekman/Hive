@@ -99,6 +99,8 @@ fn main() {
                 commands::answer_proposal,
                 commands::set_open_site,
                 commands::interrupt,
+                commands::cancel_queued,
+                commands::send_now,
                 commands::set_model,
                 commands::set_effort,
                 commands::read_context,

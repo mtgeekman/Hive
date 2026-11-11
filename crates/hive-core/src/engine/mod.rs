@@ -1044,6 +1044,14 @@ enum Command {
     Stop(String),
     /// Ends every process, as Hive closes.
     EndAll,
+    /// Withdraws a waiting message; `answer` hears the CLI's word (item 256).
+    CancelQueued {
+        session: String,
+        message: String,
+        answer: oneshot::Sender<Result<bool, String>>,
+    },
+    /// Send now on a waiting message (item 256).
+    SendNow(String, String),
     /// What a preview tool call came to, from the shell.
     PreviewDone {
         session: String,
@@ -1268,6 +1276,32 @@ impl Engine {
     /// 5 s later.
     pub async fn stop(&self, session: &str) -> Result<(), String> {
         self.call(Command::Stop(session.to_owned())).await
+    }
+
+    /// Withdraws the session's waiting message `message` (item 256, probe p49): `Ok(true)` once
+    /// the CLI took it off its queue, so it never runs; `Ok(false)` when the turn had already taken
+    /// it in. An error when the session runs no process, the message is not waiting, or no word
+    /// came.
+    pub async fn cancel_queued(&self, session: &str, message: &str) -> Result<bool, String> {
+        let (answer, word) = oneshot::channel();
+        self.call(Command::CancelQueued {
+            session: session.to_owned(),
+            message: message.to_owned(),
+            answer,
+        })
+        .await?;
+        match tokio::time::timeout(REQUEST_TIMEOUT, word).await {
+            Ok(Ok(cancelled)) => cancelled,
+            Ok(Err(_)) => Err("The session's process ended before the CLI answered.".into()),
+            Err(_) => Err("The CLI did not say whether the message was withdrawn.".into()),
+        }
+    }
+
+    /// Send now on the session's waiting message `message` (item 256, probe p50): the turn under
+    /// way stops, a tool it runs included, and the message is answered at once.
+    pub async fn send_now(&self, session: &str, message: &str) -> Result<(), String> {
+        self.call(Command::SendNow(session.to_owned(), message.to_owned()))
+            .await
     }
 
     /// Ends every process the engine runs, as Hive closes (item 252), and returns once each has

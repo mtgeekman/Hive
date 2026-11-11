@@ -1150,6 +1150,24 @@ pub async fn interrupt(hive: Hold<'_>, session: String) -> Result<(), String> {
     hive.engine().interrupt(&session).await
 }
 
+/// Withdraws a message waiting behind the running turn (item 256): true once the CLI took it off
+/// its queue, false when the turn had already taken it in.
+#[tauri::command]
+pub async fn cancel_queued(
+    hive: Hold<'_>,
+    session: String,
+    message: String,
+) -> Result<bool, String> {
+    hive.engine().cancel_queued(&session, &message).await
+}
+
+/// Send now on a message waiting behind the running turn (item 256): the turn stops, and the
+/// message is answered at once.
+#[tauri::command]
+pub async fn send_now(hive: Hold<'_>, session: String, message: String) -> Result<(), String> {
+    hive.engine().send_now(&session, &message).await
+}
+
 #[tauri::command]
 pub async fn set_model(hive: Hold<'_>, session: String, model: String) -> Result<(), String> {
     hive.engine().set_model(&session, &model).await
