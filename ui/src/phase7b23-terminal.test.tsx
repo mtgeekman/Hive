@@ -66,7 +66,7 @@ afterEach(() => cleanup());
 const PROJECT = "E:\\dev\\cinder";
 const calls = (prefix: string) => fake.calls.filter((c) => c.startsWith(prefix));
 const dock = () => screen.getByRole("region", { name: "Terminal" });
-const tabs = () => within(dock()).queryAllByRole("tab").map((t) => `${t.getAttribute("aria-label")}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
+const tabs = () => within(dock()).queryAllByRole("tab").filter((t) => t.closest("[aria-label=Terminals]")).map((t) => `${t.getAttribute("aria-label")}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
 const running = (tab: number) => useHive.getState().terminals[PROJECT]?.[tab]?.state.kind === "running";
 
 /** The chat on cinder, the dock open and its first terminal started. */

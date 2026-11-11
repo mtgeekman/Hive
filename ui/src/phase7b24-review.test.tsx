@@ -81,7 +81,7 @@ async function first() {
   await waitFor(() => expect(running(0)).toBe(true));
 }
 
-const tabNames = () => within(dock()).queryAllByRole("tab").map((t) => `${t.textContent?.trim()}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
+const tabNames = () => within(dock()).queryAllByRole("tab").filter((t) => t.closest("[aria-label=Terminals]")).map((t) => `${t.textContent?.trim()}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
 
 describe("7b.24 review", () => {
   test("finding 1: a tab restarted keeps the shell it ran, whatever the default says now", async () => {

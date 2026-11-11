@@ -77,7 +77,7 @@ async function first() {
   await waitFor(() => expect(running(0)).toBe(true));
 }
 
-const tabNames = () => within(dock()).queryAllByRole("tab").map((t) => `${t.textContent?.trim()}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
+const tabNames = () => within(dock()).queryAllByRole("tab").filter((t) => t.closest("[aria-label=Terminals]")).map((t) => `${t.textContent?.trim()}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
 const tabClass = (name: string) => within(dock()).getByRole("tab", { name }).className;
 
 describe("item 243: a shell for each terminal tab", () => {

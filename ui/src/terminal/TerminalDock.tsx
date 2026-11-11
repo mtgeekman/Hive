@@ -14,6 +14,7 @@ import { Tip } from "../chrome/Tip";
 import type { TerminalInfo } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { DOCK_MIN, projectFolder, projectName, shellOfTab, shellShort, shellToStart, TERM_TABS_MAX, termTabsOf, useHive } from "../store";
+import { GitPane, GitStrip } from "./GitPane";
 import { keyLabel, terminalKey } from "./shortcut";
 import { attach, fit, focus, forget, hide, NO_WEBGL, run as runLine, show, start } from "./terminals";
 import "./terminal.css";
@@ -303,6 +304,8 @@ export function TerminalDock({ project }: { project: string }) {
   };
 
   const state = stateLabel(info);
+  // The git pane beside the terminal (item 255), folded to its strip when the user hid it.
+  const gitHidden = useHive((s) => s.gitHidden[project] ?? false);
 
   return (
     <section
@@ -397,6 +400,7 @@ export function TerminalDock({ project }: { project: string }) {
         </div>
       )}
       {open && (
+        <div className="terminal-split">
         <div className="terminal-body">
           {/* Always laid out, so a screen opened into it measures the dock's size. */}
           <div className="terminal-host" ref={host} />
@@ -421,6 +425,8 @@ export function TerminalDock({ project }: { project: string }) {
               )}
             </div>
           )}
+        </div>
+        {cwd !== null && (gitHidden ? <GitStrip key={cwd} project={project} root={cwd} /> : <GitPane key={cwd} project={project} root={cwd} />)}
         </div>
       )}
     </section>

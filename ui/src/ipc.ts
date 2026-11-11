@@ -5,6 +5,11 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  GitAct,
+  GitCommit,
+  GitCommitDetail,
+  GitDiff,
+  GitStatus,
   CallRecord,
   Cell,
   Change,
@@ -119,6 +124,15 @@ export interface Ipc {
   taskOutput(session: string, task: string, from: number | null): Promise<TaskOutput>;
   /** The programs on PATH, lowercase without their endings (item 232); `missed` lists PATH again, at most once a minute. */
   pathPrograms(missed: boolean): Promise<string[]>;
+  /** The git pane (item 255): each a run of the user's own git in the repository holding project folder `root`. */
+  gitStatus(root: string): Promise<GitStatus | null>;
+  gitDiff(root: string, path: string, staged: boolean, untracked: boolean): Promise<GitDiff>;
+  gitLog(root: string): Promise<GitCommit[]>;
+  gitCommitDetail(root: string, sha: string): Promise<GitCommitDetail>;
+  gitCommitDiff(root: string, sha: string, path: string): Promise<GitDiff>;
+  gitBranches(root: string): Promise<string[]>;
+  /** What the user clicked; answers what git said. */
+  gitAct(root: string, act: GitAct): Promise<string>;
   /** What Hive remembers across restarts. */
   settings(): Promise<Settings>;
   /** Remembers the tool calls timeline's zoom, in pixels a second. */
@@ -419,6 +433,13 @@ export const tauriIpc: Ipc = {
   skillFindings: (session, job) => invoke("skill_findings", { session, job }),
   taskOutput: (session, task, from) => invoke("task_output", { session, task, from }),
   pathPrograms: (missed) => invoke("path_programs", { missed }),
+  gitStatus: (root) => invoke("git_status", { root }),
+  gitDiff: (root, path, staged, untracked) => invoke("git_diff", { root, path, staged, untracked }),
+  gitLog: (root) => invoke("git_log", { root }),
+  gitCommitDetail: (root, sha) => invoke("git_commit_detail", { root, sha }),
+  gitCommitDiff: (root, sha, path) => invoke("git_commit_diff", { root, sha, path }),
+  gitBranches: (root) => invoke("git_branches", { root }),
+  gitAct: (root, act) => invoke("git_act", { root, act }),
   settings: () => invoke("settings"),
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),
   setRailOpen: (open) => invoke("set_rail_open", { open }),

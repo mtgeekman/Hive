@@ -530,6 +530,12 @@ export type HiveStore = {
    * only. Each other place's is in `kept`.
    */
   dockOpen: boolean;
+  /** The git pane beside a project's terminal (item 255) is folded to its strip, by project, for the run; shown at first. */
+  gitHidden: Record<string, boolean>;
+  setGitHidden(project: string, hidden: boolean): void;
+  /** The git pane's width in pixels, one for all projects, for the run. */
+  gitWidth: number;
+  setGitWidth(width: number): void;
   /** What each place the user left keeps open, by `placeOf`, for the run (items 190, 193). */
   kept: Record<string, Kept>;
   dockHeight: number;
@@ -941,6 +947,11 @@ const previewShown = new Map<string, string>();
  * can be drawn over: the settings page, Ctrl K, the close dialog, an image, a link's menu (7b.6
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
+/** The git pane's width (item 255): its default, and the least and most a drag gives it. */
+export const GIT_WIDTH_DEFAULT = 460;
+export const GIT_WIDTH_MIN = 320;
+export const GIT_WIDTH_MAX = 1200;
+
 /** A pane beside a project's sessions (see `sidePane`). */
 export type SidePane = "preview" | "agents";
 
@@ -1893,6 +1904,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       });
     },
     dockOpen: false,
+    gitHidden: {},
+    setGitHidden(project, hidden) {
+      if ((get().gitHidden[project] ?? false) !== hidden) set({ gitHidden: { ...get().gitHidden, [project]: hidden } });
+    },
+    gitWidth: GIT_WIDTH_DEFAULT,
+    setGitWidth(width) {
+      set({ gitWidth: Math.round(Math.min(GIT_WIDTH_MAX, Math.max(GIT_WIDTH_MIN, width))) });
+    },
     kept: {},
     dockHeight: DOCK_HEIGHT,
     terminalAsked: 0,

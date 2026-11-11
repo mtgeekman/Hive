@@ -8,6 +8,10 @@ import { setKey } from "./focus/sets";
 import { MODES } from "./chat/live";
 import type {
   CallRecord,
+  GitCommit,
+  GitCommitDetail,
+  GitFile,
+  GitStatus,
   Followed,
   LinePlace,
   PeriodSpend,
@@ -156,6 +160,8 @@ export type Fake = Ipc & {
   periodSpend: PeriodSpend;
   /** The programs on PATH pathPrograms answers (item 232). */
   programs: string[];
+  /** The git pane's repository (item 255): its status, history and branches; null for a folder in none. */
+  git: { status: GitStatus | null; log: GitCommit[]; details: Record<string, GitCommitDetail>; branches: string[]; fail: string | null };
   /** The two CLAUDE.md files by which they are; a missing one has `version` null. */
   claudeMd: Record<ClaudeMdKind, ClaudeMd>;
   /** The user accepted a session's change to a CLAUDE.md, as the shell says so. */
@@ -713,6 +719,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     spends: {},
     periodSpend: { points: [], lastTotals: {} },
     programs: ["cargo", "git", "npm", "python"],
+    git: fakeGit(now),
     skills: [
       { scope: "project", name: "local", description: "A project's own", folder: "E:\\p\\.claude\\skills\\local", files: ["SKILL.md"], more: false },
       { scope: "global", name: "style", description: "How to write", folder: "C:\\u\\.claude\\skills\\style", files: ["SKILL.md", "references/a.md", "run.sh"], more: false },
@@ -1088,6 +1095,95 @@ export function createFake(options: FakeOptions = {}): Fake {
         items: structuredClone(turn),
         ended: end >= 0,
       };
+    },
+    async gitStatus(root) {
+      fake.calls.push(`gitStatus ${root}`);
+      return fake.git.status ? structuredClone(fake.git.status) : null;
+    },
+    async gitDiff(_root, path, staged, untracked) {
+      fake.calls.push(`gitDiff ${path} ${staged} ${untracked}`);
+      return {
+        lines: [
+          { kind: "hunk", old: null, new: null, text: "@@ -1,2 +1,3 @@" },
+          { kind: "ctx", old: 1, new: 1, text: "keep" },
+          { kind: "del", old: 2, new: null, text: `old ${path}` },
+          { kind: "add", old: null, new: 2, text: `new ${path}` },
+        ],
+        binary: false,
+        cut: false,
+      };
+    },
+    async gitLog(root) {
+      fake.calls.push(`gitLog ${root}`);
+      return structuredClone(fake.git.log);
+    },
+    async gitCommitDetail(_root, sha) {
+      fake.calls.push(`gitCommitDetail ${sha}`);
+      const detail = fake.git.details[sha];
+      if (!detail) throw `${sha} is not a commit id`;
+      return structuredClone(detail);
+    },
+    async gitCommitDiff(_root, sha, path) {
+      fake.calls.push(`gitCommitDiff ${sha} ${path}`);
+      return { lines: [{ kind: "add", old: null, new: 1, text: `in ${sha}` }], binary: false, cut: false };
+    },
+    async gitBranches(root) {
+      fake.calls.push(`gitBranches ${root}`);
+      return [...fake.git.branches];
+    },
+    async gitAct(_root, act) {
+      fake.calls.push(`gitAct ${act.kind}${"paths" in act ? " " + act.paths.join(",") : ""}${"message" in act ? " " + act.message : ""}${"branch" in act ? " " + act.branch : ""}${"name" in act ? " " + act.name : ""}`);
+      if (fake.git.fail) throw fake.git.fail;
+      const st = fake.git.status;
+      if (!st) throw "The project's folder is not in a git repository.";
+      const move = (from: GitFile[], to: GitFile[], paths: string[] | null) => {
+        for (const f of from.filter((f) => paths === null || paths.includes(f.path))) {
+          to.push({ ...f, kind: f.kind === "?" ? "A" : f.kind });
+        }
+        return from.filter((f) => paths !== null && !paths.includes(f.path));
+      };
+      switch (act.kind) {
+        case "stage":
+          st.changed = move(st.changed, st.staged, act.paths);
+          return "";
+        case "stageAll":
+          st.changed = move(st.changed, st.staged, null);
+          return "";
+        case "unstage":
+          st.staged = move(st.staged, st.changed, act.paths);
+          return "";
+        case "unstageAll":
+          st.staged = move(st.staged, st.changed, null);
+          return "";
+        case "commit": {
+          if (st.staged.length === 0) throw "nothing added to commit";
+          const sha = `c${fake.git.log.length.toString().padStart(6, "0")}`;
+          const commit: GitCommit = { sha, short: sha.slice(0, 7), author: "Fake", timeMs: now, subject: act.message.split("\n")[0]!, refs: "" };
+          fake.git.log.unshift(commit);
+          fake.git.details[sha] = { commit, message: act.message, files: st.staged };
+          st.staged = [];
+          st.ahead += 1;
+          return `[${st.branch} ${sha}] ${commit.subject}`;
+        }
+        case "switch":
+        case "createBranch": {
+          const name = act.kind === "switch" ? act.branch : act.name;
+          if (act.kind === "createBranch") fake.git.branches.push(name);
+          st.branch = name;
+          return `Switched to branch '${name}'`;
+        }
+        case "fetch":
+          st.fetchedMs = now;
+          return "";
+        case "pull":
+          st.behind = 0;
+          st.fetchedMs = now;
+          return "Fast-forward";
+        case "push":
+          if (!st.upstream) st.upstream = `origin/${st.branch}`;
+          st.ahead = 0;
+          return "To origin";
+      }
     },
     async pathPrograms(missed) {
       fake.calls.push(`pathPrograms ${missed}`);
@@ -1846,4 +1942,33 @@ export function createFake(options: FakeOptions = {}): Fake {
   }
 
   return fake;
+}
+
+/** The fake's repository (item 255): main, two ahead and one behind origin, a file staged and two not. */
+function fakeGit(now: number): Fake["git"] {
+  const file = (path: string, kind: string, added: number | null, removed: number | null): GitFile => ({ path, oldPath: null, kind, added, removed });
+  const log: GitCommit[] = [
+    { sha: "57942b5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", short: "57942b5", author: "mtgeekman", timeMs: now - 3_600_000, subject: "fix: rustfmt the tested list", refs: "HEAD -> main" },
+    { sha: "70ca688bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", short: "70ca688", author: "mtgeekman", timeMs: now - 7_200_000, subject: "release: version 0.10.2", refs: "tag: v0.10.2" },
+  ];
+  const details: Record<string, GitCommitDetail> = {};
+  for (const commit of log) details[commit.sha] = { commit, message: `${commit.subject}\n\nThe body.`, files: [file("crates/hive-core/src/overview.rs", "M", 3, 1)] };
+  return {
+    status: {
+      root: "E:/dev/cinder",
+      branch: "main",
+      head: "57942b5",
+      upstream: "origin/main",
+      ahead: 2,
+      behind: 1,
+      fetchedMs: now - 240_000,
+      staged: [file("crates/hive-core/src/engine/owner.rs", "M", 42, 3)],
+      changed: [file("ui/src/chat/LiveRows.tsx", "M", 31, 1), file("ui/src/phase7b25-queued.test.tsx", "?", null, null)],
+      conflicted: [],
+    },
+    log,
+    details,
+    branches: ["feature/git-pane", "main"],
+    fail: null,
+  };
 }
