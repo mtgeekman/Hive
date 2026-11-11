@@ -10,7 +10,7 @@ import { useNow } from "../clock";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
 import { type GoalNow, goalNow, goalParts, goalText } from "./usageGoal";
-import { anyLimit, dollars, PERIODS, type Period, spent } from "./spendLimits";
+import { anyLimit, dollars, PERIODS, type Period, SPEND_COUNTS, spent } from "./spendLimits";
 
 /** A share at or over this shows the bar in honey, and at or over FULL in coral. */
 export const HIGH = 0.8;
@@ -117,7 +117,7 @@ function SpendBars() {
         const percent = Math.round(share * 100);
         const text = `${dollars(used[p])} of ${names[p][1]} ${dollars(limit)} spend limit${share >= 1 ? ": past it, so each new turn asks first" : ""}`;
         return (
-          <span key={p} className="usage-window" title={text}>
+          <span key={p} className="usage-window" title={`${text}. ${SPEND_COUNTS}`}>
             <span className="usage-name">{names[p][0]}</span>
             <span
               className={`usage-bar${share >= FULL ? " full" : share >= HIGH ? " high" : ""}`}

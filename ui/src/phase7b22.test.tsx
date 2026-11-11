@@ -8,7 +8,7 @@ import { forgetComposers } from "./chat/Composer";
 import { SentRow } from "./chat/LiveRows";
 import { CHANGED_SINCE, ClaudeMdPane } from "./chrome/ClaudeMd";
 import { SettingsPage } from "./chrome/Settings";
-import { overLimits, periodStarts, spent } from "./chrome/spendLimits";
+import { overLimits, periodStarts, SPEND_COUNTS, spent } from "./chrome/spendLimits";
 import { FilePane, SourceFile } from "./chat/FilePane";
 import { ToolRow } from "./chat/ToolRow";
 import type { Finding, LiveState, SentPrompt, TextDelta, ToolCall } from "./generated/core";
@@ -154,6 +154,15 @@ describe("item 211: spend limits for a login with no plan bars", () => {
     expect(today.getAttribute("aria-valuenow")).toBe("50");
     expect(screen.getByRole("meter", { name: "Month spend limit" }).getAttribute("aria-valuenow")).toBe("5");
     expect(screen.queryByRole("meter", { name: "Week spend limit" })).toBeNull();
+  });
+
+  // Item 252 (7b.25, decided 2026-11-10): the bars say what they count, since an enterprise
+  // account's own figure (/cost) also counts use outside this machine's sessions.
+  test("a bar's tip says what the bars count", async () => {
+    await chat({ day: 10_000_000, week: null, month: null }, 5_000_000);
+    const today = await screen.findByRole("meter", { name: "Today spend limit" });
+    expect(today.parentElement!.getAttribute("title")).toContain(SPEND_COUNTS);
+    expect(SPEND_COUNTS).toContain("this machine's Claude Code sessions");
   });
 
   test("past a limit, a send asks first; Send anyway sends, Not now does not", async () => {

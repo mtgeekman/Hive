@@ -7,6 +7,15 @@ import type { LiveState, PeriodSpend, SpendLimits } from "../generated/core";
 
 export type Period = "day" | "week" | "month";
 export const PERIODS: Period[] = ["day", "week", "month"];
+
+/**
+ * What the spend bars count (item 252, decided with the user 2026-11-10): the spend the CLI wrote in
+ * this machine's sessions, which a process writes as it exits, so a session still running elsewhere
+ * counts once its process ends, and an account's other use (claude.ai, Claude desktop's chat,
+ * another machine) never shows. An enterprise account's own figure (/cost) can be higher.
+ */
+export const SPEND_COUNTS =
+  "The spend bars count what the CLI recorded in this machine's Claude Code sessions, which a session writes as its process ends; one still running outside Hive counts once it ends. Use elsewhere on the account (claude.ai, Claude desktop's chat, another machine) is not counted, so the account's own figure (/cost) can be higher.";
 export type Periods = Record<Period, number>;
 
 /** When the day, the week and the month that hold `now` began, local time, and the earliest of them. */
