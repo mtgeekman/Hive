@@ -195,6 +195,11 @@ impl LiveSession {
         matches!(self.state.turn, Turn::Working { .. })
     }
 
+    /// A turn runs, or a message was sent whose turn has not ended (or begun) yet.
+    pub fn owes_a_turn(&self) -> bool {
+        self.working() || self.results_owed > 0 || !self.state.sent.is_empty()
+    }
+
     /// The process as the warm pool sees it.
     pub fn slot(&self) -> Slot {
         Slot {

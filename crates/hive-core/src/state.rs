@@ -2030,15 +2030,18 @@ impl Window {
             crate::engine::Start::Fork { from } => from.clone(),
             _ => target.session.clone(),
         };
+        // A new session's server is the picker's alone (re-review RR1): one warmed on a server
+        // and moved back to Claude before its first message starts on the login.
+        let new = matches!(target.start, crate::engine::Start::New);
         let (servers, recorded) = self.with(|s| {
             let settings = s.settings.settings();
             let recorded = target
                 .local
                 .clone()
-                .or_else(|| settings.local_sessions.get(&from).cloned());
+                .or_else(|| (!new).then(|| settings.local_sessions.get(&from).cloned())?);
             (settings.local_servers.clone(), recorded)
         });
-        if recorded.is_none() && servers.is_empty() {
+        if recorded.is_none() && (servers.is_empty() || new) {
             return Ok(target);
         }
         let model = match recorded {

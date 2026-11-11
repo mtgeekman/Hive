@@ -454,3 +454,46 @@ async fn a_server_picked_after_the_process_started_restarts_it_before_a_turn() {
     assert!(err.contains("Continue on another model"), "{err}");
     engine.end_all().await;
 }
+
+/// Re-review RR1: a new session's server is the picker's alone. Warmed on a server (and so
+/// recorded) and then moved back to Claude before its first message, it starts on the login.
+#[test]
+fn a_new_session_moved_back_to_claude_is_not_put_on_its_record() {
+    let tmp = root();
+    let state = W(Window::new(open(&tmp)));
+    state.save(qwen()).unwrap();
+    let mut on = target("n2", Start::New);
+    on.local = Some("qwen".into());
+    state.place(on, key).unwrap();
+    let back = state.place(target("n2", Start::New), key).unwrap();
+    assert_eq!(back.local, None);
+    assert!(back.local_env.is_empty());
+}
+
+/// Re-review RR2: a message already sent, before its turn has begun, holds the process to its
+/// server: a change then is refused, not a restart that loses the message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_change_with_a_message_on_its_way_is_refused() {
+    use hive_core::engine::{Outgoing, Process};
+    let (engine, mut updates) = fake_engine();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut plain = target("n3", Start::New);
+    plain.cwd = tmp.path().to_string_lossy().into_owned();
+    let mut on = plain.clone();
+    on.local = Some("qwen".into());
+    on.local_env = hive_core::local::LocalEnv::for_server(&qwen(), None);
+    engine.warm(plain.clone()).await.unwrap();
+    until(&mut updates, "n3", |s| {
+        matches!(s.process, Process::Live { .. })
+    })
+    .await;
+    let message = Outgoing {
+        uuid: "m1".into(),
+        text: "hello".into(),
+        attachments: Vec::new(),
+    };
+    engine.send(plain, message).await.unwrap();
+    let err = engine.warm(on).await.unwrap_err();
+    assert!(err.contains("Continue on another model"), "{err}");
+    engine.end_all().await;
+}

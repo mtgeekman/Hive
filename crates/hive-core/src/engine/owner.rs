@@ -384,7 +384,8 @@ impl Owner {
         // different process: before any turn it starts again on the new target; after one, the
         // session's server is its own (7b.26 review findings 1 and 4).
         if running && entry.target.local != target.local {
-            if entry.live.state.turns > 0 || entry.live.working() {
+            // A message on its way counts too, before its turn has begun (re-review RR2).
+            if entry.live.state.turns > 0 || entry.live.owes_a_turn() {
                 return Err(
                     "This session's model server is its own once a turn has run. \
                      Continue on another model to change it."
