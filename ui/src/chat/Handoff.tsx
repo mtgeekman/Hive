@@ -5,7 +5,7 @@
 // the handoff as its first message. Nothing is carried but that text.
 
 import { useState } from "react";
-import type { Item, LocalServer } from "../generated/core";
+import type { Item, LiveState, LocalServer } from "../generated/core";
 import { useHive } from "../store";
 import { localChoice } from "./live";
 
@@ -32,10 +32,22 @@ export function handoffReply(items: Item[], uuid: string): string | null {
 export function HandoffDialog() {
   const handoff = useHive((s) => s.handoff);
   if (!handoff) return null;
-  return <Dialog key={handoff.uuid} from={handoff.from} uuid={handoff.uuid} failed={handoff.error} />;
+  return <Dialog key={handoff.uuid} from={handoff.from} uuid={handoff.uuid} failed={handoff.error} turnsBefore={handoff.turns} />;
 }
 
-function Dialog({ from, uuid, failed }: { from: string; uuid: string; failed: string | null }) {
+/**
+ * Why no handoff will come, though the request went (review finding 6): the session refused it
+ * (live elsewhere, its state unknown), or its turn ended with no text (an API error, a Stop, a
+ * process that died). A reply that lands after this still opens the editor.
+ */
+export function noHandoff(live: LiveState | undefined, turnsBefore: number): string | null {
+  if (!live || live.turn.kind === "working") return null;
+  if (live.refused !== null) return live.notice ?? "The session did not take the request.";
+  if (live.turns > turnsBefore) return "The session's turn ended without a handoff. Close this and ask again, or ask it yourself.";
+  return null;
+}
+
+function Dialog({ from, uuid, failed, turnsBefore }: { from: string; uuid: string; failed: string | null; turnsBefore: number }) {
   const close = useHive((s) => s.closeHandoff);
   const continueOn = useHive((s) => s.continueOn);
   const items = useHive((s) => s.sessions[from]?.items);
@@ -48,6 +60,7 @@ function Dialog({ from, uuid, failed }: { from: string; uuid: string; failed: st
   const [starting, setStarting] = useState(false);
   const text = edited ?? (items && !working ? handoffReply(items, uuid) : null);
   const ready = text !== null;
+  const ended = useHive((s) => noHandoff(s.live[from], turnsBefore));
   return (
     <div className="dialog-backdrop">
       <section className="dialog commands-dialog handoff-dialog" role="dialog" aria-modal="true" aria-label="Continue on another model">
@@ -57,9 +70,13 @@ function Dialog({ from, uuid, failed }: { from: string; uuid: string; failed: st
             Close <kbd>Esc</kbd>
           </button>
         </div>
-        {failed ? (
+        {failed && !ready ? (
           <p className="settings-note warn" role="alert">
             {failed}
+          </p>
+        ) : ended && !ready ? (
+          <p className="settings-note warn" role="alert">
+            {ended}
           </p>
         ) : !ready ? (
           <p className="claude-md-note" role="status">

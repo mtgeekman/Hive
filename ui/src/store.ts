@@ -812,7 +812,7 @@ export type HiveStore = {
    * Continue on another model (item 262): the session asked for a handoff, its prompt sent as
    * `uuid`; the dialog shows the reply to edit. `error` says why there will be none.
    */
-  handoff: { from: string; uuid: string; error: string | null } | null;
+  handoff: { from: string; uuid: string; error: string | null; turns: number } | null;
   askHandoff(session: string): Promise<void>;
   closeHandoff(): void;
   /** A new session in `from`'s folder on `model` (a picker's value), `text` its first message. */
@@ -2897,10 +2897,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     handoff: null,
     async askHandoff(session) {
       const uuid = crypto.randomUUID();
-      set({ handoff: { from: session, uuid, error: null } });
+      // The turns ended before the request, so the dialog knows the handoff's turn has ended.
+      const turns = get().live[session]?.turns ?? 0;
+      set({ handoff: { from: session, uuid, error: null, turns } });
       const sent = await get().send(session, HANDOFF_PROMPT, [], false, uuid);
       if (!sent && get().handoff?.uuid === uuid) {
-        set({ handoff: { from: session, uuid, error: get().error ?? "The session could not be asked for a handoff." } });
+        set({ handoff: { from: session, uuid, error: get().error ?? "The session could not be asked for a handoff.", turns } });
       }
     },
     closeHandoff() {

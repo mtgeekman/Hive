@@ -278,6 +278,29 @@ describe("item 262: continue on another model through a handoff", () => {
     expect(fake.calls).toContain(`send ${started.session} new Goal: ship, edited.`);
   });
 
+  test("a turn that ends with no handoff says so, and one that comes late still opens", async () => {
+    const from = useHive.getState().newSession("E:/p", "E:/p");
+    render(<HandoffDialog />);
+    await act(() => useHive.getState().askHandoff(from));
+    const asked = useHive.getState().handoff!;
+    const base = { ...fake.live.liveState(from)!, process: { kind: "live" as const, pid: 7 }, turn: { kind: "idle" as const } };
+    const items = (more: Item[]) => ({ [from]: { items: [prompt(asked.uuid, HANDOFF_PROMPT), ...more], more: false, complete: true, loading: false, waiting: false, error: null } });
+    // Review finding 6: the turn ended (an API error, a Stop) and wrote no text.
+    act(() => useHive.setState({ live: { [from]: { ...base, turns: base.turns + 1 } }, sessions: items([reply("r1")]) }));
+    expect((await screen.findByRole("alert")).textContent).toContain("ended without a handoff");
+    act(() => useHive.setState({ sessions: items([reply("r1"), reply("r2", "Late handoff.")]) }));
+    expect((await screen.findByLabelText<HTMLTextAreaElement>("Handoff")).value).toBe("Late handoff.");
+  });
+
+  test("a refusal after the request was taken says why", async () => {
+    const from = useHive.getState().newSession("E:/p", "E:/p");
+    render(<HandoffDialog />);
+    await act(() => useHive.getState().askHandoff(from));
+    const live = { ...fake.live.liveState(from)!, process: { kind: "asleep" as const }, turn: { kind: "idle" as const }, refused: { kind: "elsewhere" as const }, notice: "This session is live in another window." };
+    act(() => useHive.setState({ live: { [from]: live } }));
+    expect((await screen.findByRole("alert")).textContent).toContain("live in another window");
+  });
+
   test("a session that cannot be asked says why, and the dialog covers the preview", async () => {
     fake.send = async () => {
       throw "This session is live in another window, so Hive did not resume it.";
