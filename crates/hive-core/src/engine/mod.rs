@@ -347,6 +347,9 @@ pub struct LiveState {
     /// CLI keeps for the session and carries into a process that resumes it after a clean exit
     /// (probe p21). Zero until a turn ends.
     pub spend_usd: f64,
+    /// The local model server the process runs on, by its id in Settings (items 259 and 261): its
+    /// spend is not counted, and its model picker shows only that server. `None` on the login.
+    pub local: Option<String>,
     /// Turns this run has seen end.
     pub turns: u32,
     /// Side jobs started this run (subagents and background shells), from the task lines.
@@ -550,6 +553,7 @@ impl LiveState {
             decisions: Vec::new(),
             sent: Vec::new(),
             spend_usd: 0.0,
+            local: None,
             turns: 0,
             jobs: Vec::new(),
             foreground: Vec::new(),

@@ -2002,7 +2002,35 @@ impl Window {
             .spends
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sessions = self.not_local(sessions, &mut scans);
         crate::spend::read(&sessions, &mut scans)
+    }
+
+    /// `sessions` without those on a local server (item 261, decided 2026-11-11: they show tokens,
+    /// no dollars): each Hive recorded to one, and, while Settings keeps a server, each whose last
+    /// cost line names only servers' models (a session the local-worker skill started).
+    fn not_local(
+        &self,
+        sessions: Vec<crate::index::Session>,
+        scans: &mut crate::spend::Scans,
+    ) -> Vec<crate::index::Session> {
+        let (recorded, models) = self.with(|s| {
+            let settings = s.settings.settings();
+            let recorded: std::collections::HashSet<String> =
+                settings.local_sessions.keys().cloned().collect();
+            let models: Vec<String> = settings
+                .local_servers
+                .iter()
+                .map(|k| k.model.clone())
+                .collect();
+            (recorded, models)
+        });
+        let models: Vec<&str> = models.iter().map(String::as_str).collect();
+        sessions
+            .into_iter()
+            .filter(|s| !recorded.contains(&s.id))
+            .filter(|s| models.is_empty() || !crate::spend::local_only(s, &models, scans))
+            .collect()
     }
 
     /// Every session's spend since `since_ms`, for the spend limits (item 211), reading without
@@ -2016,11 +2044,24 @@ impl Window {
                 .flat_map(|p| p.sessions.iter().cloned())
                 .collect()
         });
+        // Only the sessions changed in the period are looked at for local models: the others count
+        // nothing but as a fork's base, which a local session never is to a Claude one.
+        let (changed, rest): (Vec<_>, Vec<_>) = sessions
+            .into_iter()
+            .partition(|s| s.modified_ms >= since_ms);
+        let mut changed = {
+            let mut spends = self
+                .spends
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.not_local(changed, &mut spends)
+        };
+        changed.extend(rest);
         let mut scans = self
             .periods
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::spend_period::spend_since(&sessions, since_ms, &mut scans)
+        crate::spend_period::spend_since(&changed, since_ms, &mut scans)
     }
 
     /// Runs `f` on the state, holding the lock.

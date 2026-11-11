@@ -38,7 +38,8 @@ export function Spend({ project }: { project: string }) {
     let sum = read.spend.micros;
     for (const session of read.sessions) {
       const live = s.live[session.id];
-      if (!live || live.turns === 0) continue;
+      // A session on a local server is not counted (item 261).
+      if (!live || live.turns === 0 || live.local != null) continue;
       sum += Math.max(0, Math.round(live.spendUsd * 1e6) - (session.costMicros ?? session.baseMicros ?? 0));
     }
     return sum;

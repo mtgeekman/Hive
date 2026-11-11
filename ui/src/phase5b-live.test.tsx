@@ -69,6 +69,7 @@ function liveState(patch: Partial<LiveState>): LiveState {
     decisions: [],
     sent: [],
     spendUsd: 0,
+    local: null,
     turns: 0,
     jobs: [],
     foreground: [],

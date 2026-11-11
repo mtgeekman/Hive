@@ -1104,6 +1104,11 @@ sent: Array<SentPrompt>,
  */
 spendUsd: number, 
 /**
+ * The local model server the process runs on, by its id in Settings (items 259 and 261): its
+ * spend is not counted, and its model picker shows only that server. `None` on the login.
+ */
+local: string | null, 
+/**
  * Turns this run has seen end.
  */
 turns: number, 

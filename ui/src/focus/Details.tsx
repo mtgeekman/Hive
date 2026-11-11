@@ -56,7 +56,13 @@ export function Details({ project, summary, facts, problem, jobs, live, tone, la
   const elsewhere = live?.process.kind !== "live" && (summary.live === "busy" || summary.live === "idle");
   // The CLI's running total, which a process reports at its first turn's end: until then the
   // live state holds 0, not the session's spend (review RV11, third round RR3).
-  const spend = !live ? "Not run in Hive this run" : live.turns > 0 ? dollars(live.spendUsd) : "Known once a turn ends";
+  const spend = !live
+    ? "Not run in Hive this run"
+    : live.local != null
+      ? "Not counted: a local model"
+      : live.turns > 0
+        ? dollars(live.spendUsd)
+        : "Known once a turn ends";
   const context = facts?.context != null ? tokens(facts.context) : null;
   const when = ago(summary.modifiedMs, now);
   return (

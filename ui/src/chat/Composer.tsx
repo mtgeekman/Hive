@@ -493,7 +493,8 @@ export function Composer({ session }: { session: string }) {
   const efforts = effort && !levels.includes(effort) ? [effort, ...levels] : levels;
   const readout = [
     facts?.context != null ? tokens(facts.context) : null,
-    live ? dollars(live.spendUsd) : null,
+    // A local session shows tokens, no dollars (item 261).
+    live && live.local == null ? dollars(live.spendUsd) : null,
   ]
     .filter((part): part is string => part !== null)
     .join(" · ");

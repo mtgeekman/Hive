@@ -9,6 +9,7 @@ import { Composer, sessionServer } from "./chat/Composer";
 import { targetFor } from "./chat/live";
 import { serverId } from "./chrome/LocalServers";
 import { SettingsPage } from "./chrome/Settings";
+import { spent } from "./chrome/spendLimits";
 import { createFake, type Fake } from "./fake";
 import type { LocalServer } from "./generated/core";
 import { setIpc } from "./ipc";
@@ -17,8 +18,8 @@ import { useHive } from "./store";
 const initial = useHive.getState();
 let fake: Fake;
 
-const QWEN: LocalServer = { id: "qwen", name: "Qwen on llama", url: "https://llama.example", model: "qwen3-coder", context: 262144 };
-const NEMO: LocalServer = { id: "nemo", name: "Nemotron", url: "https://llama.example", model: "nemotron", context: 65536 };
+const QWEN: LocalServer = { id: "qwen", name: "Qwen on llama", url: "http://localhost:8080", model: "qwen3-coder", context: 262144 };
+const NEMO: LocalServer = { id: "nemo", name: "Nemotron", url: "http://localhost:8080", model: "nemotron", context: 65536 };
 
 beforeEach(() => {
   useHive.setState(initial, true);
@@ -46,7 +47,7 @@ describe("item 258: servers in Settings", () => {
     openLocal();
     fireEvent.click(screen.getByRole("button", { name: "Add a server" }));
     fireEvent.change(input("Name"), { target: { value: "Qwen on llama" } });
-    fireEvent.change(input("Address"), { target: { value: "https://llama.example/" } });
+    fireEvent.change(input("Address"), { target: { value: "http://localhost:8080/" } });
     fireEvent.change(input("Model id"), { target: { value: "qwen3-coder" } });
     fireEvent.change(input("Context window, in tokens"), { target: { value: "262,144" } });
     fireEvent.change(input("Key"), { target: { value: "sk-local" } });
@@ -168,5 +169,31 @@ describe("item 259: the model picker's Local section", () => {
     expect(sessionServer(servers, false, null, null, "nemotron")?.id).toBe("nemo");
     expect(sessionServer(servers, false, null, "gone", "nemotron")).toBeNull();
     expect(sessionServer(servers, false, null, null, "claude-opus-5-5")).toBeNull();
+  });
+});
+
+describe("item 261: local sessions are not counted in spend", () => {
+  async function liveOn(session: string, local: string | null, spendUsd: number) {
+    await fake.live.warm({ session, cwd: "E:/p", start: { kind: "new" }, model: null, effort: null, mode: null, resumeUnknown: false, local });
+    return { ...fake.live.liveState(session)!, local, spendUsd, turns: 1 };
+  }
+
+  test("the spend limits add none of what a local session reports", async () => {
+    const live = { a: await liveOn("a", null, 1), b: await liveOn("b", "qwen", 3) };
+    const now = Date.now();
+    expect(spent(null, live, now)).toEqual({ day: 1_000_000, week: 1_000_000, month: 1_000_000 });
+  });
+
+  test("a local session's message box shows its tokens and no dollars", async () => {
+    withServers([QWEN], { b: "qwen" });
+    const b = await liveOn("b", "qwen", 3);
+    act(() => useHive.setState({ live: { b } }));
+    const { container } = render(<Composer session="b" />);
+    expect(container.querySelector(".composer-readout")?.textContent).not.toContain("$");
+    cleanup();
+    const a = await liveOn("a", null, 1.5);
+    act(() => useHive.setState({ live: { a } }));
+    const shown = render(<Composer session="a" />);
+    expect(shown.container.querySelector(".composer-readout")?.textContent).toContain("$1.50");
   });
 });

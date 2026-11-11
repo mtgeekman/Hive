@@ -178,7 +178,7 @@ export function LocalServers() {
           }}
         >
           {field("Name", "name", { placeholder: "Qwen on llama" })}
-          {field("Address", "url", { placeholder: "https://llama.example" })}
+          {field("Address", "url", { placeholder: "http://localhost:8080" })}
           {field("Model id", "model", { placeholder: "the id the server serves" })}
           {field("Context window, in tokens", "context", { inputMode: "numeric" })}
           {field("Key", "key", { type: "password", placeholder: form.id !== null && keys[form.id] ? "saved; type a new one to replace it" : "none" })}

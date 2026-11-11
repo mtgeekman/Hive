@@ -139,6 +139,18 @@ pub fn read(sessions: &[Session], scans: &mut Scans) -> ProjectSpends {
     add_up(sessions, &costs)
 }
 
+/// Whether a session ran only on local models (item 261): its last cost line names models, and
+/// each is one of `models`. A session with no cost line is not known to be local.
+pub fn local_only(session: &Session, models: &[&str], scans: &mut Scans) -> bool {
+    scans.cost_of(&session.file).is_some_and(|cost| {
+        !cost.models.is_empty()
+            && cost
+                .models
+                .iter()
+                .all(|m| models.contains(&m.model.as_str()))
+    })
+}
+
 fn add_up(sessions: &[Session], costs: &[Option<SessionCost>]) -> ProjectSpends {
     let mut least: HashMap<&str, (usize, u64)> = HashMap::new();
     for (i, (session, cost)) in sessions.iter().zip(costs).enumerate() {

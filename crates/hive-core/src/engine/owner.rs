@@ -458,6 +458,7 @@ impl Owner {
         // Started with `--effort`, the process runs at that level (p30); otherwise it is unknown
         // until read.
         entry.live.state.effort = entry.target.effort.clone();
+        entry.live.state.local = entry.target.local.clone();
         // The project's tools are served on the project's notes, once the store is here.
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(

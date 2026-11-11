@@ -39,6 +39,8 @@ export function spent(period: PeriodSpend | null, live: Record<string, LiveState
     for (const p of PERIODS) if (point.atMs >= starts[p]) out[p] += point.micros;
   }
   for (const state of Object.values(live)) {
+    // A session on a local server is not counted (item 261): what its CLI reports is no bill.
+    if (state.local != null) continue;
     const reported = Math.round(state.spendUsd * 1e6);
     const since = Math.max(0, reported - (period?.lastTotals[state.session] ?? 0));
     for (const p of PERIODS) out[p] += since;

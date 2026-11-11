@@ -191,7 +191,8 @@ export function RightPanel({
           {live && live.turns > 0 && (
             <>
               <dt>Spend</dt>
-              <dd className="mono">{dollars(live.spendUsd)}</dd>
+              {/* A local session's is not counted (item 261). */}
+              <dd className="mono">{live.local == null ? dollars(live.spendUsd) : "Not counted: a local model"}</dd>
             </>
           )}
           <ContextFact session={session} total={facts?.context ?? null} live={live} />
