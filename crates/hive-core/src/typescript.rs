@@ -74,6 +74,7 @@ pub fn typescript() -> String {
         Payload::decl(&cfg),
         Streams::decl(&cfg),
         Settings::decl(&cfg),
+        crate::local::LocalServer::decl(&cfg),
         LinkClick::decl(&cfg),
         PreviewTabs::decl(&cfg),
         TabsView::decl(&cfg),

@@ -25,6 +25,7 @@ import {
   IMAGE_MAX_BYTES as IMAGE_MAX,
   IMAGE_TYPES,
   type CommandChoice,
+  type LocalServer,
   PDF_MAX_BYTES as PDF_MAX,
   TEXT_MAX_BYTES as TEXT_MAX,
 } from "../generated/core";
@@ -43,6 +44,7 @@ import {
   effortLabel,
   effortLevels,
   history,
+  localChoice,
   MODES,
   placeholder,
   recordedMode,
@@ -126,12 +128,34 @@ export async function attach(file: File): Promise<Attached | string> {
   return { name, attachment: { kind: "text", title: name, text } };
 }
 
+const NO_SERVERS: LocalServer[] = [];
+
+/**
+ * The local server a session is on (items 259 and 260): a new session's pick; else the one Hive
+ * recorded for it, else the one whose model it runs as (a session the local-worker skill started),
+ * as core places it.
+ */
+export function sessionServer(
+  servers: LocalServer[],
+  fresh: boolean,
+  picked: string | null,
+  recorded: string | null,
+  model: string | null,
+): LocalServer | null {
+  const byId = (id: string | null) => (id === null ? null : (servers.find((s) => s.id === id) ?? null));
+  if (fresh || picked !== null) return byId(picked);
+  if (recorded !== null) return byId(recorded);
+  return servers.find((s) => s.model === model) ?? null;
+}
+
 export function Composer({ session }: { session: string }) {
   const live = useHive((s) => s.live[session]);
   const draft = useHive((s) => s.drafts[session]);
   const where = useHive((s) => s.whereabouts[session]);
   const facts = useHive((s) => s.facts[session]);
   const choices = useHive((s) => s.choices[session]);
+  const servers = useHive((s) => s.settings?.localServers) ?? NO_SERVERS;
+  const recordedServer = useHive((s) => s.settings?.localSessions[session] ?? null);
   const warm = useHive((s) => s.warm);
   const send = useHive((s) => s.send);
   const interrupt = useHive((s) => s.interrupt);
@@ -447,7 +471,15 @@ export function Composer({ session }: { session: string }) {
   }
 
   const models = live?.info?.models ?? [];
-  const model = choices?.model ?? "";
+  // A new session picks Claude or a local server; one started stays on its own (item 259).
+  const fresh = draft?.start.kind === "new";
+  const server = sessionServer(servers, fresh, choices?.local ?? null, recordedServer, live?.model ?? facts?.model ?? null);
+  const model = server ? localChoice(server.id) : (choices?.model ?? "");
+  const claudeModels = models.map((m) => (
+    <option key={m.value} value={m.value}>
+      {m.label}
+    </option>
+  ));
   // Unpicked and asleep, the mode the transcript last recorded, which a resume starts in (item 210).
   const mode = choices?.mode ?? live?.mode ?? recordedMode(facts?.mode) ?? "default";
   // A running process's level as Hive knows it: the one it started with or set, or one read back
@@ -608,14 +640,30 @@ export function Composer({ session }: { session: string }) {
                 disabled={!allowed}
                 onChange={(e) => setModel(session, e.target.value)}
               >
-                <option value="">{live?.model ?? facts?.model ?? "Model"}</option>
-                {/* A model typed with /model may be one the list does not name (7b.9, item 55). */}
-                {model && !models.some((m) => m.value === model) && <option value={model}>{model}</option>}
-                {models.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
+                {server && !fresh ? (
+                  // On a local server only that server shows: a session's server is fixed for its life.
+                  <option value={localChoice(server.id)}>{server.name}</option>
+                ) : (
+                  <>
+                    <option value="">{live?.model ?? facts?.model ?? "Model"}</option>
+                    {/* A model typed with /model may be one the list does not name (7b.9, item 55). */}
+                    {model && !server && !models.some((m) => m.value === model) && <option value={model}>{model}</option>}
+                    {fresh && servers.length > 0 ? (
+                      <>
+                        <optgroup label="Claude">{claudeModels}</optgroup>
+                        <optgroup label="Local">
+                          {servers.map((s) => (
+                            <option key={s.id} value={localChoice(s.id)}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      </>
+                    ) : (
+                      claudeModels
+                    )}
+                  </>
+                )}
               </select>
             </Tip>
             <Tip text="How much effort the model puts in">

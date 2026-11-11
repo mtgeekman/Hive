@@ -182,6 +182,7 @@ pub struct Target {
     /// The local model server the session runs on, by its id in Settings (item 260); `None` for a
     /// session on the user's own Claude login.
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub local: Option<String>,
     /// That server's environment, its key included: the shell fills it from Settings and the
     /// Windows Credential Manager, never the UI.

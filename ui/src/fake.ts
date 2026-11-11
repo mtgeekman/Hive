@@ -98,6 +98,10 @@ export type Fake = Ipc & {
   linePlaces: Record<string, LinePlace>;
   /** The program the scheme's key starts, as registry would hold it. */
   schemeProgram: string | null;
+  /** Each local server's key as the fake's Credential Manager holds it (item 258). */
+  localKeys: Record<string, string>;
+  /** What a Test of each server answers: its reply, or an Error it fails with. */
+  localTests: Record<string, string | Error>;
   state: Overview;
   /** Hive's settings as the shell would have them on disk. */
   settingsState: Settings;
@@ -784,6 +788,8 @@ export function createFake(options: FakeOptions = {}): Fake {
       hiddenSessions: {},
       previewTabs: {},
       previewTabCap: null,
+      localServers: [],
+      localSessions: {},
     },
     fonts: ["Arial", "Cascadia Code", "Segoe UI"],
     preview: { shown: false, project: null, url: null, at: null },
@@ -1565,6 +1571,33 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.schemeProgram = on ? "C:\\Hive\\hive-app.exe" : null;
       fake.settingsState = { ...fake.settingsState, version: 19, hiveLinks: on };
       return fake.settingsState;
+    },
+    localKeys: {},
+    localTests: {},
+    async saveLocalServer(server, key) {
+      fake.calls.push(`saveLocalServer ${server.id} ${key.kind}`);
+      const kept = { ...server, url: server.url.trim().replace(/\/+$/, "") };
+      const servers = fake.settingsState.localServers.filter((s) => s.id !== server.id);
+      fake.settingsState = { ...fake.settingsState, localServers: [...servers, kept] };
+      if (key.kind === "set" && key.key.trim() !== "") fake.localKeys[server.id] = key.key.trim();
+      if (key.kind === "remove" || (key.kind === "set" && key.key.trim() === "")) delete fake.localKeys[server.id];
+      return fake.settingsState;
+    },
+    async removeLocalServer(id) {
+      fake.calls.push(`removeLocalServer ${id}`);
+      delete fake.localKeys[id];
+      const sessions = Object.fromEntries(Object.entries(fake.settingsState.localSessions).filter(([, s]) => s !== id));
+      fake.settingsState = { ...fake.settingsState, localServers: fake.settingsState.localServers.filter((s) => s.id !== id), localSessions: sessions };
+      return fake.settingsState;
+    },
+    async localKeySaved(id) {
+      return id in fake.localKeys;
+    },
+    async testLocalServer(id) {
+      fake.calls.push(`testLocalServer ${id}`);
+      const answer = fake.localTests[id] ?? "ok";
+      if (answer instanceof Error) throw answer.message;
+      return answer;
     },
     async hiveVersion() {
       return "0.9.0";

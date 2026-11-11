@@ -134,9 +134,20 @@ export type Draft = { project: string; cwd: string; start: Start };
  * The composer's model, effort and mode for a session, applied at its next start when it is
  * asleep.
  */
-export type Choices = { model: string | null; effort: string | null; mode: string | null };
+/** `local`: the local model server a new session starts on, by its id in Settings (item 259). */
+export type Choices = { model: string | null; effort: string | null; mode: string | null; local?: string | null };
 
-export const NO_CHOICES: Choices = { model: null, effort: null, mode: null };
+export const NO_CHOICES: Choices = { model: null, effort: null, mode: null, local: null };
+
+/** The model picker's value for local server `id` (item 259). */
+export function localChoice(id: string): string {
+  return `local:${id}`;
+}
+
+/** The local server a model picker's value names, if it names one. */
+export function localOf(value: string): string | null {
+  return value.startsWith("local:") ? value.slice("local:".length) : null;
+}
 
 /** The levels `--effort` takes (2.1.305), offered while the session's models are not known. */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -185,6 +196,8 @@ export function targetFor(
     // Unpicked, a resume starts in the mode its transcript last recorded (item 210).
     mode: choices?.mode ?? (start.kind === "resume" ? recordedMode(recorded) : null),
     resumeUnknown,
+    // Only a new session picks a server; one already on a server is placed on it by core (item 260).
+    local: start.kind === "new" ? (choices?.local ?? null) : null,
   };
 }
 

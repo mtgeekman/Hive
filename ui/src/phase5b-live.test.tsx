@@ -167,6 +167,8 @@ describe("the live rules", () => {
       effort: "low",
       mode: null,
       resumeUnknown: true,
+      // Only a new session names a server (item 259).
+      local: null,
     });
   });
 

@@ -604,6 +604,29 @@ localServers: Array<LocalServer>,
  */
 localSessions: { [key in string]: string }, };
 
+export type LocalServer = { 
+/**
+ * Hive's own name for it, which the key's credential and the session records use: lowercase
+ * letters, digits and hyphens.
+ */
+id: string, 
+/**
+ * What the picker shows.
+ */
+name: string, 
+/**
+ * The server's address, Anthropic's API under it (`https://llama.example`, no `/v1`).
+ */
+url: string, 
+/**
+ * The model id the server serves, which every request names.
+ */
+model: string, 
+/**
+ * Its context window, in tokens, which Claude Code is told.
+ */
+context: number, };
+
 export type LinkClick = "preview" | "browser";
 
 export type PreviewTabs = { 
@@ -1028,7 +1051,7 @@ resumeUnknown: boolean,
  * The local model server the session runs on, by its id in Settings (item 260); `None` for a
  * session on the user's own Claude login.
  */
-local: string | null, };
+local?: string | null, };
 
 export type Start = { "kind": "resume" } | { "kind": "new" } | { "kind": "fork", from: string, };
 

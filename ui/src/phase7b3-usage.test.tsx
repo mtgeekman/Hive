@@ -57,6 +57,8 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     hiddenSessions: {},
     previewTabs: {},
     previewTabCap: null,
+    localServers: [],
+    localSessions: {},
   };
   if (read) {
     const settle = fake.settings.bind(fake);

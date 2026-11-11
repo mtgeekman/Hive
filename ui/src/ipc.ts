@@ -53,6 +53,9 @@ import type {
  * session), and the projects whose terminal runs a command.
  */
 /** Where the preview pane goes, in the window's CSS pixels. */
+/** What Save does with a local server's key (item 258): keeps the one saved, replaces it, or removes it. */
+export type KeyChange = { kind: "keep" } | { kind: "set"; key: string } | { kind: "remove" };
+
 export type PreviewRect = { x: number; y: number; width: number; height: number };
 
 export type CloseAsked = { sessions: boolean; remote: boolean; terminals: string[]; unsaved: boolean };
@@ -388,6 +391,14 @@ export interface Ipc {
   hiveLinksProgram(): Promise<string | null>;
   /** Hive's own version, as its program was built (the Settings page's About). */
   hiveVersion(): Promise<string>;
+  /** Saves a local model server, its key kept, replaced or removed (item 258). */
+  saveLocalServer(server: import("./generated/core").LocalServer, key: KeyChange): Promise<Settings>;
+  /** Removes a local server, its key and its sessions' records. */
+  removeLocalServer(id: string): Promise<Settings>;
+  /** Whether a local server has a key saved; the key itself never comes back. */
+  localKeySaved(id: string): Promise<boolean>;
+  /** Asks a saved server one question through Claude Code: its reply, or rejects with why not. */
+  testLocalServer(id: string): Promise<string>;
   /** A process Hive runs reported the plan's usage limits. */
   onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
   /** A session's process said what fills its context, as `readContext` asked. */
@@ -587,6 +598,10 @@ export const tauriIpc: Ipc = {
   setHiveLinks: (on) => invoke("set_hive_links", { on }),
   hiveLinksProgram: () => invoke("hive_links_program"),
   hiveVersion: () => invoke("hive_version"),
+  saveLocalServer: (server, key) => invoke("save_local_server", { server, key }),
+  removeLocalServer: (id) => invoke("remove_local_server", { id }),
+  localKeySaved: (id) => invoke("local_key_saved", { id }),
+  testLocalServer: (id) => invoke("test_local_server", { id }),
 };
 
 let current: Ipc = tauriIpc;

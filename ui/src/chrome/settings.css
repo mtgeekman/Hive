@@ -315,3 +315,44 @@
   border-color: var(--honey-edge);
   color: var(--honey);
 }
+
+/* Local model servers (item 258). */
+.settings-input {
+  min-width: 280px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--panel-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.local-servers {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.local-server {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+}
+
+.local-server-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.local-server-acts {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.local-server-form {
+  margin: 8px 0;
+}

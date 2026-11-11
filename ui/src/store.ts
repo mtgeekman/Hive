@@ -8,7 +8,7 @@
 import { create } from "zustand";
 import { canvasId, isCanvas } from "./chat/format";
 import { processUp } from "./focus/ring";
-import { applyChanges, applyDeltas, type Choices, type Draft, NO_CHOICES, needsYou, onWay, type Picked, targetFor } from "./chat/live";
+import { applyChanges, applyDeltas, type Choices, type Draft, localOf, NO_CHOICES, needsYou, onWay, type Picked, targetFor } from "./chat/live";
 import {
   type ToolDetail,
   type AttachmentRef,
@@ -31,6 +31,7 @@ import {
   type SessionPage,
   type LinkClick,
   type SiteAnswer,
+  type LocalServer,
   type Settings,
   type SideJob,
   type Followed,
@@ -55,7 +56,7 @@ import {
 import { type FocusSet, setKey } from "./focus/sets";
 import { periodStarts } from "./chrome/spendLimits";
 import { goalNotice } from "./chrome/usageGoal";
-import { type CloseAsked, errorText, type GrewEvent, ipc, type Unsubscribe } from "./ipc";
+import { type CloseAsked, errorText, type GrewEvent, ipc, type KeyChange, type Unsubscribe } from "./ipc";
 
 /** The terminal dock's height when it first opens, and the least it can be dragged to. */
 export const DOCK_HEIGHT = 260;
@@ -169,6 +170,8 @@ const NO_SETTINGS: Settings = {
   hiddenSessions: {},
   previewTabs: {},
   previewTabCap: null,
+  localServers: [],
+  localSessions: {},
 };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
@@ -228,7 +231,7 @@ export const TERM_TABS_MAX = 8;
 const ONE_TAB: TermTabs = { tabs: [0], shown: 0, next: 1 };
 
 /** The Settings page's sections (item 250), as `SECTIONS` in chrome/Settings.tsx lists them. */
-export type SettingsSection = "conversation" | "sessions" | "preview" | "usage" | "terminal" | "projects" | "instructions" | "about";
+export type SettingsSection = "conversation" | "sessions" | "local" | "preview" | "usage" | "terminal" | "projects" | "instructions" | "about";
 
 /** What the link card says (item 244). */
 export type LinkCard =
@@ -702,6 +705,9 @@ export type HiveStore = {
   /** Opens a hive:// link: its session at its line, or the card. */
   followHive(followed: Followed): Promise<void>;
   setHiveLinks(on: boolean): Promise<void>;
+  /** Saves a local model server from Settings (item 258); rejects with why it was not. */
+  saveLocalServer(server: LocalServer, key: KeyChange): Promise<void>;
+  removeLocalServer(id: string): Promise<void>;
   openLinkMenu(url: string, x: number, y: number): void;
   closeLinkMenu(): void;
   /** Whether `url` can open in the preview pane now: a session shows and it is http or https. */
@@ -1821,6 +1827,25 @@ export const useHive = create<HiveStore>()((set, get) => {
         set({ error: errorText(e) });
       }
     },
+    async saveLocalServer(server, key) {
+      try {
+        set({ settings: await ipc().saveLocalServer(server, key) });
+      } catch (e) {
+        // The server may have been saved with its key refused: Settings shows what is kept.
+        void ipc()
+          .settings()
+          .then((settings) => set({ settings }))
+          .catch(() => {});
+        throw errorText(e);
+      }
+    },
+    async removeLocalServer(id) {
+      try {
+        set({ settings: await ipc().removeLocalServer(id) });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+    },
     fonts: null,
     fontsError: null,
     railHover: null,
@@ -2829,8 +2854,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     setModel(session, value) {
       // A picker's first entry is no choice: the CLI's own, which nothing is sent for (review RV2).
-      const model = value === "" ? null : value;
-      const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), model } };
+      // A local server is a start's choice only, never sent to a running process (item 259).
+      const server = localOf(value);
+      const model = value === "" || server !== null ? null : value;
+      const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), model, local: server } };
       set({ choices });
       if (model !== null && reachable(session)) engineCommand(() => ipc().setModel(session, model));
     },

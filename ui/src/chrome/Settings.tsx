@@ -1,7 +1,7 @@
 // The settings page (Phase 7b.5, enhancement settings-page), opened from the top bar over whatever
 // view shows; Esc or Close puts the view back as it was. Since item 250 (decided 2026-11-07) it is
 // in sections, picked from a list down its left side (a row of tabs in a narrow window):
-// Conversation, Sessions, Preview and links, Usage, Terminal, Projects, Agent Instructions and
+// Conversation, Sessions, Local models (item 258), Preview and links, Usage, Terminal, Projects, Agent Instructions and
 // About. It opens on the section shown last this run, or on one another place asks for (the usage
 // bars open Usage); a search box finds a setting by its label in any section. Every setting
 // behaves as it did on the one long page.
@@ -9,6 +9,7 @@
 // faces and those installed on the machine, listed by the shell, never fetched.
 
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LocalServers } from "./LocalServers";
 import { compactMark } from "../chat/compact";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
 import { effortLabel, effortLevels, MODES } from "../chat/live";
@@ -414,6 +415,7 @@ const ALSO: Record<string, string> = {
 export const SECTIONS = [
   { id: "conversation", label: "Conversation", settings: ["Font", "Text size", "Background", "Width"] },
   { id: "sessions", label: "Sessions", settings: ["Model", "Effort", "Permission mode", "Suggest compacting", "Ended agents stay"] },
+  { id: "local", label: "Local models", settings: ["Local model servers"] },
   { id: "preview", label: "Preview and links", settings: ["A link clicked opens in", "Open hive:// links in Hive", "Preview tabs a project may hold", "Sessions may publish artifacts to claude.ai"] },
   {
     id: "usage",
@@ -565,6 +567,7 @@ function SectionBody({ section }: { section: SettingsSection }) {
   // Not before the settings arrive: some start from them, and write what they hold when they go.
   if (section === "conversation") return <ConversationLook />;
   if (section === "sessions") return settings ? <SessionDefaults /> : null;
+  if (section === "local") return settings ? <LocalServers /> : null;
   if (section === "preview") return <PreviewAndLinks />;
   if (section === "usage") return <UsageSettings />;
   if (section === "terminal")
