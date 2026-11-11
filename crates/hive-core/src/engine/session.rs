@@ -813,6 +813,13 @@ impl LiveSession {
                     "Hive could not read the CLI's answer to {}: {error}",
                     request.subtype()
                 );
+                // A withdrawal's caller hears so at once, not at its timeout (finding 4).
+                if let Request::CancelQueued { message } = &request {
+                    return vec![Effect::Withdrawn {
+                        message: message.clone(),
+                        cancelled: Err(why),
+                    }];
+                }
                 self.context_failed(&request, &why);
                 // A yes all the same, though what came with it cannot be read (item 91).
                 self.remote_answered(&request, None);
@@ -2113,5 +2120,23 @@ mod tests {
         // A message not waiting is not withdrawn.
         let mut s = LiveSession::new("s", Instant::now());
         assert!(s.cancel_queued("nothing", Instant::now()).is_err());
+        // 7b.25 review finding 4: a reply of another shape still answers, with why, so Edit and
+        // Cancel do not wait out the request's timeout.
+        let start = Instant::now();
+        let mut s = LiveSession::new("s", start);
+        let mut waiting = hive_protocol::UserInput::text("second");
+        waiting.uuid = Some("u2".into());
+        s.prompt(waiting, start);
+        let effects = s.cancel_queued("u2", start).unwrap();
+        let [Effect::Send(Outbound::Request { request_id, .. })] = effects.as_slice() else {
+            panic!("{effects:?}")
+        };
+        let reply = json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": request_id, "response": {"withdrawn": true}}});
+        let effects = s.on_event(hive_protocol::parse(&reply.to_string()), start);
+        assert!(
+            matches!(effects.as_slice(), [Effect::Withdrawn { message, cancelled: Err(_) }] if message == "u2"),
+            "{effects:?}"
+        );
     }
 }

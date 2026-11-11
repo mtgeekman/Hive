@@ -213,14 +213,16 @@ impl Repo {
     /// The repository holding `folder`, or `None` when it is in none. Refused when the repository
     /// holds `data` (the Claude data directory), so no act of the pane could reach Claude's files.
     pub fn holding(folder: &Path, data: &Path) -> Result<Option<Self>, String> {
+        // In no repository: no `.git` in the folder or above it. Told without reading git's
+        // message, which is in the user's language (7b.25 review finding 6).
+        if !folder.ancestors().any(|a| a.join(".git").exists()) {
+            return Ok(None);
+        }
         let found = run(
             folder,
             &["rev-parse", "--show-toplevel", "--absolute-git-dir"],
         )?;
         if !found.ok {
-            if found.stderr.contains("not a git repository") {
-                return Ok(None);
-            }
             return Err(found.said());
         }
         let text = found.text();
@@ -231,11 +233,13 @@ impl Repo {
         let root = PathBuf::from(root.trim());
         let git_dir = PathBuf::from(git_dir.trim());
         let resolved = root.canonicalize().unwrap_or_else(|_| root.clone());
+        // Neither one holding the Claude data directory nor one inside it (a plugin's clone, a
+        // skill's own repository; 7b.25 review finding 3).
         if let Ok(data) = data.canonicalize()
-            && data.starts_with(&resolved)
+            && (data.starts_with(&resolved) || resolved.starts_with(&data))
         {
             return Err(format!(
-                "The repository at {} holds Claude's data folder, so the git pane does not act on it.",
+                "The repository at {} is in or holds Claude's data folder, so the git pane does not act on it.",
                 root.display()
             ));
         }
@@ -323,6 +327,10 @@ impl Repo {
 
     /// The newest commits of the branch checked out; none before the first commit.
     pub fn log(&self) -> Result<Vec<GitCommit>, String> {
+        // No commit yet: HEAD does not resolve (told without reading git's message, finding 6).
+        if !self.run(&["rev-parse", "--verify", "-q", "HEAD"])?.ok {
+            return Ok(Vec::new());
+        }
         let max = format!("-n{LOG_MAX}");
         let done = self.run(&[
             "log",
@@ -330,9 +338,6 @@ impl Repo {
             "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1f%D%x1e",
         ])?;
         if !done.ok {
-            if done.stderr.contains("does not have any commits") {
-                return Ok(Vec::new());
-            }
             return Err(done.said());
         }
         Ok(done
@@ -488,12 +493,15 @@ impl Repo {
             GitAct::Fetch => self.run(&["fetch"])?,
             GitAct::Pull => self.run(&["pull", "--ff-only"])?,
             GitAct::Push => {
-                let status = self.status()?;
-                match (&status.upstream, &status.branch) {
-                    (Some(_), _) => self.run(&["push"])?,
+                // Only what Push needs: the branch and its upstream (7b.25 review finding 10).
+                let branch = self.run(&["symbolic-ref", "--short", "-q", "HEAD"])?;
+                let upstream = self.run(&["rev-parse", "--abbrev-ref", "-q", "@{upstream}"])?;
+                let branch = branch.ok.then(|| branch.text().trim().to_owned());
+                match (upstream.ok, branch) {
+                    (true, _) => self.run(&["push"])?,
                     // A branch origin does not have yet is made there and tracked (2026-11-11).
-                    (None, Some(branch)) => self.run(&["push", "-u", "origin", branch])?,
-                    (None, None) => return Err("No branch is checked out to push.".into()),
+                    (false, Some(branch)) => self.run(&["push", "-u", "origin", &branch])?,
+                    (false, None) => return Err("No branch is checked out to push.".into()),
                 }
             }
         };
@@ -522,9 +530,17 @@ impl Repo {
     }
 }
 
-/// A path the pane names: relative to the repository, never an option.
+/// A path the pane names: relative to the repository and inside it, never an option. `..` and a
+/// drive (`C:foo`) are refused: an untracked file's diff (`--no-index`) reads any path given
+/// (7b.25 review finding 5).
 fn checked_path(path: &str) -> Result<&str, String> {
-    if path.is_empty() || path.starts_with('-') || Path::new(path).is_absolute() {
+    let drive = path.as_bytes().get(1) == Some(&b':');
+    if path.is_empty()
+        || path.starts_with(['-', '/', '\\'])
+        || drive
+        || Path::new(path).is_absolute()
+        || path.split(['/', '\\']).any(|part| part == "..")
+    {
         return Err(format!("{path} is not a path in the repository"));
     }
     Ok(path)
@@ -729,6 +745,8 @@ fn parse_diff(text: &str) -> GitDiff {
     };
     let (mut old, mut new) = (0u32, 0u32);
     let mut in_hunk = false;
+    // A conflicted file's combined diff (`@@@`): two marks a line, one per side (finding 8).
+    let mut combined = false;
     for line in text.lines() {
         if diff.lines.len() >= DIFF_LINES_MAX {
             diff.cut = true;
@@ -736,6 +754,43 @@ fn parse_diff(text: &str) -> GitDiff {
         }
         if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") {
             diff.binary = true;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("@@@ ") {
+            // `@@@ -a,b -c,d +e,f @@@`: the merged file's lines are numbered.
+            new = rest.split(' ').find_map(|r| start_of(r, '+')).unwrap_or(0);
+            in_hunk = true;
+            combined = true;
+            diff.lines.push(DiffLine {
+                kind: "hunk".into(),
+                old: None,
+                new: None,
+                text: line.to_owned(),
+            });
+            continue;
+        }
+        if combined && in_hunk {
+            if line.starts_with("\\ ") {
+                continue;
+            }
+            let marks = line.get(..2).unwrap_or_default();
+            let kind = if marks.contains('+') {
+                "add"
+            } else if marks.contains('-') {
+                "del"
+            } else {
+                "ctx"
+            };
+            let n = (kind != "del").then(|| {
+                new += 1;
+                new - 1
+            });
+            diff.lines.push(DiffLine {
+                kind: kind.into(),
+                old: None,
+                new: n,
+                text: line.get(2..).unwrap_or_default().to_owned(),
+            });
             continue;
         }
         if let Some(rest) = line.strip_prefix("@@ ") {
@@ -858,6 +913,24 @@ mod tests {
             ]
         );
         assert!(parse_diff("Binary files a/x and b/x differ\n").binary);
+        // 7b.25 review finding 8: a conflicted file's combined diff (`@@@`, two marks a line).
+        let combined =
+            "diff --cc x\n@@@ -1,2 -1,2 +1,4 @@@\n  keep\n- ours\n +theirs\n++<<<<<<< HEAD\n";
+        let got: Vec<(String, String)> = parse_diff(combined)
+            .lines
+            .into_iter()
+            .map(|l| (l.kind, l.text))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("hunk".into(), "@@@ -1,2 -1,2 +1,4 @@@".into()),
+                ("ctx".into(), "keep".into()),
+                ("del".into(), "ours".into()),
+                ("add".into(), "theirs".into()),
+                ("add".into(), "<<<<<<< HEAD".into()),
+            ]
+        );
     }
 
     #[test]
@@ -865,6 +938,11 @@ mod tests {
         assert!(checked_path("--output=x").is_err());
         assert!(checked_path("").is_err());
         assert!(checked_path("src/a b.rs").is_ok());
+        // 7b.25 review finding 5: a path out of the repository is refused, `..` or a drive's.
+        for out in ["../x", "a/../../x", "..", "C:foo", "c:/abs", "a\\..\\..\\x"] {
+            assert!(checked_path(out).is_err(), "{out}");
+        }
+        assert!(checked_path("a..b/c").is_ok());
         assert!(checked_sha("--all").is_err());
         assert!(checked_sha("HEAD~1").is_err());
         assert!(checked_sha("abc1234").is_ok());

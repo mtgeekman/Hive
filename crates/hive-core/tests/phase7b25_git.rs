@@ -36,9 +36,12 @@ fn repo(dir: &Path, commit: bool) {
     }
 }
 
-/// The repository holding `dir`, with Claude's data folder somewhere else.
-fn open(dir: &Path, data: &Path) -> Repo {
-    Repo::holding(dir, data).unwrap().expect("a repository")
+/// The repository holding `dir`, with Claude's data folder beside it in `tmp`.
+fn open(dir: &Path, tmp: &Path) -> Repo {
+    // A folder beside the repositories, never above them: one inside it is refused (finding 3).
+    let data = tmp.join("claude-data-elsewhere");
+    fs::create_dir_all(&data).unwrap();
+    Repo::holding(dir, &data).unwrap().expect("a repository")
 }
 
 #[test]
@@ -347,4 +350,16 @@ fn tags_are_made_listed_and_pushed_one_by_one() {
     })
     .unwrap();
     assert_eq!(on_origin(), ["v0.1.0"]);
+}
+
+/// 7b.25 review finding 3: a repository inside the Claude data directory (a plugin's clone, a
+/// skill's own repository) is refused as one holding it is.
+#[test]
+fn a_repository_inside_claudes_data_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("claude-data");
+    let plugin = data.join("plugins").join("marketplace");
+    repo(&plugin, true);
+    let refused = Repo::holding(&plugin, &data).unwrap_err();
+    assert!(refused.contains("Claude's data folder"), "{refused}");
 }

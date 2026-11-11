@@ -119,8 +119,14 @@ impl Nav {
         match to.scheme() {
             "http" | "https" => true,
             "file" => {
+                // A file page's own link, to a file on its own host only: a link to a network
+                // share's file would connect to that server unasked (7b.25 review finding 1).
+                let same_host = |h: &Url| {
+                    h.scheme() == "file"
+                        && h.host_str().unwrap_or("") == to.host_str().unwrap_or("")
+                };
                 self.heading_to(to)
-                    || here.is_some_and(|h| h.scheme() == "file")
+                    || here.is_some_and(same_host)
                     || self.files.contains(&unfragmented(to))
             }
             _ => false,
@@ -153,6 +159,22 @@ mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    /// 7b.25 review finding 1: a page showing a file follows its own links to files on its own
+    /// host only (this machine's drives, or its own share): a link to a network share's file
+    /// would open a connection to that server, unasked.
+    #[test]
+    fn a_file_page_follows_its_links_only_on_its_own_host() {
+        let nav = Nav::default();
+        let local = url("file:///C:/jobs/a.html");
+        let share = url("file://nas/jobs/a.html");
+        assert!(nav.may_go(&url("file:///C:/jobs/b.html"), Some(&local)));
+        assert!(!nav.may_go(&url("file://evil.example/s/a"), Some(&local)));
+        assert!(!nav.may_go(&url("file://claude.ai/x"), Some(&local)));
+        assert!(nav.may_go(&url("file://nas/jobs/b.html"), Some(&share)));
+        assert!(!nav.may_go(&url("file://other/jobs/b.html"), Some(&share)));
+        assert!(!nav.may_go(&url("file:///C:/Windows/win.ini"), Some(&share)));
     }
 
     /// Item 251: a web address always; a file only as the shell asked for it, from a file, or
