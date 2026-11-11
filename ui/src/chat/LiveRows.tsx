@@ -31,6 +31,9 @@ export function SentRow({ session, prompt }: { session: string; prompt: SentProm
   // Kept by the composer that sent it; another window's, or one from before a restart, says how many.
   const attached = prompt.attachments > 0 ? sentAttached(session, prompt.uuid) : null;
   const working = useHive((s) => s.live[session]?.turn.kind === "working");
+  // Edit gives back what this window kept; with attachments it did not keep, it would lose them
+  // (review finding 9), so it is off and says why.
+  const givesBack = prompt.attachments === 0 || attached !== null;
   const [asking, setAsking] = useState(false);
   // Edit and Cancel withdraw it first (item 256); Edit then gives it back to the box, above the
   // draft, as a refused message is. Waiting behind a running turn only: one that started its own
@@ -64,7 +67,13 @@ export function SentRow({ session, prompt }: { session: string; prompt: SentProm
           Sending…
           {prompt.joinedTurn && working && (
             <span className="sent-actions">
-              <button type="button" className="sent-action" disabled={asking} onClick={() => void withdraw(true)}>
+              <button
+                type="button"
+                className="sent-action"
+                disabled={asking || !givesBack}
+                title={givesBack ? undefined : "Its attachments were sent from another window or before a restart, so Edit cannot give them back; Cancel withdraws it"}
+                onClick={() => void withdraw(true)}
+              >
                 Edit
               </button>
               <button type="button" className="sent-action" disabled={asking} onClick={() => void withdraw(false)}>

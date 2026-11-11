@@ -72,10 +72,13 @@ export function GitPane({ project, root }: { project: string; root: string }) {
   const [said, setSaid] = useState<{ text: string; failed: boolean } | null>(null);
   const [message, setMessage] = useState("");
   const [branchMenu, setBranchMenu] = useState(false);
+  // Each read of the repository, which the History tab reads its log again on (review finding 7).
+  const [reads, setReads] = useState(0);
 
   const read = useCallback(async () => {
     try {
       setStatus(await ipc().gitStatus(root));
+      setReads((n) => n + 1);
     } catch (e) {
       setSaid({ text: errorText(e), failed: true });
     }
@@ -89,7 +92,11 @@ export function GitPane({ project, root }: { project: string; root: string }) {
       ipc()
         .gitStatus(root)
         .then(
-          (s) => current && setStatus(s),
+          (s) => {
+            if (!current) return;
+            setStatus(s);
+            setReads((n) => n + 1);
+          },
           (e: unknown) => current && setSaid({ text: errorText(e), failed: true }),
         );
     };
@@ -266,7 +273,7 @@ export function GitPane({ project, root }: { project: string; root: string }) {
             ) : shown.kind === "tags" ? (
               <Tags root={root} head={status.head} busy={busy !== null} onAct={act} />
             ) : (
-              <History root={root} onOpen={(sha, file) => setShown({ kind: "commitDiff", sha, file })} />
+              <History root={root} reads={reads} onOpen={(sha, file) => setShown({ kind: "commitDiff", sha, file })} />
             )}
           </>
         )}
@@ -482,7 +489,8 @@ function Changes({
   );
 }
 
-function History({ root, onOpen }: { root: string; onOpen: (sha: string, file: GitFile) => void }) {
+/** The history, read again at each read of the repository (`reads`): a branch switch, a pull or a commit changes it (review finding 7). */
+function History({ root, reads, onOpen }: { root: string; reads: number; onOpen: (sha: string, file: GitFile) => void }) {
   const [log, setLog] = useState<GitCommit[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
@@ -493,11 +501,12 @@ function History({ root, onOpen }: { root: string; onOpen: (sha: string, file: G
       .then(
         (l) => {
           setLog(l);
-          setPicked((p) => p ?? l[0]?.sha ?? null);
+          // The commit open stays open while the log still has it; else the newest opens.
+          setPicked((p) => (p !== null && l.some((c) => c.sha === p) ? p : (l[0]?.sha ?? null)));
         },
         (e: unknown) => setProblem(errorText(e)),
       );
-  }, [root]);
+  }, [root, reads]);
   useEffect(() => {
     if (!picked) return;
     let current = true;

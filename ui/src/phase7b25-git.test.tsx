@@ -231,3 +231,21 @@ describe("the folded dock (the user's ask, 2026-11-11)", () => {
     expect(within(dock()).queryByRole("button", { name: /Open git/ })).toBeNull();
   });
 });
+
+describe("the 7b.25 review's UI findings", () => {
+  test("finding 7: History reads the log again after an act, such as a branch switch", async () => {
+    await opened();
+    fireEvent.click(within(pane()).getByRole("tab", { name: "History" }));
+    await within(pane()).findByRole("list", { name: "Commits" });
+    const logs = () => fake.calls.filter((c) => c.startsWith("gitLog")).length;
+    const before = logs();
+    fireEvent.click(within(pane()).getByRole("button", { name: "main" }));
+    const menu = await within(pane()).findByRole("menu", { name: "Branches" });
+    fireEvent.click(await within(menu).findByRole("menuitemradio", { name: "feature/git-pane" }));
+    await waitFor(() => expect(logs()).toBeGreaterThan(before));
+    // And on the refresh button.
+    const after = logs();
+    fireEvent.click(within(pane()).getByRole("button", { name: "Read the repository again" }));
+    await waitFor(() => expect(logs()).toBeGreaterThan(after));
+  });
+});
