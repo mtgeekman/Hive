@@ -798,6 +798,8 @@ export function createFake(options: FakeOptions = {}): Fake {
     send: live.send,
     answer: live.answer,
     interrupt: live.interrupt,
+    cancelQueued: live.cancelQueued,
+    sendNow: live.sendNow,
     setModel: live.setModel,
     setEffort: live.setEffort,
     setMode: live.setMode,

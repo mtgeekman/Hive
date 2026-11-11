@@ -386,6 +386,34 @@
   color: var(--text-faint);
 }
 
+/* Edit, Cancel and Send now on a message waiting behind a running turn (item 256). */
+.sent-actions {
+  display: inline-flex;
+  gap: 10px;
+  margin-left: 12px;
+}
+
+.sent-action {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.sent-action:hover:not(:disabled),
+.sent-action:focus-visible {
+  color: var(--text);
+}
+
+.sent-action:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
 .reply.streaming .reply-body {
   border-left: 2px solid var(--blue);
   padding-left: 10px;

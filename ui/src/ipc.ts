@@ -157,6 +157,10 @@ export interface Ipc {
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
   /** Stops the running turn. */
   interrupt(session: string): Promise<void>;
+  /** Withdraws a message waiting behind the running turn (item 256): true once withdrawn, false when the turn already took it in. */
+  cancelQueued(session: string, message: string): Promise<boolean>;
+  /** Send now on a message waiting behind the running turn (item 256): the turn stops and the message is answered at once. */
+  sendNow(session: string, message: string): Promise<void>;
   setModel(session: string, model: string): Promise<void>;
   setEffort(session: string, level: string): Promise<void>;
   /**
@@ -432,6 +436,8 @@ export const tauriIpc: Ipc = {
   send: (target, message) => invoke("send", { target, message }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
   interrupt: (session) => invoke("interrupt", { session }),
+  cancelQueued: (session, message) => invoke("cancel_queued", { session, message }),
+  sendNow: (session, message) => invoke("send_now", { session, message }),
   setModel: (session, model) => invoke("set_model", { session, model }),
   setEffort: (session, level) => invoke("set_effort", { session, level }),
   readContext: (session) => invoke("read_context", { session }),

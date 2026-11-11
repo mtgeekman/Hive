@@ -783,6 +783,13 @@ export type HiveStore = {
   /** The shell found a tab's page at `url` already: no load comes, and the wait for one ends. */
   previewArrived(project: string, tab: number, url: string): void;
   interrupt(session: string): void;
+  /**
+   * Withdraws `session`'s waiting message `uuid` (item 256): true once the CLI took it off its
+   * queue; false (said in the error banner) when the turn had already taken it in, or no word came.
+   */
+  withdrawSent(session: string, uuid: string): Promise<boolean>;
+  /** Send now on `session`'s waiting message `uuid` (item 256). */
+  sendNow(session: string, uuid: string): void;
   setModel(session: string, model: string): void;
   /** Sets the effort level: on the running process, or for the next start. */
   setEffort(session: string, level: string): void;
@@ -2786,6 +2793,18 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     interrupt(session) {
       engineCommand(() => ipc().interrupt(session));
+    },
+    async withdrawSent(session, uuid) {
+      try {
+        if (await ipc().cancelQueued(session, uuid)) return true;
+        set({ error: "That message already reached Claude, so it was not withdrawn." });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+      return false;
+    },
+    sendNow(session, uuid) {
+      engineCommand(() => ipc().sendNow(session, uuid));
     },
     setModel(session, value) {
       // A picker's first entry is no choice: the CLI's own, which nothing is sent for (review RV2).

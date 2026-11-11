@@ -19,6 +19,7 @@ import type {
 import { Tip } from "../chrome/Tip";
 import { cardKey, useHive } from "../store";
 import { AttachedPreview, attachedClass, sentAttached } from "./Attached";
+import { giveBack } from "./Composer";
 import { RowTime } from "./RowTime";
 import { answerText, artifactCard, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
@@ -29,6 +30,17 @@ export const SKIPPED = "The user chose not to answer these questions.";
 export function SentRow({ session, prompt }: { session: string; prompt: SentPrompt }) {
   // Kept by the composer that sent it; another window's, or one from before a restart, says how many.
   const attached = prompt.attachments > 0 ? sentAttached(session, prompt.uuid) : null;
+  const working = useHive((s) => s.live[session]?.turn.kind === "working");
+  const [asking, setAsking] = useState(false);
+  // Edit and Cancel withdraw it first (item 256); Edit then gives it back to the box, above the
+  // draft, as a refused message is. Waiting behind a running turn only: one that started its own
+  // turn has reached Claude.
+  const withdraw = async (edit: boolean) => {
+    setAsking(true);
+    const withdrawn = await useHive.getState().withdrawSent(session, prompt.uuid);
+    setAsking(false);
+    if (withdrawn && edit) giveBack(session, prompt.text, attached ?? []);
+  };
   return (
     <div className="prompt sent">
       <RowTime time={new Date(prompt.sentMs).toISOString()} />
@@ -48,7 +60,24 @@ export function SentRow({ session, prompt }: { session: string; prompt: SentProm
             {prompt.attachments} {prompt.attachments === 1 ? "attachment" : "attachments"}
           </div>
         )}
-        <div className="prompt-note sending">Sending…</div>
+        <div className="prompt-note sending">
+          Sending…
+          {prompt.joinedTurn && working && (
+            <span className="sent-actions">
+              <button type="button" className="sent-action" disabled={asking} onClick={() => void withdraw(true)}>
+                Edit
+              </button>
+              <button type="button" className="sent-action" disabled={asking} onClick={() => void withdraw(false)}>
+                Cancel
+              </button>
+              <Tip text="Stops what Claude is doing, a command it runs included, and sends this now">
+                <button type="button" className="sent-action" disabled={asking} onClick={() => useHive.getState().sendNow(session, prompt.uuid)}>
+                  Send now
+                </button>
+              </Tip>
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

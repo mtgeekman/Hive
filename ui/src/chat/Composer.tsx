@@ -66,11 +66,11 @@ const showing = new Map<string, (holding: boolean) => void>();
 
 /**
  * A message refused goes back to the box, ahead of what was typed or attached since (7b.13, item
- * 106), so neither is lost. A box whose send never let go of the message has no `typed` entry, since
+ * 106), so neither is lost; so does one withdrawn for Edit (item 256, decided 2026-11-10). A box whose send never let go of the message has no `typed` entry, since
  * a send drops it and none is kept while one goes: that box still shows the message and keeps what
  * it shows.
  */
-function giveBack(session: string, text: string, attached: Attached[]) {
+export function giveBack(session: string, text: string, attached: Attached[]) {
   const holding = !typed.has(session);
   const since = typed.get(session);
   typed.set(session, [text, since].filter(Boolean).join("\n\n"));

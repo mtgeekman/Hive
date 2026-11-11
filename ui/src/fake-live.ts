@@ -30,6 +30,10 @@ export type FakeLive = {
   /** The user's word on a preview site card, as the engine takes it (Phase 7b.6). */
   answerSite(session: string, requestId: string, answer: SiteAnswer): void;
   interrupt(session: string): Promise<void>;
+  cancelQueued(session: string, message: string): Promise<boolean>;
+  sendNow(session: string, message: string): Promise<void>;
+  /** Messages the fake's turn has taken in, so a withdrawal of one answers false. */
+  takenIn: Set<string>;
   setModel(session: string, model: string): Promise<void>;
   setEffort(session: string, level: string): Promise<void>;
   setMode(session: string, mode: string): Promise<void>;
@@ -321,6 +325,22 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       );
       calls.push(`site ${answer === "deny" ? "refused" : answer === "always" ? "always allowed" : "allowed"}`);
       emit(session);
+    },
+    takenIn: new Set<string>(),
+    async cancelQueued(session, message) {
+      calls.push(`cancelQueued ${session} ${message}`);
+      const current = state(session);
+      if (!current.sent.some((s) => s.uuid === message)) throw "That message is no longer waiting.";
+      if (live.takenIn.has(message)) return false;
+      current.sent = current.sent.filter((s) => s.uuid !== message);
+      emit(session);
+      return true;
+    },
+    async sendNow(session, message) {
+      calls.push(`sendNow ${session} ${message}`);
+      const current = state(session);
+      if (!current.sent.some((s) => s.uuid === message)) throw "That message is no longer waiting.";
+      if (current.turn.kind !== "working") throw "Nothing is running: the message goes on its own.";
     },
     async interrupt(session) {
       calls.push(`interrupt ${session}`);
