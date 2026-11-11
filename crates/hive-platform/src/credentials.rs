@@ -85,11 +85,15 @@ mod imp {
         // SAFETY: CredReadW succeeded, so `found` is a valid credential until CredFree.
         let secret = unsafe {
             let cred = &*found;
-            let units = std::slice::from_raw_parts(
-                cred.CredentialBlob.cast::<u16>(),
-                cred.CredentialBlobSize as usize / 2,
-            );
-            let secret = String::from_utf16_lossy(units);
+            // An empty secret comes back with no blob: a null pointer no slice may be made from.
+            let secret = if cred.CredentialBlob.is_null() || cred.CredentialBlobSize < 2 {
+                String::new()
+            } else {
+                String::from_utf16_lossy(std::slice::from_raw_parts(
+                    cred.CredentialBlob.cast::<u16>(),
+                    cred.CredentialBlobSize as usize / 2,
+                ))
+            };
             CredFree(found.cast());
             secret
         };
@@ -153,5 +157,17 @@ mod tests {
         remove_key(&id).unwrap();
         assert_eq!(read_key(&id).unwrap(), None);
         remove_key(&id).unwrap();
+    }
+
+    /// Review finding 8 (7b.26): a credential with an empty secret comes back with no blob, a null
+    /// pointer no slice may be made from; it reads as an empty key.
+    #[cfg(windows)]
+    #[test]
+    fn a_key_with_an_empty_secret_reads_as_empty() {
+        let id = format!("hive-test-empty-{}", std::process::id());
+        save_key(&id, "").unwrap();
+        let read = read_key(&id);
+        remove_key(&id).unwrap();
+        assert_eq!(read.unwrap().as_deref(), Some(""));
     }
 }
