@@ -975,7 +975,9 @@ export function agentsPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean
 }
 
 export function previewCovered(s: HiveStore): boolean {
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null || s.linkCard !== null;
+  // A quick menu (Commands, the header's More, the terminal's shell picker) drops down over the
+  // preview too (the user's report, 2026-11-11).
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null || s.linkCard !== null || s.quickMenu;
 }
 
 /** A list of the Context breakdown that opens whole (item 184). */
