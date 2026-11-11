@@ -495,13 +495,16 @@ impl Repo {
             GitAct::Push => {
                 // Only what Push needs: the branch and its upstream (7b.25 review finding 10).
                 let branch = self.run(&["symbolic-ref", "--short", "-q", "HEAD"])?;
-                let upstream = self.run(&["rev-parse", "--abbrev-ref", "-q", "@{upstream}"])?;
-                let branch = branch.ok.then(|| branch.text().trim().to_owned());
-                match (upstream.ok, branch) {
-                    (true, _) => self.run(&["push"])?,
-                    // A branch origin does not have yet is made there and tracked (2026-11-11).
-                    (false, Some(branch)) => self.run(&["push", "-u", "origin", &branch])?,
-                    (false, None) => return Err("No branch is checked out to push.".into()),
+                let Some(branch) = branch.ok.then(|| branch.text().trim().to_owned()) else {
+                    return Err("No branch is checked out to push.".into());
+                };
+                // An upstream set up, even one pruned since, keeps its remote (re-review RR6):
+                // only a branch with none is made on origin and tracked (2026-11-11).
+                let tracked = self.run(&["config", "--get", &format!("branch.{branch}.remote")])?;
+                if tracked.ok {
+                    self.run(&["push"])?
+                } else {
+                    self.run(&["push", "-u", "origin", &branch])?
                 }
             }
         };

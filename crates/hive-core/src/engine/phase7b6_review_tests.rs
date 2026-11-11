@@ -251,7 +251,7 @@ fn rv2_hosts_allow_this_machine_and_what_the_user_allowed() {
     assert!(only(&["nas"]).allows(r"\\nas\jobs\a.html"));
     assert_eq!(docs.refuses("file://nas/jobs/a.html"), Some("nas".into()));
     // The Claude data directory is closed, whatever the user allowed, Always allow included.
-    crate::preview_tools::close_folder(std::path::Path::new(r"Z:\rv2-claude-data"));
+    crate::preview_tools::close_path(std::path::Path::new(r"Z:\rv2-claude-data"));
     assert!(!Hosts::Any.allows(r"Z:\rv2-claude-data\.credentials.json"));
     assert!(
         !Hosts::Only(

@@ -363,3 +363,34 @@ fn a_repository_inside_claudes_data_is_refused() {
     let refused = Repo::holding(&plugin, &data).unwrap_err();
     assert!(refused.contains("Claude's data folder"), "{refused}");
 }
+
+/// Re-review RR6: Push on a branch whose upstream was pruned keeps the remote it tracks, never
+/// moving it to origin.
+#[test]
+fn push_keeps_a_pruned_upstreams_remote() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fork = tmp.path().join("fork.git");
+    fs::create_dir_all(&fork).unwrap();
+    git(&fork, &["init", "-q", "--bare", "-b", "main"]);
+    let origin = tmp.path().join("origin.git");
+    fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "-q", "--bare", "-b", "main"]);
+    let mine = tmp.path().join("mine");
+    repo(&mine, true);
+    git(
+        &mine,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&mine, &["remote", "add", "fork", fork.to_str().unwrap()]);
+    git(&mine, &["push", "-q", "-u", "fork", "main"]);
+    git(&fork, &["branch", "-D", "main"]);
+    git(&mine, &["fetch", "-q", "--prune", "fork"]);
+    let r = open(&mine, tmp.path());
+    let _ = r.act(&GitAct::Push);
+    let out = Command::new("git")
+        .current_dir(&mine)
+        .args(["config", "--get", "branch.main.remote"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "fork");
+}

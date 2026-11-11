@@ -29,6 +29,13 @@ impl ClaudeRoot {
         Self { dir: dir.into() }
     }
 
+    /// The CLI's own config file beside its data directory (`~/.claude.json`: the account it signs
+    /// in as, MCP servers and their keys), which no session's preview tools open (7b.25 re-review
+    /// RR2).
+    pub fn config_file(&self) -> Option<PathBuf> {
+        Some(self.dir.parent()?.join(".claude.json"))
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }

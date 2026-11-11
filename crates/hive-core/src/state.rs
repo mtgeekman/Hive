@@ -166,7 +166,10 @@ impl State {
     /// and the layout saved.
     pub fn open(root: ClaudeRoot, layout_dir: &Path) -> Self {
         // No session's preview tools open a file in the Claude data directory (7b.25 review).
-        crate::preview_tools::close_folder(root.dir());
+        crate::preview_tools::close_path(root.dir());
+        if let Some(config) = root.config_file() {
+            crate::preview_tools::close_path(&config);
+        }
         let index = Index::scan(&root);
         let Loaded { store, notice } = LayoutStore::load(layout_dir);
         let (settings, settings_notice) = SettingsStore::load(layout_dir);

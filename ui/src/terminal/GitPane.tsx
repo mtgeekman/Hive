@@ -495,17 +495,25 @@ function History({ root, reads, onOpen }: { root: string; reads: number; onOpen:
   const [picked, setPicked] = useState<string | null>(null);
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // A read overtaken by a newer one is dropped, so an older log never lands last (re-review RR4);
+  // one that succeeds clears a failed one's alert (RR5).
   useEffect(() => {
+    let current = true;
     ipc()
       .gitLog(root)
       .then(
         (l) => {
+          if (!current) return;
           setLog(l);
+          setProblem(null);
           // The commit open stays open while the log still has it; else the newest opens.
           setPicked((p) => (p !== null && l.some((c) => c.sha === p) ? p : (l[0]?.sha ?? null)));
         },
-        (e: unknown) => setProblem(errorText(e)),
+        (e: unknown) => current && setProblem(errorText(e)),
       );
+    return () => {
+      current = false;
+    };
   }, [root, reads]);
   useEffect(() => {
     if (!picked) return;

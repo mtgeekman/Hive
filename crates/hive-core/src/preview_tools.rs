@@ -297,11 +297,15 @@ pub fn preview_address(address: &str) -> Result<url::Url, String> {
         .map_err(|e| format!("{text} is not an address the preview can open: {e}"))?;
     let fits = match parsed.scheme() {
         "http" | "https" => parsed.host_str().is_some() && !text.contains(char::is_whitespace),
-        // A file's path names something past the drive or the share.
-        "file" => parsed
-            .path()
-            .trim_matches('/')
-            .contains(|c| c != ':' && c != '/'),
+        // A file's path names something past the drive or the share, and climbs nowhere by an
+        // encoded separator (`..%5C`, 7b.25 re-review RR3): the url crate keeps one as part of a
+        // name, and the folder rules below would read the path as inside where it is not.
+        "file" => {
+            let path = parsed.path().to_ascii_lowercase();
+            path.trim_matches('/').contains(|c| c != ':' && c != '/')
+                && !path.contains("%5c")
+                && !path.contains("%2f")
+        }
         _ => false,
     };
     if !fits {
@@ -372,20 +376,55 @@ fn within(folder: &str, key: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The folders no session's preview tools open a file in, whatever the user allowed: the Claude
-/// data directory, where the CLI keeps its credentials, settings and transcripts (7b.25 review,
-/// decided with the user 2026-11-11). `State::open` closes the one it reads; the list only grows.
+/// The folders and files no session's preview tools open, whatever the user allowed: the Claude
+/// data directory, where the CLI keeps its credentials, settings and transcripts, and the CLI's
+/// own config file beside it (7b.25 review and re-review RR2, decided with the user 2026-11-11).
+/// Each is kept as written and as Windows resolves it, so another spelling of it (an 8.3 short
+/// name, a junction) is closed too (re-review RR1). `State::open` closes the ones it reads; the
+/// list only grows.
 static CLOSED_FOLDERS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 
-/// Closes `folder` to every session's preview tools (see [`CLOSED_FOLDERS`]).
-pub fn close_folder(folder: &Path) {
-    let key = folder_key(&folder.to_string_lossy());
+/// `path` as Windows resolves it (links, junctions and short names followed), as a key; for a
+/// file not there yet, its folder resolved and its name. `None` when neither resolves.
+fn resolved_key(path: &Path) -> Option<String> {
+    let resolved = std::fs::canonicalize(path).ok().or_else(|| {
+        let folder = std::fs::canonicalize(path.parent()?).ok()?;
+        Some(folder.join(path.file_name()?))
+    })?;
+    let text = resolved.to_string_lossy();
+    // Windows answers a verbatim path: `\\?\C:\...`, or `\\?\UNC\server\...` for a share.
+    let text = text
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .unwrap_or_else(|| text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned());
+    Some(folder_key(&text))
+}
+
+/// Closes `path`, a folder and all below it or one file, to every session's preview tools (see
+/// [`CLOSED_FOLDERS`]).
+pub fn close_path(path: &Path) {
+    let keys = [
+        Some(folder_key(&path.to_string_lossy())),
+        resolved_key(path),
+    ];
     let mut closed = CLOSED_FOLDERS
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !closed.contains(&key) {
-        closed.push(key);
+    for key in keys.into_iter().flatten() {
+        if !closed.contains(&key) {
+            closed.push(key);
+        }
     }
+}
+
+/// Whether a share's server is this machine itself (re-review RR1): its loopback address, or its
+/// own name, through which an admin share (`c$`) reaches its drives past the folder rules.
+fn this_machine(server: &str) -> bool {
+    let server = server.trim_end_matches('.').to_ascii_lowercase();
+    let own = std::env::var("COMPUTERNAME")
+        .ok()
+        .is_some_and(|name| name.eq_ignore_ascii_case(&server));
+    own || server == "localhost" || server.starts_with("127.") || server == "[::1]"
 }
 
 /// The host an address opens, as the browser reads it (lowercase; an IPv6 address in brackets):
@@ -442,11 +481,28 @@ fn closed_host(host: &str) -> bool {
 
 /// Whether a page at `address` is on a closed site.
 pub fn is_closed(address: &str) -> bool {
-    if let Some(folder) = preview_address(address).ok().as_ref().and_then(file_folder) {
+    let Ok(parsed) = preview_address(address) else {
+        return false;
+    };
+    if parsed.scheme() == "file" {
+        if let Some(server) = parsed.host_str().filter(|h| !h.is_empty()) {
+            return this_machine(server);
+        }
+        let Ok(path) = parsed.to_file_path() else {
+            return false;
+        };
+        // The file as written and as Windows resolves it: either inside a closed path closes it.
+        let keys = [
+            Some(folder_key(&path.to_string_lossy())),
+            resolved_key(&path),
+        ];
         let closed = CLOSED_FOLDERS
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        return closed.iter().any(|key| within(&folder, key));
+        return keys
+            .iter()
+            .flatten()
+            .any(|file| closed.iter().any(|key| within(file, key)));
     }
     host(address).is_some_and(|h| closed_host(&h))
 }

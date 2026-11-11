@@ -249,3 +249,21 @@ describe("the 7b.25 review's UI findings", () => {
     await waitFor(() => expect(logs()).toBeGreaterThan(after));
   });
 });
+
+describe("the 7b.25 re-review's UI findings", () => {
+  test("RR5: a failed log read's alert goes once a later read succeeds", async () => {
+    await opened();
+    const real = fake.gitLog.bind(fake);
+    let fail = true;
+    fake.gitLog = async (root) => {
+      if (fail) throw "fatal: unable to read the log";
+      return real(root);
+    };
+    fireEvent.click(within(pane()).getByRole("tab", { name: "History" }));
+    expect((await within(pane()).findByRole("alert")).textContent).toContain("unable to read the log");
+    fail = false;
+    fireEvent.click(within(pane()).getByRole("button", { name: "Read the repository again" }));
+    await within(pane()).findByRole("list", { name: "Commits" });
+    expect(within(pane()).queryByRole("alert")).toBeNull();
+  });
+});
