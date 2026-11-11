@@ -8,6 +8,7 @@ mod commands;
 mod engine;
 mod hive;
 mod links;
+mod local;
 mod main_guard;
 #[cfg(test)]
 mod phase4_rereview;
@@ -125,6 +126,10 @@ fn main() {
                 links::read_link,
                 links::locate_line,
                 links::set_hive_links,
+                local::save_local_server,
+                local::remove_local_server,
+                local::local_key_saved,
+                local::test_local_server,
                 links::hive_links_program,
                 links::hive_version,
                 commands::skill_findings,

@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 19;
+pub const SETTINGS_VERSION: u32 = 20;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -176,6 +176,14 @@ pub struct Settings {
     /// user (`HKCU\Software\Classes\hive`, written by the shell on the switch). Off by default.
     #[serde(default)]
     pub hive_links: bool,
+    /// Since version 20 (item 258): the user's own model servers, which a session can run on
+    /// through Claude Code. Their keys are in the Windows Credential Manager, never here.
+    #[serde(default)]
+    pub local_servers: Vec<crate::local::LocalServer>,
+    /// Since version 20 (item 260): the server each local session Hive started runs on, by
+    /// session id, so it resumes there.
+    #[serde(default)]
+    pub local_sessions: std::collections::BTreeMap<String, String>,
 }
 
 /// Spend limits (item 211), each in millionths of a dollar, `None` for none. Past one the bar says
@@ -566,7 +574,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 19);
+        assert_eq!(SETTINGS_VERSION, 20);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

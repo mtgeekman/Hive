@@ -179,6 +179,15 @@ pub struct Target {
     #[serde(skip_deserializing)]
     #[ts(skip)]
     pub project: Option<String>,
+    /// The local model server the session runs on, by its id in Settings (item 260); `None` for a
+    /// session on the user's own Claude login.
+    #[serde(default)]
+    pub local: Option<String>,
+    /// That server's environment, its key included: the shell fills it from Settings and the
+    /// Windows Credential Manager, never the UI.
+    #[serde(skip_deserializing)]
+    #[ts(skip)]
+    pub local_env: crate::local::LocalEnv,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
@@ -1394,10 +1403,19 @@ fn spawn_options(
     options.effort = target.effort.clone();
     options.permission_mode = target.mode.clone();
     options.env = config.env.clone();
+    // A local session runs on its server's key, not the user's claude.ai login (item 260).
+    let local = !target.local_env.is_empty();
     options.env.extend(hive_protocol::child_env::session_vars(
-        subscription,
+        subscription && !local,
         artifacts,
     ));
+    options.env.extend(
+        target
+            .local_env
+            .vars()
+            .iter()
+            .map(|(name, value)| (name.into(), value.into())),
+    );
     if let Some(customize) = &config.customize {
         customize(target, &mut options);
     }
@@ -1462,6 +1480,8 @@ mod tests {
             mode: Some("plan".into()),
             resume_unknown: false,
             project: None,
+            local: None,
+            local_env: Default::default(),
         };
         let config = EngineConfig::new("claude".into());
         let tail = |t: &Target| {
@@ -1495,6 +1515,71 @@ mod tests {
         assert_eq!(
             args[args.len() - 7..].join(" "),
             "haiku --effort low --permission-mode plan --resume s-new"
+        );
+    }
+
+    /// A local session (item 260) gets its server's environment and never the claude.ai login's
+    /// entrypoint; a session on the login keeps it.
+    #[test]
+    fn a_local_session_spawns_with_its_servers_env_and_not_the_logins() {
+        let server = crate::local::LocalServer {
+            id: "qwen".into(),
+            name: "Qwen".into(),
+            url: "https://llama.example".into(),
+            model: "qwen3-coder".into(),
+            context: 262_144,
+        };
+        let mut target = Target {
+            session: "s-local".into(),
+            cwd: ".".into(),
+            start: Start::New,
+            model: Some("qwen3-coder".into()),
+            effort: None,
+            mode: None,
+            resume_unknown: false,
+            project: None,
+            local: Some("qwen".into()),
+            local_env: crate::local::LocalEnv::for_server(&server, Some("k".into())),
+        };
+        let config = EngineConfig::new("claude".into());
+        let env = |t: &Target| {
+            spawn_options(&config, t, true, false)
+                .env
+                .into_iter()
+                .map(|(n, v)| {
+                    (
+                        n.to_string_lossy().into_owned(),
+                        v.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let local = env(&target);
+        let has = |env: &[(String, String)], name: &str, value: &str| {
+            env.iter().any(|(n, v)| n == name && v == value)
+        };
+        assert!(
+            has(&local, "ANTHROPIC_BASE_URL", "https://llama.example"),
+            "{local:?}"
+        );
+        assert!(has(&local, "ANTHROPIC_API_KEY", "k"));
+        assert!(has(&local, "ANTHROPIC_DEFAULT_SONNET_MODEL", "qwen3-coder"));
+        assert!(
+            !local
+                .iter()
+                .any(|(n, _)| n == hive_protocol::child_env::ENTRYPOINT),
+            "{local:?}"
+        );
+        target.local = None;
+        target.local_env = Default::default();
+        let login = env(&target);
+        assert!(
+            has(&login, hive_protocol::child_env::ENTRYPOINT, "hive"),
+            "{login:?}"
+        );
+        assert!(
+            !login.iter().any(|(n, _)| n.starts_with("ANTHROPIC_")),
+            "{login:?}"
         );
     }
 }

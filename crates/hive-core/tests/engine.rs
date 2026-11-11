@@ -203,6 +203,8 @@ impl Rig {
             mode: None,
             resume_unknown: false,
             project: None,
+            local: None,
+            local_env: Default::default(),
         }
     }
 

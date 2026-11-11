@@ -592,7 +592,17 @@ defaultShell: string | null,
  * Since version 19 (item 244): `hive://` links open in Hive, the scheme registered for the
  * user (`HKCU\Software\Classes\hive`, written by the shell on the switch). Off by default.
  */
-hiveLinks: boolean, };
+hiveLinks: boolean, 
+/**
+ * Since version 20 (item 258): the user's own model servers, which a session can run on
+ * through Claude Code. Their keys are in the Windows Credential Manager, never here.
+ */
+localServers: Array<LocalServer>, 
+/**
+ * Since version 20 (item 260): the server each local session Hive started runs on, by
+ * session id, so it resumes there.
+ */
+localSessions: { [key in string]: string }, };
 
 export type LinkClick = "preview" | "browser";
 
@@ -1013,7 +1023,12 @@ mode: string | null,
 /**
  * The user agreed to resume although live status is unknown (spec Defaults, Collisions).
  */
-resumeUnknown: boolean, };
+resumeUnknown: boolean, 
+/**
+ * The local model server the session runs on, by its id in Settings (item 260); `None` for a
+ * session on the user's own Claude login.
+ */
+local: string | null, };
 
 export type Start = { "kind": "resume" } | { "kind": "new" } | { "kind": "fork", from: string, };
 

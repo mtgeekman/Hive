@@ -1081,7 +1081,9 @@ async fn with_project(hive: &Hold<'_>, mut target: Target) -> Result<Target, Str
         .with_state(move |state| state.project_key_at(&cwd))
         .await?;
     target.project = Some(key);
-    Ok(target)
+    // On a local server, by core's rule (item 260); its key comes from the Credential Manager.
+    hive.with_state(move |state| state.place_local(target, hive_platform::read_key))
+        .await?
 }
 
 /// Starts the session's process unless one runs: the composer got focus (pre-warm).

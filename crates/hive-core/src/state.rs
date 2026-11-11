@@ -492,6 +492,115 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Saves a local model server (item 258): a new one, or one of the same id replaced. Its key is
+    /// not here: the shell keeps it in the Windows Credential Manager.
+    pub fn save_local_server(
+        &mut self,
+        server: crate::local::LocalServer,
+    ) -> Result<Settings, String> {
+        let server = crate::local::check_server(server)?;
+        let saved = self.settings.change(|s| {
+            match s.local_servers.iter_mut().find(|k| k.id == server.id) {
+                Some(kept) => *kept = server,
+                None => s.local_servers.push(server),
+            }
+        });
+        saved.map_err(|e| format!("the server holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Removes local server `id`, and the record of each session on it (item 258).
+    pub fn remove_local_server(&mut self, id: &str) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| {
+            s.local_servers.retain(|k| k.id != id);
+            s.local_sessions.retain(|_, server| server != id);
+        });
+        saved.map_err(|e| format!("the change holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// The local server `id`, if Settings keeps one.
+    pub fn local_server(&self, id: &str) -> Option<crate::local::LocalServer> {
+        self.settings
+            .settings()
+            .local_servers
+            .iter()
+            .find(|s| s.id == id)
+            .cloned()
+    }
+
+    /// Records that `session` runs on local server `id` (item 260), so it resumes there.
+    pub fn remember_local_session(&mut self, session: &str, id: &str) -> Result<(), String> {
+        if self
+            .settings
+            .settings()
+            .local_sessions
+            .get(session)
+            .map(String::as_str)
+            == Some(id)
+        {
+            return Ok(());
+        }
+        self.settings
+            .change(|s| {
+                s.local_sessions.insert(session.to_owned(), id.to_owned());
+            })
+            .map_err(|e| format!("the session's server was not saved: {e}"))?;
+        Ok(())
+    }
+
+    /// `target` placed on its local server, if it runs on one (item 260, decided 2026-11-11): the
+    /// server the picker named, else the one Hive recorded for the session (for a fork, the
+    /// session it forks), else the one whose model its open transcript names. Placed, it gets
+    /// that server's model and environment, `key` reading the server's key, and the session is
+    /// recorded to it. A server named or recorded that Settings no longer keeps is an error, so a
+    /// local session never falls back to the user's own login.
+    pub fn place_local(
+        &mut self,
+        mut target: crate::engine::Target,
+        key: impl FnOnce(&str) -> std::io::Result<Option<String>>,
+    ) -> Result<crate::engine::Target, String> {
+        let from = match &target.start {
+            crate::engine::Start::Fork { from } => from.clone(),
+            _ => target.session.clone(),
+        };
+        let settings = self.settings.settings();
+        let recorded = target
+            .local
+            .clone()
+            .or_else(|| settings.local_sessions.get(&from).cloned());
+        let model = match recorded {
+            Some(_) => None,
+            None => self.facts(&from).ok().and_then(|f| f.model),
+        };
+        let server = crate::local::server_for(
+            &settings.local_servers,
+            recorded.as_deref(),
+            model.as_deref(),
+        )
+        .cloned();
+        let server = match (server, recorded) {
+            (Some(server), _) => server,
+            (None, Some(id)) => {
+                return Err(format!(
+                    "This session runs on the local server \"{id}\", which Settings no longer has."
+                ));
+            }
+            (None, None) => return Ok(target),
+        };
+        let key = key(&server.id).map_err(|e| {
+            format!(
+                "The key of local server \"{}\" could not be read: {e}",
+                server.name
+            )
+        })?;
+        target.local = Some(server.id.clone());
+        target.model = Some(server.model.clone());
+        target.local_env = crate::local::LocalEnv::for_server(&server, key);
+        self.remember_local_session(&target.session, &server.id)?;
+        Ok(target)
+    }
+
     /// For how many minutes an ended subagent keeps its tab in the active agents pane (item 238);
     /// `None` is the default.
     pub fn set_agents_recent(&mut self, minutes: Option<u32>) -> Result<Settings, String> {
