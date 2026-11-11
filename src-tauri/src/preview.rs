@@ -180,17 +180,25 @@ struct Tabs {
 }
 
 /// The address the user or a session gave, if it may load: http or https with something after
-/// the scheme.
+/// the scheme, or a file (item 251), as `preview_tools::preview_address` reads them.
 fn address(url: &str) -> Result<Url, String> {
-    let kept = hive_core::notes::check_link(url)?
-        .ok_or_else(|| "the preview needs an address".to_owned())?;
-    Url::parse(&kept).map_err(|e| format!("{kept} is not an address the preview can open: {e}"))
+    if url.trim().is_empty() {
+        return Err("the preview needs an address".to_owned());
+    }
+    hive_core::preview_tools::preview_address(url)
 }
 
-/// Whether a page may go to `url`: only http and https, so a page cannot take the pane to a file,
-/// a script or another app's scheme.
-pub fn may_go(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
+/// Whether the page `label` may go to `to`, by its loads ([`Nav::may_go`], item 251): a page with
+/// no loads recorded may go only to http or https.
+fn may_go(app: &AppHandle, label: &str, to: &Url) -> bool {
+    // Read before the pages are held: WebView2 answers it on this thread.
+    let here = app.get_webview(label).and_then(|w| w.url().ok());
+    pages(app)
+        .navs
+        .get(label)
+        .map_or(matches!(to.scheme(), "http" | "https"), |nav| {
+            nav.may_go(to, here.as_ref())
+        })
 }
 
 /// A tab's page, if it has one.
@@ -233,13 +241,17 @@ fn make(
     let from = project.to_owned();
     let naming = app.clone();
     let named = project.to_owned();
+    let guard = app.clone();
+    let guarded = label.to_owned();
+    let opener_label = label.to_owned();
     let builder = WebviewBuilder::new(label, WebviewUrl::External(url))
         .additional_browser_args(BROWSER_ARGS)
-        .on_navigation(may_go)
+        .on_navigation(move |to| may_go(&guard, &guarded, to))
         // A link or script that opens a new window opens a new tab instead (decided 2026-10-29),
-        // the user's clicks and a session's alike; never a window of WebView2's own.
+        // the user's clicks and a session's alike; never a window of WebView2's own. A file opens
+        // so only from a file this page shows (item 251).
         .on_new_window(move |to, _| {
-            if may_go(&to) {
+            if may_go(&opener, &opener_label, &to) {
                 let app = opener.clone();
                 let project = from.clone();
                 tauri::async_runtime::spawn(async move { opened(&app, &project, tab, to).await });
@@ -275,11 +287,12 @@ fn make(
             }
             PageLoadEvent::Finished => {
                 let at = payload.url().to_string();
-                let waiting = pages(&events)
-                    .navs
-                    .entry(loaded.clone())
-                    .or_default()
-                    .finished(&at);
+                let waiting = {
+                    let mut held = pages(&events);
+                    let nav = held.navs.entry(loaded.clone()).or_default();
+                    nav.showed(payload.url());
+                    nav.finished(&at)
+                };
                 for waiter in waiting {
                     let _ = waiter.send(payload.url().to_string());
                 }
@@ -1214,36 +1227,20 @@ mod tests {
     }
 
     #[test]
-    fn only_an_http_or_https_address_loads() {
+    fn an_http_or_https_address_or_a_file_loads() {
         assert_eq!(
             address(" http://localhost:5173/ ").unwrap().as_str(),
             "http://localhost:5173/"
         );
         assert!(address("https://localhost/docs").is_ok());
-        for refused in [
-            "",
-            "file:///C:/Windows/win.ini",
-            "javascript:alert(1)",
-            "localhost:5173",
-            "http://",
-        ] {
+        // Item 251: a file, as a path or a file: address.
+        assert_eq!(
+            address(r"F:\jobs\a.html").unwrap().as_str(),
+            "file:///F:/jobs/a.html"
+        );
+        assert!(address("file:///C:/Windows/win.ini").is_ok());
+        for refused in ["", "javascript:alert(1)", "localhost:5173", "http://"] {
             assert!(address(refused).is_err(), "{refused}");
-        }
-    }
-
-    #[test]
-    fn a_page_may_go_only_to_http_or_https() {
-        let to = |u: &str| Url::parse(u).unwrap();
-        assert!(may_go(&to("http://localhost:3000/next")));
-        assert!(may_go(&to("https://localhost/other")));
-        for refused in [
-            "file:///C:/Windows/win.ini",
-            "javascript:alert(1)",
-            "ms-settings:privacy",
-            "data:text/html,hi",
-            "tauri://localhost/",
-        ] {
-            assert!(!may_go(&to(refused)), "{refused}");
         }
     }
 

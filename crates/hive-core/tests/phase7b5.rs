@@ -303,8 +303,8 @@ fn a_preview_address_that_cannot_be_kept_is_refused_and_changes_nothing() {
         .open_preview_tab(r"E:\new", "http://localhost:3000", true)
         .unwrap();
     let before = state.settings();
+    // A file is kept since item 251 (decided 2026-11-10), so it is no longer on this list.
     for address in [
-        "file:///C:/Windows/win.ini",
         "javascript:alert(1)",
         "localhost:3000",
         "http://",

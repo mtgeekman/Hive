@@ -860,9 +860,34 @@ export function projectFolder(state: HiveStore, project: string): string | null 
   return Object.values(state.drafts).find((d) => d.project === project)?.cwd ?? null;
 }
 
-/** Whether an address can be kept: http or https with something after the scheme, no spaces. */
+/**
+ * What the user typed or a link named, as the address the preview loads, or null when it is none:
+ * http or https with something after the scheme and no spaces, as typed; or a file (item 251), as a
+ * `file:` address, a path on one of this machine's drives (`F:\\jobs\\a.html`) or on a network
+ * share (`\\\\server\\share\\a.html`), as the `file:` address the page reports, which core keeps
+ * too (`preview_tools::preview_address`). A path's `%`, `#` and `?` are its own characters.
+ */
+export function previewAddress(address: string): string | null {
+  const text = address.trim();
+  if (/^https?:\/\/\S+$/i.test(text)) return text;
+  const path = (p: string) => p.replace(/%/g, "%25").replace(/#/g, "%23").replace(/\?/g, "%3F").replace(/\\/g, "/");
+  let asUrl: string;
+  if (/^file:/i.test(text)) asUrl = text;
+  else if (/^[A-Za-z]:[\\/]./.test(text)) asUrl = "file:///" + path(text);
+  else if (/^\\\\[^\\/]+[\\/]./.test(text)) asUrl = "file://" + path(text.slice(2));
+  else return null;
+  try {
+    const url = new URL(asUrl);
+    // A file's path names something past the drive or the share.
+    return url.protocol === "file:" && /[^/:]/.test(url.pathname) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether an address can be kept: see `previewAddress`. */
 export function previewable(address: string): boolean {
-  return /^https?:\/\/\S+$/i.test(address.trim());
+  return previewAddress(address) !== null;
 }
 
 /** An address as a page reports it (`http://localhost:3000` loads as `.../`), or null. */
@@ -2619,15 +2644,16 @@ export const useHive = create<HiveStore>()((set, get) => {
     canPreview(url) {
       return get().view.kind === "session" && previewable(url);
     },
-    openInPreview(url) {
+    openInPreview(given) {
       const view = get().view;
-      if (view.kind !== "session" || !previewable(url)) {
-        get().openLink(url);
+      const url = previewAddress(given);
+      if (view.kind !== "session" || url === null) {
+        get().openLink(given);
         return;
       }
       set({ sidePane: withPane(get().sidePane, view.project, "preview") });
       const project = view.project;
-      nextPreviewLoad(() => loadInPreview(project, url), { project, url: url.trim() });
+      nextPreviewLoad(() => loadInPreview(project, url), { project, url });
     },
     openCanvas(url) {
       const view = get().view;

@@ -228,7 +228,14 @@ fn rv2_hosts_allow_this_machine_and_what_the_user_allowed() {
     assert!(docs.allows("https://docs.example/guide"));
     assert!(!docs.allows("https://evil.example/"));
     assert!(!docs.allows("http://docs.example@evil.example/"));
-    assert!(!docs.allows("file:///C:/x"));
+    // Item 251: a file on this machine's drives is on this machine; one on a network share is on
+    // its server, allowed as a web host is.
+    assert!(docs.allows("file:///C:/x"));
+    assert!(docs.allows(r"F:\jobs\a.html"));
+    assert!(!docs.allows(r"\\nas\jobs\a.html"));
+    assert!(only(&["nas"]).allows(r"\\nas\jobs\a.html"));
+    assert_eq!(docs.refuses("file://nas/jobs/a.html"), Some("nas".into()));
+    assert_eq!(docs.refuses("file:///C:/x"), None);
     assert!(Hosts::Any.allows("https://evil.example/"));
     assert_eq!(docs.listed(), Some(vec!["docs.example"]));
     assert_eq!(Hosts::Any.listed(), None);

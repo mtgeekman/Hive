@@ -233,7 +233,8 @@ fn a_call_whose_arguments_do_not_read_is_answered_with_why_and_reaches_no_shell(
     let now = Instant::now();
     let (mut s, _) = live(true, now);
     let effects = s.on_call(
-        call("c1", 2, "navigate", json!({"url": "file:///c:/x"})),
+        // A file opens since item 251; another scheme is still refused.
+        call("c1", 2, "navigate", json!({"url": "ftp://files.example/x"})),
         now,
     );
     let reply = replied(&effects, "c1");

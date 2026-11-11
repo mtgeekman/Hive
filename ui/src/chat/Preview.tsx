@@ -16,7 +16,7 @@ import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from 
 import { Tip } from "../chrome/Tip";
 import { PREVIEW_WIDTH_DEFAULT, type TabView } from "../generated/core";
 import { ipc, type PreviewRect } from "../ipc";
-import { overOrStuck, previewable, previewCovered, shownTab, useHive } from "../store";
+import { overOrStuck, previewAddress, previewCovered, shownTab, useHive } from "../store";
 import { PreviewGrip } from "./PreviewGrip";
 
 function rectOf(el: HTMLElement): PreviewRect {
@@ -157,9 +157,9 @@ export function PreviewPane({ project }: { project: string }) {
 
   const go = (e: FormEvent) => {
     e.preventDefault();
-    const address = typed.trim();
-    if (!previewable(address)) {
-      setRefused("Give an http or https address, such as http://localhost:5173");
+    const address = previewAddress(typed);
+    if (address === null) {
+      setRefused("Give an http or https address, such as http://localhost:5173, or a file, such as C:\\pages\\index.html");
       return;
     }
     setRefused(null);

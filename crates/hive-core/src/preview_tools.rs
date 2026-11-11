@@ -184,9 +184,8 @@ fn tool(name: &str, args: &Value) -> Result<PreviewTool, String> {
     Ok(match name {
         "navigate" => {
             let url = text("url").ok_or("navigate needs a url")?;
-            web_address(url)?;
             PreviewTool::Navigate {
-                url: url.trim().to_owned(),
+                url: kept_address(url)?,
             }
         }
         "read_page" => PreviewTool::ReadPage {
@@ -221,9 +220,8 @@ fn tool(name: &str, args: &Value) -> Result<PreviewTool, String> {
         "list_tabs" => PreviewTool::ListTabs,
         "open_tab" => {
             let url = text("url").ok_or("open_tab needs a url")?;
-            web_address(url)?;
             PreviewTool::OpenTab {
-                url: url.trim().to_owned(),
+                url: kept_address(url)?,
             }
         }
         "close_tab" => PreviewTool::CloseTab { tab: tab_id(args)? },
@@ -268,37 +266,91 @@ fn target(args: &Value) -> Result<Target, String> {
     }
 }
 
-/// The address read as the browser will read it, refused unless it is http or https with a
-/// host. Answers the parsed address.
-fn web_address(address: &str) -> Result<url::Url, String> {
-    let parsed = url::Url::parse(address.trim()).map_err(|e| {
-        format!(
-            "{} is not an address the preview can open: {e}",
-            address.trim()
-        )
-    })?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+/// What the user or a session gave the preview, read as the address the browser loads: an http or
+/// https address with a host and no spaces, or a file (item 251, decided with the user
+/// 2026-11-10), as a `file:` address, a path on one of this machine's drives (`F:\jobs\a.html`) or
+/// a path on a network share (`\\server\share\a.html`). A path's `%`, `#` and `?` are its own
+/// characters, not an address's escapes, fragment or query.
+pub fn preview_address(address: &str) -> Result<url::Url, String> {
+    let text = address.trim();
+    let lower = text.to_ascii_lowercase();
+    let path = |p: &str| {
+        p.replace('%', "%25")
+            .replace('#', "%23")
+            .replace('?', "%3F")
+            .replace('\\', "/")
+    };
+    let web = lower.starts_with("http://") || lower.starts_with("https://");
+    let as_url = if web || lower.starts_with("file:") {
+        text.to_owned()
+    } else if is_drive_path(text) {
+        format!("file:///{}", path(text))
+    } else if let Some(share) = text.strip_prefix("\\\\") {
+        format!("file://{}", path(share))
+    } else {
         return Err(format!(
-            "{} is not an http or https address",
-            address.trim()
+            "{text} is not an http or https address or a file the preview can open"
+        ));
+    };
+    let parsed = url::Url::parse(&as_url)
+        .map_err(|e| format!("{text} is not an address the preview can open: {e}"))?;
+    let fits = match parsed.scheme() {
+        "http" | "https" => parsed.host_str().is_some() && !text.contains(char::is_whitespace),
+        // A file's path names something past the drive or the share.
+        "file" => parsed
+            .path()
+            .trim_matches('/')
+            .contains(|c| c != ':' && c != '/'),
+        _ => false,
+    };
+    if !fits {
+        return Err(format!(
+            "{text} is not an http or https address or a file the preview can open"
         ));
     }
     Ok(parsed)
 }
 
-/// The host a web address opens, as the browser reads it (lowercase; an IPv6 address in
-/// brackets), or `None` for one that is not http or https.
+/// Whether `text` starts with a drive: a letter, a colon and a slash either way.
+fn is_drive_path(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/')
+}
+
+/// An address as a tab keeps it: an http or https one as given (trimmed), a file as the `file:`
+/// address the browser loads, so a path and the page's own report of it are the same address.
+pub fn kept_address(address: &str) -> Result<String, String> {
+    let parsed = preview_address(address)?;
+    Ok(if parsed.scheme() == "file" {
+        parsed.to_string()
+    } else {
+        address.trim().to_owned()
+    })
+}
+
+/// The host an address opens, as the browser reads it (lowercase; an IPv6 address in brackets):
+/// a web address's, or a network share's server. `None` for a file on this machine's drives, or an
+/// address the preview cannot open.
 pub fn host(address: &str) -> Option<String> {
-    web_address(address).ok()?.host_str().map(str::to_owned)
+    let parsed = preview_address(address).ok()?;
+    parsed
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .map(str::to_owned)
 }
 
 /// Whether an address is on this machine, where a session may go without asking: localhost, a
-/// name under `.localhost`, 127.0.0.1 or `[::1]`.
+/// name under `.localhost`, 127.0.0.1 or `[::1]`, or a file on one of this machine's drives. A
+/// file on a network share is on its server, which a session asks for as it would a web host.
 pub fn is_local(address: &str) -> bool {
-    host(address).is_some_and(|h| {
-        let h = h.trim_end_matches('.');
-        h == "localhost" || h.ends_with(".localhost") || h == "127.0.0.1" || h == "[::1]"
-    })
+    match preview_address(address) {
+        Ok(parsed) if parsed.scheme() == "file" => parsed.host_str().is_none_or(str::is_empty),
+        Ok(_) => host(address).is_some_and(|h| {
+            let h = h.trim_end_matches('.');
+            h == "localhost" || h.ends_with(".localhost") || h == "127.0.0.1" || h == "[::1]"
+        }),
+        Err(_) => false,
+    }
 }
 
 /// The address a page is judged by: a `blob:` page has no host of its own, and is on the site that
@@ -410,15 +462,17 @@ fn tools() -> Value {
     let mut list = json!([
         {
             "name": "navigate",
-            "description": "Open an http or https address in this project's preview page, beside \
-                the session in Hive, and wait for it to load (up to 30 s). Answers the address it \
-                ended at and the page's title. A local address (localhost, 127.0.0.1, [::1], \
-                *.localhost) opens at once; the first visit to any other host asks the user. \
+            "description": "Open an http or https address, or a file, in this project's preview \
+                page, beside the session in Hive, and wait for it to load (up to 30 s). Answers the \
+                address it ended at and the page's title. A local address (localhost, 127.0.0.1, \
+                [::1], *.localhost) or a file on this machine's drives (a path such as \
+                C:\\pages\\index.html, or a file:// address) opens at once; the first visit to any \
+                other host, a network share's server included, asks the user. \
                 claude.ai, claude.com and anthropic.com are refused: give the user a link. A tab \
                 on one of them stays as it is: open_tab opens another page.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"url": {"type": "string", "description": "The address to open."}},
+                "properties": {"url": {"type": "string", "description": "The address, or the file's path, to open."}},
                 "required": ["url"],
             },
         },
@@ -497,14 +551,14 @@ fn tools() -> Value {
         }),
         json!({
             "name": "open_tab",
-            "description": "Open an http or https address in a new tab, behind the others: the \
+            "description": "Open an http or https address, or a file, in a new tab, behind the others: the \
                 user keeps seeing the tab they see. Waits for it to load (up to 30 s) and answers \
                 the new tab's id. Another host asks the user as navigate does, and claude.ai, \
                 claude.com and anthropic.com are refused. Refused when the \
                 project holds its most tabs.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"url": {"type": "string", "description": "The address to open."}},
+                "properties": {"url": {"type": "string", "description": "The address, or the file's path, to open."}},
                 "required": ["url"],
             },
         }),
@@ -682,7 +736,8 @@ mod tests {
             ("screenshot", json!({"tab": -1})),
             ("close_tab", json!({})),
             ("switch_tab", json!({"tab": 1.5})),
-            ("open_tab", json!({"url": "file:///c:/x"})),
+            // A file opens since item 251; another scheme is still refused.
+            ("open_tab", json!({"url": "ftp://files.example/x"})),
             ("open_tab", json!({})),
         ] {
             assert!(
@@ -775,7 +830,8 @@ mod tests {
             ("navigate", json!({}), "needs a url"),
             (
                 "navigate",
-                json!({"url": "file:///c:/x"}),
+                // A file opens since item 251; another scheme is still refused.
+                json!({"url": "ftp://files.example/x"}),
                 "not an http or https",
             ),
             (
@@ -852,11 +908,26 @@ mod tests {
             "http://127.0.0.1.evil.example/",
             "http://evil.example?localhost",
             "http://evil.example#@localhost",
-            "file:///c:/localhost",
+            // A file on a network share is on its server (item 251).
+            "\\\\nas\\jobs\\a.html",
+            "file://nas/jobs/a.html",
             "not an address",
+            "mailto:dev@hive.localhost",
         ] {
             assert!(!is_local(elsewhere), "{elsewhere}");
         }
+        // A file on this machine's drives is on this machine (item 251): before it, the preview
+        // opened no file at all, and this test listed file:///c:/localhost as elsewhere.
+        for file in [
+            "file:///c:/localhost",
+            "F:\\Insight\\jobs\\2026-11-09-hatch.html",
+            "f:/insight/a.html",
+            "file://localhost/c:/x.html",
+        ] {
+            assert!(is_local(file), "{file}");
+            assert_eq!(host(file), None, "{file}");
+        }
+        assert_eq!(host("\\\\NAS\\jobs\\a.html"), Some("nas".into()));
         assert_eq!(
             host("https://Example.COM:8443/a"),
             Some("example.com".into())
@@ -866,5 +937,54 @@ mod tests {
             Some("evil.example".into())
         );
         assert_eq!(host("mailto:dev@hive.localhost"), None);
+    }
+
+    /// Item 251: what the user or a session types, read as the address the preview loads.
+    #[test]
+    fn a_path_or_a_file_address_is_the_file_the_preview_loads() {
+        let read = |text: &str| preview_address(text).map(|u| u.to_string());
+        assert_eq!(
+            read("  F:\\Insight\\Honda-Insight-2000-2006\\jobs\\2026-11-09-hatch-removal-installation.html "),
+            Ok("file:///F:/Insight/Honda-Insight-2000-2006/jobs/2026-11-09-hatch-removal-installation.html".into())
+        );
+        assert_eq!(
+            read("C:/Users/me/My Pages/a b.html"),
+            Ok("file:///C:/Users/me/My%20Pages/a%20b.html".into())
+        );
+        // A path's own #, ? and % stay in the file's name.
+        assert_eq!(
+            read("C:\\notes\\100% #1?.html"),
+            Ok("file:///C:/notes/100%25%20%231%3F.html".into())
+        );
+        assert_eq!(
+            read("\\\\nas\\share\\job.html"),
+            Ok("file://nas/share/job.html".into())
+        );
+        assert_eq!(read("file:///F:/a.html"), Ok("file:///F:/a.html".into()));
+        // Web addresses read as before.
+        assert_eq!(
+            read("http://localhost:3000"),
+            Ok("http://localhost:3000/".into())
+        );
+        assert_eq!(
+            kept_address(" http://localhost:3000 "),
+            Ok("http://localhost:3000".into())
+        );
+        assert_eq!(kept_address("F:\\a.html"), Ok("file:///F:/a.html".into()));
+        for refused in [
+            "",
+            "not an address",
+            "F:",
+            "F:\\",
+            "\\\\nas",
+            "file:///",
+            "http://",
+            "http://localhost/a b",
+            "javascript:alert(1)",
+            "mailto:me@example.com",
+            "relative\\path.html",
+        ] {
+            assert!(preview_address(refused).is_err(), "{refused}");
+        }
     }
 }

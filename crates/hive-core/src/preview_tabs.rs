@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::notes;
 use crate::preview_tools::{self, Hosts};
 use crate::settings::{PREVIEW_TAB_CAP, PREVIEW_TAB_CAPS, PreviewTabs, Settings};
 
@@ -70,9 +69,13 @@ pub fn cap_problem(cap: u32) -> Option<String> {
     })
 }
 
-/// An address a tab may take: http or https, or empty for a tab not given one.
+/// An address a tab may take: http or https, or a file (item 251), as
+/// [`preview_tools::kept_address`] keeps it; or empty for a tab not given one.
 pub fn checked(url: &str) -> Result<String, String> {
-    Ok(notes::check_link(url)?.unwrap_or_default())
+    if url.trim().is_empty() {
+        return Ok(String::new());
+    }
+    crate::preview_tools::kept_address(url)
 }
 
 /// The tabs with each address replaced by where its page is, as WebView2 says through `page_at`:
@@ -446,7 +449,15 @@ mod tests {
             ..Settings::default()
         };
         let mut ids = Ids::default();
-        assert!(ids.open(&mut s, P, "file:///c:/x", false).is_err());
+        // A file opens since item 251, kept as the address the browser loads.
+        assert!(ids.open(&mut s, P, "ftp://files.example/x", false).is_err());
+        let file = ids.open(&mut s, P, r"F:\jobs\a.html", false).unwrap();
+        assert!(
+            s.preview_tabs[P]
+                .pages
+                .contains(&"file:///F:/jobs/a.html".to_owned())
+        );
+        ids.close(&mut s, P, file).unwrap();
         ids.open(&mut s, P, "http://localhost:1/", false).unwrap();
         ids.open(&mut s, P, "http://localhost:2/", false).unwrap();
         assert!(

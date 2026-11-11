@@ -3,6 +3,8 @@
 //! for ([`Nav::ask`]), and the page's load events ([`Nav::started`], [`Nav::finished`]): WebView2's
 //! `ContentLoading` and `NavigationCompleted`, as wry raises them.
 
+use std::collections::HashSet;
+
 use tauri::Url;
 use tokio::sync::oneshot;
 
@@ -14,6 +16,9 @@ pub struct Nav {
     /// The address the shell last asked the page to load, kept after the load: each start says
     /// it (7b.6 review finding 5).
     asked: Option<Url>,
+    /// The files this page has shown (item 251), without their fragments: Back from a web page
+    /// it went on to may return to one.
+    files: HashSet<String>,
 }
 
 struct Pending {
@@ -97,6 +102,37 @@ impl Nav {
     pub fn heading_to(&self, to: &Url) -> bool {
         self.pending.as_ref().is_some_and(|p| &p.to == to)
     }
+
+    /// The page finished a load at `at`: a file it showed is one it may go back to.
+    pub fn showed(&mut self, at: &Url) {
+        if at.scheme() == "file" {
+            self.files.insert(unfragmented(at));
+        }
+    }
+
+    /// Whether the page may go to `to` from `here` (where it is, if known): any http or https
+    /// address; a file only when the shell asked for it (the user's address, a session's
+    /// navigate), when the page is a file following its own link, or when it is a file the page
+    /// showed before (Back); never a file a web page sends it to, and no other scheme (a script,
+    /// another app's). Item 251, decided with the user 2026-11-10.
+    pub fn may_go(&self, to: &Url, here: Option<&Url>) -> bool {
+        match to.scheme() {
+            "http" | "https" => true,
+            "file" => {
+                self.heading_to(to)
+                    || here.is_some_and(|h| h.scheme() == "file")
+                    || self.files.contains(&unfragmented(to))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// `url` without its fragment, as text.
+fn unfragmented(url: &Url) -> String {
+    let mut url = url.clone();
+    url.set_fragment(None);
+    url.to_string()
 }
 
 /// Whether loading `to` on a page at `here` is a move within the same document: `to` names a
@@ -117,6 +153,42 @@ mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    /// Item 251: a web address always; a file only as the shell asked for it, from a file, or
+    /// back to one the page showed; never another scheme.
+    #[test]
+    fn a_page_goes_to_a_file_only_as_asked_from_a_file_or_back_to_one_it_showed() {
+        let web = url("http://localhost:3000/a");
+        let job = url("file:///F:/jobs/a.html");
+        let other = url("file:///C:/Windows/win.ini");
+        let mut nav = Nav::default();
+        assert!(nav.may_go(&url("http://localhost:3000/next"), Some(&web)));
+        assert!(nav.may_go(&url("https://localhost/other"), None));
+        // A web page, or a page not yet anywhere, does not reach a file the shell did not ask for.
+        assert!(!nav.may_go(&job, Some(&web)));
+        assert!(!nav.may_go(&job, None));
+        // Asked: the user's address or a session's navigate.
+        nav.ask(job.clone(), Some(web.clone()), None);
+        assert!(nav.may_go(&job, Some(&web)));
+        assert!(!nav.may_go(&other, Some(&web)));
+        nav.started();
+        assert!(nav.finished(job.as_str()).is_empty());
+        nav.showed(&job);
+        // A file's own link to another file.
+        assert!(nav.may_go(&other, Some(&job)));
+        // Back to the file from a web page it went on to, a fragment of it included.
+        assert!(nav.may_go(&job, Some(&web)));
+        assert!(nav.may_go(&url("file:///F:/jobs/a.html#step-3"), Some(&web)));
+        assert!(!nav.may_go(&other, Some(&web)));
+        for refused in [
+            "javascript:alert(1)",
+            "ms-settings:privacy",
+            "data:text/html,hi",
+            "tauri://localhost/",
+        ] {
+            assert!(!nav.may_go(&url(refused), Some(&job)), "{refused}");
+        }
     }
 
     /// A navigate call's wait on `nav` for `to`, asked from `from`.

@@ -28,8 +28,10 @@
   },
 
   /** Whether a document is on this machine: localhost, a name under .localhost, 127.0.0.1 or
-   * [::1], as core's `preview_tools::is_local` reads an address. */
+   * [::1], or a file on this machine's drives (item 251), as core's `preview_tools::is_local`
+   * reads an address. A file on a network share is on its server. */
   isLocal(protocol, hostname) {
+    if (protocol === "file:") return hostname === "" || hostname === "localhost";
     const h = this.undotted(hostname);
     const web = protocol === "http:" || protocol === "https:";
     return web && (h === "localhost" || this.endsIn(h, ".localhost") || h === "127.0.0.1" || h === "[::1]");
@@ -47,7 +49,10 @@
    * (a blank page, the browser's own error page), never one on a site in `closed`, and otherwise
    * one on this machine or on a host the user allowed it (`hosts`, null for any host). */
   allows(protocol, hostname, hosts, closed) {
-    if (protocol !== "http:" && protocol !== "https:") return true;
+    // A file is on this machine, or on its share's server, which the user allows as a web host.
+    const file = protocol === "file:";
+    if (protocol !== "http:" && protocol !== "https:" && !file) return true;
+    if (file && this.isLocal(protocol, hostname)) return true;
     if (this.isClosed(hostname, closed)) return false;
     if (hosts === null || this.isLocal(protocol, hostname)) return true;
     const h = this.undotted(hostname);
@@ -81,7 +86,7 @@
   /** Where this document is for the gate: its own address, or, for one with no host of its own (a
    * `blob:` page, or a blank one a site opened), the origin that made it (7b.10 re-review 9). */
   place() {
-    if (location.protocol === "http:" || location.protocol === "https:") return location;
+    if (location.protocol === "http:" || location.protocol === "https:" || location.protocol === "file:") return location;
     return this.placeIn(location.origin) || location;
   },
 
@@ -253,7 +258,7 @@
    * would run in (review finding 8). */
   start(id, code) {
     if (!this.isLocal(location.protocol, location.hostname)) {
-      return { error: "run_script runs only on a local page (localhost and the like); this page is on " + location.host + "." };
+      return { error: "run_script runs only on a local page (localhost and the like, or a file on this machine); this page is on " + location.host + "." };
     }
     const jobs = (window.__hiveJobs = window.__hiveJobs || {});
     const settle = (out) => {

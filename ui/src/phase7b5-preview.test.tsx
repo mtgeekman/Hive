@@ -78,7 +78,8 @@ describe("the preview pane", () => {
   test("an address that is not http or https is refused, and nothing is sent", async () => {
     await session();
     await openPane();
-    for (const bad of ["file:///C:/Windows/win.ini", "localhost:5173", "javascript:alert(1)"]) {
+    // A file opens since item 251; another scheme is still refused.
+    for (const bad of ["ftp://files.example/x", "localhost:5173", "javascript:alert(1)"]) {
       goTo(bad);
       expect(within(pane()!).getByRole("alert").textContent).toContain("http or https");
     }
@@ -179,6 +180,7 @@ describe("previewable", () => {
   test("is http or https with something after the scheme and no spaces", () => {
     expect(previewable("http://localhost:5173")).toBe(true);
     expect(previewable(" HTTPS://example.localhost/x ")).toBe(true);
-    for (const no of ["", "http://", "localhost:5173", "file:///c:/x", "http://localhost b"]) expect(previewable(no)).toBe(false);
+    // A file is previewable since item 251 (phase7b25-files.test.tsx); another scheme is not.
+    for (const no of ["", "http://", "localhost:5173", "ftp://files.example/x", "http://localhost b"]) expect(previewable(no)).toBe(false);
   });
 });
