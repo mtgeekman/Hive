@@ -89,7 +89,7 @@ fn transcript(tmp: &tempfile::TempDir, session: &str, model: &str) {
 }
 
 #[test]
-fn a_server_is_kept_without_its_key_and_removed_with_its_sessions() {
+fn a_server_is_kept_without_its_key_and_removed_keeping_its_sessions_records() {
     let tmp = root();
     let mut state = open(&tmp);
     let saved = state.save_local_server(qwen()).unwrap();
@@ -139,10 +139,19 @@ fn a_server_is_kept_without_its_key_and_removed_with_its_sessions() {
     );
     let left = state.remove_local_server("qwen").unwrap();
     assert!(left.local_servers.is_empty());
-    assert!(
-        left.local_sessions.is_empty(),
-        "its sessions' records go too"
+    // Review finding 2: its sessions' records stay, so such a session is refused rather than
+    // resumed on the user's login, and runs there again if the server is added back.
+    assert_eq!(
+        left.local_sessions.get("s1").map(String::as_str),
+        Some("qwen")
     );
+    let err = state
+        .place_local(target("s1", Start::Resume), key)
+        .unwrap_err();
+    assert!(err.contains("no longer has"), "{err}");
+    state.save_local_server(qwen()).unwrap();
+    let back = state.place_local(target("s1", Start::Resume), key).unwrap();
+    assert_eq!(back.local.as_deref(), Some("qwen"));
 }
 
 #[test]
@@ -278,10 +287,11 @@ fn local_sessions_are_left_out_of_the_projects_spend_and_the_limits() {
     assert_eq!(micros, 1_000_000, "{period:?}");
     assert!(!period.last_totals.contains_key("w1"));
 
-    // With the server gone, its sessions' records go, and a session is counted as any other.
+    // With the server gone a session is placed by its record only: the one recorded is still
+    // left out, and the one its model named is counted as any other.
     window.with(|s| s.remove_local_server("qwen")).unwrap();
     let after = window.project_spend(&key);
-    assert_eq!(after.spend.micros, 7_000_000, "{after:?}");
+    assert_eq!(after.spend.micros, 3_000_000, "{after:?}");
 }
 
 /// Item 261: a live session on a server says so, so the UI adds none of what it reports.

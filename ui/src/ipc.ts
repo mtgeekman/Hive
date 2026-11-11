@@ -393,7 +393,7 @@ export interface Ipc {
   hiveVersion(): Promise<string>;
   /** Saves a local model server, its key kept, replaced or removed (item 258). */
   saveLocalServer(server: import("./generated/core").LocalServer, key: KeyChange): Promise<Settings>;
-  /** Removes a local server, its key and its sessions' records. */
+  /** Removes a local server and its key; its sessions' records stay, so they are refused, never resumed on the login. */
   removeLocalServer(id: string): Promise<Settings>;
   /** Whether a local server has a key saved; the key itself never comes back. */
   localKeySaved(id: string): Promise<boolean>;

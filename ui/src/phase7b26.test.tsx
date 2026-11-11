@@ -73,7 +73,7 @@ describe("item 258: servers in Settings", () => {
     expect(fake.localKeys["qwen-on-llama"]).toBe("sk-local");
   });
 
-  test("the saved key can be removed, and a server removed goes with its sessions' records", async () => {
+  test("the saved key can be removed, and a server removed keeps its sessions' records", async () => {
     withServers([QWEN], { s1: "qwen" });
     fake.localKeys.qwen = "k";
     openLocal();
@@ -86,7 +86,7 @@ describe("item 258: servers in Settings", () => {
     await waitFor(() => expect(screen.getByRole("list", { name: "Local model servers" }).textContent).toContain("no key"));
     fireEvent.click(within(screen.getByRole("list", { name: "Local model servers" })).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(useHive.getState().settings?.localServers).toEqual([]));
-    expect(useHive.getState().settings?.localSessions).toEqual({});
+    expect(useHive.getState().settings?.localSessions).toEqual({ s1: "qwen" });
   });
 
   test("a server core refuses says why and stays open", async () => {

@@ -1586,8 +1586,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     async removeLocalServer(id) {
       fake.calls.push(`removeLocalServer ${id}`);
       delete fake.localKeys[id];
-      const sessions = Object.fromEntries(Object.entries(fake.settingsState.localSessions).filter(([, s]) => s !== id));
-      fake.settingsState = { ...fake.settingsState, localServers: fake.settingsState.localServers.filter((s) => s.id !== id), localSessions: sessions };
+      fake.settingsState = { ...fake.settingsState, localServers: fake.settingsState.localServers.filter((s) => s.id !== id) };
       return fake.settingsState;
     },
     async localKeySaved(id) {

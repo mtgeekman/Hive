@@ -509,12 +509,13 @@ impl State {
         Ok(self.settings())
     }
 
-    /// Removes local server `id`, and the record of each session on it (item 258).
+    /// Removes local server `id` (item 258). The records of its sessions stay (review finding 2):
+    /// such a session is then refused, not resumed on the user's own login, and runs on the
+    /// server again if one is added back under the same id.
     pub fn remove_local_server(&mut self, id: &str) -> Result<Settings, String> {
-        let saved = self.settings.change(|s| {
-            s.local_servers.retain(|k| k.id != id);
-            s.local_sessions.retain(|_, server| server != id);
-        });
+        let saved = self
+            .settings
+            .change(|s| s.local_servers.retain(|k| k.id != id));
         saved.map_err(|e| format!("the change holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }

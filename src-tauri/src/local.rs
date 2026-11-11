@@ -46,7 +46,8 @@ pub async fn save_local_server(
     Ok(settings)
 }
 
-/// Removes a server, its key and its sessions' records. A session running on it carries on.
+/// Removes a server and its key. Its sessions' records stay, so they are refused rather than
+/// resumed on the user's login (review finding 2); a session running on it carries on.
 #[tauri::command]
 pub async fn remove_local_server(hive: Hold<'_>, id: String) -> Result<Settings, String> {
     let gone = id.clone();
