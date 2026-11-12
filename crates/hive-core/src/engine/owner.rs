@@ -51,7 +51,7 @@ enum Internal {
         parent: String,
         request_id: String,
         id: serde_json::Value,
-        start: AgentStart,
+        start: Box<AgentStart>,
         key: Result<Option<String>, String>,
     },
 }
@@ -614,7 +614,7 @@ impl Owner {
                 id,
                 start,
                 key,
-            } => return self.key_read(parent, request_id, id, start, key),
+            } => return self.key_read(parent, request_id, id, *start, key),
         };
         let pids = super::own_pids(&self.shared.pids.lock().clone(), &session);
         let Some(entry) = self.entries.get_mut(&session) else {
@@ -937,7 +937,7 @@ impl Owner {
                             parent,
                             request_id,
                             id,
-                            start,
+                            start: Box::new(start),
                             key,
                         });
                     });
@@ -1209,8 +1209,9 @@ impl Owner {
             run.waiting.retain(|w| id.is_some_and(|id| w.id != *id));
         }
         // A start whose key is still being read goes too.
+        let call_id = id.map(serde_json::Value::to_string);
         self.key_reads
-            .retain(|(p, call)| p != parent || id.is_some_and(|id| *call != id.to_string()));
+            .retain(|(p, call)| p != parent || call_id.as_ref().is_some_and(|id| call != id));
     }
 
     /// Each agent's state on its parent's list, and each wait whose reply came, whose agent ended
@@ -1963,7 +1964,7 @@ mod agent_tests {
             parent: "parent".into(),
             request_id: "s1".into(),
             id: json!(7),
-            start,
+            start: Box::new(start),
             key: Err("The key of qwen could not be read: locked".into()),
         });
         assert!(r.answer("s1").is_some_and(|t| t.contains("locked")));

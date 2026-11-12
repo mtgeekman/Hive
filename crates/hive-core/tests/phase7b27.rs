@@ -6,7 +6,6 @@
 use std::fs;
 
 use hive_core::claude_paths::ClaudeRoot;
-use hive_core::settings::SETTINGS_VERSION;
 use hive_core::state::State;
 
 fn open(tmp: &tempfile::TempDir) -> State {
@@ -40,8 +39,8 @@ fn a_sessions_always_allow_for_agents_is_kept_across_a_restart_and_taken_back() 
     assert_eq!(kept, ["s2"]);
     let file = fs::read_to_string(tmp.path().join("Hive").join("settings.json")).unwrap();
     assert!(file.contains("\"agentSessions\""), "{file}");
-    // Version 21 brought agent_sessions; 7b.28's item 266 moved the schema to 22.
-    assert!(SETTINGS_VERSION >= 21);
+    // Version 21 brought agent_sessions; 7b.28's item 266 moved the schema to 22, which
+    // tests/phase7b28 checks.
 }
 
 /// The user's report, 2026-11-11: auto mode's safety check does not run on a local server, so
