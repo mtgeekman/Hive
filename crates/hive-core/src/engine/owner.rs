@@ -57,9 +57,10 @@ struct Wait {
     request_id: String,
     id: serde_json::Value,
     since: Instant,
-    /// The agent's turns ended when the wait began: its reply is a turn ending after them, so an
-    /// agent that ends first is said so, not answered with the turn before's (review finding 2).
-    turns_at: u32,
+    /// The count of the agent's turns once its message's turn has ended: those ended when the
+    /// wait began and those owed, the message's own last (re-review RR1). Short of it the reply
+    /// has not come, and an agent that ends first is said so (review finding 2).
+    reply_turn: u32,
 }
 
 struct Owner {
@@ -736,9 +737,13 @@ impl Owner {
                     self.wait_on(&agent, request_id, id, now);
                     return;
                 }
-                Ok(()) => Ok(format!(
-                    "Sent to agent {agent}. Read its reply with agent_status, or wait with message_agent's wait."
-                )),
+                Ok(()) => {
+                    // Its list shows it running again at once (re-review RR4).
+                    self.settle_runs(now);
+                    Ok(format!(
+                        "Sent to agent {agent}. Read its reply with agent_status, or wait with message_agent's wait."
+                    ))
+                }
                 Err(why) => Err(why),
             },
             AgentRunCall::Stop { id: agent } => self.owned(parent, &agent).map(|()| {
@@ -879,16 +884,31 @@ impl Owner {
 
     /// Holds `request_id` until `agent`'s reply, for at most [`agent_runs::WAIT_MAX`].
     fn wait_on(&mut self, agent: &str, request_id: String, id: serde_json::Value, now: Instant) {
-        let turns_at = self.entries.get(agent).map_or(0, |e| e.live.state.turns);
+        let reply_turn = self
+            .entries
+            .get(agent)
+            .map_or(1, |e| e.live.state.turns + e.live.results_owed().max(1));
         if let Some(run) = self.runs.get_mut(agent) {
             run.waiting.push(Wait {
                 request_id,
                 id,
                 since: now,
-                turns_at,
+                reply_turn,
             });
         }
         self.settle_runs(now);
+    }
+
+    /// A parent that owes no turn holds no live agent call: a tool call cannot outlive its turn, so
+    /// a wait still held (its cancel lost, or not yet come) goes (7b.27 re-review RR2).
+    fn parent_settled(&mut self, parent: &str) {
+        if self
+            .entries
+            .get(parent)
+            .is_some_and(|e| !e.live.turn_owed())
+        {
+            self.drop_waits(parent, None);
+        }
     }
 
     /// The waits `parent` holds go: its process ended, or the CLI cancelled the call (`id`), and
@@ -927,7 +947,7 @@ impl Owner {
             let reply = live.last_reply.as_ref();
             let turns = live.state.turns;
             for wait in std::mem::take(&mut run.waiting) {
-                let replied = !busy && turns > wait.turns_at;
+                let replied = turns >= wait.reply_turn;
                 let text = if replied {
                     Some(agent_runs::reply_text(
                         agent,
@@ -985,6 +1005,13 @@ impl Owner {
             ChildEventKind::Event(line) => {
                 let effects = entry.live.on_event(line, now);
                 self.apply(&session, effects);
+                if self
+                    .runs
+                    .values()
+                    .any(|r| r.parent == session && !r.waiting.is_empty())
+                {
+                    self.parent_settled(&session);
+                }
             }
             ChildEventKind::Codex(_) => {
                 // The owner starts no Codex child before 7b.28 routes them; a line from one is said.
@@ -1435,6 +1462,90 @@ mod agent_tests {
         assert!(!hosted(true, &target), "edits");
         target.tools = AgentMode::Everything.tools().map(str::to_owned);
         assert!(hosted(true, &target), "every tool");
+    }
+
+    /// Re-review RR1: a wait is for its own message's reply. Two messages queued, each waited on:
+    /// the first message's turn ending answers the first wait only.
+    #[test]
+    fn a_wait_is_for_its_own_messages_turn() {
+        let mut r = rig();
+        r.owner.runs.insert(
+            "a".into(),
+            Run {
+                parent: "parent".into(),
+                waiting: Vec::new(),
+                stopped: false,
+            },
+        );
+        let mut agent = LiveSession::new("a", Instant::now());
+        // Alive as the owner reads it: no child here, so a start under way.
+        agent.state.process = Process::Starting;
+        let target = r.owner.entries["parent"].target.clone();
+        r.owner.entries.insert(
+            "a".into(),
+            Entry {
+                live: agent,
+                child: None,
+                target,
+                held: Vec::new(),
+            },
+        );
+        let now = Instant::now();
+        let message = |text: &str| super::super::Outgoing {
+            uuid: text.into(),
+            text: text.into(),
+            attachments: Vec::new(),
+        };
+        for (n, text) in ["first", "second"].iter().enumerate() {
+            let live = &mut r.owner.entries.get_mut("a").unwrap().live;
+            let _ = live.prompt(message(text).input(), now);
+            r.owner.wait_on("a", format!("w{n}"), json!(n), now);
+        }
+        // The first message's turn ends: the second is still owed.
+        let result = hive_protocol::parse(
+            r#"{"type":"result","subtype":"success","result":"one","session_id":"a"}"#,
+        );
+        let live = &mut r.owner.entries.get_mut("a").unwrap().live;
+        let _ = live.on_event(result, now);
+        r.owner.settle_runs(now);
+        assert!(
+            r.answer("w0").is_some_and(|t| t.contains("one")),
+            "the first wait has its reply"
+        );
+        assert_eq!(r.answer("w1"), None, "the second waits on its own");
+    }
+
+    /// Re-review RR2: a parent that owes no turn holds no live agent call.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_parent_whose_turn_ended_holds_no_wait() {
+        let mut r = rig();
+        r.call("s1", r.start(true));
+        let agent = r.agent();
+        r.owner.parent_settled("parent");
+        assert!(r.owner.runs[&agent].waiting.is_empty());
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Re-review RR4: a message without a wait shows its agent running at once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_message_without_a_wait_shows_its_agent_running() {
+        let mut r = rig();
+        r.call("s1", r.start(false));
+        let agent = r.agent();
+        r.call("st", AgentRunCall::Stop { id: agent.clone() });
+        r.call(
+            "m1",
+            AgentRunCall::Message {
+                id: agent.clone(),
+                text: "again".into(),
+                wait: false,
+            },
+        );
+        assert_eq!(
+            r.owner.entries["parent"].live.state.agents[0].state,
+            AgentState::Running
+        );
+        r.owner.stop(&agent, Instant::now());
     }
 
     #[tokio::test(flavor = "multi_thread")]

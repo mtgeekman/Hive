@@ -232,6 +232,11 @@ impl LiveSession {
         self.working() || self.results_owed > 0
     }
 
+    /// The results still owed for messages sent.
+    pub fn results_owed(&self) -> u32 {
+        self.results_owed
+    }
+
     /// A turn runs, or a message was sent whose turn has not ended (or begun) yet.
     pub fn owes_a_turn(&self) -> bool {
         self.working() || self.results_owed > 0 || !self.state.sent.is_empty()
