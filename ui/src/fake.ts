@@ -810,6 +810,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     origins: {},
     liveStates: live.liveStates,
     warm: live.warm,
+    startCodex: live.startCodex,
     send: live.send,
     answer: live.answer,
     interrupt: live.interrupt,

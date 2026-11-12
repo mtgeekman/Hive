@@ -102,6 +102,7 @@ export function Tabs({
 }) {
   const openSession = useHive((s) => s.openSession);
   const newSession = useHive((s) => s.newSession);
+  const newCodexSession = useHive((s) => s.newCodexSession);
   const setSessionPins = useHive((s) => s.setSessionPins);
   const setSessionHidden = useHive((s) => s.setSessionHidden);
   const openCleanup = useHive((s) => s.openCleanup);
@@ -256,6 +257,13 @@ export function Tabs({
           <Tip text="New session">
             <button type="button" className="tab tab-new" aria-label="New session" onClick={() => newSession(project, root)}>
               +
+            </button>
+          </Tip>
+        )}
+        {root && (
+          <Tip text="New Codex session: its thread starts now, with no turn">
+            <button type="button" className="tab tab-new" aria-label="New Codex session" onClick={() => void newCodexSession(project, root)}>
+              + Codex
             </button>
           </Tip>
         )}

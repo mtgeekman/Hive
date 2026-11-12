@@ -95,6 +95,7 @@ fn main() {
                 commands::live_states,
                 commands::warm,
                 commands::send,
+                commands::start_codex,
                 commands::answer,
                 commands::answer_site,
                 commands::answer_agent,

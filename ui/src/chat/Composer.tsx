@@ -152,6 +152,11 @@ export function sessionServer(
 export function Composer({ session }: { session: string }) {
   const live = useHive((s) => s.live[session]);
   const draft = useHive((s) => s.drafts[session]);
+  // A Codex session (7b.28) takes text only, on Codex's default model and its own setup: no
+  // picker of Claude's applies (the picker for Codex is 7b.29).
+  const codex = useHive(
+    (s) => s.drafts[session]?.engine === "codex" || (s.overview?.tiles.some((t) => t.sessions.some((x) => x.id === session && x.engine === "codex")) ?? false),
+  );
   const where = useHive((s) => s.whereabouts[session]);
   const facts = useHive((s) => s.facts[session]);
   const choices = useHive((s) => s.choices[session]);
@@ -627,11 +632,13 @@ export function Composer({ session }: { session: string }) {
             onBlur={() => setFocused(false)}
           />
           <div className="composer-bar">
-            <Tip text="Attach a file, an image or a PDF">
-              <button type="button" className="button bare" disabled={!allowed} onClick={() => picker.current?.click()}>
-                Attach
-              </button>
-            </Tip>
+            {!codex && (
+              <Tip text="Attach a file, an image or a PDF">
+                <button type="button" className="button bare" disabled={!allowed} onClick={() => picker.current?.click()}>
+                  Attach
+                </button>
+              </Tip>
+            )}
             <input
               ref={picker}
               type="file"
@@ -643,6 +650,13 @@ export function Composer({ session }: { session: string }) {
                 e.target.value = "";
               }}
             />
+            {codex && (
+              <Tip text="A Codex session: Codex's default model, approval asked for anything past this folder">
+                <span className="composer-readout">Codex{live?.model ? ` · ${live.model}` : ""}</span>
+              </Tip>
+            )}
+            {!codex && (
+            <>
             <Tip text="The model for this session">
               <select
                 aria-label="Model"
@@ -710,6 +724,8 @@ export function Composer({ session }: { session: string }) {
                 ))}
               </select>
             </Tip>
+            </>
+            )}
             <span className="composer-readout mono">{readout}</span>
             {busy && (
               <button type="button" className="button" onClick={() => interrupt(session)}>

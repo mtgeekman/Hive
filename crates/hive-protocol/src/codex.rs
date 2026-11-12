@@ -516,6 +516,9 @@ pub struct CommandApproval {
     pub command: Option<String>,
     #[serde(default)]
     pub cwd: Option<String>,
+    /// Why the model asks, in its words, when it said (c04: "May I create c04.txt...").
+    #[serde(default)]
+    pub reason: Option<String>,
     /// What the user may answer, as the server lists it.
     #[serde(default)]
     pub available_decisions: Vec<Value>,
@@ -687,6 +690,11 @@ pub enum Outbound {
         id: Value,
         result: Value,
     },
+    /// Hive's refusal of the server's request `id`, one it does not serve (7b.28).
+    Refuse {
+        id: Value,
+        message: String,
+    },
 }
 
 impl Outbound {
@@ -703,6 +711,26 @@ impl Outbound {
     pub fn initialized() -> Self {
         Outbound::Notification {
             method: "initialized",
+        }
+    }
+
+    /// `thread/start` in `cwd`, on Codex's standard setup Hive runs (7b.28, decided 2026-11-12):
+    /// a sandbox that writes in the folder, and approval asked for anything past it. The model
+    /// is Codex's default (the picker is 7b.29).
+    pub fn thread_start(id: u64, cwd: &str) -> Self {
+        Outbound::Request {
+            id,
+            method: "thread/start",
+            params: json!({"cwd": cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}),
+        }
+    }
+
+    /// `thread/resume` of `thread` in `cwd`, on the same setup as [`Outbound::thread_start`].
+    pub fn thread_resume(id: u64, thread: &str, cwd: &str) -> Self {
+        Outbound::Request {
+            id,
+            method: "thread/resume",
+            params: json!({"threadId": thread, "cwd": cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}),
         }
     }
 
@@ -732,6 +760,9 @@ impl Outbound {
             Outbound::Notification { method } => json!({"jsonrpc": "2.0", "method": method}),
             Outbound::Answer { id, result } => {
                 json!({"jsonrpc": "2.0", "id": id, "result": result})
+            }
+            Outbound::Refuse { id, message } => {
+                json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": message}})
             }
         }
     }

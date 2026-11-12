@@ -93,7 +93,8 @@ export function applyDeltas(overlay: Overlay | null | undefined, deltas: TextDel
 export function unlanded(overlay: Overlay | null | undefined, items: Item[]): OverlayBlock[] {
   if (!overlay) return [];
   if (!overlay.messageId) return overlay.blocks;
-  const reply = items.find((item) => item.id === `reply:${overlay.messageId}`);
+  // A Codex reply's id is its item's (`codex:<id>`, 7b.28), which the delta names whole.
+  const reply = items.find((item) => item.id === `reply:${overlay.messageId}` || item.id === overlay.messageId);
   const landed = reply?.body.kind === "reply" ? reply.body.blocks.length : 0;
   return overlay.blocks.filter((block) => block.index >= landed);
 }
@@ -128,7 +129,8 @@ export function history(items: Item[], live: LiveState | undefined): string[] {
 }
 
 /** A session started in Hive and not yet written: a new session or a fork. */
-export type Draft = { project: string; cwd: string; start: Start };
+/** `engine`: a Codex session's tab (7b.28), its thread already started. */
+export type Draft = { project: string; cwd: string; start: Start; engine?: "codex" };
 
 /**
  * The composer's model, effort and mode for a session, applied at its next start when it is
@@ -190,8 +192,10 @@ export function targetFor(
   choices: Choices | undefined,
   resumeUnknown = false,
   recorded: string | null = null,
+  engine: "codex" | null = null,
 ): Target {
   const start = draft?.start ?? { kind: "resume" as const };
+  const codex = (draft?.engine ?? engine) === "codex";
   return {
     session,
     cwd: draft?.cwd ?? cwd,
@@ -205,6 +209,8 @@ export function targetFor(
     resumeUnknown,
     // Only a new session picks a server; one already on a server is placed on it by core (item 260).
     local: start.kind === "new" ? (choices?.local ?? null) : null,
+    // A Codex session's process is codex app-server (7b.28).
+    ...(codex ? { engine: "codex" as const } : {}),
   };
 }
 

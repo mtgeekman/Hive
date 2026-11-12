@@ -1,0 +1,655 @@
+//! A Codex session in the engine (7b.28): one `codex app-server` process holding one thread,
+//! moved by its JSON-RPC lines and the user's commands. Like [`super::session::LiveSession`] it
+//! does no I/O: each method returns what to send, and changes the session's [`LiveState`], which
+//! the owner publishes as a Claude session's.
+//!
+//! The process starts with `initialize` and `initialized`, then `thread/start` (a new session,
+//! whose id Codex names: the owner keys the session by it once known, option 1 the user chose
+//! 2026-11-12) or `thread/resume`, on Codex's standard setup Hive runs (a sandbox that writes in
+//! the folder, approval asked past it). A message sent before the thread is ready, or while a
+//! turn runs, waits and goes as `turn/start` once it may. Stop is `turn/interrupt`, which Codex
+//! refuses before `turn/started` (seen 2026-11-11), so a Stop pressed earlier is held until then.
+//!
+//! The chat's rows come from the rollout file, as a Claude session's come from its transcript:
+//! each item completed and each turn's end asks the owner to read the file's growth. What
+//! streams meanwhile is the reply being written, as overlay text under the item's id. Each of
+//! Codex's requests to the user is a card: a command (Allow, Always allow for this session,
+//! Deny), a file change, a permission, a question; any other request is refused, so a turn never
+//! waits on a request no one sees.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::Instant;
+
+use hive_protocol::codex::{
+    CommandApproval, FileChange, Message, Notification, Outbound, ServerRequest, ThreadItem,
+};
+use serde_json::{Value, json};
+
+use super::session::{LiveSession, now_ms};
+use super::{
+    Choice, Decision, PermissionCard, Process, Question, QuestionOption, SentPrompt, TextDelta,
+    Turn,
+};
+use crate::render::PREVIEW_BYTES;
+
+/// What "Always allow" on a Codex card does: Codex's own `acceptForSession`.
+pub(super) const FOR_THIS_SESSION: &str = "for this session";
+
+/// How the process takes its thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Begin {
+    /// A new thread, in this folder.
+    Start,
+    /// The thread with this id.
+    Resume(String),
+}
+
+/// What the owner should do after a change.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum CodexEffect {
+    Send(Outbound),
+    Text(TextDelta),
+    /// The thread is ready: a new one's id, which the owner keys the session by.
+    Thread(String),
+    /// The process could not take its thread: why. The owner ends it.
+    Failed(String),
+    /// The rollout grew: the owner has its growth read.
+    Grew,
+}
+
+enum Pending {
+    Initialize,
+    Thread,
+    Turn,
+    Interrupt,
+}
+
+/// A card waiting on the user, by its request id.
+struct Asked {
+    /// The JSON-RPC id the answer goes under.
+    id: Value,
+    kind: AskedKind,
+    since: Instant,
+}
+
+enum AskedKind {
+    Command,
+    FileChange,
+    Permissions(Value),
+    /// The questions' ids, by their text, which keys the user's answers.
+    Question(BTreeMap<String, String>),
+}
+
+pub(super) struct CodexSession {
+    begin: Begin,
+    cwd: String,
+    thread: Option<String>,
+    ready: bool,
+    next_id: u64,
+    pending: HashMap<u64, Pending>,
+    /// Messages waiting for the thread, or for the turn that runs: (uuid, text).
+    queued: Vec<(String, String)>,
+    /// The turn that runs, once `turn/started` named it.
+    turn: Option<String>,
+    /// Stop was pressed before the turn started.
+    stop_held: bool,
+    /// The sent messages whose item Codex has not named yet, oldest first.
+    unnamed: Vec<String>,
+    /// File changes started this turn, by item id: their approval names only the item.
+    changes: HashMap<String, Vec<FileChange>>,
+    asked: HashMap<String, Asked>,
+    cards_made: u64,
+    seq: u64,
+}
+
+impl CodexSession {
+    pub(super) fn new(begin: Begin, cwd: &str) -> Self {
+        Self {
+            thread: match &begin {
+                Begin::Resume(id) => Some(id.clone()),
+                Begin::Start => None,
+            },
+            begin,
+            cwd: cwd.to_owned(),
+            ready: false,
+            next_id: 0,
+            pending: HashMap::new(),
+            queued: Vec::new(),
+            turn: None,
+            stop_held: false,
+            unnamed: Vec::new(),
+            changes: HashMap::new(),
+            asked: HashMap::new(),
+            cards_made: 0,
+            seq: 0,
+        }
+    }
+
+    fn request(&mut self, pending: Pending, make: impl FnOnce(u64) -> Outbound) -> CodexEffect {
+        self.next_id += 1;
+        self.pending.insert(self.next_id, pending);
+        CodexEffect::Send(make(self.next_id))
+    }
+
+    /// The process is up: initialize it.
+    pub(super) fn spawned(&mut self, live: &mut LiveSession, pid: u32) -> Vec<CodexEffect> {
+        live.state.process = Process::Live { pid };
+        live.changed = true;
+        let version = env!("CARGO_PKG_VERSION");
+        vec![self.request(Pending::Initialize, |id| Outbound::initialize(id, version))]
+    }
+
+    /// A message from the user: sent as a turn once the thread is ready and no turn runs.
+    pub(super) fn prompt(
+        &mut self,
+        live: &mut LiveSession,
+        uuid: &str,
+        text: &str,
+        now: Instant,
+    ) -> Vec<CodexEffect> {
+        live.last_used = now;
+        live.state.sent.push(SentPrompt {
+            uuid: uuid.to_owned(),
+            text: text.to_owned(),
+            attachments: 0,
+            sent_ms: now_ms(),
+            joined_turn: false,
+        });
+        live.changed = true;
+        self.queued.push((uuid.to_owned(), text.to_owned()));
+        self.flush(live)
+    }
+
+    /// The next waiting message as a turn, when it may go.
+    fn flush(&mut self, live: &mut LiveSession) -> Vec<CodexEffect> {
+        let busy = live.working() || self.pending.values().any(|p| matches!(p, Pending::Turn));
+        if !self.ready || busy || self.queued.is_empty() {
+            return Vec::new();
+        }
+        let Some(thread) = self.thread.clone() else {
+            return Vec::new();
+        };
+        let (uuid, text) = self.queued.remove(0);
+        self.unnamed.push(uuid);
+        live.state.turn = Turn::Working { since_ms: now_ms() };
+        live.changed = true;
+        vec![self.request(Pending::Turn, |id| Outbound::turn_start(id, &thread, &text))]
+    }
+
+    /// Stop: the turn that runs ends; one not started yet ends as it starts.
+    pub(super) fn interrupt(
+        &mut self,
+        live: &mut LiveSession,
+        now: Instant,
+    ) -> Result<Vec<CodexEffect>, String> {
+        if !live.working() {
+            return Err("Nothing is running.".into());
+        }
+        live.last_used = now;
+        match (self.turn.clone(), self.thread.clone()) {
+            (Some(turn), Some(thread)) => Ok(vec![self.request(Pending::Interrupt, |id| {
+                Outbound::turn_interrupt(id, &thread, &turn)
+            })]),
+            _ => {
+                self.stop_held = true;
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    /// The user's answer on one of this session's cards.
+    pub(super) fn answer(
+        &mut self,
+        live: &mut LiveSession,
+        request_id: &str,
+        choice: Choice,
+        now: Instant,
+    ) -> Result<Vec<CodexEffect>, String> {
+        let Some(asked) = self.asked.remove(request_id) else {
+            return Err("That card is no longer waiting.".into());
+        };
+        let card = live
+            .state
+            .cards
+            .iter()
+            .position(|c| c.request_id == request_id)
+            .map(|i| live.state.cards.remove(i));
+        live.last_used = now;
+        live.changed = true;
+        let word = match &choice {
+            Choice::Allow => "allowed",
+            Choice::Always => "always",
+            Choice::Deny { .. } => "denied",
+            Choice::Answers { .. } => "answered",
+        };
+        if let Some(card) = card {
+            live.state.decisions.push(Decision {
+                tool_use_id: card.tool_use_id,
+                tool: card.tool,
+                choice: word.to_owned(),
+                rule: matches!(choice, Choice::Always).then(|| FOR_THIS_SESSION.to_owned()),
+                waited_ms: now.saturating_duration_since(asked.since).as_millis() as u64,
+            });
+            let over = live.state.decisions.len().saturating_sub(50);
+            live.state.decisions.drain(..over);
+        }
+        let result = match (asked.kind, choice) {
+            (AskedKind::Question(ids), Choice::Answers { answers, .. }) => {
+                let by_id: serde_json::Map<String, Value> = ids
+                    .iter()
+                    .filter_map(|(text, id)| {
+                        let answer = answers.get(text)?;
+                        let parts: Vec<&str> = answer.split(", ").collect();
+                        Some((id.clone(), json!({"answers": parts})))
+                    })
+                    .collect();
+                json!({"answers": by_id})
+            }
+            // A question skipped is answered with nothing.
+            (AskedKind::Question(_), _) => json!({"answers": {}}),
+            // Granted as asked, for the turn (the schema's default scope); denied, none of it.
+            (AskedKind::Permissions(asked), Choice::Allow | Choice::Always) => {
+                json!({"permissions": asked})
+            }
+            (AskedKind::Permissions(_), _) => json!({"permissions": {}}),
+            (AskedKind::Command | AskedKind::FileChange, Choice::Allow) => {
+                json!({"decision": "accept"})
+            }
+            (AskedKind::Command | AskedKind::FileChange, Choice::Always) => {
+                json!({"decision": "acceptForSession"})
+            }
+            (AskedKind::Command | AskedKind::FileChange, _) => json!({"decision": "decline"}),
+        };
+        Ok(vec![CodexEffect::Send(Outbound::Answer {
+            id: asked.id,
+            result,
+        })])
+    }
+
+    /// One line from the process.
+    pub(super) fn on_message(
+        &mut self,
+        live: &mut LiveSession,
+        message: Message,
+        now: Instant,
+    ) -> Vec<CodexEffect> {
+        match message {
+            Message::Response { id, result, error } => {
+                let pending = id.as_u64().and_then(|n| self.pending.remove(&n));
+                self.answered(live, pending, result, error.map(|e| e.message), now)
+            }
+            Message::Notification(n) => self.notified(live, n, now),
+            Message::Request { id, request } => self.asked_of(live, id, request, now),
+            Message::Unreadable { why, .. } => {
+                live.state.notice = Some(format!("A line from Codex did not read: {why}"));
+                live.changed = true;
+                Vec::new()
+            }
+        }
+    }
+
+    fn answered(
+        &mut self,
+        live: &mut LiveSession,
+        pending: Option<Pending>,
+        result: Option<Value>,
+        error: Option<String>,
+        _now: Instant,
+    ) -> Vec<CodexEffect> {
+        match pending {
+            Some(Pending::Initialize) => {
+                if let Some(why) = error {
+                    return vec![CodexEffect::Failed(format!(
+                        "Codex refused to start: {why}"
+                    ))];
+                }
+                let cwd = self.cwd.clone();
+                let request = match self.begin.clone() {
+                    Begin::Start => {
+                        self.request(Pending::Thread, |id| Outbound::thread_start(id, &cwd))
+                    }
+                    Begin::Resume(thread) => self.request(Pending::Thread, |id| {
+                        Outbound::thread_resume(id, &thread, &cwd)
+                    }),
+                };
+                vec![CodexEffect::Send(Outbound::initialized()), request]
+            }
+            Some(Pending::Thread) => {
+                let thread = result
+                    .as_ref()
+                    .and_then(|r| r.pointer("/thread/id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let (Some(thread), None) = (thread, &error) else {
+                    let why = error.unwrap_or_else(|| "its answer named no thread".into());
+                    return vec![CodexEffect::Failed(format!(
+                        "Codex could not {} the thread: {why}",
+                        if self.begin == Begin::Start {
+                            "start"
+                        } else {
+                            "resume"
+                        }
+                    ))];
+                };
+                let model = result.as_ref().and_then(|r| {
+                    r.get("model")
+                        .or_else(|| r.pointer("/thread/model"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                });
+                if model.is_some() {
+                    live.state.model = model;
+                }
+                self.thread = Some(thread.clone());
+                self.ready = true;
+                live.changed = true;
+                let mut effects = vec![CodexEffect::Thread(thread)];
+                effects.extend(self.flush(live));
+                effects
+            }
+            Some(Pending::Turn) => {
+                if let Some(why) = error {
+                    live.state.notice = Some(format!("Codex refused the message: {why}"));
+                    live.state.turn = Turn::Idle;
+                    live.changed = true;
+                    self.unnamed.pop();
+                    return self.flush(live);
+                }
+                Vec::new()
+            }
+            Some(Pending::Interrupt) => {
+                if let Some(why) = error {
+                    live.state.notice = Some(format!("Codex did not stop the turn: {why}"));
+                    live.changed = true;
+                }
+                Vec::new()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    fn notified(
+        &mut self,
+        live: &mut LiveSession,
+        notification: Notification,
+        now: Instant,
+    ) -> Vec<CodexEffect> {
+        match notification {
+            Notification::TurnStarted { turn, .. } => {
+                self.turn = Some(turn.id.clone());
+                if !live.working() {
+                    live.state.turn = Turn::Working { since_ms: now_ms() };
+                    live.changed = true;
+                }
+                if std::mem::take(&mut self.stop_held)
+                    && let Some(thread) = self.thread.clone()
+                {
+                    return vec![self.request(Pending::Interrupt, |id| {
+                        Outbound::turn_interrupt(id, &thread, &turn.id)
+                    })];
+                }
+                Vec::new()
+            }
+            Notification::TurnCompleted { turn, .. } => {
+                self.turn = None;
+                self.stop_held = false;
+                // The turn ended, so its turn/start was taken, answered or not yet.
+                self.pending.retain(|_, p| !matches!(p, Pending::Turn));
+                self.changes.clear();
+                live.state.turn = Turn::Idle;
+                live.state.turns += 1;
+                live.state.overlay = None;
+                if turn.status.as_deref() == Some("failed") {
+                    let why = turn
+                        .error
+                        .as_ref()
+                        .and_then(|e| e.get("message"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("no reason given");
+                    live.state.notice = Some(format!("The turn failed: {why}"));
+                }
+                // The cards were the turn's.
+                self.asked.clear();
+                live.state.cards.clear();
+                // A message the turn took is kept until its row is read, as a Claude session's.
+                let sent: Vec<String> = live.state.sent.iter().map(|s| s.uuid.clone()).collect();
+                for uuid in sent {
+                    live.keep_sent_until_landed(&uuid, now);
+                }
+                live.changed = true;
+                let mut effects = vec![CodexEffect::Grew];
+                effects.extend(self.flush(live));
+                effects
+            }
+            Notification::ItemStarted { item, .. } => {
+                match item {
+                    // The message's row is the item's: the sent copy shows until it is read.
+                    ThreadItem::UserMessage { id, .. } if !self.unnamed.is_empty() => {
+                        let uuid = self.unnamed.remove(0);
+                        if let Some(sent) = live.state.sent.iter_mut().find(|s| s.uuid == uuid) {
+                            sent.uuid = id;
+                            live.changed = true;
+                        }
+                    }
+                    ThreadItem::FileChange { id, changes, .. } => {
+                        self.changes.insert(id, changes);
+                    }
+                    _ => {}
+                }
+                Vec::new()
+            }
+            Notification::ItemCompleted { item, .. } => {
+                if let ThreadItem::FileChange { id, .. } = &item {
+                    self.changes.remove(id);
+                }
+                vec![CodexEffect::Grew]
+            }
+            Notification::AgentMessageDelta { item_id, delta, .. } => {
+                self.seq += 1;
+                let text = TextDelta {
+                    session: live.state.session.clone(),
+                    message_id: Some(format!("codex:{item_id}")),
+                    index: 0,
+                    kind: "text".into(),
+                    tool: None,
+                    text: delta,
+                    seq: self.seq,
+                };
+                vec![CodexEffect::Text(text)]
+            }
+            Notification::Other { method, params, .. } if method == "error" => {
+                let why = params
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("no reason given");
+                live.state.notice = Some(format!("Codex: {why}"));
+                live.changed = true;
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn asked_of(
+        &mut self,
+        live: &mut LiveSession,
+        id: Value,
+        request: ServerRequest,
+        now: Instant,
+    ) -> Vec<CodexEffect> {
+        self.cards_made += 1;
+        let request_id = format!("codex-{}", self.cards_made);
+        let card =
+            |tool: &str, title: &str, description: Option<String>, input: String| PermissionCard {
+                request_id: request_id.clone(),
+                tool_use_id: None,
+                tool: tool.to_owned(),
+                title: Some(title.to_owned()),
+                description,
+                input: cut(input),
+                rule: Some(FOR_THIS_SESSION.to_owned()),
+                blocked_path: None,
+                since_ms: now_ms(),
+                agent_id: None,
+                questions: Vec::new(),
+            };
+        let (made, kind) = match request {
+            ServerRequest::CommandApproval(CommandApproval {
+                item_id,
+                command,
+                cwd,
+                reason,
+                ..
+            }) => {
+                let mut c = card(
+                    "Bash",
+                    "Codex asks to run a command",
+                    reason,
+                    json!({"command": command, "cwd": cwd}).to_string(),
+                );
+                c.tool_use_id = Some(item_id);
+                (c, AskedKind::Command)
+            }
+            ServerRequest::Other { method, params }
+                if method == "item/fileChange/requestApproval" =>
+            {
+                let item = params
+                    .get("itemId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let changes: Vec<Value> = self
+                    .changes
+                    .get(&item)
+                    .map(|cs| {
+                        cs.iter()
+                            .map(|c| json!({"path": c.path, "kind": c.kind, "diff": c.diff}))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let reason = params
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let mut c = card(
+                    "Edit",
+                    "Codex asks to change files",
+                    reason,
+                    json!({"changes": changes, "grantRoot": params.get("grantRoot")}).to_string(),
+                );
+                c.tool_use_id = Some(item);
+                (c, AskedKind::FileChange)
+            }
+            ServerRequest::Other { method, params }
+                if method == "item/permissions/requestApproval" =>
+            {
+                let asked = params.get("permissions").cloned().unwrap_or(Value::Null);
+                let reason = params
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let mut c = card(
+                    "Permissions",
+                    "Codex asks for more access",
+                    reason,
+                    json!({"permissions": asked, "cwd": params.get("cwd")}).to_string(),
+                );
+                // A grant is for this turn: Codex's session-wide one is not offered yet.
+                c.rule = None;
+                (c, AskedKind::Permissions(asked))
+            }
+            ServerRequest::Other { method, params } if method == "item/tool/requestUserInput" => {
+                let mut ids = BTreeMap::new();
+                let questions: Vec<Question> = params
+                    .get("questions")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|q| {
+                        let text = q.get("question")?.as_str()?.to_owned();
+                        ids.insert(text.clone(), q.get("id")?.as_str()?.to_owned());
+                        Some(Question {
+                            question: text,
+                            header: q.get("header").and_then(Value::as_str).map(str::to_owned),
+                            options: q
+                                .get("options")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|o| {
+                                    Some(QuestionOption {
+                                        label: o.get("label")?.as_str()?.to_owned(),
+                                        description: o
+                                            .get("description")
+                                            .and_then(Value::as_str)
+                                            .map(str::to_owned),
+                                        preview: None,
+                                    })
+                                })
+                                .collect(),
+                            multi_select: false,
+                        })
+                    })
+                    .collect();
+                let mut c = card(
+                    "AskUserQuestion",
+                    "Codex asks you",
+                    None,
+                    params.to_string(),
+                );
+                c.rule = None;
+                c.questions = questions;
+                (c, AskedKind::Question(ids))
+            }
+            ServerRequest::Other { method, .. } => {
+                return vec![CodexEffect::Send(Outbound::Refuse {
+                    id,
+                    message: format!("Hive does not serve {method}."),
+                })];
+            }
+        };
+        self.asked.insert(
+            request_id,
+            Asked {
+                id,
+                kind,
+                since: now,
+            },
+        );
+        live.state.cards.push(made);
+        live.changed = true;
+        Vec::new()
+    }
+
+    /// The process ended: its turn, cards and waiting messages with it.
+    pub(super) fn exited(&mut self, live: &mut LiveSession) {
+        self.ready = false;
+        self.turn = None;
+        self.stop_held = false;
+        self.pending.clear();
+        self.queued.clear();
+        self.unnamed.clear();
+        self.changes.clear();
+        self.asked.clear();
+        if let Some(notice) = &live.state.notice
+            && let Some(rest) = notice.strip_prefix("The claude process ended")
+        {
+            live.state.notice = Some(format!("The codex process ended{rest}"));
+        }
+    }
+}
+
+/// A card's input, at most [`PREVIEW_BYTES`].
+fn cut(mut text: String) -> String {
+    if text.len() > PREVIEW_BYTES {
+        let mut end = PREVIEW_BYTES;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests;

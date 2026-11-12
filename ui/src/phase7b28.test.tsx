@@ -1,0 +1,119 @@
+// Phase 7b.28 in the UI: Codex sessions. A new one's thread starts on the click and its tab opens
+// on the id Codex named (option 1, chosen 2026-11-12); a Codex session's target says so; its
+// composer offers none of Claude's pickers; and its streaming reply lands on its own row.
+
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Composer } from "./chat/Composer";
+import { Tabs } from "./chat/Tabs";
+import { targetFor, unlanded } from "./chat/live";
+import { createFake, type Fake } from "./fake";
+import type { Item, Target } from "./generated/core";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+
+const initial = useHive.getState();
+let fake: Fake;
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+  fake = createFake({ now: Date.now() });
+  setIpc(fake);
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("7b.28: a new Codex session", () => {
+  test("its thread starts on the click and its tab opens on the thread's id", async () => {
+    let id: string | null = null;
+    await act(async () => {
+      id = await useHive.getState().newCodexSession("E:/p", "E:/p");
+    });
+    expect(fake.calls).toContain("startCodex E:/p");
+    expect(id).toMatch(/^codex-thread-/);
+    const state = useHive.getState();
+    expect(state.view).toEqual({ kind: "session", project: "E:/p", session: id });
+    expect(state.drafts[id!]).toEqual({ project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" });
+  });
+
+  test("a message to it names the Codex engine and resumes its thread", async () => {
+    const sent: Target[] = [];
+    const send = fake.send.bind(fake);
+    fake.send = (target, message) => {
+      sent.push(target);
+      return send(target, message);
+    };
+    let id: string | null = null;
+    await act(async () => {
+      id = await useHive.getState().newCodexSession("E:/p", "E:/p");
+    });
+    await act(async () => {
+      await useHive.getState().send(id!, "hello", []);
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ session: id, start: { kind: "resume" }, engine: "codex" });
+  });
+
+  test("a thread that could not start says why and opens no tab", async () => {
+    fake.startCodex = () => Promise.reject("Hive could not start codex: not found");
+    let id: string | null = "x";
+    await act(async () => {
+      id = await useHive.getState().newCodexSession("E:/p", "E:/p");
+    });
+    expect(id).toBeNull();
+    expect(useHive.getState().error).toContain("could not start codex");
+    expect(useHive.getState().drafts).toEqual({});
+  });
+
+  test("the tab strip's button starts one", async () => {
+    render(<Tabs project="E:/p" sessions={[]} current="" root="E:/p" />);
+    await act(async () => {
+      screen.getByRole("button", { name: "New Codex session" }).click();
+    });
+    await vi.waitFor(() => expect(fake.calls).toContain("startCodex E:/p"));
+  });
+});
+
+describe("7b.28: a Codex session's target and composer", () => {
+  test("a Claude session's target names no engine; a Codex one's does", () => {
+    const draft = { project: "E:/p", cwd: "E:/p", start: { kind: "resume" as const } };
+    expect("engine" in targetFor("s", "E:/p", draft, undefined)).toBe(false);
+    expect(targetFor("s", "E:/p", { ...draft, engine: "codex" }, undefined).engine).toBe("codex");
+    expect(targetFor("s", "E:/p", undefined, undefined, false, null, "codex").engine).toBe("codex");
+  });
+
+  test("the composer offers no model, effort, mode or attachment, and says Codex", () => {
+    act(() => useHive.setState({ drafts: { t1: { project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" } } }));
+    render(<Composer session="t1" />);
+    for (const name of ["Model", "Effort", "Permission mode"]) expect(screen.queryByRole("combobox", { name })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
+    expect(screen.getByText("Codex")).toBeDefined();
+  });
+
+  test("a Claude session's composer keeps its pickers", () => {
+    act(() => useHive.getState().newSession("E:/p", "E:/p"));
+    const session = Object.keys(useHive.getState().drafts)[0]!;
+    render(<Composer session={session} />);
+    expect(screen.getByRole("combobox", { name: "Model" })).toBeDefined();
+    expect(screen.queryByText("Codex")).toBeNull();
+  });
+});
+
+describe("7b.28: a Codex reply streams onto its own row", () => {
+  const reply = (id: string): Item => ({
+    id,
+    pos: 0,
+    time: null,
+    abandoned: false,
+    body: { kind: "reply", model: null, blocks: [{ kind: "text", text: "ok" }], apiError: null },
+  });
+
+  test("the streamed text hides once the item with its id is read", () => {
+    const overlay = { messageId: "codex:msg_1", blocks: [{ index: 0, kind: "text", text: "ok", tool: null }] };
+    expect(unlanded(overlay, [])).toHaveLength(1);
+    expect(unlanded(overlay, [reply("codex:msg_1")])).toHaveLength(0);
+    expect(unlanded(overlay, [reply("codex:msg_2")])).toHaveLength(1);
+  });
+});

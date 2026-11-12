@@ -82,6 +82,17 @@ pub fn rollout_files(sessions: &Path, problems: &mut Vec<String>) -> Vec<PathBuf
     found
 }
 
+/// Whether a rollout of thread `id` is under `root`'s sessions folder, plain or compressed: a
+/// new thread's file appears with its first turn, and the index then lists it (7b.28).
+pub fn holds_thread(root: &CodexRoot, id: &str) -> bool {
+    let plain = format!("-{id}.jsonl");
+    let packed = format!("-{id}.jsonl.zst");
+    rollout_files(&root.sessions(), &mut Vec::new())
+        .iter()
+        .filter_map(|p| p.file_name()?.to_str())
+        .any(|name| name.ends_with(&plain) || name.ends_with(&packed))
+}
+
 /// Opens a file of Codex's to read: never to write.
 pub fn open(path: &Path) -> io::Result<File> {
     File::open(path)

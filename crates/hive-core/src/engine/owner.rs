@@ -5,10 +5,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hive_protocol::driver::CodexSpawn;
 use hive_protocol::{Child, ChildEvent, ChildEventKind, ChildId, Driver, Outbound};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::MissedTickBehavior;
 
+use super::codex::{Begin, CodexEffect, CodexSession};
 use super::pool::{self, Slot};
 use super::session::{Effect, LiveSession, now_ms};
 use super::{
@@ -17,6 +19,7 @@ use super::{
 };
 use crate::agent_runs::{self, AgentMode, AgentRunCall, AgentState};
 use crate::host_server::Outcome;
+use crate::index::Engine;
 use crate::live::{self, Live, Whereabouts};
 use crate::notes;
 use crate::project_tools;
@@ -30,6 +33,9 @@ pub(super) const STOP_GRACE: Duration = Duration::from_secs(5);
 
 struct Entry {
     live: LiveSession,
+    /// Set for a Codex session (7b.28): its process speaks Codex's protocol, and `live` holds
+    /// only what is published.
+    codex: Option<CodexSession>,
     child: Option<Child>,
     target: Target,
     /// Lines for the process that were ready before it was.
@@ -97,7 +103,14 @@ struct Owner {
     agent_sessions: BTreeSet<String>,
     /// The agents sessions started this run, by the agent's session id.
     runs: HashMap<String, Run>,
+    /// New Codex threads still starting, by the key their session has until Codex names it
+    /// ([`CODEX_NEW`]), and who waits for the id.
+    codex_starts: HashMap<String, oneshot::Sender<Result<String, String>>>,
+    codex_started: u64,
 }
+
+/// The key a new Codex session has until Codex names its thread: never published.
+const CODEX_NEW: &str = "codex-new-";
 
 pub(super) async fn run(
     config: EngineConfig,
@@ -164,6 +177,8 @@ impl Owner {
             local_servers: Vec::new(),
             agent_sessions: BTreeSet::new(),
             runs: HashMap::new(),
+            codex_starts: HashMap::new(),
+            codex_started: 0,
         };
         (owner, events, checks)
     }
@@ -174,10 +189,32 @@ impl Owner {
             Command::Warm(target) => self.ensure(target, now),
             Command::Send(target, message) => {
                 let session = target.session.clone();
+                if target.engine == Some(Engine::Codex) && !message.attachments.is_empty() {
+                    return Err("A Codex session takes text only in this version of Hive.".into());
+                }
                 self.ensure(target, now)?;
                 let entry = self.entry(&session)?;
+                if let Some(codex) = entry.codex.as_mut() {
+                    let effects = codex.prompt(&mut entry.live, &message.uuid, &message.text, now);
+                    self.apply_codex(&session, effects);
+                    return Ok(());
+                }
                 let effects = entry.live.prompt(message.input(), now);
                 self.apply(&session, effects);
+                Ok(())
+            }
+            Command::StartCodex { mut target, answer } => {
+                self.codex_started += 1;
+                let key = format!("{CODEX_NEW}{}", self.codex_started);
+                target.session = key.clone();
+                target.engine = Some(Engine::Codex);
+                target.start = Start::New;
+                self.codex_starts.insert(key.clone(), answer);
+                if let Err(why) = self.ensure(target, now) {
+                    self.codex_starts.remove(&key);
+                    self.entries.remove(&key);
+                    return Err(why);
+                }
                 Ok(())
             }
             Command::Answer {
@@ -185,6 +222,13 @@ impl Owner {
                 request_id,
                 choice,
             } => {
+                if let Some(entry) = self.entries.get_mut(&session)
+                    && let Some(codex) = entry.codex.as_mut()
+                {
+                    let effects = codex.answer(&mut entry.live, &request_id, choice, now)?;
+                    self.apply_codex(&session, effects);
+                    return Ok(());
+                }
                 let effects = self.running(&session)?.answer(&request_id, choice, now)?;
                 self.apply(&session, effects);
                 Ok(())
@@ -318,11 +362,19 @@ impl Owner {
                 settled.problem.map_or(Ok(()), Err)
             }
             Command::Interrupt(session) => {
+                if let Some(entry) = self.entries.get_mut(&session)
+                    && let Some(codex) = entry.codex.as_mut()
+                {
+                    let effects = codex.interrupt(&mut entry.live, now)?;
+                    self.apply_codex(&session, effects);
+                    return Ok(());
+                }
                 let effects = self.running(&session)?.interrupt(now)?;
                 self.apply(&session, effects);
                 Ok(())
             }
             Command::SetModel(session, model) => {
+                self.not_codex(&session)?;
                 if let Ok(live) = self.running(&session) {
                     let effects = live.set_model(&model, now);
                     self.apply(&session, effects);
@@ -333,6 +385,7 @@ impl Owner {
                 Ok(())
             }
             Command::SetEffort(session, level) => {
+                self.not_codex(&session)?;
                 if let Ok(live) = self.running(&session) {
                     let effects = live.set_effort(&level, now);
                     self.apply(&session, effects);
@@ -360,6 +413,7 @@ impl Owner {
                 Ok(())
             }
             Command::SetMode(session, mode) => {
+                self.not_codex(&session)?;
                 if let Ok(live) = self.running(&session) {
                     let effects = live.set_mode(&mode, now);
                     self.apply(&session, effects);
@@ -416,11 +470,26 @@ impl Owner {
             .ok_or_else(|| format!("No process has run for session {session}."))
     }
 
+    /// Refuses what a Codex session does not take in this version (7b.28): a model, an effort
+    /// or a mode picked, which the picker brings in 7b.29.
+    fn not_codex(&self, session: &str) -> Result<(), String> {
+        match self.entries.get(session) {
+            Some(entry) if entry.codex.is_some() || entry.target.engine == Some(Engine::Codex) => {
+                Err("A Codex session does not take that in this version of Hive.".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The live state of a session whose process runs.
     fn running(&mut self, session: &str) -> Result<&mut LiveSession, String> {
         let entry = self.entry(session)?;
         if entry.child.is_none() {
             return Err("The session has no process running.".into());
+        }
+        // What a Codex session takes is routed before this (7b.28): a message, Stop, a card.
+        if entry.codex.is_some() {
+            return Err("A Codex session does not take that in this version of Hive.".into());
         }
         Ok(&mut entry.live)
     }
@@ -458,6 +527,7 @@ impl Owner {
             live.any_agent = agents_allowed;
             Entry {
                 live,
+                codex: None,
                 child: None,
                 target: target.clone(),
                 held: Vec::new(),
@@ -485,6 +555,18 @@ impl Owner {
         }
         entry.target = target;
         entry.live.starting();
+        // A Codex session's process takes its thread anew each start (7b.28): a new one's, or the
+        // session's own. Codex has no listing of where a thread is live, so none is checked.
+        if entry.target.engine == Some(Engine::Codex) {
+            let begin = if session.starts_with(CODEX_NEW) {
+                Begin::Start
+            } else {
+                Begin::Resume(session.clone())
+            };
+            entry.codex = Some(CodexSession::new(begin, &entry.target.cwd));
+            return self.spawn(&session, now);
+        }
+        entry.codex = None;
         if entry.target.start == Start::Resume && self.config.check_before_resume {
             let program = self.config.program.clone();
             let env = self.config.env.clone();
@@ -536,6 +618,9 @@ impl Owner {
     }
 
     fn spawn(&mut self, session: &str, now: Instant) -> Result<(), String> {
+        if self.entries.get(session).is_some_and(|e| e.codex.is_some()) {
+            return self.spawn_codex(session, now);
+        }
         let entry = self.entries.get_mut(session).expect("ensured");
         let options = spawn_options(
             &self.config,
@@ -582,6 +667,117 @@ impl Owner {
         self.apply(session, effects);
         self.pool(now);
         Ok(())
+    }
+
+    /// Starts a Codex session's `codex app-server` (7b.28).
+    fn spawn_codex(&mut self, session: &str, now: Instant) -> Result<(), String> {
+        let entry = self.entries.get_mut(session).expect("ensured");
+        let mut options = CodexSpawn::new(self.config.codex_program.clone(), &entry.target.cwd);
+        options.env = self.config.env.clone();
+        let child = match self.driver.spawn_codex(&options) {
+            Ok(child) => child,
+            Err(e) => {
+                let why = format!("Hive could not start codex: {e}");
+                entry.live.state.sent.clear();
+                entry.live.refused(why.clone(), Some(Refusal::Failed));
+                if let Some(answer) = self.codex_starts.remove(session) {
+                    let _ = answer.send(Err(why.clone()));
+                }
+                return Err(why);
+            }
+        };
+        let pid = child.pid();
+        self.children.insert(child.id(), session.to_owned());
+        self.shared.pids.lock().insert(pid, session.to_owned());
+        entry.live.last_used = now;
+        let effects = match entry.codex.as_mut() {
+            Some(codex) => codex.spawned(&mut entry.live, pid),
+            None => Vec::new(),
+        };
+        entry.child = Some(child);
+        self.apply_codex(session, effects);
+        self.pool(now);
+        Ok(())
+    }
+
+    /// What a Codex session's state machine asks for (7b.28).
+    fn apply_codex(&mut self, session: &str, effects: Vec<CodexEffect>) {
+        let now = Instant::now();
+        let mut key = session.to_owned();
+        let mut failed = None;
+        for effect in effects {
+            let Some(entry) = self.entries.get_mut(&key) else {
+                return;
+            };
+            match effect {
+                CodexEffect::Send(line) => {
+                    let sent = entry
+                        .child
+                        .as_ref()
+                        .is_some_and(|c| c.send_codex(&line).is_ok());
+                    if !sent {
+                        entry.live.state.notice =
+                            Some("The codex process stopped taking input.".into());
+                        entry.live.changed = true;
+                    }
+                }
+                CodexEffect::Text(delta) => {
+                    if let Some(state) = self.shared.states.lock().get_mut(&delta.session) {
+                        delta.apply_to(state);
+                    }
+                    delta.apply_to(&mut entry.live.state);
+                    let _ = self.updates.send(Update::Text(delta));
+                }
+                CodexEffect::Grew => entry.live.follow_now(now),
+                CodexEffect::Thread(thread) => {
+                    if key.starts_with(CODEX_NEW) {
+                        let answer = self.codex_starts.remove(&key);
+                        self.rekey(&key, &thread);
+                        key = thread.clone();
+                        if let Some(answer) = answer {
+                            let _ = answer.send(Ok(thread));
+                        }
+                    }
+                }
+                CodexEffect::Failed(why) => {
+                    entry.live.refused(why.clone(), Some(Refusal::Failed));
+                    failed = Some(why);
+                }
+            }
+        }
+        if let Some(why) = failed {
+            if let Some(answer) = self.codex_starts.remove(&key) {
+                let _ = answer.send(Err(why));
+            }
+            self.stop(&key, now);
+            if let Some(entry) = self.entries.get_mut(&key) {
+                // The stop's own word is not the reason.
+                entry.live.changed = true;
+            }
+        }
+    }
+
+    /// A new Codex session takes the id Codex named its thread by (7b.28): its entry, its child
+    /// and its process are filed under it from now on, and its state is published under it.
+    fn rekey(&mut self, old: &str, new: &str) {
+        let Some(mut entry) = self.entries.remove(old) else {
+            return;
+        };
+        entry.live.state.session = new.to_owned();
+        entry.target.session = new.to_owned();
+        entry.target.start = Start::Resume;
+        entry.live.changed = true;
+        for owner in self.children.values_mut() {
+            if owner == old {
+                *owner = new.to_owned();
+            }
+        }
+        for owner in self.shared.pids.lock().values_mut() {
+            if owner == old {
+                *owner = new.to_owned();
+            }
+        }
+        self.entries.insert(new.to_owned(), entry);
     }
 
     fn apply(&mut self, session: &str, effects: Vec<Effect>) {
@@ -824,6 +1020,7 @@ impl Owner {
             local_env: crate::local::LocalEnv::for_server(&server, key),
             tools: mode.tools().map(str::to_owned),
             agent_of: Some(parent.to_owned()),
+            engine: None,
         };
         self.ensure(target, now)?;
         let message = super::Outgoing {
@@ -1014,18 +1211,32 @@ impl Owner {
                     self.parent_settled(&session);
                 }
             }
-            ChildEventKind::Codex(_) => {
-                // The owner starts no Codex child before 7b.28 routes them; a line from one is said.
-                entry.live.state.notice =
-                    Some("A Codex line reached a Claude session; Hive skipped it.".into());
-                entry.live.changed = true;
-            }
+            ChildEventKind::Codex(message) => match entry.codex.as_mut() {
+                Some(codex) => {
+                    let effects = codex.on_message(&mut entry.live, message, now);
+                    self.apply_codex(&session, effects);
+                    return;
+                }
+                None => {
+                    entry.live.state.notice =
+                        Some("A Codex line reached a Claude session; Hive skipped it.".into());
+                    entry.live.changed = true;
+                }
+            },
             ChildEventKind::Exited(exit) => {
                 self.children.remove(&event.child);
                 if let Some(child) = entry.child.take() {
                     self.shared.pids.lock().remove(&child.pid());
                 }
                 entry.live.exited(Some(&exit), now);
+                if let Some(codex) = entry.codex.as_mut() {
+                    codex.exited(&mut entry.live);
+                }
+                if let Some(answer) = self.codex_starts.remove(&session) {
+                    let _ = answer.send(Err(
+                        "The codex process ended before it named its thread.".into()
+                    ));
+                }
                 // A withdrawal still waiting has no word coming: its caller hears so.
                 self.withdrawals.retain(|(s, _), _| *s != session);
                 self.drop_waits(&session, None);
@@ -1065,6 +1276,14 @@ impl Owner {
             }
             None if entry.live.state.process == Process::Starting => entry.live.exited(None, now),
             None => {}
+        }
+        if let Some(codex) = entry.codex.as_mut() {
+            codex.exited(&mut entry.live);
+        }
+        if let Some(answer) = self.codex_starts.remove(session) {
+            let _ = answer.send(Err(
+                "The codex process ended before it named its thread.".into()
+            ));
         }
     }
 
@@ -1106,8 +1325,9 @@ impl Owner {
 
     /// Sends every changed state to the shell and the handle.
     fn publish(&mut self) {
-        for entry in self.entries.values_mut() {
-            if !entry.live.changed {
+        for (session, entry) in &mut self.entries {
+            // A new Codex session is published once Codex names its thread (7b.28).
+            if !entry.live.changed || session.starts_with(CODEX_NEW) {
                 continue;
             }
             entry.live.changed = false;
@@ -1192,11 +1412,13 @@ mod agent_tests {
             local_env: Default::default(),
             tools: None,
             agent_of: None,
+            engine: None,
         };
         owner.entries.insert(
             "parent".into(),
             Entry {
                 live: LiveSession::new("parent", Instant::now()),
+                codex: None,
                 child: None,
                 target: parent,
                 held: Vec::new(),
@@ -1486,6 +1708,7 @@ mod agent_tests {
             "a".into(),
             Entry {
                 live: agent,
+                codex: None,
                 child: None,
                 target,
                 held: Vec::new(),

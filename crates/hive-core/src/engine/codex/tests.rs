@@ -1,0 +1,272 @@
+//! The Codex session's state machine alone (7b.28): what it sends for each answer and line,
+//! which fake-codex, matching lines by method only, cannot check.
+
+use super::*;
+use hive_protocol::codex::parse;
+
+fn session() -> (CodexSession, LiveSession) {
+    let mut codex = CodexSession::new(Begin::Start, "E:/p");
+    let mut live = LiveSession::new("t", Instant::now());
+    let _ = codex.spawned(&mut live, 7);
+    (codex, live)
+}
+
+/// The thread made ready: initialize answered, then thread/start.
+fn ready() -> (CodexSession, LiveSession) {
+    let (mut codex, mut live) = session();
+    let now = Instant::now();
+    let _ = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
+    let effects = codex.on_message(
+        &mut live,
+        parse(r#"{"id":2,"result":{"thread":{"id":"th-1"},"model":"gpt-5.6-luna"}}"#),
+        now,
+    );
+    assert!(effects.contains(&CodexEffect::Thread("th-1".into())));
+    (codex, live)
+}
+
+fn sent(effects: &[CodexEffect]) -> Vec<Value> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            CodexEffect::Send(line) => Some(line.to_value()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn card(codex: &mut CodexSession, live: &mut LiveSession, line: &str) -> String {
+    let _ = codex.on_message(live, parse(line), Instant::now());
+    live.state.cards.last().expect("a card").request_id.clone()
+}
+
+const COMMAND: &str = r#"{"method":"item/commandExecution/requestApproval","id":5,"params":{"threadId":"th-1","turnId":"u","itemId":"exec-1","command":"echo hive","cwd":"E:/p","reason":"May I?"}}"#;
+
+#[test]
+fn a_new_thread_starts_after_initialize_and_a_resume_names_its_thread() {
+    let (mut codex, mut live) = session();
+    let effects = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), Instant::now());
+    let lines = sent(&effects);
+    assert_eq!(lines[0]["method"], "initialized");
+    assert_eq!(lines[1]["method"], "thread/start");
+    assert_eq!(lines[1]["params"]["approvalPolicy"], "on-request");
+    assert_eq!(lines[1]["params"]["sandbox"], "workspace-write");
+    assert_eq!(lines[1]["params"]["cwd"], "E:/p");
+    let mut resumed = CodexSession::new(Begin::Resume("th-9".into()), "E:/p");
+    let _ = resumed.spawned(&mut live, 7);
+    let lines =
+        sent(&resumed.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), Instant::now()));
+    assert_eq!(lines[1]["method"], "thread/resume");
+    assert_eq!(lines[1]["params"]["threadId"], "th-9");
+}
+
+#[test]
+fn a_message_waits_for_the_thread_and_for_the_turn_that_runs() {
+    let (mut codex, mut live) = session();
+    let now = Instant::now();
+    assert!(
+        sent(&codex.prompt(&mut live, "u1", "first", now)).is_empty(),
+        "no thread yet"
+    );
+    let _ = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
+    let effects = codex.on_message(
+        &mut live,
+        parse(r#"{"id":2,"result":{"thread":{"id":"th-1"}}}"#),
+        now,
+    );
+    let lines = sent(&effects);
+    assert_eq!(
+        lines[0]["method"], "turn/start",
+        "sent once the thread is ready"
+    );
+    assert_eq!(lines[0]["params"]["input"][0]["text"], "first");
+    assert!(live.working());
+    assert!(
+        sent(&codex.prompt(&mut live, "u2", "second", now)).is_empty(),
+        "a turn runs"
+    );
+    let done = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"t1","status":"completed"}}}"#),
+        now,
+    );
+    assert_eq!(sent(&done)[0]["params"]["input"][0]["text"], "second");
+    assert_eq!(live.state.turns, 1);
+}
+
+#[test]
+fn allow_always_and_deny_answer_a_command_as_codex_reads_them() {
+    for (choice, decision) in [
+        (Choice::Allow, "accept"),
+        (Choice::Always, "acceptForSession"),
+        (Choice::Deny { message: None }, "decline"),
+    ] {
+        let (mut codex, mut live) = ready();
+        let id = card(&mut codex, &mut live, COMMAND);
+        let card = &live.state.cards[0];
+        assert_eq!(card.tool, "Bash");
+        assert_eq!(card.description.as_deref(), Some("May I?"));
+        assert_eq!(card.tool_use_id.as_deref(), Some("exec-1"));
+        let lines = sent(
+            &codex
+                .answer(&mut live, &id, choice, Instant::now())
+                .unwrap(),
+        );
+        assert_eq!(
+            lines[0],
+            json!({"jsonrpc": "2.0", "id": 5, "result": {"decision": decision}})
+        );
+        assert!(live.state.cards.is_empty());
+        assert!(
+            codex
+                .answer(&mut live, &id, Choice::Allow, Instant::now())
+                .is_err(),
+            "once"
+        );
+    }
+}
+
+#[test]
+fn a_file_change_card_shows_the_change_its_item_started_with() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"item/started","params":{"threadId":"th-1","turnId":"u","item":{"type":"fileChange","id":"exec-2","changes":[{"path":"E:/p/a.txt","kind":{"type":"add"},"diff":"hive\n"}],"status":"inProgress"}}}"#),
+        now,
+    );
+    let id = card(
+        &mut codex,
+        &mut live,
+        r#"{"method":"item/fileChange/requestApproval","id":6,"params":{"threadId":"th-1","turnId":"u","itemId":"exec-2"}}"#,
+    );
+    assert_eq!(live.state.cards[0].tool, "Edit");
+    assert!(live.state.cards[0].input.contains("a.txt"));
+    let lines = sent(&codex.answer(&mut live, &id, Choice::Allow, now).unwrap());
+    assert_eq!(lines[0]["result"], json!({"decision": "accept"}));
+}
+
+#[test]
+fn a_question_is_answered_by_its_ids_and_a_skip_answers_nothing() {
+    let question = r#"{"method":"item/tool/requestUserInput","id":7,"params":{"threadId":"th-1","turnId":"u","itemId":"c","isBlocking":true,"questions":[{"id":"color","header":"Color","question":"Which color?","options":[{"label":"Red"},{"label":"Blue"}]}]}}"#;
+    let (mut codex, mut live) = ready();
+    let id = card(&mut codex, &mut live, question);
+    let q = &live.state.cards[0].questions[0];
+    assert_eq!(q.question, "Which color?");
+    assert_eq!(q.options.len(), 2);
+    let answers = BTreeMap::from([("Which color?".to_owned(), "Blue".to_owned())]);
+    let choice = Choice::Answers {
+        answers,
+        notes: BTreeMap::new(),
+    };
+    let lines = sent(
+        &codex
+            .answer(&mut live, &id, choice, Instant::now())
+            .unwrap(),
+    );
+    assert_eq!(
+        lines[0]["result"],
+        json!({"answers": {"color": {"answers": ["Blue"]}}})
+    );
+    let id = card(&mut codex, &mut live, question);
+    let lines = sent(
+        &codex
+            .answer(
+                &mut live,
+                &id,
+                Choice::Deny { message: None },
+                Instant::now(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(lines[0]["result"], json!({"answers": {}}));
+}
+
+#[test]
+fn a_request_hive_does_not_serve_is_refused_not_left_waiting() {
+    let (mut codex, mut live) = ready();
+    let effects = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"mcpServer/elicitation/request","id":8,"params":{}}"#),
+        Instant::now(),
+    );
+    let lines = sent(&effects);
+    assert_eq!(lines[0]["id"], 8);
+    assert!(
+        lines[0]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("mcpServer/elicitation/request")
+    );
+    assert!(live.state.cards.is_empty());
+}
+
+#[test]
+fn a_sent_message_takes_its_items_id_and_its_reply_streams_under_its_own() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "hive-1", "hello", now);
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"item/started","params":{"threadId":"th-1","turnId":"u","item":{"type":"userMessage","id":"item-9","content":[]}}}"#),
+        now,
+    );
+    assert_eq!(live.state.sent[0].uuid, "item-9", "its row is the item's");
+    let effects = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"item/agentMessage/delta","params":{"threadId":"th-1","turnId":"u","itemId":"msg_1","delta":"o"}}"#),
+        now,
+    );
+    let CodexEffect::Text(delta) = &effects[0] else {
+        panic!("{effects:?}")
+    };
+    assert_eq!(delta.message_id.as_deref(), Some("codex:msg_1"));
+    assert_eq!(delta.text, "o");
+    assert!(
+        codex
+            .on_message(
+                &mut live,
+                parse(r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"u","item":{"type":"agentMessage","id":"msg_1","text":"o"}}}"#),
+                now,
+            )
+            .contains(&CodexEffect::Grew),
+        "the rollout grew"
+    );
+}
+
+#[test]
+fn a_stop_before_the_turn_starts_waits_for_it() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "go", now);
+    assert!(
+        sent(&codex.interrupt(&mut live, now).unwrap()).is_empty(),
+        "held"
+    );
+    let started = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"turn/started","params":{"threadId":"th-1","turn":{"id":"t1","status":"inProgress"}}}"#),
+        now,
+    );
+    let lines = sent(&started);
+    assert_eq!(lines[0]["method"], "turn/interrupt");
+    assert_eq!(lines[0]["params"]["turnId"], "t1");
+    let again = sent(&codex.interrupt(&mut live, now).unwrap());
+    assert_eq!(
+        again[0]["method"], "turn/interrupt",
+        "a running turn stops at once"
+    );
+}
+
+#[test]
+fn a_thread_that_does_not_start_fails_the_session() {
+    let (mut codex, mut live) = session();
+    let now = Instant::now();
+    let _ = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
+    let effects = codex.on_message(
+        &mut live,
+        parse(r#"{"id":2,"error":{"code":-1,"message":"not logged in"}}"#),
+        now,
+    );
+    assert!(matches!(&effects[0], CodexEffect::Failed(why) if why.contains("not logged in")));
+}

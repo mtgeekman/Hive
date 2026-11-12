@@ -97,7 +97,7 @@ pub struct Session {
 }
 
 /// The CLI a session belongs to (7b.28).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Engine {
     #[default]

@@ -2438,7 +2438,15 @@ impl Window {
         }
         let (opening, overview) = self.with(|s| match s.opening(id) {
             Ok(opening) => (Some(opening), None),
-            Err(_) if !s.root.holds_transcript(id) => (None, None),
+            Err(_)
+                if !s.root.holds_transcript(id)
+                    && !s
+                        .codex
+                        .as_ref()
+                        .is_some_and(|c| crate::codex_paths::holds_thread(c, id)) =>
+            {
+                (None, None)
+            }
             Err(_) => {
                 let overview = s.rescan();
                 (s.opening(id).ok(), overview)

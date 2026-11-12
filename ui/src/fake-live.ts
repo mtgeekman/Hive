@@ -25,6 +25,7 @@ import type { CloseAsked, GrewEvent, Unsubscribe } from "./ipc";
 export type FakeLive = {
   liveStates(): Promise<LiveState[]>;
   warm(target: Target): Promise<void>;
+  startCodex(cwd: string): Promise<string>;
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
   /** The user's word on a preview site card, as the engine takes it (Phase 7b.6). */
@@ -264,6 +265,10 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     async liveStates() {
       calls.push("liveStates");
       return [...states.values()].map((s) => structuredClone(s));
+    },
+    async startCodex(cwd) {
+      calls.push(`startCodex ${cwd}`);
+      return `codex-thread-${calls.length}`;
     },
     async warm(target) {
       calls.push(`warm ${target.session} ${target.start.kind}`);

@@ -278,6 +278,19 @@ impl LiveSession {
         self.follow_until = Some(now + FOLLOW);
     }
 
+    /// The session's file is read for growth a while from now (a Codex session's rollout, 7b.28).
+    pub(super) fn follow_now(&mut self, now: Instant) {
+        self.follow(now);
+    }
+
+    /// The sent message `uuid` is kept as a Claude session's is once its turn ends: until its row
+    /// is read, or [`SENT_KEPT`] has passed (a Codex session's, 7b.28).
+    pub(super) fn keep_sent_until_landed(&mut self, uuid: &str, now: Instant) {
+        self.sent_until
+            .entry(uuid.to_owned())
+            .or_insert(now + SENT_KEPT);
+    }
+
     fn ask(&mut self, request: Request, now: Instant) -> Effect {
         let (id, message) = self.requests.send(request);
         self.asked.insert(id, now);

@@ -171,6 +171,8 @@ export interface Ipc {
   liveStates(): Promise<LiveState[]>;
   /** Starts the session's process unless one runs (the composer got focus). */
   warm(target: Target): Promise<void>;
+  /** A new Codex session in `cwd` (7b.28): its thread's id, which Codex names. */
+  startCodex(cwd: string): Promise<string>;
   /** Sends a message, starting or resuming the session's process first if none runs. */
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
@@ -474,6 +476,7 @@ export const tauriIpc: Ipc = {
   openLink: (url) => invoke("open_link", { url }),
   liveStates: () => invoke("live_states"),
   warm: (target) => invoke("warm", { target }),
+  startCodex: (cwd) => invoke("start_codex", { cwd }),
   send: (target, message) => invoke("send", { target, message }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
   interrupt: (session) => invoke("interrupt", { session }),

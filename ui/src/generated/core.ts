@@ -1098,7 +1098,12 @@ resumeUnknown: boolean,
  * The local model server the session runs on, by its id in Settings (item 260); `None` for a
  * session on the user's own Claude login.
  */
-local?: string | null, };
+local?: string | null, 
+/**
+ * Set for a Codex session (7b.28): its process is `codex app-server`, its thread the
+ * session's. A Claude session leaves it out.
+ */
+engine?: Engine | null, };
 
 export type Start = { "kind": "resume" } | { "kind": "new" } | { "kind": "fork", from: string, };
 

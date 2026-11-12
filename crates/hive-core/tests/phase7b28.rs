@@ -170,3 +170,18 @@ fn a_codex_session_opens_from_its_rollout() {
         "no process started"
     );
 }
+
+/// A new Codex thread has no rollout until its first turn: following it opens nothing, and once
+/// its file appears the next follow lists and opens it (the UI's tab stops being a draft then).
+#[test]
+fn a_new_threads_rollout_is_found_once_it_appears() {
+    let tmp = root();
+    let window = Window::new(open(&tmp));
+    let before = window.follow(THREAD).unwrap();
+    assert!(before.opened.is_none());
+    codex_session(&tmp, &[]);
+    let after = window.follow(THREAD).unwrap();
+    let opened = after.opened.expect("listed and opened");
+    assert_eq!(opened.items.len(), 1);
+    assert!(after.overview.is_some(), "the Hive view hears of it");
+}

@@ -20,6 +20,7 @@
 //! processes on one session each miss the other's turns (probe p22). The warm pool's policy
 //! ([`pool`]) stops idle processes.
 
+mod codex;
 mod owner;
 #[cfg(test)]
 mod phase6_review_tests;
@@ -110,6 +111,8 @@ pub struct EngineConfig {
     /// process started with a project, the project's notes tools (Phase 7b.7). The shell, which
     /// runs the preview tools, says so; with it off, `initialize` names no server, as before.
     pub host_tools: bool,
+    /// `codex` on PATH, or another (fake-codex in tests), for a Codex session (7b.28).
+    pub codex_program: OsString,
 }
 
 /// The pids `claude agents --json` may list a process of Hive's under, for a check on `session`,
@@ -152,9 +155,13 @@ impl EngineConfig {
             guess_live: false,
             customize: None,
             host_tools: false,
+            codex_program: OsString::from("codex"),
         }
     }
 }
+
+/// How long a new Codex thread may take to start: the process, its login read, and the thread.
+const CODEX_START: Duration = Duration::from_secs(60);
 
 /// The session a command is for, and how to start its process if none runs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
@@ -201,6 +208,11 @@ pub struct Target {
     #[serde(skip_deserializing)]
     #[ts(skip)]
     pub agent_of: Option<String>,
+    /// Set for a Codex session (7b.28): its process is `codex app-server`, its thread the
+    /// session's. A Claude session leaves it out.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub engine: Option<crate::index::Engine>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
@@ -1093,6 +1105,12 @@ enum Command {
     },
     /// Send now on a waiting message (item 256).
     SendNow(String, String),
+    /// Starts a new Codex thread in `target`'s folder (7b.28); `answer` hears its id, which
+    /// Codex names, once the thread is ready.
+    StartCodex {
+        target: Target,
+        answer: oneshot::Sender<Result<String, String>>,
+    },
     /// What a preview tool call came to, from the shell.
     PreviewDone {
         session: String,
@@ -1378,6 +1396,19 @@ impl Engine {
         }
     }
 
+    /// Starts a new Codex session in `target`'s folder (7b.28, option 1 the user chose
+    /// 2026-11-12): `codex app-server` starts and takes a new thread, with no turn, and the answer
+    /// is the thread's id, the session's from then on. `target.session` is not read.
+    pub async fn start_codex(&self, target: Target) -> Result<String, String> {
+        let (answer, word) = oneshot::channel();
+        self.call(Command::StartCodex { target, answer }).await?;
+        match tokio::time::timeout(CODEX_START, word).await {
+            Ok(Ok(started)) => started,
+            Ok(Err(_)) => Err("The codex process ended before it named its thread.".into()),
+            Err(_) => Err("Codex did not start the thread in time.".into()),
+        }
+    }
+
     /// Send now on the session's waiting message `message` (item 256, probe p50): the turn under
     /// way stops, a tool it runs included, and the message is answered at once.
     pub async fn send_now(&self, session: &str, message: &str) -> Result<(), String> {
@@ -1567,6 +1598,7 @@ mod tests {
             local_env: Default::default(),
             tools: None,
             agent_of: None,
+            engine: None,
         };
         let config = EngineConfig::new("claude".into());
         let tail = |t: &Target| {
@@ -1627,6 +1659,7 @@ mod tests {
             local_env: crate::local::LocalEnv::for_server(&server, Some("k".into())),
             tools: None,
             agent_of: None,
+            engine: None,
         };
         let config = EngineConfig::new("claude".into());
         let env = |t: &Target| {

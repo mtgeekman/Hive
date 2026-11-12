@@ -816,6 +816,11 @@ export type HiveStore = {
   /** A tab for a new session in `project`, run in `cwd`; its id. */
   newSession(project: string, cwd: string): string;
   /**
+   * A tab for a new Codex session in `project`, run in `cwd` (7b.28): its thread starts at once,
+   * as Codex names it, and the tab opens on its id; `null` when it could not start.
+   */
+  newCodexSession(project: string, cwd: string): Promise<string | null>;
+  /**
    * Continue on another model (item 262): the session asked for a handoff, its prompt sent as
    * `uuid`; the dialog shows the reply to edit. `error` says why there will be none.
    */
@@ -1211,6 +1216,13 @@ export const useHive = create<HiveStore>()((set, get) => {
   function projectOf(session: string): string | null {
     const tile = get().overview?.tiles.find((t) => t.sessions.some((s) => s.id === session));
     return tile?.key ?? get().drafts[session]?.project ?? null;
+  }
+
+  /** Whose session it is: `codex` for a Codex session (7b.28), else Claude's (`null`). */
+  function engineOf(session: string): "codex" | null {
+    if (get().drafts[session]?.engine === "codex") return "codex";
+    const tile = get().overview?.tiles.find((t) => t.sessions.some((s) => s.id === session));
+    return tile?.sessions.find((s) => s.id === session)?.engine === "codex" ? "codex" : null;
   }
 
   /** The folder a session runs in: its project's path. */
@@ -2772,7 +2784,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (process === "live" || process === "starting") return;
       const cwd = cwdOf(session);
       if (cwd === null) return;
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, get().facts[session]?.mode ?? null);
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, get().facts[session]?.mode ?? null, engineOf(session));
       engineCommand(() => ipc().warm(target));
     },
 
@@ -2782,7 +2794,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         set({ error: "Hive does not know this project's folder, so it cannot start a session there." });
         return false;
       }
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown, get().facts[session]?.mode ?? null);
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown, get().facts[session]?.mode ?? null, engineOf(session));
       set({ sends: get().sends + 1 });
       try {
         await ipc().send(target, { uuid, text, attachments });
@@ -2915,6 +2927,17 @@ export const useHive = create<HiveStore>()((set, get) => {
       }
       draftTab(project, id, { project, cwd, start: { kind: "new" } });
       return id;
+    },
+    async newCodexSession(project, cwd) {
+      try {
+        const id = await ipc().startCodex(cwd);
+        // The thread runs already: the tab's process is resumed onto it, never started anew.
+        draftTab(project, id, { project, cwd, start: { kind: "resume" }, engine: "codex" });
+        return id;
+      } catch (e) {
+        set({ error: errorText(e) });
+        return null;
+      }
     },
     handoff: null,
     async askHandoff(session) {

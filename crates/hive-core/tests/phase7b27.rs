@@ -76,6 +76,7 @@ fn a_local_session_never_starts_in_auto_mode() {
         local_env: Default::default(),
         tools: None,
         agent_of: None,
+        engine: None,
     };
     let none = |_: &str| -> std::io::Result<Option<String>> { Ok(None) };
     let placed = window
