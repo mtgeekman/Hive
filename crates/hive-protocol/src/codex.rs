@@ -204,11 +204,43 @@ pub enum ThreadItem {
         /// Each child thread's state as the call left it, with the nickname Codex gave it.
         agents: Vec<CollabAgent>,
     },
+    /// A call on a tool the client named on `thread/start`'s `dynamicTools` (7b.30, probe c13):
+    /// Hive's own, under the tool server's name as its namespace.
+    DynamicToolCall {
+        id: String,
+        namespace: Option<String>,
+        tool: String,
+        arguments: Value,
+        status: Option<String>,
+        /// The answer's text items, in order; an image item reads as `(an image)`.
+        output: Vec<String>,
+        /// `false` when the answer said the call failed; `None` before it was answered.
+        success: Option<bool>,
+    },
     Other {
         kind: String,
         id: Option<String>,
         raw: Value,
     },
+}
+
+/// A dynamic tool call's answer items as text (7b.30): the rollout's `content_items`, the live
+/// stream's `contentItems`.
+fn dynamic_output(items: Option<&Value>) -> Vec<String> {
+    items
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|item| match item.get("type").and_then(Value::as_str) {
+            Some("inputText") => item
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            Some("inputImage") => "(an image)".to_owned(),
+            other => format!("({})", other.unwrap_or("an untyped item")),
+        })
+        .collect()
 }
 
 /// A child thread a subagent call reached (7b.28).
@@ -277,7 +309,8 @@ impl ThreadItem {
             | ThreadItem::CommandExecution { id, .. }
             | ThreadItem::FileChange { id, .. }
             | ThreadItem::Reasoning { id, .. }
-            | ThreadItem::CollabAgentToolCall { id, .. } => Some(id),
+            | ThreadItem::CollabAgentToolCall { id, .. }
+            | ThreadItem::DynamicToolCall { id, .. } => Some(id),
             ThreadItem::Other { id, .. } => id.as_deref(),
         }
     }
@@ -375,6 +408,18 @@ impl ThreadItem {
                 },
                 None => other(),
             },
+            "DynamicToolCall" => match s("tool") {
+                Some(tool) => ThreadItem::DynamicToolCall {
+                    id: id_text,
+                    namespace: s("namespace"),
+                    tool,
+                    arguments: raw.get("arguments").cloned().unwrap_or(Value::Null),
+                    status: s("status"),
+                    output: dynamic_output(raw.get("content_items")),
+                    success: raw.get("success").and_then(Value::as_bool),
+                },
+                None => other(),
+            },
             _ => other(),
         }
     }
@@ -469,6 +514,18 @@ impl ThreadItem {
                     prompt: s("prompt"),
                     model: s("model"),
                     agents: collab_agents(raw.get("agentsStates"), None),
+                },
+                None => other(),
+            },
+            "dynamicToolCall" => match s("tool") {
+                Some(tool) => ThreadItem::DynamicToolCall {
+                    id: id_text,
+                    namespace: s("namespace"),
+                    tool,
+                    arguments: raw.get("arguments").cloned().unwrap_or(Value::Null),
+                    status: s("status"),
+                    output: dynamic_output(raw.get("contentItems")),
+                    success: raw.get("success").and_then(Value::as_bool),
                 },
                 None => other(),
             },
@@ -885,12 +942,16 @@ pub enum Outbound {
 }
 
 impl Outbound {
-    /// `initialize`, naming Hive as the client.
+    /// `initialize`, naming Hive as the client and opting into the experimental API, which
+    /// `thread/start`'s `dynamicTools` needs (7b.30, probe c13).
     pub fn initialize(id: u64, version: &str) -> Self {
         Outbound::Request {
             id,
             method: "initialize",
-            params: json!({"clientInfo": {"name": "hive", "version": version}}),
+            params: json!({
+                "clientInfo": {"name": "hive", "version": version},
+                "capabilities": {"experimentalApi": true, "requestAttestation": false},
+            }),
         }
     }
 
@@ -902,8 +963,10 @@ impl Outbound {
     }
 
     /// `thread/start` in `cwd`, on the session's model (Codex's default when none) and preset
-    /// (7b.29; Hive's standard setup of 7b.28 is [`Preset::Default`]).
-    pub fn thread_start(id: u64, cwd: &str, settings: &TurnSettings) -> Self {
+    /// (7b.29; Hive's standard setup of 7b.28 is [`Preset::Default`]), with Hive's tools as
+    /// `dynamicTools` when there are any (7b.30). Codex keeps them with the thread (c13: the
+    /// rollout's `session_meta`), so a resume names none.
+    pub fn thread_start(id: u64, cwd: &str, settings: &TurnSettings, tools: &[Value]) -> Self {
         let mut params = json!({
             "cwd": cwd,
             "approvalPolicy": settings.preset.approval(),
@@ -911,6 +974,9 @@ impl Outbound {
         });
         if let Some(model) = &settings.model {
             params["model"] = json!(model);
+        }
+        if !tools.is_empty() {
+            params["dynamicTools"] = json!(tools);
         }
         Outbound::Request {
             id,
@@ -1207,7 +1273,7 @@ mod tests {
     fn what_hive_sends_is_json_rpc() {
         assert_eq!(
             Outbound::initialize(1, "0.11.0").to_value(),
-            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "hive", "version": "0.11.0"}}})
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "hive", "version": "0.11.0"}, "capabilities": {"experimentalApi": true, "requestAttestation": false}}})
         );
         assert_eq!(
             Outbound::initialized().to_line(),
@@ -1270,9 +1336,24 @@ mod tests {
         assert!(params.get("model").is_none() && params.get("effort").is_none());
     }
 
+    /// 7b.30: Hive's tools go on `thread/start` as `dynamicTools`, as c13 recorded them taken;
+    /// none named leaves the field out, as before.
+    #[test]
+    fn a_thread_starts_with_hives_tools_when_it_has_some() {
+        let tools = [
+            json!({"type": "namespace", "name": "hive-preview", "description": "d",
+            "tools": [{"type": "function", "name": "list_tabs", "description": "l",
+                "inputSchema": {"type": "object"}}]}),
+        ];
+        let start = Outbound::thread_start(2, "C:/p", &TurnSettings::default(), &tools).to_value();
+        assert_eq!(start["params"]["dynamicTools"], json!(tools));
+        let bare = Outbound::thread_start(2, "C:/p", &TurnSettings::default(), &[]).to_value();
+        assert!(bare["params"].get("dynamicTools").is_none());
+    }
+
     #[test]
     fn a_thread_starts_and_resumes_on_the_model_and_preset() {
-        let start = Outbound::thread_start(2, "C:/p", &TurnSettings::default()).to_value();
+        let start = Outbound::thread_start(2, "C:/p", &TurnSettings::default(), &[]).to_value();
         // Hive's setup of 7b.28 for the default preset, unchanged.
         assert_eq!(
             start["params"],

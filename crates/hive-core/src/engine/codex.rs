@@ -18,14 +18,22 @@
 //! Codex's requests to the user is a card: a command (Allow, Always allow for this session,
 //! Deny), a file change, a permission, a question; any other request is refused, so a turn never
 //! waits on a request no one sees.
+//!
+//! Hive's own tools (7b.30, probe c13) are named on `thread/start` as `dynamicTools`, one
+//! namespace per tool server, and Codex keeps them with the thread. A call (`item/tool/call`) is
+//! read as the server's `tools/call` and runs as a Claude session's does, cards and all; the
+//! owner turns its answer into Codex's ([`CodexSession::tool_answer`]). A call Codex drops
+//! (`serverRequest/resolved` before Hive answered, or the turn's end) is withdrawn as a Claude
+//! session's cancelled one is.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 use hive_protocol::codex::{
     CommandApproval, FileChange, Message, Notification, Outbound, ServerRequest, ThreadItem,
     TurnSettings,
 };
+use hive_protocol::control::{Answer, AnswerBody};
 use serde_json::{Value, json};
 
 use super::session::{LiveSession, now_ms};
@@ -58,6 +66,20 @@ pub(super) enum CodexEffect {
     Failed(String),
     /// The rollout grew: the owner has its growth read.
     Grew,
+    /// A message for Hive's tool server `server` (7b.30): the owner hands it to the session's
+    /// [`LiveSession::host_message`] under `request_id`.
+    Tool {
+        server: String,
+        request_id: String,
+        message: Value,
+    },
+}
+
+/// A call on Hive's tools waiting for its answer (7b.30).
+struct ToolCall {
+    server: String,
+    /// The JSON-RPC id of Codex's `item/tool/call`, which the answer goes under.
+    id: Value,
 }
 
 enum Pending {
@@ -110,6 +132,12 @@ pub(super) struct CodexSession {
     asked: HashMap<String, Asked>,
     cards_made: u64,
     seq: u64,
+    /// Hive's tools, as `thread/start` names them (7b.30); none for an agent.
+    tools: Vec<Value>,
+    /// Calls on them waiting for an answer, by the request id the session knows them by.
+    tool_calls: HashMap<String, ToolCall>,
+    /// The request ids of withdrawals: their answers are the server's word, for no one.
+    withdrawals: HashSet<String>,
 }
 
 impl CodexSession {
@@ -135,7 +163,68 @@ impl CodexSession {
             asked: HashMap::new(),
             cards_made: 0,
             seq: 0,
+            tools: Vec::new(),
+            tool_calls: HashMap::new(),
+            withdrawals: HashSet::new(),
         }
+    }
+
+    /// The tools a new thread is started with (7b.30).
+    pub(super) fn set_tools(&mut self, tools: Vec<Value>) {
+        self.tools = tools;
+    }
+
+    /// An answer the session gave under `answer.request_id`, in Codex's terms (7b.30): `Ok(None)`
+    /// for a withdrawal's, which goes nowhere; `Err` when it answers nothing this session asked.
+    pub(super) fn tool_answer(&mut self, answer: &Answer) -> Result<Option<Outbound>, String> {
+        if self.withdrawals.remove(&answer.request_id) {
+            return Ok(None);
+        }
+        let Some(call) = self.tool_calls.remove(&answer.request_id) else {
+            return Err(format!(
+                "Hive answered a tool call Codex is not waiting on ({}).",
+                answer.request_id
+            ));
+        };
+        let result = match &answer.body {
+            AnswerBody::Mcp(reply) => crate::host_server::codex_answer(reply),
+            AnswerBody::Error(why) => {
+                json!({"contentItems": [{"type": "inputText", "text": why}], "success": false})
+            }
+            AnswerBody::Permission(_) => {
+                return Err("A permission answer reached a Codex tool call.".into());
+            }
+        };
+        Ok(Some(Outbound::Answer {
+            id: call.id,
+            result,
+        }))
+    }
+
+    /// Withdraws the waiting calls `which` picks: each is cancelled on its server.
+    fn withdraw(&mut self, which: impl Fn(&Value) -> bool) -> Vec<CodexEffect> {
+        let gone: Vec<String> = self
+            .tool_calls
+            .iter()
+            .filter(|(_, call)| which(&call.id))
+            .map(|(request_id, _)| request_id.clone())
+            .collect();
+        let mut effects = Vec::new();
+        for request_id in gone {
+            let Some(call) = self.tool_calls.remove(&request_id) else {
+                continue;
+            };
+            self.cards_made += 1;
+            let withdrawal = format!("codex-withdraw-{}", self.cards_made);
+            self.withdrawals.insert(withdrawal.clone());
+            effects.push(CodexEffect::Tool {
+                server: call.server,
+                request_id: withdrawal,
+                message: json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                    "params": {"requestId": call.id}}),
+            });
+        }
+        effects
     }
 
     fn request(&mut self, pending: Pending, make: impl FnOnce(u64) -> Outbound) -> CodexEffect {
@@ -184,9 +273,9 @@ impl CodexSession {
         if !self.initialized || self.ready || asked || self.queued.is_empty() {
             return Vec::new();
         }
-        let (cwd, settings) = (self.cwd.clone(), self.settings.clone());
+        let (cwd, settings, tools) = (self.cwd.clone(), self.settings.clone(), self.tools.clone());
         vec![self.request(Pending::Thread, |id| {
-            Outbound::thread_start(id, &cwd, &settings)
+            Outbound::thread_start(id, &cwd, &settings, &tools)
         })]
     }
 
@@ -485,7 +574,9 @@ impl CodexSession {
                     live.keep_sent_until_landed(&uuid, now);
                 }
                 live.changed = true;
-                let mut effects = vec![CodexEffect::Grew];
+                // A call the turn left unanswered is no one's now.
+                let mut effects = self.withdraw(|_| true);
+                effects.push(CodexEffect::Grew);
                 effects.extend(self.flush(live));
                 effects
             }
@@ -524,6 +615,13 @@ impl CodexSession {
                     seq: self.seq,
                 };
                 vec![CodexEffect::Text(text)]
+            }
+            // Codex settled a request of its own: a tool call Hive has not answered is withdrawn.
+            Notification::Other { method, params, .. } if method == "serverRequest/resolved" => {
+                let Some(resolved) = params.get("requestId").cloned() else {
+                    return Vec::new();
+                };
+                self.withdraw(|id| *id == resolved)
             }
             Notification::Other { method, params, .. } if method == "error" => {
                 let why = params
@@ -669,6 +767,48 @@ impl CodexSession {
                 c.questions = questions;
                 (c, AskedKind::Question(ids))
             }
+            ServerRequest::Other { method, params } if method == "item/tool/call" => {
+                let server = params
+                    .get("namespace")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let tool = params.get("tool").cloned().unwrap_or(Value::Null);
+                // A thread keeps the tools it started with (c13), so a resumed one may call a
+                // server this run serves none of: refused here, in Codex's terms.
+                let served = self
+                    .tools
+                    .iter()
+                    .any(|t| t.get("name").and_then(Value::as_str) == Some(server.as_str()));
+                if !served {
+                    let why = format!("Hive serves no tools named {server} to this session now.");
+                    return vec![CodexEffect::Send(Outbound::Answer {
+                        id,
+                        result: json!({"contentItems": [{"type": "inputText", "text": why}],
+                            "success": false}),
+                    })];
+                }
+                let arguments = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let request_id = format!("codex-tool-{}", self.cards_made);
+                let message = json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments}});
+                self.tool_calls.insert(
+                    request_id.clone(),
+                    ToolCall {
+                        server: server.clone(),
+                        id,
+                    },
+                );
+                live.last_used = now;
+                return vec![CodexEffect::Tool {
+                    server,
+                    request_id,
+                    message,
+                }];
+            }
             ServerRequest::Other { method, .. } => {
                 return vec![CodexEffect::Send(Outbound::Refuse {
                     id,
@@ -713,6 +853,8 @@ impl CodexSession {
         self.unnamed.clear();
         self.changes.clear();
         self.asked.clear();
+        self.tool_calls.clear();
+        self.withdrawals.clear();
         if let Some(notice) = &live.state.notice
             && let Some(rest) = notice.strip_prefix("The claude process ended")
         {

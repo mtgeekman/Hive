@@ -240,7 +240,7 @@ impl Owner {
                 outcome,
             } => {
                 let effects = self
-                    .running(&session)?
+                    .hosting(&session)?
                     .preview_done(&request_id, &outcome)?;
                 self.apply(&session, effects);
                 Ok(())
@@ -250,7 +250,7 @@ impl Owner {
                 request_id,
                 answer,
             } => {
-                let effects = self.running(&session)?.answer_site(&request_id, answer)?;
+                let effects = self.hosting(&session)?.answer_site(&request_id, answer)?;
                 if answer == SiteAnswer::Always {
                     self.open_sites.insert(session.clone());
                 }
@@ -269,7 +269,7 @@ impl Owner {
                 request_id,
                 answer,
             } => {
-                let effects = self.running(&session)?.answer_agent(&request_id, answer)?;
+                let effects = self.hosting(&session)?.answer_agent(&request_id, answer)?;
                 if answer == SiteAnswer::Always {
                     self.agent_sessions.insert(session.clone());
                 }
@@ -309,9 +309,9 @@ impl Owner {
                 accept,
             } => {
                 let store = self.notes.clone().ok_or("Hive serves no project notes.")?;
-                let (id, card) = self.running(&session)?.take_proposal(&request_id)?;
+                let (id, card) = self.hosting(&session)?.take_proposal(&request_id)?;
                 if matches!(card.change, Proposed::ClaudeMd { .. }) {
-                    let settled = self.running(&session)?.settle_claude_md(&card, accept);
+                    let settled = self.hosting(&session)?.settle_claude_md(&card, accept);
                     let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
                     self.apply(&session, vec![answer]);
                     if let Some((file, text)) = settled.edit {
@@ -325,7 +325,7 @@ impl Owner {
                     return settled.problem.map_or(Ok(()), Err);
                 }
                 if matches!(card.change, Proposed::Agent { .. }) {
-                    let settled = self.running(&session)?.settle_agent(&card, accept);
+                    let settled = self.hosting(&session)?.settle_agent(&card, accept);
                     let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
                     self.apply(&session, vec![answer]);
                     if let Some((file, text)) = settled.edit {
@@ -339,7 +339,7 @@ impl Owner {
                     return settled.problem.map_or(Ok(()), Err);
                 }
                 if matches!(card.change, Proposed::Skill { .. }) {
-                    let settled = self.running(&session)?.settle_skill(&card, accept);
+                    let settled = self.hosting(&session)?.settle_skill(&card, accept);
                     let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
                     self.apply(&session, vec![answer]);
                     if let Some((file, text)) = settled.edit {
@@ -530,6 +530,17 @@ impl Owner {
         // What a Codex session takes is routed before this (7b.28): a message, Stop, a card.
         if entry.codex.is_some() {
             return Err("A Codex session does not take that in this version of Hive.".into());
+        }
+        Ok(&mut entry.live)
+    }
+
+    /// The live state of a session whose process runs, for what Hive's tools wait on: a preview
+    /// call's result, a site, agent or proposal card's answer. A Codex session's calls on them run
+    /// as a Claude session's (7b.30), so either engine's is taken.
+    fn hosting(&mut self, session: &str) -> Result<&mut LiveSession, String> {
+        let entry = self.entry(session)?;
+        if entry.child.is_none() {
+            return Err("The session has no process running.".into());
         }
         Ok(&mut entry.live)
     }
@@ -742,8 +753,27 @@ impl Owner {
         self.children.insert(child.id(), session.to_owned());
         self.shared.pids.lock().insert(pid, session.to_owned());
         entry.live.last_used = now;
+        // Hive's tools are served as a Claude session's are (7b.30): on the project's notes and
+        // editors, the session's own folder's files allowed; an agent gets none of them.
+        entry.live.is_agent = entry.target.agent_of.is_some();
+        entry.live.state.agent_of = entry.target.agent_of.clone();
+        entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
+        entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
+            &entry.target.cwd,
+        )));
+        entry.live.claude_md_at = self.editors.clone().map(|e| (entry.target.cwd.clone(), e));
+        let mut tools = Vec::new();
+        if hosted(self.config.host_tools, &entry.target) && !entry.live.is_agent {
+            tools.push(crate::preview_tools::codex_tools());
+            if entry.live.notes_at.is_some() {
+                tools.push(crate::project_tools::codex_tools());
+            }
+        }
         let effects = match entry.codex.as_mut() {
-            Some(codex) => codex.spawned(&mut entry.live, pid),
+            Some(codex) => {
+                codex.set_tools(tools);
+                codex.spawned(&mut entry.live, pid)
+            }
             None => Vec::new(),
         };
         entry.child = Some(child);
@@ -793,6 +823,16 @@ impl Owner {
                 CodexEffect::Failed(why) => {
                     entry.live.refused(why.clone(), Some(Refusal::Failed));
                     failed = Some(why);
+                }
+                // A call on Hive's tools runs as a Claude session's (7b.30); its answer comes
+                // back through `apply`, which turns it into Codex's.
+                CodexEffect::Tool {
+                    server,
+                    request_id,
+                    message,
+                } => {
+                    let effects = entry.live.host_message(&server, &request_id, &message);
+                    self.apply(&key, effects);
                 }
             }
         }
@@ -854,6 +894,29 @@ impl Owner {
                     call,
                 } => runs.push((request_id, id, call)),
                 Effect::RunCancelled { id } => cancelled.push(id),
+                // A Codex session's line is only ever a tool call's answer, in Codex's terms
+                // (7b.30); anything else is said, never sent to a process that cannot read it.
+                Effect::Send(line) if entry.codex.is_some() => {
+                    let codex = entry.codex.as_mut().expect("checked");
+                    let answer = match &line {
+                        Outbound::Answer(answer) => codex.tool_answer(answer),
+                        _ => Err("Hive had a Claude line for a Codex session.".into()),
+                    };
+                    let sent = match answer {
+                        Ok(Some(out)) => entry.child.as_ref().map(|c| c.send_codex(&out).is_ok()),
+                        Ok(None) => Some(true),
+                        Err(why) => {
+                            entry.live.state.notice = Some(why);
+                            entry.live.changed = true;
+                            Some(true)
+                        }
+                    };
+                    if sent != Some(true) {
+                        entry.live.state.notice =
+                            Some("The codex process stopped taking input.".into());
+                        entry.live.changed = true;
+                    }
+                }
                 Effect::Send(line) => match &entry.child {
                     Some(child) => {
                         if child.send(&line).is_err() {

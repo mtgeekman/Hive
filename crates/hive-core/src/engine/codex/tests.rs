@@ -476,3 +476,196 @@ fn a_draft_process_that_ended_asks_for_its_thread_again() {
     let lines = sent(&codex.on_message(&mut live, parse(r#"{"id":3,"result":{}}"#), now));
     assert_eq!(lines[1]["method"], "thread/start");
 }
+
+/// Phase 7b.30: Hive's tools in a Codex session, the session's half (the owner's routing is in
+/// `tests/phase7b30.rs`, on fake-codex replaying c13).
+mod tools {
+    use super::*;
+    use crate::engine::session::Effect;
+    use crate::preview_tools::Outcome;
+
+    /// c13's call, as Codex asked it.
+    const CALL: &str = r#"{"method":"item/tool/call","id":0,"params":{"threadId":"th-1","turnId":"u","callId":"exec-1","namespace":"hive-preview","tool":"list_tabs","arguments":{}}}"#;
+
+    fn served() -> (CodexSession, LiveSession) {
+        let (mut codex, live) = ready();
+        codex.set_tools(vec![crate::preview_tools::codex_tools()]);
+        (codex, live)
+    }
+
+    /// The call as the owner gets it: the server, the request id and the message.
+    fn tool_effect(effects: Vec<CodexEffect>) -> (String, String, Value) {
+        let [
+            CodexEffect::Tool {
+                server,
+                request_id,
+                message,
+            },
+        ] = effects.as_slice()
+        else {
+            panic!("one tool call: {effects:?}");
+        };
+        (server.clone(), request_id.clone(), message.clone())
+    }
+
+    fn answer_of(effects: &[Effect]) -> Answer {
+        match effects {
+            [Effect::Send(hive_protocol::Outbound::Answer(answer))] => answer.clone(),
+            other => panic!("one answer: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_new_thread_names_hives_tools_and_a_resume_names_none() {
+        let (mut codex, mut live) = session();
+        codex.set_tools(vec![crate::preview_tools::codex_tools()]);
+        let now = Instant::now();
+        let _ = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
+        let lines = sent(&codex.prompt(&mut live, "u1", "hello", now));
+        let tools = &lines[0]["params"]["dynamicTools"];
+        assert_eq!(tools[0]["name"], "hive-preview");
+        assert!(
+            tools[0]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "list_tabs")
+        );
+        let mut resumed = CodexSession::new(
+            Begin::Resume("th-9".into()),
+            "E:/p",
+            TurnSettings::default(),
+        );
+        resumed.set_tools(vec![crate::preview_tools::codex_tools()]);
+        let _ = resumed.spawned(&mut live, 7);
+        let lines = sent(&resumed.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now));
+        assert_eq!(lines[1]["method"], "thread/resume");
+        assert!(lines[1]["params"].get("dynamicTools").is_none());
+    }
+
+    /// A call runs as a Claude session's preview call, and its result answers Codex's request
+    /// once, under its own id.
+    #[test]
+    fn a_call_runs_as_the_preview_tools_call_and_its_result_answers_codex() {
+        let (mut codex, mut live) = served();
+        let (server, request_id, message) =
+            tool_effect(codex.on_message(&mut live, parse(CALL), Instant::now()));
+        assert_eq!(server, "hive-preview");
+        assert_eq!(message["method"], "tools/call");
+        assert_eq!(message["params"]["name"], "list_tabs");
+        let effects = live.host_message(&server, &request_id, &message);
+        assert!(
+            matches!(effects.as_slice(), [Effect::Preview { request_id: r, .. }] if *r == request_id),
+            "{effects:?}"
+        );
+        let done = live
+            .preview_done(&request_id, &Outcome::Text("Tab 1: docs".into()))
+            .unwrap();
+        let out = codex.tool_answer(&answer_of(&done)).unwrap().unwrap();
+        assert_eq!(
+            out.to_value()["result"],
+            json!({"contentItems": [{"type": "inputText", "text": "Tab 1: docs"}], "success": true})
+        );
+        assert_eq!(out.to_value()["id"], 0);
+        assert!(
+            codex.tool_answer(&answer_of(&done)).is_err(),
+            "answered once"
+        );
+    }
+
+    /// A namespace this run serves none of (a resumed thread keeps its old ones) is refused at
+    /// once, so the turn never waits on it; a server named but not hosted is refused by the
+    /// session, in Codex's terms too.
+    #[test]
+    fn a_call_on_tools_not_served_is_refused_in_codexs_terms() {
+        let (mut codex, mut live) = served();
+        let other = CALL.replace("hive-preview", "hive-project");
+        let lines = sent(&codex.on_message(&mut live, parse(&other), Instant::now()));
+        assert_eq!(lines[0]["id"], 0);
+        assert_eq!(lines[0]["result"]["success"], false);
+        assert!(
+            lines[0]["result"]["contentItems"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("hive-project")
+        );
+        codex.set_tools(vec![crate::project_tools::codex_tools()]);
+        let (server, request_id, message) =
+            tool_effect(codex.on_message(&mut live, parse(&other), Instant::now()));
+        let refused = answer_of(&live.host_message(&server, &request_id, &message));
+        let out = codex.tool_answer(&refused).unwrap().unwrap().to_value();
+        assert_eq!(
+            out["result"]["success"], false,
+            "no notes are served: {out}"
+        );
+    }
+
+    /// Codex settling a call Hive has not answered withdraws it: its site card goes, the
+    /// server's word on the withdrawal goes nowhere, and a late answer is said, not sent.
+    #[test]
+    fn a_call_codex_settles_first_is_withdrawn_with_its_card() {
+        let (mut codex, mut live) = served();
+        let navigate = CALL.replace("list_tabs", "navigate").replace(
+            r#""arguments":{}"#,
+            r#""arguments":{"url":"https://example.test/"}"#,
+        );
+        let (server, request_id, message) =
+            tool_effect(codex.on_message(&mut live, parse(&navigate), Instant::now()));
+        // The shell is asked first whether the page may leave, then the host waits on a card.
+        let effects = live.host_message(&server, &request_id, &message);
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [Effect::Preview {
+                    tool: crate::preview_tools::PreviewTool::MayLeave,
+                    ..
+                }]
+            ),
+            "{effects:?}"
+        );
+        let effects = live
+            .preview_done(&request_id, &Outcome::Text("it may".into()))
+            .unwrap();
+        assert!(effects.is_empty(), "a site card waits: {effects:?}");
+        assert_eq!(live.state.sites.len(), 1);
+        let resolved =
+            r#"{"method":"serverRequest/resolved","params":{"threadId":"th-1","requestId":0}}"#;
+        let (server, withdrawal, cancel) =
+            tool_effect(codex.on_message(&mut live, parse(resolved), Instant::now()));
+        assert_eq!(cancel["method"], "notifications/cancelled");
+        let word = answer_of(&live.host_message(&server, &withdrawal, &cancel));
+        assert!(live.state.sites.is_empty(), "the card went with the call");
+        assert_eq!(codex.tool_answer(&word), Ok(None));
+        let late = Answer::mcp(
+            &request_id,
+            json!({"jsonrpc": "2.0", "id": 0, "result": {}}),
+        );
+        assert!(codex.tool_answer(&late).is_err());
+        assert!(
+            codex
+                .on_message(&mut live, parse(resolved), Instant::now())
+                .is_empty(),
+            "settled once"
+        );
+    }
+
+    /// A turn that ends leaves no call waiting; one already answered is not withdrawn.
+    #[test]
+    fn a_turns_end_withdraws_what_it_left_waiting() {
+        let (mut codex, mut live) = served();
+        let _ = codex.on_message(&mut live, parse(CALL), Instant::now());
+        let ended = r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"u","status":"interrupted"}}}"#;
+        let effects = codex.on_message(&mut live, parse(ended), Instant::now());
+        let withdrawals = effects
+            .iter()
+            .filter(|e| matches!(e, CodexEffect::Tool { message, .. } if message["method"] == "notifications/cancelled"))
+            .count();
+        assert_eq!(withdrawals, 1);
+        let effects = codex.on_message(&mut live, parse(ended), Instant::now());
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, CodexEffect::Tool { .. }))
+        );
+    }
+}

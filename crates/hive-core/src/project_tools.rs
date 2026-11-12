@@ -144,6 +144,11 @@ pub fn handle(message: &Value) -> Handled {
     host_server::handle(message, &PROJECT)
 }
 
+/// The server's tools as a Codex session takes them, one `dynamicTools` namespace (7b.30).
+pub fn codex_tools() -> Value {
+    host_server::codex_namespace(&PROJECT)
+}
+
 /// Reads a call's arguments, or says what is wrong with them. A proposal is checked as the notes
 /// panel checks the user's own change, so one the store would refuse never reaches a card.
 fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {

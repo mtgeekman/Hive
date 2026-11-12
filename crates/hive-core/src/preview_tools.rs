@@ -158,6 +158,11 @@ pub fn handle(message: &Value) -> Handled {
     host_server::handle(message, &PREVIEW)
 }
 
+/// The server's tools as a Codex session takes them, one `dynamicTools` namespace (7b.30).
+pub fn codex_tools() -> Value {
+    host_server::codex_namespace(&PREVIEW)
+}
+
 /// Reads a call's tab and arguments, or says what is wrong with them.
 fn aimed(name: &str, args: &Value) -> Result<Aimed, String> {
     let tool = tool(name, args)?;

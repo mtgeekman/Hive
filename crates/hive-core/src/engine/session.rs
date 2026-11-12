@@ -939,22 +939,7 @@ impl LiveSession {
                 return vec![Effect::Send(Outbound::Answer(answer))];
             }
             CliRequestKind::McpMessage { server, message } => {
-                let request_id = &request.request_id;
-                return match server.as_str() {
-                    preview_tools::SERVER => self.preview_message(request_id, message),
-                    project_tools::SERVER if self.notes_at.is_some() => {
-                        self.project_message(request_id, message)
-                    }
-                    _ => {
-                        let error = Answer {
-                            request_id: request_id.to_owned(),
-                            body: AnswerBody::Error(format!(
-                                "Hive serves no tool server named {server}"
-                            )),
-                        };
-                        vec![Effect::Send(Outbound::Answer(error))]
-                    }
-                };
+                return self.host_message(server, &request.request_id, message);
             }
             CliRequestKind::CanUseTool(permission) => {
                 let questions = self.questions(permission);
@@ -1008,6 +993,30 @@ impl LiveSession {
         }
         self.changed = true;
         Vec::new()
+    }
+
+    /// A message for one of Hive's tool servers, under `request_id`, which its answer names: a
+    /// Claude session's `mcp_message`, or a Codex session's `item/tool/call` read as a
+    /// `tools/call` (7b.30), whose answer the owner turns into Codex's.
+    pub(super) fn host_message(
+        &mut self,
+        server: &str,
+        request_id: &str,
+        message: &Value,
+    ) -> Vec<Effect> {
+        match server {
+            preview_tools::SERVER => self.preview_message(request_id, message),
+            project_tools::SERVER if self.notes_at.is_some() => {
+                self.project_message(request_id, message)
+            }
+            _ => {
+                let error = Answer {
+                    request_id: request_id.to_owned(),
+                    body: AnswerBody::Error(format!("Hive serves no tool server named {server}")),
+                };
+                vec![Effect::Send(Outbound::Answer(error))]
+            }
+        }
     }
 
     /// A message for the preview's tool server (Phase 7b.6): the handshake and the tool list are

@@ -412,7 +412,8 @@ fn is_tool(item: &ThreadItem) -> bool {
     match item {
         ThreadItem::CommandExecution { .. }
         | ThreadItem::FileChange { .. }
-        | ThreadItem::CollabAgentToolCall { .. } => true,
+        | ThreadItem::CollabAgentToolCall { .. }
+        | ThreadItem::DynamicToolCall { .. } => true,
         ThreadItem::Other { kind, .. } => kind.ends_with("ToolCall"),
         ThreadItem::UserMessage { .. }
         | ThreadItem::AgentMessage { .. }
@@ -605,6 +606,35 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
             }
             (id, reply(vec![call]))
         }
+        // Hive's own tool, named as a Claude session's call on it is (7b.30).
+        ThreadItem::DynamicToolCall {
+            id,
+            namespace,
+            tool: name,
+            arguments,
+            output,
+            success,
+            ..
+        } => {
+            let name = match namespace {
+                Some(server) => format!("mcp__{server}__{name}"),
+                None => name.clone(),
+            };
+            let result =
+                success.map(|ok| outcome(&output.join("\n"), !ok, source(OUTPUT), None, &time));
+            (
+                id,
+                reply(vec![tool(
+                    id.clone(),
+                    &name,
+                    None,
+                    &arguments.to_string(),
+                    source(INPUT),
+                    result,
+                    &time,
+                )]),
+            )
+        }
         ThreadItem::Other { kind, id, raw } => {
             let id = id.as_ref()?;
             (
@@ -750,6 +780,8 @@ pub(crate) fn payload_text(line: &[u8], block: u32, part: Option<u32>) -> Option
             json!({"tool": tool, "prompt": prompt, "model": model, "threads": receiver_thread_ids})
                 .to_string(),
         ),
+        (ThreadItem::DynamicToolCall { arguments, .. }, INPUT) => Some(arguments.to_string()),
+        (ThreadItem::DynamicToolCall { output, .. }, OUTPUT) => Some(output.join("\n")),
         (ThreadItem::Other { raw, .. }, INPUT) => Some(raw.to_string()),
         _ => None,
     }

@@ -103,6 +103,72 @@ pub fn handle<T>(message: &Value, server: &Server<T>) -> Handled<T> {
     }
 }
 
+/// `server`'s tools as one of Codex's `dynamicTools` namespaces (7b.30, probe c13): the
+/// namespace is the server's name, its description what the server tells the model about itself,
+/// and each tool a function with the schema `tools/list` gives it.
+pub fn codex_namespace<T>(server: &Server<T>) -> Value {
+    let tools: Vec<Value> = (server.tools)()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tool| {
+            json!({
+                "type": "function",
+                "name": tool.get("name").cloned().unwrap_or(Value::Null),
+                "description": tool.get("description").cloned().unwrap_or_else(|| json!("")),
+                "inputSchema": tool
+                    .get("inputSchema")
+                    .cloned()
+                    .unwrap_or_else(|| json!({"type": "object"})),
+            })
+        })
+        .collect();
+    json!({
+        "type": "namespace",
+        "name": server.name,
+        "description": server.instructions,
+        "tools": tools,
+    })
+}
+
+/// A tool call's JSON-RPC reply, as Codex's `item/tool/call` takes it (`DynamicToolCallResponse`,
+/// 7b.30): text stays text, an image goes as a `data:` URL, and `isError` or a JSON-RPC error is
+/// a call that did not succeed. A part Codex has no item for is named in text, not dropped.
+pub fn codex_answer(reply: &Value) -> Value {
+    if let Some(error) = reply.get("error") {
+        let why = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("The call failed.");
+        return json!({"contentItems": [{"type": "inputText", "text": why}], "success": false});
+    }
+    let result = reply.get("result").unwrap_or(&Value::Null);
+    let items: Vec<Value> = result
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|part| match part.get("type").and_then(Value::as_str) {
+            Some("text") => json!({"type": "inputText",
+                "text": part.get("text").and_then(Value::as_str).unwrap_or_default()}),
+            Some("image") => {
+                let mime = part
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .unwrap_or("image/png");
+                let data = part.get("data").and_then(Value::as_str).unwrap_or_default();
+                json!({"type": "inputImage", "imageUrl": format!("data:{mime};base64,{data}")})
+            }
+            other => json!({"type": "inputText", "text": format!(
+                "Hive left out a part of the answer Codex takes no item for ({}).",
+                other.unwrap_or("untyped")
+            )}),
+        })
+        .collect();
+    let failed = result.get("isError").and_then(Value::as_bool) == Some(true);
+    json!({"contentItems": items, "success": !failed})
+}
+
 fn ok(id: &Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
@@ -124,4 +190,82 @@ pub fn result(id: &Value, outcome: &Outcome) -> Value {
         }),
     };
     ok(id, body)
+}
+
+/// 7b.30: what Codex is given of a server, and what it is told of a call.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tools() -> Value {
+        json!([{"name": "list_tabs", "description": "Lists.", "inputSchema": {"type": "object",
+            "properties": {}}, "annotations": {"readOnlyHint": true}}, {"name": "bare"}])
+    }
+
+    const SERVER: Server<()> = Server {
+        name: "hive-test",
+        instructions: "What it is.",
+        tools,
+        read: |_, _| Ok(()),
+    };
+
+    #[test]
+    fn a_server_is_one_namespace_of_functions() {
+        assert_eq!(
+            codex_namespace(&SERVER),
+            json!({"type": "namespace", "name": "hive-test", "description": "What it is.",
+            "tools": [
+                {"type": "function", "name": "list_tabs", "description": "Lists.",
+                    "inputSchema": {"type": "object", "properties": {}}},
+                {"type": "function", "name": "bare", "description": "",
+                    "inputSchema": {"type": "object"}},
+            ]})
+        );
+    }
+
+    #[test]
+    fn each_outcome_reads_as_codex_takes_it() {
+        let id = json!(4);
+        let text = codex_answer(&result(&id, &Outcome::Text("two tabs".into())));
+        assert_eq!(
+            text,
+            json!({"contentItems": [{"type": "inputText", "text": "two tabs"}], "success": true})
+        );
+        let image = codex_answer(&result(
+            &id,
+            &Outcome::Image {
+                png_base64: "iVBO".into(),
+                text: "the page".into(),
+            },
+        ));
+        assert_eq!(
+            image["contentItems"],
+            json!([{"type": "inputImage", "imageUrl": "data:image/png;base64,iVBO"},
+                {"type": "inputText", "text": "the page"}])
+        );
+        assert_eq!(image["success"], true);
+        let error = codex_answer(&result(&id, &Outcome::Error("no tab 9".into())));
+        assert_eq!(error["success"], false);
+        assert_eq!(error["contentItems"][0]["text"], "no tab 9");
+        let refused = codex_answer(&result(
+            &id,
+            &Outcome::Refused {
+                address: "https://x.test/".into(),
+            },
+        ));
+        assert_eq!(refused["success"], false);
+    }
+
+    #[test]
+    fn a_jsonrpc_error_or_an_unknown_part_is_said() {
+        let error =
+            json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "no method"}});
+        assert_eq!(
+            codex_answer(&error),
+            json!({"contentItems": [{"type": "inputText", "text": "no method"}], "success": false})
+        );
+        let odd = json!({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "audio"}]}});
+        let text = codex_answer(&odd)["contentItems"][0]["text"].clone();
+        assert!(text.as_str().unwrap().contains("(audio)"), "{text}");
+    }
 }
