@@ -108,6 +108,41 @@ pub fn compressed(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "zst")
 }
 
+/// A rollout's lines in order, plain or compressed, each handed to `each` (without its newline)
+/// until it answers `false` or `limit` bytes are read: an index read stops at what it needs
+/// (7b.28 review finding 9). The bytes read.
+pub fn read_rollout_lines(
+    path: &Path,
+    limit: usize,
+    mut each: impl FnMut(&[u8]) -> bool,
+) -> io::Result<usize> {
+    let file = open(path)?;
+    let mut reader: Box<dyn io::BufRead> = if compressed(path) {
+        let decoder = ruzstd::decoding::StreamingDecoder::new(io::BufReader::new(file))
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        Box::new(io::BufReader::new(decoder))
+    } else {
+        Box::new(io::BufReader::new(file))
+    };
+    let mut read = 0;
+    let mut line = Vec::new();
+    while read < limit {
+        line.clear();
+        let mut rest = io::Read::take(&mut reader, (limit - read) as u64);
+        let n = io::BufRead::read_until(&mut rest, b'\n', &mut line)?;
+        if n == 0 {
+            break;
+        }
+        read += n;
+        let text = line.strip_suffix(b"\n").unwrap_or(&line);
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        if !each(text) {
+            break;
+        }
+    }
+    Ok(read)
+}
+
 /// A rollout's text as bytes: the file itself, or a compressed one unpacked (7b.28). At most
 /// `limit` bytes are returned, so a head read stops early; `None` reads it all.
 pub fn read_rollout(path: &Path, limit: Option<usize>) -> io::Result<Vec<u8>> {

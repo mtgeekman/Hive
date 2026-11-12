@@ -81,17 +81,16 @@ pub(super) fn read_session(
     names: &HashMap<String, String>,
 ) -> Result<Read, String> {
     let shown = listed.path.display().to_string();
-    let bytes = codex_paths::read_rollout(&listed.path, Some(HEAD_MAX))
-        .map_err(|e| format!("cannot read {shown}: {e}"))?;
     let mut meta = None;
     let mut started = None;
     let mut first_prompt = None;
-    for raw in bytes.split(|&b| b == b'\n') {
+    // Line by line, only until what it needs is read (review finding 9).
+    codex_paths::read_rollout_lines(&listed.path, HEAD_MAX, |raw| {
         let Ok(text) = std::str::from_utf8(raw) else {
-            continue;
+            return true;
         };
         if text.is_empty() {
-            continue;
+            return true;
         }
         let entry = rollout::read(text);
         match entry.line {
@@ -100,22 +99,19 @@ pub(super) fn read_session(
                 // A subagent's thread needs no prompt read: it is listed by its parent.
                 let child = m.parent.is_some();
                 meta = Some(m);
-                if child {
-                    break;
-                }
+                !child
             }
             Line::Item {
                 item: ThreadItem::UserMessage { text, .. },
                 ..
             } => {
                 first_prompt = prompt_title(&text);
-                if first_prompt.is_some() {
-                    break;
-                }
+                first_prompt.is_none()
             }
-            _ => {}
+            _ => true,
         }
-    }
+    })
+    .map_err(|e| format!("cannot read {shown}: {e}"))?;
     let Some(meta) = meta else {
         return Err(format!("{shown}: no session_meta line at its start"));
     };
@@ -421,6 +417,115 @@ mod tests {
                 .sessions
                 .iter()
                 .all(|s| s.engine == Engine::Claude)
+        );
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::super::Index;
+    use crate::claude_paths::ClaudeRoot;
+    use crate::codex_paths::{self, CodexRoot};
+
+    const ID: &str = "01a1d04b-f7dd-7913-81b3-7030f6da6ff3";
+
+    fn rollout(day: &std::path::Path, extra: usize) {
+        let mut text = format!(
+            "{}\n{}\n",
+            serde_json::json!({"timestamp": "t", "type": "session_meta", "payload": {"id": ID, "cwd": "E:/p"}}),
+            serde_json::json!({"timestamp": "t", "type": "event_msg", "payload": {"type": "item_completed", "turn_id": "u",
+                "item": {"type": "UserMessage", "id": "m", "content": [{"type": "text", "text": "the prompt"}]}}}),
+        );
+        text.push_str(&"x".repeat(extra));
+        std::fs::write(
+            day.join(format!("rollout-2026-11-12T08-06-42-{ID}.jsonl")),
+            text,
+        )
+        .unwrap();
+    }
+
+    /// 7b.28 review finding 8: a thread renamed in Codex (its names file changes, its rollout
+    /// does not) takes the new name at the next rescan, with nothing read again.
+    #[test]
+    fn a_thread_renamed_in_codex_takes_its_new_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let codex = CodexRoot::at(tmp.path().join("codex-data"));
+        let day = codex.sessions().join("2026").join("11").join("12");
+        std::fs::create_dir_all(&day).unwrap();
+        rollout(&day, 0);
+        let claude = ClaudeRoot::at(tmp.path().join("claude-data"));
+        let first = Index::rescan_with(&claude, Some(&codex), &Index::default()).index;
+        let title = |i: &Index| i.projects[0].sessions[0].title.clone();
+        assert_eq!(title(&first).as_deref(), Some("the prompt"));
+        std::fs::write(
+            codex_paths::session_index(&codex),
+            format!("{{\"id\":\"{ID}\",\"thread_name\":\"Renamed\"}}\n"),
+        )
+        .unwrap();
+        let again = Index::rescan_with(&claude, Some(&codex), &first);
+        assert_eq!(again.reread, 0, "the rollout is not read again");
+        assert_eq!(title(&again.index).as_deref(), Some("Renamed"));
+    }
+
+    /// 7b.28 review finding 9: a rollout's start is read only until its first prompt, not to
+    /// the head's 4 MiB.
+    #[test]
+    fn the_head_read_stops_at_the_first_prompt() {
+        let tmp = tempfile::tempdir().unwrap();
+        rollout(tmp.path(), 3 << 20);
+        let path = tmp
+            .path()
+            .join(format!("rollout-2026-11-12T08-06-42-{ID}.jsonl"));
+        let mut lines = 0;
+        let read = codex_paths::read_rollout_lines(&path, 4 << 20, |_| {
+            lines += 1;
+            lines < 2
+        })
+        .unwrap();
+        assert_eq!(lines, 2);
+        assert!(read < 64 << 10, "read {read} bytes of a 3 MiB file");
+    }
+}
+
+#[cfg(test)]
+mod head_tests {
+    use super::super::Index;
+    use crate::claude_paths::ClaudeRoot;
+    use crate::codex_paths::CodexRoot;
+
+    /// Review finding 9, through the index: its read stops at the first prompt, so a later one
+    /// (and the megabytes after it) is never read, nor taken for the title.
+    #[test]
+    fn the_index_reads_a_rollout_only_to_its_first_prompt() {
+        let id = "01a1d04b-f7dd-7913-81b3-7030f6da6ff3";
+        let tmp = tempfile::tempdir().unwrap();
+        let codex = CodexRoot::at(tmp.path().join("codex-data"));
+        let day = codex.sessions().join("2026").join("11").join("12");
+        std::fs::create_dir_all(&day).unwrap();
+        let prompt = |text: &str| {
+            serde_json::json!({"timestamp": "t", "type": "event_msg", "payload": {"type": "item_completed", "turn_id": "u",
+                "item": {"type": "UserMessage", "id": text, "content": [{"type": "text", "text": text}]}}})
+        };
+        let text = format!(
+            "{}\n{}\n{}\n",
+            serde_json::json!({"timestamp": "t", "type": "session_meta", "payload": {"id": id, "cwd": "E:/p"}}),
+            prompt("the first"),
+            prompt("a later one"),
+        );
+        std::fs::write(
+            day.join(format!("rollout-2026-11-12T08-06-42-{id}.jsonl")),
+            text,
+        )
+        .unwrap();
+        let index = Index::rescan_with(
+            &ClaudeRoot::at(tmp.path().join("claude-data")),
+            Some(&codex),
+            &Index::default(),
+        )
+        .index;
+        assert_eq!(
+            index.projects[0].sessions[0].title.as_deref(),
+            Some("the first")
         );
     }
 }

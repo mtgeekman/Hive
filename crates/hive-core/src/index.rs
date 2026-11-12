@@ -196,7 +196,14 @@ impl Index {
             for file in codex::list(codex, &mut problems) {
                 let same = |s: &Session| s.size == file.size && s.modified_ms == file.modified_ms;
                 if let Some(s) = known.get(file.path.as_path()).filter(|s| same(s)) {
-                    codex_sessions.push((*s).clone());
+                    let mut session = (*s).clone();
+                    // Renamed in Codex: its names file changed, its rollout did not (review
+                    // finding 8).
+                    if let Some(name) = names.get(&session.id) {
+                        session.title = Some(name.clone());
+                        session.title_from = TitleFrom::AiTitle;
+                    }
+                    codex_sessions.push(session);
                     continue;
                 }
                 if let Some(c) = known_children
