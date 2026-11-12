@@ -103,10 +103,16 @@ pub fn handle<T>(message: &Value, server: &Server<T>) -> Handled<T> {
     }
 }
 
+/// The longest description Codex takes for a `dynamicTools` namespace, in characters: past it
+/// `thread/start` is refused ("dynamic tool namespace description must be at most 1024
+/// characters", 0.167.2, the user's hand check of 2026-11-12).
+pub const CODEX_DESCRIPTION_MAX: usize = 1024;
+
 /// `server`'s tools as one of Codex's `dynamicTools` namespaces (7b.30, probe c13): the
-/// namespace is the server's name, its description what the server tells the model about itself,
-/// and each tool a function with the schema `tools/list` gives it.
-pub fn codex_namespace<T>(server: &Server<T>) -> Value {
+/// namespace is the server's name, its description what Codex is told about the server (at most
+/// [`CODEX_DESCRIPTION_MAX`]: a server's own instructions may be longer, and say what is true of
+/// a Claude session only), and each tool a function with the schema `tools/list` gives it.
+pub fn codex_namespace<T>(server: &Server<T>, description: &str) -> Value {
     let tools: Vec<Value> = (server.tools)()
         .as_array()
         .into_iter()
@@ -126,7 +132,7 @@ pub fn codex_namespace<T>(server: &Server<T>) -> Value {
     json!({
         "type": "namespace",
         "name": server.name,
-        "description": server.instructions,
+        "description": description,
         "tools": tools,
     })
 }
@@ -212,7 +218,7 @@ mod tests {
     #[test]
     fn a_server_is_one_namespace_of_functions() {
         assert_eq!(
-            codex_namespace(&SERVER),
+            codex_namespace(&SERVER, "What it is."),
             json!({"type": "namespace", "name": "hive-test", "description": "What it is.",
             "tools": [
                 {"type": "function", "name": "list_tabs", "description": "Lists.",
@@ -267,5 +273,24 @@ mod tests {
         let odd = json!({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "audio"}]}});
         let text = codex_answer(&odd)["contentItems"][0]["text"].clone();
         assert!(text.as_str().unwrap().contains("(audio)"), "{text}");
+    }
+
+    /// The user's hand check (2026-11-12): Codex refused a new thread, "dynamic tool namespace
+    /// description must be at most 1024 characters", the project's being 1320. Every namespace
+    /// Hive gives Codex fits, and says what Codex is told of it.
+    #[test]
+    fn every_namespace_codex_is_given_fits_its_limit() {
+        for namespace in [
+            crate::preview_tools::codex_tools(),
+            crate::project_tools::codex_tools(),
+        ] {
+            let description = namespace["description"].as_str().unwrap();
+            assert!(
+                !description.is_empty() && description.chars().count() <= CODEX_DESCRIPTION_MAX,
+                "{}: {} characters",
+                namespace["name"],
+                description.chars().count()
+            );
+        }
     }
 }

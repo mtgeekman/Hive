@@ -43,6 +43,22 @@ const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps
     agent on another model the user keeps (list_agent_models), as a session of its own the user \
     sees in Hive: the first start in a session asks the user on a card.";
 
+/// What Codex is told of the server (7b.30): the instructions are past Codex's limit
+/// ([`host_server::CODEX_DESCRIPTION_MAX`]), and say a session holds both CLAUDE.md files from
+/// its start, which a Claude session does and a Codex one, reading AGENTS.md, does not.
+const CODEX_INSTRUCTIONS: &str = "These tools read and change what the user keeps on this \
+    project in Hive: its notes (Markdown on where the project stands, a wiki link, a repository \
+    link, and the commands the user runs in the project's terminal), this project's CLAUDE.md \
+    and the global one in Hive's editor, and the files of the user's skills and agents. Reading \
+    needs nothing. A change is a proposal: the user sees it beside what it replaces on a card in \
+    Hive, and the call answers once they accept or decline it. An accepted change to a \
+    CLAUDE.md, a skill or an agent goes into Hive's editor unsaved, and only the user's Save \
+    writes the file. Propose the whole new text of the notes, built on what read_notes gave, \
+    short and to the point: where the project stands and what is next. A plugin's skills are \
+    read-only. The agent tools start an agent on another model the user keeps \
+    (list_agent_models), as a session of its own the user sees in Hive: the first start in a \
+    session asks the user on a card.";
+
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProjectTool {
@@ -146,7 +162,7 @@ pub fn handle(message: &Value) -> Handled {
 
 /// The server's tools as a Codex session takes them, one `dynamicTools` namespace (7b.30).
 pub fn codex_tools() -> Value {
-    host_server::codex_namespace(&PROJECT)
+    host_server::codex_namespace(&PROJECT, CODEX_INSTRUCTIONS)
 }
 
 /// Reads a call's arguments, or says what is wrong with them. A proposal is checked as the notes

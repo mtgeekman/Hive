@@ -160,7 +160,8 @@ pub fn handle(message: &Value) -> Handled {
 
 /// The server's tools as a Codex session takes them, one `dynamicTools` namespace (7b.30).
 pub fn codex_tools() -> Value {
-    host_server::codex_namespace(&PREVIEW)
+    // The server's own instructions fit Codex's limit and hold for either engine.
+    host_server::codex_namespace(&PREVIEW, INSTRUCTIONS)
 }
 
 /// Reads a call's tab and arguments, or says what is wrong with them.
