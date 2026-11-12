@@ -3089,3 +3089,14 @@
   font: inherit;
   font-size: 13px;
 }
+
+/* An Active agents tab's status bar (item 263). */
+.agent-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--text-muted);
+}

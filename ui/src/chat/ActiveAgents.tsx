@@ -3,7 +3,9 @@
 // (10 to 30, 15 by default), so the user can watch several and switch between them. Subagents
 // only: Agent runs and forked skills; background shells and Monitors stay in the Focus view. A tab
 // draws what the side job's sheet draws, following its newest row as the chat does. It shares the
-// preview pane's place and width: one side pane at a time.
+// preview pane's place and width: one side pane at a time. Since item 263 (the user's request,
+// 2026-11-11) a bar over the tab's history says when the agent started, how long it has run or
+// ran, and the model it runs on.
 
 import { type CSSProperties, useCallback, useMemo, useState } from "react";
 import { useNow } from "../clock";
@@ -11,7 +13,8 @@ import { AGENTS_RECENT_DEFAULT, PREVIEW_WIDTH_DEFAULT, type SideJob } from "../g
 import { processRuns, useHive } from "../store";
 import { AgentsGrip } from "./PreviewGrip";
 import { sideJobs } from "./RightPanel";
-import { AgentTranscript, SkillSheet } from "./Sheet";
+import { clockTime, span, wholeTime } from "./format";
+import { AgentTranscript, modelOf, SkillSheet } from "./Sheet";
 
 /**
  * The jobs that get a tab: subagents and the skills that forked, or may have (a skill whose result
@@ -25,6 +28,34 @@ export function recentAgents(jobs: SideJob[], nowMs: number, minutes: number): S
     if (job.state === "started") return true;
     return job.ended !== null && nowMs - Date.parse(job.ended) <= minutes * 60_000;
   });
+}
+
+/** How long an agent has run: whole seconds under a minute, as the calls' totals above that. */
+export function elapsed(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  return whole < 60 ? `${whole}s` : span(whole);
+}
+
+const ENDED: Record<string, string> = { done: "Done", failed: "Failed", stopped: "Stopped" };
+
+/**
+ * The bar over an agent's tab (item 263): its start, how long it has run (ticking while it runs)
+ * or ran, and its model, read from the newest reply among its own rows as its sheet's head does.
+ */
+export function AgentStatus({ job, rows }: { job: SideJob; rows: string | null }) {
+  const running = job.state === "started";
+  const now = useNow(running ? 1_000 : 60_000);
+  const model = useHive((s) => (rows ? modelOf(s.sessions[rows]?.items) : null));
+  const started = job.started === null ? null : Date.parse(job.started);
+  const until = running ? now : job.ended === null ? null : Date.parse(job.ended);
+  const ran = started === null || until === null || Number.isNaN(started) || Number.isNaN(until) ? null : elapsed((until - started) / 1000);
+  return (
+    <div className="agent-status mono" role="status" aria-label="Agent status">
+      <span title={job.started ? wholeTime(job.started) : undefined}>Started {clockTime(job.started) ?? "at a time not known"}</span>
+      <span>{running ? `Running ${ran ?? ""}`.trim() : `${ENDED[job.state] ?? job.state}${ran ? ` after ${ran}` : ""}`}</span>
+      <span>{model ?? "Model not known yet"}</span>
+    </div>
+  );
 }
 
 export function ActiveAgents({ session, root }: { session: string; root: string | null }) {
@@ -44,8 +75,10 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
     [history, live, up, now, minutes, closed],
   );
   const shown = jobs.find((job) => job.id === chosen) ?? jobs[0] ?? null;
-  // A tab's body reports the rows its own transcript is kept under; the pane names no model.
-  const noRows = useCallback(() => {}, []);
+  // A tab's body reports the rows its own transcript is kept under, which the bar reads its model
+  // from (item 263).
+  const [rows, setRows] = useState<string | null>(null);
+  const onRows = useCallback((id: string | null) => setRows(id), []);
   return (
     <section className="active-agents" aria-label="Active agents" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
       <AgentsGrip width={width} onDrag={setDragged} />
@@ -69,10 +102,15 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
         <p className="preview-empty">
           No subagent of this session is running or ended in the last {minutes} minutes. One that starts gets a tab here.
         </p>
-      ) : shown.kind === "agent" ? (
-        <AgentTranscript key={shown.id} session={session} job={shown} root={root} onRows={noRows} />
       ) : (
-        <SkillSheet key={shown.id} session={session} job={shown} root={root} onRows={noRows} />
+        <>
+          <AgentStatus job={shown} rows={rows} />
+          {shown.kind === "agent" ? (
+            <AgentTranscript key={shown.id} session={session} job={shown} root={root} onRows={onRows} />
+          ) : (
+            <SkillSheet key={shown.id} session={session} job={shown} root={root} onRows={onRows} />
+          )}
+        </>
       )}
     </section>
   );
