@@ -272,7 +272,7 @@ pub fn tools() -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {
                 "model": {"type": "string", "description": "The id of a model list_agent_models gives."},
                 "task": {"type": "string", "description": "The whole task, self-contained."},
-                "mode": {"type": "string", "enum": ["read_only", "edits", "everything"], "description": "read_only (Read, Glob, Grep, and no MCP server of the user's; the default), edits (also Edit and Write, accepted without asking) or everything (every tool and MCP server; its permission requests ask the user in its tab)."},
+                "mode": {"type": "string", "enum": ["read_only", "edits", "everything"], "description": "read_only (Read, Glob, Grep, and no MCP server, the user's or Hive's; the default), edits (also Edit and Write, accepted without asking; no MCP server) or everything (every tool and MCP server; its permission requests ask the user in its tab)."},
                 "cwd": {"type": "string", "description": "The folder it runs in, at or below this session's; this session's by default."},
                 "wait": wait,
             }, "required": ["model", "task"]},

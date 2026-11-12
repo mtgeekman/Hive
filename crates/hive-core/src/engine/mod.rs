@@ -1491,8 +1491,8 @@ fn spawn_options(
     if let Some(tools) = &target.tools {
         // `--tools` limits the built-in tools only: an agent held to a list (read only, edits)
         // gets no MCP server from the user's config either, whose tools may write (decided with
-        // the user 2026-11-11). Hive's own servers still come, in `initialize` (p37 on 2.1.322:
-        // both `connected`, `source: sdk`, under `--strict-mcp-config`).
+        // the user 2026-11-11). The owner serves such an agent none of Hive's own servers either
+        // (`hosted`; 7b.27 review finding 6).
         options.extra_args.extend([
             "--tools".to_owned(),
             tools.clone(),

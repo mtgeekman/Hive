@@ -568,7 +568,10 @@ impl Owner {
             &entry.target.cwd,
         )));
         entry.live.claude_md_at = self.editors.clone().map(|e| (entry.target.cwd.clone(), e));
-        let mut effects = entry.live.spawned(pid, self.config.host_tools, now);
+        let mut effects =
+            entry
+                .live
+                .spawned(pid, hosted(self.config.host_tools, &entry.target), now);
         effects.extend(
             std::mem::take(&mut entry.held)
                 .into_iter()
@@ -1090,6 +1093,14 @@ impl Owner {
     }
 }
 
+/// Whether a process started on `target` is served Hive's own tools (the preview's and the
+/// project's), as the engine is configured. An agent held to a tool list (read only, edits) is
+/// served none: the preview's clicks, typing and scripts, and the proposal cards, are not read
+/// only (7b.27 review finding 6).
+fn hosted(host_tools: bool, target: &Target) -> bool {
+    host_tools && target.tools.is_none()
+}
+
 /// Phase 7b.27, item 264, in the owner: a session's agent calls once allowed. The agent runs on
 /// fake-claude replaying p10 (2.1.322); the parent session runs no process, so its answers wait in
 /// its held lines, where the tests read them.
@@ -1404,6 +1415,23 @@ mod agent_tests {
 
     /// Review finding 5: two waits on one agent are both answered; the second took the first's
     /// place, and the first call hung.
+    /// Review finding 6: a read-only or edits agent is served none of Hive's own tools either, whose
+    /// preview clicks, typing and scripts, and proposal cards, are not read only; one with every
+    /// tool has them, and a session on the user's login keeps them.
+    #[test]
+    fn a_limited_agent_is_served_none_of_hives_tools() {
+        let mut target = rig().owner.entries["parent"].target.clone();
+        assert!(hosted(true, &target), "a session");
+        assert!(!hosted(false, &target), "an engine with none");
+        target.agent_of = Some("parent".into());
+        target.tools = AgentMode::ReadOnly.tools().map(str::to_owned);
+        assert!(!hosted(true, &target), "read only");
+        target.tools = AgentMode::Edits.tools().map(str::to_owned);
+        assert!(!hosted(true, &target), "edits");
+        target.tools = AgentMode::Everything.tools().map(str::to_owned);
+        assert!(hosted(true, &target), "every tool");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn two_waits_on_one_agent_are_both_answered() {
         let mut r = rig();
