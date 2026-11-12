@@ -134,18 +134,19 @@ pub struct Turn {
     pub duration_ms: Option<u64>,
 }
 
+/// Token counts: camelCase in the live stream, snake_case in a rollout's `token_count` line.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenCounts {
-    #[serde(default)]
+    #[serde(default, alias = "total_tokens")]
     pub total_tokens: u64,
-    #[serde(default)]
+    #[serde(default, alias = "input_tokens")]
     pub input_tokens: u64,
-    #[serde(default)]
+    #[serde(default, alias = "cached_input_tokens")]
     pub cached_input_tokens: u64,
-    #[serde(default)]
+    #[serde(default, alias = "output_tokens")]
     pub output_tokens: u64,
-    #[serde(default)]
+    #[serde(default, alias = "reasoning_output_tokens")]
     pub reasoning_output_tokens: u64,
 }
 
@@ -182,6 +183,25 @@ pub enum ThreadItem {
         output: Option<String>,
         exit_code: Option<i64>,
     },
+    /// A patch: files added, deleted or changed (7b.28).
+    FileChange {
+        id: String,
+        changes: Vec<FileChange>,
+        status: Option<String>,
+    },
+    /// The model's reasoning: its summary parts, which may be empty (7b.28).
+    Reasoning { id: String, summary: Vec<String> },
+    /// A subagent tool call (7b.28): `spawnAgent`, `wait`, `sendInput`..., naming the child
+    /// threads it reaches.
+    CollabAgentToolCall {
+        id: String,
+        /// As the live stream spells it (`spawnAgent`); the rollout's `spawn_agent` is read so.
+        tool: String,
+        status: Option<String>,
+        receiver_thread_ids: Vec<String>,
+        prompt: Option<String>,
+        model: Option<String>,
+    },
     Other {
         kind: String,
         id: Option<String>,
@@ -189,13 +209,122 @@ pub enum ThreadItem {
     },
 }
 
+/// One file of a [`ThreadItem::FileChange`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: String,
+    /// `add`, `delete` or `update`, as written.
+    pub kind: String,
+    /// The diff, or an added file's whole text.
+    pub diff: String,
+}
+
 impl ThreadItem {
     pub fn id(&self) -> Option<&str> {
         match self {
             ThreadItem::UserMessage { id, .. }
             | ThreadItem::AgentMessage { id, .. }
-            | ThreadItem::CommandExecution { id, .. } => Some(id),
+            | ThreadItem::CommandExecution { id, .. }
+            | ThreadItem::FileChange { id, .. }
+            | ThreadItem::Reasoning { id, .. }
+            | ThreadItem::CollabAgentToolCall { id, .. } => Some(id),
             ThreadItem::Other { id, .. } => id.as_deref(),
+        }
+    }
+
+    /// An item as a rollout file keeps it (an `event_msg` `item_completed` line's `item`): the
+    /// same item ids as the live stream, but PascalCase types and snake_case fields, a command as
+    /// its argument list, a folder as a `file://` address and the changes as a map by path (as
+    /// recorded on 0.167.2, `fixtures/codex-0.167.2/rollout`).
+    pub fn read_rollout(raw: &Value) -> ThreadItem {
+        let s = |key: &str| raw.get(key).and_then(Value::as_str).map(str::to_owned);
+        let kind = s("type").unwrap_or_default();
+        let id = s("id");
+        let other = || ThreadItem::Other {
+            kind: kind.clone(),
+            id: id.clone(),
+            raw: raw.clone(),
+        };
+        let Some(id_text) = id.clone() else {
+            return other();
+        };
+        let texts = |key: &str| -> Vec<String> {
+            raw.get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|p| {
+                    p.as_str()
+                        .or_else(|| p.get("text").and_then(Value::as_str))
+                        .map(str::to_owned)
+                })
+                .collect()
+        };
+        match kind.as_str() {
+            "UserMessage" => ThreadItem::UserMessage {
+                id: id_text,
+                text: texts("content").join("\n"),
+            },
+            "AgentMessage" => ThreadItem::AgentMessage {
+                id: id_text,
+                text: texts("content").join(""),
+                phase: s("phase"),
+            },
+            "CommandExecution" => {
+                let command = match raw.get("command") {
+                    Some(Value::Array(args)) => Some(command_line(args)),
+                    Some(Value::String(c)) => Some(c.clone()),
+                    _ => None,
+                };
+                match command {
+                    Some(command) => ThreadItem::CommandExecution {
+                        id: id_text,
+                        command,
+                        cwd: s("cwd").map(|c| folder_of(&c)),
+                        status: s("status"),
+                        output: s("aggregated_output"),
+                        exit_code: raw.get("exit_code").and_then(Value::as_i64),
+                    },
+                    None => other(),
+                }
+            }
+            "FileChange" => match raw.get("changes").and_then(Value::as_object) {
+                Some(by_path) => ThreadItem::FileChange {
+                    id: id_text,
+                    changes: by_path
+                        .iter()
+                        .map(|(path, change)| {
+                            let field = |k: &str| change.get(k).and_then(Value::as_str);
+                            FileChange {
+                                path: path.clone(),
+                                kind: field("type").unwrap_or_default().to_owned(),
+                                diff: field("unified_diff")
+                                    .or_else(|| field("content"))
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                            }
+                        })
+                        .collect(),
+                    status: s("status"),
+                },
+                None => other(),
+            },
+            "Reasoning" => ThreadItem::Reasoning {
+                id: id_text,
+                summary: texts("summary_text"),
+            },
+            "CollabAgentToolCall" => match s("tool") {
+                Some(tool) => ThreadItem::CollabAgentToolCall {
+                    id: id_text,
+                    tool: camel(&tool),
+                    status: s("status").map(|st| camel(&st)),
+                    receiver_thread_ids: texts("receiver_thread_ids"),
+                    prompt: s("prompt"),
+                    model: s("model"),
+                },
+                None => other(),
+            },
+            _ => other(),
         }
     }
 
@@ -242,10 +371,130 @@ impl ThreadItem {
                 },
                 None => other(),
             },
+            "fileChange" => match raw.get("changes").and_then(Value::as_array) {
+                Some(list) => ThreadItem::FileChange {
+                    id: id_text,
+                    changes: list
+                        .iter()
+                        .map(|change| {
+                            let field = |k: &str| change.get(k).and_then(Value::as_str);
+                            FileChange {
+                                path: field("path").unwrap_or_default().to_owned(),
+                                kind: change
+                                    .pointer("/kind/type")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                diff: field("diff").unwrap_or_default().to_owned(),
+                            }
+                        })
+                        .collect(),
+                    status: s("status"),
+                },
+                None => other(),
+            },
+            "reasoning" => ThreadItem::Reasoning {
+                id: id_text,
+                summary: raw
+                    .get("summary")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect(),
+            },
+            "collabAgentToolCall" => match s("tool") {
+                Some(tool) => ThreadItem::CollabAgentToolCall {
+                    id: id_text,
+                    tool,
+                    status: s("status"),
+                    receiver_thread_ids: raw
+                        .get("receiverThreadIds")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|t| t.as_str().map(str::to_owned))
+                        .collect(),
+                    prompt: s("prompt"),
+                    model: s("model"),
+                },
+                None => other(),
+            },
             _ => other(),
         }
     }
 }
+
+/// A command's argument list as one line, an argument with a space or a quote in double quotes.
+fn command_line(args: &[Value]) -> String {
+    args.iter()
+        .filter_map(Value::as_str)
+        .map(|a| {
+            if a.is_empty() || a.contains([' ', '"', '\t']) {
+                format!("\"{}\"", a.replace('"', "\\\""))
+            } else {
+                a.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A folder as Codex's rollout writes it (`file:///E:/p`, `%20` for a space), as a path
+/// (`E:/p`); a path stays.
+fn folder_of(cwd: &str) -> String {
+    let Some(rest) = cwd.strip_prefix("file:///") else {
+        return cwd.to_owned();
+    };
+    let decoded = percent_decoded(rest);
+    // A Windows drive (`E:/p`) keeps no leading slash; elsewhere the path is absolute.
+    if decoded.as_bytes().get(1) == Some(&b':') {
+        decoded
+    } else {
+        format!("/{decoded}")
+    }
+}
+
+fn percent_decoded(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%'
+            && let (Some(Some(hi)), Some(Some(lo))) = (
+                bytes.get(i + 1).map(|b| hex(*b)),
+                bytes.get(i + 2).map(|b| hex(*b)),
+            )
+        {
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `spawn_agent` as `spawnAgent`.
+fn camel(snake: &str) -> String {
+    let mut out = String::with_capacity(snake.len());
+    let mut up = false;
+    for c in snake.chars() {
+        if c == '_' {
+            up = true;
+        } else if up {
+            out.extend(c.to_uppercase());
+            up = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub mod rollout;
 
 /// A request of the server's.
 #[derive(Debug, Clone, PartialEq)]
@@ -575,6 +824,66 @@ mod tests {
         };
         assert!(matches!(item, ThreadItem::Other { ref kind, .. } if kind == "webSearch"));
         assert_eq!(item.id(), Some("w1"));
+    }
+
+    /// 7b.28: the live shapes of a file change, a reasoning item and a subagent call, as
+    /// recorded in c05 and c07.
+    #[test]
+    fn a_file_change_reasoning_and_a_subagent_call_read_live() {
+        let item = |line: &str| match parse(line) {
+            Message::Notification(Notification::ItemCompleted { item, .. }) => item,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            item(
+                r#"{"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"fileChange","id":"exec-1","changes":[{"path":"E:\\p\\c05.txt","kind":{"type":"add"},"diff":"hive\n"}],"status":"completed"}}}"#
+            ),
+            ThreadItem::FileChange {
+                id: "exec-1".into(),
+                changes: vec![FileChange {
+                    path: "E:\\p\\c05.txt".into(),
+                    kind: "add".into(),
+                    diff: "hive\n".into()
+                }],
+                status: Some("completed".into()),
+            }
+        );
+        assert_eq!(
+            item(
+                r#"{"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"reasoning","id":"rs_1","summary":["Thinking"],"content":[]}}}"#
+            ),
+            ThreadItem::Reasoning {
+                id: "rs_1".into(),
+                summary: vec!["Thinking".into()]
+            }
+        );
+        assert_eq!(
+            item(
+                r#"{"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"collabAgentToolCall","id":"exec-2","tool":"spawnAgent","status":"completed","senderThreadId":"t","receiverThreadIds":["c1"],"prompt":"Reply ok","model":"gpt-5.6-luna","agentsStates":{}}}}"#
+            ),
+            ThreadItem::CollabAgentToolCall {
+                id: "exec-2".into(),
+                tool: "spawnAgent".into(),
+                status: Some("completed".into()),
+                receiver_thread_ids: vec!["c1".into()],
+                prompt: Some("Reply ok".into()),
+                model: Some("gpt-5.6-luna".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_rollout_folder_reads_as_a_path() {
+        assert_eq!(folder_of("file:///E:/My%20Project"), "E:/My Project");
+        assert_eq!(folder_of("file:///home/me/p"), "/home/me/p");
+        assert_eq!(folder_of("E:\\p"), "E:\\p");
+        assert_eq!(
+            folder_of("file:///E:/100%"),
+            "E:/100%",
+            "a bare percent stays"
+        );
+        assert_eq!(camel("spawn_agent"), "spawnAgent");
+        assert_eq!(camel("completed"), "completed");
     }
 
     #[test]
