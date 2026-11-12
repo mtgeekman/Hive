@@ -1,0 +1,15 @@
+[package]
+name = "fake-codex"
+description = "Replays a recorded `codex app-server` session, so tests never need the real Codex CLI."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# preserve_order keeps each recorded message's key order on replay, as the CLI wrote it.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[lints]
+workspace = true

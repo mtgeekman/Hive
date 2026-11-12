@@ -170,6 +170,8 @@ pub struct ChildEvent {
 pub enum ChildEventKind {
     /// One stdout line.
     Event(Event),
+    /// One stdout line of a `codex app-server` child (Phase 7b.27).
+    Codex(crate::codex::Message),
     /// The next `Event` was read only after this many lone-surrogate escapes in its line were
     /// replaced (see [`crate::json`]).
     Repaired(usize),
@@ -224,9 +226,20 @@ impl Driver {
     /// Starts a child. An error means it is not running.
     pub fn spawn(&mut self, options: &SpawnOptions) -> io::Result<Child> {
         let mut cmd = command(&options.program, &options.env);
-        cmd.args(options.args())
-            .current_dir(&options.cwd)
-            .stdin(Stdio::piped())
+        cmd.args(options.args()).current_dir(&options.cwd);
+        self.run(cmd, Lines::Claude)
+    }
+
+    /// Starts a `codex app-server` child (Phase 7b.27), in its own process tree as a `claude`
+    /// child is, its lines read as [`crate::codex::Message`]s.
+    pub fn spawn_codex(&mut self, options: &CodexSpawn) -> io::Result<Child> {
+        let mut cmd = command(&options.program, &options.env);
+        cmd.args(options.args()).current_dir(&options.cwd);
+        self.run(cmd, Lines::Codex)
+    }
+
+    fn run(&mut self, mut cmd: Command, kind: Lines) -> io::Result<Child> {
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let (mut process, tree, pid) = start(cmd)?;
@@ -253,6 +266,7 @@ impl Driver {
             answers,
             exit_seen,
             READER_GRACE,
+            kind,
         ));
         let stderr = tokio::spawn(read_stderr(stderr));
         tokio::spawn(supervise(Supervised {
@@ -272,6 +286,46 @@ impl Driver {
             input: Some(input),
             kill,
         })
+    }
+}
+
+/// How a child's stdout lines read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lines {
+    /// stream-json events, some of whose control requests are answered automatically.
+    Claude,
+    /// `codex app-server`'s JSON-RPC, every request of which Hive's owner answers.
+    Codex,
+}
+
+/// How to start a `codex app-server` child (Phase 7b.27): the program, its folder, its
+/// environment, and the session's settings as `-c key=value` overrides, never written to
+/// Codex's config (the spec's pillar 1 amendment of 2026-11-11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexSpawn {
+    pub program: OsString,
+    pub cwd: PathBuf,
+    pub env: Vec<(OsString, OsString)>,
+    /// Each a `key=value` for `-c`, the value TOML.
+    pub config: Vec<String>,
+}
+
+impl CodexSpawn {
+    pub fn new(program: impl Into<OsString>, cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+            cwd: cwd.into(),
+            env: Vec::new(),
+            config: Vec::new(),
+        }
+    }
+
+    pub fn args(&self) -> Vec<String> {
+        let mut args = vec!["app-server".to_owned()];
+        for setting in &self.config {
+            args.extend(["-c".to_owned(), setting.clone()]);
+        }
+        args
     }
 }
 
@@ -379,6 +433,12 @@ impl Child {
         input.send(message.to_line()).map_err(|_| Closed)
     }
 
+    /// Queues one line for a `codex app-server` child's stdin; never waits.
+    pub fn send_codex(&self, message: &crate::codex::Outbound) -> Result<(), Closed> {
+        let input = self.input.as_ref().ok_or(Closed)?;
+        input.send(message.to_line()).map_err(|_| Closed)
+    }
+
     /// Closes stdin once the queued lines are written. The CLI exits when it sees that.
     pub fn close_stdin(&mut self) {
         self.input = None;
@@ -442,6 +502,7 @@ async fn read_stdout<R: AsyncRead + Unpin>(
     answers: mpsc::UnboundedSender<String>,
     mut exited: oneshot::Receiver<()>,
     grace_after_exit: Duration,
+    kind: Lines,
 ) -> Option<String> {
     let mut lines = LineReader::new(BufReader::with_capacity(64 * 1024, stdout), MAX_LINE);
     let mut grace: Option<Duration> = None;
@@ -472,6 +533,12 @@ async fn read_stdout<R: AsyncRead + Unpin>(
             }
         };
         let kind = match read {
+            Ok(Line::Complete) if kind == Lines::Codex => {
+                let Some(message) = decode_codex(lines.line()) else {
+                    continue;
+                };
+                ChildEventKind::Codex(message)
+            }
             Ok(Line::Complete) => {
                 let Some((event, repaired)) = decode(lines.line()) else {
                     continue;
@@ -517,6 +584,21 @@ fn decode(bytes: &[u8]) -> Option<(Event, usize)> {
             },
             0,
         ),
+    })
+}
+
+/// One stdout line of a Codex child as a message; `None` for a blank line.
+fn decode_codex(bytes: &[u8]) -> Option<crate::codex::Message> {
+    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return None;
+    }
+    Some(match std::str::from_utf8(bytes) {
+        Ok(line) => crate::codex::parse(line),
+        Err(e) => crate::codex::Message::Unreadable {
+            line: String::from_utf8_lossy(bytes).into_owned(),
+            why: format!("not UTF-8: {e}"),
+        },
     })
 }
 
@@ -717,7 +799,15 @@ mod tests {
         exited.send(()).unwrap();
         let grace = Duration::from_millis(200);
         let started = Instant::now();
-        let reading = read_stdout(ChildId(1), stdout, events, answers, exit_seen, grace);
+        let reading = read_stdout(
+            ChildId(1),
+            stdout,
+            events,
+            answers,
+            exit_seen,
+            grace,
+            Lines::Claude,
+        );
         let problem = tokio::time::timeout(Duration::from_secs(10), reading)
             .await
             .expect("the reader never stopped");
@@ -748,7 +838,15 @@ mod tests {
             }
         });
         let grace = Duration::from_millis(400);
-        let reading = read_stdout(ChildId(1), stdout, events, answers, exit_seen, grace);
+        let reading = read_stdout(
+            ChildId(1),
+            stdout,
+            events,
+            answers,
+            exit_seen,
+            grace,
+            Lines::Claude,
+        );
         let problem = tokio::time::timeout(Duration::from_secs(10), reading)
             .await
             .expect("the reader never stopped");
@@ -769,8 +867,16 @@ mod tests {
         let (events, mut received) = mpsc::channel(8);
         let (answers, _answers) = mpsc::unbounded_channel();
         let (_exited, exit_seen) = oneshot::channel();
-        let problem =
-            read_stdout(ChildId(1), stdout, events, answers, exit_seen, READER_GRACE).await;
+        let problem = read_stdout(
+            ChildId(1),
+            stdout,
+            events,
+            answers,
+            exit_seen,
+            READER_GRACE,
+            Lines::Claude,
+        )
+        .await;
         assert_eq!(problem, None);
         let mut kinds = Vec::new();
         while let Ok(event) = received.try_recv() {

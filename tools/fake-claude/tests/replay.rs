@@ -89,7 +89,15 @@ fn recorded_output(rows: &[(String, Value)]) -> Vec<Value> {
 fn every_fixture_process_replays_its_recorded_output() {
     let mut replayed = 0;
     for version_dir in std::fs::read_dir(fixtures_root()).unwrap() {
-        let stream_dir = version_dir.unwrap().path().join("stream");
+        let version_dir = version_dir.unwrap().path();
+        // Claude Code's recordings only: `codex-*` is fake-codex's (Phase 7b.27).
+        if !version_dir
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("cli-"))
+        {
+            continue;
+        }
+        let stream_dir = version_dir.join("stream");
         for entry in std::fs::read_dir(&stream_dir).unwrap() {
             let path = entry.unwrap().path();
             for proc in procs_in(&path) {

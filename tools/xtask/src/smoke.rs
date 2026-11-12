@@ -731,6 +731,9 @@ impl Session {
                     self.unknown.push(format!("a {len}-byte line, skipped"));
                 }
                 ChildEventKind::Repaired(n) => self.unknown.push(repaired(n)),
+                ChildEventKind::Codex(_) => {
+                    self.unknown.push("a Codex line from a claude child".into())
+                }
                 ChildEventKind::ReadError(e) => return Err(format!("reading stdout failed: {e}")),
                 ChildEventKind::Exited(exit) => {
                     return Err(format!(
@@ -867,6 +870,9 @@ impl Session {
                     self.unknown.push(format!("a {len}-byte line, skipped"));
                 }
                 ChildEventKind::Repaired(n) => self.unknown.push(repaired(n)),
+                ChildEventKind::Codex(_) => {
+                    self.unknown.push("a Codex line from a claude child".into())
+                }
                 ChildEventKind::ReadError(e) => return Err(format!("reading stdout failed: {e}")),
             }
         };

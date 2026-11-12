@@ -951,6 +951,12 @@ impl Owner {
                 let effects = entry.live.on_event(line, now);
                 self.apply(&session, effects);
             }
+            ChildEventKind::Codex(_) => {
+                // The owner starts no Codex child before 7b.28 routes them; a line from one is said.
+                entry.live.state.notice =
+                    Some("A Codex line reached a Claude session; Hive skipped it.".into());
+                entry.live.changed = true;
+            }
             ChildEventKind::Exited(exit) => {
                 self.children.remove(&event.child);
                 if let Some(child) = entry.child.take() {

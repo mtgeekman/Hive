@@ -7,6 +7,7 @@
 
 pub mod auth;
 pub mod child_env;
+pub mod codex;
 pub mod control;
 pub mod driver;
 pub mod event;
