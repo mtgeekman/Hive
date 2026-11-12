@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { AgentStatus, elapsed } from "./chat/ActiveAgents";
+import { Composer } from "./chat/Composer";
 import { createFake, type Fake } from "./fake";
 import type { SideJob } from "./generated/core";
 import { setIpc } from "./ipc";
@@ -150,5 +151,19 @@ describe("item 264: agents a session starts on another model", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Open Qwen on llama, / }));
     await vi.waitFor(() => expect(useHive.getState().view).toMatchObject({ kind: "session", session: "cinder-s1" }));
     expect(useHive.getState().sheet).toBeNull();
+  });
+});
+
+describe("the user's report, 2026-11-11: no Auto mode on a local server", () => {
+  test("a session on a server is not offered Auto, and one kept in it shows the default", () => {
+    const QWEN = { id: "qwen", name: "Qwen on llama", url: "http://localhost:8080", model: "qwen3-coder", context: 262144 };
+    act(() => useHive.setState({ settings: { ...fake.settingsState, localServers: [QWEN], localSessions: { onqwen: "qwen" } }, choices: { onqwen: { model: null, effort: null, mode: "auto" } } }));
+    render(<Composer session="onqwen" />);
+    const modes = screen.getByRole<HTMLSelectElement>("combobox", { name: "Permission mode" });
+    expect([...modes.options].map((o) => o.value)).not.toContain("auto");
+    expect(modes.value).toBe("default");
+    cleanup();
+    render(<Composer session="claude" />);
+    expect([...screen.getByRole<HTMLSelectElement>("combobox", { name: "Permission mode" }).options].map((o) => o.value)).toContain("auto");
   });
 });

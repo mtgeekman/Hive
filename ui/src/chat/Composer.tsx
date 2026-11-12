@@ -480,13 +480,18 @@ export function Composer({ session }: { session: string }) {
   const fresh = draft?.start.kind === "new";
   const server = sessionServer(servers, fresh, choices?.local ?? null, live?.local ?? recordedServer, live?.model ?? facts?.model ?? placedModel);
   const model = server ? localChoice(server.id) : (choices?.model ?? "");
+  // Auto mode's safety check does not run on a local server (the user's report, 2026-11-11), so a
+  // session on one is not offered it; core never starts one in it either.
+  const modes = server ? MODES.filter((m) => m.value !== "auto") : MODES;
   const claudeModels = models.map((m) => (
     <option key={m.value} value={m.value}>
       {m.label}
     </option>
   ));
   // Unpicked and asleep, the mode the transcript last recorded, which a resume starts in (item 210).
-  const mode = choices?.mode ?? live?.mode ?? recordedMode(facts?.mode) ?? "default";
+  const asked = choices?.mode ?? live?.mode ?? recordedMode(facts?.mode) ?? "default";
+  // On a local server Auto is never what runs: core starts the session in the default mode.
+  const mode = server && asked === "auto" ? "default" : asked;
   // A running process's level as Hive knows it: the one it started with or set, or one read back
   // after a typed /effort; asleep, the one chosen for the next start. Nothing is read just to
   // show it (decided 2026-10-23: the live bench replays a recording exactly), so a process left
@@ -698,7 +703,7 @@ export function Composer({ session }: { session: string }) {
                 disabled={!allowed}
                 onChange={(e) => setMode(session, e.target.value)}
               >
-                {MODES.map((m) => (
+                {modes.map((m) => (
                   <option key={m.value} value={m.value}>
                     {m.label}
                   </option>

@@ -52,6 +52,10 @@ pub struct Aimed {
     pub opened: Option<TabsView>,
 }
 
+/// The permission mode a local session never starts in: its safety check needs Anthropic's
+/// models.
+pub const AUTO_MODE: &str = "auto";
+
 /// What [`State::for_engine`] holds.
 pub struct ForEngine {
     open_sites: std::collections::BTreeSet<String>,
@@ -2114,6 +2118,12 @@ impl Window {
         target.local = Some(server.id.clone());
         target.model = Some(server.model.clone());
         target.local_env = crate::local::LocalEnv::for_server(&server, key);
+        // Auto mode's safety check does not run on a local server, so every action it would
+        // check is denied (the user's report, 2026-11-11): a local session never starts in it,
+        // whatever the Settings default or the transcript's last mode says.
+        if target.mode.as_deref() == Some(AUTO_MODE) {
+            target.mode = None;
+        }
         Ok(target)
     }
 
