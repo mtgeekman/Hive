@@ -1,0 +1,53 @@
+{
+  "description": "Codex 0.167.2: Hive's tools as dynamicTools (7b.30). initialize opts into the experimental API, thread/start names one namespace holding one tool, and the turn calls it: Codex asks item/tool/call and the recorder answers with text. A second process resumes the thread (thread/resume takes no dynamicTools) and asks for the tool again, which shows whether a resumed thread keeps its tools.",
+  "steps": [
+    {
+      "kind": "answers",
+      "answers": {
+        "item/tool/call": {
+          "contentItems": [
+            {
+              "type": "inputText",
+              "text": "Tab 1 (shown): Hive docs, http://localhost:5173/"
+            }
+          ],
+          "success": true
+        }
+      }
+    },
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}, "capabilities": {"experimentalApi": true, "requestAttestation": false}}},
+    {"kind": "notify", "method": "initialized"},
+    {
+      "method": "thread/start",
+      "params": {
+        "model": "gpt-5.6-luna",
+        "approvalPolicy": "untrusted",
+        "sandbox": "read-only",
+        "dynamicTools": [
+          {
+            "type": "namespace",
+            "name": "hive-preview",
+            "description": "The preview pane beside this session in Hive.",
+            "tools": [
+              {
+                "type": "function",
+                "name": "list_tabs",
+                "description": "Lists the preview pane's tabs: each tab's number, title and address, and which one the user sees.",
+                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+              }
+            ]
+          }
+        ]
+      },
+      "keep": {"thread": "result.thread.id"}
+    },
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Call the list_tabs tool, then reply with just the title of the first tab."}]}},
+    {"kind": "turn", "timeout": 240},
+    {"kind": "restart"},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}, "capabilities": {"experimentalApi": true, "requestAttestation": false}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/resume", "params": {"threadId": "$thread", "model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Call the list_tabs tool again, then reply with just the address of the first tab. If you have no such tool now, reply with: no tool."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}
