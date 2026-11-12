@@ -453,6 +453,8 @@ export type HiveStore = {
   sidePane: Record<string, SidePane>;
   /** Opens or closes the active agents pane in the project in view. */
   setActiveAgentsOpen(open: boolean): void;
+  /** Opens or closes the git pane beside the shown project's chat (item 265). */
+  setGitOpen(open: boolean): void;
   /** A Commands quick menu is open (item 241): it takes Esc before the terminal's close question. */
   quickMenu: boolean;
   setQuickMenu(open: boolean): void;
@@ -534,12 +536,6 @@ export type HiveStore = {
    * only. Each other place's is in `kept`.
    */
   dockOpen: boolean;
-  /** The git pane beside a project's terminal (item 255) is folded to its strip, by project, for the run; shown at first. */
-  gitHidden: Record<string, boolean>;
-  setGitHidden(project: string, hidden: boolean): void;
-  /** The git pane's width in pixels, one for all projects, for the run. */
-  gitWidth: number;
-  setGitWidth(width: number): void;
   /** What each place the user left keeps open, by `placeOf`, for the run (items 190, 193). */
   kept: Record<string, Kept>;
   dockHeight: number;
@@ -975,12 +971,9 @@ const previewShown = new Map<string, string>();
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
 /** The git pane's width (item 255): its default, and the least and most a drag gives it. */
-export const GIT_WIDTH_DEFAULT = 460;
-export const GIT_WIDTH_MIN = 320;
-export const GIT_WIDTH_MAX = 1200;
 
 /** A pane beside a project's sessions (see `sidePane`). */
-export type SidePane = "preview" | "agents";
+export type SidePane = "preview" | "agents" | "git";
 
 /** `sidePane` with `project`'s set to `pane`, or taken away for `null`. */
 function withPane(panes: Record<string, SidePane>, project: string, pane: SidePane | null): Record<string, SidePane> {
@@ -999,6 +992,11 @@ export function previewIsOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean 
 /** Whether the active agents pane is open beside the session in view, as its project keeps it. */
 export function agentsPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean {
   return s.view.kind === "session" && s.sidePane[s.view.project] === "agents";
+}
+
+/** The git pane is open beside the shown project's chat (item 265). */
+export function gitPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean {
+  return s.view.kind === "session" && s.sidePane[s.view.project] === "git";
 }
 
 export function previewCovered(s: HiveStore): boolean {
@@ -1814,6 +1812,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (open) set({ sidePane: withPane(panes, view.project, "agents") });
       else if (panes[view.project] === "agents") set({ sidePane: withPane(panes, view.project, null) });
     },
+    setGitOpen(open) {
+      const view = get().view;
+      if (view.kind !== "session") return;
+      const panes = get().sidePane;
+      // One side pane at a time, as the others (item 265).
+      if (open) set({ sidePane: withPane(panes, view.project, "git") });
+      else if (panes[view.project] === "git") set({ sidePane: withPane(panes, view.project, null) });
+    },
     previewTabs: {},
     previewTitles: {},
     linkMenu: null,
@@ -1959,14 +1965,6 @@ export const useHive = create<HiveStore>()((set, get) => {
       });
     },
     dockOpen: false,
-    gitHidden: {},
-    setGitHidden(project, hidden) {
-      if ((get().gitHidden[project] ?? false) !== hidden) set({ gitHidden: { ...get().gitHidden, [project]: hidden } });
-    },
-    gitWidth: GIT_WIDTH_DEFAULT,
-    setGitWidth(width) {
-      set({ gitWidth: Math.round(Math.min(GIT_WIDTH_MAX, Math.max(GIT_WIDTH_MIN, width))) });
-    },
     kept: {},
     dockHeight: DOCK_HEIGHT,
     terminalAsked: 0,

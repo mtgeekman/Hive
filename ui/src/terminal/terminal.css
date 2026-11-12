@@ -306,21 +306,29 @@
 }
 
 /* The git pane (item 255, mock-up 2026-11-11). */
-.git-grip {
-  flex: 0 0 5px;
-  background: var(--edge);
-  cursor: col-resize;
+/* The room beside the chat (item 265): at the preview's width, as the agents pane is. */
+.git-room {
+  position: relative;
+  flex: 0 1 max(var(--preview-min), var(--preview-width));
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--hairline);
+  background: var(--panel);
 }
 
-.git-grip:hover,
-.git-grip:focus-visible {
-  background: var(--blue);
-  outline: none;
+.chat-view:has(.git-room) .chat-main {
+  flex: 1 1 var(--chat-min);
+  min-width: var(--chat-min);
+}
+
+.chat-view:has(.git-room) .right-panel:not(.folded) {
+  flex: 0 0 320px;
 }
 
 .git-pane {
-  flex: 0 0 auto;
-  max-width: 70%;
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -802,53 +810,6 @@
 
 .git-text {
   white-space: pre;
-}
-
-/* Folded: a strip that still says the branch and how much changed. */
-.git-strip {
-  flex: 0 0 40px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding-top: 6px;
-  border-left: 1px solid var(--edge);
-  background: var(--panel);
-}
-
-.git-strip-open {
-  position: relative;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--edge);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 15px;
-  cursor: pointer;
-}
-
-.git-badge {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  box-sizing: border-box;
-  border-radius: 9px;
-  background: var(--honey);
-  color: var(--honey-ink);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 18px;
-}
-
-.git-strip-where {
-  writing-mode: vertical-rl;
-  color: var(--text-muted);
-  font-size: 12px;
 }
 
 /* The Tags tab (2026-11-11). */

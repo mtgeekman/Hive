@@ -66,6 +66,22 @@ export function AgentsGrip({ width, onDrag }: { width: number; onDrag: (share: n
   );
 }
 
+/** The git pane's divider (item 265): the room's width, which it shares with the preview. */
+export function GitGrip({ width, onDrag }: { width: number; onDrag: (share: number | null) => void }) {
+  const setPreviewWidth = useHive((s) => s.setPreviewWidth);
+  return (
+    <PaneGrip
+      pane=".git-room"
+      label="Git pane width"
+      tip="Drag to resize the git pane; double-click for its default width"
+      least={PANE_MIN}
+      width={width}
+      onDrag={onDrag}
+      keep={setPreviewWidth}
+    />
+  );
+}
+
 /** The CLAUDE.md pane's least width: its toolbar's room. The stylesheet has it too. */
 const CLAUDE_MD_MIN = 380;
 

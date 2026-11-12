@@ -1,13 +1,13 @@
 // The chat header's More menu (Phase 7b.24, item 248, decided 2026-11-07). At 1500 px with a pane
 // beside the chat the header is about 600 px wide, and its buttons need about 760, so they fell
 // under the project's name and still ran past the edge (measured in the real layout). When the
-// buttons do not fit beside the name, Wiki, Repo, Agent Instructions, Active agents, Preview and
+// buttons do not fit beside the name, Wiki, Repo, Agent Instructions, Active agents, Git (7b.28), Preview and
 // Focus project go into More; Notes, Commands and Back stay. A wide header shows them all, as before.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useInstructions } from "../chrome/Instructions";
 import { Tip } from "../chrome/Tip";
-import { agentsPaneOpen, previewIsOpen, useHive } from "../store";
+import { agentsPaneOpen, gitPaneOpen, previewIsOpen, useHive } from "../store";
 
 /** What the header keeps beside its buttons: its padding, the hex, two gaps and a short name. */
 export const TITLE_ROOM = 48 + 26 + 2 * 16 + 120;
@@ -73,6 +73,7 @@ export function HeaderMore({ project, canFocus }: { project: string; canFocus: b
   const repo = useHive((s) => s.notes?.[project]?.repo ?? null);
   const previewOpen = useHive(previewIsOpen);
   const activeAgentsOpen = useHive(agentsPaneOpen);
+  const gitOpen = useHive(gitPaneOpen);
   const instructions = useInstructions(project);
   const setQuickMenu = useHive((s) => s.setQuickMenu);
   const [open, setOpen] = useState(false);
@@ -136,6 +137,9 @@ export function HeaderMore({ project, canFocus }: { project: string; canFocus: b
           </button>
           <button type="button" role="menuitemcheckbox" aria-checked={activeAgentsOpen} onClick={act(() => s().setActiveAgentsOpen(!activeAgentsOpen))}>
             Active agents
+          </button>
+          <button type="button" role="menuitemcheckbox" aria-checked={gitOpen} onClick={act(() => s().setGitOpen(!gitOpen))}>
+            Git
           </button>
           <button type="button" role="menuitemcheckbox" aria-checked={previewOpen} onClick={act(() => s().setPreviewOpen(!previewOpen))}>
             Preview

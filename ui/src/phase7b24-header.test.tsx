@@ -9,7 +9,7 @@ import { App } from "./App";
 import { buttonsFit, TITLE_ROOM } from "./chat/HeaderMore";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
-import { previewIsOpen, useHive } from "./store";
+import { gitPaneOpen, previewIsOpen, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -104,10 +104,10 @@ describe("item 248: the header's buttons beside the project's name", () => {
     const bar = within(head());
     await waitFor(() => expect(bar.getByRole("button", { name: /^More/ })).toBeDefined());
     for (const name of ["Notes", "Commands", /^Back to/]) expect(bar.getByRole("button", { name })).toBeDefined();
-    for (const name of ["Wiki", "Active agents", "Preview", "Focus project", /^Agent Instructions/]) expect(bar.queryByRole("button", { name })).toBeNull();
+    for (const name of ["Wiki", "Active agents", "Git", "Preview", "Focus project", /^Agent Instructions/]) expect(bar.queryByRole("button", { name })).toBeNull();
     resize(1190);
     await waitFor(() => expect(bar.queryByRole("button", { name: /^More/ })).toBeNull());
-    for (const name of ["Wiki", "Active agents", "Preview", "Focus project", /^Agent Instructions/]) expect(bar.getByRole("button", { name })).toBeDefined();
+    for (const name of ["Wiki", "Active agents", "Git", "Preview", "Focus project", /^Agent Instructions/]) expect(bar.getByRole("button", { name })).toBeDefined();
     // Narrow again: the full width read while they showed is kept, so a header with room for the
     // folded buttons but not for all of them stays folded.
     resize(607);
@@ -121,8 +121,12 @@ describe("item 248: the header's buttons beside the project's name", () => {
     const bar = within(head());
     fireEvent.click(await bar.findByRole("button", { name: /^More/ }));
     const menu = bar.getByRole("menu", { name: "More" });
-    expect([...menu.querySelectorAll("[role^=menuitem]")].map((m) => m.textContent)).toEqual(["Wiki", "Agent Instructions", "Active agents", "Preview", "Focus project"]);
-    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Preview" }));
+    expect([...menu.querySelectorAll("[role^=menuitem]")].map((m) => m.textContent)).toEqual(["Wiki", "Agent Instructions", "Active agents", "Git", "Preview", "Focus project"]);
+    // Since 7b.28 (item 265) Git is one of them too.
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Git" }));
+    expect(gitPaneOpen(useHive.getState())).toBe(true);
+    fireEvent.click(await bar.findByRole("button", { name: /^More/ }));
+    fireEvent.click(within(bar.getByRole("menu", { name: "More" })).getByRole("menuitemcheckbox", { name: "Preview" }));
     expect(previewIsOpen(useHive.getState())).toBe(true);
     expect(bar.queryByRole("menu")).toBeNull();
     fireEvent.click(bar.getByRole("button", { name: /^More/ }));

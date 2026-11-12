@@ -25,12 +25,12 @@ const dock = () => screen.getByRole("region", { name: "Terminal" });
 const pane = () => screen.getByRole("complementary", { name: "Git" });
 const acts = () => fake.calls.filter((c) => c.startsWith("gitAct"));
 
-/** cinder's chat with the dock open, and its git pane read. */
+/** cinder's chat with the git pane open beside it (since 7b.28, item 265), and read. */
 async function opened() {
   render(<App />);
   fireEvent.click(await findTile("cinder"));
   await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
-  fireEvent.click(within(dock()).getByRole("button", { name: /Terminal/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Git" }));
   await within(pane()).findByRole("button", { name: "main" });
 }
 
@@ -46,8 +46,9 @@ describe("the git pane beside the terminal", () => {
     const changed = within(p).getByRole("region", { name: "Changes" });
     expect(within(changed).getByRole("button", { name: "Stage LiveRows.tsx" })).toBeTruthy();
     expect(within(changed).getByText("new")).toBeTruthy();
-    // The terminal is still there, on the left.
-    expect(within(dock()).getByRole("button", { name: "Start terminal" })).toBeTruthy();
+    // The dock is the terminal's alone, and stays as it was (since 7b.28, item 265).
+    expect(useHive.getState().dockOpen).toBe(false);
+    expect(within(dock()).queryByRole("complementary", { name: "Git" })).toBeNull();
   });
 
   test("Stage moves a file to Staged, and Commit takes only what is staged, once it has a message", async () => {
@@ -93,13 +94,15 @@ describe("the git pane beside the terminal", () => {
     expect((await within(pane()).findByRole("alert")).textContent).toContain("Not possible to fast-forward");
   });
 
-  test("Hide folds it to a strip that still counts the changes; the terminal keeps the dock", async () => {
+  // Since 7b.28 (item 265): Close takes it out of the room and the header's Git button brings it
+  // back; it folded to a strip beside the terminal before.
+  test("Close takes it out of the room, and the header's Git button brings it back", async () => {
     await opened();
-    fireEvent.click(within(pane()).getByRole("button", { name: "Hide git" }));
+    expect(screen.getByRole("button", { name: "Git" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(pane()).getByRole("button", { name: "Close git" }));
     expect(screen.queryByRole("complementary", { name: "Git" })).toBeNull();
-    const show = await within(dock()).findByRole("button", { name: "Show git: main ↑2 ↓1, 3 changes" });
-    expect(within(dock()).getByRole("button", { name: "Start terminal" })).toBeTruthy();
-    fireEvent.click(show);
+    expect(screen.getByRole("button", { name: "Git" }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Git" }));
     await within(pane()).findByRole("button", { name: "main" });
   });
 
@@ -142,7 +145,7 @@ describe("the git pane beside the terminal", () => {
     render(<App />);
     fireEvent.click(await findTile("cinder"));
     await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
-    fireEvent.click(within(dock()).getByRole("button", { name: /Terminal/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Git" }));
     expect(await within(pane()).findByText("This project's folder is not in a git repository.")).toBeTruthy();
   });
 
@@ -207,21 +210,22 @@ describe("the folded dock (the user's ask, 2026-11-11)", () => {
     expect(useHive.getState().dockOpen).toBe(false);
   }
 
-  test("a click anywhere on its bar opens it", async () => {
+  test("a click anywhere on its bar opens it, the terminal's alone since 7b.28", async () => {
     await folded();
     fireEvent.click(dock().querySelector(".terminal-where")!);
     expect(useHive.getState().dockOpen).toBe(true);
-    await within(pane()).findByRole("button", { name: "main" });
+    expect(within(dock()).getByRole("button", { name: "Start terminal" })).toBeTruthy();
+    expect(within(dock()).queryByRole("complementary", { name: "Git" })).toBeNull();
   });
 
-  test("says the git pane is there, and its word opens the dock with the pane shown", async () => {
+  test("says the git pane is there, and its word opens the pane beside the chat", async () => {
     await folded();
-    useHive.getState().setGitHidden("E:\\dev\\cinder", true);
     const open = await within(dock()).findByRole("button", { name: "Open git: main ↑2 ↓1, 3 changes" });
     expect(open.textContent).toBe("Gitmain ↑2 ↓13 changes");
     fireEvent.click(open);
-    expect(useHive.getState().dockOpen).toBe(true);
+    expect(useHive.getState().dockOpen).toBe(false);
     await within(pane()).findByRole("button", { name: "main" });
+    expect(within(dock()).queryByRole("complementary", { name: "Git" })).toBeNull();
   });
 
   test("a folder in no repository has no git word", async () => {

@@ -1,7 +1,8 @@
-// The git pane beside a project's terminal (Phase 7b.25, item 255, decided with the user
-// 2026-11-11, mock-up of the same date): the repository holding the project's folder, read and
-// changed through the user's own git (core's `git` module). The terminal stays on the left; the
-// pane folds to a strip on the right that still says the branch and how much changed.
+// The git pane (Phase 7b.25, item 255, decided with the user 2026-11-11, mock-up of the same
+// date): the repository holding the project's folder, read and changed through the user's own git
+// (core's `git` module). Since 7b.28 (item 265, the user's request of 2026-11-12) it is a pane of
+// the room beside the chat, with Agent Instructions, Active agents and Preview, one at a time and
+// at their width; the header's Git button opens and closes it, and the terminal has the dock.
 //
 // It reads the repository when it shows (opened, or its project shown with it open), after each of
 // its own acts, when Hive's window gains the focus, and on its refresh button (decided 2026-11-11).
@@ -9,12 +10,13 @@
 // acts write the repository only on the user's click (pillar 1 amendment 2026-11-11). Pull is
 // fast-forward only, Push makes a new branch's upstream on origin, Commit takes only what is staged.
 
-import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useState } from "react";
+import { GitGrip } from "../chat/PreviewGrip";
 import { useNow } from "../clock";
 import { Tip } from "../chrome/Tip";
-import type { GitAct, GitCommit, GitCommitDetail, GitDiff, GitFile, GitStatus, GitTag } from "../generated/core";
+import { type GitAct, type GitCommit, type GitCommitDetail, type GitDiff, type GitFile, type GitStatus, type GitTag, PREVIEW_WIDTH_DEFAULT } from "../generated/core";
 import { errorText, ipc } from "../ipc";
-import { GIT_WIDTH_DEFAULT, useHive } from "../store";
+import { useHive } from "../store";
 
 /** What the pane shows: the changes, the history, or a file's diff opened from either. */
 type Shown =
@@ -61,10 +63,12 @@ function Counts({ file }: { file: GitFile }) {
   );
 }
 
-export function GitPane({ project, root }: { project: string; root: string }) {
-  const width = useHive((s) => s.gitWidth);
-  const setGitWidth = useHive((s) => s.setGitWidth);
-  const setGitHidden = useHive((s) => s.setGitHidden);
+export function GitPane({ root }: { root: string }) {
+  // The room's width, which the preview and the agents pane keep too: they take turns there.
+  const [dragged, setDragged] = useState<number | null>(null);
+  const keptWidth = useHive((s) => s.settings?.previewWidth ?? null);
+  const width = dragged ?? keptWidth ?? PREVIEW_WIDTH_DEFAULT;
+  const setGitOpen = useHive((s) => s.setGitOpen);
   const now = useNow();
   const [status, setStatus] = useState<GitStatus | null | undefined>(undefined);
   const [shown, setShown] = useState<Shown>({ kind: "changes" });
@@ -85,7 +89,7 @@ export function GitPane({ project, root }: { project: string; root: string }) {
   }, [root]);
 
   // Read as it shows, and when the window gains the focus. Another project's folder is a pane of
-  // its own (the dock keys it by the folder), so nothing read here carries over.
+  // its own (the chat keys it by the folder), so nothing read here carries over.
   useEffect(() => {
     let current = true;
     const load = () => {
@@ -125,51 +129,15 @@ export function GitPane({ project, root }: { project: string; root: string }) {
     return ok;
   };
 
-  // The divider between the terminal and the pane.
-  const drag = useRef<{ x: number; width: number; pointer: number } | null>(null);
-  const onGripDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    drag.current = { x: e.clientX, width, pointer: e.pointerId };
-  };
-  const onGripMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (d?.pointer !== e.pointerId) return;
-    if (e.buttons === 0) {
-      drag.current = null;
-      return;
-    }
-    setGitWidth(d.width + (d.x - e.clientX));
-  };
-  const onGripUp = () => {
-    drag.current = null;
-  };
-
   const loading = status === undefined;
   const ahead = status?.ahead ?? 0;
   const behind = status?.behind ?? 0;
   const publish = status !== null && status !== undefined && status.upstream === null && status.branch !== null;
 
   return (
-    <>
-      <div
-        className="git-grip"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Git pane width"
-        aria-valuenow={width}
-        tabIndex={0}
-        onPointerDown={onGripDown}
-        onPointerMove={onGripMove}
-        onPointerUp={onGripUp}
-        onDoubleClick={() => setGitWidth(GIT_WIDTH_DEFAULT)}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowLeft") setGitWidth(width + 20);
-          else if (e.key === "ArrowRight") setGitWidth(width - 20);
-        }}
-      />
-      <aside className="git-pane" aria-label="Git" style={{ width }}>
+    <section className="git-room" aria-label="Git pane" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
+      <GitGrip width={width} onDrag={setDragged} />
+      <aside className="git-pane" aria-label="Git">
         <header className="git-head">
           {status ? (
             <>
@@ -221,9 +189,9 @@ export function GitPane({ project, root }: { project: string; root: string }) {
                 ⟳
               </button>
             </Tip>
-            <Tip text="Hide git; the terminal takes the dock">
-              <button type="button" className="git-icon" aria-label="Hide git" onClick={() => setGitHidden(project, true)}>
-                ›
+            <Tip text="Close git; the header's Git button opens it again">
+              <button type="button" className="git-icon" aria-label="Close git" onClick={() => setGitOpen(false)}>
+                ×
               </button>
             </Tip>
           </span>
@@ -278,7 +246,7 @@ export function GitPane({ project, root }: { project: string; root: string }) {
           </>
         )}
       </aside>
-    </>
+    </section>
   );
 }
 
@@ -309,12 +277,11 @@ function useGitSummary(root: string): { status: GitStatus | null; count: number;
 
 /**
  * The git pane's word in the collapsed dock's bar (the user's ask, 2026-11-11), so the pane is
- * known to be there: its branch, ahead and behind, and how much changed. A click opens the dock
- * with the pane shown.
+ * known to be there: its branch, ahead and behind, and how much changed. A click opens the pane
+ * beside the chat (since 7b.28, item 265).
  */
-export function GitSummary({ project, root }: { project: string; root: string }) {
-  const setGitHidden = useHive((s) => s.setGitHidden);
-  const setDockOpen = useHive((s) => s.setDockOpen);
+export function GitSummary({ root }: { root: string }) {
+  const setGitOpen = useHive((s) => s.setGitOpen);
   const { status, count, where } = useGitSummary(root);
   if (!status) return null;
   return (
@@ -324,29 +291,13 @@ export function GitSummary({ project, root }: { project: string; root: string })
       aria-label={`Open git: ${where}, ${count} ${count === 1 ? "change" : "changes"}`}
       onClick={(e) => {
         e.stopPropagation();
-        setGitHidden(project, false);
-        setDockOpen(true);
+        setGitOpen(true);
       }}
     >
       <span className="git-summary-name">Git</span>
       <span>{where}</span>
       <span className={count > 0 ? "git-summary-count" : "git-summary-clean"}>{count > 0 ? `${count} ${count === 1 ? "change" : "changes"}` : "clean"}</span>
     </button>
-  );
-}
-
-export function GitStrip({ project, root }: { project: string; root: string }) {
-  const setGitHidden = useHive((s) => s.setGitHidden);
-  const { status, count, where } = useGitSummary(root);
-  return (
-    <div className="git-strip">
-      <Tip text="Show git">
-        <button type="button" className="git-strip-open" aria-label={`Show git${status ? `: ${where}, ${count} ${count === 1 ? "change" : "changes"}` : ""}`} onClick={() => setGitHidden(project, false)}>
-          ‹{count > 0 && <span className="git-badge">{count}</span>}
-        </button>
-      </Tip>
-      {status && <span className="git-strip-where">{where}</span>}
-    </div>
   );
 }
 

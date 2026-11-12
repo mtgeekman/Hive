@@ -10,7 +10,7 @@ import { targetFor, unlanded } from "./chat/live";
 import { createFake, type Fake } from "./fake";
 import type { Item, Target } from "./generated/core";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { gitPaneOpen, useHive } from "./store";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -115,5 +115,25 @@ describe("7b.28: a Codex reply streams onto its own row", () => {
     expect(unlanded(overlay, [])).toHaveLength(1);
     expect(unlanded(overlay, [reply("codex:msg_1")])).toHaveLength(0);
     expect(unlanded(overlay, [reply("codex:msg_2")])).toHaveLength(1);
+  });
+});
+
+describe("7b.28 item 265: the git pane in the room beside the chat", () => {
+  test("one pane at a time, per project: Git takes the preview's place in its own project only", () => {
+    act(() => useHive.setState({ view: { kind: "session", project: "E:/a", session: "s1" } }));
+    act(() => useHive.getState().setPreviewOpen(true));
+    act(() => useHive.getState().setGitOpen(true));
+    expect(useHive.getState().sidePane["E:/a"]).toBe("git");
+    act(() => useHive.setState({ view: { kind: "session", project: "E:/b", session: "s2" } }));
+    expect(gitPaneOpen(useHive.getState())).toBe(false);
+    act(() => useHive.getState().setGitOpen(false));
+    // Closing in another project leaves it.
+    expect(useHive.getState().sidePane["E:/a"]).toBe("git");
+    act(() => useHive.setState({ view: { kind: "session", project: "E:/a", session: "s1" } }));
+    act(() => useHive.getState().setPreviewOpen(true));
+    expect(gitPaneOpen(useHive.getState())).toBe(false);
+    // Closing Git leaves another pane that shows.
+    act(() => useHive.getState().setGitOpen(false));
+    expect(useHive.getState().sidePane["E:/a"]).toBe("preview");
   });
 });
