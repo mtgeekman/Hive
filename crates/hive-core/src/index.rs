@@ -193,12 +193,16 @@ impl Index {
         let mut reread = reread;
         if let Some(codex) = codex {
             let names = codex::names(codex);
+            let names_read = names.is_some();
+            let names = names.unwrap_or_default();
             for file in codex::list(codex, &mut problems) {
                 let same = |s: &Session| s.size == file.size && s.modified_ms == file.modified_ms;
                 // A name taken away in Codex leaves the title it gave: read again, the first
-                // prompt is the title (re-review C).
-                let unnamed =
-                    |s: &Session| s.title_from == TitleFrom::AiTitle && !names.contains_key(&s.id);
+                // prompt is the title (re-review C). Not when the names file did not read: that
+                // is no name taken away (third round).
+                let unnamed = |s: &Session| {
+                    names_read && s.title_from == TitleFrom::AiTitle && !names.contains_key(&s.id)
+                };
                 if let Some(s) = known
                     .get(file.path.as_path())
                     .filter(|s| same(s) && !unnamed(s))

@@ -49,9 +49,13 @@ pub(super) fn list(root: &CodexRoot, problems: &mut Vec<String>) -> Vec<Listed> 
 }
 
 /// Codex's own thread names, by thread id: the newest line for each.
-pub(super) fn names(root: &CodexRoot) -> HashMap<String, String> {
-    let Ok(bytes) = codex_paths::read_rollout(&codex_paths::session_index(root), None) else {
-        return HashMap::new();
+/// `None` when the file is there but did not read (Codex rewriting it, say): then no title is
+/// taken back for want of a name (7b.28 third round). No file is no names.
+pub(super) fn names(root: &CodexRoot) -> Option<HashMap<String, String>> {
+    let bytes = match codex_paths::read_rollout(&codex_paths::session_index(root), None) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(HashMap::new()),
+        Err(_) => return None,
     };
     let mut names = HashMap::new();
     for raw in bytes.split(|&b| b == b'\n') {
@@ -66,7 +70,7 @@ pub(super) fn names(root: &CodexRoot) -> HashMap<String, String> {
             names.insert(id.to_owned(), name.trim().to_owned());
         }
     }
-    names
+    Some(names)
 }
 
 /// A rollout read: a session of the list, or a subagent's thread.
@@ -467,6 +471,16 @@ mod review_tests {
         assert_eq!(title(&again.index).as_deref(), Some("Renamed"));
         // Re-review C: the name taken away, the first prompt is the title again.
         std::fs::write(codex_paths::session_index(&codex), "").unwrap();
+        // Third round: a names file that does not read (here a folder in its place) takes no
+        // title back and reads nothing again.
+        let names_file = codex_paths::session_index(&codex);
+        std::fs::remove_file(&names_file).unwrap();
+        std::fs::create_dir(&names_file).unwrap();
+        let unreadable = Index::rescan_with(&claude, Some(&codex), &again.index);
+        assert_eq!(unreadable.reread, 0);
+        assert_eq!(title(&unreadable.index).as_deref(), Some("Renamed"));
+        std::fs::remove_dir(&names_file).unwrap();
+        std::fs::write(&names_file, "").unwrap();
         let unnamed = Index::rescan_with(&claude, Some(&codex), &again.index);
         assert_eq!(title(&unnamed.index).as_deref(), Some("the prompt"));
     }
