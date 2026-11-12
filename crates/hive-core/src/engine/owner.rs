@@ -763,12 +763,18 @@ impl Owner {
                 CodexEffect::Grew => entry.live.follow_now(now),
                 CodexEffect::Thread(thread) => {
                     if key.starts_with(CODEX_NEW) {
-                        let answer = self.codex_starts.remove(&key);
+                        // A start no one waits for any more (its time ran out) is ended, never
+                        // published as a session no tab knows (review finding 7).
+                        let Some(answer) =
+                            self.codex_starts.remove(&key).filter(|a| !a.is_closed())
+                        else {
+                            self.stop(&key, now);
+                            self.entries.remove(&key);
+                            return;
+                        };
                         self.rekey(&key, &thread);
                         key = thread.clone();
-                        if let Some(answer) = answer {
-                            let _ = answer.send(Ok(thread));
-                        }
+                        let _ = answer.send(Ok(thread));
                     }
                 }
                 CodexEffect::Failed(why) => {
@@ -782,7 +788,10 @@ impl Owner {
                 let _ = answer.send(Err(why));
             }
             self.stop(&key, now);
-            if let Some(entry) = self.entries.get_mut(&key) {
+            if key.starts_with(CODEX_NEW) {
+                // A thread that never started is no session: nothing of it stays (finding 7).
+                self.entries.remove(&key);
+            } else if let Some(entry) = self.entries.get_mut(&key) {
                 // The stop's own word is not the reason.
                 entry.live.changed = true;
             }
@@ -1409,15 +1418,30 @@ impl Owner {
 
     fn pool(&mut self, now: Instant) {
         self.last_pool = now;
-        let slots: Vec<Slot> = self
-            .entries
-            .iter()
-            .filter(|(_, e)| e.child.is_some())
-            .map(|(_, e)| e.live.slot())
-            .collect();
+        let slots = self.pool_slots();
         for session in pool::to_stop(&slots, &self.config.pool, now) {
             self.stop(&session, now);
         }
+    }
+
+    /// The running processes as the warm pool sees them.
+    fn pool_slots(&self) -> Vec<Slot> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| e.child.is_some())
+            .filter_map(|(session, _)| self.poolable(session))
+            .collect()
+    }
+
+    /// `session`'s slot in the warm pool, or `None` for one the pool must not stop: a Codex thread
+    /// that ran no turn has no rollout, so ended it could never be resumed (7b.28 review finding 2,
+    /// seen on 0.167.2).
+    fn poolable(&self, session: &str) -> Option<Slot> {
+        let entry = self.entries.get(session)?;
+        if entry.codex.is_some() && entry.live.state.turns == 0 {
+            return None;
+        }
+        Some(entry.live.slot())
     }
 
     /// Sends every changed state to the shell and the handle.
@@ -1940,6 +1964,68 @@ mod agent_tests {
         assert!(r.owner.entries["parent"].live.state.agents.is_empty());
         assert_eq!(r.owner.entries.len(), 1, "no agent's entry");
         assert_eq!(r.answer("s1"), None);
+    }
+
+    /// A new Codex session's entry, before Codex names its thread.
+    fn codex_new(r: &mut Rig, key: &str) {
+        let target = r.owner.entries["parent"].target.clone();
+        r.owner.entries.insert(
+            key.into(),
+            Entry {
+                live: LiveSession::new(key, Instant::now()),
+                codex: Some(CodexSession::new(Begin::Start, &target.cwd)),
+                child: None,
+                target,
+                held: Vec::new(),
+            },
+        );
+    }
+
+    /// 7b.28 review finding 7: a new Codex thread that could not start leaves no entry behind.
+    #[test]
+    fn a_codex_start_that_fails_leaves_nothing() {
+        let mut r = rig();
+        codex_new(&mut r, "codex-new-1");
+        let (answer, mut word) = oneshot::channel();
+        r.owner.codex_starts.insert("codex-new-1".into(), answer);
+        r.owner.apply_codex(
+            "codex-new-1",
+            vec![CodexEffect::Failed("not logged in".into())],
+        );
+        assert!(!r.owner.entries.contains_key("codex-new-1"));
+        assert!(matches!(word.try_recv(), Ok(Err(why)) if why == "not logged in"));
+    }
+
+    /// 7b.28 review finding 7: a start whose caller stopped waiting (its time ran out) is ended
+    /// when Codex names its thread, never published as a session no tab knows.
+    #[test]
+    fn a_codex_start_no_one_waits_for_is_ended() {
+        let mut r = rig();
+        codex_new(&mut r, "codex-new-1");
+        let (answer, word) = oneshot::channel();
+        drop(word);
+        r.owner.codex_starts.insert("codex-new-1".into(), answer);
+        r.owner
+            .apply_codex("codex-new-1", vec![CodexEffect::Thread("th-1".into())]);
+        assert!(!r.owner.entries.contains_key("codex-new-1"));
+        assert!(!r.owner.entries.contains_key("th-1"));
+    }
+
+    /// 7b.28 review finding 2: a Codex thread that ran no turn lives only in its process (it has
+    /// no rollout to resume from), so the warm pool never stops it.
+    #[test]
+    fn the_pool_keeps_a_codex_thread_that_ran_no_turn() {
+        let mut r = rig();
+        r.owner.config.pool.idle = Duration::ZERO;
+        let slots = r.owner.pool_slots();
+        assert!(slots.is_empty(), "nothing runs yet");
+        codex_new(&mut r, "th-1");
+        assert!(r.owner.poolable("th-1").is_none(), "no turn: kept");
+        r.owner.entries.get_mut("th-1").unwrap().live.state.turns = 1;
+        assert!(
+            r.owner.poolable("th-1").is_some(),
+            "a turn ran: a slot as any"
+        );
     }
 
     /// A key that could not be read answers the call with why.
