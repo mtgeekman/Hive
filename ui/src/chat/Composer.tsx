@@ -76,6 +76,8 @@ const showing = new Map<string, (holding: boolean) => void>();
 
 /** Boxes that had the focus as their draft became its thread: they take it again (review 5). */
 const refocus = new Set<string>();
+/** How long such a box's mark waits for its remount (re-review RR4). */
+const REFOCUS_MS = 1000;
 
 // A Codex draft that became its thread (7b.29) keeps what its box held, and the focus the box
 // had: the chat remounts under the thread's id (7b.29 review finding 5).
@@ -85,7 +87,11 @@ renameHooks.add((from, to) => {
     map.set(to, map.get(from));
     map.delete(from);
   }
-  if (document.activeElement?.getAttribute("data-session") === from) refocus.add(to);
+  if (document.activeElement?.getAttribute("data-session") === from) {
+    refocus.add(to);
+    // For the remount the rename brings only: a box opened later takes no focus (re-review RR4).
+    setTimeout(() => refocus.delete(to), REFOCUS_MS);
+  }
 });
 
 /** No Codex models known: none read yet, or Codex could not list them. */
@@ -564,7 +570,11 @@ export function Composer({ session }: { session: string }) {
   // after a typed /effort; asleep, the one chosen for the next start. Nothing is read just to
   // show it (decided 2026-10-23: the live bench replays a recording exactly), so a process left
   // at the CLI's own level shows "Default effort".
-  const running = live?.process.kind === "live";
+  // Only a process of this engine's counts, as for the mode (a Codex process's mode is always a
+  // preset; 7b.29 re-review RR2): the one a draft left shows nothing of its effort. Its model
+  // never decides the levels, the switch having picked one.
+  const ownLive = codex ? livePreset !== null : livePreset === null;
+  const running = live?.process.kind === "live" && ownLive;
   const levels = codex
     ? effortLevels(codexModels, codexModel, live?.model ?? null)
     : effortLevels(models, choices?.model ?? null, live?.model ?? null);

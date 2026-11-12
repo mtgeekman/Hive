@@ -145,4 +145,84 @@ describe("7b.29 review: the box across the rename", () => {
   });
 });
 
+describe("7b.29 re-review", () => {
+  /** The shell answers the stop at once, and the process's end comes as an event later. */
+  function slowEnd() {
+    const stop = fake.stopSession.bind(fake);
+    fake.stopSession = async (session) => {
+      setTimeout(() => void stop(session), 30);
+    };
+  }
+
+  test("RR1: no pick reaches the old process until it reads asleep, the stop answered or not", async () => {
+    const id = await warmClaudeDraft();
+    slowEnd();
+    act(() => useHive.getState().setModel(id, codexChoice("gpt-5.6-luna")));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(useHive.getState().live[id]?.process.kind).toBe("live");
+    act(() => useHive.getState().setEffort(id, "low"));
+    expect(fake.calls).not.toContain(`setEffort ${id} low`);
+    await vi.waitFor(() => expect(useHive.getState().live[id]?.process.kind).toBe("asleep"));
+    // Once it reads ended, the new engine's process hears picks.
+    await act(async () => {
+      await fake.warm(targetFor(id, "E:/p", useHive.getState().drafts[id], useHive.getState().choices[id]));
+    });
+    await vi.waitFor(() => expect(useHive.getState().live[id]?.process.kind).toBe("live"));
+    act(() => useHive.getState().setMode(id, "read-only"));
+    expect(fake.calls).toContain(`setMode ${id} read-only`);
+  });
+
+  test("RR1: a stop that fails leaves the draft on the engine it had", async () => {
+    const id = await warmClaudeDraft();
+    fake.stopSession = () => Promise.reject("The session has no process running.");
+    act(() => useHive.getState().setModel(id, codexChoice("gpt-5.6-luna")));
+    await vi.waitFor(() => expect(useHive.getState().error).toContain("no process running"));
+    expect(useHive.getState().drafts[id]?.engine).toBeUndefined();
+    expect(useHive.getState().choices[id]).toMatchObject({ model: null, effort: "high" });
+    // Back on Claude, a pick reaches its process again.
+    act(() => useHive.getState().setEffort(id, "low"));
+    expect(fake.calls).toContain(`setEffort ${id} low`);
+  });
+
+  test("RR2: the effort picker shows the Codex model's levels while the old process ends", async () => {
+    const id = await warmClaudeDraft();
+    slowEnd();
+    render(<Composer session={id} />);
+    act(() => useHive.getState().setModel(id, codexChoice("gpt-5.6-terra")));
+    expect(useHive.getState().live[id]?.process.kind).toBe("live");
+    expect((screen.getByRole("combobox", { name: "Effort" }) as HTMLSelectElement).value).toBe("");
+    expect([...screen.getByRole("combobox", { name: "Effort" }).querySelectorAll("option")].map((o) => o.textContent)).toContain("Ultra effort");
+    await vi.waitFor(() => expect(useHive.getState().live[id]?.process.kind).toBe("asleep"));
+  });
+
+  test("RR3: the model a Codex session is on, picked again, keeps its effort", () => {
+    act(() =>
+      useHive.setState({
+        drafts: { t1: { project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" } },
+        facts: { t1: { model: "gpt-5.6-terra", context: null, branch: null, mode: null, files: [], jobs: [], lastReply: null, calls: [] } },
+        choices: { t1: { model: null, effort: "high", mode: null, local: null } },
+        codexModels: SAMPLE_CODEX,
+      }),
+    );
+    act(() => useHive.getState().setModel("t1", codexChoice("gpt-5.6-terra")));
+    expect(useHive.getState().choices.t1).toMatchObject({ model: "gpt-5.6-terra", effort: "high" });
+  });
+
+  test("RR4: a focus mark no box took goes, and a later open takes no focus", async () => {
+    let id = "";
+    act(() => {
+      id = useHive.getState().newSession("E:/p", "E:/p");
+    });
+    const { unmount } = render(<Composer session={id} />);
+    screen.getByRole("textbox", { name: "Message" }).focus();
+    act(() => useHive.getState().renamed(id, "codex-thread-5"));
+    unmount();
+    await new Promise((r) => setTimeout(r, 1100));
+    render(<Composer session="codex-thread-5" />);
+    expect(document.activeElement).not.toBe(screen.getByRole("textbox", { name: "Message" }));
+  });
+});
+
 void fireEvent;

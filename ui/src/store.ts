@@ -1419,6 +1419,8 @@ export const useHive = create<HiveStore>()((set, get) => {
     // The deltas this state's overlay holds are those numbered up to its textSeq: one at or below it
     // is dropped as it comes, and one past it, sent after the state was taken, is kept (item 222).
     textSeq.set(state.session, state.textSeq);
+    // The process a draft left reads ended: picks reach the session again (7b.29 re-review RR1).
+    if (state.process.kind !== "live" && state.process.kind !== "starting") stopping.delete(state.session);
     // The message reached a process, in the view or not: a later refusal must not bring it back.
     if (state.process.kind === "live") onWay.delete(state.session);
     const live = { ...get().live, [state.session]: state };
@@ -2951,24 +2953,36 @@ export const useHive = create<HiveStore>()((set, get) => {
             return;
           }
           const claude: Draft = { project: draft.project, cwd: draft.cwd, start: draft.start };
-          set({ drafts: { ...get().drafts, [session]: toCodex ? { ...draft, engine: "codex" } : claude } });
-          const was = get().choices[session] ?? NO_CHOICES;
-          set({ choices: { ...get().choices, [session]: { ...was, mode: null, effort: null } } });
-          // The other engine's warm process goes, and no pick reaches it while it does (review
-          // finding 2): the next warm or send starts this engine's.
+          const was = get().choices[session];
+          set({
+            drafts: { ...get().drafts, [session]: toCodex ? { ...draft, engine: "codex" } : claude },
+            choices: { ...get().choices, [session]: { ...(was ?? NO_CHOICES), mode: null, effort: null } },
+          });
+          // The other engine's warm process goes, and no pick reaches it until it reads ended (review
+          // finding 2, re-review RR1: `takeLive` lets go then): the next warm or send starts this
+          // engine's. A stop that fails leaves the draft on the engine it had.
           if (reachable(session)) {
             stopping.add(session);
             ipc()
               .stopSession(session)
-              .catch((e: unknown) => set({ error: errorText(e) }))
-              .finally(() => stopping.delete(session));
+              .catch((e: unknown) => {
+                stopping.delete(session);
+                const others = Object.fromEntries(Object.entries(get().choices).filter(([k]) => k !== session));
+                set({
+                  error: errorText(e),
+                  drafts: { ...get().drafts, [session]: draft },
+                  choices: was ? { ...get().choices, [session]: was } : others,
+                });
+              });
           }
         }
       }
       if (codexModel !== null) {
         // Another Codex model starts at its own default effort, as core has it (review finding 6).
         const was = get().choices[session] ?? NO_CHOICES;
-        const effort = was.model === codexModel ? was.effort : null;
+        // The model it runs on when none was picked counts as its own (re-review RR3).
+        const on = was.model ?? get().live[session]?.model ?? get().facts[session]?.model ?? null;
+        const effort = on === codexModel ? was.effort : null;
         const choices = { ...get().choices, [session]: { ...was, model: codexModel, effort, local: null } };
         set({ choices });
         if (reachable(session) && engineOf(session) === "codex") engineCommand(() => ipc().setModel(session, codexModel));

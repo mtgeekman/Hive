@@ -377,8 +377,14 @@ impl Owner {
             Command::SetModel(session, model) => {
                 if let Some(entry) = self.codex_entry(&session) {
                     // Another model starts at its own default effort: the one picked may be one
-                    // it does not take (7b.29 review finding 6).
-                    let other = entry.target.model.as_deref() != Some(model.as_str());
+                    // it does not take (7b.29 review finding 6). Another than the one it runs on,
+                    // picked or not (re-review RR3).
+                    let on = entry
+                        .target
+                        .model
+                        .as_deref()
+                        .or(entry.live.state.model.as_deref());
+                    let other = on != Some(model.as_str());
                     entry.target.model = Some(model.clone());
                     if other {
                         entry.target.effort = None;
@@ -2178,6 +2184,35 @@ mod agent_tests {
                 .effort
                 .as_deref(),
             Some("low")
+        );
+    }
+
+    /// 7b.29 re-review RR3: the model the session runs on, picked again, keeps its effort, as
+    /// the UI has it: compared with what runs, not only with what was picked.
+    #[test]
+    fn the_same_codex_model_picked_again_keeps_its_effort() {
+        let mut r = rig();
+        codex_ready(&mut r, "th-1", Begin::Resume("th-1".into()));
+        let entry = r.owner.entries.get_mut("th-1").unwrap();
+        entry.target.model = None;
+        entry.live.state.model = Some("gpt-5.6-terra".into());
+        r.owner
+            .command(Command::SetEffort("th-1".into(), "high".into()))
+            .unwrap();
+        r.owner
+            .command(Command::SetModel("th-1".into(), "gpt-5.6-terra".into()))
+            .unwrap();
+        let entry = r.owner.entries.get_mut("th-1").unwrap();
+        assert_eq!(entry.target.effort.as_deref(), Some("high"));
+        assert_eq!(
+            entry
+                .codex
+                .as_mut()
+                .unwrap()
+                .settings_mut()
+                .effort
+                .as_deref(),
+            Some("high")
         );
     }
 
