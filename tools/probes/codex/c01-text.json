@@ -1,0 +1,10 @@
+{
+  "description": "Codex 0.167.2: initialize, a read-only thread, one text turn streamed to its end.",
+  "steps": [
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Reply with the single word ok."}]}},
+    {"kind": "turn", "timeout": 180}
+  ]
+}

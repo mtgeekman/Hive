@@ -1,0 +1,11 @@
+{
+  "description": "Codex 0.167.2: a turn whose shell command asks for approval (untrusted), accepted, its output streamed, then a final reply.",
+  "steps": [
+    {"kind": "answers", "answers": {"item/commandExecution/requestApproval": {"decision": "accept"}}},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Run the shell command `echo hive` and tell me what it printed. Use the shell tool; do not answer from memory."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}

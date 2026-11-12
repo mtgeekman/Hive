@@ -1,0 +1,12 @@
+{
+  "description": "Codex 0.167.2: Stop. A turn asked for a long answer is interrupted (turn/interrupt) once its reply streams: an interrupt before turn/started is refused (\"no active turn to interrupt\", seen 2026-11-11); the turn ends interrupted.",
+  "steps": [
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Write the numbers from 1 to 400, one per line, with nothing else."}]}, "keep": {"turn": "result.turn.id"}},
+    {"kind": "wait", "method": "item/agentMessage/delta", "timeout": 120},
+    {"method": "turn/interrupt", "params": {"threadId": "$thread", "turnId": "$turn"}},
+    {"kind": "turn", "timeout": 120}
+  ]
+}
