@@ -270,3 +270,113 @@ fn a_thread_that_does_not_start_fails_the_session() {
     );
     assert!(matches!(&effects[0], CodexEffect::Failed(why) if why.contains("not logged in")));
 }
+
+/// Review finding 1: a Stop held for a turn Codex then refuses goes with it, and the refused
+/// message's copy goes as a Claude session's does, so the next turn is not stopped.
+#[test]
+fn a_refused_turn_takes_its_held_stop_and_its_copy() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    assert!(
+        sent(&codex.interrupt(&mut live, now).unwrap()).is_empty(),
+        "held"
+    );
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"id":3,"error":{"code":-1,"message":"busy"}}"#),
+        now,
+    );
+    assert!(!live.working());
+    let _ = codex.prompt(&mut live, "u2", "second", now);
+    let started = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"turn/started","params":{"threadId":"th-1","turn":{"id":"t2","status":"inProgress"}}}"#),
+        now,
+    );
+    assert!(
+        sent(&started).is_empty(),
+        "no Stop for the next turn: {started:?}"
+    );
+    live.tick(
+        now + std::time::Duration::from_secs(11),
+        std::time::Duration::from_secs(60),
+    );
+    assert!(
+        live.state.sent.iter().all(|s| s.uuid != "u1"),
+        "the refused copy went: {:?}",
+        live.state.sent
+    );
+}
+
+/// Review finding 3: a message still waiting for its turn keeps its copy when another turn ends.
+#[test]
+fn a_waiting_message_keeps_its_copy_when_another_turn_ends() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"id":3,"result":{"turn":{"id":"t1"}}}"#),
+        now,
+    );
+    let _ = codex.prompt(&mut live, "u2", "second", now);
+    let _ = codex.prompt(&mut live, "u3", "third", now);
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"t1","status":"completed"}}}"#),
+        now,
+    );
+    live.tick(
+        now + std::time::Duration::from_secs(11),
+        std::time::Duration::from_secs(60),
+    );
+    let left: Vec<&str> = live.state.sent.iter().map(|s| s.uuid.as_str()).collect();
+    assert!(left.contains(&"u3"), "still waiting, still shown: {left:?}");
+}
+
+/// Review finding 4: a question's answer is one, commas and all.
+#[test]
+fn an_answer_with_a_comma_is_one_answer() {
+    let question = r#"{"method":"item/tool/requestUserInput","id":7,"params":{"threadId":"th-1","turnId":"u","itemId":"c","isBlocking":true,"questions":[{"id":"q","header":"Q","question":"Overwrite?","options":[{"label":"Yes, overwrite it"},{"label":"No"}]}]}}"#;
+    let (mut codex, mut live) = ready();
+    let id = card(&mut codex, &mut live, question);
+    let answers = BTreeMap::from([("Overwrite?".to_owned(), "Yes, overwrite it".to_owned())]);
+    let lines = sent(
+        &codex
+            .answer(
+                &mut live,
+                &id,
+                Choice::Answers {
+                    answers,
+                    notes: BTreeMap::new(),
+                },
+                Instant::now(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(
+        lines[0]["result"],
+        json!({"answers": {"q": {"answers": ["Yes, overwrite it"]}}})
+    );
+}
+
+/// Review finding 2: a thread that ran no turn has no rollout, so it cannot be resumed; the
+/// failure says so in the user's terms.
+#[test]
+fn a_thread_with_no_rollout_says_why_it_cannot_resume() {
+    let mut codex = CodexSession::new(Begin::Resume("th-9".into()), "E:/p");
+    let mut live = LiveSession::new("th-9", Instant::now());
+    let _ = codex.spawned(&mut live, 7);
+    let now = Instant::now();
+    let _ = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
+    let effects = codex.on_message(
+        &mut live,
+        parse(r#"{"id":2,"error":{"code":-1,"message":"no rollout found for thread id th-9"}}"#),
+        now,
+    );
+    assert!(
+        matches!(&effects[0], CodexEffect::Failed(why) if why.contains("before its first message") && !why.contains("  ")),
+        "{effects:?}"
+    );
+}

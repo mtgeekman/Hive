@@ -238,9 +238,9 @@ impl CodexSession {
                 let by_id: serde_json::Map<String, Value> = ids
                     .iter()
                     .filter_map(|(text, id)| {
+                        // Codex's questions take one answer, commas and all (review finding 4).
                         let answer = answers.get(text)?;
-                        let parts: Vec<&str> = answer.split(", ").collect();
-                        Some((id.clone(), json!({"answers": parts})))
+                        Some((id.clone(), json!({"answers": [answer]})))
                     })
                     .collect();
                 json!({"answers": by_id})
@@ -294,7 +294,7 @@ impl CodexSession {
         pending: Option<Pending>,
         result: Option<Value>,
         error: Option<String>,
-        _now: Instant,
+        now: Instant,
     ) -> Vec<CodexEffect> {
         match pending {
             Some(Pending::Initialize) => {
@@ -322,6 +322,15 @@ impl CodexSession {
                     .map(str::to_owned);
                 let (Some(thread), None) = (thread, &error) else {
                     let why = error.unwrap_or_else(|| "its answer named no thread".into());
+                    // A thread that ran no turn has no rollout, so Codex has nothing to resume
+                    // (seen 2026-11-12 on 0.167.2; review finding 2).
+                    if why.contains("no rollout found") {
+                        return vec![CodexEffect::Failed(
+                            "This Codex thread ended before its first message, so Codex kept \
+                             nothing of it to resume. Start a new Codex session."
+                                .into(),
+                        )];
+                    }
                     return vec![CodexEffect::Failed(format!(
                         "Codex could not {} the thread: {why}",
                         if self.begin == Begin::Start {
@@ -352,7 +361,12 @@ impl CodexSession {
                     live.state.notice = Some(format!("Codex refused the message: {why}"));
                     live.state.turn = Turn::Idle;
                     live.changed = true;
-                    self.unnamed.pop();
+                    // A Stop held for it goes with it, and its copy goes as a Claude session's
+                    // does (review finding 1).
+                    self.stop_held = false;
+                    if let Some(uuid) = self.unnamed.pop() {
+                        live.keep_sent_until_landed(&uuid, now);
+                    }
                     return self.flush(live);
                 }
                 Vec::new()
@@ -411,8 +425,15 @@ impl CodexSession {
                 // The cards were the turn's.
                 self.asked.clear();
                 live.state.cards.clear();
-                // A message the turn took is kept until its row is read, as a Claude session's.
-                let sent: Vec<String> = live.state.sent.iter().map(|s| s.uuid.clone()).collect();
+                // A message the turn took is kept until its row is read, as a Claude session's; one
+                // still waiting for its turn is kept as it is (review finding 3).
+                let sent: Vec<String> = live
+                    .state
+                    .sent
+                    .iter()
+                    .map(|s| s.uuid.clone())
+                    .filter(|uuid| !self.queued.iter().any(|(q, _)| q == uuid))
+                    .collect();
                 for uuid in sent {
                     live.keep_sent_until_landed(&uuid, now);
                 }
