@@ -8,6 +8,7 @@ import { setKey } from "./focus/sets";
 import { MODES } from "./chat/live";
 import type {
   CallRecord,
+  CodexModels,
   GitCommit,
   GitCommitDetail,
   GitFile,
@@ -75,6 +76,17 @@ const NAMES = [
 
 const DAY = 86_400_000;
 
+/** Codex's models as c09 recorded them (7b.29), its sandbox not set up. */
+export const SAMPLE_CODEX: CodexModels = {
+  models: [
+    { value: "gpt-6-luna", label: "GPT-6-Luna", description: null, resolved: "gpt-6-luna", efforts: ["low", "medium", "high", "xhigh", "max"] },
+    { value: "gpt-5.6-terra", label: "GPT-5.6-Terra", description: null, resolved: "gpt-5.6-terra", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
+    { value: "gpt-5.6-luna", label: "GPT-5.6-Luna", description: null, resolved: "gpt-5.6-luna", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  ],
+  defaultModel: "gpt-6-luna",
+  sandboxReady: false,
+};
+
 export type FakeOptions = {
   now?: number;
   projects?: number;
@@ -91,6 +103,8 @@ export type FakeOptions = {
 
 export type Fake = Ipc & {
   calls: string[];
+  /** What `codexModels` answers (7b.29): the list, or the reason it could not be read. */
+  codex: CodexModels | { failed: string };
   /** Links followed and not yet taken (item 244); `follow` adds one as a later start would. */
   links: Followed[];
   follow(text: string): void;
@@ -810,7 +824,13 @@ export function createFake(options: FakeOptions = {}): Fake {
     origins: {},
     liveStates: live.liveStates,
     warm: live.warm,
-    startCodex: live.startCodex,
+    codex: SAMPLE_CODEX,
+    async codexModels() {
+      fake.calls.push("codexModels");
+      const answer = fake.codex;
+      if ("failed" in answer) throw answer.failed;
+      return structuredClone(answer);
+    },
     send: live.send,
     answer: live.answer,
     interrupt: live.interrupt,
@@ -828,6 +848,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     pickFolder: live.pickFolder,
     quit: live.quit,
     onLive: live.onLive,
+    onRenamed: live.onRenamed,
     onText: live.onText,
     onGrew: live.onGrew,
     onCloseAsked: live.onCloseAsked,

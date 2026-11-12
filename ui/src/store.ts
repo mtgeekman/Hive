@@ -8,13 +8,29 @@
 import { create } from "zustand";
 import { canvasId, isCanvas } from "./chat/format";
 import { processUp } from "./focus/ring";
-import { applyChanges, applyDeltas, type Choices, type Draft, HANDOFF_PROMPT, localOf, NO_CHOICES, needsYou, onWay, type Picked, targetFor } from "./chat/live";
+import {
+  applyChanges,
+  applyDeltas,
+  type Choices,
+  CODEX_MODES,
+  codexOf,
+  type Draft,
+  HANDOFF_PROMPT,
+  localOf,
+  NO_CHOICES,
+  needsYou,
+  onWay,
+  type Picked,
+  renameHooks,
+  targetFor,
+} from "./chat/live";
 import {
   type ToolDetail,
   type AttachmentRef,
   type Cell,
   type Choice,
   type CliStatus,
+  type CodexModels,
   type ContextBreakdown,
   type Focus,
   type Item,
@@ -814,10 +830,18 @@ export type HiveStore = {
   /** A tab for a new session in `project`, run in `cwd`; its id. */
   newSession(project: string, cwd: string): string;
   /**
-   * A tab for a new Codex session in `project`, run in `cwd` (7b.28): its thread starts at once,
-   * as Codex names it, and the tab opens on its id; `null` when it could not start.
+   * Codex's models for the new-session picker's Codex group (7b.29): read once a run, when a new
+   * session's composer or picker takes the focus (`loadCodexModels`); null until then, the reason
+   * when Codex could not list them.
    */
-  newCodexSession(project: string, cwd: string): Promise<string | null>;
+  codexModels: CodexModels | { failed: string } | null;
+  /** Reads Codex's models unless they are read or being read; a failure is asked again later. */
+  loadCodexModels(): void;
+  /**
+   * A new Codex session's draft became the thread Codex named (7b.29): its tab, the box's text,
+   * the choices made and what was read of it follow to the thread's id.
+   */
+  renamed(from: string, to: string): void;
   /**
    * Continue on another model (item 262): the session asked for a handoff, its prompt sent as
    * `uuid`; the dialog shows the reply to edit. `error` says why there will be none.
@@ -1535,6 +1559,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     command().catch((e: unknown) => set({ error: errorText(e) }));
   }
 
+  /** A read of Codex's models is under way (7b.29): a second asking waits for it. */
+  let codexReading = false;
+
   /** A tab for a session Hive starts, with nothing read yet. */
   function draftTab(project: string, session: string, draft: Draft) {
     set({
@@ -1891,6 +1918,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     whereabouts: {},
     drafts: {},
     choices: {},
+    codexModels: null,
     closeAsked: null,
     facts: {},
     payloads: {},
@@ -2024,6 +2052,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onCliStatus((cli) => set({ cli })),
         ipc().onHistory(({ session, error }) => void historyRead(session, error)),
         ipc().onLive(takeLive),
+        ipc().onRenamed(({ from, to }) => get().renamed(from, to)),
         ipc().onText(takeText),
         ipc().onGrew((event) => void grew(event)),
         ipc().onCloseAsked((closeAsked) => set({ closeAsked })),
@@ -2786,7 +2815,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (process === "live" || process === "starting") return;
       const cwd = cwdOf(session);
       if (cwd === null) return;
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, get().facts[session]?.mode ?? null, engineOf(session));
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, get().facts[session]?.mode ?? null, engineOf(session), get().facts[session]?.model ?? null);
       engineCommand(() => ipc().warm(target));
     },
 
@@ -2796,7 +2825,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         set({ error: "Hive does not know this project's folder, so it cannot start a session there." });
         return false;
       }
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown, get().facts[session]?.mode ?? null, engineOf(session));
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown, get().facts[session]?.mode ?? null, engineOf(session), get().facts[session]?.model ?? null);
       set({ sends: get().sends + 1 });
       try {
         await ipc().send(target, { uuid, text, attachments });
@@ -2901,6 +2930,26 @@ export const useHive = create<HiveStore>()((set, get) => {
       // A picker's first entry is no choice: the CLI's own, which nothing is sent for (review RV2).
       // A local server is a start's choice only, never sent to a running process (item 259).
       const server = localOf(value);
+      const codexModel = codexOf(value);
+      const draft = get().drafts[session];
+      if (draft?.start.kind === "new") {
+        // A new session's engine is the model's (7b.29): a Codex model makes it Codex's, any other
+        // Claude's, and a mode of the other engine's goes with the switch.
+        const wasCodex = draft.engine === "codex";
+        const toCodex = codexModel !== null;
+        if (wasCodex !== toCodex) {
+          const claude: Draft = { project: draft.project, cwd: draft.cwd, start: draft.start };
+          set({ drafts: { ...get().drafts, [session]: toCodex ? { ...draft, engine: "codex" } : claude } });
+          const was = get().choices[session] ?? NO_CHOICES;
+          set({ choices: { ...get().choices, [session]: { ...was, mode: null, effort: null } } });
+        }
+      }
+      if (codexModel !== null) {
+        const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), model: codexModel, local: null } };
+        set({ choices });
+        if (reachable(session) && engineOf(session) === "codex") engineCommand(() => ipc().setModel(session, codexModel));
+        return;
+      }
       const model = value === "" || server !== null ? null : value;
       const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), model, local: server } };
       set({ choices });
@@ -2918,6 +2967,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     setMode(session, mode) {
       const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), mode } };
       set({ choices });
+      // A Codex session takes a preset, a Claude one a Claude mode (7b.29).
+      const preset = CODEX_MODES.some((m) => m.value === mode);
+      if (preset !== (engineOf(session) === "codex")) return;
       if (reachable(session)) engineCommand(() => ipc().setMode(session, mode));
     },
 
@@ -2930,16 +2982,46 @@ export const useHive = create<HiveStore>()((set, get) => {
       draftTab(project, id, { project, cwd, start: { kind: "new" } });
       return id;
     },
-    async newCodexSession(project, cwd) {
-      try {
-        const id = await ipc().startCodex(cwd);
-        // The thread runs already: the tab's process is resumed onto it, never started anew.
-        draftTab(project, id, { project, cwd, start: { kind: "resume" }, engine: "codex" });
-        return id;
-      } catch (e) {
-        set({ error: errorText(e) });
-        return null;
+    loadCodexModels() {
+      const had = get().codexModels;
+      if (codexReading || (had !== null && !("failed" in had))) return;
+      codexReading = true;
+      ipc()
+        .codexModels()
+        .then((codexModels) => set({ codexModels }))
+        .catch((e: unknown) => set({ codexModels: { failed: errorText(e) } }))
+        .finally(() => {
+          codexReading = false;
+        });
+    },
+    renamed(from, to) {
+      const s = get();
+      const move = <T,>(all: Record<string, T>): Record<string, T> => {
+        if (!(from in all)) return all;
+        const { [from]: kept, ...rest } = all;
+        return { ...rest, [to]: kept as T };
+      };
+      const { [from]: draft, ...drafts } = s.drafts;
+      set({
+        // The thread runs: its tab's next start resumes it, until its rollout is read.
+        drafts: draft ? { ...drafts, [to]: { ...draft, start: { kind: "resume" }, engine: "codex" } } : drafts,
+        sessions: move(s.sessions),
+        choices: move(s.choices),
+        live: move(s.live),
+        overlays: move(s.overlays),
+        whereabouts: move(s.whereabouts),
+        messages: move(s.messages),
+        tops: move(s.tops),
+        facts: move(s.facts),
+        places: move(s.places),
+        view: s.view.kind === "session" && s.view.session === from ? { ...s.view, session: to } : s.view,
+      });
+      const way = onWay.get(from);
+      if (way) {
+        onWay.delete(from);
+        onWay.set(to, way);
       }
+      for (const hook of renameHooks) hook(from, to);
     },
     handoff: null,
     async askHandoff(session) {

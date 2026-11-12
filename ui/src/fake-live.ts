@@ -20,12 +20,11 @@ import type {
   TextDelta,
   Whereabouts,
 } from "./generated/core";
-import type { CloseAsked, GrewEvent, Unsubscribe } from "./ipc";
+import type { CloseAsked, GrewEvent, Renamed, Unsubscribe } from "./ipc";
 
 export type FakeLive = {
   liveStates(): Promise<LiveState[]>;
   warm(target: Target): Promise<void>;
-  startCodex(cwd: string): Promise<string>;
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
   /** The user's word on a preview site card, as the engine takes it (Phase 7b.6). */
@@ -48,6 +47,7 @@ export type FakeLive = {
   pickFolder(purpose?: "default"): Promise<string | null>;
   quit(): Promise<void>;
   onLive(handler: (state: LiveState) => void): Promise<Unsubscribe>;
+  onRenamed(handler: (renamed: Renamed) => void): Promise<Unsubscribe>;
   onText(handler: (delta: TextDelta) => void): Promise<Unsubscribe>;
   onGrew(handler: (event: GrewEvent) => void): Promise<Unsubscribe>;
   onCloseAsked(handler: (asked: CloseAsked) => void): Promise<Unsubscribe>;
@@ -142,10 +142,16 @@ export const PREVIEW_QUESTIONS: Question[] = [
   },
 ];
 
+/** Codex's presets as core names them (7b.29). */
+const CODEX_PRESETS = ["read-only", "workspace-write", "full-access"];
+
 export function createFakeLive(options: LiveOptions): FakeLive {
   const { calls, open } = options;
   const states = new Map<string, LiveState>();
   const liveHandlers = new Set<(state: LiveState) => void>();
+  const renamedHandlers = new Set<(renamed: Renamed) => void>();
+  /** The Codex threads named so far: a draft's first message names the next (7b.29). */
+  let threads = 0;
   const textHandlers = new Set<(delta: TextDelta) => void>();
   const grewHandlers = new Set<(event: GrewEvent) => void>();
   const closeHandlers = new Set<(asked: CloseAsked) => void>();
@@ -218,6 +224,14 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     if (current.process.kind === "live") return;
     current.process = { kind: "live", pid: 4242 };
     current.notice = null;
+    if (target.engine === "codex") {
+      // As core: Codex's default model when none is chosen, the default preset when no preset.
+      current.model = target.model ?? "gpt-6-luna";
+      current.mode = target.mode && CODEX_PRESETS.includes(target.mode) ? target.mode : "workspace-write";
+      current.effort = target.effort;
+      current.info = null;
+      return;
+    }
     current.model = target.model ?? "claude-opus-5-5";
     current.mode = target.mode ?? "default";
     // As the engine: known when started with one, else unknown (nothing reads it just to show it).
@@ -266,10 +280,6 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       calls.push("liveStates");
       return [...states.values()].map((s) => structuredClone(s));
     },
-    async startCodex(cwd) {
-      calls.push(`startCodex ${cwd}`);
-      return `codex-thread-${calls.length}`;
-    },
     async warm(target) {
       calls.push(`warm ${target.session} ${target.start.kind}`);
       up(target);
@@ -292,12 +302,24 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       });
       current.turn = { kind: "working", sinceMs: options.now };
       emit(target.session);
+      // As core (7b.29): a Codex draft's first message starts its thread, and the draft is
+      // renamed to the thread Codex named, the UI told before the thread's first state.
+      let session = target.session;
+      if (target.engine === "codex" && target.start.kind === "new") {
+        session = `codex-thread-${++threads}`;
+        states.delete(target.session);
+        current.session = session;
+        states.set(session, current);
+        const renamed = { from: target.session, to: session };
+        renamedHandlers.forEach((h) => h({ ...renamed }));
+        emit(session);
+      }
       if (options.autoReply && !working) {
         // The preview asks back when told to, so the question card can be tried.
         if (/\bask me\b/i.test(message.text)) {
           const questions = /\bpreviews?\b/i.test(message.text) ? PREVIEW_QUESTIONS : SAMPLE_QUESTIONS;
-          setTimeout(() => live.askQuestions(target.session, questions), 400);
-        } else setTimeout(() => live.reply(target.session, `You said: ${message.text}`), 400);
+          setTimeout(() => live.askQuestions(session, questions), 400);
+        } else setTimeout(() => live.reply(session, `You said: ${message.text}`), 400);
       }
     },
     async answer(session, requestId, choice) {
@@ -418,6 +440,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       calls.push("quit");
     },
     onLive: (handler) => listener(liveHandlers, handler),
+    onRenamed: (handler) => listener(renamedHandlers, handler),
     onText: (handler) => listener(textHandlers, handler),
     onGrew: (handler) => listener(grewHandlers, handler),
     onCloseAsked: (handler) => listener(closeHandlers, handler),

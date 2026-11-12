@@ -5,6 +5,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  CodexModels,
   GitAct,
   GitCommit,
   GitCommitDetail,
@@ -81,6 +82,9 @@ export type GrewEvent = {
 };
 
 export type Unsubscribe = () => void;
+
+/** The `session-renamed` event (7b.29): what was under `from` is under `to` from now. */
+export type Renamed = { from: string; to: string };
 
 export interface Ipc {
   overview(): Promise<Overview>;
@@ -171,8 +175,11 @@ export interface Ipc {
   liveStates(): Promise<LiveState[]>;
   /** Starts the session's process unless one runs (the composer got focus). */
   warm(target: Target): Promise<void>;
-  /** A new Codex session in `cwd` (7b.28): its thread's id, which Codex names. */
-  startCodex(cwd: string): Promise<string>;
+  /**
+   * The models a new session may start on in Codex (7b.29), read once a run from a short-lived
+   * `codex app-server`; rejects with why when Codex could not list them (not installed, say).
+   */
+  codexModels(): Promise<CodexModels>;
   /** Sends a message, starting or resuming the session's process first if none runs. */
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
@@ -379,6 +386,8 @@ export interface Ipc {
   onCliStatus(handler: (status: CliStatus) => void): Promise<Unsubscribe>;
   onHistory(handler: (event: HistoryEvent) => void): Promise<Unsubscribe>;
   onLive(handler: (state: LiveState) => void): Promise<Unsubscribe>;
+  /** A new Codex session's draft became the thread Codex named (7b.29), before the thread's first state. */
+  onRenamed(handler: (renamed: Renamed) => void): Promise<Unsubscribe>;
   onText(handler: (delta: TextDelta) => void): Promise<Unsubscribe>;
   onGrew(handler: (event: GrewEvent) => void): Promise<Unsubscribe>;
   /** The user asked to close Hive while a turn ran, a card waited, Remote Control was on or a terminal ran a command. */
@@ -478,7 +487,7 @@ export const tauriIpc: Ipc = {
   openLink: (url) => invoke("open_link", { url }),
   liveStates: () => invoke("live_states"),
   warm: (target) => invoke("warm", { target }),
-  startCodex: (cwd) => invoke("start_codex", { cwd }),
+  codexModels: () => invoke("codex_models"),
   send: (target, message) => invoke("send", { target, message }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
   interrupt: (session) => invoke("interrupt", { session }),
@@ -597,6 +606,7 @@ export const tauriIpc: Ipc = {
   onCliStatus: (handler) => subscribe("cli-status", handler),
   onHistory: (handler) => subscribe("session-history", handler),
   onLive: (handler) => subscribe("live-state", handler),
+  onRenamed: (handler) => subscribe("session-renamed", handler),
   onPlanUsage: (handler) => subscribe("plan-usage", handler),
   onContext: (handler) => subscribe("context-usage", handler),
   onText: (handler) => subscribe("live-text", handler),

@@ -129,8 +129,11 @@ export function history(items: Item[], live: LiveState | undefined): string[] {
   return out;
 }
 
-/** A session started in Hive and not yet written: a new session or a fork. */
-/** `engine`: a Codex session's tab (7b.28), its thread already started. */
+/**
+ * A session started in Hive and not yet written: a new session or a fork. `engine`: Codex's
+ * (7b.29: a new session on a Codex model picked, whose first message starts its thread; then the
+ * thread Codex named, until its rollout is read).
+ */
 export type Draft = { project: string; cwd: string; start: Start; engine?: "codex" };
 
 /**
@@ -160,6 +163,43 @@ export function localChoice(id: string): string {
 export function localOf(value: string): string | null {
   return value.startsWith("local:") ? value.slice("local:".length) : null;
 }
+
+/** The model picker's value for Codex model `id` (7b.29). */
+export function codexChoice(id: string): string {
+  return `codex:${id}`;
+}
+
+/** The Codex model a model picker's value names, if it names one. */
+export function codexOf(value: string): string | null {
+  return value.startsWith("codex:") ? value.slice("codex:".length) : null;
+}
+
+/**
+ * Codex's three presets, the mode picker's choices for a Codex session (7b.29), as core names them
+ * (`hive_protocol::codex::Preset`).
+ */
+export const CODEX_MODES: { value: string; label: string }[] = [
+  { value: "read-only", label: "Read only" },
+  { value: "workspace-write", label: "Default" },
+  { value: "full-access", label: "Full access" },
+];
+
+/** The preset a Codex session starts in when none is picked or recorded. */
+export const CODEX_DEFAULT_MODE = "workspace-write";
+
+/** The preset Full access is: the one the composer asks about before it is taken. */
+export const FULL_ACCESS = "full-access";
+
+/** The preset a rollout recorded, when it is one of the three (7b.29). */
+export function recordedPreset(mode: string | null | undefined): string | null {
+  return mode && CODEX_MODES.some((m) => m.value === mode) ? mode : null;
+}
+
+/**
+ * Each place outside the store that keeps something per session, told when a Codex draft becomes
+ * its thread (7b.29), so what it keeps follows: the composer's typed text and attachments.
+ */
+export const renameHooks = new Set<(from: string, to: string) => void>();
 
 /** The levels `--effort` takes (2.1.305), offered while the session's models are not known. */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -196,6 +236,7 @@ export function targetFor(
   resumeUnknown = false,
   recorded: string | null = null,
   engine: "codex" | null = null,
+  recordedModel: string | null = null,
 ): Target {
   const start = draft?.start ?? { kind: "resume" as const };
   const codex = (draft?.engine ?? engine) === "codex";
@@ -205,10 +246,13 @@ export function targetFor(
     start,
     // None unless picked: a resume or a fork keeps the model its session ran on by itself,
     // measured on 2.1.316 (7b.19 review), alias and `[1m]` included, which an id passed would drop.
-    model: choices?.model ?? null,
+    // A Codex thread resumes on the model its rollout last recorded (7b.29): Codex is told it, as
+    // the composer shows it.
+    model: choices?.model ?? (codex && start.kind === "resume" ? recordedModel : null),
     effort: choices?.effort ?? null,
-    // Unpicked, a resume starts in the mode its transcript last recorded (item 210).
-    mode: choices?.mode ?? (start.kind === "resume" ? recordedMode(recorded) : null),
+    // Unpicked, a resume starts in the mode its transcript last recorded (item 210); a Codex
+    // session's mode is a preset (7b.29).
+    mode: choices?.mode ?? (start.kind === "resume" ? (codex ? recordedPreset(recorded) : recordedMode(recorded)) : null),
     resumeUnknown,
     // Only a new session picks a server; one already on a server is placed on it by core (item 260).
     local: start.kind === "new" ? (choices?.local ?? null) : null,

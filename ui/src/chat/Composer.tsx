@@ -26,6 +26,7 @@ import {
   IMAGE_TYPES,
   type CommandChoice,
   type LocalServer,
+  type ModelChoice,
   PDF_MAX_BYTES as PDF_MAX,
   TEXT_MAX_BYTES as TEXT_MAX,
 } from "../generated/core";
@@ -40,15 +41,21 @@ import { onWay } from "./live";
 import { tokens } from "./format";
 import {
   canSend,
+  CODEX_DEFAULT_MODE,
+  CODEX_MODES,
+  codexChoice,
   dollars,
   effortLabel,
   effortLevels,
+  FULL_ACCESS,
   HANDOFF_CHOICE,
   history,
   localChoice,
   MODES,
   placeholder,
   recordedMode,
+  recordedPreset,
+  renameHooks,
   runningFor,
   slashQuery,
   working,
@@ -66,6 +73,18 @@ const kept = new Map<string, Attached[]>();
 
 /** The composer showing each session: what gives it back a message refused. */
 const showing = new Map<string, (holding: boolean) => void>();
+
+// A Codex draft that became its thread (7b.29) keeps what its box held.
+renameHooks.add((from, to) => {
+  for (const map of [typed, kept, showing] as Map<string, unknown>[]) {
+    if (!map.has(from)) continue;
+    map.set(to, map.get(from));
+    map.delete(from);
+  }
+});
+
+/** No Codex models known: none read yet, or Codex could not list them. */
+const NO_CODEX: ModelChoice[] = [];
 
 /**
  * A message refused goes back to the box, ahead of what was typed or attached since (7b.13, item
@@ -152,8 +171,8 @@ export function sessionServer(
 export function Composer({ session }: { session: string }) {
   const live = useHive((s) => s.live[session]);
   const draft = useHive((s) => s.drafts[session]);
-  // A Codex session (7b.28) takes text only, on Codex's default model and its own setup: no
-  // picker of Claude's applies (the picker for Codex is 7b.29).
+  // A Codex session (7b.28) takes text only; its pickers list Codex's models, efforts and presets
+  // (7b.29).
   const codex = useHive(
     (s) => s.drafts[session]?.engine === "codex" || (s.overview?.tiles.some((t) => t.sessions.some((x) => x.id === session && x.engine === "codex")) ?? false),
   );
@@ -172,7 +191,11 @@ export function Composer({ session }: { session: string }) {
   const askHandoff = useHive((s) => s.askHandoff);
   const setEffort = useHive((s) => s.setEffort);
   const setMode = useHive((s) => s.setMode);
+  const codexRead = useHive((s) => s.codexModels);
+  const loadCodexModels = useHive((s) => s.loadCodexModels);
   const now = useNow();
+  // Full access picked, waiting on the user's word (7b.29): Codex would never ask first.
+  const [askFull, setAskFull] = useState(false);
   const [text, setTextOnly] = useState(() => typed.get(session) ?? "");
   const [attached, setAttached] = useState<Attached[]>(() => kept.get(session) ?? []);
   const [refused, setRefused] = useState<string | null>(null);
@@ -481,20 +504,45 @@ export function Composer({ session }: { session: string }) {
   }
 
   const models = live?.info?.models ?? [];
-  // A new session picks Claude or a local server; one started stays on its own (item 259).
+  const codexModels = codexRead !== null && !("failed" in codexRead) ? codexRead.models : NO_CODEX;
+  // A new session picks Claude, a local server or Codex; one started stays on its own (item 259,
+  // and 7b.29 for Codex).
   const fresh = draft?.start.kind === "new";
+  // Read when a new session's or a Codex session's box or picker takes the focus, as a Claude
+  // session's process is warmed then: never only because a view showed.
+  const wantCodex = () => {
+    if (fresh || codex) loadCodexModels();
+  };
   const server = sessionServer(servers, fresh, choices?.local ?? null, live?.local ?? recordedServer, live?.model ?? facts?.model ?? placedModel);
-  const model = server ? localChoice(server.id) : (choices?.model ?? "");
+  // A Codex session's model: the one chosen, else the one it runs or last ran on, else Codex's
+  // default.
+  const codexModel =
+    choices?.model ?? live?.model ?? facts?.model ?? (codexRead !== null && !("failed" in codexRead) ? codexRead.defaultModel : null);
+  const model = codex ? (codexModel ? codexChoice(codexModel) : "") : server ? localChoice(server.id) : (choices?.model ?? "");
   // Auto mode's safety check does not run on a local server (the user's report, 2026-11-11), so a
   // session on one is not offered it; core never starts one in it either.
-  const modes = server ? MODES.filter((m) => m.value !== "auto") : MODES;
+  // Codex's sandbox not set up, its Default runs read-only (seen 2026-11-12 on 0.167.2): the
+  // picker says so (the user's choice, 7b.29).
+  const sandboxOff = codexRead !== null && !("failed" in codexRead) && codexRead.sandboxReady === false;
+  const presets = sandboxOff
+    ? CODEX_MODES.map((m) => (m.value === CODEX_DEFAULT_MODE ? { ...m, label: "Default (read-only here)" } : m))
+    : CODEX_MODES;
+  const modes = codex ? presets : server ? MODES.filter((m) => m.value !== "auto") : MODES;
   const claudeModels = models.map((m) => (
     <option key={m.value} value={m.value}>
       {m.label}
     </option>
   ));
-  // Unpicked and asleep, the mode the transcript last recorded, which a resume starts in (item 210).
-  const asked = choices?.mode ?? live?.mode ?? recordedMode(facts?.mode) ?? "default";
+  const codexOptions = codexModels.map((m) => (
+    <option key={m.value} value={codexChoice(m.value)}>
+      {codexRead !== null && !("failed" in codexRead) && codexRead.defaultModel === m.value ? `${m.label} (default)` : m.label}
+    </option>
+  ));
+  // Unpicked and asleep, the mode the transcript last recorded, which a resume starts in (item 210);
+  // a Codex session's preset, likewise from its rollout (7b.29).
+  const asked = codex
+    ? (choices?.mode ?? live?.mode ?? recordedPreset(facts?.mode) ?? CODEX_DEFAULT_MODE)
+    : (choices?.mode ?? live?.mode ?? recordedMode(facts?.mode) ?? "default");
   // On a local server Auto is never what runs: core starts the session in the default mode.
   const mode = server && asked === "auto" ? "default" : asked;
   // A running process's level as Hive knows it: the one it started with or set, or one read back
@@ -502,14 +550,17 @@ export function Composer({ session }: { session: string }) {
   // show it (decided 2026-10-23: the live bench replays a recording exactly), so a process left
   // at the CLI's own level shows "Default effort".
   const running = live?.process.kind === "live";
-  const levels = effortLevels(models, choices?.model ?? null, live?.model ?? null);
+  const levels = codex
+    ? effortLevels(codexModels, codexModel, live?.model ?? null)
+    : effortLevels(models, choices?.model ?? null, live?.model ?? null);
   // A model that takes no level shows none, whatever was reported before it was chosen.
   const effort = levels.length === 0 ? "" : ((running ? live.effort : choices?.effort) ?? "");
   const efforts = effort && !levels.includes(effort) ? [effort, ...levels] : levels;
   const readout = [
     facts?.context != null ? tokens(facts.context) : null,
-    // A local session shows tokens, no dollars (item 261).
-    live && live.local == null ? dollars(live.spendUsd) : null,
+    // A local session shows tokens, no dollars (item 261), and so does a Codex one, which spend
+    // leaves out until its pricing is decided (7b.28).
+    live && live.local == null && !codex ? dollars(live.spendUsd) : null,
   ]
     .filter((part): part is string => part !== null)
     .join(" · ");
@@ -537,6 +588,24 @@ export function Composer({ session }: { session: string }) {
           {refused}
           <button type="button" className="button" onClick={() => setRefused(null)}>
             Dismiss
+          </button>
+        </div>
+      )}
+      {askFull && (
+        <div className="composer-notice" role="alert">
+          Full access: Codex runs commands and changes files anywhere on this computer, and never asks first.
+          <button
+            type="button"
+            className="button accent"
+            onClick={() => {
+              setAskFull(false);
+              setMode(session, FULL_ACCESS);
+            }}
+          >
+            Use Full access
+          </button>
+          <button type="button" className="button" onClick={() => setAskFull(false)}>
+            Keep {modes.find((m) => m.value === mode)?.label ?? "the current"}
           </button>
         </div>
       )}
@@ -627,7 +696,10 @@ export function Composer({ session }: { session: string }) {
             onPaste={onPaste}
             onFocus={() => {
               setFocused(true);
-              if (!refocusing.current) warm(session);
+              if (!refocusing.current) {
+                warm(session);
+                wantCodex();
+              }
             }}
             onBlur={() => setFocused(false)}
           />
@@ -650,47 +722,55 @@ export function Composer({ session }: { session: string }) {
                 e.target.value = "";
               }}
             />
-            {codex && (
-              <Tip text="A Codex session: Codex's default model, approval asked for anything past this folder">
-                <span className="composer-readout">Codex{live?.model ? ` · ${live.model}` : ""}</span>
-              </Tip>
-            )}
-            {!codex && (
-            <>
-            <Tip text="The model for this session">
+            <Tip text={codexRead !== null && "failed" in codexRead && (fresh || codex) ? `The model for this session. Codex's models are not listed: ${codexRead.failed}` : "The model for this session"}>
               <select
                 aria-label="Model"
                 className="composer-select"
                 value={model}
                 disabled={!allowed}
+                onFocus={wantCodex}
                 onChange={(e) => (e.target.value === HANDOFF_CHOICE ? void askHandoff(session) : setModel(session, e.target.value))}
               >
-                {server && !fresh ? (
+                {codex && !fresh ? (
+                  // A Codex session lists Codex's models only: its engine is its own (7b.29).
+                  <>
+                    {model && !codexModels.some((m) => codexChoice(m.value) === model) && (
+                      <option value={model}>{codexModel}</option>
+                    )}
+                    {!model && <option value="">Codex's default</option>}
+                    {codexOptions}
+                  </>
+                ) : server && !fresh ? (
                   // On a local server only that server shows: a session's server is fixed for its life.
                   <option value={localChoice(server.id)}>{server.name}</option>
                 ) : (
                   <>
-                    <option value="">{live?.model ?? facts?.model ?? "Model"}</option>
+                    <option value="">{codex ? "Claude's default" : (live?.model ?? facts?.model ?? "Model")}</option>
                     {/* A model typed with /model may be one the list does not name (7b.9, item 55). */}
-                    {model && !server && !models.some((m) => m.value === model) && <option value={model}>{model}</option>}
-                    {fresh && servers.length > 0 ? (
+                    {model && !server && !codex && !models.some((m) => m.value === model) && <option value={model}>{model}</option>}
+                    {model && codex && !codexModels.some((m) => codexChoice(m.value) === model) && <option value={model}>{codexModel}</option>}
+                    {fresh && (servers.length > 0 || codexModels.length > 0) ? (
                       <>
                         <optgroup label="Claude">{claudeModels}</optgroup>
-                        <optgroup label="Local">
-                          {servers.map((s) => (
-                            <option key={s.id} value={localChoice(s.id)}>
-                              {s.name}
-                            </option>
-                          ))}
-                        </optgroup>
+                        {servers.length > 0 && (
+                          <optgroup label="Local">
+                            {servers.map((s) => (
+                              <option key={s.id} value={localChoice(s.id)}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {codexModels.length > 0 && <optgroup label="Codex">{codexOptions}</optgroup>}
                       </>
                     ) : (
                       claudeModels
                     )}
                   </>
                 )}
-                {/* A started session's model and server are its own; another is a new session (item 262). */}
-                {!fresh && (live || facts) && <option value={HANDOFF_CHOICE}>Continue on another model...</option>}
+                {/* A started session's model and server are its own; another is a new session (item 262).
+                    A Codex session's handoff is 7b.30's. */}
+                {!fresh && !codex && (live || facts) && <option value={HANDOFF_CHOICE}>Continue on another model...</option>}
               </select>
             </Tip>
             <Tip text="How much effort the model puts in">
@@ -709,13 +789,24 @@ export function Composer({ session }: { session: string }) {
                 ))}
               </select>
             </Tip>
-            <Tip text="What Claude may do without asking">
+            <Tip
+              text={
+                !codex
+                  ? "What Claude may do without asking"
+                  : sandboxOff
+                    ? "What Codex may do without asking. Codex's Windows sandbox is not set up on this computer, so Default runs read-only"
+                    : "What Codex may do without asking"
+              }
+            >
               <select
                 aria-label="Permission mode"
                 className="composer-select"
                 value={mode}
                 disabled={!allowed}
-                onChange={(e) => setMode(session, e.target.value)}
+                onChange={(e) => {
+                  if (codex && e.target.value === FULL_ACCESS && mode !== FULL_ACCESS) setAskFull(true);
+                  else setMode(session, e.target.value);
+                }}
               >
                 {modes.map((m) => (
                   <option key={m.value} value={m.value}>
@@ -724,8 +815,6 @@ export function Composer({ session }: { session: string }) {
                 ))}
               </select>
             </Tip>
-            </>
-            )}
             <span className="composer-readout mono">{readout}</span>
             {busy && (
               <button type="button" className="button" onClick={() => interrupt(session)}>

@@ -1,6 +1,7 @@
-// Phase 7b.28 in the UI: Codex sessions. A new one's thread starts on the click and its tab opens
-// on the id Codex named (option 1, chosen 2026-11-12); a Codex session's target says so; its
-// composer offers none of Claude's pickers; and its streaming reply lands on its own row.
+// Phase 7b.28 in the UI: Codex sessions. A Codex session's target says so; its composer takes
+// text only; and its streaming reply lands on its own row. 7b.29 replaced the start on the click
+// ("+ Codex") with a Codex model picked on a new session (phase7b29.test.tsx), and gave a Codex
+// session pickers of its own.
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -11,7 +12,7 @@ import { HANDOFF_PROMPT, targetFor, unlanded } from "./chat/live";
 import { CleanupDialog } from "./chrome/Cleanup";
 import { SettingsPage } from "./chrome/Settings";
 import { createFake, type Fake } from "./fake";
-import { DEFAULT_HANDOFF_PROMPT, type Item, type Target } from "./generated/core";
+import { DEFAULT_HANDOFF_PROMPT, type Item } from "./generated/core";
 import { setIpc } from "./ipc";
 import { gitPaneOpen, useHive } from "./store";
 
@@ -28,54 +29,12 @@ afterEach(() => {
   cleanup();
 });
 
-describe("7b.28: a new Codex session", () => {
-  test("its thread starts on the click and its tab opens on the thread's id", async () => {
-    let id: string | null = null;
-    await act(async () => {
-      id = await useHive.getState().newCodexSession("E:/p", "E:/p");
-    });
-    expect(fake.calls).toContain("startCodex E:/p");
-    expect(id).toMatch(/^codex-thread-/);
-    const state = useHive.getState();
-    expect(state.view).toEqual({ kind: "session", project: "E:/p", session: id });
-    expect(state.drafts[id!]).toEqual({ project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" });
-  });
-
-  test("a message to it names the Codex engine and resumes its thread", async () => {
-    const sent: Target[] = [];
-    const send = fake.send.bind(fake);
-    fake.send = (target, message) => {
-      sent.push(target);
-      return send(target, message);
-    };
-    let id: string | null = null;
-    await act(async () => {
-      id = await useHive.getState().newCodexSession("E:/p", "E:/p");
-    });
-    await act(async () => {
-      await useHive.getState().send(id!, "hello", []);
-    });
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ session: id, start: { kind: "resume" }, engine: "codex" });
-  });
-
-  test("a thread that could not start says why and opens no tab", async () => {
-    fake.startCodex = () => Promise.reject("Hive could not start codex: not found");
-    let id: string | null = "x";
-    await act(async () => {
-      id = await useHive.getState().newCodexSession("E:/p", "E:/p");
-    });
-    expect(id).toBeNull();
-    expect(useHive.getState().error).toContain("could not start codex");
-    expect(useHive.getState().drafts).toEqual({});
-  });
-
-  test("the tab strip's button starts one", async () => {
+describe("7b.28, as 7b.29 changed it: no \"+ Codex\" of its own", () => {
+  test("the tab strip has the one \"+\" (7b.29: a Codex model is picked in its composer)", () => {
     render(<Tabs project="E:/p" sessions={[]} current="" root="E:/p" />);
-    await act(async () => {
-      screen.getByRole("button", { name: "New Codex session" }).click();
-    });
-    await vi.waitFor(() => expect(fake.calls).toContain("startCodex E:/p"));
+    expect(screen.getByRole("button", { name: "New session" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "New Codex session" })).toBeNull();
+    expect(screen.queryByText("+ Codex")).toBeNull();
   });
 });
 
@@ -87,12 +46,12 @@ describe("7b.28: a Codex session's target and composer", () => {
     expect(targetFor("s", "E:/p", undefined, undefined, false, null, "codex").engine).toBe("codex");
   });
 
-  test("the composer offers no model, effort, mode or attachment, and says Codex", () => {
+  test("the composer offers no attachment, and its pickers are Codex's (7b.29)", () => {
     act(() => useHive.setState({ drafts: { t1: { project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" } } }));
     render(<Composer session="t1" />);
-    for (const name of ["Model", "Effort", "Permission mode"]) expect(screen.queryByRole("combobox", { name })).toBeNull();
     expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
-    expect(screen.getByText("Codex")).toBeDefined();
+    const modes = [...screen.getByRole("combobox", { name: "Permission mode" }).querySelectorAll("option")].map((o) => o.textContent);
+    expect(modes).toEqual(["Read only", "Default", "Full access"]);
   });
 
   test("a Claude session's composer keeps its pickers", () => {
@@ -100,7 +59,8 @@ describe("7b.28: a Codex session's target and composer", () => {
     const session = Object.keys(useHive.getState().drafts)[0]!;
     render(<Composer session={session} />);
     expect(screen.getByRole("combobox", { name: "Model" })).toBeDefined();
-    expect(screen.queryByText("Codex")).toBeNull();
+    const modes = [...screen.getByRole("combobox", { name: "Permission mode" }).querySelectorAll("option")].map((o) => o.textContent);
+    expect(modes).not.toContain("Full access");
   });
 });
 
