@@ -20,6 +20,7 @@ import type {
   TextDelta,
   Whereabouts,
 } from "./generated/core";
+import { CODEX_MODES } from "./chat/live";
 import type { CloseAsked, GrewEvent, Renamed, Unsubscribe } from "./ipc";
 
 export type FakeLive = {
@@ -142,8 +143,8 @@ export const PREVIEW_QUESTIONS: Question[] = [
   },
 ];
 
-/** Codex's presets as core names them (7b.29). */
-const CODEX_PRESETS = ["read-only", "workspace-write", "full-access"];
+/** Codex's presets as core names them (7b.29), from the composer's own list. */
+const CODEX_PRESETS = CODEX_MODES.map((m) => m.value);
 
 export function createFakeLive(options: LiveOptions): FakeLive {
   const { calls, open } = options;

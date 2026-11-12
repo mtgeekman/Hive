@@ -514,7 +514,9 @@ export function Composer({ session }: { session: string }) {
   }
 
   const models = live?.info?.models ?? [];
-  const codexModels = codexRead !== null && !("failed" in codexRead) ? codexRead.models : NO_CODEX;
+  // Codex's list as read, or none: not read yet, or Codex could not list it.
+  const listed = codexRead !== null && !("failed" in codexRead) ? codexRead : null;
+  const codexModels = listed?.models ?? NO_CODEX;
   // A new session picks Claude, a local server or Codex; one started stays on its own (item 259,
   // and 7b.29 for Codex).
   const fresh = draft?.start.kind === "new";
@@ -527,13 +529,13 @@ export function Composer({ session }: { session: string }) {
   // A Codex session's model: the one chosen, else the one it runs or last ran on, else Codex's
   // default.
   const codexModel =
-    choices?.model ?? live?.model ?? facts?.model ?? (codexRead !== null && !("failed" in codexRead) ? codexRead.defaultModel : null);
+    choices?.model ?? live?.model ?? facts?.model ?? listed?.defaultModel ?? null;
   const model = codex ? (codexModel ? codexChoice(codexModel) : "") : server ? localChoice(server.id) : (choices?.model ?? "");
   // Auto mode's safety check does not run on a local server (the user's report, 2026-11-11), so a
   // session on one is not offered it; core never starts one in it either.
   // Codex's sandbox not set up, its Default runs read-only (seen 2026-11-12 on 0.167.2): the
   // picker says so (the user's choice, 7b.29).
-  const sandboxOff = codexRead !== null && !("failed" in codexRead) && codexRead.sandboxReady === false;
+  const sandboxOff = listed?.sandboxReady === false;
   const presets = sandboxOff
     ? CODEX_MODES.map((m) => (m.value === CODEX_DEFAULT_MODE ? { ...m, label: "Default (read-only here)" } : m))
     : CODEX_MODES;
@@ -545,7 +547,7 @@ export function Composer({ session }: { session: string }) {
   ));
   const codexOptions = codexModels.map((m) => (
     <option key={m.value} value={codexChoice(m.value)}>
-      {codexRead !== null && !("failed" in codexRead) && codexRead.defaultModel === m.value ? `${m.label} (default)` : m.label}
+      {listed?.defaultModel === m.value ? `${m.label} (default)` : m.label}
     </option>
   ));
   // Unpicked and asleep, the mode the transcript last recorded, which a resume starts in (item 210);
