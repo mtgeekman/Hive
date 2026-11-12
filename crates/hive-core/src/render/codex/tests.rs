@@ -317,3 +317,83 @@ fn an_empty_reply_leaves_the_last_one() {
         Some("said")
     );
 }
+
+/// A subagent is a side job under its spawning call, its state the newest a later call reported
+/// (c07: spawned, then a wait that saw it complete), whatever order the lines come in.
+#[test]
+fn a_subagent_is_a_side_job_whose_state_the_later_calls_set() {
+    let path = rollout("c07-subagent");
+    for chunk in [1 << 20, 900, 5000] {
+        let open = open_in(&path, chunk);
+        let jobs = open.model().facts().jobs;
+        assert_eq!(jobs.len(), 1, "in chunks of {chunk}: {jobs:?}");
+        let job = &jobs[0];
+        assert_eq!(job.id, "exec-8b427275-f06b-489c-93f8-e8222e9f4b69");
+        assert_eq!(
+            (job.kind.as_str(), job.name.as_str()),
+            ("agent", "Chandrasekhar")
+        );
+        assert_eq!(
+            job.detail.as_deref(),
+            Some("Reply with the single word ok.")
+        );
+        assert_eq!(job.state, "done");
+        assert!(job.started.is_some() && job.ended.is_some());
+        let items = open.model().items();
+        let spawn = tools(&items)
+            .into_iter()
+            .find(|t| t.id == job.id)
+            .expect("the spawn's row");
+        assert_eq!(spawn.job.as_deref(), Some("agent"));
+        assert_eq!(
+            spawn.job_state.as_deref(),
+            Some("done"),
+            "in chunks of {chunk}"
+        );
+        assert_eq!(
+            open.model().codex_child(&job.id).as_deref(),
+            Some("01a1d04e-80c0-7cb0-b930-2a48181f8ec9")
+        );
+    }
+}
+
+/// Live, the wait that sees the agent done comes after its spawn's row was shown: the growth
+/// sends that row again, with its new state.
+#[test]
+fn a_spawns_row_is_sent_again_when_its_agent_ends() {
+    let source = std::fs::read_to_string(rollout("c07-subagent")).unwrap();
+    let wait = source
+        .lines()
+        .position(|l| l.contains("\"tool\":\"wait\"") && l.contains("item_completed"))
+        .expect("the wait's line");
+    let lines: Vec<&str> = source.lines().collect();
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("rollout-x.jsonl");
+    let head: String = lines[..wait].iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(&path, &head).unwrap();
+    let mut live = open(&path);
+    let spawn = "codex:exec-8b427275-f06b-489c-93f8-e8222e9f4b69";
+    let state = |item: &Item| {
+        tools(std::slice::from_ref(item))
+            .first()
+            .and_then(|t| t.job_state.clone())
+    };
+    let before = live.model().items();
+    let shown = before.iter().find(|i| i.id == spawn).unwrap();
+    assert_eq!(state(shown).as_deref(), Some("started"));
+    let rest: String = lines[wait..].iter().map(|l| format!("{l}\n")).collect();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    std::io::Write::write_all(&mut file, rest.as_bytes()).unwrap();
+    let changes = live.read_growth().unwrap();
+    let again = changes
+        .iter()
+        .find_map(|c| match c {
+            Change::Upsert { item } if item.id == spawn => Some(item),
+            _ => None,
+        })
+        .expect("the spawn's row again");
+    assert_eq!(state(again).as_deref(), Some("done"));
+}

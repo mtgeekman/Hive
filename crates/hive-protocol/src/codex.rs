@@ -201,12 +201,62 @@ pub enum ThreadItem {
         receiver_thread_ids: Vec<String>,
         prompt: Option<String>,
         model: Option<String>,
+        /// Each child thread's state as the call left it, with the nickname Codex gave it.
+        agents: Vec<CollabAgent>,
     },
     Other {
         kind: String,
         id: Option<String>,
         raw: Value,
     },
+}
+
+/// A child thread a subagent call reached (7b.28).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollabAgent {
+    pub thread: String,
+    /// `pendingInit`, `running`, `completed`, `errored`, `interrupted`, `shutdown`..., as the
+    /// live stream spells it (the rollout's `pending_init` is read so); `None` when not said.
+    pub state: Option<String>,
+    /// The name Codex gave the agent (`Chandrasekhar`), which the rollout keeps.
+    pub nickname: Option<String>,
+}
+
+/// The child threads' states of a subagent call: in the live stream `{thread: {status}}`, in a
+/// rollout `{thread: "pending_init"}` or `{thread: {"completed": "ok"}}`, each state read in the
+/// live stream's spelling.
+fn collab_agents(states: Option<&Value>, nicknames: Option<&Value>) -> Vec<CollabAgent> {
+    let nickname_of = |thread: &str| {
+        nicknames
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|a| a.get("thread_id").and_then(Value::as_str) == Some(thread))
+            .and_then(|a| a.get("agent_nickname"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    states
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(thread, state)| {
+            let word = match state {
+                Value::String(s) => Some(s.clone()),
+                Value::Object(m) => m
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| m.keys().next().cloned()),
+                _ => None,
+            };
+            CollabAgent {
+                thread: thread.clone(),
+                state: word.map(|w| camel(&w)),
+                nickname: nickname_of(thread),
+            }
+        })
+        .collect()
 }
 
 /// One file of a [`ThreadItem::FileChange`].
@@ -321,6 +371,7 @@ impl ThreadItem {
                     receiver_thread_ids: texts("receiver_thread_ids"),
                     prompt: s("prompt"),
                     model: s("model"),
+                    agents: collab_agents(raw.get("agents_states"), raw.get("receiver_agents")),
                 },
                 None => other(),
             },
@@ -417,6 +468,7 @@ impl ThreadItem {
                         .collect(),
                     prompt: s("prompt"),
                     model: s("model"),
+                    agents: collab_agents(raw.get("agentsStates"), None),
                 },
                 None => other(),
             },
@@ -899,6 +951,7 @@ mod tests {
                 receiver_thread_ids: vec!["c1".into()],
                 prompt: Some("Reply ok".into()),
                 model: Some("gpt-5.6-luna".into()),
+                agents: Vec::new(),
             }
         );
     }

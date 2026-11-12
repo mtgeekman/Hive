@@ -382,6 +382,11 @@ impl Transcript {
         self.codex.is_some()
     }
 
+    /// For a Codex session: the child thread its subagent call `call` started (7b.28).
+    pub fn codex_child(&self, call: &str) -> Option<String> {
+        self.codex.as_ref()?.child_of(call).map(str::to_owned)
+    }
+
     /// A Codex rollout's lines: each item line its row, the notices worked out again.
     fn add_codex(&mut self, chunk: &Chunk) -> Vec<Change> {
         let mut touched = Touched::default();
@@ -418,6 +423,12 @@ impl Transcript {
         for (kind, n) in std::mem::take(&mut codex.unknown_kinds) {
             *self.diagnostics.unknown_types.entry(kind).or_default() += n;
         }
+        // A spawn whose agent's state moved shows it.
+        for pos in std::mem::take(&mut codex.touched) {
+            if codex.holds(pos) {
+                touched.keys.insert(Key::Codex(pos));
+            }
+        }
         let notices = codex.settle_notices();
         for change in &notices {
             match change {
@@ -446,6 +457,7 @@ impl Transcript {
             model: codex.model().map(str::to_owned),
             context: codex.context(),
             last_reply: codex.last_reply().map(cut_reply),
+            jobs: codex.jobs(),
             ..SessionFacts::default()
         }
     }
@@ -1159,9 +1171,9 @@ impl Transcript {
     /// The item for `key`, built from its lines.
     fn item(&self, key: Key) -> Item {
         if let Key::Codex(pos) = key
-            && let Some(item) = self.codex.as_ref().and_then(|c| c.item(pos))
+            && let Some(item) = self.codex.as_ref().and_then(|c| c.item_now(pos))
         {
-            return item.clone();
+            return item;
         }
         let id = self.key_id(key);
         if let Key::Offset(pos) = key {

@@ -12,6 +12,14 @@
 //! maps them (deferred to 7b.30, option 1 the user chose 2026-11-12). A turn with any typed tool
 //! item is taken as shown in full.
 //!
+//! A subagent (`spawnAgent`) is a side job of the session, as a Claude session's Agent call is:
+//! one per child thread, under the spawning call's id, its state the newest any later call
+//! (`wait`, `closeAgent`...) reported, which the spawning call's row shows too.
+//!
+//! A subagent (`spawnAgent`) is a side job of the session, as a Claude session's Agent call is:
+//! one per child thread, under the spawning call's id, its state the newest any later call
+//! (`wait`, `closeAgent`...) reported, which the spawning call's row shows too.
+//!
 //! Lines may come in any order (a cold open reads back from the end), so every count is kept by
 //! offset and the notices are worked out again after each chunk.
 
@@ -23,7 +31,7 @@ use serde_json::json;
 
 use super::{
     Change, Item, ItemBody, Notice, PATCH_HEAD_LINES, PayloadRef, Prompt, Reply, ReplyBlock,
-    SUBJECT_BYTES, ToolCall, ToolDetail, ToolOutcome,
+    SUBJECT_BYTES, SideJob, ToolCall, ToolDetail, ToolOutcome,
 };
 
 /// Which of an item's payloads a [`PayloadRef`] names: its input, or its output.
@@ -53,6 +61,41 @@ pub(super) struct Codex {
     window: Option<(u64, u64)>,
     last_reply: Option<(u64, String)>,
     pub(super) unknown_kinds: BTreeMap<String, u64>,
+    /// The subagents spawned, by child thread.
+    agents: BTreeMap<String, Agent>,
+    /// Items whose row changed with a later line (a spawn whose agent's state moved).
+    pub(super) touched: Vec<u64>,
+}
+
+/// A subagent, as the calls that reached it say.
+#[derive(Default)]
+struct Agent {
+    /// The spawning call: its offset and item id.
+    spawn: Option<(u64, String)>,
+    started: Option<String>,
+    nickname: Option<String>,
+    prompt: Option<String>,
+    /// The newest state a call reported, where, and when.
+    state: Option<(u64, String, Option<String>)>,
+}
+
+impl Agent {
+    /// The side job's state: `started`, `done`, `failed` or `stopped`, as a Claude job's.
+    fn job_state(&self) -> &'static str {
+        match self.state.as_ref().map(|(_, s, _)| s.as_str()) {
+            Some("completed") => "done",
+            Some("errored" | "failed" | "notFound") => "failed",
+            Some("interrupted" | "shutdown" | "closed") => "stopped",
+            _ => "started",
+        }
+    }
+
+    fn ended(&self) -> Option<String> {
+        match self.job_state() {
+            "started" => None,
+            _ => self.state.as_ref().and_then(|(_, _, t)| t.clone()),
+        }
+    }
 }
 
 /// What one line added to the model.
@@ -69,6 +112,100 @@ pub(super) enum Added {
 impl Codex {
     pub(super) fn item(&self, pos: u64) -> Option<&Item> {
         self.items.get(&pos).or_else(|| self.notices.get(&pos))
+    }
+
+    /// The item at `pos` as it stands now: a spawn's row with its agent's state.
+    pub(super) fn item_now(&self, pos: u64) -> Option<Item> {
+        let mut item = self.item(pos)?.clone();
+        if let ItemBody::Reply(reply) = &mut item.body {
+            for block in &mut reply.blocks {
+                if let ReplyBlock::Tool(call) = block
+                    && call.job.is_some()
+                    && let Some(agent) = self
+                        .agents
+                        .values()
+                        .find(|a| a.spawn.as_ref().is_some_and(|(_, id)| *id == call.id))
+                {
+                    call.job_state = Some(agent.job_state().to_owned());
+                }
+            }
+        }
+        Some(item)
+    }
+
+    /// The session's subagents as side jobs, oldest first.
+    pub(super) fn jobs(&self) -> Vec<SideJob> {
+        let mut agents: Vec<&Agent> = self.agents.values().filter(|a| a.spawn.is_some()).collect();
+        agents.sort_by_key(|a| a.spawn.as_ref().map(|(pos, _)| *pos));
+        agents
+            .into_iter()
+            .filter_map(|a| {
+                let (_, call) = a.spawn.clone()?;
+                Some(SideJob {
+                    id: call,
+                    kind: "agent".into(),
+                    name: a.nickname.clone().unwrap_or_else(|| "Subagent".into()),
+                    detail: a.prompt.clone(),
+                    state: a.job_state().into(),
+                    started: a.started.clone(),
+                    ended: a.ended(),
+                    task: None,
+                    forked: None,
+                    resumes: None,
+                })
+            })
+            .collect()
+    }
+
+    /// The child thread the spawning call `call` started.
+    pub(super) fn child_of(&self, call: &str) -> Option<&str> {
+        self.agents
+            .iter()
+            .find(|(_, a)| a.spawn.as_ref().is_some_and(|(_, id)| id == call))
+            .map(|(thread, _)| thread.as_str())
+    }
+
+    /// What a subagent call says of the agents it reached.
+    fn note_agents(&mut self, item: &ThreadItem, pos: u64, time: &Option<String>) {
+        let ThreadItem::CollabAgentToolCall {
+            id,
+            tool,
+            receiver_thread_ids,
+            prompt,
+            agents,
+            ..
+        } = item
+        else {
+            return;
+        };
+        let mut moved = Vec::new();
+        if tool == "spawnAgent" {
+            for thread in receiver_thread_ids {
+                let agent = self.agents.entry(thread.clone()).or_default();
+                if agent.spawn.as_ref().is_none_or(|(at, _)| pos < *at) {
+                    agent.spawn = Some((pos, id.clone()));
+                    agent.started = time.clone();
+                    agent.prompt = prompt.clone();
+                }
+            }
+        }
+        for reached in agents {
+            let agent = self.agents.entry(reached.thread.clone()).or_default();
+            if reached.nickname.is_some() {
+                agent.nickname = reached.nickname.clone();
+            }
+            if let Some(state) = &reached.state
+                && agent.state.as_ref().is_none_or(|(at, _, _)| *at <= pos)
+            {
+                agent.state = Some((pos, state.clone(), time.clone()));
+                if let Some((spawn, _)) = &agent.spawn
+                    && *spawn != pos
+                {
+                    moved.push(*spawn);
+                }
+            }
+        }
+        self.touched.extend(moved);
     }
 
     pub(super) fn holds(&self, pos: u64) -> bool {
@@ -161,6 +298,7 @@ impl Codex {
                 if let ThreadItem::Other { kind, .. } = &item {
                     *self.unknown_kinds.entry(kind.clone()).or_default() += 1;
                 }
+                self.note_agents(&item, pos, &entry.time);
                 match item_of(&item, pos, len, entry.time) {
                     Some(made) => {
                         self.items.insert(pos, made);
@@ -435,6 +573,7 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
             receiver_thread_ids,
             prompt,
             model,
+            ..
         } => {
             let input = json!({"tool": name, "prompt": prompt, "model": model, "threads": receiver_thread_ids})
                 .to_string();
@@ -443,18 +582,22 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
                 Some(st) => format!("{name}: {st}"),
                 None => name.clone(),
             };
-            (
-                id,
-                reply(vec![tool(
-                    id.clone(),
-                    name,
-                    prompt.as_deref().map(subject),
-                    &input,
-                    source(INPUT),
-                    Some(outcome(&said, failed, source(OUTPUT), None, &time)),
-                    &time,
-                )]),
-            )
+            let mut call = tool(
+                id.clone(),
+                name,
+                prompt.as_deref().map(subject),
+                &input,
+                source(INPUT),
+                Some(outcome(&said, failed, source(OUTPUT), None, &time)),
+                &time,
+            );
+            if name == "spawnAgent"
+                && let ReplyBlock::Tool(call) = &mut call
+            {
+                call.job = Some("agent".into());
+                call.job_state = Some("started".into());
+            }
+            (id, reply(vec![call]))
         }
         ThreadItem::Other { kind, id, raw } => {
             let id = id.as_ref()?;

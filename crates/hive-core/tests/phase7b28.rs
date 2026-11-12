@@ -185,3 +185,42 @@ fn a_new_threads_rollout_is_found_once_it_appears() {
     assert_eq!(opened.items.len(), 1);
     assert!(after.overview.is_some(), "the Hive view hears of it");
 }
+
+/// A Codex subagent opens from its parent's call, read from the child's own rollout (c07).
+#[test]
+fn a_codex_subagent_opens_from_its_call() {
+    let tmp = root();
+    let day = tmp
+        .path()
+        .join("codex")
+        .join("sessions")
+        .join("2026")
+        .join("11")
+        .join("12");
+    fs::create_dir_all(&day).unwrap();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codex-0.167.2/rollout/c07-subagent");
+    for file in fs::read_dir(dir).unwrap() {
+        let file = file.unwrap().path();
+        fs::copy(&file, day.join(file.file_name().unwrap())).unwrap();
+    }
+    let window = Window::new(open(&tmp));
+    let page = window
+        .open_agent(
+            "01a1d04e-66af-70a0-a52e-fb19f76ed5d1",
+            "exec-8b427275-f06b-489c-93f8-e8222e9f4b69",
+        )
+        .unwrap();
+    assert_eq!(page.session, "agent:01a1d04e-80c0-7cb0-b930-2a48181f8ec9");
+    assert!(
+        page.items.iter().any(|i| matches!(&i.body,
+            hive_core::render::ItemBody::Reply(r) if matches!(&r.blocks[0], hive_core::render::ReplyBlock::Text { text } if text == "ok"))),
+        "{:?}",
+        page.items
+    );
+    assert!(
+        window
+            .open_agent("01a1d04e-66af-70a0-a52e-fb19f76ed5d1", "exec-nope")
+            .is_err()
+    );
+}

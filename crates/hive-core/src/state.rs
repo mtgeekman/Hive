@@ -2247,6 +2247,9 @@ impl Window {
     /// its own id (`agent:<id>`) so its rows read, grow and fetch payloads as a session's do,
     /// read whole (a subagent's transcript is short). Reads without the state held.
     pub fn open_agent(&self, session: &str, job: &str) -> Result<SessionPage, String> {
+        if let Some(page) = self.open_codex_agent(session, job)? {
+            return Ok(page);
+        }
         let (file, cache) = self.with(|s| {
             let file = overview::session_file(&s.index, session).map(Path::to_path_buf);
             (file, s.cache.clone())
@@ -2260,6 +2263,39 @@ impl Window {
                  started it.",
             )?;
         whole(cache.as_ref(), &format!("agent:{agent}"), &path)
+    }
+
+    /// A Codex session's subagent (7b.28): the child thread its call `job` started, read whole
+    /// from the child's own rollout, which the index keeps apart. `None` for a Claude session.
+    fn open_codex_agent(&self, session: &str, job: &str) -> Result<Option<SessionPage>, String> {
+        let codex = self.with(|s| {
+            overview::session_of(&s.index, session)
+                .is_some_and(|x| x.engine == crate::index::Engine::Codex)
+        });
+        if !codex {
+            return Ok(None);
+        }
+        let shared = self.open_session(session)?.1;
+        let child = hold(&shared).model().codex_child(job).ok_or(
+            "Hive cannot find the thread this subagent call started. Codex may not have              written it yet.",
+        )?;
+        let (file, cache) = self.with(|s| {
+            let file = s
+                .index
+                .child_threads
+                .iter()
+                .find(|c| c.session.id == child && c.parent == session)
+                .map(|c| c.session.file.clone());
+            (file, s.cache.clone())
+        });
+        let file = file.ok_or("Hive has not found this subagent's rollout yet.")?;
+        whole_as(
+            cache.as_ref(),
+            &format!("agent:{child}"),
+            &file,
+            crate::index::Engine::Codex,
+        )
+        .map(Some)
     }
 
     /// What the Skill call `job` of session `session` ran: a fork's transcript, read whole as a
@@ -2490,8 +2526,18 @@ pub fn read_history(shared: &Shared) -> io::Result<()> {
 /// The transcript at `path`, kept under `id` so its rows read, grow and fetch payloads as a
 /// session's do, and read whole (a subagent's transcript is short).
 fn whole(cache: &MemoryCache, id: &str, path: &Path) -> Result<SessionPage, String> {
+    whole_as(cache, id, path, crate::index::Engine::Claude)
+}
+
+/// [`whole`] for a session of `engine`'s.
+fn whole_as(
+    cache: &MemoryCache,
+    id: &str,
+    path: &Path,
+    engine: crate::index::Engine,
+) -> Result<SessionPage, String> {
     let (shared, _) = cache
-        .get_or_open(id, &mut || OpenTranscript::open(path))
+        .get_or_open(id, &mut || OpenTranscript::open_as(path, engine))
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     let mut open = hold(&shared);
     let unread = |e: io::Error| format!("cannot read {}: {e}", path.display());
