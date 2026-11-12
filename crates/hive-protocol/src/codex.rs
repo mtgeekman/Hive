@@ -959,6 +959,15 @@ impl Outbound {
         }
     }
 
+    /// `windowsSandbox/readiness`: whether Codex's Windows sandbox is set up (7b.29, c09).
+    pub fn sandbox_readiness(id: u64) -> Self {
+        Outbound::Request {
+            id,
+            method: "windowsSandbox/readiness",
+            params: json!({}),
+        }
+    }
+
     /// `model/list`, one page of the models a session may run on, the hidden left out (7b.29).
     pub fn model_list(id: u64, cursor: Option<&str>) -> Self {
         let mut params = json!({"limit": 100, "includeHidden": false});

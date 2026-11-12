@@ -285,6 +285,7 @@ async fn the_codex_models_are_read_from_the_app_server() {
     assert_eq!(models.default_model.as_deref(), Some("gpt-6-luna"));
     assert_eq!(models.models[1].label, "GPT-5.6-Terra");
     assert!(models.models[1].efforts.contains(&"ultra".to_owned()));
+    assert_eq!(models.sandbox_ready, Some(false), "recorded notConfigured");
     // Read once a run: asked again, no second process starts (c09 replays once only, so a
     // second read would fail).
     assert_eq!(engine.codex_models().await.unwrap(), models);

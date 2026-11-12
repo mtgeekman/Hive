@@ -30,6 +30,11 @@ pub struct CodexModels {
     pub models: Vec<ModelChoice>,
     /// The model Codex runs when none is chosen.
     pub default_model: Option<String>,
+    /// Whether Codex's Windows sandbox is set up: `Some(false)` when it is not, and the default
+    /// preset's turns then run read-only (7b.29: c04 and c10 asked for workspace-write and ran
+    /// read-only on a machine whose readiness said `notConfigured`); `None` when Codex did not
+    /// say.
+    pub sandbox_ready: Option<bool>,
 }
 
 pub(super) struct Catalog {
@@ -114,6 +119,7 @@ fn choices(read: hive_protocol::driver::CodexModels) -> Result<CodexModels, Stri
     Ok(CodexModels {
         models,
         default_model,
+        sandbox_ready: read.sandbox.as_deref().map(|s| s == "ready"),
     })
 }
 
@@ -136,6 +142,7 @@ mod tests {
         let read = hive_protocol::driver::CodexModels {
             models: vec![model("a", "A", false), model("b", "", true)],
             unread: 1,
+            sandbox: Some("notConfigured".into()),
         };
         let out = choices(read).unwrap();
         assert_eq!(out.default_model.as_deref(), Some("b"));
@@ -145,6 +152,13 @@ mod tests {
         assert_eq!(out.models[1].label, "b");
         assert_eq!(out.models[0].efforts, ["low", "high"]);
         assert_eq!(out.models[0].resolved.as_deref(), Some("a"));
+        assert_eq!(out.sandbox_ready, Some(false), "notConfigured is not ready");
+        let ready = hive_protocol::driver::CodexModels {
+            models: vec![model("a", "A", true)],
+            unread: 0,
+            sandbox: Some("ready".into()),
+        };
+        assert_eq!(choices(ready).unwrap().sandbox_ready, Some(true));
     }
 
     #[test]
@@ -152,6 +166,7 @@ mod tests {
         let none = |unread| hive_protocol::driver::CodexModels {
             models: Vec::new(),
             unread,
+            sandbox: None,
         };
         assert_eq!(choices(none(0)), Err("Codex listed no models.".into()));
         assert_eq!(

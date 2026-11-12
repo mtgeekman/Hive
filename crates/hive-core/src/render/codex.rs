@@ -53,6 +53,9 @@ pub(super) struct Codex {
     /// The newest turn's model, the newest token count's context, the window, and the newest
     /// final reply, each with where it was read so an older line never replaces it.
     model: Option<(u64, String)>,
+    /// The newest turn's preset (7b.29), by name: the mode a resume starts in when none is
+    /// picked.
+    preset: Option<(u64, String)>,
     context: Option<(u64, u64)>,
     window: Option<(u64, u64)>,
     last_reply: Option<(u64, String)>,
@@ -224,6 +227,10 @@ impl Codex {
         self.context.map(|(_, c)| c)
     }
 
+    pub(super) fn preset(&self) -> Option<&str> {
+        self.preset.as_ref().map(|(_, p)| p.as_str())
+    }
+
     pub(super) fn last_reply(&self) -> Option<&str> {
         self.last_reply.as_ref().map(|(_, r)| r.as_str())
     }
@@ -246,9 +253,12 @@ impl Codex {
                 }
                 Added::Nothing
             }
-            Line::TurnContext { model, .. } => {
+            Line::TurnContext { model, preset, .. } => {
                 if let Some(model) = model {
                     newest(&mut self.model, pos, model);
+                }
+                if let Some(preset) = preset {
+                    newest(&mut self.preset, pos, preset.name().to_owned());
                 }
                 Added::Nothing
             }

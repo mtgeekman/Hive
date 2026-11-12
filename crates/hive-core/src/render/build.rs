@@ -450,11 +450,12 @@ impl Transcript {
         changes
     }
 
-    /// A Codex session's facts: the model its newest turn ran on, the context its newest token
-    /// count used, and its last reply.
+    /// A Codex session's facts: the model and preset its newest turn ran on (the preset as the
+    /// mode, 7b.29), the context its newest token count used, and its last reply.
     fn codex_facts(&self, codex: &super::codex::Codex) -> SessionFacts {
         SessionFacts {
             model: codex.model().map(str::to_owned),
+            mode: codex.preset().map(str::to_owned),
             context: codex.context(),
             last_reply: codex.last_reply().map(cut_reply),
             jobs: codex.jobs(),

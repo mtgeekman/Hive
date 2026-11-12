@@ -291,6 +291,7 @@ async fn c09_the_models_come_from_a_short_lived_app_server() {
     let ids: Vec<&str> = read.models.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"]);
     assert_eq!(read.unread, 0);
+    assert_eq!(read.sandbox.as_deref(), Some("notConfigured"));
     let default: Vec<&str> = read
         .models
         .iter()

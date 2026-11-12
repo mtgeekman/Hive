@@ -412,6 +412,10 @@ pub async fn run_cli(
 pub struct CodexModels {
     pub models: Vec<crate::codex::CodexModel>,
     pub unread: usize,
+    /// `windowsSandbox/readiness`'s status (`ready`, `notConfigured`, `updateRequired`); `None`
+    /// when Codex gave none (7b.29). Not ready, the default preset's turns run read-only (c04,
+    /// c10).
+    pub sandbox: Option<String>,
 }
 
 /// The most pages of `model/list` read; a server that keeps naming another is cut there.
@@ -486,10 +490,12 @@ pub async fn codex_models(
         let mut out = CodexModels {
             models: Vec::new(),
             unread: 0,
+            sandbox: None,
         };
+        let mut id = 1;
         let mut cursor: Option<String> = None;
-        for page in 0..MODEL_PAGES {
-            let id = 2 + page as u64;
+        for _ in 0..MODEL_PAGES {
+            id += 1;
             write(CodexOut::model_list(id, cursor.as_deref())).await?;
             let result = answer(id)
                 .await
@@ -502,6 +508,15 @@ pub async fn codex_models(
                 break;
             }
         }
+        // A Codex that does not answer it (another platform, an older version) says nothing of
+        // its sandbox: the list stands without it.
+        id += 1;
+        write(CodexOut::sandbox_readiness(id)).await?;
+        out.sandbox = answer(id).await.ok().and_then(|r| {
+            r.get("status")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        });
         Ok(out)
     };
     let result = tokio::time::timeout(timeout, talk)

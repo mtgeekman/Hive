@@ -44,10 +44,12 @@ pub enum Line {
         last: TokenCounts,
         context_window: Option<u64>,
     },
-    /// A turn's settings (`turn_context`): the model it ran on.
+    /// A turn's settings (`turn_context`): the model it ran on, and the preset its approval
+    /// policy and sandbox make (7b.29; `None` for a pairing that is none of the three).
     TurnContext {
         turn_id: Option<String>,
         model: Option<String>,
+        preset: Option<super::Preset>,
     },
     /// A tool call as the model made it (`response_item` `function_call` or `custom_tool_call`):
     /// how an older Codex keeps the calls it wrote no typed item for (0.104 writes none).
@@ -197,6 +199,13 @@ fn line_of(value: &Value) -> Line {
         "turn_context" => Line::TurnContext {
             turn_id: s("turn_id"),
             model: s("model"),
+            preset: s("approval_policy")
+                .zip(
+                    payload
+                        .pointer("/sandbox_policy/type")
+                        .and_then(Value::as_str),
+                )
+                .and_then(|(approval, sandbox)| super::Preset::recorded(&approval, sandbox)),
         },
         "response_item" => match s("type").as_deref() {
             Some("function_call" | "custom_tool_call") => Line::ModelToolCall { name: s("name") },
@@ -430,6 +439,40 @@ mod tests {
         assert_eq!(
             spawn,
             Some(("spawnAgent".into(), vec![child_meta.id.clone()]))
+        );
+    }
+
+    /// 7b.29: each turn's preset reads back from its turn_context as the turn ran: c10 Read
+    /// only and c11 Full access. c04 asked thread/start for workspace-write, yet its turn ran
+    /// read-only, as Codex records it: on the recording machine `windowsSandbox/readiness`
+    /// answered `notConfigured` (asked 2026-11-12), so what reads back is Read only.
+    #[test]
+    fn a_turns_preset_reads_from_its_context() {
+        for (probe, preset) in [
+            ("c04-workspace-write", super::super::Preset::ReadOnly),
+            ("c10-turn-overrides", super::super::Preset::ReadOnly),
+            ("c11-full-access", super::super::Preset::FullAccess),
+        ] {
+            let presets: Vec<_> = lines_of(probe)
+                .into_iter()
+                .filter_map(|e| match e.line {
+                    Line::TurnContext { preset, .. } => Some(preset),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(presets, [Some(preset)], "{probe}");
+        }
+        // c02 ran untrusted, which is none of the three.
+        assert!(
+            lines_of("c02-command-approval")
+                .into_iter()
+                .all(|e| !matches!(
+                    e.line,
+                    Line::TurnContext {
+                        preset: Some(_),
+                        ..
+                    }
+                ))
         );
     }
 
