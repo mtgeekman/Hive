@@ -1455,6 +1455,45 @@ impl State {
         Ok(self.overview())
     }
 
+    /// An agent's folder, inside its parent session's project `project`, shows inside that
+    /// project as a sub-project (7b.30, the user's report: an agent run in a subfolder became a
+    /// project of its own). The folder is keyed as the CLI records its sessions' folder, and may
+    /// have none yet: the layout keeps the parent until it appears. A folder the layout already
+    /// puts inside a project is left where it is, and a project that is itself inside another
+    /// lends its own parent, one level only as the dialog allows. The new view when it changed.
+    pub fn agent_folder(
+        &mut self,
+        folder: &str,
+        project: &str,
+    ) -> Result<Option<Overview>, String> {
+        let folder: std::path::PathBuf = std::path::Path::new(folder).components().collect();
+        let folder = folder.to_string_lossy().into_owned();
+        let stored = |s: &Self, key: &str| {
+            s.layout
+                .layout()
+                .projects
+                .get(key)
+                .and_then(|p| p.parent.clone())
+        };
+        let top = stored(self, project).unwrap_or_else(|| project.to_owned());
+        if folder == top || folder == project || stored(self, &folder).is_some() {
+            return Ok(None);
+        }
+        let present = self.present();
+        let keys = refs(&present);
+        if keys
+            .iter()
+            .any(|k| self.layout.parent_of(k, &keys) == Some(folder.as_str()))
+        {
+            return Ok(None);
+        }
+        self.layout.set_parent(&folder, Some(top));
+        self.layout.set_cell(&folder, None);
+        self.settle();
+        self.save();
+        Ok(Some(self.overview()))
+    }
+
     /// Shows a project inside another as a sub-project (item 178), or on its own again with
     /// `None`, beside the project it was in. One level only: a project with sub-projects of its
     /// own cannot go inside another, nor can one go inside a sub-project or itself.

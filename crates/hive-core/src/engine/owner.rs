@@ -1305,6 +1305,7 @@ impl Owner {
             engine: None,
         };
         self.ensure(target, now)?;
+        self.agent_folder(parent, &agent);
         let message = super::Outgoing {
             uuid: agent_runs::new_session_id(),
             text: task.clone(),
@@ -1426,6 +1427,7 @@ impl Owner {
             engine: Some(Engine::Codex),
         };
         self.ensure(target, now)?;
+        self.agent_folder(parent, &agent);
         let uuid = agent_runs::new_session_id();
         let entry = self.entry(&agent)?;
         let codex = entry
@@ -1453,6 +1455,24 @@ impl Owner {
         entry.live.changed = true;
         self.apply_codex(&agent, effects);
         Ok(agent)
+    }
+
+    /// An agent that runs in a folder inside its parent's has the shell show that folder's
+    /// project inside the parent's (7b.30), so it is not a project of its own on the Hive view.
+    fn agent_folder(&self, parent: &str, agent: &str) {
+        let (Some(parent), Some(agent)) = (self.entries.get(parent), self.entries.get(agent))
+        else {
+            return;
+        };
+        if agent.target.cwd == parent.target.cwd {
+            return;
+        }
+        if let Some(project) = parent.target.project.clone() {
+            let _ = self.updates.send(Update::AgentFolder {
+                folder: agent.target.cwd.clone(),
+                project,
+            });
+        }
     }
 
     /// A Codex agent's draft became the thread Codex named (7b.30): its run and its row follow,
@@ -2088,6 +2108,38 @@ mod agent_tests {
             AgentState::Done
         );
         r.owner.stop(&agent, Instant::now());
+    }
+
+    /// 7b.30 (the user's report): an agent started in a folder inside its parent's has the shell
+    /// show that folder's project inside the parent's project; one in the parent's own folder
+    /// asks nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_in_a_folder_inside_its_parents_asks_for_a_sub_project() {
+        let mut r = rig();
+        let sub = r.tmp.path().join("sim");
+        std::fs::create_dir(&sub).unwrap();
+        let start = |cwd: Option<String>| AgentRunCall::Start {
+            model: server().id,
+            task: "hello".into(),
+            mode: AgentMode::ReadOnly,
+            cwd,
+            wait: false,
+        };
+        r.call_start("s0", start(None)).await;
+        r.call_start("s1", start(Some("sim".into()))).await;
+        let mut asked = Vec::new();
+        while let Ok(update) = r._updates.try_recv() {
+            if let Update::AgentFolder { folder, project } = update {
+                asked.push((folder, project));
+            }
+        }
+        assert_eq!(
+            asked,
+            vec![(sub.to_string_lossy().into_owned(), "p".to_owned())]
+        );
+        for agent in r.owner.entries["parent"].live.state.agents.clone() {
+            r.owner.stop(&agent.session, Instant::now());
+        }
     }
 
     /// 7b.30: with Codex here its models are listed after the servers, `codex:` before each id,

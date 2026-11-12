@@ -277,3 +277,90 @@ fn a_read_names_the_messages_a_running_turn_took() {
     );
     assert!(joined_in("p43-results-owed").is_empty());
 }
+
+/// A Claude session in `cwd`, in its project folder under `claude`.
+fn claude_in(claude: &std::path::Path, cwd: &str, session: &str) {
+    let folder = claude
+        .join("projects")
+        .join(cwd.replace([':', '\\', '/'], "-"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let line = serde_json::json!({"type": "user", "uuid": format!("p-{session}"), "parentUuid": null,
+        "isSidechain": false, "cwd": cwd, "timestamp": "2026-11-12T10:00:00.000Z",
+        "message": {"role": "user", "content": "hi"}});
+    std::fs::write(folder.join(format!("{session}.jsonl")), format!("{line}\n")).unwrap();
+}
+
+fn parent_of(state: &hive_core::state::State, key: &str) -> Option<String> {
+    let overview = state.overview();
+    let tile = overview.tiles.iter().find(|t| t.key == key);
+    tile.unwrap_or_else(|| panic!("no tile {key}: {:?}", overview.tiles))
+        .parent
+        .clone()
+}
+
+/// The user's report (2026-11-12): an agent run in a folder inside its parent's became a
+/// project of its own on the Hive view and the rail. Its folder's project now shows inside the
+/// parent's, whether its first session is already there or comes later; a folder the layout
+/// already puts inside a project stays there.
+#[test]
+fn an_agents_folder_inside_its_parents_shows_as_a_sub_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let claude = tmp.path().join("claude");
+    claude_in(&claude, "E:\\rig", "s-parent");
+    claude_in(&claude, "E:\\other", "s-other");
+    let open = || {
+        hive_core::state::State::open_with(
+            hive_core::claude_paths::ClaudeRoot::at(tmp.path().join("claude")),
+            None,
+            &tmp.path().join("Hive"),
+        )
+    };
+    let mut state = open();
+    // The agent's folder has no session yet, and is named with forward slashes.
+    assert!(
+        state
+            .agent_folder("E:/rig/sim", "E:\\rig")
+            .unwrap()
+            .is_some()
+    );
+    claude_in(&claude, "E:\\rig\\sim", "s-agent");
+    let state = open();
+    assert_eq!(
+        parent_of(&state, "E:\\rig\\sim").as_deref(),
+        Some("E:\\rig"),
+        "kept until it came"
+    );
+    // One already a project of its own, as the user's was.
+    claude_in(&claude, "E:\\rig\\flight", "s-flight");
+    let mut fresh = open();
+    assert_eq!(parent_of(&fresh, "E:\\rig\\flight"), None);
+    fresh.agent_folder("E:\\rig\\flight", "E:\\rig").unwrap();
+    assert_eq!(
+        parent_of(&fresh, "E:\\rig\\flight").as_deref(),
+        Some("E:\\rig")
+    );
+    // Already inside a project: left there.
+    fresh
+        .set_parent("E:\\rig\\flight", Some("E:\\other"))
+        .unwrap();
+    assert_eq!(
+        fresh.agent_folder("E:\\rig\\flight", "E:\\rig").unwrap(),
+        None
+    );
+    assert_eq!(
+        parent_of(&fresh, "E:\\rig\\flight").as_deref(),
+        Some("E:\\other")
+    );
+    // An agent of a sub-project's session goes inside the sub-project's parent: one level.
+    claude_in(&claude, "E:\\rig\\sim\\deeper", "s-deeper");
+    let mut again = open();
+    again
+        .agent_folder("E:\\rig\\sim\\deeper", "E:\\rig\\sim")
+        .unwrap();
+    assert_eq!(
+        parent_of(&again, "E:\\rig\\sim\\deeper").as_deref(),
+        Some("E:\\rig")
+    );
+    // The parent's own folder is never put inside itself.
+    assert_eq!(again.agent_folder("E:\\rig", "E:\\rig").unwrap(), None);
+}

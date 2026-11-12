@@ -260,7 +260,8 @@ impl Rig {
                 | Update::AgentEdit { .. }
                 | Update::Renamed { .. }
                 | Update::LocalSession { .. }
-                | Update::CodexUsage(_) => {}
+                | Update::CodexUsage(_)
+                | Update::AgentFolder { .. } => {}
                 Update::Grew { session } => {
                     let window = self.window.clone();
                     let id = session.clone();

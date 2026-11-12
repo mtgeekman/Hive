@@ -862,6 +862,10 @@ pub enum Update {
     Usage(PlanUsage),
     /// A Codex process reported the ChatGPT plan's limits (7b.30).
     CodexUsage(CodexUsage),
+    /// An agent started in `folder`, a folder inside its parent's, whose project is `project`
+    /// (7b.30, the user's report): the folder's project shows inside that one, as a sub-project,
+    /// unless the layout already puts it somewhere.
+    AgentFolder { folder: String, project: String },
     /// A session's process said what fills its context, as the UI asked.
     Context(Box<ContextBreakdown>),
     /// A session called a preview tool: the shell runs it and answers.

@@ -265,6 +265,22 @@ pub async fn forward(
                 // This run shows it either way.
                 let _ = keep.send(Kept::Plan(usage));
             }
+            Update::AgentFolder { folder, project } => {
+                // Saved off the forward; the Hive view follows when it changed (7b.30).
+                let (app, hive) = (app.clone(), hive.clone());
+                tauri::async_runtime::spawn(async move {
+                    match hive
+                        .with_state(move |state| state.agent_folder(&folder, &project))
+                        .await
+                    {
+                        Ok(Ok(Some(overview))) => {
+                            let _ = app.emit(OVERVIEW_EVENT, overview);
+                        }
+                        Ok(Ok(None)) => {}
+                        Ok(Err(e)) | Err(e) => eprintln!("hive: {e}"),
+                    }
+                });
+            }
             Update::CodexUsage(usage) => {
                 let _ = app.emit(CODEX_USAGE_EVENT, &usage);
                 let _ = keep.send(Kept::Codex(usage));
