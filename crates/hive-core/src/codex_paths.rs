@@ -112,9 +112,7 @@ mod tests {
             .join("auth.json");
         assert!(root.holds(&by_dots), "{}", by_dots.display());
         let upper = PathBuf::from(data.to_string_lossy().to_uppercase()).join("config.toml");
-        if cfg!(windows) {
-            assert!(root.holds(&upper), "case does not matter on Windows");
-        }
+        assert!(root.holds(&upper), "layout::inside folds case");
         assert!(!root.holds(&tmp.path().join("proj").join("x")));
     }
 
