@@ -2954,8 +2954,9 @@ export const useHive = create<HiveStore>()((set, get) => {
           }
           const claude: Draft = { project: draft.project, cwd: draft.cwd, start: draft.start };
           const was = get().choices[session];
+          const switched: Draft = toCodex ? { ...draft, engine: "codex" } : claude;
           set({
-            drafts: { ...get().drafts, [session]: toCodex ? { ...draft, engine: "codex" } : claude },
+            drafts: { ...get().drafts, [session]: switched },
             choices: { ...get().choices, [session]: { ...(was ?? NO_CHOICES), mode: null, effort: null } },
           });
           // The other engine's warm process goes, and no pick reaches it until it reads ended (review
@@ -2967,6 +2968,12 @@ export const useHive = create<HiveStore>()((set, get) => {
               .stopSession(session)
               .catch((e: unknown) => {
                 stopping.delete(session);
+                // Only a draft still as the switch left it goes back: one renamed to its thread, or
+                // switched again, has moved on (7b.29 third round T1).
+                if (get().drafts[session] !== switched || onWay.has(session)) {
+                  set({ error: errorText(e) });
+                  return;
+                }
                 const others = Object.fromEntries(Object.entries(get().choices).filter(([k]) => k !== session));
                 set({
                   error: errorText(e),
@@ -2981,7 +2988,11 @@ export const useHive = create<HiveStore>()((set, get) => {
         // Another Codex model starts at its own default effort, as core has it (review finding 6).
         const was = get().choices[session] ?? NO_CHOICES;
         // The model it runs on when none was picked counts as its own (re-review RR3).
-        const on = was.model ?? get().live[session]?.model ?? get().facts[session]?.model ?? null;
+        // With a process, its model alone, as core compares (third round T2): the rollout's counts
+        // only for a session asleep.
+        const process = get().live[session]?.process.kind;
+        const up = process === "live" || process === "starting";
+        const on = was.model ?? (up ? (get().live[session]?.model ?? null) : (get().facts[session]?.model ?? null));
         const effort = on === codexModel ? was.effort : null;
         const choices = { ...get().choices, [session]: { ...was, model: codexModel, effort, local: null } };
         set({ choices });

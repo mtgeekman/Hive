@@ -225,4 +225,38 @@ describe("7b.29 re-review", () => {
   });
 });
 
+describe("7b.29 third round", () => {
+  test("T1: a stop that fails after the draft moved on rolls nothing back", async () => {
+    const id = await warmClaudeDraft();
+    let fail: (why: string) => void = () => {};
+    fake.stopSession = () => new Promise<void>((_, reject) => (fail = reject));
+    act(() => useHive.getState().setModel(id, codexChoice("gpt-5.6-luna")));
+    // The first message goes while the stop is pending, and the draft becomes its thread.
+    await act(async () => {
+      await useHive.getState().send(id, "hello", []);
+    });
+    await vi.waitFor(() => expect(useHive.getState().drafts["codex-thread-1"]).toBeDefined());
+    await act(async () => {
+      fail("The session has no process running.");
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(useHive.getState().drafts[id]).toBeUndefined();
+    expect(useHive.getState().error).toContain("no process running");
+  });
+
+  test("T2: while a Codex process names no model, the rollout's does not count, as in core", () => {
+    act(() =>
+      useHive.setState({
+        drafts: { t1: { project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" } },
+        facts: { t1: { model: "gpt-5.6-terra", context: null, branch: null, mode: null, files: [], jobs: [], lastReply: null, calls: [] } },
+        choices: { t1: { model: null, effort: "high", mode: null, local: null } },
+        live: { t1: { ...structuredClone(useHive.getState().live.t1 ?? ({} as never)), session: "t1", process: { kind: "starting" }, model: null } as never },
+        codexModels: SAMPLE_CODEX,
+      }),
+    );
+    act(() => useHive.getState().setModel("t1", codexChoice("gpt-5.6-terra")));
+    expect(useHive.getState().choices.t1).toMatchObject({ model: "gpt-5.6-terra", effort: null });
+  });
+});
+
 void fireEvent;
