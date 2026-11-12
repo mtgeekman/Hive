@@ -9,7 +9,7 @@ use serde_json::json;
 use super::Choice;
 use super::session::LiveSession;
 
-fn agent_started(task: &str, background: bool) -> hive_protocol::Event {
+pub(super) fn agent_started(task: &str, background: bool) -> hive_protocol::Event {
     parse(
         &json!({"type": "system", "subtype": "task_started", "task_id": task,
                 "tool_use_id": format!("toolu_{task}"), "task_type": "local_agent",
@@ -38,11 +38,11 @@ fn asks(request: &str, agent: Option<&str>) -> hive_protocol::Event {
     parse(&json!({"type": "control_request", "request_id": request, "request": ask}).to_string())
 }
 
-fn turn_starts() -> hive_protocol::Event {
+pub(super) fn turn_starts() -> hive_protocol::Event {
     parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#)
 }
 
-fn turn_ends() -> hive_protocol::Event {
+pub(super) fn turn_ends() -> hive_protocol::Event {
     parse(r#"{"type":"result","subtype":"success"}"#)
 }
 

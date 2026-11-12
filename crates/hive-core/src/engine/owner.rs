@@ -899,13 +899,14 @@ impl Owner {
         self.settle_runs(now);
     }
 
-    /// A parent that owes no turn holds no live agent call: a tool call cannot outlive its turn, so
-    /// a wait still held (its cancel lost, or not yet come) goes (7b.27 re-review RR2).
+    /// A parent that owes no turn and runs no background subagent holds no live agent call: a
+    /// tool call cannot outlive the turn or the subagent that made it, so a wait still held (its
+    /// cancel lost, or not yet come) goes (7b.27 re-review RR2; a subagent's, third round).
     fn parent_settled(&mut self, parent: &str) {
         if self
             .entries
             .get(parent)
-            .is_some_and(|e| !e.live.turn_owed())
+            .is_some_and(|e| !e.live.turn_owed() && !e.live.background_agents_run())
         {
             self.drop_waits(parent, None);
         }
@@ -1523,6 +1524,28 @@ mod agent_tests {
         let agent = r.agent();
         r.owner.parent_settled("parent");
         assert!(r.owner.runs[&agent].waiting.is_empty());
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Third round: a parent whose turn ended but whose background subagent runs on may still be
+    /// waiting on an agent call (the subagent's): its waits stay.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_parent_with_a_background_subagent_running_keeps_its_waits() {
+        use super::super::phase6_tests::{agent_started, turn_ends, turn_starts};
+        let mut r = rig();
+        let now = Instant::now();
+        let parent = &mut r.owner.entries.get_mut("parent").unwrap().live;
+        for event in [turn_starts(), agent_started("bg", true), turn_ends()] {
+            let _ = parent.on_event(event, now);
+        }
+        r.call("s1", r.start(true));
+        let agent = r.agent();
+        r.owner.parent_settled("parent");
+        assert_eq!(
+            r.owner.runs[&agent].waiting.len(),
+            1,
+            "the subagent's call still waits"
+        );
         r.owner.stop(&agent, Instant::now());
     }
 

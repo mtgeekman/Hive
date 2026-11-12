@@ -232,6 +232,15 @@ impl LiveSession {
         self.working() || self.results_owed > 0
     }
 
+    /// Whether a subagent run in the background still runs: a request of its own may come after
+    /// the session's turn has ended.
+    pub fn background_agents_run(&self) -> bool {
+        self.state
+            .jobs
+            .iter()
+            .any(|j| j.state == "started" && self.background.contains(&j.task_id))
+    }
+
     /// The results still owed for messages sent.
     pub fn results_owed(&self) -> u32 {
         self.results_owed
@@ -740,12 +749,7 @@ impl LiveSession {
             .retain(|id, _| cards.iter().any(|card| &card.request_id == id));
         // A site card names no agent: while a subagent runs on in the background it may be that
         // subagent's, still waited on; otherwise it was the turn's (Phase 7b.6 review finding 1).
-        let agents_run = self
-            .state
-            .jobs
-            .iter()
-            .any(|j| j.state == "started" && self.background.contains(&j.task_id));
-        if !agents_run {
+        if !self.background_agents_run() {
             self.state.sites.clear();
             self.state.agent_cards.clear();
             self.agent_waiting.clear();
