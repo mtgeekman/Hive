@@ -306,6 +306,10 @@ export interface Ipc {
   onPreviewTitle(handler: (project: string, tab: number, title: string) => void): Promise<Unsubscribe>;
   /** The user's word on a preview site card. */
   answerSite(session: string, requestId: string, answer: SiteAnswer): Promise<void>;
+  /** The user's word on an agent card (item 264). */
+  answerAgent(session: string, requestId: string, answer: SiteAnswer): Promise<void>;
+  /** Lets a session's agent starts go without a card, kept across restarts, or takes it back. */
+  setAgentSession(session: string, on: boolean): Promise<Settings>;
   /**
    * The user's Accept or Decline on a proposal card (Phase 7b.7): refused, with nothing written,
    * when the notes changed since the session proposed it. A change arrives as `onNotes`.
@@ -551,6 +555,8 @@ export const tauriIpc: Ipc = {
   onPreviewTitle: (handler) =>
     subscribe<{ project: string; tab: number; title: string }>("preview-title", (e) => handler(e.project, e.tab, e.title)),
   answerSite: (session, requestId, answer) => invoke("answer_site", { session, requestId, answer }),
+  answerAgent: (session, requestId, answer) => invoke("answer_agent", { session, requestId, answer }),
+  setAgentSession: (session, on) => invoke("set_agent_session", { session, on }),
   answerProposal: (session, requestId, accept) => invoke("answer_proposal", { session, requestId, accept }),
   onNotes: (handler) => subscribe("notes-changed", handler),
   onClaudeMdEdit: (handler) => subscribe("claude-md-edit", handler),

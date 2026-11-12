@@ -42,6 +42,8 @@ export type JobState = "running" | "done" | "failed" | "stopped";
  */
 export function jobState(job: SideJob, up: boolean, working: boolean): JobState {
   if (job.state !== "started") return job.state === "done" || job.state === "failed" ? job.state : "stopped";
+  // An agent the session started on another model runs in a process of its own (item 264).
+  if (job.kind === "run") return "running";
   if (job.kind === "skill") return working ? "running" : "done";
   return up ? "running" : "stopped";
 }

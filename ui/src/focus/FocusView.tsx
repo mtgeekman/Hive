@@ -6,6 +6,7 @@
 // its own project; the set's cells are its own, apart from each project's view.
 
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import { runAsJob } from "../chat/ActiveAgents";
 import { sideJobs } from "../chat/RightPanel";
 import { sessionName } from "../chat/Tabs";
 import { useNow } from "../clock";
@@ -106,12 +107,14 @@ export function FocusView({ project, set }: { project: string; set?: FocusSet })
   const rows = focus?.placement.rows ?? 3;
   const cellOf = useMemo(() => new Map(focus?.placement.cells.map((c) => [c.session, c.cell])), [focus]);
 
+  const servers = useHive((s) => s.settings?.localServers);
   const views = summaries.map((s) => {
     const id = s.summary.id;
     const state = live[id];
     const read = factsRead[id];
     const facts: FocusFacts | null = read ? { model: read.model, context: read.context, jobs: read.jobs, lastReply: read.lastReply } : s.facts;
-    const jobs = sideJobs(facts?.jobs ?? [], state);
+    // With the agents the session started on another model (item 264), each a session of its own.
+    const jobs = [...sideJobs(facts?.jobs ?? [], state), ...(state?.agents ?? []).map((run) => runAsJob(run, servers?.find((k) => k.id === run.model)?.name ?? null))];
     const up = processUp(s.summary, state);
     const working = turnRuns(s.summary, state);
     return { ...s, facts, jobs, state, up, working, ...sessionState(s.summary, state) };
@@ -179,6 +182,8 @@ export function FocusView({ project, set }: { project: string; set?: FocusSet })
     onJob(session: string, job: SideJob) {
       // As Open on the job's row in the details panel does.
       select(key, session);
+      // An agent on another model is a session of its own: it opens as one (item 264).
+      if (job.kind === "run") return openSession(ownProject(session), job.id);
       openSession(ownProject(session), session);
       openSheet({ session, kind: "job", job });
     },
@@ -324,7 +329,7 @@ export function FocusView({ project, set }: { project: string; set?: FocusSet })
                   const at = moving ? { x: dragging.x, y: dragging.y } : center(cell);
                   // The ring holds subagents only: skills, a forked one too, and background shells
                   // are listed in the details panel (item 209).
-                  const agents = v.jobs.filter((j) => j.kind === "agent");
+                  const agents = v.jobs.filter((j) => j.kind === "agent" || j.kind === "run");
                   return (
                     <Cluster
                       key={v.summary.id}

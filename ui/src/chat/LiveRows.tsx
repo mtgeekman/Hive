@@ -7,6 +7,8 @@ import { type KeyboardEvent, memo, useState } from "react";
 import { ProposalDiff } from "./ProposalDiff";
 import { useNow } from "../clock";
 import type {
+  AgentCard,
+  AgentMode,
   OverlayBlock,
   PermissionCard,
   ProjectCommand,
@@ -300,6 +302,55 @@ export function SiteRow({ session, card }: { session: string; card: SiteCard }) 
         </button>
         <button type="button" className="button accent" onClick={() => answerSite(session, card.requestId, "allow")}>
           Allow {card.host}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** What an agent may do, as its card and tab say it (item 264). */
+export const AGENT_MODES: Record<AgentMode, string> = {
+  readOnly: "read only (Read, Glob, Grep)",
+  edits: "edits (also Edit and Write, accepted without asking)",
+  everything: "every tool (its permission requests ask you in its tab)",
+};
+
+/**
+ * A session asked to start an agent on another model through Hive's agent tools (Phase 7b.27,
+ * item 264; the spec's decision of 2026-11-11, option b): the first start in each session waits
+ * for the user. Always allow lets the session's later starts go without asking, kept across
+ * restarts.
+ */
+export function AgentCardRow({ session, card }: { session: string; card: AgentCard }) {
+  const answerAgent = useHive((s) => s.answerAgent);
+  const server = useHive((s) => s.settings?.localServers.find((k) => k.id === card.model) ?? null);
+  const name = server?.name ?? card.model;
+  const title = `Start an agent on ${name}?`;
+  return (
+    <section className="permission-card" aria-label={title}>
+      <div className="card-head">
+        <span className="card-title">{title}</span>
+        {server && <span className="card-waited mono">{server.model}</span>}
+      </div>
+      <pre className="card-subject mono">{card.task}</pre>
+      <div className="card-why mono">
+        The session asked to start an agent of its own on {name}, in its folder, allowed {AGENT_MODES[card.mode]}. It runs as a session of its own, in its own tab.
+        Always allowed, this session's later agents start without asking, until you take it back.
+      </div>
+      <div className="card-actions">
+        <button type="button" className="button" onClick={() => answerAgent(session, card.requestId, "deny")}>
+          Don't allow
+        </button>
+        <button
+          type="button"
+          className="button"
+          title="This session's later agents too, kept when Hive restarts"
+          onClick={() => answerAgent(session, card.requestId, "always")}
+        >
+          Always allow
+        </button>
+        <button type="button" className="button accent" onClick={() => answerAgent(session, card.requestId, "allow")}>
+          Start it
         </button>
       </div>
     </section>

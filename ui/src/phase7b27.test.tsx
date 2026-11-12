@@ -83,3 +83,72 @@ describe("item 263: an agent tab's status bar", () => {
     expect(bar.textContent).toContain("claude-haiku-5-5");
   });
 });
+
+describe("item 264: agents a session starts on another model", () => {
+  const QWEN = { id: "qwen", name: "Qwen on llama", url: "http://localhost:8080", model: "qwen3-coder", context: 262144 };
+  const SESSION = "cinder-s0";
+
+  async function chat() {
+    fake.settingsState = { ...fake.settingsState, localServers: [QWEN] };
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    await act(() => fake.live.warm({ session: SESSION, cwd: "E:/dev/cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
+  }
+
+  test("a start asks on a card naming the server, and Always allow is kept for the session", async () => {
+    await chat();
+    act(() => fake.live.askAgent(SESSION, { requestId: "r1", model: "qwen", mode: "readOnly", task: "Count the files." }));
+    const card = await screen.findByRole("region", { name: "Start an agent on Qwen on llama?" });
+    expect(card.textContent).toContain("Count the files.");
+    expect(card.textContent).toContain("read only");
+    fireEvent.click(within(card).getByRole("button", { name: "Always allow" }));
+    await vi.waitFor(() => expect(fake.calls).toContain(`answerAgent ${SESSION} r1 always`));
+    await vi.waitFor(() => expect(fake.calls).toContain(`setAgentSession ${SESSION} true`));
+    expect(useHive.getState().settings?.agentSessions).toEqual([SESSION]);
+    expect(screen.queryByRole("region", { name: "Start an agent on Qwen on llama?" })).toBeNull();
+  });
+
+  test("Allow and Don't allow answer the card and keep nothing", async () => {
+    await chat();
+    act(() => fake.live.askAgent(SESSION, { requestId: "r1", model: "qwen", mode: "edits", task: "Fix it." }));
+    let card = await screen.findByRole("region", { name: "Start an agent on Qwen on llama?" });
+    expect(card.textContent).toContain("Edit and Write");
+    fireEvent.click(within(card).getByRole("button", { name: "Start it" }));
+    await vi.waitFor(() => expect(fake.calls).toContain(`answerAgent ${SESSION} r1 allow`));
+    act(() => fake.live.askAgent(SESSION, { requestId: "r2", model: "qwen", mode: "readOnly", task: "Look." }));
+    card = await screen.findByRole("region", { name: "Start an agent on Qwen on llama?" });
+    fireEvent.click(within(card).getByRole("button", { name: "Don't allow" }));
+    await vi.waitFor(() => expect(fake.calls).toContain(`answerAgent ${SESSION} r2 deny`));
+    expect(fake.calls.some((c) => c.startsWith("setAgentSession"))).toBe(false);
+  });
+
+  test("an agent started gets a tab in the pane showing its own session, with the bar", async () => {
+    await chat();
+    const run = { session: "cinder-s1", model: "qwen", mode: "readOnly" as const, task: "Count the files.", startedMs: Date.now() - 5_000, state: "running" };
+    act(() => fake.live.emitState({ ...fake.live.liveState(SESSION)!, agents: [run], revision: 5000 }));
+    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
+    const pane = await screen.findByRole("region", { name: "Active agents" });
+    fireEvent.click(within(pane).getByRole("tab", { name: /Count the files/ }));
+    await vi.waitFor(() => expect(fake.calls).toContain("openSession cinder-s1"));
+    expect(useHive.getState().view).toMatchObject({ session: SESSION }, );
+    const bar = within(pane).getByRole("status", { name: "Agent status" });
+    expect(bar.textContent).toContain("Running");
+    act(() => fake.live.emitState({ ...fake.live.liveState(SESSION)!, agents: [{ ...run, state: "done" }], revision: 5001 }));
+    expect(within(pane).getByRole("status", { name: "Agent status" }).textContent).toContain("Done");
+  });
+
+  test("in Focus, an agent is in its session's ring and opens as a session of its own", async () => {
+    fake.settingsState = { ...fake.settingsState, localServers: [QWEN] };
+    render(<App />);
+    const tile = await findTile("cinder");
+    await act(() => fake.live.warm({ session: SESSION, cwd: "E:/dev/cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
+    const run = { session: "cinder-s1", model: "qwen", mode: "readOnly" as const, task: "Count the files.", startedMs: Date.now(), state: "running" };
+    act(() => fake.live.emitState({ ...fake.live.liveState(SESSION)!, agents: [run], revision: 5000 }));
+    fireEvent.keyDown(tile, { key: "f" });
+    await screen.findByRole("button", { name: /^cinder session 1,/ });
+    fireEvent.click(screen.getByRole("button", { name: /^Open Qwen on llama, / }));
+    await vi.waitFor(() => expect(useHive.getState().view).toMatchObject({ kind: "session", session: "cinder-s1" }));
+    expect(useHive.getState().sheet).toBeNull();
+  });
+});

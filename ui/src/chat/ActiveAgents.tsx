@@ -5,16 +5,18 @@
 // draws what the side job's sheet draws, following its newest row as the chat does. It shares the
 // preview pane's place and width: one side pane at a time. Since item 263 (the user's request,
 // 2026-11-11) a bar over the tab's history says when the agent started, how long it has run or
-// ran, and the model it runs on.
+// ran, and the model it runs on. Since item 264 the agents the session started on another model
+// through Hive's agent tools have tabs here too, each showing the agent's own session.
 
-import { type CSSProperties, useCallback, useMemo, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 import { useNow } from "../clock";
-import { AGENTS_RECENT_DEFAULT, PREVIEW_WIDTH_DEFAULT, type SideJob } from "../generated/core";
+import { AGENTS_RECENT_DEFAULT, type AgentRun, PREVIEW_WIDTH_DEFAULT, type SideJob } from "../generated/core";
 import { processRuns, useHive } from "../store";
 import { AgentsGrip } from "./PreviewGrip";
 import { sideJobs } from "./RightPanel";
 import { clockTime, span, wholeTime } from "./format";
 import { AgentTranscript, modelOf, SkillSheet } from "./Sheet";
+import { Transcript } from "./Transcript";
 
 /**
  * The jobs that get a tab: subagents and the skills that forked, or may have (a skill whose result
@@ -58,6 +60,50 @@ export function AgentStatus({ job, rows }: { job: SideJob; rows: string | null }
   );
 }
 
+const NO_RUNS: AgentRun[] = [];
+
+/**
+ * An agent the session started through Hive's agent tools (item 264), as the bar and the tab take a
+ * side job: running while it runs or waits on the user, else as it ended. Its end is not kept, so
+ * the bar says how it ended without how long it ran.
+ */
+export function runAsJob(run: AgentRun, serverName: string | null): SideJob {
+  const going = run.state === "running" || run.state === "waiting";
+  return {
+    id: run.session,
+    kind: "run",
+    name: serverName ?? run.model,
+    detail: run.task,
+    state: going ? "started" : run.state,
+    started: new Date(run.startedMs).toISOString(),
+    ended: null,
+    task: null,
+  };
+}
+
+/** An agent's own session in its tab (item 264): read once, then grown as the session grows. */
+function RunTranscript({ session, root, onRows }: { session: string; root: string | null; onRows: (id: string | null) => void }) {
+  const loadSession = useHive((s) => s.loadSession);
+  const loaded = useHive((s) => s.sessions[session] !== undefined);
+  useEffect(() => {
+    loadSession(session);
+    onRows(session);
+    return () => onRows(null);
+  }, [session, loadSession, onRows]);
+  if (!loaded) {
+    return (
+      <div className="sheet-body">
+        <p className="sheet-empty">Reading the agent's session…</p>
+      </div>
+    );
+  }
+  return (
+    <div className="sheet-conversation">
+      <Transcript session={session} root={root} start="The agent's task" />
+    </div>
+  );
+}
+
 export function ActiveAgents({ session, root }: { session: string; root: string | null }) {
   const history = useHive((s) => s.facts[session]?.jobs);
   const live = useHive((s) => s.live[session]);
@@ -70,9 +116,14 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
   const [dragged, setDragged] = useState<number | null>(null);
   const keptWidth = useHive((s) => s.settings?.previewWidth ?? null);
   const width = dragged ?? keptWidth ?? PREVIEW_WIDTH_DEFAULT;
+  const runs = live?.agents ?? NO_RUNS;
+  const servers = useHive((s) => s.settings?.localServers);
   const jobs = useMemo(
-    () => recentAgents(sideJobs(history ?? [], live, up), now, minutes).filter((job) => !closed.has(job.id)),
-    [history, live, up, now, minutes, closed],
+    () => [
+      ...recentAgents(sideJobs(history ?? [], live, up), now, minutes),
+      ...runs.map((run) => runAsJob(run, servers?.find((k) => k.id === run.model)?.name ?? null)),
+    ].filter((job) => !closed.has(job.id)),
+    [history, live, up, now, minutes, closed, runs, servers],
   );
   const shown = jobs.find((job) => job.id === chosen) ?? jobs[0] ?? null;
   // A tab's body reports the rows its own transcript is kept under, which the bar reads its model
@@ -105,7 +156,9 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
       ) : (
         <>
           <AgentStatus job={shown} rows={rows} />
-          {shown.kind === "agent" ? (
+          {shown.kind === "run" ? (
+            <RunTranscript key={shown.id} session={shown.id} root={root} onRows={onRows} />
+          ) : shown.kind === "agent" ? (
             <AgentTranscript key={shown.id} session={session} job={shown} root={root} onRows={onRows} />
           ) : (
             <SkillSheet key={shown.id} session={session} job={shown} root={root} onRows={onRows} />

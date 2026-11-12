@@ -115,6 +115,8 @@ export function Details({ project, summary, facts, problem, jobs, live, tone, la
                 state={jobState(job, up, working)}
                 now={now}
                 onOpen={() => {
+                  // An agent on another model is a session of its own (item 264).
+                  if (job.kind === "run") return openSession(project, job.id);
                   openSession(project, summary.id);
                   openSheet({ session: summary.id, kind: "job", job });
                 }}

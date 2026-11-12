@@ -29,6 +29,10 @@ export type FakeLive = {
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
   /** The user's word on a preview site card, as the engine takes it (Phase 7b.6). */
   answerSite(session: string, requestId: string, answer: SiteAnswer): void;
+  /** The user's word on an agent card (item 264), as the engine takes it. */
+  answerAgent(session: string, requestId: string, answer: SiteAnswer): void;
+  /** A session asks to start an agent, as a session's start_agent call does before the card. */
+  askAgent(session: string, card: import("./generated/core").AgentCard): void;
   interrupt(session: string): Promise<void>;
   cancelQueued(session: string, message: string): Promise<boolean>;
   sendNow(session: string, message: string): Promise<void>;
@@ -328,6 +332,19 @@ export function createFakeLive(options: LiveOptions): FakeLive {
         (s) => s.requestId !== requestId && (answer === "deny" || (answer === "allow" && s.host !== card.host)),
       );
       calls.push(`site ${answer === "deny" ? "refused" : answer === "always" ? "always allowed" : "allowed"}`);
+      emit(session);
+    },
+    answerAgent(session, requestId, answer) {
+      const current = state(session);
+      if (!current.agentCards.some((c) => c.requestId === requestId)) throw "No agent card waits under that id: the call may have ended.";
+      // As the engine: always lets every start waiting go too.
+      current.agentCards = answer === "always" ? [] : current.agentCards.filter((c) => c.requestId !== requestId);
+      calls.push(`agent ${answer === "deny" ? "refused" : answer === "always" ? "always allowed" : "allowed"}`);
+      emit(session);
+    },
+    askAgent(session, card) {
+      const current = state(session);
+      current.agentCards = [...current.agentCards, card];
       emit(session);
     },
     takenIn: new Set<string>(),

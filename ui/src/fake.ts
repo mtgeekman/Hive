@@ -1621,6 +1621,16 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`answerSite ${session} ${requestId} ${answer}`);
       fake.live.answerSite(session, requestId, answer);
     },
+    async answerAgent(session, requestId, answer) {
+      fake.calls.push(`answerAgent ${session} ${requestId} ${answer}`);
+      fake.live.answerAgent(session, requestId, answer);
+    },
+    async setAgentSession(session, on) {
+      fake.calls.push(`setAgentSession ${session} ${on}`);
+      const others = fake.settingsState.agentSessions.filter((s) => s !== session);
+      fake.settingsState = { ...fake.settingsState, agentSessions: on ? [...others, session].sort() : others };
+      return structuredClone(fake.settingsState);
+    },
     async setOpenSite(session, open) {
       fake.calls.push(`setOpenSite ${session} ${open}`);
       const others = fake.settingsState.openSites.filter((s) => s !== session);

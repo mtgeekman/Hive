@@ -595,6 +595,9 @@ export type HiveStore = {
   tidy(): Promise<void>;
   openProject(key: string): void;
   openSession(project: string, session: string): void;
+  /** Reads a session's last page into `sessions` once this run, leaving the view as it is: an
+   * agent's tab in the Active agents pane shows it (item 264). */
+  loadSession(session: string): void;
   earlier(session: string): Promise<void>;
   back(): void;
   revealProject(key: string): void;
@@ -740,6 +743,9 @@ export type HiveStore = {
    * across restarts (7b.6 review finding 2).
    */
   answerSite(session: string, requestId: string, answer: SiteAnswer): void;
+  /** The user's word on an agent card (item 264); Always allow is kept for the session. */
+  answerAgent(session: string, requestId: string, answer: SiteAnswer): void;
+  setAgentSession(session: string, on: boolean): Promise<void>;
   /** The user's Accept or Decline on a proposal to change the project's notes (Phase 7b.7). */
   answerProposal(session: string, requestId: string, accept: boolean): void;
   /** Lets a session's preview open any host but a closed site, or takes it back (the right panel's Stop). */
@@ -2234,6 +2240,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       const from = get().view.kind;
       const backTo = from === "focus" ? "focus" : from === "hive" ? "hive" : get().backTo;
       set({ view: { kind: "session", project, session }, backTo });
+      get().loadSession(session);
+    },
+    loadSession(session) {
       const known = get().sessions[session];
       // Open once per run; only an open that failed outright is tried again.
       if (known && !(known.error !== null && known.items.length === 0 && !known.loading)) return;
@@ -2794,6 +2803,18 @@ export const useHive = create<HiveStore>()((set, get) => {
         await ipc().answerSite(session, requestId, answer);
         if (answer === "always") await get().setOpenSite(session, true);
       });
+    },
+    answerAgent(session, requestId, answer) {
+      // As a site card's: Always allow is kept only once the engine took the answer.
+      engineCommand(async () => {
+        await ipc().answerAgent(session, requestId, answer);
+        if (answer === "always") await get().setAgentSession(session, true);
+      });
+    },
+    async setAgentSession(session, on) {
+      const others = (get().settings?.agentSessions ?? []).filter((s) => s !== session);
+      pick({ agentSessions: on ? [...others, session].sort() : others });
+      await kept(["agentSessions"], () => ipc().setAgentSession(session, on));
     },
     answerProposal(session, requestId, accept) {
       // A refusal (the notes changed since the proposal) shows as any engine command's does.
