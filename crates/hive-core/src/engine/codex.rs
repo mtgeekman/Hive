@@ -140,6 +140,9 @@ pub(super) struct CodexSession {
     tool_calls: HashMap<String, ToolCall>,
     /// The request ids of withdrawals: their answers are the server's word, for no one.
     withdrawals: HashSet<String>,
+    /// The turn's answer so far: its newest agent message that is not commentary (7b.30), the
+    /// session's last reply once the turn ends, which an agent's caller reads.
+    reply: Option<String>,
 }
 
 impl CodexSession {
@@ -168,6 +171,7 @@ impl CodexSession {
             tools: Vec::new(),
             tool_calls: HashMap::new(),
             withdrawals: HashSet::new(),
+            reply: None,
         }
     }
 
@@ -551,6 +555,9 @@ impl CodexSession {
                 live.state.turn = Turn::Idle;
                 live.state.turns += 1;
                 live.state.overlay = None;
+                // The turn's answer is the session's last reply (7b.30), as a Claude result is.
+                let failed = turn.status.as_deref() == Some("failed");
+                live.last_reply = Some((self.reply.take().unwrap_or_default(), failed));
                 if turn.status.as_deref() == Some("failed") {
                     let why = turn
                         .error
@@ -600,8 +607,16 @@ impl CodexSession {
                 Vec::new()
             }
             Notification::ItemCompleted { item, .. } => {
-                if let ThreadItem::FileChange { id, .. } = &item {
-                    self.changes.remove(id);
+                match &item {
+                    ThreadItem::FileChange { id, .. } => {
+                        self.changes.remove(id);
+                    }
+                    ThreadItem::AgentMessage { text, phase, .. }
+                        if phase.as_deref() != Some("commentary") =>
+                    {
+                        self.reply = Some(text.clone());
+                    }
+                    _ => {}
                 }
                 vec![CodexEffect::Grew]
             }
@@ -863,6 +878,7 @@ impl CodexSession {
         self.asked.clear();
         self.tool_calls.clear();
         self.withdrawals.clear();
+        self.reply = None;
         if let Some(notice) = &live.state.notice
             && let Some(rest) = notice.strip_prefix("The claude process ended")
         {

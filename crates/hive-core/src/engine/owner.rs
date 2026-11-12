@@ -55,6 +55,24 @@ enum Internal {
         start: Box<AgentStart>,
         key: Result<Option<String>, String>,
     },
+    /// Codex's models, read off the owner for an agent `parent`'s `list_agent_models` (7b.30).
+    CodexModels {
+        parent: String,
+        request_id: String,
+        id: serde_json::Value,
+        models: Result<super::CodexModels, String>,
+    },
+}
+
+/// A Codex agent's start, answered once Codex names its thread, the id the caller drives it by
+/// from then (7b.30): a draft's id is gone by its first reply.
+struct CodexStart {
+    parent: String,
+    request_id: String,
+    id: serde_json::Value,
+    model: String,
+    mode: AgentMode,
+    wait: bool,
 }
 
 /// An agent start checked and waiting for its server's key.
@@ -126,6 +144,10 @@ struct Owner {
     /// Agent starts whose key is being read, by parent and call id: a call the CLI cancels, or a
     /// parent that ends, meanwhile starts nothing.
     key_reads: BTreeSet<(String, String)>,
+    /// Codex's models, as the engine reads them for the picker (7b.30: an agent's models too).
+    codex_models: Arc<super::codex_models::Catalog>,
+    /// Codex agents started whose thread Codex has not named yet, by the draft's id.
+    codex_starts: HashMap<String, CodexStart>,
 }
 
 pub(super) async fn run(
@@ -133,8 +155,10 @@ pub(super) async fn run(
     mut calls: mpsc::UnboundedReceiver<Call>,
     updates: mpsc::UnboundedSender<Update>,
     shared: Arc<Shared>,
+    codex_models: Arc<super::codex_models::Catalog>,
 ) {
     let (mut owner, mut events, mut checks) = Owner::new(config, updates, shared);
+    owner.codex_models = codex_models;
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -173,6 +197,10 @@ impl Owner {
     ) {
         let (driver, events) = Driver::new();
         let (internal, checks) = mpsc::unbounded_channel();
+        let codex_models = Arc::new(super::codex_models::Catalog::new(
+            config.codex_program.clone(),
+            config.env.clone(),
+        ));
         let owner = Owner {
             config,
             driver,
@@ -194,6 +222,8 @@ impl Owner {
             agent_sessions: BTreeSet::new(),
             runs: HashMap::new(),
             key_reads: BTreeSet::new(),
+            codex_models,
+            codex_starts: HashMap::new(),
         };
         (owner, events, checks)
     }
@@ -649,6 +679,18 @@ impl Owner {
                 start,
                 key,
             } => return self.key_read(parent, request_id, id, *start, key),
+            Internal::CodexModels {
+                parent,
+                request_id,
+                id,
+                models,
+            } => {
+                if !self.key_reads.remove(&(parent.clone(), id.to_string())) {
+                    return;
+                }
+                let text = agent_runs::models_text(&self.local_servers, Some(&models));
+                return self.answer_run(&parent, &request_id, &id, Outcome::Text(text));
+            }
         };
         let pids = super::own_pids(&self.shared.pids.lock().clone(), &session);
         let Some(entry) = self.entries.get_mut(&session) else {
@@ -817,6 +859,7 @@ impl Owner {
                     // answer names (7b.29 review finding 7).
                     if key != thread && entry.target.start == Start::New {
                         self.rekey(&key, &thread);
+                        self.codex_agent_named(&key, &thread, now);
                         key = thread;
                     }
                 }
@@ -838,6 +881,9 @@ impl Owner {
                     self.apply(&key, effects);
                 }
             }
+        }
+        if let Some(why) = &failed {
+            self.codex_agent_failed(&key, why);
         }
         if failed.is_some() {
             // A draft's start that failed stays the draft's, its message given back as a Claude
@@ -1007,7 +1053,53 @@ impl Owner {
         now: Instant,
     ) {
         let outcome = match call {
-            AgentRunCall::ListModels => Ok(agent_runs::models_text(&self.local_servers)),
+            // Without Codex on this machine its models are none, and nothing is started for them.
+            AgentRunCall::ListModels if !self.codex_models.installed() => {
+                Ok(agent_runs::models_text(&self.local_servers, None))
+            }
+            // Codex's models are read off the owner (a short-lived process the first time), the
+            // call answered once they come; a parent that ends or a cancel meanwhile drops it.
+            AgentRunCall::ListModels => {
+                self.key_reads.insert((parent.to_owned(), id.to_string()));
+                let (catalog, internal) = (self.codex_models.clone(), self.internal.clone());
+                let parent = parent.to_owned();
+                tokio::spawn(async move {
+                    let models = catalog.models().await;
+                    let _ = internal.send(Internal::CodexModels {
+                        parent,
+                        request_id,
+                        id,
+                        models,
+                    });
+                });
+                return;
+            }
+            AgentRunCall::Start {
+                model,
+                task,
+                mode,
+                cwd,
+                wait,
+            } if model.starts_with(agent_runs::CODEX_PREFIX) => {
+                let model = model[agent_runs::CODEX_PREFIX.len()..].to_owned();
+                match self.start_codex_agent(parent, &model, task, mode, cwd.as_deref(), now) {
+                    Ok(draft) => {
+                        self.codex_starts.insert(
+                            draft,
+                            CodexStart {
+                                parent: parent.to_owned(),
+                                request_id,
+                                id,
+                                model,
+                                mode,
+                                wait,
+                            },
+                        );
+                        return;
+                    }
+                    Err(why) => Err(why),
+                }
+            }
             AgentRunCall::Start {
                 model,
                 task,
@@ -1258,9 +1350,130 @@ impl Owner {
             text,
             attachments: Vec::new(),
         };
-        let effects = self.entry(agent)?.live.prompt(message.input(), now);
+        let entry = self.entry(agent)?;
+        if let Some(codex) = entry.codex.as_mut() {
+            let effects = codex.prompt(&mut entry.live, &message.uuid, &message.text, now);
+            self.apply_codex(agent, effects);
+            return Ok(());
+        }
+        let effects = entry.live.prompt(message.input(), now);
         self.apply(agent, effects);
         Ok(())
+    }
+
+    /// Starts a Codex agent for `parent` (7b.30): a new Codex session, a draft until Codex names
+    /// its thread, in the parent's folder or one inside it, on `model` and the preset `mode`
+    /// maps to, its task its first message. Its run and its row on the parent's list are filed
+    /// under the draft until then.
+    fn start_codex_agent(
+        &mut self,
+        parent: &str,
+        model: &str,
+        task: String,
+        mode: AgentMode,
+        cwd: Option<&str>,
+        now: Instant,
+    ) -> Result<String, String> {
+        let (own, project) = {
+            let entry = self.entry(parent)?;
+            (entry.target.cwd.clone(), entry.target.project.clone())
+        };
+        let cwd = agent_runs::agent_folder(&own, cwd)?;
+        let agent = agent_runs::new_session_id();
+        let target = Target {
+            session: agent.clone(),
+            cwd,
+            start: Start::New,
+            model: Some(model.to_owned()),
+            effort: None,
+            mode: Some(mode.codex_preset().name().to_owned()),
+            resume_unknown: false,
+            project,
+            local: None,
+            local_env: Default::default(),
+            tools: None,
+            agent_of: Some(parent.to_owned()),
+            engine: Some(Engine::Codex),
+        };
+        self.ensure(target, now)?;
+        let uuid = agent_runs::new_session_id();
+        let entry = self.entry(&agent)?;
+        let codex = entry
+            .codex
+            .as_mut()
+            .ok_or("The agent's Codex session did not start.")?;
+        let effects = codex.prompt(&mut entry.live, &uuid, &task, now);
+        self.runs.insert(
+            agent.clone(),
+            Run {
+                parent: parent.to_owned(),
+                waiting: Vec::new(),
+                stopped: false,
+            },
+        );
+        let entry = self.entry(parent)?;
+        entry.live.state.agents.push(agent_runs::AgentRun {
+            session: agent.clone(),
+            model: format!("{}{model}", agent_runs::CODEX_PREFIX),
+            mode,
+            task: agent_runs::cut(&task, agent_runs::TASK_PREVIEW_CHARS),
+            started_ms: now_ms(),
+            state: AgentState::Running,
+        });
+        entry.live.changed = true;
+        self.apply_codex(&agent, effects);
+        Ok(agent)
+    }
+
+    /// A Codex agent's draft became the thread Codex named (7b.30): its run and its row follow,
+    /// and its start is answered with the id it goes by now.
+    fn codex_agent_named(&mut self, draft: &str, thread: &str, now: Instant) {
+        if let Some(run) = self.runs.remove(draft) {
+            if let Some(entry) = self.entries.get_mut(&run.parent)
+                && let Some(row) = entry
+                    .live
+                    .state
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.session == draft)
+            {
+                row.session = thread.to_owned();
+                entry.live.changed = true;
+            }
+            self.runs.insert(thread.to_owned(), run);
+        }
+        let Some(start) = self.codex_starts.remove(draft) else {
+            return;
+        };
+        if start.wait {
+            self.wait_on(thread, start.request_id, start.id, now);
+            return;
+        }
+        let text = agent_runs::codex_started_text(thread, &start.model, start.mode);
+        self.answer_run(
+            &start.parent,
+            &start.request_id,
+            &start.id,
+            Outcome::Text(text),
+        );
+    }
+
+    /// A Codex agent's draft that could not take its thread (7b.30): its start is answered
+    /// with why, and it reads as failed on its parent's list.
+    fn codex_agent_failed(&mut self, draft: &str, why: &str) {
+        if let Some(entry) = self.entries.get_mut(draft) {
+            entry.live.last_reply = Some((why.to_owned(), true));
+        }
+        let Some(start) = self.codex_starts.remove(draft) else {
+            return;
+        };
+        let text = format!("The Codex agent could not start: {why}");
+        self.answer_run(
+            &start.parent,
+            &start.request_id,
+            &start.id,
+            Outcome::Error(text),
+        );
     }
 
     /// Holds `request_id` until `agent`'s reply, for at most [`agent_runs::WAIT_MAX`].
@@ -1315,7 +1528,8 @@ impl Owner {
                 continue;
             };
             let live = &entry.live;
-            let busy = live.turn_owed();
+            // A Codex agent's task waits for its thread before any turn runs (7b.30).
+            let busy = live.turn_owed() || entry.codex.as_ref().is_some_and(|c| c.waiting());
             let alive = entry.child.is_some() || live.state.process == Process::Starting;
             let failed = live.last_reply.as_ref().is_some_and(|(_, failed)| *failed);
             let state = if run.stopped {
@@ -1403,6 +1617,11 @@ impl Owner {
                 Some(codex) => {
                     let effects = codex.on_message(&mut entry.live, message, now);
                     self.apply_codex(&session, effects);
+                    // A Codex agent's lines change how it stands (7b.30), under the id it may
+                    // have just taken.
+                    if !self.runs.is_empty() {
+                        self.settle_runs(now);
+                    }
                     return;
                 }
                 None => {
@@ -1597,9 +1816,30 @@ mod agent_tests {
     }
 
     fn rig() -> Rig {
+        rig_with(None)
+    }
+
+    /// The rig with fake-codex replaying `codex` (a 0.167.2 stream) as its Codex (7b.30); without,
+    /// a Codex that is not on this machine, so no test reaches the user's own.
+    fn rig_with(codex: Option<&str>) -> Rig {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/cli-2.1.322/stream/p10.jsonl");
         let mut config = EngineConfig::new(fake_claude().into());
+        match codex {
+            Some(probe) => {
+                let deps = std::env::current_exe().unwrap();
+                let dir = deps.parent().unwrap().parent().unwrap();
+                config.codex_program = dir
+                    .join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX))
+                    .into_os_string();
+                let stream = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("../../fixtures/codex-0.167.2/stream/{probe}.jsonl"));
+                config
+                    .env
+                    .push(("FAKE_CODEX_FIXTURE".into(), stream.into_os_string()));
+            }
+            None => config.codex_program = "hive-test-no-codex-here".into(),
+        }
         config.check_before_resume = false;
         config.customize = Some(Arc::new(move |_: &Target, options| {
             options.env.push((
@@ -1722,6 +1962,104 @@ mod agent_tests {
         r.owner.local_servers.clear();
         r.call("m2", AgentRunCall::ListModels);
         assert!(r.answer("m2").unwrap().contains("no model server"));
+    }
+
+    /// 7b.30: with Codex here its models are listed after the servers, `codex:` before each id,
+    /// read off the owner (c09's model/list on fake-codex).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn codexs_models_are_listed_once_read() {
+        let mut r = rig_with(Some("c09-model-list"));
+        r.call("m1", AgentRunCall::ListModels);
+        assert_eq!(r.answer("m1"), None, "read off the owner");
+        let read = tokio::time::timeout(Duration::from_secs(30), r.checks.recv())
+            .await
+            .expect("the models are read")
+            .expect("the owner runs");
+        r.owner.internal(read);
+        let text = r.answer("m1").unwrap();
+        assert!(text.contains(&server().id), "{text}");
+        assert!(text.contains("- codex:gpt-5.6-luna:"), "{text}");
+        assert!(text.contains("ChatGPT plan"), "{text}");
+    }
+
+    /// The Codex agent's rig: its parent's task as c01 recorded it (a draft's first message, a
+    /// thread named, the reply `ok`).
+    const C01_THREAD: &str = "01a1d04b-f7dd-7913-81b3-7030f6da6ff3";
+
+    fn codex_start(mode: AgentMode, wait: bool) -> AgentRunCall {
+        AgentRunCall::Start {
+            model: "codex:gpt-5.6-luna".into(),
+            task: "Reply with ok.".into(),
+            mode,
+            cwd: None,
+            wait,
+        }
+    }
+
+    /// 7b.30: a start on a Codex model is a Codex session of the parent's, on the model and the
+    /// preset its mode maps to; it answers once Codex names the thread, with that id, which the
+    /// run and the parent's row go by from then.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_codex_start_answers_with_the_thread_codex_named() {
+        let mut r = rig_with(Some("c01-text"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        assert_eq!(r.answer("s1"), None, "not before Codex names the thread");
+        let draft = r.agent();
+        {
+            let entry = &r.owner.entries[&draft];
+            assert_eq!(entry.target.engine, Some(Engine::Codex));
+            assert_eq!(entry.target.model.as_deref(), Some("gpt-5.6-luna"));
+            assert_eq!(entry.target.mode.as_deref(), Some("read-only"));
+            assert_eq!(entry.target.agent_of.as_deref(), Some("parent"));
+            assert_eq!(entry.target.cwd, r.tmp.path().to_string_lossy());
+        }
+        let text = r.until_answered("s1").await;
+        assert!(
+            text.contains(C01_THREAD) && text.contains("Codex (gpt-5.6-luna)"),
+            "{text}"
+        );
+        assert!(!text.contains(&draft), "{text}");
+        assert_eq!(r.agent(), C01_THREAD, "the parent's row follows");
+        assert!(r.owner.runs.contains_key(C01_THREAD) && !r.owner.runs.contains_key(&draft));
+        let entry = &r.owner.entries[C01_THREAD];
+        assert!(entry.live.is_agent, "an agent gets none of Hive's tools");
+        assert_eq!(
+            r.owner.entries["parent"].live.state.agents[0].model,
+            "codex:gpt-5.6-luna"
+        );
+        r.owner.stop(C01_THREAD, Instant::now());
+    }
+
+    /// A start that waits answers with the agent's reply, the turn's final answer, and status
+    /// reads it; the parent's row reads done.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_codex_start_that_waits_answers_with_its_reply() {
+        let mut r = rig_with(Some("c01-text"));
+        r.call("s1", codex_start(AgentMode::Everything, true));
+        assert_eq!(
+            r.owner.entries[&r.agent()].target.mode.as_deref(),
+            Some("workspace-write"),
+            "everything runs on Default, never Full access"
+        );
+        let text = r.until_answered("s1").await;
+        assert!(text.contains("replied") && text.contains("ok"), "{text}");
+        r.call(
+            "st",
+            AgentRunCall::Status {
+                id: C01_THREAD.into(),
+            },
+        );
+        let status = r.answer("st").unwrap();
+        assert!(status.contains("done") && status.contains("ok"), "{status}");
+        r.owner.stop(C01_THREAD, Instant::now());
+    }
+
+    #[test]
+    fn a_codex_agents_mode_never_maps_to_full_access() {
+        use hive_protocol::codex::Preset;
+        assert_eq!(AgentMode::ReadOnly.codex_preset(), Preset::ReadOnly);
+        assert_eq!(AgentMode::Edits.codex_preset(), Preset::Default);
+        assert_eq!(AgentMode::Everything.codex_preset(), Preset::Default);
     }
 
     #[tokio::test(flavor = "multi_thread")]

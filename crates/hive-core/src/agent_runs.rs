@@ -48,6 +48,16 @@ impl AgentMode {
         }
     }
 
+    /// The Codex preset an agent on a Codex model runs on (7b.30, the user's decision of
+    /// 2026-11-12): read only, or Default for edits and everything, whose commands outside the
+    /// folder ask on cards in the agent's tab. A tool call never starts Full access.
+    pub fn codex_preset(self) -> hive_protocol::codex::Preset {
+        match self {
+            AgentMode::ReadOnly => hive_protocol::codex::Preset::ReadOnly,
+            AgentMode::Edits | AgentMode::Everything => hive_protocol::codex::Preset::Default,
+        }
+    }
+
     /// The permission mode the agent starts in.
     pub fn permission_mode(self) -> Option<&'static str> {
         match self {
@@ -287,7 +297,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "list_agent_models",
-            "description": "What an agent can run on: the user's own model servers kept in Hive's Settings, each with its id, name, model and context window. Your own subagents run on your model; these run on another, as sessions of their own the user sees in Hive.",
+            "description": "What an agent can run on: the user's own model servers kept in Hive's Settings, each with its id, name, model and context window, and Codex's models when Codex is set up here (ids starting codex:, which spend the user's ChatGPT plan's limits). Your own subagents run on your model; these run on another, as sessions of their own the user sees in Hive.",
             "inputSchema": {"type": "object", "properties": {}},
         }),
         json!({
@@ -296,7 +306,7 @@ pub fn tools() -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {
                 "model": {"type": "string", "description": "The id of a model list_agent_models gives."},
                 "task": {"type": "string", "description": "The whole task, self-contained."},
-                "mode": {"type": "string", "enum": ["read_only", "edits", "everything"], "description": "read_only (Read, Glob, Grep, and no MCP server, the user's or Hive's; the default), edits (also Edit and Write, accepted without asking; no MCP server) or everything (every tool and MCP server; its permission requests ask the user in its tab)."},
+                "mode": {"type": "string", "enum": ["read_only", "edits", "everything"], "description": "read_only (Read, Glob, Grep, and no MCP server, the user's or Hive's; the default), edits (also Edit and Write, accepted without asking; no MCP server) or everything (every tool and MCP server; its permission requests ask the user in its tab). On a Codex model read_only is Codex's read-only sandbox, and edits and everything its workspace-write sandbox, whose requests outside the folder ask the user in its tab."},
                 "cwd": {"type": "string", "description": "The folder it runs in, at or below this session's; this session's by default."},
                 "wait": wait,
             }, "required": ["model", "task"]},
@@ -324,18 +334,55 @@ pub fn tools() -> Vec<Value> {
 }
 
 /// What `list_agent_models` answers.
-pub fn models_text(servers: &[LocalServer]) -> String {
-    if servers.is_empty() {
-        return "The user keeps no model server in Hive's Settings, so no agent can start. They add one under Settings, Local models.".into();
+pub fn models_text(
+    servers: &[LocalServer],
+    codex: Option<&Result<crate::engine::CodexModels, String>>,
+) -> String {
+    let codex_models = match codex {
+        Some(Ok(listed)) => listed.models.as_slice(),
+        _ => &[],
+    };
+    if servers.is_empty() && codex_models.is_empty() {
+        let mut out = String::from(
+            "The user keeps no model server in Hive's Settings, so no agent can start. They add one under Settings, Local models.",
+        );
+        if let Some(Err(why)) = codex {
+            out.push_str(&format!(" Codex's models could not be listed: {why}"));
+        }
+        return out;
     }
-    let mut out = String::from("Models an agent can run on (id: name, model, context window):\n");
-    for s in servers {
-        out.push_str(&format!(
-            "- {}: {}, {}, {} tokens\n",
-            s.id, s.name, s.model, s.context
-        ));
+    let mut out = String::new();
+    if !servers.is_empty() {
+        out.push_str("Models an agent can run on (id: name, model, context window):\n");
+        for s in servers {
+            out.push_str(&format!(
+                "- {}: {}, {}, {} tokens\n",
+                s.id, s.name, s.model, s.context
+            ));
+        }
+    }
+    if !codex_models.is_empty() {
+        out.push_str(
+            "Codex models, on the user's ChatGPT plan, whose limits a run spends (id: name):\n",
+        );
+        for m in codex_models {
+            out.push_str(&format!("- {CODEX_PREFIX}{}: {}\n", m.value, m.label));
+        }
+    } else if let Some(Err(why)) = codex {
+        out.push_str(&format!("Codex's models could not be listed: {why}\n"));
     }
     out
+}
+
+/// What names a Codex model among an agent's models (7b.30): `codex:<model>`.
+pub const CODEX_PREFIX: &str = "codex:";
+
+/// What a start on a Codex model that does not wait answers (7b.30).
+pub fn codex_started_text(id: &str, model: &str, mode: AgentMode) -> String {
+    format!(
+        "Agent {id} started on Codex ({model}), {}. Read how it goes with agent_status, or wait on message_agent.",
+        mode.word()
+    )
 }
 
 /// What a start that does not wait answers.
@@ -533,6 +580,6 @@ mod tests {
         assert!(said.ends_with("..."), "cut");
         assert!(reply_text("a1", Some("  "), false).contains("no reply"));
         assert!(reply_text("a1", Some("401"), true).contains("failed"));
-        assert!(models_text(&[]).contains("no model server"));
+        assert!(models_text(&[], None).contains("no model server"));
     }
 }

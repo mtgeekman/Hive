@@ -1261,7 +1261,13 @@ impl Engine {
             config.codex_program.clone(),
             config.env.clone(),
         ));
-        tokio::spawn(owner::run(config, received, updates, shared.clone()));
+        tokio::spawn(owner::run(
+            config,
+            received,
+            updates,
+            shared.clone(),
+            codex.clone(),
+        ));
         (
             Self {
                 calls,
