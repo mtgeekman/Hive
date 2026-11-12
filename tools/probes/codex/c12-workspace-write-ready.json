@@ -1,0 +1,57 @@
+{
+  "description": "Codex 0.167.2: Hive's default preset (a workspace-write sandbox, approval on request) once Codex's Windows sandbox is set up (windowsSandbox/readiness ready, 2026-11-12, 7b.29). The same turn as c04, which ran read-only before the setup: here the file is written and the command runs with no approval asked, and the rollout records workspace-write.",
+  "steps": [
+    {
+      "kind": "answers",
+      "answers": {
+        "item/commandExecution/requestApproval": {
+          "decision": "accept"
+        },
+        "item/fileChange/requestApproval": {
+          "decision": "accept"
+        }
+      }
+    },
+    {
+      "method": "initialize",
+      "params": {
+        "clientInfo": {
+          "name": "hive-recorder",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "kind": "notify",
+      "method": "initialized"
+    },
+    {
+      "method": "thread/start",
+      "params": {
+        "model": "gpt-5.6-luna",
+        "approvalPolicy": "on-request",
+        "sandbox": "workspace-write"
+      },
+      "keep": {
+        "thread": "result.thread.id"
+      }
+    },
+    {
+      "method": "turn/start",
+      "params": {
+        "threadId": "$thread",
+        "effort": "low",
+        "input": [
+          {
+            "type": "text",
+            "text": "Create the file c04.txt here containing the single line hive, then run the shell command `type c04.txt` and tell me what it printed."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "turn",
+      "timeout": 240
+    }
+  ]
+}

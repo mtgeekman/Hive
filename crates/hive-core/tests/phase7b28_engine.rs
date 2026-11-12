@@ -360,3 +360,22 @@ async fn a_warm_draft_starts_no_thread_until_its_first_message() {
     assert!(done.notice.is_none(), "{:?}", done.notice);
     engine.end_all().await;
 }
+
+/// 7b.29: on the default preset, once Codex's Windows sandbox is set up, a draft's turn writes
+/// in its folder and runs a command there with no card (c12; c04, recorded before the setup,
+/// ran read-only).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_default_preset_writes_without_asking_once_the_sandbox_is_set_up() {
+    let (engine, mut updates) = engine("c12-workspace-write-ready");
+    let (thread, _) = start(&engine, &mut updates, target(DRAFT, Start::New), "write").await;
+    let (done, during) = until(&mut updates, &thread, |s| s.turns == 1).await;
+    assert!(
+        during
+            .iter()
+            .all(|u| !matches!(u, Update::State(s) if !s.cards.is_empty())),
+        "no card"
+    );
+    assert!(done.notice.is_none(), "{:?}", done.notice);
+    assert_eq!(done.mode.as_deref(), Some("workspace-write"));
+    engine.end_all().await;
+}

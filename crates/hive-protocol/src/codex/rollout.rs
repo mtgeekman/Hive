@@ -444,12 +444,14 @@ mod tests {
 
     /// 7b.29: each turn's preset reads back from its turn_context as the turn ran: c10 Read
     /// only and c11 Full access. c04 asked thread/start for workspace-write, yet its turn ran
-    /// read-only, as Codex records it: on the recording machine `windowsSandbox/readiness`
-    /// answered `notConfigured` (asked 2026-11-12), so what reads back is Read only.
+    /// read-only, as Codex records it, since Codex's Windows sandbox was not set up
+    /// (`windowsSandbox/readiness`: `notConfigured`); c12 is the same turn once it was (`ready`,
+    /// 2026-11-12), which wrote its file with no approval and reads back as the default.
     #[test]
     fn a_turns_preset_reads_from_its_context() {
         for (probe, preset) in [
             ("c04-workspace-write", super::super::Preset::ReadOnly),
+            ("c12-workspace-write-ready", super::super::Preset::Default),
             ("c10-turn-overrides", super::super::Preset::ReadOnly),
             ("c11-full-access", super::super::Preset::FullAccess),
         ] {
