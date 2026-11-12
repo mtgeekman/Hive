@@ -258,6 +258,7 @@ impl Rig {
                 Update::ClaudeMdEdit { .. }
                 | Update::SkillEdit { .. }
                 | Update::AgentEdit { .. }
+                | Update::Renamed { .. }
                 | Update::LocalSession { .. } => {}
                 Update::Grew { session } => {
                     let window = self.window.clone();

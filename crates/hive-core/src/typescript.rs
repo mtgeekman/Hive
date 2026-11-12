@@ -176,6 +176,7 @@ pub fn typescript() -> String {
         TextDelta::decl(&cfg),
         SessionInfo::decl(&cfg),
         ModelChoice::decl(&cfg),
+        crate::engine::CodexModels::decl(&cfg),
         CommandChoice::decl(&cfg),
         Focus::decl(&cfg),
         Placement::decl(&cfg),

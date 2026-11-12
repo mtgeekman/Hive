@@ -1669,6 +1669,16 @@ resolved: string | null,
  */
 efforts: Array<string>, };
 
+export type CodexModels = { 
+/**
+ * In Codex's order; `value` is the model's id, which a turn takes.
+ */
+models: Array<ModelChoice>, 
+/**
+ * The model Codex runs when none is chosen.
+ */
+defaultModel: string | null, };
+
 export type CommandChoice = { name: string, description: string | null, hint: string | null, 
 /**
  * The other names it answers to, which the composer's list matches too.

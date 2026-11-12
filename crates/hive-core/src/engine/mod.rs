@@ -21,6 +21,8 @@
 //! ([`pool`]) stops idle processes.
 
 mod codex;
+mod codex_models;
+pub use codex_models::CodexModels;
 mod owner;
 #[cfg(test)]
 mod phase6_review_tests;
@@ -159,9 +161,6 @@ impl EngineConfig {
         }
     }
 }
-
-/// How long a new Codex thread may take to start: the process, its login read, and the thread.
-const CODEX_START: Duration = Duration::from_secs(60);
 
 /// The session a command is for, and how to start its process if none runs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
@@ -849,6 +848,9 @@ pub struct CommandChoice {
 pub enum Update {
     /// A session's live state changed.
     State(Box<LiveState>),
+    /// A new Codex session's draft became the thread Codex named (7b.29): what was under `from`
+    /// is under `to` from now, and `from` is no session. Sent before `to`'s first state.
+    Renamed { from: String, to: String },
     /// An agent started on a local server (item 264): the shell records it, as a local session
     /// started from the picker is.
     LocalSession { session: String, server: String },
@@ -1105,12 +1107,6 @@ enum Command {
     },
     /// Send now on a waiting message (item 256).
     SendNow(String, String),
-    /// Starts a new Codex thread in `target`'s folder (7b.28); `answer` hears its id, which
-    /// Codex names, once the thread is ready.
-    StartCodex {
-        target: Target,
-        answer: oneshot::Sender<Result<String, String>>,
-    },
     /// What a preview tool call came to, from the shell.
     PreviewDone {
         session: String,
@@ -1156,6 +1152,7 @@ enum Command {
 pub struct Engine {
     calls: mpsc::UnboundedSender<Call>,
     shared: Arc<Shared>,
+    codex: Arc<codex_models::Catalog>,
 }
 
 /// What the handle reads without a round trip to the owner.
@@ -1172,8 +1169,19 @@ impl Engine {
         let (calls, received) = mpsc::unbounded_channel();
         let (updates, updates_rx) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared::default());
+        let codex = Arc::new(codex_models::Catalog::new(
+            config.codex_program.clone(),
+            config.env.clone(),
+        ));
         tokio::spawn(owner::run(config, received, updates, shared.clone()));
-        (Self { calls, shared }, updates_rx)
+        (
+            Self {
+                calls,
+                shared,
+                codex,
+            },
+            updates_rx,
+        )
     }
 
     async fn call(&self, command: Command) -> Result<(), String> {
@@ -1396,17 +1404,10 @@ impl Engine {
         }
     }
 
-    /// Starts a new Codex session in `target`'s folder (7b.28, option 1 the user chose
-    /// 2026-11-12): `codex app-server` starts and takes a new thread, with no turn, and the answer
-    /// is the thread's id, the session's from then on. `target.session` is not read.
-    pub async fn start_codex(&self, target: Target) -> Result<String, String> {
-        let (answer, word) = oneshot::channel();
-        self.call(Command::StartCodex { target, answer }).await?;
-        match tokio::time::timeout(CODEX_START, word).await {
-            Ok(Ok(started)) => started,
-            Ok(Err(_)) => Err("The codex process ended before it named its thread.".into()),
-            Err(_) => Err("Codex did not start the thread in time.".into()),
-        }
+    /// The models a new session may start on in Codex (7b.29), read once a run from a
+    /// short-lived `codex app-server` (`codex_models`).
+    pub async fn codex_models(&self) -> Result<CodexModels, String> {
+        self.codex.models().await
     }
 
     /// Send now on the session's waiting message `message` (item 256, probe p50): the turn under

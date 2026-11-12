@@ -1104,28 +1104,11 @@ async fn record_local(hive: &Hold<'_>, target: Target) -> Result<(), String> {
         .await?
 }
 
-/// Starts a new Codex session in `cwd` (7b.28): `codex app-server` starts and takes a new
-/// thread, with no turn, and the answer is the thread's id, which Codex names (option 1 the user
-/// chose 2026-11-12). The chat then opens on that id.
+/// The models a new session may start on in Codex, for the picker's Codex group (7b.29): read
+/// once a run from a short-lived `codex app-server`, which starts no thread and runs no turn.
 #[tauri::command]
-pub async fn start_codex(hive: Hold<'_>, cwd: String) -> Result<String, String> {
-    let target = Target {
-        session: String::new(),
-        cwd,
-        start: hive_core::engine::Start::New,
-        model: None,
-        effort: None,
-        mode: None,
-        resume_unknown: false,
-        project: None,
-        local: None,
-        local_env: Default::default(),
-        tools: None,
-        agent_of: None,
-        engine: Some(hive_core::index::Engine::Codex),
-    };
-    let target = with_project(&hive, target).await?;
-    hive.engine().start_codex(target).await
+pub async fn codex_models(hive: Hold<'_>) -> Result<hive_core::engine::CodexModels, String> {
+    hive.engine().codex_models().await
 }
 
 /// Sends a message, starting or resuming the session's process first if none runs.

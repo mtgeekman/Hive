@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hive_protocol::codex::{Preset, TurnSettings};
 use hive_protocol::driver::CodexSpawn;
 use hive_protocol::{Child, ChildEvent, ChildEventKind, ChildId, Driver, Outbound};
 use tokio::sync::{mpsc, oneshot};
@@ -122,17 +123,10 @@ struct Owner {
     agent_sessions: BTreeSet<String>,
     /// The agents sessions started this run, by the agent's session id.
     runs: HashMap<String, Run>,
-    /// New Codex threads still starting, by the key their session has until Codex names it
-    /// ([`CODEX_NEW`]), and who waits for the id.
-    codex_starts: HashMap<String, oneshot::Sender<Result<String, String>>>,
-    codex_started: u64,
     /// Agent starts whose key is being read, by parent and call id: a call the CLI cancels, or a
     /// parent that ends, meanwhile starts nothing.
     key_reads: BTreeSet<(String, String)>,
 }
-
-/// The key a new Codex session has until Codex names its thread: never published.
-const CODEX_NEW: &str = "codex-new-";
 
 pub(super) async fn run(
     config: EngineConfig,
@@ -199,8 +193,6 @@ impl Owner {
             local_servers: Vec::new(),
             agent_sessions: BTreeSet::new(),
             runs: HashMap::new(),
-            codex_starts: HashMap::new(),
-            codex_started: 0,
             key_reads: BTreeSet::new(),
         };
         (owner, events, checks)
@@ -224,20 +216,6 @@ impl Owner {
                 }
                 let effects = entry.live.prompt(message.input(), now);
                 self.apply(&session, effects);
-                Ok(())
-            }
-            Command::StartCodex { mut target, answer } => {
-                self.codex_started += 1;
-                let key = format!("{CODEX_NEW}{}", self.codex_started);
-                target.session = key.clone();
-                target.engine = Some(Engine::Codex);
-                target.start = Start::New;
-                self.codex_starts.insert(key.clone(), answer);
-                if let Err(why) = self.ensure(target, now) {
-                    self.codex_starts.remove(&key);
-                    self.entries.remove(&key);
-                    return Err(why);
-                }
                 Ok(())
             }
             Command::Answer {
@@ -397,7 +375,15 @@ impl Owner {
                 Ok(())
             }
             Command::SetModel(session, model) => {
-                self.not_codex(&session)?;
+                if let Some(entry) = self.codex_entry(&session) {
+                    entry.target.model = Some(model.clone());
+                    if let Some(codex) = entry.codex.as_mut() {
+                        codex.settings_mut().model = Some(model.clone());
+                    }
+                    entry.live.state.model = Some(model);
+                    entry.live.changed = true;
+                    return Ok(());
+                }
                 if let Ok(live) = self.running(&session) {
                     let effects = live.set_model(&model, now);
                     self.apply(&session, effects);
@@ -408,7 +394,15 @@ impl Owner {
                 Ok(())
             }
             Command::SetEffort(session, level) => {
-                self.not_codex(&session)?;
+                if let Some(entry) = self.codex_entry(&session) {
+                    entry.target.effort = Some(level.clone());
+                    if let Some(codex) = entry.codex.as_mut() {
+                        codex.settings_mut().effort = Some(level.clone());
+                    }
+                    entry.live.state.effort = Some(level);
+                    entry.live.changed = true;
+                    return Ok(());
+                }
                 if let Ok(live) = self.running(&session) {
                     let effects = live.set_effort(&level, now);
                     self.apply(&session, effects);
@@ -436,7 +430,17 @@ impl Owner {
                 Ok(())
             }
             Command::SetMode(session, mode) => {
-                self.not_codex(&session)?;
+                if let Some(entry) = self.codex_entry(&session) {
+                    let preset = Preset::named(&mode)
+                        .ok_or_else(|| format!("{mode} is not one of Codex's presets."))?;
+                    entry.target.mode = Some(mode.clone());
+                    if let Some(codex) = entry.codex.as_mut() {
+                        codex.settings_mut().preset = preset;
+                    }
+                    entry.live.state.mode = Some(mode);
+                    entry.live.changed = true;
+                    return Ok(());
+                }
                 if let Ok(live) = self.running(&session) {
                     let effects = live.set_mode(&mode, now);
                     self.apply(&session, effects);
@@ -493,15 +497,12 @@ impl Owner {
             .ok_or_else(|| format!("No process has run for session {session}."))
     }
 
-    /// Refuses what a Codex session does not take in this version (7b.28): a model, an effort
-    /// or a mode picked, which the picker brings in 7b.29.
-    fn not_codex(&self, session: &str) -> Result<(), String> {
-        match self.entries.get(session) {
-            Some(entry) if entry.codex.is_some() || entry.target.engine == Some(Engine::Codex) => {
-                Err("A Codex session does not take that in this version of Hive.".into())
-            }
-            _ => Ok(()),
-        }
+    /// A Codex session's entry: a model, an effort or a preset picked goes to its next turn
+    /// (7b.29), whether its process runs, starts or sleeps.
+    fn codex_entry(&mut self, session: &str) -> Option<&mut Entry> {
+        self.entries
+            .get_mut(session)
+            .filter(|e| e.codex.is_some() || e.target.engine == Some(Engine::Codex))
     }
 
     /// The live state of a session whose process runs.
@@ -558,10 +559,11 @@ impl Owner {
         });
         entry.live.last_used = now;
         let running = entry.child.is_some() || entry.live.state.process == Process::Starting;
-        // A server picked after the process started (the composer's focus warms it first) is a
-        // different process: before any turn it starts again on the new target; after one, the
-        // session's server is its own (7b.26 review findings 1 and 4).
-        if running && entry.target.local != target.local {
+        // A server or an engine picked after the process started (the composer's focus warms it
+        // first) is a different process: before any turn it starts again on the new target;
+        // after one, the session's server and engine are its own (7b.26 review findings 1 and
+        // 4; 7b.29 for the engine).
+        if running && (entry.target.local != target.local || entry.target.engine != target.engine) {
             // A message on its way counts too, before its turn has begun (re-review RR2).
             if entry.live.state.turns > 0 || entry.live.owes_a_turn() {
                 return Err(
@@ -578,15 +580,20 @@ impl Owner {
         }
         entry.target = target;
         entry.live.starting();
-        // A Codex session's process takes its thread anew each start (7b.28): a new one's, or the
-        // session's own. Codex has no listing of where a thread is live, so none is checked.
+        // A Codex session's process takes its thread anew each start (7b.28): a new one's for a
+        // draft (whose first message starts it, 7b.29), or the session's own. Codex has no
+        // listing of where a thread is live, so none is checked.
         if entry.target.engine == Some(Engine::Codex) {
-            let begin = if session.starts_with(CODEX_NEW) {
+            let begin = if entry.target.start == Start::New {
                 Begin::Start
             } else {
                 Begin::Resume(session.clone())
             };
-            entry.codex = Some(CodexSession::new(begin, &entry.target.cwd));
+            let settings = codex_settings(&entry.target);
+            entry.live.state.model = settings.model.clone();
+            entry.live.state.effort = settings.effort.clone();
+            entry.live.state.mode = Some(settings.preset.name().to_owned());
+            entry.codex = Some(CodexSession::new(begin, &entry.target.cwd, settings));
             return self.spawn(&session, now);
         }
         entry.codex = None;
@@ -712,9 +719,6 @@ impl Owner {
                 let why = format!("Hive could not start codex: {e}");
                 entry.live.state.sent.clear();
                 entry.live.refused(why.clone(), Some(Refusal::Failed));
-                if let Some(answer) = self.codex_starts.remove(session) {
-                    let _ = answer.send(Err(why.clone()));
-                }
                 return Err(why);
             }
         };
@@ -762,19 +766,10 @@ impl Owner {
                 }
                 CodexEffect::Grew => entry.live.follow_now(now),
                 CodexEffect::Thread(thread) => {
-                    if key.starts_with(CODEX_NEW) {
-                        // A start no one waits for any more (its time ran out) is ended, never
-                        // published as a session no tab knows (review finding 7).
-                        let Some(answer) =
-                            self.codex_starts.remove(&key).filter(|a| !a.is_closed())
-                        else {
-                            self.stop(&key, now);
-                            self.entries.remove(&key);
-                            return;
-                        };
+                    // A draft's thread is named: the session is the thread from now (7b.29).
+                    if key != thread {
                         self.rekey(&key, &thread);
-                        key = thread.clone();
-                        let _ = answer.send(Ok(thread));
+                        key = thread;
                     }
                 }
                 CodexEffect::Failed(why) => {
@@ -783,15 +778,11 @@ impl Owner {
                 }
             }
         }
-        if let Some(why) = failed {
-            if let Some(answer) = self.codex_starts.remove(&key) {
-                let _ = answer.send(Err(why));
-            }
+        if failed.is_some() {
+            // A draft's start that failed stays the draft's, its message given back as a Claude
+            // session's is (7b.29): its next send starts a thread again.
             self.stop(&key, now);
-            if key.starts_with(CODEX_NEW) {
-                // A thread that never started is no session: nothing of it stays (finding 7).
-                self.entries.remove(&key);
-            } else if let Some(entry) = self.entries.get_mut(&key) {
+            if let Some(entry) = self.entries.get_mut(&key) {
                 // The stop's own word is not the reason.
                 entry.live.changed = true;
             }
@@ -800,10 +791,17 @@ impl Owner {
 
     /// A new Codex session takes the id Codex named its thread by (7b.28): its entry, its child
     /// and its process are filed under it from now on, and its state is published under it.
+    /// The draft's own state goes, and the UI hears of the rename first, so its tab follows
+    /// (7b.29).
     fn rekey(&mut self, old: &str, new: &str) {
         let Some(mut entry) = self.entries.remove(old) else {
             return;
         };
+        self.shared.states.lock().remove(old);
+        let _ = self.updates.send(Update::Renamed {
+            from: old.to_owned(),
+            to: new.to_owned(),
+        });
         entry.live.state.session = new.to_owned();
         entry.target.session = new.to_owned();
         entry.target.start = Start::Resume;
@@ -1338,17 +1336,6 @@ impl Owner {
                 if let Some(codex) = entry.codex.as_mut() {
                     codex.exited(&mut entry.live);
                 }
-                if let Some(answer) = self.codex_starts.remove(&session) {
-                    let _ = answer.send(Err(
-                        "The codex process ended before it named its thread.".into()
-                    ));
-                }
-                // A start that never named its thread is no session (re-review RR2).
-                if session.starts_with(CODEX_NEW) {
-                    self.entries.remove(&session);
-                    self.drop_waits(&session, None);
-                    return;
-                }
                 // A withdrawal still waiting has no word coming: its caller hears so.
                 self.withdrawals.retain(|(s, _), _| *s != session);
                 self.drop_waits(&session, None);
@@ -1391,15 +1378,6 @@ impl Owner {
         }
         if let Some(codex) = entry.codex.as_mut() {
             codex.exited(&mut entry.live);
-        }
-        if let Some(answer) = self.codex_starts.remove(session) {
-            let _ = answer.send(Err(
-                "The codex process ended before it named its thread.".into()
-            ));
-        }
-        // A start that never named its thread is no session: nothing of it stays (re-review RR2).
-        if session.starts_with(CODEX_NEW) {
-            self.entries.remove(session);
         }
     }
 
@@ -1445,11 +1423,16 @@ impl Owner {
 
     /// `session`'s slot in the warm pool, or `None` for one the pool must not stop: a Codex thread
     /// this process started that has run no turn has no rollout, so ended it could never be
-    /// resumed (7b.28 review finding 2, seen on 0.167.2). A resumed thread has one (re-review
-    /// RR1), and a start not yet named is no session (RR2): the pool may stop either.
+    /// resumed (7b.28 review finding 2, seen on 0.167.2), nor one whose message waits for its
+    /// thread or turn (7b.29). A resumed thread has a rollout (re-review RR1), and a draft's
+    /// process with no message waiting has no thread yet: the pool may stop either.
     fn poolable(&self, session: &str) -> Option<Slot> {
         let entry = self.entries.get(session)?;
-        if !session.starts_with(CODEX_NEW) && entry.codex.as_ref().is_some_and(|c| c.fresh()) {
+        if entry
+            .codex
+            .as_ref()
+            .is_some_and(|c| c.fresh() || c.waiting())
+        {
             return None;
         }
         Some(entry.live.slot())
@@ -1457,9 +1440,8 @@ impl Owner {
 
     /// Sends every changed state to the shell and the handle.
     fn publish(&mut self) {
-        for (session, entry) in &mut self.entries {
-            // A new Codex session is published once Codex names its thread (7b.28).
-            if !entry.live.changed || session.starts_with(CODEX_NEW) {
+        for entry in self.entries.values_mut() {
+            if !entry.live.changed {
                 continue;
             }
             entry.live.changed = false;
@@ -1472,6 +1454,20 @@ impl Owner {
                 .insert(state.session.clone(), state.clone());
             let _ = self.updates.send(Update::State(Box::new(state)));
         }
+    }
+}
+
+/// What a Codex session's turns run on, from its target (7b.29): a mode that is none of Codex's
+/// presets (a Claude mode, or none) is the default preset.
+fn codex_settings(target: &Target) -> TurnSettings {
+    TurnSettings {
+        model: target.model.clone(),
+        effort: target.effort.clone(),
+        preset: target
+            .mode
+            .as_deref()
+            .and_then(Preset::named)
+            .unwrap_or_default(),
     }
 }
 
@@ -1977,14 +1973,22 @@ mod agent_tests {
         assert_eq!(r.answer("s1"), None);
     }
 
-    /// A new Codex session's entry, before Codex names its thread.
+    /// A new Codex session's draft entry, before Codex names its thread (7b.29: under the
+    /// draft's own id).
     fn codex_new(r: &mut Rig, key: &str) {
-        let target = r.owner.entries["parent"].target.clone();
+        let mut target = r.owner.entries["parent"].target.clone();
+        target.session = key.into();
+        target.start = Start::New;
+        target.engine = Some(Engine::Codex);
         r.owner.entries.insert(
             key.into(),
             Entry {
                 live: LiveSession::new(key, Instant::now()),
-                codex: Some(CodexSession::new(Begin::Start, &target.cwd)),
+                codex: Some(CodexSession::new(
+                    Begin::Start,
+                    &target.cwd,
+                    TurnSettings::default(),
+                )),
                 child: None,
                 target,
                 held: Vec::new(),
@@ -1992,34 +1996,89 @@ mod agent_tests {
         );
     }
 
-    /// 7b.28 review finding 7: a new Codex thread that could not start leaves no entry behind.
+    /// 7b.29: a draft's start that failed stays the draft's, its reason shown, so its tab can
+    /// send again (7b.28's provisional key, which no tab knew, left nothing).
     #[test]
-    fn a_codex_start_that_fails_leaves_nothing() {
+    fn a_codex_start_that_fails_stays_the_drafts() {
         let mut r = rig();
-        codex_new(&mut r, "codex-new-1");
-        let (answer, mut word) = oneshot::channel();
-        r.owner.codex_starts.insert("codex-new-1".into(), answer);
-        r.owner.apply_codex(
-            "codex-new-1",
-            vec![CodexEffect::Failed("not logged in".into())],
-        );
-        assert!(!r.owner.entries.contains_key("codex-new-1"));
-        assert!(matches!(word.try_recv(), Ok(Err(why)) if why == "not logged in"));
+        codex_new(&mut r, "draft-1");
+        r.owner
+            .apply_codex("draft-1", vec![CodexEffect::Failed("not logged in".into())]);
+        let entry = &r.owner.entries["draft-1"];
+        assert_eq!(entry.live.state.notice.as_deref(), Some("not logged in"));
+        assert_eq!(entry.target.start, Start::New, "the next send starts again");
     }
 
-    /// 7b.28 review finding 7: a start whose caller stopped waiting (its time ran out) is ended
-    /// when Codex names its thread, never published as a session no tab knows.
+    /// 7b.29: Codex naming a draft's thread renames the session, the UI told before the thread's
+    /// first state, and the draft's state gone.
     #[test]
-    fn a_codex_start_no_one_waits_for_is_ended() {
+    fn a_named_thread_takes_the_drafts_place() {
         let mut r = rig();
-        codex_new(&mut r, "codex-new-1");
-        let (answer, word) = oneshot::channel();
-        drop(word);
-        r.owner.codex_starts.insert("codex-new-1".into(), answer);
+        codex_new(&mut r, "draft-1");
+        r.owner.entries.get_mut("draft-1").unwrap().live.changed = true;
+        r.owner.publish();
+        assert!(r.owner.shared.states.lock().contains_key("draft-1"));
+        while r._updates.try_recv().is_ok() {}
         r.owner
-            .apply_codex("codex-new-1", vec![CodexEffect::Thread("th-1".into())]);
-        assert!(!r.owner.entries.contains_key("codex-new-1"));
-        assert!(!r.owner.entries.contains_key("th-1"));
+            .apply_codex("draft-1", vec![CodexEffect::Thread("th-1".into())]);
+        assert!(!r.owner.entries.contains_key("draft-1"));
+        let entry = &r.owner.entries["th-1"];
+        assert_eq!(entry.live.state.session, "th-1");
+        assert_eq!(
+            entry.target.start,
+            Start::Resume,
+            "its next start resumes it"
+        );
+        assert!(!r.owner.shared.states.lock().contains_key("draft-1"));
+        assert!(matches!(
+            r._updates.try_recv(),
+            Ok(Update::Renamed { from, to }) if from == "draft-1" && to == "th-1"
+        ));
+        r.owner.publish();
+        assert!(matches!(
+            r._updates.try_recv(),
+            Ok(Update::State(state)) if state.session == "th-1"
+        ));
+    }
+
+    /// 7b.29: a model, an effort and a preset picked reach a Codex session's next turn, asleep
+    /// or not; a mode that is no preset is refused.
+    #[test]
+    fn the_pickers_reach_a_codex_sessions_next_turn() {
+        let mut r = rig();
+        codex_ready(&mut r, "th-1", Begin::Resume("th-1".into()));
+        r.owner.entries.get_mut("th-1").unwrap().target.engine = Some(Engine::Codex);
+        r.owner
+            .command(Command::SetModel("th-1".into(), "gpt-5.6-terra".into()))
+            .unwrap();
+        r.owner
+            .command(Command::SetEffort("th-1".into(), "high".into()))
+            .unwrap();
+        r.owner
+            .command(Command::SetMode("th-1".into(), "read-only".into()))
+            .unwrap();
+        assert_eq!(
+            r.owner
+                .command(Command::SetMode("th-1".into(), "acceptEdits".into())),
+            Err("acceptEdits is not one of Codex's presets.".into())
+        );
+        let entry = r.owner.entries.get_mut("th-1").unwrap();
+        assert_eq!(entry.target.model.as_deref(), Some("gpt-5.6-terra"));
+        assert_eq!(entry.target.effort.as_deref(), Some("high"));
+        assert_eq!(entry.target.mode.as_deref(), Some("read-only"));
+        assert_eq!(entry.live.state.mode.as_deref(), Some("read-only"));
+        assert_eq!(
+            *entry.codex.as_mut().unwrap().settings_mut(),
+            TurnSettings {
+                model: Some("gpt-5.6-terra".into()),
+                effort: Some("high".into()),
+                preset: Preset::ReadOnly,
+            }
+        );
+        // A target's mode that is no preset (a Claude mode) starts on the default one.
+        let mut target = entry.target.clone();
+        target.mode = Some("plan".into());
+        assert_eq!(codex_settings(&target).preset, Preset::Default);
     }
 
     /// 7b.28 review finding 2: a Codex thread that ran no turn lives only in its process (it has
@@ -2049,27 +2108,30 @@ mod agent_tests {
         assert!(r.owner.poolable("th-1").is_some());
     }
 
-    /// 7b.28 re-review RR2: a start not yet named is no session: the pool may stop it, and its
-    /// stop leaves nothing.
+    /// 7b.29: a draft's warm process with no message has no thread, so the pool may stop it; one
+    /// whose first message waits for its thread is about to work, so it stays.
     #[test]
-    fn a_start_not_yet_named_is_no_session_to_keep() {
+    fn the_pool_keeps_a_draft_whose_message_waits() {
         let mut r = rig();
-        codex_new(&mut r, "codex-new-1");
-        assert!(r.owner.poolable("codex-new-1").is_some());
-        let (answer, mut word) = oneshot::channel();
-        r.owner.codex_starts.insert("codex-new-1".into(), answer);
-        r.owner.stop("codex-new-1", Instant::now());
-        assert!(!r.owner.entries.contains_key("codex-new-1"));
-        assert!(matches!(word.try_recv(), Ok(Err(_))));
+        codex_new(&mut r, "draft-1");
+        assert!(r.owner.poolable("draft-1").is_some(), "no message: a slot");
+        let entry = r.owner.entries.get_mut("draft-1").unwrap();
+        let codex = entry.codex.as_mut().unwrap();
+        let _ = codex.prompt(&mut entry.live, "u1", "hello", Instant::now());
+        assert!(r.owner.poolable("draft-1").is_none(), "its message waits");
     }
 
-    /// `key`'s Codex thread made ready, as `begin` takes it.
+    /// `key`'s Codex thread made ready, as `begin` takes it: a new one once a message waits.
     fn codex_ready(r: &mut Rig, key: &str, begin: Begin) {
         codex_new(r, key);
         let entry = r.owner.entries.get_mut(key).unwrap();
-        let mut codex = CodexSession::new(begin, &entry.target.cwd);
+        let mut codex =
+            CodexSession::new(begin.clone(), &entry.target.cwd, TurnSettings::default());
         let now = Instant::now();
         let _ = codex.spawned(&mut entry.live, 1);
+        if begin == Begin::Start {
+            let _ = codex.prompt(&mut entry.live, "u1", "hello", now);
+        }
         let _ = codex.on_message(
             &mut entry.live,
             hive_protocol::codex::parse(r#"{"id":1,"result":{}}"#),

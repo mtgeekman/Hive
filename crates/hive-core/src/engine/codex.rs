@@ -3,11 +3,13 @@
 //! does no I/O: each method returns what to send, and changes the session's [`LiveState`], which
 //! the owner publishes as a Claude session's.
 //!
-//! The process starts with `initialize` and `initialized`, then `thread/start` (a new session,
-//! whose id Codex names: the owner keys the session by it once known, option 1 the user chose
-//! 2026-11-12) or `thread/resume`, on Codex's standard setup Hive runs (a sandbox that writes in
-//! the folder, approval asked past it). A message sent before the thread is ready, or while a
-//! turn runs, waits and goes as `turn/start` once it may. Stop is `turn/interrupt`, which Codex
+//! The process starts with `initialize` and `initialized`, then `thread/resume`, or for a new
+//! session `thread/start` once its first message waits (7b.29: a draft's process may be warm
+//! before then, and a thread with no message is none to keep). Codex names a new thread's id,
+//! which the owner keys the session by from then on, the draft's tab renamed to it. Each turn
+//! runs on the session's [`TurnSettings`] as they are when it starts: a model, an effort and one
+//! of Codex's presets, which the composer's pickers change between turns. A message sent before
+//! the thread is ready, or while a turn runs, waits and goes as `turn/start` once it may. Stop is `turn/interrupt`, which Codex
 //! refuses before `turn/started` (seen 2026-11-11), so a Stop pressed earlier is held until then.
 //!
 //! The chat's rows come from the rollout file, as a Claude session's come from its transcript:
@@ -22,6 +24,7 @@ use std::time::Instant;
 
 use hive_protocol::codex::{
     CommandApproval, FileChange, Message, Notification, Outbound, ServerRequest, ThreadItem,
+    TurnSettings,
 };
 use serde_json::{Value, json};
 
@@ -83,7 +86,11 @@ enum AskedKind {
 pub(super) struct CodexSession {
     begin: Begin,
     cwd: String,
+    /// What the next turn runs on (7b.29).
+    settings: TurnSettings,
     thread: Option<String>,
+    /// `initialize` was answered: a new thread may be asked for once a message waits.
+    initialized: bool,
     ready: bool,
     /// A thread this process started that has run no turn yet: it has no rollout, so it lives
     /// only here (7b.28 re-review RR1: a resumed thread is not one, whatever its turn count).
@@ -106,8 +113,10 @@ pub(super) struct CodexSession {
 }
 
 impl CodexSession {
-    pub(super) fn new(begin: Begin, cwd: &str) -> Self {
+    pub(super) fn new(begin: Begin, cwd: &str, settings: TurnSettings) -> Self {
         Self {
+            settings,
+            initialized: false,
             thread: match &begin {
                 Begin::Resume(id) => Some(id.clone()),
                 Begin::Start => None,
@@ -164,8 +173,28 @@ impl CodexSession {
         self.flush(live)
     }
 
+    /// The model, effort and preset the next turn runs on (7b.29). A running turn keeps its own.
+    pub(super) fn settings_mut(&mut self) -> &mut TurnSettings {
+        &mut self.settings
+    }
+
+    /// A new thread, once the process is initialized and a message waits for it (7b.29).
+    fn start_thread(&mut self) -> Vec<CodexEffect> {
+        let asked = self.pending.values().any(|p| matches!(p, Pending::Thread));
+        if !self.initialized || self.ready || asked || self.queued.is_empty() {
+            return Vec::new();
+        }
+        let (cwd, settings) = (self.cwd.clone(), self.settings.clone());
+        vec![self.request(Pending::Thread, |id| {
+            Outbound::thread_start(id, &cwd, &settings)
+        })]
+    }
+
     /// The next waiting message as a turn, when it may go.
     fn flush(&mut self, live: &mut LiveSession) -> Vec<CodexEffect> {
+        if self.begin == Begin::Start && !self.ready {
+            return self.start_thread();
+        }
         let busy = live.working() || self.pending.values().any(|p| matches!(p, Pending::Turn));
         if !self.ready || busy || self.queued.is_empty() {
             return Vec::new();
@@ -177,7 +206,10 @@ impl CodexSession {
         self.unnamed.push(uuid);
         live.state.turn = Turn::Working { since_ms: now_ms() };
         live.changed = true;
-        vec![self.request(Pending::Turn, |id| Outbound::turn_start(id, &thread, &text))]
+        let settings = self.settings.clone();
+        vec![self.request(Pending::Turn, |id| {
+            Outbound::turn_start(id, &thread, &text, &settings)
+        })]
     }
 
     /// Stop: the turn that runs ends; one not started yet ends as it starts.
@@ -307,16 +339,19 @@ impl CodexSession {
                         "Codex refused to start: {why}"
                     ))];
                 }
-                let cwd = self.cwd.clone();
-                let request = match self.begin.clone() {
-                    Begin::Start => {
-                        self.request(Pending::Thread, |id| Outbound::thread_start(id, &cwd))
+                self.initialized = true;
+                let mut effects = vec![CodexEffect::Send(Outbound::initialized())];
+                match self.begin.clone() {
+                    // A new thread waits for its first message (7b.29).
+                    Begin::Start => effects.extend(self.start_thread()),
+                    Begin::Resume(thread) => {
+                        let (cwd, settings) = (self.cwd.clone(), self.settings.clone());
+                        effects.push(self.request(Pending::Thread, |id| {
+                            Outbound::thread_resume(id, &thread, &cwd, &settings)
+                        }));
                     }
-                    Begin::Resume(thread) => self.request(Pending::Thread, |id| {
-                        Outbound::thread_resume(id, &thread, &cwd)
-                    }),
-                };
-                vec![CodexEffect::Send(Outbound::initialized()), request]
+                }
+                effects
             }
             Some(Pending::Thread) => {
                 let thread = result
@@ -353,6 +388,10 @@ impl CodexSession {
                 });
                 if model.is_some() {
                     live.state.model = model;
+                }
+                // What runs from now is the session's choice where it made one.
+                if let Some(chosen) = &self.settings.model {
+                    live.state.model = Some(chosen.clone());
                 }
                 self.thread = Some(thread.clone());
                 self.ready = true;
@@ -650,6 +689,12 @@ impl CodexSession {
         Vec::new()
     }
 
+    /// Whether a message waits for the thread or for its turn: the process is about to work,
+    /// though no turn runs yet (7b.29: a draft's first message waits for its thread to start).
+    pub(super) fn waiting(&self) -> bool {
+        !self.queued.is_empty()
+    }
+
     /// Whether the process holds a thread it started that has run no turn: one with no rollout,
     /// which ended could never be resumed (seen on 0.167.2).
     pub(super) fn fresh(&self) -> bool {
@@ -659,6 +704,7 @@ impl CodexSession {
     /// The process ended: its turn, cards and waiting messages with it.
     pub(super) fn exited(&mut self, live: &mut LiveSession) {
         self.ready = false;
+        self.initialized = false;
         self.fresh = false;
         self.turn = None;
         self.stop_held = false;

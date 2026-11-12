@@ -726,6 +726,141 @@ fn notification(method: String, params: Value) -> Notification {
     })
 }
 
+/// One of Codex's three presets, the mode picker's choices for a Codex session (7b.29): how far
+/// the sandbox reaches and when Codex asks. Recorded on 0.167.2: Read only in probe c10 (the
+/// model could not write the file), Full access in c11 (a command ran with no approval asked),
+/// the default in c04.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Preset {
+    /// A read-only sandbox; approval asked for anything past it.
+    ReadOnly,
+    /// A sandbox that writes in the folder; approval asked for anything past it. Hive's setup
+    /// since 7b.28.
+    #[default]
+    Default,
+    /// No sandbox, and Codex never asks.
+    FullAccess,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 3] = [Preset::ReadOnly, Preset::Default, Preset::FullAccess];
+
+    /// The name the UI's mode picker and a `Target`'s mode give it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::ReadOnly => "read-only",
+            Preset::Default => "workspace-write",
+            Preset::FullAccess => "full-access",
+        }
+    }
+
+    /// The preset of that name; `None` for any other, a Claude mode included.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.name() == name)
+    }
+
+    /// The preset a rollout's `turn_context` records (`approval_policy`, and `sandbox_policy`'s
+    /// `type`, kebab-case there); `None` for a pairing that is none of the three.
+    pub fn recorded(approval: &str, sandbox: &str) -> Option<Self> {
+        match (approval, sandbox) {
+            ("on-request", "read-only") => Some(Preset::ReadOnly),
+            ("on-request", "workspace-write") => Some(Preset::Default),
+            ("never", "danger-full-access") => Some(Preset::FullAccess),
+            _ => None,
+        }
+    }
+
+    fn approval(self) -> &'static str {
+        match self {
+            Preset::ReadOnly | Preset::Default => "on-request",
+            Preset::FullAccess => "never",
+        }
+    }
+
+    /// `thread/start`'s and `thread/resume`'s `sandbox`, a mode.
+    fn sandbox_mode(self) -> &'static str {
+        match self {
+            Preset::ReadOnly => "read-only",
+            Preset::Default => "workspace-write",
+            Preset::FullAccess => "danger-full-access",
+        }
+    }
+
+    /// `turn/start`'s `sandboxPolicy`, a policy.
+    fn sandbox_policy(self) -> Value {
+        match self {
+            Preset::ReadOnly => json!({"type": "readOnly"}),
+            Preset::Default => json!({"type": "workspaceWrite"}),
+            Preset::FullAccess => json!({"type": "dangerFullAccess"}),
+        }
+    }
+}
+
+/// What a Codex session runs its turns on (7b.29): each `turn/start` carries all of it, so a
+/// change takes effect from the next turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TurnSettings {
+    /// A model's id from `model/list`; `None` for Codex's default.
+    pub model: Option<String>,
+    /// One of the model's reasoning efforts; `None` for the model's default.
+    pub effort: Option<String>,
+    pub preset: Preset,
+}
+
+/// One model of `model/list` (7b.29, probe c09).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexModel {
+    /// What `thread/start` and `turn/start` take as `model`.
+    pub id: String,
+    #[serde(default, deserialize_with = "crate::json::or_default")]
+    pub display_name: String,
+    #[serde(default, deserialize_with = "crate::json::or_default")]
+    pub description: String,
+    #[serde(default, deserialize_with = "crate::json::or_default")]
+    pub is_default: bool,
+    #[serde(default, deserialize_with = "crate::json::or_default")]
+    pub hidden: bool,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub default_reasoning_effort: Option<String>,
+    #[serde(default, deserialize_with = "crate::json::or_default")]
+    pub supported_reasoning_efforts: Vec<EffortOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffortOption {
+    pub reasoning_effort: String,
+    #[serde(default, deserialize_with = "crate::json::or_default")]
+    pub description: String,
+}
+
+/// One page of `model/list`'s answer: its models (a hidden one or one that does not read left
+/// out, the second counted) and the cursor of the next page, if there is one.
+pub fn models_page(result: &Value) -> (Vec<CodexModel>, usize, Option<String>) {
+    let mut unread = 0;
+    let models = result
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| match serde_json::from_value::<CodexModel>(m.clone()) {
+            Ok(model) => Some(model),
+            Err(_) => {
+                unread += 1;
+                None
+            }
+        })
+        .filter(|m| !m.hidden)
+        .collect();
+    let next = result
+        .get("nextCursor")
+        .and_then(Value::as_str)
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned);
+    (models, unread, next)
+}
+
 /// A line Hive sends the server.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outbound {
@@ -766,32 +901,74 @@ impl Outbound {
         }
     }
 
-    /// `thread/start` in `cwd`, on Codex's standard setup Hive runs (7b.28, decided 2026-11-12):
-    /// a sandbox that writes in the folder, and approval asked for anything past it. The model
-    /// is Codex's default (the picker is 7b.29).
-    pub fn thread_start(id: u64, cwd: &str) -> Self {
+    /// `thread/start` in `cwd`, on the session's model (Codex's default when none) and preset
+    /// (7b.29; Hive's standard setup of 7b.28 is [`Preset::Default`]).
+    pub fn thread_start(id: u64, cwd: &str, settings: &TurnSettings) -> Self {
+        let mut params = json!({
+            "cwd": cwd,
+            "approvalPolicy": settings.preset.approval(),
+            "sandbox": settings.preset.sandbox_mode(),
+        });
+        if let Some(model) = &settings.model {
+            params["model"] = json!(model);
+        }
         Outbound::Request {
             id,
             method: "thread/start",
-            params: json!({"cwd": cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}),
+            params,
         }
     }
 
-    /// `thread/resume` of `thread` in `cwd`, on the same setup as [`Outbound::thread_start`].
-    pub fn thread_resume(id: u64, thread: &str, cwd: &str) -> Self {
+    /// `thread/resume` of `thread` in `cwd`, set up as [`Outbound::thread_start`].
+    pub fn thread_resume(id: u64, thread: &str, cwd: &str, settings: &TurnSettings) -> Self {
+        let mut params = json!({
+            "threadId": thread,
+            "cwd": cwd,
+            "approvalPolicy": settings.preset.approval(),
+            "sandbox": settings.preset.sandbox_mode(),
+        });
+        if let Some(model) = &settings.model {
+            params["model"] = json!(model);
+        }
         Outbound::Request {
             id,
             method: "thread/resume",
-            params: json!({"threadId": thread, "cwd": cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}),
+            params,
         }
     }
 
-    /// `turn/start` with the user's text.
-    pub fn turn_start(id: u64, thread_id: &str, text: &str) -> Self {
+    /// `turn/start` with the user's text, carrying the session's settings as they are now
+    /// (7b.29): the preset always, the model and effort when chosen.
+    pub fn turn_start(id: u64, thread_id: &str, text: &str, settings: &TurnSettings) -> Self {
+        let mut params = json!({
+            "threadId": thread_id,
+            "input": [{"type": "text", "text": text}],
+            "approvalPolicy": settings.preset.approval(),
+            "sandboxPolicy": settings.preset.sandbox_policy(),
+        });
+        if let Some(model) = &settings.model {
+            params["model"] = json!(model);
+        }
+        if let Some(effort) = &settings.effort {
+            params["effort"] = json!(effort);
+        }
         Outbound::Request {
             id,
             method: "turn/start",
-            params: json!({"threadId": thread_id, "input": [{"type": "text", "text": text}]}),
+            params,
+        }
+    }
+
+    /// `model/list`, one page of the models a session may run on, the hidden left out (7b.29).
+    pub fn model_list(id: u64, cursor: Option<&str>) -> Self {
+        let mut params = json!({"limit": 100, "includeHidden": false});
+        if let Some(cursor) = cursor {
+            params["cursor"] = json!(cursor);
+        }
+        Outbound::Request {
+            id,
+            method: "model/list",
+            params,
         }
     }
 
@@ -1027,10 +1204,7 @@ mod tests {
             Outbound::initialized().to_line(),
             r#"{"jsonrpc":"2.0","method":"initialized"}"#
         );
-        assert_eq!(
-            Outbound::turn_start(3, "t", "hi").to_value()["params"],
-            json!({"threadId": "t", "input": [{"type": "text", "text": "hi"}]})
-        );
+        // turn/start's params: each_turn_carries_the_preset_and_what_was_chosen (7b.29).
         assert_eq!(
             Outbound::Answer {
                 id: json!(0),
@@ -1038,6 +1212,98 @@ mod tests {
             }
             .to_value(),
             json!({"jsonrpc": "2.0", "id": 0, "result": {"decision": "accept"}})
+        );
+    }
+
+    #[test]
+    fn a_preset_goes_by_its_name_and_reads_back_from_a_rollout() {
+        for preset in Preset::ALL {
+            assert_eq!(Preset::named(preset.name()), Some(preset));
+            assert_eq!(
+                Preset::recorded(preset.approval(), preset.sandbox_mode()),
+                Some(preset)
+            );
+        }
+        // A Claude mode is no preset, nor a pairing Hive never runs.
+        assert_eq!(Preset::named("default"), None);
+        assert_eq!(Preset::named("acceptEdits"), None);
+        assert_eq!(Preset::recorded("untrusted", "read-only"), None);
+        assert_eq!(Preset::recorded("never", "workspace-write"), None);
+        assert_eq!(Preset::default(), Preset::Default);
+    }
+
+    #[test]
+    fn each_turn_carries_the_preset_and_what_was_chosen() {
+        let plain = Outbound::turn_start(3, "t", "hi", &TurnSettings::default()).to_value();
+        assert_eq!(
+            plain["params"],
+            json!({"threadId": "t", "input": [{"type": "text", "text": "hi"}],
+                "approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}})
+        );
+        // As probe c10 sent them, and c11's Full access.
+        let read_only = TurnSettings {
+            model: Some("gpt-5.6-luna".into()),
+            effort: Some("low".into()),
+            preset: Preset::ReadOnly,
+        };
+        let params = Outbound::turn_start(3, "t", "hi", &read_only).to_value()["params"].clone();
+        assert_eq!(params["model"], "gpt-5.6-luna");
+        assert_eq!(params["effort"], "low");
+        assert_eq!(params["approvalPolicy"], "on-request");
+        assert_eq!(params["sandboxPolicy"], json!({"type": "readOnly"}));
+        let full = TurnSettings {
+            preset: Preset::FullAccess,
+            ..TurnSettings::default()
+        };
+        let params = Outbound::turn_start(3, "t", "hi", &full).to_value()["params"].clone();
+        assert_eq!(params["approvalPolicy"], "never");
+        assert_eq!(params["sandboxPolicy"], json!({"type": "dangerFullAccess"}));
+        assert!(params.get("model").is_none() && params.get("effort").is_none());
+    }
+
+    #[test]
+    fn a_thread_starts_and_resumes_on_the_model_and_preset() {
+        let start = Outbound::thread_start(2, "C:/p", &TurnSettings::default()).to_value();
+        // Hive's setup of 7b.28 for the default preset, unchanged.
+        assert_eq!(
+            start["params"],
+            json!({"cwd": "C:/p", "approvalPolicy": "on-request", "sandbox": "workspace-write"})
+        );
+        let settings = TurnSettings {
+            model: Some("gpt-6-luna".into()),
+            effort: Some("high".into()),
+            preset: Preset::ReadOnly,
+        };
+        let resume = Outbound::thread_resume(2, "t", "C:/p", &settings).to_value();
+        assert_eq!(
+            resume["params"],
+            json!({"threadId": "t", "cwd": "C:/p", "approvalPolicy": "on-request",
+                "sandbox": "read-only", "model": "gpt-6-luna"})
+        );
+    }
+
+    #[test]
+    fn a_model_page_leaves_out_the_hidden_and_counts_what_does_not_read() {
+        let result = json!({"data": [
+            {"id": "a", "displayName": "A", "isDefault": true, "defaultReasoningEffort": "low",
+             "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "d"}]},
+            {"id": "h", "hidden": true},
+            {"displayName": "no id"},
+            // A field of another shape reads as absent, never as a lost model.
+            {"id": "b", "supportedReasoningEfforts": "all", "isDefault": "yes"}
+        ], "nextCursor": "p2"});
+        let (models, unread, next) = models_page(&result);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(unread, 1);
+        assert_eq!(next.as_deref(), Some("p2"));
+        assert!(models[0].is_default && !models[1].is_default);
+        assert!(models[1].supported_reasoning_efforts.is_empty());
+        assert_eq!(models_page(&json!({"data": [], "nextCursor": ""})).2, None);
+        assert_eq!(models_page(&json!({})).0, Vec::new());
+        assert_eq!(
+            Outbound::model_list(4, Some("p2")).to_value()["params"],
+            json!({"limit": 100, "includeHidden": false, "cursor": "p2"})
         );
     }
 }

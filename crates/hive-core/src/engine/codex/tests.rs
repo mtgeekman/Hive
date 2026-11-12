@@ -2,18 +2,25 @@
 //! which fake-codex, matching lines by method only, cannot check.
 
 use super::*;
-use hive_protocol::codex::parse;
+use hive_protocol::codex::{Preset, parse};
 
 fn session() -> (CodexSession, LiveSession) {
-    let mut codex = CodexSession::new(Begin::Start, "E:/p");
+    let mut codex = CodexSession::new(Begin::Start, "E:/p", TurnSettings::default());
     let mut live = LiveSession::new("t", Instant::now());
     let _ = codex.spawned(&mut live, 7);
     (codex, live)
 }
 
-/// The thread made ready: initialize answered, then thread/start.
+/// The thread made ready: initialize answered, then thread/resume (a new thread would wait for a
+/// message, 7b.29).
 fn ready() -> (CodexSession, LiveSession) {
-    let (mut codex, mut live) = session();
+    let mut codex = CodexSession::new(
+        Begin::Resume("th-1".into()),
+        "E:/p",
+        TurnSettings::default(),
+    );
+    let mut live = LiveSession::new("t", Instant::now());
+    let _ = codex.spawned(&mut live, 7);
     let now = Instant::now();
     let _ = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
     let effects = codex.on_message(
@@ -42,17 +49,30 @@ fn card(codex: &mut CodexSession, live: &mut LiveSession, line: &str) -> String 
 
 const COMMAND: &str = r#"{"method":"item/commandExecution/requestApproval","id":5,"params":{"threadId":"th-1","turnId":"u","itemId":"exec-1","command":"echo hive","cwd":"E:/p","reason":"May I?"}}"#;
 
+/// 7b.29: a new thread starts with the draft's first message, never on a warm process alone, so
+/// a draft's tab that is never used leaves no thread.
 #[test]
-fn a_new_thread_starts_after_initialize_and_a_resume_names_its_thread() {
+fn a_new_thread_starts_with_its_first_message_and_a_resume_at_once() {
     let (mut codex, mut live) = session();
-    let effects = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), Instant::now());
+    let now = Instant::now();
+    let effects = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
     let lines = sent(&effects);
+    assert_eq!(lines.len(), 1, "{lines:?}");
     assert_eq!(lines[0]["method"], "initialized");
-    assert_eq!(lines[1]["method"], "thread/start");
-    assert_eq!(lines[1]["params"]["approvalPolicy"], "on-request");
-    assert_eq!(lines[1]["params"]["sandbox"], "workspace-write");
-    assert_eq!(lines[1]["params"]["cwd"], "E:/p");
-    let mut resumed = CodexSession::new(Begin::Resume("th-9".into()), "E:/p");
+    let lines = sent(&codex.prompt(&mut live, "u1", "hello", now));
+    assert_eq!(lines[0]["method"], "thread/start");
+    assert_eq!(lines[0]["params"]["approvalPolicy"], "on-request");
+    assert_eq!(lines[0]["params"]["sandbox"], "workspace-write");
+    assert_eq!(lines[0]["params"]["cwd"], "E:/p");
+    assert!(
+        sent(&codex.prompt(&mut live, "u2", "again", now)).is_empty(),
+        "one thread/start, whatever waits"
+    );
+    let mut resumed = CodexSession::new(
+        Begin::Resume("th-9".into()),
+        "E:/p",
+        TurnSettings::default(),
+    );
     let _ = resumed.spawned(&mut live, 7);
     let lines =
         sent(&resumed.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), Instant::now()));
@@ -262,6 +282,7 @@ fn a_stop_before_the_turn_starts_waits_for_it() {
 fn a_thread_that_does_not_start_fails_the_session() {
     let (mut codex, mut live) = session();
     let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "hello", now);
     let _ = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
     let effects = codex.on_message(
         &mut live,
@@ -365,7 +386,11 @@ fn an_answer_with_a_comma_is_one_answer() {
 /// failure says so in the user's terms.
 #[test]
 fn a_thread_with_no_rollout_says_why_it_cannot_resume() {
-    let mut codex = CodexSession::new(Begin::Resume("th-9".into()), "E:/p");
+    let mut codex = CodexSession::new(
+        Begin::Resume("th-9".into()),
+        "E:/p",
+        TurnSettings::default(),
+    );
     let mut live = LiveSession::new("th-9", Instant::now());
     let _ = codex.spawned(&mut live, 7);
     let now = Instant::now();
@@ -379,4 +404,75 @@ fn a_thread_with_no_rollout_says_why_it_cannot_resume() {
         matches!(&effects[0], CodexEffect::Failed(why) if why.contains("before its first message") && !why.contains("  ")),
         "{effects:?}"
     );
+}
+
+/// 7b.29: the thread starts on the draft's model and preset, and each turn carries the settings
+/// as they are when it starts, so a pick between turns reaches the next one.
+#[test]
+fn each_turn_runs_on_the_settings_as_they_are_then() {
+    let settings = TurnSettings {
+        model: Some("gpt-5.6-luna".into()),
+        effort: Some("low".into()),
+        preset: Preset::ReadOnly,
+    };
+    let mut codex = CodexSession::new(Begin::Start, "E:/p", settings);
+    let mut live = LiveSession::new("t", Instant::now());
+    let now = Instant::now();
+    let _ = codex.spawned(&mut live, 7);
+    let _ = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
+    let start = sent(&codex.prompt(&mut live, "u1", "first", now));
+    assert_eq!(start[0]["params"]["model"], "gpt-5.6-luna");
+    assert_eq!(start[0]["params"]["sandbox"], "read-only");
+    // Codex's answer names its default; the session's own choice is what shows.
+    let turn = sent(&codex.on_message(
+        &mut live,
+        parse(r#"{"id":2,"result":{"thread":{"id":"th-1"},"model":"gpt-6-luna"}}"#),
+        now,
+    ));
+    assert_eq!(live.state.model.as_deref(), Some("gpt-5.6-luna"));
+    assert_eq!(turn[0]["params"]["effort"], "low");
+    assert_eq!(
+        turn[0]["params"]["sandboxPolicy"],
+        json!({"type": "readOnly"})
+    );
+    *codex.settings_mut() = TurnSettings {
+        model: Some("gpt-5.6-terra".into()),
+        effort: None,
+        preset: Preset::FullAccess,
+    };
+    let _ = codex.prompt(&mut live, "u2", "second", now);
+    let next = sent(&codex.on_message(
+        &mut live,
+        parse(r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"t1","status":"completed"}}}"#),
+        now,
+    ));
+    assert_eq!(next[0]["method"], "turn/start");
+    assert_eq!(next[0]["params"]["model"], "gpt-5.6-terra");
+    assert!(next[0]["params"].get("effort").is_none());
+    assert_eq!(next[0]["params"]["approvalPolicy"], "never");
+    assert_eq!(
+        next[0]["params"]["sandboxPolicy"],
+        json!({"type": "dangerFullAccess"})
+    );
+}
+
+/// 7b.29: a process that ends before its thread started leaves nothing waiting, and a new one
+/// asks for the thread again once initialized and a message waits.
+#[test]
+fn a_draft_process_that_ended_asks_for_its_thread_again() {
+    let (mut codex, mut live) = session();
+    let now = Instant::now();
+    let _ = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
+    let _ = codex.prompt(&mut live, "u1", "hello", now);
+    assert!(codex.waiting());
+    codex.exited(&mut live);
+    assert!(!codex.waiting());
+    let _ = codex.spawned(&mut live, 8);
+    let _ = codex.prompt(&mut live, "u2", "hello again", now);
+    assert!(
+        sent(&codex.prompt(&mut live, "u3", "x", now)).is_empty(),
+        "not before initialize"
+    );
+    let lines = sent(&codex.on_message(&mut live, parse(r#"{"id":3,"result":{}}"#), now));
+    assert_eq!(lines[1]["method"], "thread/start");
 }

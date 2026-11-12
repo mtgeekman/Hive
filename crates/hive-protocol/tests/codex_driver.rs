@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hive_protocol::codex::{Message, Notification, Outbound, ServerRequest, ThreadItem};
+use hive_protocol::codex::{
+    Message, Notification, Outbound, ServerRequest, ThreadItem, TurnSettings,
+};
 use hive_protocol::driver::{ChildEvent, ChildEventKind, CodexSpawn, Driver};
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -163,6 +165,7 @@ async fn c01_a_text_turn_streams_and_completes() {
         13,
         &thread,
         "Reply with the single word ok.",
+        &TurnSettings::default(),
     ));
     let (messages, status) = run.read_turn().await;
     assert_eq!(status, "completed");
@@ -189,7 +192,12 @@ async fn c01_a_text_turn_streams_and_completes() {
 async fn c02_a_command_waits_on_its_approval_and_runs_once_accepted() {
     let mut run = start("c02-command-approval");
     let thread = run.thread().await;
-    run.send(Outbound::turn_start(13, &thread, "Run echo hive."));
+    run.send(Outbound::turn_start(
+        13,
+        &thread,
+        "Run echo hive.",
+        &TurnSettings::default(),
+    ));
     let (messages, status) = run.read_turn().await;
     assert_eq!(status, "completed");
     let asked = messages
@@ -244,6 +252,7 @@ async fn c03_stop_interrupts_a_turn_once_its_reply_streams() {
         13,
         &thread,
         "Write the numbers from 1 to 400.",
+        &TurnSettings::default(),
     ));
     let turn = loop {
         if let Message::Response {
@@ -265,4 +274,73 @@ async fn c03_stop_interrupts_a_turn_once_its_reply_streams() {
     let (_, status) = run.read_turn().await;
     assert_eq!(status, "interrupted");
     run.ends_cleanly().await;
+}
+
+#[tokio::test]
+async fn c09_the_models_come_from_a_short_lived_app_server() {
+    let fixture = fixture("c09-model-list");
+    let env = vec![("FAKE_CODEX_FIXTURE".into(), fixture.into_os_string())];
+    let read = hive_protocol::driver::codex_models(
+        fake_codex().as_os_str(),
+        &env,
+        &std::env::temp_dir(),
+        Duration::from_secs(20),
+    )
+    .await
+    .expect("the models read");
+    let ids: Vec<&str> = read.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"]);
+    assert_eq!(read.unread, 0);
+    let default: Vec<&str> = read
+        .models
+        .iter()
+        .filter(|m| m.is_default)
+        .map(|m| m.id.as_str())
+        .collect();
+    assert_eq!(default, ["gpt-6-luna"]);
+    let terra = &read.models[1];
+    assert_eq!(terra.display_name, "GPT-5.6-Terra");
+    assert_eq!(terra.default_reasoning_effort.as_deref(), Some("medium"));
+    let efforts: Vec<&str> = terra
+        .supported_reasoning_efforts
+        .iter()
+        .map(|e| e.reasoning_effort.as_str())
+        .collect();
+    assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max", "ultra"]);
+}
+
+#[tokio::test]
+async fn a_codex_that_will_not_start_says_so() {
+    let read = hive_protocol::driver::codex_models(
+        std::ffi::OsStr::new("hive-no-such-codex"),
+        &[],
+        &std::env::temp_dir(),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(
+        read,
+        Err("Codex is not installed (no codex on PATH).".into())
+    );
+}
+
+#[tokio::test]
+async fn a_codex_that_strays_from_the_list_ends_with_its_reason() {
+    // c01 answers initialize, then expects thread/start: model/list is input it never took, so
+    // fake-codex ends (exit 3) and the read says Codex ended before it answered.
+    let env = vec![(
+        "FAKE_CODEX_FIXTURE".into(),
+        fixture("c01-text").into_os_string(),
+    )];
+    let read = hive_protocol::driver::codex_models(
+        fake_codex().as_os_str(),
+        &env,
+        &std::env::temp_dir(),
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(
+        read,
+        Err("Codex did not list its models: codex ended before it answered.".into())
+    );
 }

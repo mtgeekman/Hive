@@ -18,6 +18,8 @@ use crate::hive::{Hive, OVERVIEW_EVENT, lock, program};
 pub const LIVE_EVENT: &str = "live-state";
 /// Text streamed into the reply being written.
 pub const TEXT_EVENT: &str = "live-text";
+/// A new Codex session's draft became the thread Codex named (7b.29): `{from, to}`.
+pub const RENAMED_EVENT: &str = "session-renamed";
 /// Rows read from a session's transcript as it grew.
 pub const GREW_EVENT: &str = "session-grew";
 /// A process Hive runs reported the plan's usage limits (Phase 7b.3).
@@ -71,6 +73,13 @@ struct AgentEdit {
     project: String,
     file: hive_core::agents::AgentFile,
     text: String,
+}
+
+/// The `session-renamed` event.
+#[derive(Clone, serde::Serialize)]
+struct Renamed {
+    from: String,
+    to: String,
 }
 
 /// The `notes-changed` event: a project's notes as they now read.
@@ -167,6 +176,9 @@ pub async fn forward(
             }
             Update::Text(delta) => {
                 let _ = app.emit(TEXT_EVENT, delta);
+            }
+            Update::Renamed { from, to } => {
+                let _ = app.emit(RENAMED_EVENT, Renamed { from, to });
             }
             Update::LocalSession { session, server } => {
                 // An agent on a local server (item 264) is recorded to it, as a session started
