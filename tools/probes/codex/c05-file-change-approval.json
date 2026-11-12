@@ -1,0 +1,11 @@
+{
+  "description": "Codex 0.167.2: a file change that asks for approval (untrusted, read-only), accepted; the change applied and a final reply.",
+  "steps": [
+    {"kind": "answers", "answers": {"item/fileChange/requestApproval": {"decision": "accept"}, "item/commandExecution/requestApproval": {"decision": "decline"}}},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Use your file editing tool (apply_patch) to create the file c05.txt here containing the single line hive. Do not run shell commands."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}

@@ -1,9 +1,13 @@
 //! Records `codex app-server` probes into sanitized fixtures under `fixtures/codex-<version>/`
 //! (Phase 7b.27), as the Claude recorder does for `claude`. A probe (`tools/probes/codex/*.json`)
 //! is a list of steps: requests to send and wait for, the `initialized` notification, turns to
-//! wait out, a notification to wait for (`wait`), and the answers to give the server's own
-//! requests. Each recorded process writes one
-//! row per stdin or stdout line, `{t_ms, proc, dir, msg}`; stderr is printed, never kept.
+//! wait out, a notification to wait for (`wait`), the answers to give the server's own requests
+//! (`"firstOption"` answers a question card with each question's first option), and `restart`,
+//! which ends the process and starts another so a thread can be resumed as Hive resumes one. A
+//! probe's `config` is passed as `-c` flags. Each recorded process writes one
+//! row per stdin or stdout line, `{t_ms, proc, dir, msg}`; stderr is printed, never kept. Each
+//! thread's rollout file (`thread.path`) is kept too, scrubbed the same way, under
+//! `rollout/<probe>/` (7b.28: the rollout reader's fixtures).
 //!
 //! Sanitizing: identity is read from the account's own answer (`account/read`, asked in a run of
 //! its own that is never kept), then the email, the account and installation ids, the machine's
@@ -68,27 +72,81 @@ pub fn run(args: &Args) -> Result<(), String> {
         let steps = script["steps"]
             .as_array()
             .ok_or_else(|| format!("{probe}.json has no steps"))?;
+        let config: Vec<String> = script["config"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.as_str().map(str::to_owned))
+            .collect();
         let started = Instant::now();
-        let recorded = record(&args.program, &args.sandbox, steps)?;
+        let mut recorded = record(&args.program, &args.sandbox, steps, &config)?;
         let mut text = String::new();
         for row in &recorded.rows {
             let line = scrub_text(&serde_json::to_string(&scrub_keyed(row)).unwrap(), &id);
             text.push_str(&line);
             text.push('\n');
         }
-        let leaks = leaks_in(&text, &id);
-        if !leaks.is_empty() {
+        let clean = |text: &str, what: &str| -> Result<(), String> {
+            let leaks = leaks_in(text, &id);
+            if leaks.is_empty() {
+                return Ok(());
+            }
             let _ = fs::remove_dir_all(&staging);
-            return Err(format!(
-                "{probe}: something personal survived the scrub: {}",
+            Err(format!(
+                "{probe}: something personal survived the scrub of {what}: {}",
                 leaks.join(", ")
-            ));
-        }
+            ))
+        };
+        clean(&text, "its stream")?;
         fs::write(staging.join("stream").join(format!("{probe}.jsonl")), &text)
             .map_err(|e| format!("cannot write {probe}: {e}"))?;
+        // Each thread's rollout file, as Codex wrote it, scrubbed line by line (7b.28): the
+        // rollout reader's fixtures.
+        let mut kept_rollouts = Vec::new();
+        for found in &recorded.rollouts {
+            let Some(path) = rollout_of(found) else {
+                recorded
+                    .problems
+                    .push(format!("no rollout found for thread {found}"));
+                continue;
+            };
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| format!("{probe}: a rollout path with no file name: {found}"))?
+                .to_owned();
+            // A thread resumed in a new process names its file again (c08).
+            if kept_rollouts.contains(&name) {
+                continue;
+            }
+            let raw = match fs::read_to_string(&path) {
+                Ok(raw) => raw,
+                Err(e) => {
+                    recorded
+                        .problems
+                        .push(format!("rollout {name} not read: {e}"));
+                    continue;
+                }
+            };
+            let mut scrubbed = String::new();
+            for line in raw.lines() {
+                let line = match serde_json::from_str::<Value>(line) {
+                    Ok(v) => serde_json::to_string(&scrub_keyed(&v)).unwrap(),
+                    Err(_) => line.to_owned(),
+                };
+                scrubbed.push_str(&scrub_text(&line, &id));
+                scrubbed.push('\n');
+            }
+            clean(&scrubbed, &name)?;
+            let dir = staging.join("rollout").join(probe);
+            fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+            fs::write(dir.join(&name), &scrubbed)
+                .map_err(|e| format!("cannot write {name}: {e}"))?;
+            kept_rollouts.push(name);
+        }
         index.insert(
             probe.clone(),
-            json!({"args": {"main": ["app-server"]}, "rows": recorded.rows.len(), "problems": recorded.problems}),
+            json!({"args": {"main": ["app-server"]}, "config": config, "rows": recorded.rows.len(), "rollouts": kept_rollouts, "problems": recorded.problems}),
         );
         println!(
             "record-codex: {probe}: {} rows in {:.1} s{}",
@@ -167,7 +225,7 @@ fn identity(program: &str, sandbox: &Path) -> Result<Identity, String> {
         json!({"kind": "notify", "method": "initialized"}),
         json!({"method": "account/read", "params": {}, "keep": {"email": "result.account.email", "accountId": "result.workspaceRouting.chatgptAccountId"}}),
     ];
-    let asked = record(program, sandbox, &steps)?;
+    let asked = record(program, sandbox, &steps, &[])?;
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .map_err(|_| "neither USERPROFILE nor HOME is set".to_owned())?;
@@ -228,6 +286,8 @@ struct Recorded {
     rows: Vec<Value>,
     kept: BTreeMap<String, Value>,
     problems: Vec<String>,
+    /// Every rollout file a thread of the run named (`thread.path`), in the order first seen.
+    rollouts: Vec<String>,
 }
 
 enum Out {
@@ -235,9 +295,20 @@ enum Out {
     End,
 }
 
-/// Runs one `codex app-server` through `steps`, every line both ways kept.
-fn record(program: &str, cwd: &Path, steps: &[Value]) -> Result<Recorded, String> {
-    let mut child = Command::new(program)
+/// One running `codex app-server`.
+struct Proc {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    inbox: mpsc::Receiver<Out>,
+    errors: std::thread::JoinHandle<Vec<String>>,
+}
+
+fn spawn(program: &str, cwd: &Path, config: &[String]) -> Result<Proc, String> {
+    let mut command = Command::new(program);
+    for c in config {
+        command.arg("-c").arg(c);
+    }
+    let mut child = command
         .arg("app-server")
         .current_dir(cwd)
         .stdin(Stdio::piped())
@@ -245,7 +316,7 @@ fn record(program: &str, cwd: &Path, steps: &[Value]) -> Result<Recorded, String
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot start {program} app-server: {e}"))?;
-    let mut stdin = child.stdin.take().expect("piped");
+    let stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     let stderr = child.stderr.take().expect("piped");
     let (lines, inbox) = mpsc::channel();
@@ -263,11 +334,151 @@ fn record(program: &str, cwd: &Path, steps: &[Value]) -> Result<Recorded, String
             .map_while(Result::ok)
             .collect::<Vec<_>>()
     });
+    Ok(Proc {
+        child,
+        stdin,
+        inbox,
+        errors,
+    })
+}
+
+/// Closes `proc`'s stdin, waits for it to end (killing it after 10 s), and returns the lines it
+/// wrote after the last step, its stderr printed.
+fn finish(proc: Proc, problems: &mut Vec<String>) -> Vec<String> {
+    let Proc {
+        mut child,
+        stdin,
+        inbox,
+        errors,
+    } = proc;
+    drop(stdin);
+    let wait_until = Instant::now() + Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            _ if Instant::now() >= wait_until => {
+                let _ = child.kill();
+                problems.push("the app-server did not exit on its closed stdin".into());
+                break;
+            }
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    let mut tail = Vec::new();
+    while let Ok(Out::Line(line)) = inbox.recv_timeout(Duration::from_millis(200)) {
+        tail.push(line);
+    }
+    for line in errors.join().unwrap_or_default() {
+        eprintln!("codex: {line}");
+    }
+    tail
+}
+
+/// The answer to a server request: the probe's answer for its method, where an answer of
+/// `"firstOption"` (the question card, whose question ids are the model's) picks each question's
+/// first option.
+fn answer_for(answers: &BTreeMap<String, Value>, method: &str, params: &Value) -> Value {
+    match answers.get(method) {
+        Some(Value::String(s)) if s == "firstOption" => {
+            let mut chosen = serde_json::Map::new();
+            for q in params["questions"].as_array().into_iter().flatten() {
+                let first = q["options"][0]["label"]
+                    .as_str()
+                    .unwrap_or("yes")
+                    .to_owned();
+                if let Some(id) = q["id"].as_str() {
+                    chosen.insert(id.to_owned(), json!({"answers": [first]}));
+                }
+            }
+            json!({"answers": chosen})
+        }
+        Some(v) => v.clone(),
+        None => json!({}),
+    }
+}
+
+/// The threads `msg` names: each `thread` object's rollout file (`path`), or, for a thread whose
+/// path is not given (a subagent's child thread, named only in `receiverThreadIds` or
+/// `threadId`), its id, found later in Codex's sessions folder ([`rollout_of`]).
+fn rollouts_in(msg: &Value, found: &mut Vec<String>) {
+    let mut add = |s: &str| {
+        if !found.iter().any(|f| f == s) {
+            found.push(s.to_owned());
+        }
+    };
+    match msg {
+        Value::Object(m) => {
+            if let Some(path) = m
+                .get("thread")
+                .and_then(|t| t.get("path"))
+                .and_then(Value::as_str)
+            {
+                add(path);
+            }
+            for id in m
+                .get("receiverThreadIds")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                add(id);
+            }
+            m.values().for_each(|v| rollouts_in(v, found));
+        }
+        Value::Array(a) => a.iter().for_each(|v| rollouts_in(v, found)),
+        _ => {}
+    }
+}
+
+/// The rollout file of `found` (a path, or a thread id): a thread id's is the file in Codex's
+/// sessions folder whose name ends in `-<id>.jsonl`.
+fn rollout_of(found: &str) -> Option<PathBuf> {
+    if found.ends_with(".jsonl") {
+        return Some(PathBuf::from(found));
+    }
+    let home = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|h| PathBuf::from(h).join(".codex"))
+        })?;
+    let suffix = format!("-{found}.jsonl");
+    let mut stack = vec![home.join("sessions")];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(&suffix))
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// Runs `codex app-server` through `steps`, every line both ways kept. A `restart` step ends
+/// the process and starts another (a thread resumed in a new process, as Hive resumes one); the
+/// rows before it are a setup and are not kept.
+fn record(
+    program: &str,
+    cwd: &Path,
+    steps: &[Value],
+    config: &[String],
+) -> Result<Recorded, String> {
+    let mut proc = spawn(program, cwd, config)?;
     let start = Instant::now();
     let mut rows = Vec::new();
     let mut kept = BTreeMap::new();
     let mut answers: BTreeMap<String, Value> = BTreeMap::new();
     let mut problems = Vec::new();
+    let mut rollouts = Vec::new();
     let mut next_id = 0u64;
     let ms = |start: Instant| start.elapsed().as_millis() as u64;
     let send = |msg: Value, rows: &mut Vec<Value>, stdin: &mut std::process::ChildStdin| {
@@ -276,16 +487,23 @@ fn record(program: &str, cwd: &Path, steps: &[Value]) -> Result<Recorded, String
     };
     for step in steps {
         let kind = step["kind"].as_str().unwrap_or("request");
+        let stdin = &mut proc.stdin;
         match kind {
             "answers" => {
                 if let Some(m) = step["answers"].as_object() {
                     answers.extend(m.iter().map(|(k, v)| (k.clone(), v.clone())));
                 }
             }
+            "restart" => {
+                let _ = finish(proc, &mut problems);
+                rows.clear();
+                next_id = 0;
+                proc = spawn(program, cwd, config)?;
+            }
             "notify" => send(
                 json!({"jsonrpc": "2.0", "method": step["method"]}),
                 &mut rows,
-                &mut stdin,
+                stdin,
             )?,
             "request" | "turn" | "wait" => {
                 let wanted = if kind == "request" {
@@ -294,7 +512,7 @@ fn record(program: &str, cwd: &Path, steps: &[Value]) -> Result<Recorded, String
                     send(
                         json!({"jsonrpc": "2.0", "id": next_id, "method": step["method"], "params": params}),
                         &mut rows,
-                        &mut stdin,
+                        stdin,
                     )?;
                     Some(next_id)
                 } else {
@@ -309,7 +527,7 @@ fn record(program: &str, cwd: &Path, steps: &[Value]) -> Result<Recorded, String
                 let deadline = Instant::now() + timeout;
                 let got = loop {
                     let left = deadline.saturating_duration_since(Instant::now());
-                    let line = match inbox.recv_timeout(left) {
+                    let line = match proc.inbox.recv_timeout(left) {
                         Ok(Out::Line(line)) => line,
                         Ok(Out::End) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                             break Err("the app-server ended".to_owned());
@@ -319,13 +537,14 @@ fn record(program: &str, cwd: &Path, steps: &[Value]) -> Result<Recorded, String
                         }
                     };
                     let msg: Value = serde_json::from_str(&line).unwrap_or(Value::String(line));
+                    rollouts_in(&msg, &mut rollouts);
                     rows.push(json!({"t_ms": ms(start), "proc": "main", "dir": "out", "msg": msg}));
                     if let (Some(method), Some(id)) = (msg["method"].as_str(), msg.get("id")) {
-                        let result = answers.get(method).cloned().unwrap_or_else(|| json!({}));
+                        let result = answer_for(&answers, method, &msg["params"]);
                         send(
                             json!({"jsonrpc": "2.0", "id": id, "result": result}),
                             &mut rows,
-                            &mut stdin,
+                            stdin,
                         )?;
                         continue;
                     }
@@ -333,7 +552,14 @@ fn record(program: &str, cwd: &Path, steps: &[Value]) -> Result<Recorded, String
                         Some(n) if msg["id"] == json!(n) && msg.get("method").is_none() => {
                             break Ok(msg);
                         }
-                        None if kind == "turn" && msg["method"] == "turn/completed" => {
+                        // The probe's own thread's turn: a subagent's child thread ends its own
+                        // turns first (7b.28, c07).
+                        None if kind == "turn"
+                            && msg["method"] == "turn/completed"
+                            && kept
+                                .get("thread")
+                                .is_none_or(|t| msg["params"]["threadId"] == *t) =>
+                        {
                             break Ok(msg);
                         }
                         None if kind == "wait" && msg["method"] == step["method"] => break Ok(msg),
@@ -367,30 +593,16 @@ fn record(program: &str, cwd: &Path, steps: &[Value]) -> Result<Recorded, String
             other => return Err(format!("no step kind {other}")),
         }
     }
-    drop(stdin);
-    let wait_until = Instant::now() + Duration::from_secs(10);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            _ if Instant::now() >= wait_until => {
-                let _ = child.kill();
-                problems.push("the app-server did not exit on its closed stdin".into());
-                break;
-            }
-            _ => std::thread::sleep(Duration::from_millis(100)),
-        }
-    }
-    while let Ok(Out::Line(line)) = inbox.recv_timeout(Duration::from_millis(200)) {
+    for line in finish(proc, &mut problems) {
         let msg: Value = serde_json::from_str(&line).unwrap_or(Value::String(line));
+        rollouts_in(&msg, &mut rollouts);
         rows.push(json!({"t_ms": ms(start), "proc": "main", "dir": "out", "msg": msg}));
-    }
-    for line in errors.join().unwrap_or_default() {
-        eprintln!("codex: {line}");
     }
     Ok(Recorded {
         rows,
         kept,
         problems,
+        rollouts,
     })
 }
 
@@ -429,6 +641,45 @@ mod tests {
             scrubbed["msg"]["method"], "remoteControl/status/changed",
             "other values stand"
         );
+    }
+
+    #[test]
+    fn a_question_card_is_answered_with_each_first_option() {
+        let answers = BTreeMap::from([(
+            "item/tool/requestUserInput".to_owned(),
+            json!("firstOption"),
+        )]);
+        let params = json!({"questions": [
+            {"id": "colour", "header": "Colour", "question": "Which?", "options": [{"label": "Red"}, {"label": "Blue"}]},
+            {"id": "size", "header": "Size", "question": "How big?"}
+        ]});
+        assert_eq!(
+            answer_for(&answers, "item/tool/requestUserInput", &params),
+            json!({"answers": {"colour": {"answers": ["Red"]}, "size": {"answers": ["yes"]}}})
+        );
+        assert_eq!(
+            answer_for(&answers, "item/commandExecution/requestApproval", &params),
+            json!({}),
+            "a method without an answer gets an empty one"
+        );
+    }
+
+    #[test]
+    fn every_thread_path_is_found_once() {
+        let mut found = Vec::new();
+        rollouts_in(
+            &json!({"result": {"thread": {"id": "a", "path": "C:/r/a.jsonl"}}}),
+            &mut found,
+        );
+        rollouts_in(
+            &json!({"method": "thread/started", "params": {"thread": {"path": "C:/r/b.jsonl"}, "again": {"thread": {"path": "C:/r/a.jsonl"}}}}),
+            &mut found,
+        );
+        rollouts_in(
+            &json!({"method": "item/completed", "params": {"item": {"type": "collabAgentToolCall", "receiverThreadIds": ["child-1"]}}}),
+            &mut found,
+        );
+        assert_eq!(found, ["C:/r/a.jsonl", "C:/r/b.jsonl", "child-1"]);
     }
 
     #[test]

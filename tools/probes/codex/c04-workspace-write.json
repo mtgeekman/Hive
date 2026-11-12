@@ -1,0 +1,11 @@
+{
+  "description": "Codex 0.167.2: Hive's standard setup (7b.28, agreed 2026-11-12), a workspace-write sandbox with approval on request. A turn writes a file inside the folder and runs a command there, so the Windows sandbox is exercised (open question 5); no approval is expected.",
+  "steps": [
+    {"kind": "answers", "answers": {"item/commandExecution/requestApproval": {"decision": "accept"}, "item/fileChange/requestApproval": {"decision": "accept"}}},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Create the file c04.txt here containing the single line hive, then run the shell command `type c04.txt` and tell me what it printed."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}

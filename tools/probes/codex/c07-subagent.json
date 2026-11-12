@@ -1,0 +1,11 @@
+{
+  "description": "Codex 0.167.2: a subagent. A turn spawns one agent (collabAgentToolCall, a child thread), waits for it, and reports what it said.",
+  "steps": [
+    {"kind": "answers", "answers": {"item/commandExecution/requestApproval": {"decision": "decline"}}},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Spawn exactly one subagent and tell it to reply with the single word ok. Wait for it to finish, then tell me in one sentence what it replied. Do not run shell commands."}]}},
+    {"kind": "turn", "timeout": 300}
+  ]
+}

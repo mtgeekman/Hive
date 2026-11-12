@@ -1,0 +1,16 @@
+{
+  "description": "Codex 0.167.2: resuming a thread in a new process, as Hive resumes a session. A setup process starts a thread and runs one turn (not kept); a second process resumes it (thread/resume) and runs a turn that needs the first.",
+  "steps": [
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Remember the word heather. Reply with ok."}]}},
+    {"kind": "turn", "timeout": 240},
+    {"kind": "restart"},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/resume", "params": {"threadId": "$thread", "model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Which word did I ask you to remember? Reply with just the word."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "Codex 0.167.2: the question card. A plan-mode turn asks the user a question (item/tool/requestUserInput), answered with its first option, then replies. Plan mode (turn/start's collaborationMode) is experimental on 0.167.2, so this probe opts into experimentalApi at initialize; in the default mode the question tool is off (feature default_mode_request_user_input, under development).",
+  "steps": [
+    {"kind": "answers", "answers": {"item/tool/requestUserInput": "firstOption"}},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}, "capabilities": {"experimentalApi": true}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "collaborationMode": {"mode": "plan", "settings": {"model": "gpt-5.6-luna", "reasoning_effort": "low"}}, "input": [{"type": "text", "text": "Before anything else, use your request_user_input tool to ask me one question: whether I prefer red or blue, with those two options. Then reply with one sentence naming my choice."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}
