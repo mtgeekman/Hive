@@ -1300,6 +1300,16 @@ pub async fn set_default_mode(hive: Hold<'_>, mode: Option<String>) -> Result<Se
         .await?
 }
 
+/// Sets what "Continue on another model" asks, or `None` for the default (item 266).
+#[tauri::command]
+pub async fn set_handoff_prompt(
+    hive: Hold<'_>,
+    prompt: Option<String>,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_handoff_prompt(prompt))
+        .await?
+}
+
 /// Sets what the CLAUDE.md pane's Optimize button asks, or `None` for the default (item 165).
 #[tauri::command]
 pub async fn set_optimize_prompt(

@@ -2,6 +2,7 @@
 // their way, the reply being written, permission cards; and the composer's rules. The transcript
 // stays the truth (decided at the Phase 5 open): each of these goes once its line is read.
 
+import { DEFAULT_HANDOFF_PROMPT } from "../generated/core";
 import type { Attached } from "./Composer";
 import type {
   Change,
@@ -141,9 +142,11 @@ export type Choices = { model: string | null; effort: string | null; mode: strin
 
 export const NO_CHOICES: Choices = { model: null, effort: null, mode: null, local: null };
 
-/** What the session is asked; its whole reply is the handoff. */
-export const HANDOFF_PROMPT =
-  "Another model will continue this work in a new session that cannot see this conversation. Write the handoff it will start from: the goal, what has been done and decided, the files involved, what is unfinished, and the next steps, with anything it must not do. Reply with the handoff only, in Markdown, and change nothing.";
+/**
+ * What the session is asked by default; its whole reply is the handoff. Settings may hold another
+ * (item 266), which the store sends instead.
+ */
+export const HANDOFF_PROMPT = DEFAULT_HANDOFF_PROMPT;
 
 /** The picker's entry that asks for a handoff, which is never a model. */
 export const HANDOFF_CHOICE = "handoff:";

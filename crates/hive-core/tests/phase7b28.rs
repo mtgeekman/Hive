@@ -224,3 +224,39 @@ fn a_codex_subagent_opens_from_its_call() {
             .is_err()
     );
 }
+
+/// Item 266 (the user's request, 2026-11-12): the handoff's prompt is kept in Settings, as the
+/// Optimize prompt is: a blank one goes back to the default, a long one is refused, and it is
+/// saved for the next start.
+#[test]
+fn the_handoff_prompt_is_kept_and_blank_is_the_default() {
+    let tmp = root();
+    let mut state = open(&tmp);
+    assert_eq!(state.settings().handoff_prompt, None);
+    let saved = state
+        .set_handoff_prompt(Some("Write a short handoff.".into()))
+        .unwrap();
+    assert_eq!(
+        saved.handoff_prompt.as_deref(),
+        Some("Write a short handoff.")
+    );
+    let again = open(&tmp);
+    assert_eq!(
+        again.settings().handoff_prompt.as_deref(),
+        Some("Write a short handoff."),
+        "saved"
+    );
+    assert_eq!(
+        again.settings().version,
+        hive_core::settings::SETTINGS_VERSION
+    );
+    let blank = state.set_handoff_prompt(Some("  \n".into())).unwrap();
+    assert_eq!(blank.handoff_prompt, None);
+    let long = "x".repeat(hive_core::settings::HANDOFF_PROMPT_MAX + 1);
+    assert!(state.set_handoff_prompt(Some(long)).is_err());
+    assert_eq!(
+        state.settings().handoff_prompt,
+        None,
+        "a refused one changes nothing"
+    );
+}

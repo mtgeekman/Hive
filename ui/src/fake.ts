@@ -1506,6 +1506,11 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.settingsState = { ...fake.settingsState, version: 10, optimizePrompt: prompt };
       return fake.settingsState;
     },
+    async setHandoffPrompt(prompt) {
+      fake.calls.push(`setHandoffPrompt ${JSON.stringify(prompt)}`);
+      fake.settingsState = { ...fake.settingsState, version: 22, handoffPrompt: prompt };
+      return fake.settingsState;
+    },
     async setArtifacts(on) {
       fake.calls.push(`setArtifacts ${on}`);
       fake.settingsState = { ...fake.settingsState, version: 8, artifacts: on };

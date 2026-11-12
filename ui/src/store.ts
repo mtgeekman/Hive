@@ -652,6 +652,8 @@ export type HiveStore = {
   toggleFileFolder(project: string, folder: string): void;
   setArtifacts(on: boolean): Promise<void>;
   setOptimizePrompt(prompt: string | null): Promise<void>;
+  /** What a handoff asks (item 266); `null` is the default. */
+  setHandoffPrompt(prompt: string | null): Promise<void>;
   setSessionDefaults(model: string | null, effort: string | null): Promise<void>;
   /** The permission mode a new session starts in, `null` for the CLI's (item 210). */
   setDefaultMode(mode: string | null): Promise<void>;
@@ -2530,6 +2532,10 @@ export const useHive = create<HiveStore>()((set, get) => {
       pick({ optimizePrompt: prompt });
       await kept(["optimizePrompt"], () => ipc().setOptimizePrompt(prompt));
     },
+    async setHandoffPrompt(prompt) {
+      pick({ handoffPrompt: prompt });
+      await kept(["handoffPrompt"], () => ipc().setHandoffPrompt(prompt));
+    },
     async setArtifacts(on) {
       pick({ artifacts: on });
       await kept(["artifacts"], () => ipc().setArtifacts(on));
@@ -2945,7 +2951,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       const now = get().live[session];
       const turns = (now?.turns ?? 0) + (now?.turn.kind === "working" ? 1 : 0);
       set({ handoff: { from: session, uuid, error: null, turns } });
-      const sent = await get().send(session, HANDOFF_PROMPT, [], false, uuid);
+      // What Settings holds, or the default (item 266).
+      const asking = get().settings?.handoffPrompt ?? HANDOFF_PROMPT;
+      const sent = await get().send(session, asking, [], false, uuid);
       if (!sent && get().handoff?.uuid === uuid) {
         set({ handoff: { from: session, uuid, error: get().error ?? "The session could not be asked for a handoff.", turns } });
       }

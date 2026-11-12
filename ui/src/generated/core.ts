@@ -4,7 +4,9 @@ export const RENDER_MODEL_VERSION = 14;
 export const PAGE_ITEMS = 50;
 export const SEARCH_HITS_MAX = 1000;
 export const DEFAULT_OPTIMIZE_PROMPT = "Please optimize this CLAUDE.md. Keep what an agent cannot work out from the code: the map of the project, the rules that are hard to derive and the decisions with their reasons. Cut what the code, the tests or the docs already say, along with history and anything stale, and check a fact against the code before keeping it. Read the file with the claude_md tools and propose your changes one section at a time.";
+export const DEFAULT_HANDOFF_PROMPT = "Another model will continue this work in a new session that cannot see this conversation. Write the handoff it will start from: the goal, what has been done and decided, the files involved, what is unfinished, and the next steps, with anything it must not do. Reply with the handoff only, in Markdown, and change nothing.";
 export const OPTIMIZE_PROMPT_MAX = 8000;
+export const HANDOFF_PROMPT_MAX = 8000;
 export const RECENT_CALLS = 10;
 export const FOCUS_NEWEST = 12;
 export const IMAGE_MAX_BYTES = 5242880;
@@ -540,6 +542,11 @@ usageGoal: UsageGoal | null,
  * [`DEFAULT_OPTIMIZE_PROMPT`].
  */
 optimizePrompt: string | null, 
+/**
+ * Since version 22 (item 266): what "Continue on another model" asks; `None` is
+ * [`DEFAULT_HANDOFF_PROMPT`].
+ */
+handoffPrompt?: string | null, 
 /**
  * Since version 12 (item 180): the model a new session starts on (`--model`); `None` is the
  * CLI's own choice. Hive passes no model unless one is picked: a resumed or forked session

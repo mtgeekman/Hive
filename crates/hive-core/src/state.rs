@@ -1117,6 +1117,24 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Sets what "Continue on another model" asks (item 266); blank goes back to the default. Holds
+    /// for this run even when the file cannot be written, which the error says.
+    pub fn set_handoff_prompt(&mut self, prompt: Option<String>) -> Result<Settings, String> {
+        let prompt = prompt.filter(|text| !text.trim().is_empty());
+        if prompt
+            .as_ref()
+            .is_some_and(|text| text.chars().count() > settings::HANDOFF_PROMPT_MAX)
+        {
+            return Err(format!(
+                "the prompt is longer than {} characters",
+                settings::HANDOFF_PROMPT_MAX
+            ));
+        }
+        let saved = self.settings.change(|s| s.handoff_prompt = prompt);
+        saved.map_err(|e| format!("the prompt holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Shows a project's sub-projects' session tabs in its tab bar, or hides them (item 178). The
     /// change holds for this run even when the file cannot be written, which the error says.
     pub fn set_sub_tabs(&mut self, key: &str, shown: bool) -> Result<Settings, String> {

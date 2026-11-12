@@ -13,7 +13,7 @@ import { LocalServers } from "./LocalServers";
 import { compactMark } from "../chat/compact";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
 import { effortLabel, effortLevels, MODES } from "../chat/live";
-import { AGENTS_RECENT_DEFAULT, AGENTS_RECENT_MAX, AGENTS_RECENT_MIN, CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_OPTIMIZE_PROMPT, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
+import { AGENTS_RECENT_DEFAULT, AGENTS_RECENT_MAX, AGENTS_RECENT_MIN, CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_HANDOFF_PROMPT, DEFAULT_OPTIMIZE_PROMPT, HANDOFF_PROMPT_MAX, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { defaultShell, type SettingsSection, useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
@@ -282,15 +282,70 @@ function OptimizePrompt() {
   const saved = useHive((s) => s.settings?.optimizePrompt ?? null);
   const setPrompt = useHive((s) => s.setOptimizePrompt);
   const at = useHive((s) => s.settingsAt === "optimize");
-  const [text, setText] = useState(saved ?? DEFAULT_OPTIMIZE_PROMPT);
+  return (
+    <PromptBox
+      title="CLAUDE.md"
+      label="What Optimize asks the session"
+      saved={saved}
+      fallback={DEFAULT_OPTIMIZE_PROMPT}
+      max={OPTIMIZE_PROMPT_MAX}
+      keep={setPrompt}
+      at={at}
+      note="Hive adds which file the pane is showing. Empty the box to go back to the default."
+    />
+  );
+}
+
+/**
+ * What "Continue on another model" asks the session for its handoff (item 266, the user's request
+ * of 2026-11-12), kept as the Optimize prompt is.
+ */
+function HandoffPrompt() {
+  const saved = useHive((s) => s.settings?.handoffPrompt ?? null);
+  const setPrompt = useHive((s) => s.setHandoffPrompt);
+  return (
+    <PromptBox
+      title="Handoff"
+      label="What a handoff asks the session"
+      saved={saved}
+      fallback={DEFAULT_HANDOFF_PROMPT}
+      max={HANDOFF_PROMPT_MAX}
+      keep={setPrompt}
+      at={false}
+      note="Continue on another model sends this; the session's whole reply is the handoff, which you can edit before it goes. Empty the box to go back to the default."
+    />
+  );
+}
+
+/** A prompt kept in Settings: as the box is left, or the page closed, or another section shown. */
+function PromptBox({
+  title,
+  label,
+  saved,
+  fallback,
+  max,
+  keep: setPrompt,
+  at,
+  note,
+}: {
+  title: string;
+  label: string;
+  saved: string | null;
+  fallback: string;
+  max: number;
+  keep: (prompt: string | null) => Promise<void>;
+  at: boolean;
+  note: string;
+}) {
+  const [text, setText] = useState(saved ?? fallback);
   const box = useRef<HTMLTextAreaElement>(null);
   const keep = useRef(() => {});
   useLayoutEffect(() => {
     keep.current = () => {
-      const blank = text.trim() === "" || text === DEFAULT_OPTIMIZE_PROMPT;
+      const blank = text.trim() === "" || text === fallback;
       const next = blank ? null : text;
       if (next !== saved) void setPrompt(next);
-      if (text.trim() === "") setText(DEFAULT_OPTIMIZE_PROMPT);
+      if (text.trim() === "") setText(fallback);
     };
   });
   useEffect(() => () => keep.current(), []);
@@ -301,19 +356,19 @@ function OptimizePrompt() {
   }, [at]);
   return (
     <>
-      <h3>CLAUDE.md</h3>
+      <h3>{title}</h3>
       <label className="settings-prompt">
-        <span>What Optimize asks the session</span>
+        <span>{label}</span>
         <textarea
           ref={box}
           rows={6}
-          maxLength={OPTIMIZE_PROMPT_MAX}
+          maxLength={max}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => keep.current()}
         />
       </label>
-      <p className="settings-note">Hive adds which file the pane is showing. Empty the box to go back to the default.</p>
+      <p className="settings-note">{note}</p>
     </>
   );
 }
@@ -414,7 +469,7 @@ const ALSO: Record<string, string> = {
  */
 export const SECTIONS = [
   { id: "conversation", label: "Conversation", settings: ["Font", "Text size", "Background", "Width"] },
-  { id: "sessions", label: "Sessions", settings: ["Model", "Effort", "Permission mode", "Suggest compacting", "Ended agents stay"] },
+  { id: "sessions", label: "Sessions", settings: ["Model", "Effort", "Permission mode", "Suggest compacting", "Ended agents stay", "What a handoff asks the session"] },
   { id: "local", label: "Local models", settings: ["Local model servers"] },
   { id: "preview", label: "Preview and links", settings: ["A link clicked opens in", "Open hive:// links in Hive", "Preview tabs a project may hold", "Sessions may publish artifacts to claude.ai"] },
   {
@@ -566,7 +621,13 @@ function SectionBody({ section }: { section: SettingsSection }) {
   const settings = useHive((s) => s.settings);
   // Not before the settings arrive: some start from them, and write what they hold when they go.
   if (section === "conversation") return <ConversationLook />;
-  if (section === "sessions") return settings ? <SessionDefaults /> : null;
+  if (section === "sessions")
+    return settings ? (
+      <>
+        <SessionDefaults />
+        <HandoffPrompt />
+      </>
+    ) : null;
   if (section === "local") return settings ? <LocalServers /> : null;
   if (section === "preview") return <PreviewAndLinks />;
   if (section === "usage") return <UsageSettings />;

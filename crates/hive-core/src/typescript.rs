@@ -201,8 +201,16 @@ pub fn typescript() -> String {
         crate::settings::DEFAULT_OPTIMIZE_PROMPT
     );
     out += &format!(
+        "export const DEFAULT_HANDOFF_PROMPT = {:?};\n",
+        crate::settings::DEFAULT_HANDOFF_PROMPT
+    );
+    out += &format!(
         "export const OPTIMIZE_PROMPT_MAX = {};\n",
         crate::settings::OPTIMIZE_PROMPT_MAX
+    );
+    out += &format!(
+        "export const HANDOFF_PROMPT_MAX = {};\n",
+        crate::settings::HANDOFF_PROMPT_MAX
     );
     out += &format!("export const RECENT_CALLS = {RECENT_CALLS};\n");
     out += &format!("export const FOCUS_NEWEST = {NEWEST};\n");

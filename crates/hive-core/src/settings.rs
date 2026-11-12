@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 21;
+pub const SETTINGS_VERSION: u32 = 22;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -31,6 +31,16 @@ claude_md tools and propose your changes one section at a time.";
 /// The longest prompt the setting holds, in characters: the box's `maxLength` counts UTF-16 units,
 /// never fewer, so what the box takes core takes.
 pub const OPTIMIZE_PROMPT_MAX: usize = 8000;
+
+/// What "Continue on another model" asks the session (item 262), until the user says otherwise
+/// (item 266, the user's request of 2026-11-12): its whole reply is the handoff.
+pub const DEFAULT_HANDOFF_PROMPT: &str = "Another model will continue this work in a new session \
+that cannot see this conversation. Write the handoff it will start from: the goal, what has been \
+done and decided, the files involved, what is unfinished, and the next steps, with anything it \
+must not do. Reply with the handoff only, in Markdown, and change nothing.";
+
+/// The longest handoff prompt the setting holds, as the Optimize prompt's.
+pub const HANDOFF_PROMPT_MAX: usize = OPTIMIZE_PROMPT_MAX;
 const FILE: &str = "settings.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -133,6 +143,11 @@ pub struct Settings {
     /// [`DEFAULT_OPTIMIZE_PROMPT`].
     #[serde(default)]
     pub optimize_prompt: Option<String>,
+    /// Since version 22 (item 266): what "Continue on another model" asks; `None` is
+    /// [`DEFAULT_HANDOFF_PROMPT`].
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub handoff_prompt: Option<String>,
     /// Since version 12 (item 180): the model a new session starts on (`--model`); `None` is the
     /// CLI's own choice. Hive passes no model unless one is picked: a resumed or forked session
     /// keeps its model because the CLI keeps it by itself (measured 2026-11-03).
@@ -578,7 +593,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 21);
+        assert_eq!(SETTINGS_VERSION, 22);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

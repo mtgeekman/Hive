@@ -2,13 +2,14 @@
 // on the id Codex named (option 1, chosen 2026-11-12); a Codex session's target says so; its
 // composer offers none of Claude's pickers; and its streaming reply lands on its own row.
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Composer } from "./chat/Composer";
 import { Tabs } from "./chat/Tabs";
-import { targetFor, unlanded } from "./chat/live";
+import { HANDOFF_PROMPT, targetFor, unlanded } from "./chat/live";
+import { SettingsPage } from "./chrome/Settings";
 import { createFake, type Fake } from "./fake";
-import type { Item, Target } from "./generated/core";
+import { DEFAULT_HANDOFF_PROMPT, type Item, type Target } from "./generated/core";
 import { setIpc } from "./ipc";
 import { gitPaneOpen, useHive } from "./store";
 
@@ -135,5 +136,33 @@ describe("7b.28 item 265: the git pane in the room beside the chat", () => {
     // Closing Git leaves another pane that shows.
     act(() => useHive.getState().setGitOpen(false));
     expect(useHive.getState().sidePane["E:/a"]).toBe("preview");
+  });
+});
+
+describe("7b.28 item 266: the handoff prompt in Settings", () => {
+  test("the Sessions page holds it, the default at first, kept as the box is left", async () => {
+    act(() => useHive.setState({ settings: fake.settingsState, settingsSection: "sessions" }));
+    render(<SettingsPage />);
+    const box = screen.getByRole("textbox", { name: "What a handoff asks the session" }) as HTMLTextAreaElement;
+    expect(box.value).toBe(DEFAULT_HANDOFF_PROMPT);
+    expect(HANDOFF_PROMPT).toBe(DEFAULT_HANDOFF_PROMPT);
+    fireEvent.change(box, { target: { value: "Just the next steps." } });
+    expect(fake.calls.some((c) => c.startsWith("setHandoffPrompt"))).toBe(false);
+    fireEvent.blur(box);
+    await vi.waitFor(() => expect(fake.calls).toContain('setHandoffPrompt "Just the next steps."'));
+    fireEvent.change(box, { target: { value: "  " } });
+    fireEvent.blur(box);
+    await vi.waitFor(() => expect(fake.calls).toContain("setHandoffPrompt null"));
+    expect(box.value).toBe(DEFAULT_HANDOFF_PROMPT);
+  });
+
+  test("Continue on another model asks with the prompt Settings holds, or the default", async () => {
+    act(() => useHive.setState({ settings: { ...fake.settingsState, handoffPrompt: "Just the next steps." } }));
+    const from = useHive.getState().newSession("E:/p", "E:/p");
+    await act(() => useHive.getState().askHandoff(from));
+    expect(fake.calls).toContain(`send ${from} new Just the next steps.`);
+    act(() => useHive.setState({ settings: { ...fake.settingsState, handoffPrompt: null }, handoff: null }));
+    await act(() => useHive.getState().askHandoff(from));
+    expect(fake.calls).toContain(`send ${from} new ${DEFAULT_HANDOFF_PROMPT}`);
   });
 });

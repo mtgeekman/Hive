@@ -262,6 +262,8 @@ export interface Ipc {
   revealInExplorer(root: string, relative: string): Promise<void>;
   setArtifacts(on: boolean): Promise<Settings>;
   setOptimizePrompt(prompt: string | null): Promise<Settings>;
+  /** What a handoff asks (item 266); `null` is the default. */
+  setHandoffPrompt(prompt: string | null): Promise<Settings>;
   setSessionDefaults(model: string | null, effort: string | null): Promise<Settings>;
   /** The permission mode a new session starts in, `null` for the CLI's (item 210). */
   setDefaultMode(mode: string | null): Promise<Settings>;
@@ -529,6 +531,7 @@ export const tauriIpc: Ipc = {
   revealInExplorer: (root, relative) => invoke("reveal_in_explorer", { root, relative }),
   setArtifacts: (on) => invoke("set_artifacts", { on }),
   setOptimizePrompt: (prompt) => invoke("set_optimize_prompt", { prompt }),
+  setHandoffPrompt: (prompt) => invoke("set_handoff_prompt", { prompt }),
   setSessionDefaults: (model, effort) => invoke("set_session_defaults", { model, effort }),
   setDefaultMode: (mode) => invoke("set_default_mode", { mode }),
   setSubTabs: (key, shown) => invoke("set_sub_tabs", { key, shown }),
