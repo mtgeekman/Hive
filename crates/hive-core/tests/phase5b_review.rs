@@ -37,6 +37,8 @@ fn target(session: &str, cwd: &Path) -> Target {
         project: None,
         local: None,
         local_env: Default::default(),
+        tools: None,
+        agent_of: None,
     }
 }
 

@@ -15,6 +15,8 @@ use super::{
     Call, Command, ContextBreakdown, EngineConfig, PlanUsage, PreviewCall, Process, Proposed,
     Refusal, Shared, SiteAnswer, Start, Target, Update, spawn_options,
 };
+use crate::agent_runs::{self, AgentMode, AgentRunCall};
+use crate::host_server::Outcome;
 use crate::live::{self, Live, Whereabouts};
 use crate::notes;
 use crate::project_tools;
@@ -37,6 +39,24 @@ struct Entry {
 enum Internal {
     /// The listing taken before resuming `session`.
     Checked { session: String, live: Live },
+}
+
+/// An agent a session started (item 264).
+struct Run {
+    /// The session that started it.
+    parent: String,
+    /// The parent's call waiting on the agent's reply, if one waits. The message it waits on was
+    /// sent first, so it is owed a result: the wait's reply has come once none is owed.
+    waiting: Option<Wait>,
+    /// The parent's `stop_agent` ended it.
+    stopped: bool,
+}
+
+/// A parent's agent call that waits on the agent's reply.
+struct Wait {
+    request_id: String,
+    id: serde_json::Value,
+    since: Instant,
 }
 
 struct Owner {
@@ -67,6 +87,12 @@ struct Owner {
     /// started with a project is served the project's tools on it.
     notes: Option<notes::Shared>,
     editors: Option<crate::claude_md::Editors>,
+    /// The local servers agents run on, as Settings keeps them (item 264).
+    local_servers: Vec<crate::local::LocalServer>,
+    /// The sessions whose agent starts go without a card (an agent card's Always allow).
+    agent_sessions: BTreeSet<String>,
+    /// The agents sessions started this run, by the agent's session id.
+    runs: HashMap<String, Run>,
 }
 
 pub(super) async fn run(
@@ -75,26 +101,7 @@ pub(super) async fn run(
     updates: mpsc::UnboundedSender<Update>,
     shared: Arc<Shared>,
 ) {
-    let (driver, mut events) = Driver::new();
-    let (internal, mut checks) = mpsc::unbounded_channel();
-    let mut owner = Owner {
-        config,
-        driver,
-        entries: HashMap::new(),
-        children: HashMap::new(),
-        retiring: HashMap::new(),
-        withdrawals: HashMap::new(),
-        updates,
-        shared,
-        internal,
-        revision: 0,
-        last_pool: Instant::now(),
-        open_sites: BTreeSet::new(),
-        artifacts: false,
-        subscription: false,
-        notes: None,
-        editors: None,
-    };
+    let (mut owner, mut events, mut checks) = Owner::new(config, updates, shared);
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -122,6 +129,41 @@ pub(super) async fn run(
 }
 
 impl Owner {
+    fn new(
+        config: EngineConfig,
+        updates: mpsc::UnboundedSender<Update>,
+        shared: Arc<Shared>,
+    ) -> (
+        Self,
+        mpsc::Receiver<ChildEvent>,
+        mpsc::UnboundedReceiver<Internal>,
+    ) {
+        let (driver, events) = Driver::new();
+        let (internal, checks) = mpsc::unbounded_channel();
+        let owner = Owner {
+            config,
+            driver,
+            entries: HashMap::new(),
+            children: HashMap::new(),
+            retiring: HashMap::new(),
+            withdrawals: HashMap::new(),
+            updates,
+            shared,
+            internal,
+            revision: 0,
+            last_pool: Instant::now(),
+            open_sites: BTreeSet::new(),
+            artifacts: false,
+            subscription: false,
+            notes: None,
+            editors: None,
+            local_servers: Vec::new(),
+            agent_sessions: BTreeSet::new(),
+            runs: HashMap::new(),
+        };
+        (owner, events, checks)
+    }
+
     fn command(&mut self, command: Command) -> Result<(), String> {
         let now = Instant::now();
         match command {
@@ -171,6 +213,29 @@ impl Owner {
                     entry.live.set_any_host(sessions.contains(session));
                 }
                 self.open_sites = sessions;
+                Ok(())
+            }
+            Command::AnswerAgent {
+                session,
+                request_id,
+                answer,
+            } => {
+                let effects = self.running(&session)?.answer_agent(&request_id, answer)?;
+                if answer == SiteAnswer::Always {
+                    self.agent_sessions.insert(session.clone());
+                }
+                self.apply(&session, effects);
+                Ok(())
+            }
+            Command::AgentSessions(sessions) => {
+                for (session, entry) in &mut self.entries {
+                    entry.live.any_agent = sessions.contains(session);
+                }
+                self.agent_sessions = sessions;
+                Ok(())
+            }
+            Command::LocalServers(servers) => {
+                self.local_servers = servers;
                 Ok(())
             }
             Command::Artifacts(on) => {
@@ -368,9 +433,11 @@ impl Owner {
     fn ensure(&mut self, target: Target, now: Instant) -> Result<(), String> {
         let session = target.session.clone();
         let open = self.open_sites.contains(&session);
+        let agents_allowed = self.agent_sessions.contains(&session);
         let entry = self.entries.entry(session.clone()).or_insert_with(|| {
             let mut live = LiveSession::new(&session, now);
             live.set_any_host(open);
+            live.any_agent = agents_allowed;
             Entry {
                 live,
                 child: None,
@@ -475,6 +542,9 @@ impl Owner {
         // until read.
         entry.live.state.effort = entry.target.effort.clone();
         entry.live.state.local = entry.target.local.clone();
+        // An agent may start or drive none of its own (item 264).
+        entry.live.is_agent = entry.target.agent_of.is_some();
+        entry.live.state.agent_of = entry.target.agent_of.clone();
         // The project's tools are served on the project's notes, once the store is here.
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
@@ -500,8 +570,14 @@ impl Owner {
         // The CLI's word on a withdrawal, told once the state it changed is published, so the
         // caller reads the message gone (as every call's state is published before its answer).
         let mut answers = Vec::new();
+        let mut runs = Vec::new();
         for effect in effects {
             match effect {
+                Effect::Run {
+                    request_id,
+                    id,
+                    call,
+                } => runs.push((request_id, id, call)),
                 Effect::Send(line) => match &entry.child {
                     Some(child) => {
                         if child.send(&line).is_err() {
@@ -559,6 +635,300 @@ impl Owner {
                 let _ = answer.send(cancelled);
             }
         }
+        for (request_id, id, call) in runs {
+            self.run_agent(session, request_id, id, call, Instant::now());
+        }
+    }
+
+    /// Answers `parent`'s agent call `request_id` (item 264).
+    fn answer_run(
+        &mut self,
+        parent: &str,
+        request_id: &str,
+        id: &serde_json::Value,
+        outcome: Outcome,
+    ) {
+        let answer = LiveSession::project_answer(request_id, id, &outcome);
+        self.apply(parent, vec![answer]);
+    }
+
+    /// Runs `parent`'s agent call (item 264): allowed by its card, or one that starts nothing.
+    fn run_agent(
+        &mut self,
+        parent: &str,
+        request_id: String,
+        id: serde_json::Value,
+        call: AgentRunCall,
+        now: Instant,
+    ) {
+        let outcome = match call {
+            AgentRunCall::ListModels => Ok(agent_runs::models_text(&self.local_servers)),
+            AgentRunCall::Start {
+                model,
+                task,
+                mode,
+                cwd,
+                wait,
+            } => match self.start_agent(parent, &model, task, mode, cwd.as_deref(), now) {
+                Ok(agent) if wait => {
+                    self.wait_on(&agent, request_id, id, now);
+                    return;
+                }
+                Ok(agent) => {
+                    let server = self.local_servers.iter().find(|s| s.id == model);
+                    Ok(server.map_or_else(
+                        || format!("Agent {agent} started."),
+                        |s| agent_runs::started_text(&agent, s, mode),
+                    ))
+                }
+                Err(why) => Err(why),
+            },
+            AgentRunCall::Status { id: agent } => self.owned(parent, &agent).map(|()| {
+                let entry = self.entries.get(&agent);
+                let view = self.view_of(parent, &agent);
+                let reply = entry
+                    .and_then(|e| e.live.last_reply.as_ref())
+                    .map(|(r, _)| r.as_str());
+                let window = view
+                    .as_ref()
+                    .and_then(|v| self.local_servers.iter().find(|s| s.id == v.model))
+                    .map(|s| s.context);
+                let context = entry.and_then(|e| e.live.context).zip(window);
+                view.map_or_else(
+                    || format!("Agent {agent} is not known."),
+                    |v| agent_runs::status_text(&v, reply, context),
+                )
+            }),
+            AgentRunCall::Message {
+                id: agent,
+                text,
+                wait,
+            } => match self
+                .owned(parent, &agent)
+                .and_then(|()| self.message_agent(&agent, text, now))
+            {
+                Ok(()) if wait => {
+                    self.wait_on(&agent, request_id, id, now);
+                    return;
+                }
+                Ok(()) => Ok(format!(
+                    "Sent to agent {agent}. Read its reply with agent_status, or wait with message_agent's wait."
+                )),
+                Err(why) => Err(why),
+            },
+            AgentRunCall::Stop { id: agent } => self.owned(parent, &agent).map(|()| {
+                if let Some(run) = self.runs.get_mut(&agent) {
+                    run.stopped = true;
+                }
+                self.stop(&agent, now);
+                self.settle_runs(now);
+                format!("Agent {agent} is stopped. Its tab stays for the user to read.")
+            }),
+        };
+        let outcome = match outcome {
+            Ok(text) => Outcome::Text(text),
+            Err(why) => Outcome::Error(why),
+        };
+        self.answer_run(parent, &request_id, &id, outcome);
+    }
+
+    /// Whether `parent` started `agent`: a session drives only its own agents.
+    fn owned(&self, parent: &str, agent: &str) -> Result<(), String> {
+        match self.runs.get(agent) {
+            Some(run) if run.parent == parent => Ok(()),
+            _ => Err(format!("This session started no agent {agent}.")),
+        }
+    }
+
+    /// The parent's view of `agent`, as its state lists it.
+    fn view_of(&self, parent: &str, agent: &str) -> Option<agent_runs::AgentRun> {
+        let entry = self.entries.get(parent)?;
+        entry
+            .live
+            .state
+            .agents
+            .iter()
+            .find(|a| a.session == agent)
+            .cloned()
+    }
+
+    /// Starts an agent for `parent` on local server `model` with `task` (item 264): a new session
+    /// in the parent's folder or one inside it, on the server's environment.
+    fn start_agent(
+        &mut self,
+        parent: &str,
+        model: &str,
+        task: String,
+        mode: AgentMode,
+        cwd: Option<&str>,
+        now: Instant,
+    ) -> Result<String, String> {
+        let server = self
+            .local_servers
+            .iter()
+            .find(|s| s.id == model)
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "No model {model} is kept in Hive's Settings: list_agent_models names them."
+                )
+            })?;
+        let (own, project) = {
+            let entry = self.entry(parent)?;
+            (entry.target.cwd.clone(), entry.target.project.clone())
+        };
+        let cwd = agent_runs::agent_folder(&own, cwd)?;
+        let key = hive_platform::read_key(&server.id)
+            .map_err(|e| format!("The key of {} could not be read: {e}", server.name))?;
+        let agent = agent_runs::new_session_id();
+        let target = Target {
+            session: agent.clone(),
+            cwd,
+            start: Start::New,
+            model: Some(server.model.clone()),
+            effort: None,
+            mode: mode.permission_mode().map(str::to_owned),
+            resume_unknown: false,
+            project,
+            local: Some(server.id.clone()),
+            local_env: crate::local::LocalEnv::for_server(&server, key),
+            tools: mode.tools().map(str::to_owned),
+            agent_of: Some(parent.to_owned()),
+        };
+        self.ensure(target, now)?;
+        let message = super::Outgoing {
+            uuid: agent_runs::new_session_id(),
+            text: task.clone(),
+            attachments: Vec::new(),
+        };
+        let effects = self.entry(&agent)?.live.prompt(message.input(), now);
+        self.apply(&agent, effects);
+        self.runs.insert(
+            agent.clone(),
+            Run {
+                parent: parent.to_owned(),
+                waiting: None,
+                stopped: false,
+            },
+        );
+        let entry = self.entry(parent)?;
+        entry.live.state.agents.push(agent_runs::AgentRun {
+            session: agent.clone(),
+            model: server.id.clone(),
+            mode,
+            task: agent_runs::cut(&task, agent_runs::TASK_PREVIEW_CHARS),
+            started_ms: now_ms(),
+            state: "running".into(),
+        });
+        entry.live.changed = true;
+        let _ = self.updates.send(Update::LocalSession {
+            session: agent.clone(),
+            server: server.id,
+        });
+        Ok(agent)
+    }
+
+    /// Sends `agent` another message, starting its process again if it ended (a resume).
+    fn message_agent(&mut self, agent: &str, text: String, now: Instant) -> Result<(), String> {
+        let (asleep, mut target) = {
+            let entry = self.entry(agent)?;
+            let asleep = entry.child.is_none() && entry.live.state.process != Process::Starting;
+            (asleep, entry.target.clone())
+        };
+        if asleep {
+            target.start = Start::Resume;
+            self.ensure(target, now)?;
+        }
+        if let Some(run) = self.runs.get_mut(agent) {
+            run.stopped = false;
+        }
+        let message = super::Outgoing {
+            uuid: agent_runs::new_session_id(),
+            text,
+            attachments: Vec::new(),
+        };
+        let effects = self.entry(agent)?.live.prompt(message.input(), now);
+        self.apply(agent, effects);
+        Ok(())
+    }
+
+    /// Holds `request_id` until `agent`'s reply, for at most [`agent_runs::WAIT_MAX`].
+    fn wait_on(&mut self, agent: &str, request_id: String, id: serde_json::Value, now: Instant) {
+        if let Some(run) = self.runs.get_mut(agent) {
+            run.waiting = Some(Wait {
+                request_id,
+                id,
+                since: now,
+            });
+        }
+        self.settle_runs(now);
+    }
+
+    /// Each agent's state on its parent's list, and each wait whose reply came, whose agent ended
+    /// or whose time ran out answered (item 264).
+    fn settle_runs(&mut self, now: Instant) {
+        let mut answers = Vec::new();
+        let mut views = Vec::new();
+        for (agent, run) in &mut self.runs {
+            let Some(entry) = self.entries.get(agent) else {
+                continue;
+            };
+            let live = &entry.live;
+            let busy = live.turn_owed();
+            let alive = entry.child.is_some() || live.state.process == Process::Starting;
+            let failed = live.last_reply.as_ref().is_some_and(|(_, failed)| *failed);
+            let state = if run.stopped {
+                "stopped"
+            } else if live.state.needs_you() {
+                "waiting"
+            } else if busy && alive {
+                "running"
+            } else if failed {
+                "failed"
+            } else {
+                "done"
+            };
+            views.push((run.parent.clone(), agent.clone(), state));
+            let Some(wait) = &run.waiting else {
+                continue;
+            };
+            let replied = !busy;
+            let reply = live.last_reply.as_ref();
+            let text = if replied {
+                Some(agent_runs::reply_text(
+                    agent,
+                    reply.map(|(r, _)| r.as_str()),
+                    failed,
+                ))
+            } else if run.stopped || !alive {
+                Some(format!("Agent {agent} ended before it replied."))
+            } else if now.saturating_duration_since(wait.since) >= agent_runs::WAIT_MAX {
+                Some(agent_runs::still_running_text(agent))
+            } else {
+                None
+            };
+            if let Some(text) = text {
+                let wait = run.waiting.take().expect("waits");
+                answers.push((run.parent.clone(), wait, text));
+            }
+        }
+        for (parent, agent, state) in views {
+            if let Some(entry) = self.entries.get_mut(&parent)
+                && let Some(view) = entry
+                    .live
+                    .state
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.session == agent)
+                && view.state != state
+            {
+                view.state = state.to_owned();
+                entry.live.changed = true;
+            }
+        }
+        for (parent, wait, text) in answers {
+            self.answer_run(&parent, &wait.request_id, &wait.id, Outcome::Text(text));
+        }
     }
 
     fn child_event(&mut self, event: ChildEvent) {
@@ -602,6 +972,9 @@ impl Owner {
             }
             ChildEventKind::Repaired(_) => {}
         }
+        if !self.runs.is_empty() {
+            self.settle_runs(now);
+        }
     }
 
     /// Ends the session's process, or calls off a start still being checked.
@@ -640,6 +1013,9 @@ impl Owner {
         if now.saturating_duration_since(self.last_pool) >= POOL_EVERY {
             self.pool(now);
         }
+        if !self.runs.is_empty() {
+            self.settle_runs(now);
+        }
     }
 
     fn pool(&mut self, now: Instant) {
@@ -671,5 +1047,315 @@ impl Owner {
                 .insert(state.session.clone(), state.clone());
             let _ = self.updates.send(Update::State(Box::new(state)));
         }
+    }
+}
+
+/// Phase 7b.27, item 264, in the owner: a session's agent calls once allowed. The agent runs on
+/// fake-claude replaying p10 (2.1.322); the parent session runs no process, so its answers wait in
+/// its held lines, where the tests read them.
+#[cfg(test)]
+mod agent_tests {
+    use super::*;
+    use crate::local::LocalServer;
+    use serde_json::{Value, json};
+
+    fn fake_claude() -> std::path::PathBuf {
+        let deps = std::env::current_exe().unwrap();
+        let dir = deps.parent().unwrap().parent().unwrap();
+        dir.join(format!("fake-claude{}", std::env::consts::EXE_SUFFIX))
+    }
+
+    fn server() -> LocalServer {
+        LocalServer {
+            id: format!("hive-test-agent-{}", std::process::id()),
+            name: "Test server".into(),
+            url: "http://localhost:9".into(),
+            model: "qwen3-coder".into(),
+            context: 65_536,
+        }
+    }
+
+    struct Rig {
+        owner: Owner,
+        events: mpsc::Receiver<ChildEvent>,
+        _checks: mpsc::UnboundedReceiver<Internal>,
+        _updates: mpsc::UnboundedReceiver<Update>,
+        tmp: tempfile::TempDir,
+    }
+
+    fn rig() -> Rig {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/cli-2.1.322/stream/p10.jsonl");
+        let mut config = EngineConfig::new(fake_claude().into());
+        config.check_before_resume = false;
+        config.customize = Some(Arc::new(move |_: &Target, options| {
+            options.env.push((
+                "FAKE_CLAUDE_FIXTURE".into(),
+                fixture.clone().into_os_string(),
+            ));
+        }));
+        let (updates, updates_rx) = mpsc::unbounded_channel();
+        let (mut owner, events, checks) = Owner::new(config, updates, Arc::new(Shared::default()));
+        owner.local_servers = vec![server()];
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = Target {
+            session: "parent".into(),
+            cwd: tmp.path().to_string_lossy().into_owned(),
+            start: Start::Resume,
+            model: None,
+            effort: None,
+            mode: None,
+            resume_unknown: false,
+            project: Some("p".into()),
+            local: None,
+            local_env: Default::default(),
+            tools: None,
+            agent_of: None,
+        };
+        owner.entries.insert(
+            "parent".into(),
+            Entry {
+                live: LiveSession::new("parent", Instant::now()),
+                child: None,
+                target: parent,
+                held: Vec::new(),
+            },
+        );
+        Rig {
+            owner,
+            events,
+            _checks: checks,
+            _updates: updates_rx,
+            tmp,
+        }
+    }
+
+    impl Rig {
+        fn call(&mut self, request_id: &str, call: AgentRunCall) {
+            self.owner
+                .run_agent("parent", request_id.into(), json!(7), call, Instant::now());
+        }
+
+        /// The text of the parent's answer to `request_id`, once one is held.
+        fn answer(&self, request_id: &str) -> Option<String> {
+            self.owner.entries["parent"].held.iter().find_map(|line| {
+                let v = line.to_value();
+                (v["response"]["request_id"] == request_id).then(|| {
+                    let result: &Value = &v["response"]["response"]["mcp_response"]["result"];
+                    result["content"][0]["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+            })
+        }
+
+        /// Runs the agents' events until `request_id` is answered.
+        async fn until_answered(&mut self, request_id: &str) -> String {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            loop {
+                if let Some(text) = self.answer(request_id) {
+                    return text;
+                }
+                let event = tokio::time::timeout_at(deadline, self.events.recv())
+                    .await
+                    .expect("timed out")
+                    .expect("the driver runs");
+                self.owner.child_event(event);
+            }
+        }
+
+        fn start(&self, wait: bool) -> AgentRunCall {
+            AgentRunCall::Start {
+                model: server().id,
+                task: "hello".into(),
+                mode: AgentMode::ReadOnly,
+                cwd: None,
+                wait,
+            }
+        }
+
+        fn agent(&self) -> String {
+            self.owner.entries["parent"].live.state.agents[0]
+                .session
+                .clone()
+        }
+    }
+
+    #[test]
+    fn the_models_are_the_kept_servers() {
+        let mut r = rig();
+        r.call("m1", AgentRunCall::ListModels);
+        let text = r.answer("m1").unwrap();
+        assert!(
+            text.contains(&server().id) && text.contains("qwen3-coder"),
+            "{text}"
+        );
+        r.owner.local_servers.clear();
+        r.call("m2", AgentRunCall::ListModels);
+        assert!(r.answer("m2").unwrap().contains("no model server"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_start_runs_a_read_only_session_on_the_server_listed_on_its_parent() {
+        let mut r = rig();
+        r.call("s1", r.start(false));
+        let text = r.answer("s1").unwrap();
+        let agent = r.agent();
+        assert!(
+            text.contains(&agent) && text.contains("read only"),
+            "{text}"
+        );
+        let entry = &r.owner.entries[&agent];
+        assert_eq!(entry.target.start, Start::New);
+        assert_eq!(entry.target.tools.as_deref(), Some("Read,Glob,Grep"));
+        assert_eq!(entry.target.local.as_deref(), Some(server().id.as_str()));
+        assert_eq!(entry.target.model.as_deref(), Some("qwen3-coder"));
+        assert_eq!(entry.target.agent_of.as_deref(), Some("parent"));
+        assert_eq!(entry.target.cwd, r.tmp.path().to_string_lossy());
+        assert!(entry.live.is_agent, "an agent starts none of its own");
+        assert!(
+            spawn_options(&r.owner.config, &entry.target, false, false)
+                .args()
+                .windows(2)
+                .any(|w| w == ["--tools", "Read,Glob,Grep"]),
+        );
+        let listed = &r.owner.entries["parent"].live.state.agents[0];
+        assert_eq!(
+            (listed.model.as_str(), listed.state.as_str()),
+            (server().id.as_str(), "running")
+        );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_start_that_waits_answers_with_the_agents_reply_and_status_reads_it() {
+        let mut r = rig();
+        r.call("s1", r.start(true));
+        assert_eq!(r.answer("s1"), None, "it waits");
+        let text = r.until_answered("s1").await;
+        assert!(text.contains("replied"), "{text}");
+        let agent = r.agent();
+        r.call("st", AgentRunCall::Status { id: agent.clone() });
+        let status = r.answer("st").unwrap();
+        assert!(status.contains("done"), "{status}");
+        assert!(
+            status.contains("of 65536 tokens"),
+            "the context against the window: {status}"
+        );
+        assert_eq!(r.owner.entries["parent"].live.state.agents[0].state, "done");
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_message_goes_on_in_the_same_conversation_and_its_wait_takes_the_next_reply() {
+        let mut r = rig();
+        r.call("s1", r.start(true));
+        r.until_answered("s1").await;
+        let agent = r.agent();
+        let first = r.owner.entries[&agent].live.state.turns;
+        r.call(
+            "m1",
+            AgentRunCall::Message {
+                id: agent.clone(),
+                text: "again".into(),
+                wait: true,
+            },
+        );
+        assert_eq!(
+            r.answer("m1"),
+            None,
+            "it waits for the turn the message starts"
+        );
+        let text = r.until_answered("m1").await;
+        assert!(text.contains("replied"), "{text}");
+        assert_eq!(
+            r.owner.entries[&agent].live.state.turns,
+            first + 1,
+            "the next reply's turn"
+        );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_drives_only_its_own_agents_and_a_stop_ends_one() {
+        let mut r = rig();
+        r.call(
+            "x",
+            AgentRunCall::Status {
+                id: "someone-else".into(),
+            },
+        );
+        assert!(r.answer("x").unwrap().contains("started no agent"));
+        // Another session's agent is not this one's to drive.
+        r.owner.runs.insert(
+            "theirs".into(),
+            Run {
+                parent: "other".into(),
+                waiting: None,
+                stopped: false,
+            },
+        );
+        r.call(
+            "y",
+            AgentRunCall::Stop {
+                id: "theirs".into(),
+            },
+        );
+        assert!(r.answer("y").unwrap().contains("started no agent"));
+        r.call("s1", r.start(false));
+        let agent = r.agent();
+        r.call("st", AgentRunCall::Stop { id: agent.clone() });
+        assert!(r.answer("st").unwrap().contains("stopped"));
+        assert!(r.owner.entries[&agent].child.is_none());
+        assert_eq!(
+            r.owner.entries["parent"].live.state.agents[0].state,
+            "stopped"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_start_on_a_server_not_kept_or_outside_the_folder_is_refused() {
+        let mut r = rig();
+        r.call(
+            "s1",
+            AgentRunCall::Start {
+                model: "gone".into(),
+                task: "t".into(),
+                mode: AgentMode::ReadOnly,
+                cwd: None,
+                wait: false,
+            },
+        );
+        assert!(r.answer("s1").unwrap().contains("No model gone"));
+        let outside = tempfile::tempdir().unwrap();
+        r.call(
+            "s2",
+            AgentRunCall::Start {
+                model: server().id,
+                task: "t".into(),
+                mode: AgentMode::ReadOnly,
+                cwd: Some(outside.path().to_string_lossy().into_owned()),
+                wait: false,
+            },
+        );
+        assert!(r.answer("s2").unwrap().contains("inside it"));
+        assert!(r.owner.entries["parent"].live.state.agents.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wait_past_the_cap_answers_that_the_agent_still_runs() {
+        let mut r = rig();
+        r.call("s1", r.start(false));
+        let agent = r.agent();
+        // Not pumped, the agent still owes its first reply.
+        r.owner
+            .wait_on(&agent, "w1".into(), json!(8), Instant::now());
+        assert_eq!(r.answer("w1"), None, "it waits");
+        let later = Instant::now() + agent_runs::WAIT_MAX + Duration::from_secs(1);
+        r.owner.settle_runs(later);
+        let text = r.answer("w1").unwrap();
+        assert!(text.contains("still running"), "{text}");
+        r.owner.stop(&agent, Instant::now());
     }
 }

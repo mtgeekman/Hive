@@ -20,6 +20,7 @@ use super::{
 };
 use std::path::Path;
 
+use crate::agent_runs::{self, AgentCard, AgentRunCall};
 use crate::claude_md::{self, Asked};
 use crate::host_server;
 use crate::notes;
@@ -60,6 +61,12 @@ pub(super) enum Effect {
     Withdrawn {
         message: String,
         cancelled: Result<bool, String>,
+    },
+    /// An agent tool call for the owner to run (item 264): allowed, or one that starts nothing.
+    Run {
+        request_id: String,
+        id: Value,
+        call: AgentRunCall,
     },
     /// A preview tool call for the shell to run (Phase 7b.6), on a page on one of `hosts` only.
     Preview {
@@ -137,6 +144,17 @@ pub(super) struct LiveSession {
     /// any host but a closed site. The session's, kept in Hive's settings and set by the owner, so a process's end
     /// leaves it.
     pub any_host: bool,
+    /// The user chose Always allow on an agent card for this session (item 264): its agent starts
+    /// go without asking. The session's, kept in Hive's settings and set by the owner.
+    pub any_agent: bool,
+    /// This session is an agent another started: it may start or drive none (item 264).
+    pub is_agent: bool,
+    /// Agent starts waiting on a card, by request id: the JSON-RPC id and the call.
+    agent_waiting: HashMap<String, (Value, AgentRunCall)>,
+    /// The last turn's reply as the CLI's result gave it, and whether the turn failed.
+    pub last_reply: Option<(String, bool)>,
+    /// The context the last reply's request sent, in tokens.
+    pub context: Option<u64>,
     /// The project whose notes the project's tools read and propose, and the store they are kept
     /// in (Phase 7b.7): set by the owner before each start; with none, those tools are not served.
     pub notes_at: Option<(String, notes::Shared)>,
@@ -184,6 +202,11 @@ impl LiveSession {
             allowed_hosts: HashSet::new(),
             own_files: None,
             any_host: false,
+            any_agent: false,
+            is_agent: false,
+            agent_waiting: HashMap::new(),
+            last_reply: None,
+            context: None,
             notes_at: None,
             claude_md_at: None,
             highlight_read: None,
@@ -193,6 +216,12 @@ impl LiveSession {
 
     pub fn working(&self) -> bool {
         matches!(self.state.turn, Turn::Working { .. })
+    }
+
+    /// A turn runs, or a result is owed for a message sent: an agent's reply has not come yet.
+    /// Unlike [`LiveSession::owes_a_turn`] it leaves out a prompt kept only until its line lands.
+    pub fn turn_owed(&self) -> bool {
+        self.working() || self.results_owed > 0
     }
 
     /// A turn runs, or a message was sent whose turn has not ended (or begun) yet.
@@ -626,6 +655,11 @@ impl LiveSession {
                 effects.extend(self.stream(line.event).map(Effect::Text));
             }
             Event::Assistant(line) => {
+                if line.parent_tool_use_id.is_none()
+                    && let Some(usage) = &line.message.usage
+                {
+                    self.context = Some(usage.context());
+                }
                 if let Some(error) = line.error {
                     self.state.notice = Some(format!("The model's reply failed: {error}"));
                     self.changed = true;
@@ -642,6 +676,10 @@ impl LiveSession {
                 if let Some(total) = result.total_cost_usd {
                     self.state.spend_usd = total;
                 }
+                self.last_reply = Some((
+                    result.result.unwrap_or_default(),
+                    result.is_error == Some(true),
+                ));
             }
             _ => {}
         }
@@ -696,6 +734,8 @@ impl LiveSession {
             .any(|j| j.state == "started" && self.background.contains(&j.task_id));
         if !agents_run {
             self.state.sites.clear();
+            self.state.agent_cards.clear();
+            self.agent_waiting.clear();
             self.site_waiting.clear();
             self.leave_checks.clear();
             self.state.proposals.clear();
@@ -1040,6 +1080,15 @@ impl LiveSession {
         let (id, tool) = match project_tools::handle(message) {
             project_tools::Handled::Reply(value) => return vec![reply(value)],
             project_tools::Handled::Cancelled { reply: value, id } => {
+                let starts = self.agent_waiting.len();
+                self.agent_waiting.retain(|_, (waiting, _)| *waiting != id);
+                if self.agent_waiting.len() != starts {
+                    let waiting = &self.agent_waiting;
+                    self.state
+                        .agent_cards
+                        .retain(|card| waiting.contains_key(&card.request_id));
+                    self.changed = true;
+                }
                 let before = self.proposing.len();
                 self.proposing.retain(|_, waiting| *waiting != id);
                 if self.proposing.len() != before {
@@ -1053,6 +1102,10 @@ impl LiveSession {
             }
             project_tools::Handled::Call { id, tool } => (id, tool),
         };
+        let tool = match tool {
+            ProjectTool::Run(call) => return self.agent_run(request_id, id, call),
+            other => other,
+        };
         let Some((project, store)) = &self.notes_at else {
             let none = Outcome::Error("Hive serves no notes to this session.".into());
             return vec![reply(host_server::result(&id, &none))];
@@ -1061,6 +1114,10 @@ impl LiveSession {
         let project = project.clone();
         let (summary, tool) = tool.summarized();
         let change = match tool {
+            ProjectTool::Run(_) => {
+                let misplaced = Outcome::Error("An agent call reached the notes.".into());
+                return vec![reply(host_server::result(&id, &misplaced))];
+            }
             ProjectTool::Summarized { .. } => {
                 let nested = Outcome::Error("A summary came inside a summary.".into());
                 return vec![reply(host_server::result(&id, &nested))];
@@ -1447,6 +1504,75 @@ impl LiveSession {
             .collect())
     }
 
+    /// An agent tool call (item 264): an agent may make none; a start waits on the session's card
+    /// unless the user allowed the session always; the rest go to the owner.
+    fn agent_run(&mut self, request_id: &str, id: Value, call: AgentRunCall) -> Vec<Effect> {
+        if self.is_agent {
+            let none = Outcome::Error("An agent cannot start or drive agents of its own.".into());
+            return vec![Self::project_answer(request_id, &id, &none)];
+        }
+        if call.starts() && !self.any_agent {
+            if let AgentRunCall::Start {
+                model, task, mode, ..
+            } = &call
+            {
+                self.state.agent_cards.push(AgentCard {
+                    request_id: request_id.to_owned(),
+                    model: model.clone(),
+                    mode: *mode,
+                    task: agent_runs::cut(task, agent_runs::TASK_PREVIEW_CHARS),
+                });
+            }
+            self.agent_waiting.insert(request_id.to_owned(), (id, call));
+            self.changed = true;
+            return Vec::new();
+        }
+        vec![Effect::Run {
+            request_id: request_id.to_owned(),
+            id,
+            call,
+        }]
+    }
+
+    /// The user's word on an agent card (item 264): Deny refuses that start; Allow lets it go;
+    /// Always allow lets it and every start waiting or to come in this session go.
+    pub fn answer_agent(
+        &mut self,
+        request_id: &str,
+        answer: SiteAnswer,
+    ) -> Result<Vec<Effect>, String> {
+        let (id, call) = self
+            .agent_waiting
+            .remove(request_id)
+            .ok_or("No agent card waits under that id: the call may have ended.")?;
+        self.state
+            .agent_cards
+            .retain(|c| c.request_id != request_id);
+        self.changed = true;
+        let run = |request_id: String, id: Value, call: AgentRunCall| Effect::Run {
+            request_id,
+            id,
+            call,
+        };
+        match answer {
+            SiteAnswer::Deny => {
+                let why =
+                    Outcome::Error("The user did not allow this session to start an agent.".into());
+                Ok(vec![Self::project_answer(request_id, &id, &why)])
+            }
+            SiteAnswer::Allow => Ok(vec![run(request_id.to_owned(), id, call)]),
+            SiteAnswer::Always => {
+                self.any_agent = true;
+                let mut out = vec![run(request_id.to_owned(), id, call)];
+                for (other, (id, call)) in std::mem::take(&mut self.agent_waiting) {
+                    out.push(run(other, id, call));
+                }
+                self.state.agent_cards.clear();
+                Ok(out)
+            }
+        }
+    }
+
     /// What a request asks the user, when it is AskUserQuestion's (or carries questions and
     /// needs the user): its questions, or none when they cannot be read, and then the request
     /// shows as a permission card with a notice. Another tool that needs the user (a plan to
@@ -1785,6 +1911,8 @@ impl LiveSession {
         // The preview calls, site cards and proposals were the process's; the hosts allowed were
         // for its run.
         self.state.sites.clear();
+        self.state.agent_cards.clear();
+        self.agent_waiting.clear();
         self.previewing.clear();
         self.page_calls.clear();
         self.leave_checks.clear();

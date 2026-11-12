@@ -49,6 +49,8 @@ fn target(session: &str, start: Start) -> Target {
         project: None,
         local: None,
         local_env: Default::default(),
+        tools: None,
+        agent_of: None,
     }
 }
 

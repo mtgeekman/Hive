@@ -40,6 +40,8 @@ mod phase7b22_tests;
 #[cfg(test)]
 mod phase7b23_tests;
 #[cfg(test)]
+mod phase7b27_tests;
+#[cfg(test)]
 mod phase7b2_tests;
 #[cfg(test)]
 mod phase7b3_review_tests;
@@ -189,6 +191,15 @@ pub struct Target {
     #[serde(skip_deserializing)]
     #[ts(skip)]
     pub local_env: crate::local::LocalEnv,
+    /// The tools an agent starts with (`--tools`; item 264); `None` for every tool. Only the
+    /// engine sets it, never the UI.
+    #[serde(skip_deserializing)]
+    #[ts(skip)]
+    pub tools: Option<String>,
+    /// For an agent: the session that started it (item 264). Only the engine sets it.
+    #[serde(skip_deserializing)]
+    #[ts(skip)]
+    pub agent_of: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
@@ -389,6 +400,12 @@ pub struct LiveState {
     /// Changes the session proposed to its project's notes (Phase 7b.7, item 43), waiting for the
     /// user's Accept or Decline.
     pub proposals: Vec<ProposalCard>,
+    /// Agents the session asked to start on another model, waiting on the user's card (item 264).
+    pub agent_cards: Vec<crate::agent_runs::AgentCard>,
+    /// The agents the session started this run, oldest first (item 264).
+    pub agents: Vec<crate::agent_runs::AgentRun>,
+    /// For an agent another session started: that session's id (item 264).
+    pub agent_of: Option<String>,
 }
 
 /// A session asked the preview pane to open a page on a host that is not this machine's: the
@@ -566,12 +583,18 @@ impl LiveState {
             remote: None,
             sites: Vec::new(),
             proposals: Vec::new(),
+            agent_cards: Vec::new(),
+            agents: Vec::new(),
+            agent_of: None,
         }
     }
 
     /// Waiting on the user: a permission card, a site card or a proposal is open.
     pub fn needs_you(&self) -> bool {
-        !self.cards.is_empty() || !self.sites.is_empty() || !self.proposals.is_empty()
+        !self.cards.is_empty()
+            || !self.sites.is_empty()
+            || !self.proposals.is_empty()
+            || !self.agent_cards.is_empty()
     }
 }
 
@@ -813,6 +836,9 @@ pub struct CommandChoice {
 pub enum Update {
     /// A session's live state changed.
     State(Box<LiveState>),
+    /// An agent started on a local server (item 264): the shell records it, as a local session
+    /// started from the picker is.
+    LocalSession { session: String, server: String },
     /// Text streamed in.
     Text(TextDelta),
     /// The session's transcript has probably grown: read it.
@@ -1081,6 +1107,16 @@ enum Command {
     /// The sessions whose preview may open any host but a closed site, as Hive's settings hold
     /// them.
     OpenSites(BTreeSet<String>),
+    /// The user's word on an agent card (item 264).
+    AnswerAgent {
+        session: String,
+        request_id: String,
+        answer: SiteAnswer,
+    },
+    /// The sessions whose agent starts go without a card, as Hive's settings hold them.
+    AgentSessions(BTreeSet<String>),
+    /// The local servers Settings keeps, which agents run on (item 264).
+    LocalServers(Vec<crate::local::LocalServer>),
     /// Whether a process started from now on may publish artifacts, as Hive's settings hold it.
     Artifacts(bool),
     /// Whether the CLI's sessions run on the claude.ai login, as the shell last read it.
@@ -1231,6 +1267,36 @@ impl Engine {
     /// allow), as Hive's settings hold them: given at the start and whenever the user changes one.
     pub async fn open_sites(&self, sessions: BTreeSet<String>) -> Result<(), String> {
         self.call(Command::OpenSites(sessions)).await
+    }
+
+    /// The user's word on an agent card (item 264): Allow, Always allow or Deny.
+    pub async fn answer_agent(
+        &self,
+        session: &str,
+        request_id: &str,
+        answer: SiteAnswer,
+    ) -> Result<(), String> {
+        self.call(Command::AnswerAgent {
+            session: session.to_owned(),
+            request_id: request_id.to_owned(),
+            answer,
+        })
+        .await
+    }
+
+    /// The sessions whose agent starts go without a card (an agent card's Always allow), as Hive's
+    /// settings hold them: given at the start and whenever one is added.
+    pub async fn agent_sessions(&self, sessions: BTreeSet<String>) -> Result<(), String> {
+        self.call(Command::AgentSessions(sessions)).await
+    }
+
+    /// The local servers agents may run on, as Settings keeps them: given at the start and
+    /// whenever the user saves or removes one.
+    pub async fn local_servers(
+        &self,
+        servers: Vec<crate::local::LocalServer>,
+    ) -> Result<(), String> {
+        self.call(Command::LocalServers(servers)).await
     }
 
     /// Whether a process started from now on may publish artifacts (Phase 7b.10, item 62), as
@@ -1421,6 +1487,11 @@ fn spawn_options(
             .iter()
             .map(|(name, value)| (name.into(), value.into())),
     );
+    if let Some(tools) = &target.tools {
+        options
+            .extra_args
+            .extend(["--tools".to_owned(), tools.clone()]);
+    }
     if let Some(customize) = &config.customize {
         customize(target, &mut options);
     }
@@ -1487,6 +1558,8 @@ mod tests {
             project: None,
             local: None,
             local_env: Default::default(),
+            tools: None,
+            agent_of: None,
         };
         let config = EngineConfig::new("claude".into());
         let tail = |t: &Target| {
@@ -1545,6 +1618,8 @@ mod tests {
             project: None,
             local: Some("qwen".into()),
             local_env: crate::local::LocalEnv::for_server(&server, Some("k".into())),
+            tools: None,
+            agent_of: None,
         };
         let config = EngineConfig::new("claude".into());
         let env = |t: &Target| {

@@ -5,7 +5,8 @@
 //! 44) needs nothing; a change to any is a proposal, which the user accepts or declines on a card
 //! in the chat (the engine's [`crate::engine::ProposalCard`]), and nothing is written before
 //! Accept. The server also carries the CLAUDE.md editor's tools (item 161) and the skills editor's
-//! (item 176), 21 in all, whose accepted changes go into an editor unsaved. This module is the
+//! (item 176), whose accepted changes go into an editor unsaved, and since item 264 the agent
+//! tools of [`crate::agent_runs`], which start agents on another model. This module is the
 //! server's words: its tools, each call's arguments read into a [`ProjectTool`], and what each
 //! answer tells the model; the engine runs the calls on the notes store it shares with the window
 //! state.
@@ -38,7 +39,9 @@ const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps
     start, possibly older, so read a part where that is enough. A change is a proposal too: \
     accepted, it goes into the editor unsaved, and only the user's Save writes the file. The skill \
     tools do the same for the files of the user's skills, each global, this project's or a \
-    plugin's: list_skills names them, and a plugin's are read-only.";
+    plugin's: list_skills names them, and a plugin's are read-only. The agent tools start an \
+    agent on another model the user keeps (list_agent_models), as a session of its own the user \
+    sees in Hive: the first start in a session asks the user on a card.";
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +50,8 @@ pub enum ProjectTool {
     Skill(SkillCall),
     /// A call on the agents (item 206).
     Agent(AgentCall),
+    /// A call on the agents this session starts on another model (item 264).
+    Run(crate::agent_runs::AgentRunCall),
     ReadNotes,
     /// The whole new text of the notes.
     ProposeNotes {
@@ -142,6 +147,9 @@ pub fn handle(message: &Value) -> Handled {
 /// Reads a call's arguments, or says what is wrong with them. A proposal is checked as the notes
 /// panel checks the user's own change, so one the store would refuse never reaches a card.
 fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
+    if let Some(call) = crate::agent_runs::read(name, args) {
+        return call.map(ProjectTool::Run);
+    }
     let text = |key: &str| {
         args.get(key)
             .and_then(Value::as_str)
@@ -733,6 +741,9 @@ fn tools() -> Value {
             required.push(json!("summary"));
         }
     }
+    if let Some(list) = all.as_array_mut() {
+        list.extend(crate::agent_runs::tools());
+    }
     all
 }
 
@@ -806,6 +817,12 @@ mod tests {
                 "list_agents",
                 "read_agent",
                 "propose_agent",
+                // The agent tools (item 264).
+                "list_agent_models",
+                "start_agent",
+                "agent_status",
+                "message_agent",
+                "stop_agent",
             ]
         );
     }

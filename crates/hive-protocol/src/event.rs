@@ -258,6 +258,28 @@ pub struct AssistantMessage {
     pub content: Vec<ContentBlock>,
     #[serde(default)]
     pub stop_reason: Option<String>,
+    /// The API's token counts for the request this reply answers (Phase 7b.27, item 264: an
+    /// agent's context); a shape that does not read is none, and counted.
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub usage: Option<MessageUsage>,
+}
+
+/// An assistant message's token counts: what its request sent is the context at that moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct MessageUsage {
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub cache_creation_input_tokens: u64,
+    #[serde(default)]
+    pub cache_read_input_tokens: u64,
+}
+
+impl MessageUsage {
+    /// The context the request sent: every input token, cached or not.
+    pub fn context(&self) -> u64 {
+        self.input_tokens + self.cache_creation_input_tokens + self.cache_read_input_tokens
+    }
 }
 
 /// A user line: tool results, interrupt markers, and Hive's own messages echoed back.

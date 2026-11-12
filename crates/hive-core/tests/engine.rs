@@ -205,6 +205,8 @@ impl Rig {
             project: None,
             local: None,
             local_env: Default::default(),
+            tools: None,
+            agent_of: None,
         }
     }
 
@@ -254,7 +256,8 @@ impl Rig {
                 Update::Notes { project, notes } => self.notes.push((project, notes)),
                 Update::ClaudeMdEdit { .. }
                 | Update::SkillEdit { .. }
-                | Update::AgentEdit { .. } => {}
+                | Update::AgentEdit { .. }
+                | Update::LocalSession { .. } => {}
                 Update::Grew { session } => {
                     let window = self.window.clone();
                     let id = session.clone();

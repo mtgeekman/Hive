@@ -1,0 +1,514 @@
+//! Agents a session starts on another model (Phase 7b.27, item 264; the spec's decision of
+//! 2026-11-11, option b). A session's own subagents run in its process and so on its login, so the
+//! Agent tool cannot name another server; these tools have Hive start the agent as a session of
+//! its own, on a local server Settings keeps (from 7b.30 also on a Codex model), in its own tab.
+//! The first start in each session asks on a card; Always allow lets the session's later starts go
+//! without asking. A session may status, message or stop only the agents it started, and an agent
+//! may start none. This module is the tools' words: their schemas, each call's arguments read
+//! into an [`AgentRunCall`], and what each answer tells the model; the engine's owner runs them.
+
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{Value, json};
+use ts_rs::TS;
+
+use crate::local::LocalServer;
+
+/// The longest a call with `wait` holds before it answers that the agent still runs. How long the
+/// CLI waits on a tool call of Hive's servers is not measured, so this stays well short of any
+/// likely limit (decided with the user 2026-11-11); `agent_status` reads the rest.
+pub const WAIT_MAX: Duration = Duration::from_secs(5 * 60);
+
+/// The most of an agent's reply an answer carries, in characters.
+pub const REPLY_MAX_CHARS: usize = 20_000;
+
+/// The most a task or a message may hold, in characters.
+pub const TASK_MAX_CHARS: usize = 50_000;
+
+/// What an agent may do (decided with the user 2026-11-11: read only by default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentMode {
+    /// Read, Glob and Grep.
+    ReadOnly,
+    /// Those, Edit and Write, with edits accepted without asking.
+    Edits,
+    /// Every tool, in the default mode: its permission cards show in its own tab.
+    Everything,
+}
+
+impl AgentMode {
+    /// The `--tools` list the agent starts with; `None` for every tool.
+    pub fn tools(self) -> Option<&'static str> {
+        match self {
+            AgentMode::ReadOnly => Some("Read,Glob,Grep"),
+            AgentMode::Edits => Some("Read,Glob,Grep,Edit,Write"),
+            AgentMode::Everything => None,
+        }
+    }
+
+    /// The permission mode the agent starts in.
+    pub fn permission_mode(self) -> Option<&'static str> {
+        match self {
+            AgentMode::Edits => Some("acceptEdits"),
+            _ => None,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            AgentMode::ReadOnly => "read only",
+            AgentMode::Edits => "edits",
+            AgentMode::Everything => "everything",
+        }
+    }
+}
+
+/// One call on the agent tools, its arguments read.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentRunCall {
+    ListModels,
+    Start {
+        /// A local server's id, as `list_agent_models` names it.
+        model: String,
+        task: String,
+        mode: AgentMode,
+        /// A folder at or below the session's own; `None` for the session's.
+        cwd: Option<String>,
+        wait: bool,
+    },
+    Status {
+        id: String,
+    },
+    Message {
+        id: String,
+        text: String,
+        wait: bool,
+    },
+    Stop {
+        id: String,
+    },
+}
+
+impl AgentRunCall {
+    /// Whether the call starts an agent, which the session's card asks about.
+    pub fn starts(&self) -> bool {
+        matches!(self, AgentRunCall::Start { .. })
+    }
+}
+
+/// An agent a session asked to start, waiting on the user's card (item 264).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCard {
+    pub request_id: String,
+    /// The local server's id the agent would run on.
+    pub model: String,
+    pub mode: AgentMode,
+    /// The task, cut to a preview.
+    pub task: String,
+}
+
+/// An agent a session started, as the session's state lists it (item 264).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRun {
+    /// The agent's own session id, its tab's.
+    pub session: String,
+    /// The local server's id it runs on.
+    pub model: String,
+    pub mode: AgentMode,
+    /// The task, cut to a preview.
+    pub task: String,
+    /// When it was started, in milliseconds since the epoch.
+    pub started_ms: u64,
+    /// `running`, `waiting` (on the user, in its tab), `done`, `failed` or `stopped`.
+    pub state: String,
+}
+
+/// The most of a task a card or a tab shows, in characters.
+pub const TASK_PREVIEW_CHARS: usize = 300;
+
+/// `text` cut to `max` characters, with an ellipsis when it was cut.
+pub fn cut(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}...", &text[..at]),
+        None => text.to_owned(),
+    }
+}
+
+/// A new session id for an agent: a version 4 UUID, as `--session-id` takes, its bits from std's
+/// randomly keyed hasher (no random number crate in core).
+pub fn new_session_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let half = |salt: u64| {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(salt);
+        h.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default(),
+        );
+        h.finish()
+    };
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&half(1).to_le_bytes());
+    bytes[8..].copy_from_slice(&half(2).to_le_bytes());
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}
+
+/// `cwd`, when it is the folder `own` or one inside it: where an agent may run.
+pub fn agent_folder(own: &str, cwd: Option<&str>) -> Result<String, String> {
+    let Some(cwd) = cwd else {
+        return Ok(own.to_owned());
+    };
+    let own_path = std::path::Path::new(own);
+    let asked = std::path::Path::new(cwd);
+    let asked = if asked.is_absolute() {
+        asked.to_path_buf()
+    } else {
+        own_path.join(asked)
+    };
+    let refused =
+        || format!("An agent runs in this session's folder, {own}, or one inside it; not {cwd}.");
+    let own_real = own_path.canonicalize().map_err(|_| refused())?;
+    let real = asked.canonicalize().map_err(|_| refused())?;
+    if !real.is_dir() || !real.starts_with(&own_real) {
+        return Err(refused());
+    }
+    Ok(asked.to_string_lossy().into_owned())
+}
+
+/// The call `name` with `args`, when it is one of the agent tools.
+pub fn read(name: &str, args: &Value) -> Option<Result<AgentRunCall, String>> {
+    let text = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| format!("{name} needs {key}, a string."))
+    };
+    let long = |key: &str| {
+        let given = text(key)?;
+        let chars = given.chars().count();
+        if chars > TASK_MAX_CHARS {
+            return Err(format!(
+                "A {key} is at most {TASK_MAX_CHARS} characters; this one has {chars}."
+            ));
+        }
+        Ok(given.to_owned())
+    };
+    let wait = || match args.get("wait") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(format!("{name}'s wait is true or false.")),
+    };
+    let call = match name {
+        "list_agent_models" => Ok(AgentRunCall::ListModels),
+        "start_agent" => (|| {
+            let mode = match args.get("mode").and_then(Value::as_str) {
+                None | Some("read_only") => AgentMode::ReadOnly,
+                Some("edits") => AgentMode::Edits,
+                Some("everything") => AgentMode::Everything,
+                Some(other) => {
+                    return Err(format!(
+                        "start_agent's mode is read_only, edits or everything, not {other}."
+                    ));
+                }
+            };
+            let cwd = match args.get("cwd") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(c)) if !c.trim().is_empty() => Some(c.trim().to_owned()),
+                Some(_) => return Err("start_agent's cwd is a folder's path.".into()),
+            };
+            Ok(AgentRunCall::Start {
+                model: text("model")?.to_owned(),
+                task: long("task")?,
+                mode,
+                cwd,
+                wait: wait()?,
+            })
+        })(),
+        "agent_status" => text("id").map(|id| AgentRunCall::Status { id: id.to_owned() }),
+        "message_agent" => (|| {
+            Ok(AgentRunCall::Message {
+                id: text("id")?.to_owned(),
+                text: long("text")?,
+                wait: wait()?,
+            })
+        })(),
+        "stop_agent" => text("id").map(|id| AgentRunCall::Stop { id: id.to_owned() }),
+        _ => return None,
+    };
+    Some(call)
+}
+
+/// The tools' schemas, for the project server's `tools/list`.
+pub fn tools() -> Vec<Value> {
+    let id =
+        json!({"type": "string", "description": "The agent's id, as start_agent answered it."});
+    let wait = json!({"type": "boolean", "description": "Wait for the agent's reply, for at most five minutes; without, the call answers at once and agent_status reads how it goes."});
+    vec![
+        json!({
+            "name": "list_agent_models",
+            "description": "What an agent can run on: the user's own model servers kept in Hive's Settings, each with its id, name, model and context window. Your own subagents run on your model; these run on another, as sessions of their own the user sees in Hive.",
+            "inputSchema": {"type": "object", "properties": {}},
+        }),
+        json!({
+            "name": "start_agent",
+            "description": "Start an agent on one of list_agent_models' models with a task, as a session of its own in this project, which the user sees in a tab. The first start in a session asks the user on a card. The agent knows nothing of this conversation: give it a self-contained task. Read only unless mode says otherwise.",
+            "inputSchema": {"type": "object", "properties": {
+                "model": {"type": "string", "description": "The id of a model list_agent_models gives."},
+                "task": {"type": "string", "description": "The whole task, self-contained."},
+                "mode": {"type": "string", "enum": ["read_only", "edits", "everything"], "description": "read_only (Read, Glob, Grep; the default), edits (also Edit and Write, accepted without asking) or everything (every tool; its permission requests ask the user in its tab)."},
+                "cwd": {"type": "string", "description": "The folder it runs in, at or below this session's; this session's by default."},
+                "wait": wait,
+            }, "required": ["model", "task"]},
+        }),
+        json!({
+            "name": "agent_status",
+            "description": "How an agent this session started stands: running, waiting on the user, done, failed or stopped; its last reply once a turn of it has ended; and its context used against its model's window.",
+            "inputSchema": {"type": "object", "properties": {"id": id}, "required": ["id"]},
+        }),
+        json!({
+            "name": "message_agent",
+            "description": "Send an agent this session started another message, in the same conversation: it keeps what it has read and done.",
+            "inputSchema": {"type": "object", "properties": {
+                "id": id,
+                "text": {"type": "string", "description": "The message."},
+                "wait": wait,
+            }, "required": ["id", "text"]},
+        }),
+        json!({
+            "name": "stop_agent",
+            "description": "End an agent this session started: its process stops, and its tab stays for the user to read.",
+            "inputSchema": {"type": "object", "properties": {"id": id}, "required": ["id"]},
+        }),
+    ]
+}
+
+/// What `list_agent_models` answers.
+pub fn models_text(servers: &[LocalServer]) -> String {
+    if servers.is_empty() {
+        return "The user keeps no model server in Hive's Settings, so no agent can start. They add one under Settings, Local models.".into();
+    }
+    let mut out = String::from("Models an agent can run on (id: name, model, context window):\n");
+    for s in servers {
+        out.push_str(&format!(
+            "- {}: {}, {}, {} tokens\n",
+            s.id, s.name, s.model, s.context
+        ));
+    }
+    out
+}
+
+/// What a start that does not wait answers.
+pub fn started_text(id: &str, server: &LocalServer, mode: AgentMode) -> String {
+    format!(
+        "Agent {id} started on {} ({}), {}. Read how it goes with agent_status, or wait on message_agent.",
+        server.name,
+        server.model,
+        mode.word()
+    )
+}
+
+/// What a wait that ran out answers.
+pub fn still_running_text(id: &str) -> String {
+    format!(
+        "Agent {id} is still running after {} minutes. Read its reply later with agent_status.",
+        WAIT_MAX.as_secs() / 60
+    )
+}
+
+/// An agent's reply as an answer carries it.
+pub fn reply_text(id: &str, reply: Option<&str>, failed: bool) -> String {
+    match (reply.map(str::trim).filter(|r| !r.is_empty()), failed) {
+        (Some(r), false) => format!("Agent {id} replied:\n\n{}", cut(r, REPLY_MAX_CHARS)),
+        (Some(r), true) => format!("Agent {id}'s turn failed:\n\n{}", cut(r, REPLY_MAX_CHARS)),
+        (None, _) => format!("Agent {id}'s turn ended with no reply."),
+    }
+}
+
+/// What `agent_status` answers.
+pub fn status_text(run: &AgentRun, reply: Option<&str>, context: Option<(u64, u32)>) -> String {
+    let mut out = format!(
+        "Agent {} on {} ({}): {}.",
+        run.session,
+        run.model,
+        run.mode.word(),
+        run.state
+    );
+    if let Some((used, window)) = context {
+        out.push_str(&format!(" Context: {used} of {window} tokens."));
+    }
+    if let Some(r) = reply.map(str::trim).filter(|r| !r.is_empty()) {
+        out.push_str(&format!(
+            "\n\nIts last reply:\n\n{}",
+            cut(r, REPLY_MAX_CHARS)
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_ok(name: &str, args: Value) -> AgentRunCall {
+        read(name, &args).expect("an agent tool").expect("read")
+    }
+
+    fn read_err(name: &str, args: Value) -> String {
+        read(name, &args).expect("an agent tool").unwrap_err()
+    }
+
+    #[test]
+    fn a_start_reads_read_only_in_the_sessions_folder_by_default() {
+        assert_eq!(
+            read_ok(
+                "start_agent",
+                json!({"model": " qwen ", "task": "Count the files."})
+            ),
+            AgentRunCall::Start {
+                model: "qwen".into(),
+                task: "Count the files.".into(),
+                mode: AgentMode::ReadOnly,
+                cwd: None,
+                wait: false,
+            }
+        );
+        let AgentRunCall::Start {
+            mode, cwd, wait, ..
+        } = read_ok(
+            "start_agent",
+            json!({"model": "q", "task": "t", "mode": "edits", "cwd": "E:/p/sub", "wait": true}),
+        )
+        else {
+            panic!("a start")
+        };
+        assert_eq!(
+            (mode, cwd.as_deref(), wait),
+            (AgentMode::Edits, Some("E:/p/sub"), true)
+        );
+    }
+
+    #[test]
+    fn a_call_with_bad_arguments_says_what_is_wrong() {
+        assert!(read_err("start_agent", json!({"task": "t"})).contains("needs model"));
+        assert!(
+            read_err("start_agent", json!({"model": "q", "task": "  "})).contains("needs task")
+        );
+        assert!(
+            read_err(
+                "start_agent",
+                json!({"model": "q", "task": "t", "mode": "root"})
+            )
+            .contains("not root")
+        );
+        assert!(
+            read_err(
+                "start_agent",
+                json!({"model": "q", "task": "t", "wait": "yes"})
+            )
+            .contains("true or false")
+        );
+        let long = "x".repeat(TASK_MAX_CHARS + 1);
+        assert!(read_err("message_agent", json!({"id": "a", "text": long})).contains("at most"));
+        assert!(read_err("stop_agent", json!({})).contains("needs id"));
+        assert!(
+            read("read_notes", &json!({})).is_none(),
+            "not an agent tool"
+        );
+    }
+
+    #[test]
+    fn each_mode_starts_with_its_tools_and_permission_mode() {
+        assert_eq!(AgentMode::ReadOnly.tools(), Some("Read,Glob,Grep"));
+        assert_eq!(AgentMode::ReadOnly.permission_mode(), None);
+        assert_eq!(AgentMode::Edits.tools(), Some("Read,Glob,Grep,Edit,Write"));
+        assert_eq!(AgentMode::Edits.permission_mode(), Some("acceptEdits"));
+        assert_eq!(AgentMode::Everything.tools(), None);
+        assert_eq!(AgentMode::Everything.permission_mode(), None);
+    }
+
+    #[test]
+    fn the_tools_are_listed_with_their_schemas() {
+        let names: Vec<String> = tools()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "list_agent_models",
+                "start_agent",
+                "agent_status",
+                "message_agent",
+                "stop_agent"
+            ]
+        );
+        for tool in tools() {
+            let name = tool["name"].as_str().unwrap();
+            assert!(read(name, &json!({})).is_some(), "{name} is read");
+        }
+    }
+
+    #[test]
+    fn a_new_session_id_is_a_version_4_uuid_and_new_each_time() {
+        let a = new_session_id();
+        let b = new_session_id();
+        assert_ne!(a, b);
+        let parts: Vec<&str> = a.split('-').collect();
+        assert_eq!(
+            parts.iter().map(|p| p.len()).collect::<Vec<_>>(),
+            [8, 4, 4, 4, 12]
+        );
+        assert!(parts[2].starts_with('4'), "{a}");
+        assert!(matches!(&parts[3][..1], "8" | "9" | "a" | "b"), "{a}");
+    }
+
+    #[test]
+    fn an_agent_runs_in_the_sessions_folder_or_one_inside_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let own = tmp.path().join("p");
+        std::fs::create_dir_all(own.join("sub")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("other")).unwrap();
+        let own_text = own.to_string_lossy().into_owned();
+        assert_eq!(agent_folder(&own_text, None).unwrap(), own_text);
+        assert!(agent_folder(&own_text, Some("sub")).is_ok());
+        assert!(agent_folder(&own_text, Some(&own.join("sub").to_string_lossy())).is_ok());
+        let other = tmp.path().join("other").to_string_lossy().into_owned();
+        assert!(
+            agent_folder(&own_text, Some(&other))
+                .unwrap_err()
+                .contains("inside it")
+        );
+        assert!(
+            agent_folder(&own_text, Some("../other")).is_err(),
+            "no way out by .."
+        );
+        assert!(agent_folder(&own_text, Some("missing")).is_err());
+    }
+
+    #[test]
+    fn a_reply_is_cut_and_an_empty_one_says_so() {
+        let long = "y".repeat(REPLY_MAX_CHARS + 50);
+        let said = reply_text("a1", Some(&long), false);
+        assert!(said.ends_with("..."), "cut");
+        assert!(reply_text("a1", Some("  "), false).contains("no reply"));
+        assert!(reply_text("a1", Some("401"), true).contains("failed"));
+        assert!(models_text(&[]).contains("no model server"));
+    }
+}

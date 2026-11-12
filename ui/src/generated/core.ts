@@ -627,6 +627,40 @@ model: string,
  */
 context: number, };
 
+export type AgentMode = "readOnly" | "edits" | "everything";
+
+export type AgentCard = { requestId: string, 
+/**
+ * The local server's id the agent would run on.
+ */
+model: string, mode: AgentMode, 
+/**
+ * The task, cut to a preview.
+ */
+task: string, };
+
+export type AgentRun = { 
+/**
+ * The agent's own session id, its tab's.
+ */
+session: string, 
+/**
+ * The local server's id it runs on.
+ */
+model: string, mode: AgentMode, 
+/**
+ * The task, cut to a preview.
+ */
+task: string, 
+/**
+ * When it was started, in milliseconds since the epoch.
+ */
+startedMs: number, 
+/**
+ * `running`, `waiting` (on the user, in its tab), `done`, `failed` or `stopped`.
+ */
+state: string, };
+
 export type LinkClick = "preview" | "browser";
 
 export type PreviewTabs = { 
@@ -1166,7 +1200,19 @@ sites: Array<SiteCard>,
  * Changes the session proposed to its project's notes (Phase 7b.7, item 43), waiting for the
  * user's Accept or Decline.
  */
-proposals: Array<ProposalCard>, };
+proposals: Array<ProposalCard>, 
+/**
+ * Agents the session asked to start on another model, waiting on the user's card (item 264).
+ */
+agentCards: Array<AgentCard>, 
+/**
+ * The agents the session started this run, oldest first (item 264).
+ */
+agents: Array<AgentRun>, 
+/**
+ * For an agent another session started: that session's id (item 264).
+ */
+agentOf: string | null, };
 
 export type Process = { "kind": "asleep" } | { "kind": "starting" } | { "kind": "live", pid: number, };
 
