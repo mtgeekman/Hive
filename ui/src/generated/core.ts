@@ -660,11 +660,9 @@ task: string,
 /**
  * When it was started, in milliseconds since the epoch.
  */
-startedMs: number, 
-/**
- * `running`, `waiting` (on the user, in its tab), `done`, `failed` or `stopped`.
- */
-state: string, };
+startedMs: number, state: AgentState, };
+
+export type AgentState = "running" | "waiting" | "done" | "failed" | "stopped";
 
 export type LinkClick = "preview" | "browser";
 

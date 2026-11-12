@@ -15,7 +15,7 @@ use super::{
     Call, Command, ContextBreakdown, EngineConfig, PlanUsage, PreviewCall, Process, Proposed,
     Refusal, Shared, SiteAnswer, Start, Target, Update, spawn_options,
 };
-use crate::agent_runs::{self, AgentMode, AgentRunCall};
+use crate::agent_runs::{self, AgentMode, AgentRunCall, AgentState};
 use crate::host_server::Outcome;
 use crate::live::{self, Live, Whereabouts};
 use crate::notes;
@@ -843,7 +843,7 @@ impl Owner {
             mode,
             task: agent_runs::cut(&task, agent_runs::TASK_PREVIEW_CHARS),
             started_ms: now_ms(),
-            state: "running".into(),
+            state: AgentState::Running,
         });
         entry.live.changed = true;
         let _ = self.updates.send(Update::LocalSession {
@@ -913,15 +913,15 @@ impl Owner {
             let alive = entry.child.is_some() || live.state.process == Process::Starting;
             let failed = live.last_reply.as_ref().is_some_and(|(_, failed)| *failed);
             let state = if run.stopped {
-                "stopped"
+                AgentState::Stopped
             } else if live.state.needs_you() {
-                "waiting"
+                AgentState::Waiting
             } else if busy && alive {
-                "running"
+                AgentState::Running
             } else if failed {
-                "failed"
+                AgentState::Failed
             } else {
-                "done"
+                AgentState::Done
             };
             views.push((run.parent.clone(), agent.clone(), state));
             let reply = live.last_reply.as_ref();
@@ -957,7 +957,7 @@ impl Owner {
                     .find(|a| a.session == agent)
                 && view.state != state
             {
-                view.state = state.to_owned();
+                view.state = state;
                 entry.live.changed = true;
             }
         }
@@ -1014,7 +1014,8 @@ impl Owner {
             }
             ChildEventKind::Repaired(_) => {}
         }
-        if !self.runs.is_empty() {
+        // Only an agent's own lines and end change how it stands (7b.27 review finding 7).
+        if self.runs.contains_key(&session) {
             self.settle_runs(now);
         }
     }
@@ -1056,7 +1057,8 @@ impl Owner {
         if now.saturating_duration_since(self.last_pool) >= POOL_EVERY {
             self.pool(now);
         }
-        if !self.runs.is_empty() {
+        // The tick settles only while a wait may run out of time.
+        if self.runs.values().any(|r| !r.waiting.is_empty()) {
             self.settle_runs(now);
         }
     }
@@ -1285,8 +1287,8 @@ mod agent_tests {
         );
         let listed = &r.owner.entries["parent"].live.state.agents[0];
         assert_eq!(
-            (listed.model.as_str(), listed.state.as_str()),
-            (server().id.as_str(), "running")
+            (listed.model.as_str(), listed.state),
+            (server().id.as_str(), AgentState::Running)
         );
         r.owner.stop(&agent, Instant::now());
     }
@@ -1306,7 +1308,10 @@ mod agent_tests {
             status.contains("of 65536 tokens"),
             "the context against the window: {status}"
         );
-        assert_eq!(r.owner.entries["parent"].live.state.agents[0].state, "done");
+        assert_eq!(
+            r.owner.entries["parent"].live.state.agents[0].state,
+            AgentState::Done
+        );
         r.owner.stop(&agent, Instant::now());
     }
 
@@ -1480,7 +1485,7 @@ mod agent_tests {
         assert!(r.owner.entries[&agent].child.is_none());
         assert_eq!(
             r.owner.entries["parent"].live.state.agents[0].state,
-            "stopped"
+            AgentState::Stopped
         );
     }
 

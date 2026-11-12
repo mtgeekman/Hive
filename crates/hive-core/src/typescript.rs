@@ -78,6 +78,7 @@ pub fn typescript() -> String {
         crate::agent_runs::AgentMode::decl(&cfg),
         crate::agent_runs::AgentCard::decl(&cfg),
         crate::agent_runs::AgentRun::decl(&cfg),
+        crate::agent_runs::AgentState::decl(&cfg),
         LinkClick::decl(&cfg),
         PreviewTabs::decl(&cfg),
         TabsView::decl(&cfg),

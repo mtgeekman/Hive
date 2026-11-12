@@ -110,6 +110,31 @@ pub struct AgentCard {
     pub task: String,
 }
 
+/// Where an agent stands, on its session's list (item 264).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentState {
+    Running,
+    /// On the user, in its tab: a permission card.
+    Waiting,
+    Done,
+    Failed,
+    /// Its session's `stop_agent` ended it.
+    Stopped,
+}
+
+impl AgentState {
+    pub fn word(self) -> &'static str {
+        match self {
+            AgentState::Running => "running",
+            AgentState::Waiting => "waiting on the user",
+            AgentState::Done => "done",
+            AgentState::Failed => "failed",
+            AgentState::Stopped => "stopped",
+        }
+    }
+}
+
 /// An agent a session started, as the session's state lists it (item 264).
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -123,8 +148,7 @@ pub struct AgentRun {
     pub task: String,
     /// When it was started, in milliseconds since the epoch.
     pub started_ms: u64,
-    /// `running`, `waiting` (on the user, in its tab), `done`, `failed` or `stopped`.
-    pub state: String,
+    pub state: AgentState,
 }
 
 /// The most of a task a card or a tab shows, in characters.
@@ -348,7 +372,7 @@ pub fn status_text(run: &AgentRun, reply: Option<&str>, context: Option<(u64, u3
         run.session,
         run.model,
         run.mode.word(),
-        run.state
+        run.state.word()
     );
     if let Some((used, window)) = context {
         out.push_str(&format!(" Context: {used} of {window} tokens."));

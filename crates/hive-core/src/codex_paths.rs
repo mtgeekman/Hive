@@ -39,9 +39,11 @@ impl CodexRoot {
         self.dir.join("sessions")
     }
 
-    /// Whether `path` is inside the data directory: no act of Hive's may write there.
+    /// Whether `path` is inside the data directory: no act of Hive's may write there. Through
+    /// [`crate::layout::inside`], so another spelling of a place inside it (case, `..`, a short
+    /// name, a link) is inside it too (7b.27 review finding 9).
     pub fn holds(&self, path: &Path) -> bool {
-        path.starts_with(&self.dir)
+        crate::layout::inside(path, &self.dir)
     }
 }
 
@@ -92,6 +94,28 @@ mod tests {
         assert_eq!(root.sessions(), Path::new("C:/Users/me/.codex/sessions"));
         assert!(root.holds(Path::new("C:/Users/me/.codex/config.toml")));
         assert!(!root.holds(Path::new("C:/Users/me/project")));
+    }
+
+    /// Review finding 9: another spelling of a place inside the data directory is inside it.
+    #[test]
+    fn another_spelling_of_the_data_directory_is_held_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join(".codex");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(tmp.path().join("proj")).unwrap();
+        let root = CodexRoot::at(&data);
+        let by_dots = tmp
+            .path()
+            .join("proj")
+            .join("..")
+            .join(".codex")
+            .join("auth.json");
+        assert!(root.holds(&by_dots), "{}", by_dots.display());
+        let upper = PathBuf::from(data.to_string_lossy().to_uppercase()).join("config.toml");
+        if cfg!(windows) {
+            assert!(root.holds(&upper), "case does not matter on Windows");
+        }
+        assert!(!root.holds(&tmp.path().join("proj").join("x")));
     }
 
     #[test]
