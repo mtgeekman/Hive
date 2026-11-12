@@ -152,6 +152,8 @@ pub struct Counters {
 
 pub struct State {
     root: ClaudeRoot,
+    /// Codex's data directory, whose threads the index lists too (7b.28); `None` leaves them out.
+    codex: Option<crate::codex_paths::CodexRoot>,
     index: Index,
     layout: LayoutStore,
     /// What loading the layout file reported.
@@ -181,18 +183,32 @@ impl State {
     /// Scans `root` and loads the layout from `layout_dir`; projects without a cell are placed
     /// and the layout saved.
     pub fn open(root: ClaudeRoot, layout_dir: &Path) -> Self {
+        Self::open_with(root, None, layout_dir)
+    }
+
+    /// [`State::open`], listing Codex's threads under `codex` as well (7b.28).
+    pub fn open_with(
+        root: ClaudeRoot,
+        codex: Option<crate::codex_paths::CodexRoot>,
+        layout_dir: &Path,
+    ) -> Self {
         // No session's preview tools open a file in the Claude data directory (7b.25 review).
         crate::preview_tools::close_path(root.dir());
         if let Some(config) = root.config_file() {
             crate::preview_tools::close_path(&config);
         }
-        let index = Index::scan(&root);
+        // Nor in Codex's, which holds its login (`auth.json`) (7b.28).
+        if let Some(codex) = &codex {
+            crate::preview_tools::close_path(codex.dir());
+        }
+        let index = Index::rescan_with(&root, codex.as_ref(), &Index::default()).index;
         let Loaded { store, notice } = LayoutStore::load(layout_dir);
         let (settings, settings_notice) = SettingsStore::load(layout_dir);
         let (notes, notes_notice) = NotesStore::load(layout_dir);
         let notes = Arc::new(parking_lot::Mutex::new(notes));
         let mut state = Self {
             root,
+            codex,
             index,
             layout: store,
             load_notice: notice,
@@ -1570,7 +1586,7 @@ impl State {
     /// when what it shows changed.
     pub fn rescan(&mut self) -> Option<Overview> {
         let before = self.model();
-        self.index = Index::rescan(&self.root, &self.index).index;
+        self.index = Index::rescan_with(&self.root, self.codex.as_ref(), &self.index).index;
         self.keep_touched();
         self.settle();
         let after = self.model();
@@ -1994,7 +2010,7 @@ impl Window {
                 .projects
                 .iter()
                 .filter(|p| p.key() == project)
-                .flat_map(|p| p.sessions.iter().cloned())
+                .flat_map(|p| p.sessions.iter().filter(|s| spent(s)).cloned())
                 .collect()
         });
         let mut scans = self
@@ -2040,7 +2056,7 @@ impl Window {
             s.index
                 .projects
                 .iter()
-                .flat_map(|p| p.sessions.iter().cloned())
+                .flat_map(|p| p.sessions.iter().filter(|s| spent(s)).cloned())
                 .collect()
         });
         // Only the sessions changed in the period are looked at for local models: the others count
@@ -2493,6 +2509,12 @@ fn page(id: &str, open: &OpenTranscript, items: Vec<Item>) -> SessionPage {
 
 fn refs(keys: &[String]) -> Vec<&str> {
     keys.iter().map(String::as_str).collect()
+}
+
+/// Whether a session counts in spend: Codex sessions do not until how they are priced is decided
+/// (7b.28; the plan's open question 1, before 7b.30).
+fn spent(session: &crate::index::Session) -> bool {
+    session.engine == crate::index::Engine::Claude
 }
 
 #[cfg(test)]

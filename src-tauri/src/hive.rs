@@ -211,7 +211,9 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         // first, starting a process with no project tools for its life (7b.7 review F8).
         let engine = scanned.engine.clone();
         scanned.state.fill(|| {
-            let state = State::open(root, &layout_dir);
+            // Codex's threads join the index when Codex keeps a data directory here (7b.28).
+            let codex = hive_core::codex_paths::CodexRoot::for_current_user();
+            let state = State::open_with(root, codex, &layout_dir);
             let copies = state.for_engine();
             for problem in tauri::async_runtime::block_on(copies.give(&engine)) {
                 eprintln!("hive: {problem}");

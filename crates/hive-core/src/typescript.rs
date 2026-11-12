@@ -12,7 +12,7 @@ use crate::engine::{
     SiteCard, Start, TEXT_MAX_BYTES, Target, TextDelta, Turn, UsageWindow,
 };
 use crate::focus::{Focus, FocusFacts, FocusSession, NEWEST, Placement, SessionCell};
-use crate::index::{Index, Project, Session, TitleFrom};
+use crate::index::{Engine, Index, Project, Session, TitleFrom};
 use crate::layout::{Cell, Region};
 use crate::live::{Agent, Whereabouts};
 use crate::notes::{ProjectCommand, ProjectNotes};
@@ -96,6 +96,7 @@ pub fn typescript() -> String {
         Project::decl(&cfg),
         Session::decl(&cfg),
         TitleFrom::decl(&cfg),
+        Engine::decl(&cfg),
         Agent::decl(&cfg),
         Whereabouts::decl(&cfg),
         Cell::decl(&cfg),

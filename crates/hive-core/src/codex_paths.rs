@@ -47,7 +47,8 @@ impl CodexRoot {
     }
 }
 
-/// The rollout files under `sessions`, as the CLI names them (`rollout-*.jsonl`), in no order.
+/// The rollout files under `sessions`, as the CLI names them (`rollout-*.jsonl`, and
+/// `rollout-*.jsonl.zst` for one Codex has compressed, 7b.28), in no order.
 /// A folder that cannot be read is passed over, and said in `problems`.
 pub fn rollout_files(sessions: &Path, problems: &mut Vec<String>) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -68,7 +69,9 @@ pub fn rollout_files(sessions: &Path, problems: &mut Vec<String>) -> Vec<PathBuf
                 Ok(t) if t.is_file() => {
                     let name = entry.file_name();
                     let name = name.to_string_lossy();
-                    if name.starts_with("rollout-") && name.ends_with(".jsonl") {
+                    if name.starts_with("rollout-")
+                        && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
+                    {
                         found.push(path);
                     }
                 }
@@ -82,6 +85,32 @@ pub fn rollout_files(sessions: &Path, problems: &mut Vec<String>) -> Vec<PathBuf
 /// Opens a file of Codex's to read: never to write.
 pub fn open(path: &Path) -> io::Result<File> {
     File::open(path)
+}
+
+/// Codex's own list of thread names (`session_index.jsonl`, one `{id, thread_name}` a line).
+pub fn session_index(root: &CodexRoot) -> PathBuf {
+    root.dir.join("session_index.jsonl")
+}
+
+/// Whether Codex compressed this rollout (`.jsonl.zst`).
+pub fn compressed(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "zst")
+}
+
+/// A rollout's text as bytes: the file itself, or a compressed one unpacked (7b.28). At most
+/// `limit` bytes are returned, so a head read stops early; `None` reads it all.
+pub fn read_rollout(path: &Path, limit: Option<usize>) -> io::Result<Vec<u8>> {
+    let file = open(path)?;
+    let cap = limit.map_or(u64::MAX, |l| l as u64);
+    let mut out = Vec::new();
+    if compressed(path) {
+        let decoder = ruzstd::decoding::StreamingDecoder::new(io::BufReader::new(file))
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        io::Read::read_to_end(&mut io::Read::take(decoder, cap), &mut out)?;
+    } else {
+        io::Read::read_to_end(&mut io::Read::take(file, cap), &mut out)?;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -124,14 +153,45 @@ mod tests {
         std::fs::write(day.join("rollout-2026-11-11T18-22-24-abc.jsonl"), "").unwrap();
         std::fs::write(day.join("notes.txt"), "").unwrap();
         std::fs::write(day.join("rollout-old.json"), "").unwrap();
+        std::fs::write(day.join("rollout-2026-02-19T12-23-38-def.jsonl.zst"), "").unwrap();
         let mut problems = Vec::new();
         let found = rollout_files(tmp.path(), &mut problems);
-        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found.len(),
+            2,
+            "a plain one and a compressed one: {found:?}"
+        );
         assert!(problems.is_empty());
         assert!(rollout_files(&tmp.path().join("missing"), &mut problems).is_empty());
         assert!(
             problems.is_empty(),
             "no sessions folder yet is not a problem"
+        );
+    }
+
+    const TEXT: &[u8] = b"{\"a\":1}\n{\"b\":2}\n";
+    const FIRST: &[u8] = b"{\"a\":1}\n";
+
+    /// [`TEXT`] as a zstd frame, made by Python's `compression.zstd` (level 3).
+    const FRAME: &[u8] = &[
+        0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x10, 0x81, 0x00, 0x00, 0x7b, 0x22, 0x61, 0x22, 0x3a, 0x31,
+        0x7d, 0x0a, 0x7b, 0x22, 0x62, 0x22, 0x3a, 0x32, 0x7d, 0x0a,
+    ];
+
+    #[test]
+    fn a_compressed_rollout_reads_unpacked_and_a_limit_stops_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zst = tmp.path().join("rollout-x.jsonl.zst");
+        std::fs::write(&zst, FRAME).unwrap();
+        assert_eq!(read_rollout(&zst, None).unwrap(), TEXT);
+        assert_eq!(read_rollout(&zst, Some(8)).unwrap(), FIRST);
+        let plain = tmp.path().join("rollout-x.jsonl");
+        std::fs::write(&plain, TEXT).unwrap();
+        assert_eq!(read_rollout(&plain, Some(8)).unwrap(), FIRST);
+        std::fs::write(&zst, b"not zstd").unwrap();
+        assert_eq!(
+            read_rollout(&zst, None).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
         );
     }
 }

@@ -275,6 +275,7 @@ mod tests {
             last_prompt: None,
             modified_ms: 0,
             live,
+            engine: None,
         }
     }
 

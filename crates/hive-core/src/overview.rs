@@ -78,6 +78,10 @@ pub struct SessionSummary {
     pub last_prompt: Option<String>,
     pub modified_ms: u64,
     pub live: SessionLive,
+    /// Set for a Codex session (7b.28); a Claude session leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub engine: Option<crate::index::Engine>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -309,6 +313,7 @@ pub fn build(
                 last_prompt: s.last_prompt.clone(),
                 modified_ms: s.modified_ms,
                 live: listing.state(&s.id),
+                engine: (s.engine != crate::index::Engine::Claude).then_some(s.engine),
             })
             .collect();
         sessions.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
@@ -478,6 +483,7 @@ mod tests {
             title_from: TitleFrom::CustomTitle,
             last_prompt: None,
             first_user: None,
+            engine: crate::index::Engine::Claude,
         }
     }
 
@@ -509,6 +515,7 @@ mod tests {
                 project("E:\\dev\\Mid", vec![session("m1", 70)]),
             ],
             problems: Vec::new(),
+            child_threads: Vec::new(),
         }
     }
 

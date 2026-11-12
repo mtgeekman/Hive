@@ -253,6 +253,7 @@ mod tests {
             title_from: TitleFrom::None,
             last_prompt: None,
             first_user: first.map(str::to_owned),
+            engine: crate::index::Engine::Claude,
         }
     }
 

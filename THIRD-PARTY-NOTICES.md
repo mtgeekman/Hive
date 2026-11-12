@@ -246,6 +246,7 @@ Hive is under the MIT licence (`LICENSE`). It ships with the packages below, eac
 - remark-rehype 11.1.2 (MIT)
 - remark-stringify 11.0.0 (MIT)
 - rustc-hash 2.1.3 (Apache-2.0 OR MIT)
+- ruzstd 0.9.1 (MIT)
 - same-file 1.0.6 (Unlicense/MIT)
 - scheduler 0.28.0 (MIT)
 - schemars 0.8.22 (MIT)
@@ -318,6 +319,7 @@ Hive is under the MIT licence (`LICENSE`). It ships with the packages below, eac
 - trough 2.2.0 (MIT)
 - ts-rs 12.0.1 (MIT)
 - ts-rs-macros 12.0.1 (MIT)
+- twox-hash 2.1.5 (MIT)
 - typeid 1.0.3 (MIT OR Apache-2.0)
 - typenum 1.20.1 (MIT OR Apache-2.0)
 - unicode-ident 1.0.27 ((MIT OR Apache-2.0) AND Unicode-3.0)
@@ -8529,6 +8531,32 @@ THE SOFTWARE.
 
 ---
 
+For: ruzstd
+
+MIT License
+
+Copyright (c) 2019 Moritz Borcherding
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
 For: same-file, winapi-util
 
 The MIT License (MIT)
@@ -10531,6 +10559,32 @@ For: ts-rs, ts-rs-macros
 MIT License
 
 Copyright (c) 2020 Aleph Alpha GmbH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+For: twox-hash
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Jake Goulding
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

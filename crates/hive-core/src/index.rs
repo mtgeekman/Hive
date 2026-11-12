@@ -8,6 +8,11 @@
 //! later); the title and last prompt from its last 64 KiB (the last `custom-title` line was
 //! within 30.2 KB of the end in 90% of sessions, the last `last-prompt` line always within
 //! 44.5 KB).
+//!
+//! Codex's threads join it from their rollouts (7b.28, [`codex`]), each project holding the
+//! sessions of both engines in its folder.
+
+mod codex;
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -20,6 +25,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::claude_paths::{self, ClaudeRoot};
+use crate::codex_paths::CodexRoot;
 use crate::transcript::line::{self, Body, Line};
 
 /// The first read at the start of a session.
@@ -40,6 +46,18 @@ pub struct Index {
     pub projects: Vec<Project>,
     /// Folders and files that could not be read, with why.
     pub problems: Vec<String>,
+    /// Codex subagents' threads (7b.28): side jobs of their parents, not sessions of a project;
+    /// kept so a rescan does not read them again.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub child_threads: Vec<ChildThread>,
+}
+
+/// A Codex subagent's thread, and the thread that spawned it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildThread {
+    pub session: Session,
+    pub parent: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -74,6 +92,17 @@ pub struct Session {
     /// The first prompt line's uuid, which a fork's copy of it keeps, so a project can tell a fork
     /// from its parent ([`crate::spend`]).
     pub first_user: Option<String>,
+    /// Which CLI's session it is (7b.28): a Claude transcript, or a Codex thread's rollout.
+    pub engine: Engine,
+}
+
+/// The CLI a session belongs to (7b.28).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Engine {
+    #[default]
+    Claude,
+    Codex,
 }
 
 /// Where a session's title came from.
@@ -117,12 +146,23 @@ impl Index {
     /// Scans again, reusing what `previous` read for every session whose size and modification
     /// time are unchanged.
     pub fn rescan(root: &ClaudeRoot, previous: &Index) -> Rescan {
+        Self::rescan_with(root, None, previous)
+    }
+
+    /// [`Index::rescan`], with Codex's threads under `codex` too (7b.28).
+    pub fn rescan_with(root: &ClaudeRoot, codex: Option<&CodexRoot>, previous: &Index) -> Rescan {
         let known: HashMap<&Path, &Session> = previous
             .projects
             .iter()
             .flat_map(|p| &p.sessions)
             .map(|s| (s.file.as_path(), s))
             .collect();
+        let known_children: HashMap<&Path, &ChildThread> = previous
+            .child_threads
+            .iter()
+            .map(|c| (c.session.file.as_path(), c))
+            .collect();
+        let mut child_threads = Vec::new();
         let mut problems = Vec::new();
         let listed = list(&root.projects(), &mut problems);
         let mut to_read = Vec::new();
@@ -149,6 +189,46 @@ impl Index {
                 Err(problem) => problems.push(problem),
             }
         }
+        let mut codex_sessions = Vec::new();
+        let mut reread = reread;
+        if let Some(codex) = codex {
+            let names = codex::names(codex);
+            for file in codex::list(codex, &mut problems) {
+                let same = |s: &Session| s.size == file.size && s.modified_ms == file.modified_ms;
+                if let Some(s) = known.get(file.path.as_path()).filter(|s| same(s)) {
+                    codex_sessions.push((*s).clone());
+                    continue;
+                }
+                if let Some(c) = known_children
+                    .get(file.path.as_path())
+                    .filter(|c| same(&c.session))
+                {
+                    child_threads.push((*c).clone());
+                    continue;
+                }
+                reread += 1;
+                match codex::read_session(file, &names) {
+                    Ok(codex::Read::Session(session)) => codex_sessions.push(session),
+                    Ok(codex::Read::Child(child)) => child_threads.push(child),
+                    Err(problem) => problems.push(problem),
+                }
+            }
+        }
+        for session in codex_sessions {
+            let Some(cwd) = session.cwd.as_deref() else {
+                problems.push(format!(
+                    "{}: names no working directory",
+                    session.file.display()
+                ));
+                continue;
+            };
+            let folder = encode(cwd);
+            match projects.iter_mut().find(|(f, _)| *f == folder) {
+                Some((_, sessions)) => sessions.push(Some(session)),
+                None => projects.push((folder, vec![Some(session)])),
+            }
+        }
+        projects.sort_by(|a, b| a.0.cmp(&b.0));
         let projects = projects
             .into_iter()
             .filter_map(|(folder, sessions)| {
@@ -166,7 +246,11 @@ impl Index {
             })
             .collect();
         Rescan {
-            index: Index { projects, problems },
+            index: Index {
+                projects,
+                problems,
+                child_threads,
+            },
             reread,
         }
     }
@@ -299,6 +383,7 @@ fn read_session(listed: Listed) -> Result<Session, String> {
         title_from,
         last_prompt: tail.last_prompt().map(str::to_owned),
         first_user: head.first_user,
+        engine: Engine::Claude,
     })
 }
 

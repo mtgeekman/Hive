@@ -900,9 +900,15 @@ started: string | null, title: string | null, titleFrom: TitleFrom, lastPrompt: 
  * The first prompt line's uuid, which a fork's copy of it keeps, so a project can tell a fork
  * from its parent ([`crate::spend`]).
  */
-firstUser: string | null, };
+firstUser: string | null, 
+/**
+ * Which CLI's session it is (7b.28): a Claude transcript, or a Codex thread's rollout.
+ */
+engine: Engine, };
 
 export type TitleFrom = "customTitle" | "sidecar" | "aiTitle" | "firstPrompt" | "none";
+
+export type Engine = "claude" | "codex";
 
 export type Agent = { pid: number, sessionId: string, 
 /**
@@ -1023,7 +1029,11 @@ busy: number,
  */
 unsaved: number, };
 
-export type SessionSummary = { id: string, title: string | null, lastPrompt: string | null, modifiedMs: number, live: SessionLive, };
+export type SessionSummary = { id: string, title: string | null, lastPrompt: string | null, modifiedMs: number, live: SessionLive, 
+/**
+ * Set for a Codex session (7b.28); a Claude session leaves it out.
+ */
+engine?: Engine, };
 
 export type SessionLive = "notLive" | "idle" | "busy" | "unknown";
 
