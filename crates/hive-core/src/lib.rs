@@ -18,6 +18,7 @@ pub mod agents;
 pub mod cache;
 pub mod claude_md;
 pub mod claude_paths;
+pub mod codex_paths;
 pub mod engine;
 pub mod focus;
 pub mod git;
