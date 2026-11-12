@@ -1623,6 +1623,13 @@ impl State {
     /// the chat opens a session live elsewhere read-only, with Fork (spec D9). Unknown before
     /// the first listing, and while listings fail unless the process list can say (item 138).
     pub fn whereabouts(&self, id: &str, hive_pids: &HashSet<u32>) -> Whereabouts {
+        // Codex lists no live threads and Claude's listing names none (7b.28 review): a Codex
+        // session is not live elsewhere, as the engine takes it.
+        if overview::session_of(&self.index, id)
+            .is_some_and(|s| s.engine == crate::index::Engine::Codex)
+        {
+            return Whereabouts::NotLive;
+        }
         match &self.live {
             Some(live) => live.whereabouts(id, hive_pids),
             None => Whereabouts::Unknown,
@@ -2295,7 +2302,8 @@ impl Window {
         }
         let shared = self.open_session(session)?.1;
         let child = hold(&shared).model().codex_child(job).ok_or(
-            "Hive cannot find the thread this subagent call started. Codex may not have              written it yet.",
+            "Hive cannot find the thread this subagent call started. Codex may not have \
+             written it yet.",
         )?;
         let (file, cache) = self.with(|s| {
             let file = s

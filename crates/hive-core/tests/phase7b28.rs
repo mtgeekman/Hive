@@ -218,10 +218,13 @@ fn a_codex_subagent_opens_from_its_call() {
         "{:?}",
         page.items
     );
+    let refused = window
+        .open_agent("01a1d04e-66af-70a0-a52e-fb19f76ed5d1", "exec-nope")
+        .unwrap_err();
+    // Review finding 10: one sentence, no run of spaces from a lost line continuation.
     assert!(
-        window
-            .open_agent("01a1d04e-66af-70a0-a52e-fb19f76ed5d1", "exec-nope")
-            .is_err()
+        refused.contains("Codex may not have written it yet"),
+        "{refused}"
     );
 }
 
@@ -259,4 +262,26 @@ fn the_handoff_prompt_is_kept_and_blank_is_the_default() {
         None,
         "a refused one changes nothing"
     );
+}
+
+/// 7b.28 review finding 6's twin: Codex lists no live threads and Claude's listing never names
+/// one, so a Codex session is not live elsewhere and its state is never unknown for want of a
+/// listing (the engine checks nothing before resuming one either).
+#[test]
+fn a_codex_session_is_never_live_elsewhere_or_unknown() {
+    let tmp = root();
+    codex_session(&tmp, &[]);
+    let state = open(&tmp);
+    assert_eq!(
+        state.whereabouts(THREAD, &Default::default()),
+        hive_core::live::Whereabouts::NotLive
+    );
+    let overview = state.overview();
+    let live = overview
+        .tiles
+        .iter()
+        .flat_map(|t| &t.sessions)
+        .find(|s| s.id == THREAD)
+        .map(|s| s.live);
+    assert_eq!(live, Some(hive_core::overview::SessionLive::NotLive));
 }

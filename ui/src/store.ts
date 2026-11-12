@@ -972,8 +972,6 @@ const previewShown = new Map<string, string>();
  * can be drawn over: the settings page, Ctrl K, the close dialog, an image, a link's menu (7b.6
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
-/** The git pane's width (item 255): its default, and the least and most a drag gives it. */
-
 /** A pane beside a project's sessions (see `sidePane`). */
 export type SidePane = "preview" | "agents" | "git";
 
@@ -2973,6 +2971,11 @@ export const useHive = create<HiveStore>()((set, get) => {
       return get().send(id, text, []);
     },
     fork(session) {
+      // Claude's fork takes a Claude transcript; a Codex thread has none (7b.28 review finding 5).
+      if (engineOf(session) === "codex") {
+        set({ error: "A Codex session cannot be forked in this version of Hive." });
+        return;
+      }
       const project = projectOf(session);
       const cwd = cwdOf(session);
       if (project === null || cwd === null) {

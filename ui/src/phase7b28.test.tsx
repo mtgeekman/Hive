@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Composer } from "./chat/Composer";
 import { Tabs } from "./chat/Tabs";
 import { HANDOFF_PROMPT, targetFor, unlanded } from "./chat/live";
+import { CleanupDialog } from "./chrome/Cleanup";
 import { SettingsPage } from "./chrome/Settings";
 import { createFake, type Fake } from "./fake";
 import { DEFAULT_HANDOFF_PROMPT, type Item, type Target } from "./generated/core";
@@ -171,5 +172,36 @@ describe("7b.28 item 266: the handoff prompt in Settings", () => {
     act(() => useHive.setState({ settings: { ...fake.settingsState, handoffPrompt: null }, handoff: null }));
     await act(() => useHive.getState().askHandoff(from));
     expect(fake.calls).toContain(`send ${from} new ${DEFAULT_HANDOFF_PROMPT}`);
+  });
+});
+
+describe("7b.28 review: what Hive does not do to a Codex session", () => {
+  const DAY = 86_400_000;
+  const old = (id: string, engine?: "codex") => ({ id, title: id, lastPrompt: null, modifiedMs: Date.now() - 40 * DAY, live: "notLive" as const, ...(engine ? { engine } : {}) });
+
+  // Finding 6: a Codex rollout is Codex's file (pillar 1), so Cleanup neither lists nor moves one.
+  test("Clean up lists no Codex session, so its Move goes through", async () => {
+    act(() => useHive.setState({ cleanup: { project: "E:/p", session: null } }));
+    render(<CleanupDialog project="E:/p" sessions={[old("c1"), old("x1", "codex")]} />);
+    const list = screen.getByRole("list", { name: "Sessions" });
+    expect(list.textContent).toContain("c1");
+    expect(list.textContent).not.toContain("x1");
+    fireEvent.click(screen.getByRole("button", { name: "Move 1 to the Recycle Bin" }));
+    await vi.waitFor(() => expect(fake.calls).toContain("deleteSessions E:/p c1"));
+  });
+
+  test("a Codex tab's menu offers no Recycle Bin move", () => {
+    render(<Tabs project="E:/p" sessions={[old("x1", "codex")]} current="x1" root="E:/p" />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /x1/ }));
+    expect(screen.queryByRole("menuitem", { name: /Recycle Bin/ })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: /Clean up sessions/ })).toBeDefined();
+  });
+
+  // Finding 5: a Codex session forks into nothing Hive can start, so Fork says so.
+  test("Fork refuses a Codex session", () => {
+    act(() => useHive.setState({ drafts: { x1: { project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" } } }));
+    act(() => useHive.getState().fork("x1"));
+    expect(useHive.getState().error).toContain("Codex");
+    expect(Object.keys(useHive.getState().drafts)).toEqual(["x1"]);
   });
 });

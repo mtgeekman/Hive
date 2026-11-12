@@ -312,7 +312,12 @@ pub fn build(
                 title: s.title.clone(),
                 last_prompt: s.last_prompt.clone(),
                 modified_ms: s.modified_ms,
-                live: listing.state(&s.id),
+                // Claude's listing never names a Codex thread (7b.28 review).
+                live: if s.engine == crate::index::Engine::Codex {
+                    SessionLive::NotLive
+                } else {
+                    listing.state(&s.id)
+                },
                 engine: (s.engine != crate::index::Engine::Claude).then_some(s.engine),
             })
             .collect();

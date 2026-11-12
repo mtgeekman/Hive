@@ -422,16 +422,19 @@ export function Tabs({
               </button>
             </>
           )}
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenu(null);
-              openCleanup(project, menu.session);
-            }}
-          >
-            Move to the Recycle Bin{"\u2026"}
-          </button>
+          {/* A Codex session's rollout is Codex's file, which Hive never moves (7b.28 review). */}
+          {sessions.find((s) => s.id === menu.session)?.engine !== "codex" && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                openCleanup(project, menu.session);
+              }}
+            >
+              Move to the Recycle Bin{"\u2026"}
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
