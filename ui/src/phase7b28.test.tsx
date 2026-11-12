@@ -4,6 +4,7 @@
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { draftSummary } from "./chat/ChatView";
 import { Composer } from "./chat/Composer";
 import { Tabs } from "./chat/Tabs";
 import { HANDOFF_PROMPT, targetFor, unlanded } from "./chat/live";
@@ -203,5 +204,13 @@ describe("7b.28 review: what Hive does not do to a Codex session", () => {
     act(() => useHive.getState().fork("x1"));
     expect(useHive.getState().error).toContain("Codex");
     expect(Object.keys(useHive.getState().drafts)).toEqual(["x1"]);
+  });
+});
+
+describe("7b.28 re-review D", () => {
+  test("a Codex draft's tab says it is Codex's, so its menu offers no Recycle Bin move", () => {
+    const summary = draftSummary("x1", { project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" }, Date.now());
+    expect(summary.engine).toBe("codex");
+    expect(draftSummary("c1", { project: "E:/p", cwd: "E:/p", start: { kind: "new" } }, Date.now()).engine).toBeUndefined();
   });
 });

@@ -195,7 +195,14 @@ impl Index {
             let names = codex::names(codex);
             for file in codex::list(codex, &mut problems) {
                 let same = |s: &Session| s.size == file.size && s.modified_ms == file.modified_ms;
-                if let Some(s) = known.get(file.path.as_path()).filter(|s| same(s)) {
+                // A name taken away in Codex leaves the title it gave: read again, the first
+                // prompt is the title (re-review C).
+                let unnamed =
+                    |s: &Session| s.title_from == TitleFrom::AiTitle && !names.contains_key(&s.id);
+                if let Some(s) = known
+                    .get(file.path.as_path())
+                    .filter(|s| same(s) && !unnamed(s))
+                {
                     let mut session = (*s).clone();
                     // Renamed in Codex: its names file changed, its rollout did not (review
                     // finding 8).

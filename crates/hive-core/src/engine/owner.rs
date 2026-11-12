@@ -1343,6 +1343,12 @@ impl Owner {
                         "The codex process ended before it named its thread.".into()
                     ));
                 }
+                // A start that never named its thread is no session (re-review RR2).
+                if session.starts_with(CODEX_NEW) {
+                    self.entries.remove(&session);
+                    self.drop_waits(&session, None);
+                    return;
+                }
                 // A withdrawal still waiting has no word coming: its caller hears so.
                 self.withdrawals.retain(|(s, _), _| *s != session);
                 self.drop_waits(&session, None);
@@ -1391,6 +1397,10 @@ impl Owner {
                 "The codex process ended before it named its thread.".into()
             ));
         }
+        // A start that never named its thread is no session: nothing of it stays (re-review RR2).
+        if session.starts_with(CODEX_NEW) {
+            self.entries.remove(session);
+        }
     }
 
     fn tick(&mut self) {
@@ -1434,11 +1444,12 @@ impl Owner {
     }
 
     /// `session`'s slot in the warm pool, or `None` for one the pool must not stop: a Codex thread
-    /// that ran no turn has no rollout, so ended it could never be resumed (7b.28 review finding 2,
-    /// seen on 0.167.2).
+    /// this process started that has run no turn has no rollout, so ended it could never be
+    /// resumed (7b.28 review finding 2, seen on 0.167.2). A resumed thread has one (re-review
+    /// RR1), and a start not yet named is no session (RR2): the pool may stop either.
     fn poolable(&self, session: &str) -> Option<Slot> {
         let entry = self.entries.get(session)?;
-        if entry.codex.is_some() && entry.live.state.turns == 0 {
+        if !session.starts_with(CODEX_NEW) && entry.codex.as_ref().is_some_and(|c| c.fresh()) {
             return None;
         }
         Some(entry.live.slot())
@@ -2016,15 +2027,71 @@ mod agent_tests {
     #[test]
     fn the_pool_keeps_a_codex_thread_that_ran_no_turn() {
         let mut r = rig();
-        r.owner.config.pool.idle = Duration::ZERO;
-        let slots = r.owner.pool_slots();
-        assert!(slots.is_empty(), "nothing runs yet");
-        codex_new(&mut r, "th-1");
-        assert!(r.owner.poolable("th-1").is_none(), "no turn: kept");
-        r.owner.entries.get_mut("th-1").unwrap().live.state.turns = 1;
+        assert!(r.owner.pool_slots().is_empty(), "nothing runs yet");
+        codex_ready(&mut r, "th-1", Begin::Start);
+        assert!(
+            r.owner.poolable("th-1").is_none(),
+            "started here, no turn: kept"
+        );
+        turn_ends(&mut r, "th-1");
         assert!(
             r.owner.poolable("th-1").is_some(),
             "a turn ran: a slot as any"
+        );
+    }
+
+    /// 7b.28 re-review RR1: a resumed thread has a rollout, so the pool may stop it before any
+    /// turn of this process ends.
+    #[test]
+    fn the_pool_may_stop_a_resumed_codex_thread() {
+        let mut r = rig();
+        codex_ready(&mut r, "th-1", Begin::Resume("th-1".into()));
+        assert!(r.owner.poolable("th-1").is_some());
+    }
+
+    /// 7b.28 re-review RR2: a start not yet named is no session: the pool may stop it, and its
+    /// stop leaves nothing.
+    #[test]
+    fn a_start_not_yet_named_is_no_session_to_keep() {
+        let mut r = rig();
+        codex_new(&mut r, "codex-new-1");
+        assert!(r.owner.poolable("codex-new-1").is_some());
+        let (answer, mut word) = oneshot::channel();
+        r.owner.codex_starts.insert("codex-new-1".into(), answer);
+        r.owner.stop("codex-new-1", Instant::now());
+        assert!(!r.owner.entries.contains_key("codex-new-1"));
+        assert!(matches!(word.try_recv(), Ok(Err(_))));
+    }
+
+    /// `key`'s Codex thread made ready, as `begin` takes it.
+    fn codex_ready(r: &mut Rig, key: &str, begin: Begin) {
+        codex_new(r, key);
+        let entry = r.owner.entries.get_mut(key).unwrap();
+        let mut codex = CodexSession::new(begin, &entry.target.cwd);
+        let now = Instant::now();
+        let _ = codex.spawned(&mut entry.live, 1);
+        let _ = codex.on_message(
+            &mut entry.live,
+            hive_protocol::codex::parse(r#"{"id":1,"result":{}}"#),
+            now,
+        );
+        let _ = codex.on_message(
+            &mut entry.live,
+            hive_protocol::codex::parse(r#"{"id":2,"result":{"thread":{"id":"th-1"}}}"#),
+            now,
+        );
+        entry.codex = Some(codex);
+    }
+
+    fn turn_ends(r: &mut Rig, key: &str) {
+        let entry = r.owner.entries.get_mut(key).unwrap();
+        let codex = entry.codex.as_mut().unwrap();
+        let _ = codex.on_message(
+            &mut entry.live,
+            hive_protocol::codex::parse(
+                r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"t1","status":"completed"}}}"#,
+            ),
+            Instant::now(),
         );
     }
 

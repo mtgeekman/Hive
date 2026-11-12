@@ -85,6 +85,9 @@ pub(super) struct CodexSession {
     cwd: String,
     thread: Option<String>,
     ready: bool,
+    /// A thread this process started that has run no turn yet: it has no rollout, so it lives
+    /// only here (7b.28 re-review RR1: a resumed thread is not one, whatever its turn count).
+    fresh: bool,
     next_id: u64,
     pending: HashMap<u64, Pending>,
     /// Messages waiting for the thread, or for the turn that runs: (uuid, text).
@@ -112,6 +115,7 @@ impl CodexSession {
             begin,
             cwd: cwd.to_owned(),
             ready: false,
+            fresh: false,
             next_id: 0,
             pending: HashMap::new(),
             queued: Vec::new(),
@@ -323,11 +327,12 @@ impl CodexSession {
                 let (Some(thread), None) = (thread, &error) else {
                     let why = error.unwrap_or_else(|| "its answer named no thread".into());
                     // A thread that ran no turn has no rollout, so Codex has nothing to resume
-                    // (seen 2026-11-12 on 0.167.2; review finding 2).
+                    // (seen 2026-11-12 on 0.167.2; review finding 2), nor one whose rollout was
+                    // removed (re-review B).
                     if why.contains("no rollout found") {
                         return vec![CodexEffect::Failed(
-                            "This Codex thread ended before its first message, so Codex kept \
-                             nothing of it to resume. Start a new Codex session."
+                            "Codex has no record of this thread to resume: it ended before its \
+                             first message, or its file was removed. Start a new Codex session."
                                 .into(),
                         )];
                     }
@@ -351,6 +356,7 @@ impl CodexSession {
                 }
                 self.thread = Some(thread.clone());
                 self.ready = true;
+                self.fresh = self.begin == Begin::Start;
                 live.changed = true;
                 let mut effects = vec![CodexEffect::Thread(thread)];
                 effects.extend(self.flush(live));
@@ -405,6 +411,8 @@ impl CodexSession {
                 Vec::new()
             }
             Notification::TurnCompleted { turn, .. } => {
+                // Its rollout is written now: it can be resumed (re-review RR1).
+                self.fresh = false;
                 self.turn = None;
                 self.stop_held = false;
                 // The turn ended, so its turn/start was taken, answered or not yet.
@@ -642,9 +650,16 @@ impl CodexSession {
         Vec::new()
     }
 
+    /// Whether the process holds a thread it started that has run no turn: one with no rollout,
+    /// which ended could never be resumed (seen on 0.167.2).
+    pub(super) fn fresh(&self) -> bool {
+        self.fresh
+    }
+
     /// The process ended: its turn, cards and waiting messages with it.
     pub(super) fn exited(&mut self, live: &mut LiveSession) {
         self.ready = false;
+        self.fresh = false;
         self.turn = None;
         self.stop_held = false;
         self.pending.clear();

@@ -465,6 +465,10 @@ mod review_tests {
         let again = Index::rescan_with(&claude, Some(&codex), &first);
         assert_eq!(again.reread, 0, "the rollout is not read again");
         assert_eq!(title(&again.index).as_deref(), Some("Renamed"));
+        // Re-review C: the name taken away, the first prompt is the title again.
+        std::fs::write(codex_paths::session_index(&codex), "").unwrap();
+        let unnamed = Index::rescan_with(&claude, Some(&codex), &again.index);
+        assert_eq!(title(&unnamed.index).as_deref(), Some("the prompt"));
     }
 
     /// 7b.28 review finding 9: a rollout's start is read only until its first prompt, not to
