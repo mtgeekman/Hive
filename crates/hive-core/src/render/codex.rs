@@ -1,0 +1,623 @@
+//! The render model of a Codex session (7b.28), built from its rollout's lines into the same
+//! items a Claude session's transcript gives, so the chat shows both alike.
+//!
+//! Each `item_completed` line is one item at its line's offset: a prompt, a reply's text, the
+//! model's reasoning when it wrote a summary, a command (shown as a shell call, its output its
+//! result), a file change (an edit or a write per file, with its patch) or a subagent call. Its
+//! id is `codex:<item id>`, the live stream's item id, so a live session's rows and its history
+//! are one; a second line with an id already read is a copy and passes (the first wins).
+//!
+//! An older Codex (0.104) wrote no typed item for its tool calls, only the model's own call
+//! lines; such a turn's calls show as one notice row, placed at the first of them, until Hive
+//! maps them (deferred to 7b.30, option 1 the user chose 2026-11-12). A turn with any typed tool
+//! item is taken as shown in full.
+//!
+//! Lines may come in any order (a cold open reads back from the end), so every count is kept by
+//! offset and the notices are worked out again after each chunk.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use hive_protocol::codex::rollout::{self, Line};
+use hive_protocol::codex::{FileChange, ThreadItem};
+use serde_json::json;
+
+use super::{
+    Change, Item, ItemBody, Notice, PATCH_HEAD_LINES, PayloadRef, Prompt, Reply, ReplyBlock,
+    SUBJECT_BYTES, ToolCall, ToolDetail, ToolOutcome,
+};
+
+/// Which of an item's payloads a [`PayloadRef`] names: its input, or its output.
+pub(crate) const INPUT: u32 = 0;
+pub(crate) const OUTPUT: u32 = 1;
+
+/// A Codex session's model, by line offset.
+#[derive(Default)]
+pub(super) struct Codex {
+    /// The items read, by offset.
+    items: BTreeMap<u64, Item>,
+    /// Each item id read, and where.
+    seen: HashMap<String, u64>,
+    /// Where each turn starts.
+    turns: BTreeSet<u64>,
+    /// Typed tool items, and the model's own tool call lines, by offset.
+    typed_tools: BTreeSet<u64>,
+    raw_tools: BTreeSet<u64>,
+    /// The notice rows for turns whose calls are not shown, by offset.
+    notices: BTreeMap<u64, Item>,
+    /// The Codex that wrote the file, from its first line.
+    version: Option<String>,
+    /// The newest turn's model, the newest token count's context, the window, and the newest
+    /// final reply, each with where it was read so an older line never replaces it.
+    model: Option<(u64, String)>,
+    context: Option<(u64, u64)>,
+    window: Option<(u64, u64)>,
+    last_reply: Option<(u64, String)>,
+    pub(super) unknown_kinds: BTreeMap<String, u64>,
+}
+
+/// What one line added to the model.
+pub(super) enum Added {
+    Nothing,
+    /// An item at `pos`; `moved_from` when it is an earlier copy of one read before, there.
+    Item {
+        pos: u64,
+        moved_from: Option<u64>,
+    },
+    Unreadable(String),
+}
+
+impl Codex {
+    pub(super) fn item(&self, pos: u64) -> Option<&Item> {
+        self.items.get(&pos).or_else(|| self.notices.get(&pos))
+    }
+
+    pub(super) fn holds(&self, pos: u64) -> bool {
+        self.items.contains_key(&pos) || self.notices.contains_key(&pos)
+    }
+
+    /// Prompts and replies: what "the last screen of messages" counts.
+    pub(super) fn messages(&self) -> usize {
+        self.items
+            .values()
+            .filter(|i| matches!(i.body, ItemBody::Prompt(_) | ItemBody::Reply(_)))
+            .count()
+    }
+
+    pub(super) fn model(&self) -> Option<&str> {
+        self.model.as_ref().map(|(_, m)| m.as_str())
+    }
+
+    pub(super) fn context(&self) -> Option<u64> {
+        self.context.map(|(_, c)| c)
+    }
+
+    pub(super) fn last_reply(&self) -> Option<&str> {
+        self.last_reply.as_ref().map(|(_, r)| r.as_str())
+    }
+
+    /// Reads one line at `pos`, `len` bytes long.
+    pub(super) fn add(&mut self, bytes: &[u8], pos: u64, len: u64) -> Added {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return Added::Unreadable("a line that is not UTF-8".into());
+        };
+        let entry = rollout::read(text);
+        match entry.line {
+            Line::Meta(meta) => {
+                self.version = meta.cli_version;
+                Added::Nothing
+            }
+            Line::TurnStarted { context_window, .. } => {
+                self.turns.insert(pos);
+                if let Some(window) = context_window {
+                    newest(&mut self.window, pos, window);
+                }
+                Added::Nothing
+            }
+            Line::TurnContext { model, .. } => {
+                if let Some(model) = model {
+                    newest(&mut self.model, pos, model);
+                }
+                Added::Nothing
+            }
+            Line::Tokens {
+                last,
+                context_window,
+                ..
+            } => {
+                newest(&mut self.context, pos, last.total_tokens);
+                if let Some(window) = context_window {
+                    newest(&mut self.window, pos, window);
+                }
+                Added::Nothing
+            }
+            Line::ModelToolCall { .. } => {
+                self.raw_tools.insert(pos);
+                Added::Nothing
+            }
+            Line::Item { item, .. } => {
+                let Some(id) = item.id().map(str::to_owned) else {
+                    return Added::Nothing;
+                };
+                let moved_from = match self.seen.get(&id) {
+                    Some(&at) if at <= pos => return Added::Nothing,
+                    // A later copy was read first: the earlier one wins its place.
+                    Some(&at) => {
+                        self.items.remove(&at);
+                        self.typed_tools.remove(&at);
+                        Some(at)
+                    }
+                    None => None,
+                };
+                self.seen.insert(id, pos);
+                if is_tool(&item) {
+                    self.typed_tools.insert(pos);
+                }
+                // Any reply's text, as a Claude session's facts take it.
+                if let ThreadItem::AgentMessage { text, .. } = &item
+                    && !text.trim().is_empty()
+                {
+                    newest(&mut self.last_reply, pos, text.clone());
+                }
+                if let ThreadItem::Other { kind, .. } = &item {
+                    *self.unknown_kinds.entry(kind.clone()).or_default() += 1;
+                }
+                match item_of(&item, pos, len, entry.time) {
+                    Some(made) => {
+                        self.items.insert(pos, made);
+                        Added::Item { pos, moved_from }
+                    }
+                    None => Added::Nothing,
+                }
+            }
+            // A stopped turn reads as a Claude session's does (`interrupt`).
+            Line::TurnEnded {
+                turn_id,
+                aborted: Some(reason),
+                ..
+            } => {
+                let id = format!("codex-turn:{turn_id}");
+                if self.seen.get(&id).is_some_and(|&at| at <= pos) {
+                    return Added::Nothing;
+                }
+                let moved_from = self.seen.insert(id.clone(), pos);
+                if let Some(at) = moved_from {
+                    self.items.remove(&at);
+                }
+                let text = if reason == "interrupted" {
+                    "Request interrupted by user".to_owned()
+                } else {
+                    format!("The turn ended: {reason}")
+                };
+                self.items.insert(
+                    pos,
+                    Item {
+                        id,
+                        pos,
+                        time: entry.time,
+                        abandoned: false,
+                        body: ItemBody::Notice(Notice {
+                            subtype: "interrupt".into(),
+                            level: None,
+                            text,
+                            count: 1,
+                        }),
+                    },
+                );
+                Added::Item { pos, moved_from }
+            }
+            Line::TurnEnded { .. } => Added::Nothing,
+            Line::Other { kind } => {
+                if !known_other(&kind) {
+                    *self.unknown_kinds.entry(kind).or_default() += 1;
+                }
+                Added::Nothing
+            }
+            Line::Unreadable { why } => Added::Unreadable(why),
+        }
+    }
+
+    /// The notice rows worked out again: the changes to them since the last time.
+    pub(super) fn settle_notices(&mut self) -> Vec<Change> {
+        let mut by_turn: BTreeMap<Option<u64>, (u64, u32)> = BTreeMap::new();
+        for &pos in &self.raw_tools {
+            let turn = self.turns.range(..=pos).next_back().copied();
+            let entry = by_turn.entry(turn).or_insert((pos, 0));
+            entry.0 = entry.0.min(pos);
+            entry.1 += 1;
+        }
+        let shown = |turn: Option<u64>| {
+            let from = turn.unwrap_or(0);
+            let to = self
+                .turns
+                .range(from + u64::from(turn.is_some())..)
+                .next()
+                .copied()
+                .unwrap_or(u64::MAX);
+            self.typed_tools.range(from..to).next().is_some()
+        };
+        let version = self.version.clone();
+        let wanted: BTreeMap<u64, Item> = by_turn
+            .into_iter()
+            .filter(|(turn, _)| !shown(*turn))
+            .map(|(_, (pos, count))| (pos, notice(pos, count, version.as_deref())))
+            .collect();
+        let mut changes = Vec::new();
+        for (pos, old) in &self.notices {
+            if !wanted.contains_key(pos) {
+                changes.push(Change::Remove { id: old.id.clone() });
+            }
+        }
+        for (pos, item) in &wanted {
+            if self.notices.get(pos) != Some(item) {
+                changes.push(Change::Upsert { item: item.clone() });
+            }
+        }
+        self.notices = wanted;
+        changes
+    }
+}
+
+/// Keeps `value` when it was read later in the file than what `slot` holds.
+fn newest<T>(slot: &mut Option<(u64, T)>, pos: u64, value: T) {
+    if slot.as_ref().is_none_or(|(at, _)| *at <= pos) {
+        *slot = Some((pos, value));
+    }
+}
+
+fn is_tool(item: &ThreadItem) -> bool {
+    match item {
+        ThreadItem::CommandExecution { .. }
+        | ThreadItem::FileChange { .. }
+        | ThreadItem::CollabAgentToolCall { .. } => true,
+        ThreadItem::Other { kind, .. } => kind.ends_with("ToolCall"),
+        ThreadItem::UserMessage { .. }
+        | ThreadItem::AgentMessage { .. }
+        | ThreadItem::Reasoning { .. } => false,
+    }
+}
+
+/// The lines Hive reads past on purpose: the model's own input and output, the session's
+/// settings and state, which the items above already say.
+fn known_other(kind: &str) -> bool {
+    kind.starts_with("response_item:")
+        || matches!(
+            kind,
+            "world_state"
+                | "token_usage_record"
+                | "compacted"
+                | "retained_context"
+                | "event_msg:token_count"
+                | "event_msg:thread_settings_applied"
+                | "event_msg:user_message"
+                | "event_msg:agent_message"
+                | "event_msg:agent_reasoning"
+        )
+}
+
+fn notice(pos: u64, count: u32, version: Option<&str>) -> Item {
+    let from = version.map_or("an older Codex".to_owned(), |v| format!("Codex {v}"));
+    let calls = if count == 1 {
+        "tool call"
+    } else {
+        "tool calls"
+    };
+    Item {
+        id: format!("codex-calls:{pos}"),
+        pos,
+        time: None,
+        abandoned: false,
+        body: ItemBody::Notice(Notice {
+            subtype: "codex_calls_not_shown".into(),
+            level: Some("info".into()),
+            text: format!("{count} {calls} from {from} not shown"),
+            count,
+        }),
+    }
+}
+
+/// The item a rollout's item becomes; `None` for one with nothing to show (a reasoning item
+/// without a summary).
+fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Option<Item> {
+    let source = |block| PayloadRef {
+        offset: pos,
+        len,
+        block,
+        part: None,
+    };
+    let reply = |blocks| {
+        ItemBody::Reply(Reply {
+            model: None,
+            blocks,
+            api_error: None,
+        })
+    };
+    let (id, body) = match item {
+        ThreadItem::UserMessage { id, text } => (
+            id,
+            ItemBody::Prompt(Prompt {
+                text: text.clone(),
+                attachments: Vec::new(),
+                queued: false,
+                source: Some(id.clone()),
+            }),
+        ),
+        ThreadItem::AgentMessage { id, text, .. } => {
+            (id, reply(vec![ReplyBlock::Text { text: text.clone() }]))
+        }
+        ThreadItem::Reasoning { id, summary } => {
+            if summary.iter().all(|s| s.trim().is_empty()) {
+                return None;
+            }
+            (
+                id,
+                reply(vec![ReplyBlock::Thinking {
+                    text: summary.join("\n\n"),
+                }]),
+            )
+        }
+        ThreadItem::CommandExecution {
+            id,
+            command,
+            cwd,
+            status,
+            output,
+            exit_code,
+        } => {
+            let input = json!({"command": command, "cwd": cwd}).to_string();
+            let failed = match exit_code {
+                Some(code) => *code != 0,
+                None => status.as_deref() == Some("failed"),
+            };
+            let result = output
+                .as_ref()
+                .map(|out| outcome(out, failed, source(OUTPUT), None, &time));
+            (
+                id,
+                reply(vec![tool(
+                    id.clone(),
+                    "Bash",
+                    Some(subject(command)),
+                    &input,
+                    source(INPUT),
+                    result,
+                    &time,
+                )]),
+            )
+        }
+        ThreadItem::FileChange {
+            id,
+            changes,
+            status,
+        } => {
+            let failed = status.as_deref() == Some("failed");
+            let blocks = changes
+                .iter()
+                .enumerate()
+                .map(|(i, change)| {
+                    // A file's payloads name it by its place in the change (`part`).
+                    let source = |block| PayloadRef {
+                        offset: pos,
+                        len,
+                        block,
+                        part: Some(i as u32),
+                    };
+                    let name = match change.kind.as_str() {
+                        "add" => "Write",
+                        "delete" => "Delete",
+                        _ => "Edit",
+                    };
+                    let input = json!({"file_path": change.path, "kind": change.kind}).to_string();
+                    let detail = patch(change);
+                    let summary = format!("{} {}", change.kind, change.path);
+                    tool(
+                        format!("{id}:{i}"),
+                        name,
+                        Some(subject(&change.path)),
+                        &input,
+                        source(INPUT),
+                        Some(outcome(
+                            &summary,
+                            failed,
+                            source(OUTPUT),
+                            Some(detail),
+                            &time,
+                        )),
+                        &time,
+                    )
+                })
+                .collect();
+            (id, reply(blocks))
+        }
+        ThreadItem::CollabAgentToolCall {
+            id,
+            tool: name,
+            status,
+            receiver_thread_ids,
+            prompt,
+            model,
+        } => {
+            let input = json!({"tool": name, "prompt": prompt, "model": model, "threads": receiver_thread_ids})
+                .to_string();
+            let failed = status.as_deref() == Some("failed");
+            let said = match status.as_deref() {
+                Some(st) => format!("{name}: {st}"),
+                None => name.clone(),
+            };
+            (
+                id,
+                reply(vec![tool(
+                    id.clone(),
+                    name,
+                    prompt.as_deref().map(subject),
+                    &input,
+                    source(INPUT),
+                    Some(outcome(&said, failed, source(OUTPUT), None, &time)),
+                    &time,
+                )]),
+            )
+        }
+        ThreadItem::Other { kind, id, raw } => {
+            let id = id.as_ref()?;
+            (
+                id,
+                reply(vec![tool(
+                    id.clone(),
+                    kind,
+                    None,
+                    &raw.to_string(),
+                    source(INPUT),
+                    None,
+                    &time,
+                )]),
+            )
+        }
+    };
+    Some(Item {
+        id: format!("codex:{id}"),
+        pos,
+        time,
+        abandoned: false,
+        body,
+    })
+}
+
+fn tool(
+    id: String,
+    name: &str,
+    subject: Option<String>,
+    input: &str,
+    source: PayloadRef,
+    result: Option<ToolOutcome>,
+    time: &Option<String>,
+) -> ReplyBlock {
+    ReplyBlock::Tool(Box::new(ToolCall {
+        id,
+        name: name.to_owned(),
+        subject,
+        agent: None,
+        background: false,
+        job: None,
+        job_state: None,
+        time: time.clone(),
+        input: super::build::preview(input, source),
+        result: result.map(Box::new),
+        reports: Vec::new(),
+        resumed_call: None,
+    }))
+}
+
+fn outcome(
+    text: &str,
+    is_error: bool,
+    source: PayloadRef,
+    detail: Option<ToolDetail>,
+    time: &Option<String>,
+) -> ToolOutcome {
+    ToolOutcome {
+        text: super::build::preview(text, source),
+        is_error,
+        images: Vec::new(),
+        time: time.clone(),
+        detail,
+        launched: false,
+        task: None,
+        agent: None,
+        resumed: None,
+    }
+}
+
+/// A one-line subject: the first line, at most [`SUBJECT_BYTES`].
+fn subject(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default().trim();
+    let mut end = line.len().min(SUBJECT_BYTES);
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    line[..end].to_owned()
+}
+
+/// A change's patch, one line each as the chat's patch rows have them (`+`, `-`, a space, or
+/// `@@` for a hunk's header): an added file's text all added, a diff as written without its file
+/// header lines.
+pub(crate) fn patch_lines(change: &FileChange) -> Vec<String> {
+    if change.kind == "add" {
+        return change.diff.lines().map(|l| format!("+{l}")).collect();
+    }
+    change
+        .diff
+        .lines()
+        .filter(|l| !l.starts_with("--- ") && !l.starts_with("+++ "))
+        .filter(|l| {
+            l.starts_with('+') || l.starts_with('-') || l.starts_with(' ') || l.starts_with("@@")
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn patch(change: &FileChange) -> ToolDetail {
+    let lines = patch_lines(change);
+    let added = lines.iter().filter(|l| l.starts_with('+')).count() as u32;
+    let removed = lines.iter().filter(|l| l.starts_with('-')).count() as u32;
+    let more = lines.len().saturating_sub(PATCH_HEAD_LINES) as u32;
+    ToolDetail::Patch {
+        added,
+        removed,
+        created: change.kind == "add",
+        head: lines.into_iter().take(PATCH_HEAD_LINES).collect(),
+        more,
+    }
+}
+
+/// The whole text of an item's payload (`block` [`INPUT`] or [`OUTPUT`]), read from its line
+/// again, as its preview showed it; for a file change `part` names the file.
+pub(crate) fn payload_text(line: &[u8], block: u32, part: Option<u32>) -> Option<String> {
+    let text = std::str::from_utf8(line).ok()?;
+    let Line::Item { item, .. } = rollout::read(text).line else {
+        return None;
+    };
+    match (item, block) {
+        (ThreadItem::CommandExecution { command, cwd, .. }, INPUT) => {
+            Some(json!({"command": command, "cwd": cwd}).to_string())
+        }
+        (ThreadItem::CommandExecution { output, .. }, OUTPUT) => output,
+        (ThreadItem::FileChange { changes, .. }, INPUT) => {
+            let change = changes.get(part.unwrap_or(0) as usize)?;
+            Some(json!({"file_path": change.path, "kind": change.kind}).to_string())
+        }
+        (ThreadItem::FileChange { changes, .. }, OUTPUT) => {
+            let change = changes.get(part.unwrap_or(0) as usize)?;
+            Some(format!("{} {}", change.kind, change.path))
+        }
+        (
+            ThreadItem::CollabAgentToolCall {
+                tool,
+                prompt,
+                model,
+                receiver_thread_ids,
+                ..
+            },
+            INPUT,
+        ) => Some(
+            json!({"tool": tool, "prompt": prompt, "model": model, "threads": receiver_thread_ids})
+                .to_string(),
+        ),
+        (ThreadItem::Other { raw, .. }, INPUT) => Some(raw.to_string()),
+        _ => None,
+    }
+}
+
+/// A file change's whole patch, read from its line again.
+pub(crate) fn patch_of(line: &[u8], part: Option<u32>) -> Option<Vec<String>> {
+    let text = std::str::from_utf8(line).ok()?;
+    let Line::Item {
+        item: ThreadItem::FileChange { changes, .. },
+        ..
+    } = rollout::read(text).line
+    else {
+        return None;
+    };
+    changes.get(part.unwrap_or(0) as usize).map(patch_lines)
+}
+
+#[cfg(test)]
+mod tests;

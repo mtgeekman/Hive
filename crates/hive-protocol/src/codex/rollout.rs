@@ -44,6 +44,16 @@ pub enum Line {
         last: TokenCounts,
         context_window: Option<u64>,
     },
+    /// A turn's settings (`turn_context`): the model it ran on.
+    TurnContext {
+        turn_id: Option<String>,
+        model: Option<String>,
+    },
+    /// A tool call as the model made it (`response_item` `function_call` or `custom_tool_call`):
+    /// how an older Codex keeps the calls it wrote no typed item for (0.104 writes none).
+    ModelToolCall {
+        name: Option<String>,
+    },
     /// A line Hive does not read: its `type` (and an `event_msg`'s payload type, `event_msg:x`).
     Other {
         kind: String,
@@ -184,6 +194,19 @@ fn line_of(value: &Value) -> Line {
                 },
             }
         }
+        "turn_context" => Line::TurnContext {
+            turn_id: s("turn_id"),
+            model: s("model"),
+        },
+        "response_item" => match s("type").as_deref() {
+            Some("function_call" | "custom_tool_call") => Line::ModelToolCall { name: s("name") },
+            Some(kind) => Line::Other {
+                kind: format!("response_item:{kind}"),
+            },
+            None => Line::Other {
+                kind: "response_item".into(),
+            },
+        },
         other => Line::Other {
             kind: other.to_owned(),
         },
@@ -407,6 +430,34 @@ mod tests {
         assert_eq!(
             spawn,
             Some(("spawnAgent".into(), vec![child_meta.id.clone()]))
+        );
+    }
+
+    #[test]
+    fn a_turns_model_and_the_models_own_tool_calls_read() {
+        let lines: Vec<Line> = lines_of("c02-command-approval")
+            .into_iter()
+            .map(|e| e.line)
+            .collect();
+        assert!(
+            lines.iter().any(
+                |l| matches!(l, Line::TurnContext { model: Some(m), .. } if m == "gpt-5.6-luna")
+            )
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| matches!(l, Line::ModelToolCall { name: Some(_) }))
+        );
+        assert_eq!(
+            read(r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"c"}}"#).line,
+            Line::ModelToolCall { name: Some("shell".into()) }
+        );
+        assert_eq!(
+            read(r#"{"type":"response_item","payload":{"type":"message","role":"user"}}"#).line,
+            Line::Other {
+                kind: "response_item:message".into()
+            }
         );
     }
 

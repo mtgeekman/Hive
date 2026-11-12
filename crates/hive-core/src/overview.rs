@@ -459,8 +459,13 @@ pub(crate) fn same_path(path: &str) -> String {
 
 /// The transcript file of session `id`.
 pub fn session_file<'a>(index: &'a Index, id: &str) -> Option<&'a std::path::Path> {
+    session_of(index, id).map(|s| s.file.as_path())
+}
+
+/// Session `id` as the index lists it.
+pub fn session_of<'a>(index: &'a Index, id: &str) -> Option<&'a crate::index::Session> {
     let mut sessions = index.projects.iter().flat_map(|p| &p.sessions);
-    sessions.find(|s| s.id == id).map(|s| s.file.as_path())
+    sessions.find(|s| s.id == id)
 }
 
 #[cfg(test)]

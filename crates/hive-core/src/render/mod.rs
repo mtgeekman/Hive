@@ -7,10 +7,14 @@
 //!
 //! Item ids are built from the transcript's own identities (`uuid`, `message.id`), which the
 //! live stream shares (protocol-findings p21), so live events can merge into the same items.
+//! A Codex session's (7b.28, [`codex`]) are its rollout's item ids (`codex:<id>`), which Codex's
+//! live stream shares too; `pos` is then a byte offset in the rollout, unpacked when Codex
+//! compressed it. Version 14 brought them.
 
 mod findings_text;
 pub(crate) use findings_text::report_in_text;
 mod build;
+pub(crate) mod codex;
 mod messages;
 mod search;
 
@@ -26,7 +30,7 @@ pub use search::{SEARCH_HITS_MAX, Search, SearchHit};
 pub const ERROR_CHARS: usize = 200;
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 13;
+pub const RENDER_MODEL_VERSION: u32 = 14;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;

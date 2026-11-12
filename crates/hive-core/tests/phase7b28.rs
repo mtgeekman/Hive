@@ -142,3 +142,31 @@ fn codexs_data_directory_is_closed_to_the_preview() {
         &tmp.path().join("page.html")
     )));
 }
+
+/// A Codex session opens in the chat from its rollout: no process starts (pillar 2), and its
+/// rows are the rollout's items.
+#[test]
+fn a_codex_session_opens_from_its_rollout() {
+    let tmp = root();
+    codex_session(
+        &tmp,
+        &[
+            json!({"timestamp": "2026-11-12T08:06:44.000Z", "type": "event_msg",
+                 "payload": {"type": "item_completed", "thread_id": THREAD, "turn_id": "t1",
+                             "item": {"type": "AgentMessage", "id": "m1", "content": [{"type": "Text", "text": "a codex reply"}], "phase": "final_answer"}}}),
+        ],
+    );
+    let window = Window::new(open(&tmp));
+    let (page, shared) = window.open_session(THREAD).unwrap();
+    let ids: Vec<&str> = page.items.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, ["codex:u1", "codex:m1"]);
+    assert_eq!(
+        shared.lock().model().facts().last_reply.as_deref(),
+        Some("a codex reply")
+    );
+    assert_eq!(
+        window.with(|s| s.counters()).started,
+        0,
+        "no process started"
+    );
+}

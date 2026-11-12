@@ -5,6 +5,9 @@
 //! (protocol-findings c: one MiB covered 50 messages in at least 90% of sessions, the worst
 //! took 3.33 MB). The rest of the history comes one chunk per [`OpenTranscript::read_history`]
 //! call, which the owner runs off the UI thread.
+//!
+//! A Codex session's rollout (7b.28) is read the same way, into a Codex model; one Codex has
+//! compressed (`.jsonl.zst`) is unpacked whole when opened, and does not grow.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -33,7 +36,8 @@ pub struct OpenTranscript {
     model: Transcript,
     /// `None` once the start of the file has been read.
     history: Option<Backward>,
-    growth: Forward,
+    /// `None` for a compressed rollout, which Codex does not append to.
+    growth: Option<Forward>,
     chunk: usize,
     tail: (usize, u64),
     rebuilds: u32,
@@ -112,15 +116,63 @@ impl OpenTranscript {
         Self::open_with(path, CHUNK, TAIL_MESSAGES, TAIL_BYTES)
     }
 
+    /// Opens a session of `engine`'s at `path`: a Claude transcript, or a Codex rollout.
+    pub fn open_as(path: &Path, engine: crate::index::Engine) -> io::Result<Self> {
+        match engine {
+            crate::index::Engine::Claude => Self::open(path),
+            crate::index::Engine::Codex => Self::open_codex(path, CHUNK),
+        }
+    }
+
+    /// A Codex rollout (7b.28): read back from its end as a transcript is, or, compressed,
+    /// unpacked and read whole.
+    pub fn open_codex(path: &Path, chunk: usize) -> io::Result<Self> {
+        if crate::codex_paths::compressed(path) {
+            let mut data = crate::codex_paths::read_rollout(path, None)?;
+            if data.last().is_some_and(|b| *b != b'\n') {
+                data.push(b'\n');
+            }
+            let mut model = Transcript::new_codex();
+            model.add(&crate::transcript::read::Chunk::split(0, data, MAX_LINE));
+            model.set_complete();
+            return Ok(Self {
+                path: path.to_owned(),
+                model,
+                history: None,
+                growth: None,
+                chunk,
+                tail: (TAIL_MESSAGES, TAIL_BYTES),
+                rebuilds: 0,
+            });
+        }
+        Self::read_tail(
+            path,
+            Transcript::new_codex(),
+            chunk,
+            TAIL_MESSAGES,
+            TAIL_BYTES,
+        )
+    }
+
     /// [`OpenTranscript::open`] with a chosen chunk size and tail (tests use small ones).
     pub fn open_with(path: &Path, chunk: usize, messages: usize, bytes: u64) -> io::Result<Self> {
+        Self::read_tail(path, Transcript::new(), chunk, messages, bytes)
+    }
+
+    fn read_tail(
+        path: &Path,
+        model: Transcript,
+        chunk: usize,
+        messages: usize,
+        bytes: u64,
+    ) -> io::Result<Self> {
         let history = Backward::open_with(path, chunk, MAX_LINE)?;
         let growth = Forward::new_with(path, history.end(), chunk, MAX_LINE)?;
         let mut open = Self {
             path: path.to_owned(),
-            model: Transcript::new(),
+            model,
             history: Some(history),
-            growth,
+            growth: Some(growth),
             chunk,
             tail: (messages, bytes),
             rebuilds: 0,
@@ -177,14 +229,23 @@ impl OpenTranscript {
     pub fn read_growth(&mut self) -> io::Result<Vec<Change>> {
         let mut changes = Vec::new();
         loop {
-            match self.growth.read(&self.path)? {
+            let Some(growth) = self.growth.as_mut() else {
+                return Ok(changes);
+            };
+            match growth.read(&self.path)? {
                 Growth::Nothing => return Ok(changes),
                 Growth::Lines(chunk) => changes.extend(self.model.add(&chunk)),
                 Growth::Replaced => {
                     let old = self.model.items();
                     let (messages, bytes) = self.tail;
                     let rebuilds = self.rebuilds + 1;
-                    *self = Self::open_with(&self.path.clone(), self.chunk, messages, bytes)?;
+                    let fresh = if self.model.is_codex() {
+                        Transcript::new_codex()
+                    } else {
+                        Transcript::new()
+                    };
+                    *self =
+                        Self::read_tail(&self.path.clone(), fresh, self.chunk, messages, bytes)?;
                     self.rebuilds = rebuilds;
                     let mut changes: Vec<Change> = old
                         .into_iter()
@@ -204,6 +265,12 @@ impl OpenTranscript {
 
     /// The whole payload a preview or an attachment points at.
     pub fn payload(&self, source: PayloadRef) -> io::Result<Payload> {
+        if self.model.is_codex() {
+            let line = self.bytes_at(source)?;
+            return crate::render::codex::payload_text(&line, source.block, source.part)
+                .map(|text| Payload::Text { text })
+                .ok_or_else(|| bad("the item has no such payload"));
+        }
         let message = self.line_at(source)?;
         let block = source.block as usize;
         let blocks = match message.body {
@@ -278,6 +345,10 @@ impl OpenTranscript {
     /// The whole patch a tool result's `Patch` detail heads, `source` being the result's
     /// preview source: one string per line, as the detail's head has them.
     pub fn patch(&self, source: PayloadRef) -> io::Result<Vec<String>> {
+        if self.model.is_codex() {
+            return crate::render::codex::patch_of(&self.bytes_at(source)?, source.part)
+                .ok_or_else(|| bad("the item is no file change"));
+        }
         let Body::User(user) = self.line_at(source)?.body else {
             return Err(bad("the patch's line is not a tool result"));
         };
@@ -290,6 +361,10 @@ impl OpenTranscript {
     /// A shell's stdout and stderr apart, `source` being its result's preview source; `None`
     /// when the result is not a shell's.
     pub fn shell_streams(&self, source: PayloadRef) -> io::Result<Option<Streams>> {
+        // A Codex command's output is one stream (`aggregated_output`).
+        if self.model.is_codex() {
+            return Ok(None);
+        }
         let bytes = self.bytes_at(source)?;
         let text =
             std::str::from_utf8(&bytes).map_err(|_| bad("the result's line is not UTF-8"))?;
@@ -309,9 +384,30 @@ impl OpenTranscript {
 
     /// The bytes of the line `source` points at, read again from disk.
     fn bytes_at(&self, source: PayloadRef) -> io::Result<Vec<u8>> {
-        let mut file = claude_paths::open(&self.path)?;
         // The line's range leaves out its newline, and a `\r` before it.
-        let mut bytes = read_at_most(&mut file, source.offset, source.len + 2)?;
+        let mut bytes = if crate::codex_paths::compressed(&self.path) {
+            let whole = crate::codex_paths::read_rollout(&self.path, None)?;
+            let from = (source.offset as usize).min(whole.len());
+            let to = (source.offset + source.len + 2).min(whole.len() as u64) as usize;
+            let mut line = whole[from..to].to_vec();
+            // The last line of an unpacked rollout may end with the file, as the open read it.
+            if to == whole.len() && line.len() as u64 == source.len {
+                line.push(b'\n');
+            }
+            line
+        } else if self.model.is_codex() {
+            read_at_most(
+                &mut crate::codex_paths::open(&self.path)?,
+                source.offset,
+                source.len + 2,
+            )?
+        } else {
+            read_at_most(
+                &mut claude_paths::open(&self.path)?,
+                source.offset,
+                source.len + 2,
+            )?
+        };
         let len = source.len as usize;
         match &bytes.get(len..) {
             Some([b'\n', ..]) | Some([b'\r', b'\n']) => bytes.truncate(len),

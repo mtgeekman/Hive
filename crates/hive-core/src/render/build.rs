@@ -206,6 +206,8 @@ enum Key {
     Retries(u32),
     /// An unreadable line, by offset.
     Offset(u64),
+    /// A Codex session's item or notice row, by offset (7b.28, [`super::codex`]).
+    Codex(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -352,6 +354,8 @@ pub struct Transcript {
     complete: bool,
     meta: SessionMeta,
     diagnostics: Diagnostics,
+    /// Set for a Codex session, whose lines are a rollout's (7b.28).
+    codex: Option<Box<super::codex::Codex>>,
 }
 
 /// Item keys a batch touched or emptied.
@@ -366,9 +370,92 @@ impl Transcript {
         Self::default()
     }
 
+    /// A Codex session's model, read from its rollout's lines (7b.28).
+    pub fn new_codex() -> Self {
+        Self {
+            codex: Some(Box::default()),
+            ..Self::default()
+        }
+    }
+
+    pub fn is_codex(&self) -> bool {
+        self.codex.is_some()
+    }
+
+    /// A Codex rollout's lines: each item line its row, the notices worked out again.
+    fn add_codex(&mut self, chunk: &Chunk) -> Vec<Change> {
+        let mut touched = Touched::default();
+        for &(offset, len) in &chunk.too_long {
+            self.diagnostics.too_long += 1;
+            self.unreadable_item(offset, len, "longer than 16 MiB".into(), &mut touched);
+        }
+        for i in 0..chunk.lines.len() {
+            let bytes = chunk.line(i);
+            let pos = chunk.offset(i);
+            let len = bytes.len() as u64;
+            self.diagnostics.lines += 1;
+            let Some(codex) = self.codex.as_mut() else {
+                break;
+            };
+            match codex.add(bytes, pos, len) {
+                super::codex::Added::Item { pos, moved_from } => {
+                    if let Some(from) = moved_from {
+                        self.order.remove(&from);
+                    }
+                    self.order.insert(pos, Key::Codex(pos));
+                    touched.keys.insert(Key::Codex(pos));
+                }
+                super::codex::Added::Unreadable(why) => {
+                    self.diagnostics.unreadable += 1;
+                    self.unreadable_item(pos, len, why, &mut touched);
+                }
+                super::codex::Added::Nothing => {}
+            }
+        }
+        let Some(codex) = self.codex.as_mut() else {
+            return Vec::new();
+        };
+        for (kind, n) in std::mem::take(&mut codex.unknown_kinds) {
+            *self.diagnostics.unknown_types.entry(kind).or_default() += n;
+        }
+        let notices = codex.settle_notices();
+        for change in &notices {
+            match change {
+                Change::Upsert { item } => {
+                    self.order.insert(item.pos, Key::Codex(item.pos));
+                }
+                Change::Remove { id } => {
+                    if let Some(pos) = id
+                        .strip_prefix("codex-calls:")
+                        .and_then(|p| p.parse::<u64>().ok())
+                    {
+                        self.order.remove(&pos);
+                    }
+                }
+            }
+        }
+        let mut changes = self.finish(touched);
+        changes.extend(notices);
+        changes
+    }
+
+    /// A Codex session's facts: the model its newest turn ran on, the context its newest token
+    /// count used, and its last reply.
+    fn codex_facts(&self, codex: &super::codex::Codex) -> SessionFacts {
+        SessionFacts {
+            model: codex.model().map(str::to_owned),
+            context: codex.context(),
+            last_reply: codex.last_reply().map(cut_reply),
+            ..SessionFacts::default()
+        }
+    }
+
     /// Adds one chunk's lines. Chunks may come in any order (newest first for history, newer
     /// for growth); lines within a chunk are in file order. Returns what changed for the UI.
     pub fn add(&mut self, chunk: &Chunk) -> Vec<Change> {
+        if self.codex.is_some() {
+            return self.add_codex(chunk);
+        }
         let mut touched = Touched::default();
         for &(offset, len) in &chunk.too_long {
             self.diagnostics.too_long += 1;
@@ -454,6 +541,18 @@ impl Transcript {
     /// items that are prompts are made, as `Self::item` reads a line item's last line (review
     /// F9: the list is asked with each refresh of a session's facts).
     pub fn user_messages(&self) -> Vec<super::UserMessage> {
+        if let Some(codex) = &self.codex {
+            return self
+                .order
+                .values()
+                .filter_map(|key| match key {
+                    Key::Codex(pos) => codex.item(*pos),
+                    _ => None,
+                })
+                .filter(|item| matches!(item.body, ItemBody::Prompt(_)))
+                .filter_map(super::messages::of)
+                .collect();
+        }
         self.order
             .values()
             .filter(|key| {
@@ -531,6 +630,9 @@ impl Transcript {
 
     /// Prompts and replies on the active branch: what "the last screen of messages" counts.
     pub fn messages(&self) -> usize {
+        if let Some(codex) = &self.codex {
+            return codex.messages();
+        }
         self.order
             .values()
             .filter(|&&key| {
@@ -898,6 +1000,11 @@ impl Transcript {
     fn key_pos(&self, key: Key) -> Option<u64> {
         match key {
             Key::Offset(pos) => self.unreadable.contains_key(&pos).then_some(pos),
+            Key::Codex(pos) => self
+                .codex
+                .as_ref()
+                .is_some_and(|c| c.holds(pos))
+                .then_some(pos),
             _ => self.items.get(&key)?.first().map(|&r| self.recs[r].pos),
         }
     }
@@ -910,6 +1017,11 @@ impl Transcript {
             Key::Compaction(id) => format!("compaction:{}", self.names.name(id)),
             Key::Retries(id) => format!("retries:{}", self.names.name(id)),
             Key::Offset(pos) => format!("offset:{pos}"),
+            Key::Codex(pos) => self
+                .codex
+                .as_ref()
+                .and_then(|c| c.item(pos))
+                .map_or_else(|| format!("codex-offset:{pos}"), |i| i.id.clone()),
         }
     }
 
@@ -1046,6 +1158,11 @@ impl Transcript {
 
     /// The item for `key`, built from its lines.
     fn item(&self, key: Key) -> Item {
+        if let Key::Codex(pos) = key
+            && let Some(item) = self.codex.as_ref().and_then(|c| c.item(pos))
+        {
+            return item.clone();
+        }
         let id = self.key_id(key);
         if let Key::Offset(pos) = key {
             let unreadable = self.unreadable.get(&pos).cloned().unwrap_or(Unreadable {
@@ -1161,7 +1278,7 @@ impl Transcript {
                     }),
                 }
             }
-            Key::Offset(_) => unreachable_offset(),
+            Key::Offset(_) | Key::Codex(_) => unreachable_offset(),
         };
         Item {
             id,
@@ -1421,6 +1538,9 @@ impl Transcript {
 
     /// What the history says beside its rows, from the items on the active branch.
     pub fn facts(&self) -> SessionFacts {
+        if let Some(codex) = &self.codex {
+            return self.codex_facts(codex);
+        }
         let mut facts = SessionFacts {
             branch: self.meta.branch().map(str::to_owned),
             mode: self.meta.mode().map(str::to_owned),
@@ -2347,7 +2467,20 @@ fn side_job(
     }
 }
 
-fn preview(full: &str, source: PayloadRef) -> Preview {
+/// A reply's text as the facts carry it: at most [`LAST_REPLY_BYTES`], cut with an ellipsis.
+fn cut_reply(text: &str) -> String {
+    let text = text.trim();
+    if text.len() <= LAST_REPLY_BYTES {
+        return text.to_owned();
+    }
+    let mut cut = LAST_REPLY_BYTES;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}\u{2026}", &text[..cut])
+}
+
+pub(super) fn preview(full: &str, source: PayloadRef) -> Preview {
     let mut end = full.len().min(PREVIEW_BYTES);
     while !full.is_char_boundary(end) {
         end -= 1;

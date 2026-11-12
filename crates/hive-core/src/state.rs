@@ -1633,11 +1633,12 @@ impl State {
 
     /// What opening session `id` needs, to open it without the state.
     pub fn opening(&self, id: &str) -> Result<Opening, String> {
-        let file = overview::session_file(&self.index, id)
+        let session = overview::session_of(&self.index, id)
             .ok_or_else(|| format!("there is no session {id}"))?;
         Ok(Opening {
             id: id.to_owned(),
-            file: file.to_owned(),
+            file: session.file.clone(),
+            engine: session.engine,
             cache: self.cache.clone(),
         })
     }
@@ -1869,6 +1870,8 @@ impl State {
 pub struct Opening {
     id: String,
     file: PathBuf,
+    /// Whose session it is: a Codex one opens its rollout (7b.28).
+    engine: crate::index::Engine,
     cache: Arc<MemoryCache>,
 }
 
@@ -1887,7 +1890,9 @@ impl Opening {
     pub fn transcript(&self) -> Result<Shared, String> {
         let (shared, _) = self
             .cache
-            .get_or_open(&self.id, &mut || OpenTranscript::open(&self.file))
+            .get_or_open(&self.id, &mut || {
+                OpenTranscript::open_as(&self.file, self.engine)
+            })
             .map_err(|e| format!("cannot open {}: {e}", self.file.display()))?;
         Ok(shared)
     }
