@@ -241,3 +241,39 @@ fn codexs_usage_is_kept_for_the_next_run() {
     open().set_codex_usage(usage.clone()).unwrap();
     assert_eq!(open().settings().codex_usage, Some(usage));
 }
+
+/// The messages a transcript read finds taken into a running turn: p23's second message, sent
+/// while its turn ran a tool, by the id Hive sent it with; none of p43's, each of which had a
+/// turn of its own (7b.30, the user's report of a wait that never ended).
+#[test]
+fn a_read_names_the_messages_a_running_turn_took() {
+    fn joined_in(probe: &str) -> Vec<String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("claude").join("projects").join("E--rig");
+        std::fs::create_dir_all(&folder).unwrap();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../fixtures/cli-2.1.322/transcripts/{probe}"));
+        let mut id = String::new();
+        for file in std::fs::read_dir(dir).unwrap() {
+            let file = file.unwrap().path();
+            if file.extension().is_some_and(|e| e == "jsonl") {
+                id = file.file_stem().unwrap().to_string_lossy().into_owned();
+                std::fs::copy(&file, folder.join(file.file_name().unwrap())).unwrap();
+            }
+        }
+        let state = hive_core::state::State::open_with(
+            hive_core::claude_paths::ClaudeRoot::at(tmp.path().join("claude")),
+            None,
+            &tmp.path().join("Hive"),
+        );
+        let window = hive_core::state::Window::new(state);
+        let grown = window.follow(&id).unwrap();
+        assert!(grown.opened.is_some(), "the first read opens it");
+        grown.joined()
+    }
+    assert_eq!(
+        joined_in("p23-queued"),
+        vec!["41177dbd-a953-4cfd-8f0f-3bbc2092ec2a".to_owned()]
+    );
+    assert!(joined_in("p43-results-owed").is_empty());
+}

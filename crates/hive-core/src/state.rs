@@ -120,6 +120,29 @@ pub struct Grown {
     pub overview: Option<Overview>,
 }
 
+impl Grown {
+    /// The messages this read found taken into a turn already running, by the id each was sent
+    /// with (7b.30): a queued prompt row, which the CLI writes only for such a message (a
+    /// `queued_command` line, p23 on 2.1.322; none in p24, p40, p43, p49 or p50, whose messages
+    /// each had a turn of their own). The engine is told, so none waits for a turn of its own.
+    pub fn joined(&self) -> Vec<String> {
+        let changed = self.changes.iter().filter_map(|c| match c {
+            Change::Upsert { item } => Some(item),
+            Change::Remove { .. } => None,
+        });
+        let opened = self.opened.iter().flat_map(|page| page.items.iter());
+        let mut joined: Vec<String> = changed
+            .chain(opened)
+            .filter_map(|item| match &item.body {
+                crate::render::ItemBody::Prompt(p) if p.queued => p.source.clone(),
+                _ => None,
+            })
+            .collect();
+        joined.dedup();
+        joined
+    }
+}
+
 /// A run of a session's items, in file order.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

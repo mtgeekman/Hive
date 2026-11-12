@@ -306,6 +306,13 @@ async fn read_growth(app: &AppHandle, hive: &Arc<Hive>, session: String) {
             return;
         }
     };
+    // A message the CLI took into its running turn owes no turn of its own (7b.30).
+    let joined = grown.joined();
+    if !joined.is_empty()
+        && let Err(e) = hive.engine().joined(&session, joined).await
+    {
+        eprintln!("hive: {e}");
+    }
     if let Some(overview) = grown.overview {
         let _ = app.emit(OVERVIEW_EVENT, overview);
     }

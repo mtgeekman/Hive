@@ -1195,6 +1195,8 @@ enum Command {
     },
     /// Send now on a waiting message (item 256).
     SendNow(String, String),
+    /// Messages a session's transcript shows taken into a running turn (7b.30).
+    Joined(String, Vec<String>),
     /// What a preview tool call came to, from the shell.
     PreviewDone {
         session: String,
@@ -1508,6 +1510,14 @@ impl Engine {
     /// nothing started.
     pub fn codex_installed(&self) -> bool {
         self.codex.installed()
+    }
+
+    /// Messages of `session`'s that its transcript shows taken into a turn already running (a
+    /// `queued_command` line, 7b.30): they owe no turn of their own, which a wait on one and the
+    /// session's own count of results owed must know, or they wait for a turn that never comes.
+    pub async fn joined(&self, session: &str, messages: Vec<String>) -> Result<(), String> {
+        self.call(Command::Joined(session.to_owned(), messages))
+            .await
     }
 
     /// Send now on the session's waiting message `message` (item 256, probe p50): the turn under

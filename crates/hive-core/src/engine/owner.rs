@@ -105,6 +105,8 @@ struct Wait {
     /// wait began and those owed, the message's own last (re-review RR1). Short of it the reply
     /// has not come, and an agent that ends first is said so (review finding 2).
     reply_turn: u32,
+    /// The message the wait is for, by the id it was sent with; `None` for a start's task.
+    message: Option<String>,
 }
 
 struct Owner {
@@ -507,6 +509,10 @@ impl Owner {
                 let effects = self.running(&session)?.cancel_queued(&message, now)?;
                 self.withdrawals.insert((session.clone(), message), answer);
                 self.apply(&session, effects);
+                Ok(())
+            }
+            Command::Joined(session, messages) => {
+                self.joined(&session, &messages, now);
                 Ok(())
             }
             Command::SendNow(session, message) => {
@@ -1152,11 +1158,11 @@ impl Owner {
                 .owned(parent, &agent)
                 .and_then(|()| self.message_agent(&agent, text, now))
             {
-                Ok(()) if wait => {
-                    self.wait_on(&agent, request_id, id, now);
+                Ok(message) if wait => {
+                    self.wait_on(&agent, request_id, id, Some(message), now);
                     return;
                 }
-                Ok(()) => {
+                Ok(_) => {
                     // Its list shows it running again at once (re-review RR4).
                     self.settle_runs(now);
                     Ok(format!(
@@ -1256,7 +1262,7 @@ impl Owner {
         let (wait, mode, server) = (start.wait, start.mode, start.server.clone());
         let outcome = match key.and_then(|key| self.start_agent(&parent, start, key, now)) {
             Ok(agent) if wait => {
-                self.wait_on(&agent, request_id, id, now);
+                self.wait_on(&agent, request_id, id, None, now);
                 return;
             }
             Ok(agent) => Outcome::Text(agent_runs::started_text(&agent, &server, mode)),
@@ -1332,7 +1338,8 @@ impl Owner {
     }
 
     /// Sends `agent` another message, starting its process again if it ended (a resume).
-    fn message_agent(&mut self, agent: &str, text: String, now: Instant) -> Result<(), String> {
+    /// The id the message went with, which a wait on it is for.
+    fn message_agent(&mut self, agent: &str, text: String, now: Instant) -> Result<String, String> {
         let (asleep, mut target) = {
             let entry = self.entry(agent)?;
             let asleep = entry.child.is_none() && entry.live.state.process != Process::Starting;
@@ -1354,11 +1361,34 @@ impl Owner {
         if let Some(codex) = entry.codex.as_mut() {
             let effects = codex.prompt(&mut entry.live, &message.uuid, &message.text, now);
             self.apply_codex(agent, effects);
-            return Ok(());
+            return Ok(message.uuid);
         }
         let effects = entry.live.prompt(message.input(), now);
         self.apply(agent, effects);
-        Ok(())
+        Ok(message.uuid)
+    }
+
+    /// Messages of `session`'s the transcript shows taken into a turn already running (a
+    /// `queued_command` line, p23 on 2.1.322): each owes no turn of its own, and a wait on one
+    /// takes the turn it joined, the one running now or, read late, the one just ended.
+    fn joined(&mut self, session: &str, messages: &[String], now: Instant) {
+        let Some(entry) = self.entries.get_mut(session) else {
+            return;
+        };
+        for message in messages {
+            entry.live.joined(message);
+        }
+        let turn = entry.live.state.turns + u32::from(entry.live.working());
+        if let Some(run) = self.runs.get_mut(session) {
+            for wait in &mut run.waiting {
+                if wait.message.as_ref().is_some_and(|m| messages.contains(m)) {
+                    wait.reply_turn = wait.reply_turn.min(turn);
+                }
+            }
+        }
+        if self.runs.contains_key(session) {
+            self.settle_runs(now);
+        }
     }
 
     /// Starts a Codex agent for `parent` (7b.30): a new Codex session, a draft until Codex names
@@ -1446,7 +1476,7 @@ impl Owner {
             return;
         };
         if start.wait {
-            self.wait_on(thread, start.request_id, start.id, now);
+            self.wait_on(thread, start.request_id, start.id, None, now);
             return;
         }
         let text = agent_runs::codex_started_text(thread, &start.model, start.mode);
@@ -1477,7 +1507,14 @@ impl Owner {
     }
 
     /// Holds `request_id` until `agent`'s reply, for at most [`agent_runs::WAIT_MAX`].
-    fn wait_on(&mut self, agent: &str, request_id: String, id: serde_json::Value, now: Instant) {
+    fn wait_on(
+        &mut self,
+        agent: &str,
+        request_id: String,
+        id: serde_json::Value,
+        message: Option<String>,
+        now: Instant,
+    ) {
         let reply_turn = self
             .entries
             .get(agent)
@@ -1488,6 +1525,7 @@ impl Owner {
                 id,
                 since: now,
                 reply_turn,
+                message,
             });
         }
         self.settle_runs(now);
@@ -1819,6 +1857,20 @@ mod agent_tests {
         rig_with(None)
     }
 
+    /// The rig with its agents on fake-claude replaying `probe` (2.1.322) in place of p10.
+    fn rig_on(probe: &str) -> Rig {
+        let mut r = rig();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../fixtures/cli-2.1.322/stream/{probe}.jsonl"));
+        r.owner.config.customize = Some(Arc::new(move |_: &Target, options| {
+            options.env.push((
+                "FAKE_CLAUDE_FIXTURE".into(),
+                fixture.clone().into_os_string(),
+            ));
+        }));
+        r
+    }
+
     /// The rig with fake-codex replaying `codex` (a 0.167.2 stream) as its Codex (7b.30); without,
     /// a Codex that is not on this machine, so no test reaches the user's own.
     fn rig_with(codex: Option<&str>) -> Rig {
@@ -1962,6 +2014,80 @@ mod agent_tests {
         r.owner.local_servers.clear();
         r.call("m2", AgentRunCall::ListModels);
         assert!(r.answer("m2").unwrap().contains("no model server"));
+    }
+
+    /// 7b.30 (the user's report, 2026-11-12: a message_agent with wait stayed "running" though
+    /// the agent had replied): a message sent while the agent's turn runs a tool is taken into
+    /// that turn (p23), which ends with one result for both. Counted as a turn of its own, the
+    /// message left a result owed that never came: the wait held to its cap and the agent read
+    /// running. Told by the transcript that it joined, the wait takes the turn it joined.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wait_on_a_message_the_running_turn_took_answers_at_that_turns_end() {
+        let mut r = rig_on("p23-queued");
+        let task = AgentRunCall::Start {
+            model: server().id,
+            task: "Use the Bash tool to run exactly: sleep 8 && echo first  Then reply with its output.".into(),
+            mode: AgentMode::Everything,
+            cwd: None,
+            wait: false,
+        };
+        r.call_start("s1", task).await;
+        let agent = r.agent();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        // Until the tool runs: the CLI said its task started.
+        while r.owner.entries[&agent].live.state.jobs.is_empty()
+            && r.owner.entries[&agent].live.state.foreground.is_empty()
+        {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before the tool ran")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        r.call(
+            "m1",
+            AgentRunCall::Message {
+                id: agent.clone(),
+                text: "Reply with exactly: second".into(),
+                wait: true,
+            },
+        );
+        let message = r.owner.entries[&agent]
+            .live
+            .state
+            .sent
+            .last()
+            .unwrap()
+            .uuid
+            .clone();
+        // The turn ends, with one result for both.
+        while r.owner.entries[&agent].live.state.turns == 0 {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before the turn ended")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        assert_eq!(
+            r.answer("m1"),
+            None,
+            "a turn of its own was expected: the symptom"
+        );
+        // The shell read the transcript's queued_command for it.
+        r.owner
+            .command(Command::Joined(agent.clone(), vec![message]))
+            .unwrap();
+        let text = r.answer("m1").expect("answered at the turn it joined");
+        assert!(
+            text.contains("replied") && text.contains("second"),
+            "{text}"
+        );
+        assert!(!r.owner.entries[&agent].live.turn_owed(), "no result owed");
+        assert_eq!(
+            r.owner.entries["parent"].live.state.agents[0].state,
+            AgentState::Done
+        );
+        r.owner.stop(&agent, Instant::now());
     }
 
     /// 7b.30: with Codex here its models are listed after the servers, `codex:` before each id,
@@ -2286,7 +2412,7 @@ mod agent_tests {
         for (n, text) in ["first", "second"].iter().enumerate() {
             let live = &mut r.owner.entries.get_mut("a").unwrap().live;
             let _ = live.prompt(message(text).input(), now);
-            r.owner.wait_on("a", format!("w{n}"), json!(n), now);
+            r.owner.wait_on("a", format!("w{n}"), json!(n), None, now);
         }
         // The first message's turn ends: the second is still owed.
         let result = hive_protocol::parse(
@@ -2691,9 +2817,9 @@ mod agent_tests {
         r.call_start("s1", r.start(false)).await;
         let agent = r.agent();
         r.owner
-            .wait_on(&agent, "w1".into(), json!(8), Instant::now());
+            .wait_on(&agent, "w1".into(), json!(8), None, Instant::now());
         r.owner
-            .wait_on(&agent, "w2".into(), json!(9), Instant::now());
+            .wait_on(&agent, "w2".into(), json!(9), None, Instant::now());
         r.owner.stop(&agent, Instant::now());
         r.owner.settle_runs(Instant::now());
         assert!(r.answer("w1").is_some(), "the first");
@@ -2773,7 +2899,7 @@ mod agent_tests {
         let agent = r.agent();
         // Not pumped, the agent still owes its first reply.
         r.owner
-            .wait_on(&agent, "w1".into(), json!(8), Instant::now());
+            .wait_on(&agent, "w1".into(), json!(8), None, Instant::now());
         assert_eq!(r.answer("w1"), None, "it waits");
         let later = Instant::now() + agent_runs::WAIT_MAX + Duration::from_secs(1);
         r.owner.settle_runs(later);

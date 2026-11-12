@@ -114,6 +114,9 @@ pub(super) struct LiveSession {
     /// The results still to come of messages sent: each has one of its own, sent before the first
     /// `init` or during a turn (p40, p43). From a send to its `init`, `working` says no.
     results_owed: u32,
+    /// Messages sent while a turn ran, each counted in `results_owed` as a turn of its own: the
+    /// CLI may take one into the running turn instead (p23), which [`Self::joined`] says.
+    may_join: std::collections::HashSet<String>,
     /// A typed command's read found one on its way: another goes when that one is answered.
     read_again: bool,
     /// The `get_settings` on its way was asked for a typed `/model`.
@@ -197,6 +200,7 @@ impl LiveSession {
             effort_typed: 0,
             model_typed: 0,
             results_owed: 0,
+            may_join: std::collections::HashSet::new(),
             read_again: false,
             reading_typed_model: false,
             remote_off: false,
@@ -242,6 +246,15 @@ impl LiveSession {
     }
 
     /// The results still owed for messages sent.
+    /// The message `uuid` was taken into the turn that ran when it came (7b.30, p23): it owes no
+    /// turn of its own. Counted once, and only for a message sent while a turn ran.
+    pub fn joined(&mut self, uuid: &str) {
+        if self.may_join.remove(uuid) {
+            self.results_owed = self.results_owed.saturating_sub(1);
+            self.changed = true;
+        }
+    }
+
     pub fn results_owed(&self) -> u32 {
         self.results_owed
     }
@@ -327,6 +340,7 @@ impl LiveSession {
         self.state.refused = refusal;
         // Nothing sent to it will have a turn.
         self.results_owed = 0;
+        self.may_join.clear();
         self.effort_typed = 0;
         self.model_typed = 0;
         self.changed = true;
@@ -339,6 +353,7 @@ impl LiveSession {
         // A turn Hive did not start, from the other device, owes one too.
         if self.working() {
             self.results_owed = self.results_owed.max(1);
+            self.may_join.insert(uuid.clone());
         }
         self.results_owed += 1;
         let results = self.results_owed;
@@ -449,6 +464,7 @@ impl LiveSession {
         self.last_used = now;
         // What runs ends; what was queued behind it may never have a result.
         self.results_owed = self.results_owed.min(1);
+        self.may_join.clear();
         Ok(vec![self.ask(Request::Interrupt, now)])
     }
 
@@ -1980,6 +1996,7 @@ impl LiveSession {
         self.effort_typed = 0;
         self.model_typed = 0;
         self.results_owed = 0;
+        self.may_join.clear();
         self.read_again = false;
         self.reading_typed_model = false;
         self.state.typed_model = None;
