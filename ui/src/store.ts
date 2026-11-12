@@ -437,6 +437,11 @@ export type HiveStore = {
   reach(session: string, pos: number): Promise<void>;
   /** A process Hive runs reported the plan's usage this run; until then it is the last run's. */
   usageFresh: boolean;
+  /** A Codex process reported Codex's limits this run (7b.30); until then they are the last run's. */
+  codexUsageFresh: boolean;
+  /** Whether Codex is on this machine (7b.30): its limits show in the top bar only then; `null`
+   * until asked. */
+  codexInstalled: boolean | null;
   /** What fills each session's context, as its process last said (Phase 7b.3). */
   contexts: Record<string, ContextBreakdown>;
   /** The Context breakdown's list open whole in a dialog (item 184). */
@@ -1932,6 +1937,8 @@ export const useHive = create<HiveStore>()((set, get) => {
     sheet: null,
     image: null,
     usageFresh: false,
+    codexUsageFresh: false,
+    codexInstalled: null,
     contexts: {},
     contextList: null,
     openContextList(session, list) {
@@ -2066,6 +2073,11 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onTerminalState(takeTerminal),
         ipc().onLink(() => void takeLinks()),
         ipc().onPlanUsage(takeUsage),
+        // Kept by core for the next run, as Claude's plan usage is (7b.30).
+        ipc().onCodexUsage((codexUsage) => {
+          pick({ codexUsage });
+          set({ codexUsageFresh: true });
+        }),
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
         // An accepted proposal changed a project's notes (Phase 7b.7).
         ipc().onNotes(({ project, notes }) =>
@@ -2154,6 +2166,11 @@ export const useHive = create<HiveStore>()((set, get) => {
           .cliStatus()
           .then((cli) => set({ cli }))
           .catch((e) => set({ error: errorText(e) }));
+        // Not found is not shown: Codex's limits are left out of the top bar.
+        ipc()
+          .codexInstalled()
+          .then((codexInstalled) => set({ codexInstalled }))
+          .catch(() => set({ codexInstalled: false }));
         ipc()
           .settings()
           // A setting changed before the read came back is newer.

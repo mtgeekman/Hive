@@ -29,6 +29,7 @@ import type {
   PayloadRef,
   Placement,
   PlanUsage,
+  CodexUsage,
   SessionFacts,
   SessionPage,
   Settings,
@@ -180,6 +181,8 @@ export interface Ipc {
    * `codex app-server`; rejects with why when Codex could not list them (not installed, say).
    */
   codexModels(): Promise<CodexModels>;
+  /** Whether the `codex` Hive runs is on this machine (7b.30), found as a start would find it. */
+  codexInstalled(): Promise<boolean>;
   /** Sends a message, starting or resuming the session's process first if none runs. */
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
@@ -418,6 +421,8 @@ export interface Ipc {
   testLocalServer(id: string): Promise<string>;
   /** A process Hive runs reported the plan's usage limits. */
   onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
+  /** Codex's limits on the ChatGPT plan, as a Codex process reported them (7b.30). */
+  onCodexUsage(handler: (usage: CodexUsage) => void): Promise<Unsubscribe>;
   /** A session's process said what fills its context, as `readContext` asked. */
   onContext(handler: (breakdown: ContextBreakdown) => void): Promise<Unsubscribe>;
 }
@@ -488,6 +493,7 @@ export const tauriIpc: Ipc = {
   liveStates: () => invoke("live_states"),
   warm: (target) => invoke("warm", { target }),
   codexModels: () => invoke("codex_models"),
+  codexInstalled: () => invoke("codex_installed"),
   send: (target, message) => invoke("send", { target, message }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
   interrupt: (session) => invoke("interrupt", { session }),
@@ -608,6 +614,7 @@ export const tauriIpc: Ipc = {
   onLive: (handler) => subscribe("live-state", handler),
   onRenamed: (handler) => subscribe("session-renamed", handler),
   onPlanUsage: (handler) => subscribe("plan-usage", handler),
+  onCodexUsage: (handler) => subscribe("codex-usage", handler),
   onContext: (handler) => subscribe("context-usage", handler),
   onText: (handler) => subscribe("live-text", handler),
   onGrew: (handler) => subscribe("session-grew", handler),

@@ -860,6 +860,8 @@ pub enum Update {
     Grew { session: String },
     /// A process Hive runs reported the plan's usage limits.
     Usage(PlanUsage),
+    /// A Codex process reported the ChatGPT plan's limits (7b.30).
+    CodexUsage(CodexUsage),
     /// A session's process said what fills its context, as the UI asked.
     Context(Box<ContextBreakdown>),
     /// A session called a preview tool: the shell runs it and answers.
@@ -1025,6 +1027,92 @@ impl ContextBreakdown {
             read_ms,
         }
     }
+}
+
+/// Codex's limits on the user's ChatGPT plan as a Codex process last reported them (7b.30):
+/// `account/rateLimits/updated`, which comes after each turn (every 0.167.2 recording), names a
+/// primary and a secondary window, each with its share used, its length and when it starts
+/// again (a free plan's one 30-day window on the user's machine). Account-wide, as Claude's plan
+/// usage is: the shell keeps the newest in Hive's settings for the top bar.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexUsage {
+    #[serde(default)]
+    pub primary: Option<CodexWindow>,
+    #[serde(default)]
+    pub secondary: Option<CodexWindow>,
+    /// The plan, in Codex's word (`free`, `plus`...).
+    #[serde(default)]
+    pub plan: Option<String>,
+    /// When Hive read it, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub seen_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexWindow {
+    /// The share used, 0 to 1.
+    #[serde(default)]
+    pub used: f64,
+    /// The window's length in minutes.
+    #[serde(default)]
+    pub minutes: Option<u64>,
+    /// When the window starts again, in seconds since the Unix epoch.
+    #[serde(default)]
+    pub resets_at: Option<u64>,
+}
+
+impl CodexUsage {
+    /// The windows a `rateLimits` object names, read at `seen_ms`; `None` when it names neither.
+    /// A share outside 0 to 100 percent is held to it, and a negative time is no time.
+    pub fn read(limits: &serde_json::Value, seen_ms: u64) -> Option<Self> {
+        let window = |key: &str| {
+            let w = limits.get(key)?;
+            let used = w.get("usedPercent")?.as_f64()?;
+            Some(CodexWindow {
+                used: (used / 100.0).clamp(0.0, 1.0),
+                minutes: w
+                    .get("windowDurationMins")
+                    .and_then(serde_json::Value::as_u64),
+                resets_at: w.get("resetsAt").and_then(serde_json::Value::as_u64),
+            })
+        };
+        let (primary, secondary) = (window("primary"), window("secondary"));
+        if primary.is_none() && secondary.is_none() {
+            return None;
+        }
+        Some(Self {
+            primary,
+            secondary,
+            plan: limits
+                .get("planType")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            seen_ms,
+        })
+    }
+}
+
+/// Whether `program` is one Hive could start (7b.30): a path that is a file, or a bare name found
+/// as a file in a folder on `PATH`, as the platform's process start looks for it (with
+/// [`std::env::consts::EXE_SUFFIX`]). Nothing is started.
+pub fn installed(program: &std::ffi::OsStr, path: Option<&std::ffi::OsStr>) -> bool {
+    let named = std::path::Path::new(program);
+    if named.components().count() > 1 {
+        return named.is_file();
+    }
+    let mut file = program.to_owned();
+    if !std::env::consts::EXE_SUFFIX.is_empty()
+        && named
+            .extension()
+            .is_none_or(|e| !e.eq_ignore_ascii_case(std::env::consts::EXE_EXTENSION))
+    {
+        file.push(std::env::consts::EXE_SUFFIX);
+    }
+    path.into_iter()
+        .flat_map(std::env::split_paths)
+        .any(|dir| dir.join(&file).is_file())
 }
 
 /// The plan's usage limits as a process Hive runs last reported them (Phase 7b.3): the CLI's
@@ -1408,6 +1496,12 @@ impl Engine {
     /// short-lived `codex app-server` (`codex_models`).
     pub async fn codex_models(&self) -> Result<CodexModels, String> {
         self.codex.models().await
+    }
+
+    /// Whether the `codex` Hive runs is on this machine (7b.30): found as Hive would start it,
+    /// nothing started.
+    pub fn codex_installed(&self) -> bool {
+        self.codex.installed()
     }
 
     /// Send now on the session's waiting message `message` (item 256, probe p50): the turn under

@@ -105,6 +105,8 @@ export type Fake = Ipc & {
   calls: string[];
   /** What `codexModels` answers (7b.29): the list, or the reason it could not be read. */
   codex: CodexModels | { failed: string };
+  /** What `codexInstalled` answers (7b.30). */
+  codexOnMachine: boolean;
   /** Links followed and not yet taken (item 244); `follow` adds one as a later start would. */
   links: Followed[];
   follow(text: string): void;
@@ -825,6 +827,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     liveStates: live.liveStates,
     warm: live.warm,
     codex: SAMPLE_CODEX,
+    codexOnMachine: true,
+    async codexInstalled() {
+      fake.calls.push("codexInstalled");
+      return fake.codexOnMachine;
+    },
     async codexModels() {
       fake.calls.push("codexModels");
       const answer = fake.codex;
@@ -853,6 +860,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     onGrew: live.onGrew,
     onCloseAsked: live.onCloseAsked,
     onPlanUsage: live.onPlanUsage,
+    onCodexUsage: live.onCodexUsage,
     onContext: live.onContext,
     readContext: live.readContext,
     setRemoteControl: live.setRemoteControl,

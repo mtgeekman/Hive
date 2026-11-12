@@ -96,6 +96,7 @@ fn main() {
                 commands::warm,
                 commands::send,
                 commands::codex_models,
+                commands::codex_installed,
                 commands::answer,
                 commands::answer_site,
                 commands::answer_agent,

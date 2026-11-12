@@ -19,7 +19,7 @@ use ts_rs::TS;
 
 use crate::cache::{MemoryCache, Shared, TranscriptCache, hold};
 use crate::claude_paths::{self, ClaudeRoot};
-use crate::engine::{Engine, PlanUsage};
+use crate::engine::{CodexUsage, Engine, PlanUsage};
 use crate::focus::{self, Focus, FocusFacts, FocusSession, Placement};
 use crate::index::Index;
 use crate::layout::{self, Cell, LayoutStore, Loaded, RegionError};
@@ -1355,6 +1355,12 @@ impl State {
     pub fn set_plan_usage(&mut self, usage: PlanUsage) -> Result<(), String> {
         let saved = self.settings.change(|s| s.plan_usage = Some(usage));
         saved.map_err(|e| format!("the plan's usage was not saved: {e}"))
+    }
+
+    /// Keeps Codex's plan limits a Codex process reported, newest only, for the next run (7b.30).
+    pub fn set_codex_usage(&mut self, usage: CodexUsage) -> Result<(), String> {
+        let saved = self.settings.change(|s| s.codex_usage = Some(usage));
+        saved.map_err(|e| format!("Codex's usage was not saved: {e}"))
     }
 
     pub fn counters(&self) -> Counters {

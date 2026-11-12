@@ -13,12 +13,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::engine::PlanUsage;
+use crate::engine::{CodexUsage, PlanUsage};
 use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 22;
+pub const SETTINGS_VERSION: u32 = 23;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -55,6 +55,11 @@ pub struct Settings {
     /// reports them again.
     #[serde(default)]
     pub plan_usage: Option<PlanUsage>,
+    /// Since version 23 (7b.30): Codex's limits on the ChatGPT plan as last reported, for the top
+    /// bar while Codex is on this machine.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub codex_usage: Option<CodexUsage>,
     /// Since version 2: whether the chat's rail is open, showing each project's name.
     #[serde(default)]
     pub rail_open: bool,
@@ -593,7 +598,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 22);
+        assert_eq!(SETTINGS_VERSION, 23);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);
@@ -603,6 +608,7 @@ mod tests {
         assert!(s.pinned_sessions.is_empty());
         assert!(s.hidden_sessions.is_empty());
         assert_eq!(s.preview_tab_cap, None);
+        assert_eq!(s.codex_usage, None);
     }
 
     #[test]

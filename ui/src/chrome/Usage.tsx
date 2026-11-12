@@ -146,6 +146,40 @@ function openUsage() {
   useHive.getState().openSettingsAt("usage");
 }
 
+/** A Codex window's length as its bar names it: 5h, 7d, 30d; the long form says 5-hour. */
+export function codexWindowName(minutes: number | null): [string, string] {
+  if (minutes === null || minutes <= 0) return ["", ""];
+  if (minutes % 1440 === 0) return [`${minutes / 1440}d`, `${minutes / 1440}-day`];
+  if (minutes % 60 === 0) return [`${minutes / 60}h`, `${minutes / 60}-hour`];
+  return [`${minutes}m`, `${minutes}-minute`];
+}
+
+/**
+ * Codex's limits on the ChatGPT plan (7b.30, the user's choice of 2026-11-12): beside Claude's
+ * bars, only while Codex is on this machine. A Codex process reports them after each turn, and
+ * the last report is kept across restarts, "as of" its time until one comes this run.
+ */
+export function CodexUsageBars() {
+  const usage = useHive((s) => s.settings?.codexUsage ?? null);
+  const installed = useHive((s) => s.codexInstalled);
+  const fresh = useHive((s) => s.codexUsageFresh);
+  const now = useNow();
+  if (installed !== true || !usage) return null;
+  const windows = [usage.primary, usage.secondary].filter((w) => w !== null);
+  if (windows.length === 0) return null;
+  const current = fresh && now - usage.seenMs < STALE_MS;
+  const plan = usage.plan ? ` (${usage.plan} plan)` : "";
+  return (
+    <span className={`chip usage codex-usage${current ? "" : " stale"}`} aria-label={`Codex's limits${plan}`}>
+      <span className="usage-name">Codex</span>
+      {windows.map((w, i) => {
+        const [name, long] = codexWindowName(w.minutes);
+        return <Window key={i} name={name} long={`Codex ${long || "usage"}`.trim()} window={w} seenMs={usage.seenMs} current={current} now={now} goal={null} />;
+      })}
+    </span>
+  );
+}
+
 export function Usage() {
   const usage = useHive((s) => s.settings?.planUsage ?? null);
   const fresh = useHive((s) => s.usageFresh);

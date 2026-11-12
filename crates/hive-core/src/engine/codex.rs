@@ -66,6 +66,8 @@ pub(super) enum CodexEffect {
     Failed(String),
     /// The rollout grew: the owner has its growth read.
     Grew,
+    /// Codex reported the ChatGPT plan's limits (7b.30): the owner tells the shell.
+    Usage(super::CodexUsage),
     /// A message for Hive's tool server `server` (7b.30): the owner hands it to the session's
     /// [`LiveSession::host_message`] under `request_id`.
     Tool {
@@ -615,6 +617,12 @@ impl CodexSession {
                     seq: self.seq,
                 };
                 vec![CodexEffect::Text(text)]
+            }
+            Notification::RateLimits { rate_limits } => {
+                super::CodexUsage::read(&rate_limits, now_ms())
+                    .map(CodexEffect::Usage)
+                    .into_iter()
+                    .collect()
             }
             // Codex settled a request of its own: a tool call Hive has not answered is withdrawn.
             Notification::Other { method, params, .. } if method == "serverRequest/resolved" => {

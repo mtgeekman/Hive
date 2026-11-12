@@ -259,7 +259,8 @@ impl Rig {
                 | Update::SkillEdit { .. }
                 | Update::AgentEdit { .. }
                 | Update::Renamed { .. }
-                | Update::LocalSession { .. } => {}
+                | Update::LocalSession { .. }
+                | Update::CodexUsage(_) => {}
                 Update::Grew { session } => {
                     let window = self.window.clone();
                     let id = session.clone();

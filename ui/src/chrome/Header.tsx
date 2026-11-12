@@ -1,7 +1,7 @@
 import { Tip } from "./Tip";
 import { useHive } from "../store";
 import { authChip } from "./auth";
-import { Usage } from "./Usage";
+import { CodexUsageBars, Usage } from "./Usage";
 
 function Logo() {
   return (
@@ -77,6 +77,7 @@ export function Header() {
           </Tip>
         )}
         <Usage />
+        <CodexUsageBars />
         {auth && (
           <span className={`chip auth${auth.key ? " key" : ""}`} title={auth.title}>
             {auth.label}

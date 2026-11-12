@@ -53,6 +53,18 @@ impl Catalog {
         }
     }
 
+    /// Whether the program is on this machine, on the `PATH` its process would get (7b.30).
+    pub(super) fn installed(&self) -> bool {
+        let path = self
+            .env
+            .iter()
+            .rev()
+            .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+            .map(|(_, v)| v.clone())
+            .or_else(|| std::env::var_os("PATH"));
+        super::installed(&self.program, path.as_deref())
+    }
+
     pub(super) async fn models(&self) -> Result<CodexModels, String> {
         let mut read = self.read.lock().await;
         if let Some((at, kept)) = read.as_ref()

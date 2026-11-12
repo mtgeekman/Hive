@@ -434,6 +434,11 @@ timelineZoom: number | null,
  */
 planUsage: PlanUsage | null, 
 /**
+ * Since version 23 (7b.30): Codex's limits on the ChatGPT plan as last reported, for the top
+ * bar while Codex is on this machine.
+ */
+codexUsage?: CodexUsage | null, 
+/**
  * Since version 2: whether the chat's rail is open, showing each project's name.
  */
 railOpen: boolean, 
@@ -801,6 +806,30 @@ export type UsageWindow = {
  * The share used, 0 to 1.
  */
 used: number, 
+/**
+ * When the window starts again, in seconds since the Unix epoch.
+ */
+resetsAt: number | null, };
+
+export type CodexUsage = { primary: CodexWindow | null, secondary: CodexWindow | null, 
+/**
+ * The plan, in Codex's word (`free`, `plus`...).
+ */
+plan: string | null, 
+/**
+ * When Hive read it, in milliseconds since the Unix epoch.
+ */
+seenMs: number, };
+
+export type CodexWindow = { 
+/**
+ * The share used, 0 to 1.
+ */
+used: number, 
+/**
+ * The window's length in minutes.
+ */
+minutes: number | null, 
 /**
  * When the window starts again, in seconds since the Unix epoch.
  */

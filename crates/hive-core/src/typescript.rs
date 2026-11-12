@@ -5,11 +5,11 @@
 use ts_rs::{Config, TS};
 
 use crate::engine::{
-    Choice, CommandChoice, ContextBreakdown, ContextPart, Decision, ForegroundShell,
-    IMAGE_MAX_BYTES, IMAGE_TYPES, LiveJob, LiveState, ModelChoice, Outgoing, OutgoingAttachment,
-    Overlay, OverlayBlock, PDF_MAX_BYTES, PermissionCard, PlanUsage, Process, ProposalCard,
-    Proposed, Question, QuestionOption, Refusal, Remote, SentPrompt, SessionInfo, SiteAnswer,
-    SiteCard, Start, TEXT_MAX_BYTES, Target, TextDelta, Turn, UsageWindow,
+    Choice, CodexUsage, CodexWindow, CommandChoice, ContextBreakdown, ContextPart, Decision,
+    ForegroundShell, IMAGE_MAX_BYTES, IMAGE_TYPES, LiveJob, LiveState, ModelChoice, Outgoing,
+    OutgoingAttachment, Overlay, OverlayBlock, PDF_MAX_BYTES, PermissionCard, PlanUsage, Process,
+    ProposalCard, Proposed, Question, QuestionOption, Refusal, Remote, SentPrompt, SessionInfo,
+    SiteAnswer, SiteCard, Start, TEXT_MAX_BYTES, Target, TextDelta, Turn, UsageWindow,
 };
 use crate::focus::{Focus, FocusFacts, FocusSession, NEWEST, Placement, SessionCell};
 use crate::index::{Engine, Index, Project, Session, TitleFrom};
@@ -90,6 +90,8 @@ pub fn typescript() -> String {
         UserMessage::decl(&cfg),
         PlanUsage::decl(&cfg),
         UsageWindow::decl(&cfg),
+        CodexUsage::decl(&cfg),
+        CodexWindow::decl(&cfg),
         ContextBreakdown::decl(&cfg),
         ContextPart::decl(&cfg),
         Index::decl(&cfg),

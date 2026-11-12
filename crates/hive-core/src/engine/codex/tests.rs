@@ -669,3 +669,39 @@ mod tools {
         );
     }
 }
+
+/// 7b.30: the ChatGPT plan's limits Codex reports after a turn go to the owner, read as the top
+/// bar shows them; a report naming no window says nothing.
+#[test]
+fn a_rate_limits_report_is_the_plans_usage() {
+    let (mut codex, mut live) = ready();
+    // As c13 recorded it on the user's free plan.
+    let line = r#"{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":2,"windowDurationMins":43200,"resetsAt":1797038548},"secondary":null,"planType":"free"}}}"#;
+    let effects = codex.on_message(&mut live, parse(line), Instant::now());
+    let [CodexEffect::Usage(usage)] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let primary = usage.primary.expect("a primary window");
+    assert!((primary.used - 0.02).abs() < 1e-9);
+    assert_eq!(primary.minutes, Some(43_200));
+    assert_eq!(primary.resets_at, Some(1_797_038_548));
+    assert_eq!(usage.secondary, None);
+    assert_eq!(usage.plan.as_deref(), Some("free"));
+    assert!(usage.seen_ms > 0);
+    let none = r#"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":null,"secondary":null}}}"#;
+    assert!(
+        codex
+            .on_message(&mut live, parse(none), Instant::now())
+            .is_empty()
+    );
+    // A share past 100 percent is held to it.
+    let over = serde_json::json!({"primary": {"usedPercent": 140}});
+    assert_eq!(
+        super::super::CodexUsage::read(&over, 1)
+            .unwrap()
+            .primary
+            .unwrap()
+            .used,
+        1.0
+    );
+}

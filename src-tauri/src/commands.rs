@@ -1111,6 +1111,13 @@ pub async fn codex_models(hive: Hold<'_>) -> Result<hive_core::engine::CodexMode
     hive.engine().codex_models().await
 }
 
+/// Whether the `codex` Hive runs is on this machine (7b.30): the top bar shows Codex's limits only
+/// then. Found on the `PATH` as a start would find it; nothing is started.
+#[tauri::command]
+pub fn codex_installed(hive: Hold<'_>) -> bool {
+    hive.engine().codex_installed()
+}
+
 /// Sends a message, starting or resuming the session's process first if none runs.
 #[tauri::command]
 pub async fn send(hive: Hold<'_>, target: Target, message: Outgoing) -> Result<(), String> {

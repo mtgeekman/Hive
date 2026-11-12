@@ -10,6 +10,7 @@ import type {
   ContextBreakdown,
   PermissionCard,
   PlanUsage,
+  CodexUsage,
   Question,
   SessionPage,
   ProposalCard,
@@ -53,6 +54,7 @@ export type FakeLive = {
   onGrew(handler: (event: GrewEvent) => void): Promise<Unsubscribe>;
   onCloseAsked(handler: (asked: CloseAsked) => void): Promise<Unsubscribe>;
   onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
+  onCodexUsage(handler: (usage: CodexUsage) => void): Promise<Unsubscribe>;
   onContext(handler: (breakdown: ContextBreakdown) => void): Promise<Unsubscribe>;
   readContext(session: string): Promise<void>;
   setRemoteControl(session: string, enabled: boolean, name: string | null): Promise<void>;
@@ -86,6 +88,8 @@ export type FakeLive = {
   emitState(state: LiveState): void;
   /** Delivers the plan's usage as the shell's event would. */
   emitUsage(usage: PlanUsage): void;
+  /** Delivers Codex's limits as the shell's event would (7b.30). */
+  emitCodexUsage(usage: CodexUsage): void;
   /** Delivers a context breakdown as the shell's event would. */
   emitContext(breakdown: ContextBreakdown): void;
 };
@@ -157,6 +161,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
   const grewHandlers = new Set<(event: GrewEvent) => void>();
   const closeHandlers = new Set<(asked: CloseAsked) => void>();
   const usageHandlers = new Set<(usage: PlanUsage) => void>();
+  const codexUsageHandlers = new Set<(usage: CodexUsage) => void>();
   const contextHandlers = new Set<(breakdown: ContextBreakdown) => void>();
   let revision = 0;
   let serial = 0;
@@ -446,6 +451,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     onGrew: (handler) => listener(grewHandlers, handler),
     onCloseAsked: (handler) => listener(closeHandlers, handler),
     onPlanUsage: (handler) => listener(usageHandlers, handler),
+    onCodexUsage: (handler) => listener(codexUsageHandlers, handler),
     onContext: (handler) => listener(contextHandlers, handler),
 
     // As the engine does: a session with no process is refused, and none is started for it.
@@ -506,6 +512,10 @@ export function createFakeLive(options: LiveOptions): FakeLive {
 
     emitUsage(usage) {
       for (const handler of usageHandlers) handler(usage);
+    },
+
+    emitCodexUsage(usage) {
+      for (const handler of codexUsageHandlers) handler(usage);
     },
 
     liveState: (session) => states.get(session),

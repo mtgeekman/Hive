@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use hive_core::engine::{Engine, EngineConfig, PlanUsage, Update};
+use hive_core::engine::{CodexUsage, Engine, EngineConfig, PlanUsage, Update};
 use hive_core::notes::ProjectNotes;
 use hive_core::render::Change;
 use hive_core::state::SessionPage;
@@ -24,6 +24,8 @@ pub const RENAMED_EVENT: &str = "session-renamed";
 pub const GREW_EVENT: &str = "session-grew";
 /// A process Hive runs reported the plan's usage limits (Phase 7b.3).
 pub const USAGE_EVENT: &str = "plan-usage";
+/// Codex's limits on the ChatGPT plan, as a Codex process reported them (7b.30).
+pub const CODEX_USAGE_EVENT: &str = "codex-usage";
 /// A session's process said what fills its context, as the UI asked (Phase 7b.3).
 pub const CONTEXT_EVENT: &str = "context-usage";
 /// A project's notes changed as the user accepted a session's proposal (Phase 7b.7).
@@ -140,11 +142,20 @@ impl Follows {
     }
 }
 
+/// A report of usage limits to keep: Claude's plan's, or Codex's (7b.30).
+enum Kept {
+    Plan(PlanUsage),
+    Codex(CodexUsage),
+}
+
 /// Keeps the plan's usage for the next run's top bar, each in the order it came (7b.3 review RV7).
-async fn keep_usage(hive: Arc<Hive>, mut usages: mpsc::UnboundedReceiver<PlanUsage>) {
+async fn keep_usage(hive: Arc<Hive>, mut usages: mpsc::UnboundedReceiver<Kept>) {
     while let Some(usage) = usages.recv().await {
         match hive
-            .with_state(move |state| state.set_plan_usage(usage))
+            .with_state(move |state| match usage {
+                Kept::Plan(usage) => state.set_plan_usage(usage),
+                Kept::Codex(usage) => state.set_codex_usage(usage),
+            })
             .await
         {
             Ok(Ok(())) => {}
@@ -252,7 +263,11 @@ pub async fn forward(
             Update::Usage(usage) => {
                 let _ = app.emit(USAGE_EVENT, &usage);
                 // This run shows it either way.
-                let _ = keep.send(usage);
+                let _ = keep.send(Kept::Plan(usage));
+            }
+            Update::CodexUsage(usage) => {
+                let _ = app.emit(CODEX_USAGE_EVENT, &usage);
+                let _ = keep.send(Kept::Codex(usage));
             }
         }
     }

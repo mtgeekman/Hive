@@ -182,3 +182,62 @@ fn a_codex_call_on_hives_tool_reads_as_a_claude_sessions_does() {
         assert!(result.text.text.contains("Hive docs"), "{:?}", result.text);
     }
 }
+
+/// Whether Codex is on this machine is found as a start would find it, nothing started: a bare
+/// name in a folder on the `PATH` (the platform's executable suffix added), or a path to a file.
+#[test]
+fn codex_is_installed_when_its_program_is_found() {
+    use hive_core::engine::installed;
+    use std::ffi::OsStr;
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp
+        .path()
+        .join(format!("codex{}", std::env::consts::EXE_SUFFIX));
+    let path = std::env::join_paths([tmp.path()]).unwrap();
+    assert!(
+        !installed(OsStr::new("codex"), Some(&path)),
+        "not there yet"
+    );
+    std::fs::write(&file, b"").unwrap();
+    assert!(installed(OsStr::new("codex"), Some(&path)));
+    assert!(!installed(OsStr::new("codex"), None), "no PATH, no program");
+    assert!(installed(file.as_os_str(), None), "a path to the file");
+    assert!(!installed(tmp.path().join("gone").as_os_str(), Some(&path)));
+    // A folder of that name is not a program.
+    let other = tempfile::tempdir().unwrap();
+    std::fs::create_dir(
+        other
+            .path()
+            .join(format!("codex{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .unwrap();
+    let path = std::env::join_paths([other.path()]).unwrap();
+    assert!(!installed(OsStr::new("codex"), Some(&path)));
+}
+
+/// Codex's limits are kept in Hive's settings for the next run's top bar, beside Claude's.
+#[test]
+fn codexs_usage_is_kept_for_the_next_run() {
+    use hive_core::engine::{CodexUsage, CodexWindow};
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude").join("projects")).unwrap();
+    let open = || {
+        hive_core::state::State::open_with(
+            hive_core::claude_paths::ClaudeRoot::at(tmp.path().join("claude")),
+            None,
+            &tmp.path().join("Hive"),
+        )
+    };
+    let usage = CodexUsage {
+        primary: Some(CodexWindow {
+            used: 0.02,
+            minutes: Some(43_200),
+            resets_at: Some(1_797_038_548),
+        }),
+        secondary: None,
+        plan: Some("free".into()),
+        seen_ms: 1_794_520_615_000,
+    };
+    open().set_codex_usage(usage.clone()).unwrap();
+    assert_eq!(open().settings().codex_usage, Some(usage));
+}

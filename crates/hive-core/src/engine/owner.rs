@@ -824,6 +824,9 @@ impl Owner {
                     entry.live.refused(why.clone(), Some(Refusal::Failed));
                     failed = Some(why);
                 }
+                CodexEffect::Usage(usage) => {
+                    let _ = self.updates.send(Update::CodexUsage(usage));
+                }
                 // A call on Hive's tools runs as a Claude session's (7b.30); its answer comes
                 // back through `apply`, which turns it into Codex's.
                 CodexEffect::Tool {
