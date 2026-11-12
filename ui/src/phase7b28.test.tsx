@@ -140,12 +140,13 @@ describe("7b.28 item 265: the git pane in the room beside the chat", () => {
 });
 
 describe("7b.28 item 266: the handoff prompt in Settings", () => {
-  test("the Sessions page holds it, the default at first, kept as the box is left", async () => {
-    act(() => useHive.setState({ settings: fake.settingsState, settingsSection: "sessions" }));
+  test("the Agent Instructions page holds it beside Optimize's, the default at first, kept as the box is left", async () => {
+    act(() => useHive.setState({ settings: fake.settingsState, settingsSection: "instructions" }));
     render(<SettingsPage />);
     const box = screen.getByRole("textbox", { name: "What a handoff asks the session" }) as HTMLTextAreaElement;
     expect(box.value).toBe(DEFAULT_HANDOFF_PROMPT);
     expect(HANDOFF_PROMPT).toBe(DEFAULT_HANDOFF_PROMPT);
+    expect(screen.getByRole("textbox", { name: "What Optimize asks the session" })).toBeDefined();
     fireEvent.change(box, { target: { value: "Just the next steps." } });
     expect(fake.calls.some((c) => c.startsWith("setHandoffPrompt"))).toBe(false);
     fireEvent.blur(box);
@@ -154,6 +155,12 @@ describe("7b.28 item 266: the handoff prompt in Settings", () => {
     fireEvent.blur(box);
     await vi.waitFor(() => expect(fake.calls).toContain("setHandoffPrompt null"));
     expect(box.value).toBe(DEFAULT_HANDOFF_PROMPT);
+  });
+
+  test("the Sessions page holds no prompt", () => {
+    act(() => useHive.setState({ settings: fake.settingsState, settingsSection: "sessions" }));
+    render(<SettingsPage />);
+    expect(screen.queryByRole("textbox", { name: "What a handoff asks the session" })).toBeNull();
   });
 
   test("Continue on another model asks with the prompt Settings holds, or the default", async () => {

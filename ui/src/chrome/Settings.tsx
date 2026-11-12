@@ -469,7 +469,7 @@ const ALSO: Record<string, string> = {
  */
 export const SECTIONS = [
   { id: "conversation", label: "Conversation", settings: ["Font", "Text size", "Background", "Width"] },
-  { id: "sessions", label: "Sessions", settings: ["Model", "Effort", "Permission mode", "Suggest compacting", "Ended agents stay", "What a handoff asks the session"] },
+  { id: "sessions", label: "Sessions", settings: ["Model", "Effort", "Permission mode", "Suggest compacting", "Ended agents stay"] },
   { id: "local", label: "Local models", settings: ["Local model servers"] },
   { id: "preview", label: "Preview and links", settings: ["A link clicked opens in", "Open hive:// links in Hive", "Preview tabs a project may hold", "Sessions may publish artifacts to claude.ai"] },
   {
@@ -486,7 +486,7 @@ export const SECTIONS = [
   },
   { id: "terminal", label: "Terminal", settings: ["Open and close the terminal", "New terminals run"] },
   { id: "projects", label: "Projects", settings: ["Add project opens in"] },
-  { id: "instructions", label: "Agent Instructions", settings: ["What Optimize asks the session"] },
+  { id: "instructions", label: "Agent Instructions", settings: ["What Optimize asks the session", "What a handoff asks the session"] },
   { id: "about", label: "About", settings: ["Version", "Licences"] },
 ] as const satisfies readonly { id: SettingsSection; label: string; settings: readonly string[] }[];
 
@@ -621,13 +621,7 @@ function SectionBody({ section }: { section: SettingsSection }) {
   const settings = useHive((s) => s.settings);
   // Not before the settings arrive: some start from them, and write what they hold when they go.
   if (section === "conversation") return <ConversationLook />;
-  if (section === "sessions")
-    return settings ? (
-      <>
-        <SessionDefaults />
-        <HandoffPrompt />
-      </>
-    ) : null;
+  if (section === "sessions") return settings ? <SessionDefaults /> : null;
   if (section === "local") return settings ? <LocalServers /> : null;
   if (section === "preview") return <PreviewAndLinks />;
   if (section === "usage") return <UsageSettings />;
@@ -639,7 +633,14 @@ function SectionBody({ section }: { section: SettingsSection }) {
       </>
     );
   if (section === "projects") return <ProjectsSettings />;
-  if (section === "instructions") return settings ? <OptimizePrompt /> : null;
+  // The handoff's prompt is an agent instruction too (the user, 2026-11-12).
+  if (section === "instructions")
+    return settings ? (
+      <>
+        <OptimizePrompt />
+        <HandoffPrompt />
+      </>
+    ) : null;
   return <About />;
 }
 
