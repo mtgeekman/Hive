@@ -304,7 +304,6 @@ export function TerminalDock({ project }: { project: string }) {
   };
 
   const state = stateLabel(info);
-  // The git pane beside the terminal (item 255), folded to its strip when the user hid it.
 
   return (
     <section

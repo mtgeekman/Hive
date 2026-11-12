@@ -16,10 +16,6 @@
 //! one per child thread, under the spawning call's id, its state the newest any later call
 //! (`wait`, `closeAgent`...) reported, which the spawning call's row shows too.
 //!
-//! A subagent (`spawnAgent`) is a side job of the session, as a Claude session's Agent call is:
-//! one per child thread, under the spawning call's id, its state the newest any later call
-//! (`wait`, `closeAgent`...) reported, which the spawning call's row shows too.
-//!
 //! Lines may come in any order (a cold open reads back from the end), so every count is kept by
 //! offset and the notices are worked out again after each chunk.
 
