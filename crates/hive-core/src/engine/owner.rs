@@ -45,6 +45,25 @@ struct Entry {
 enum Internal {
     /// The listing taken before resuming `session`.
     Checked { session: String, live: Live },
+    /// A local server's key, read off the owner for an agent `parent`'s call started (7b.27
+    /// review finding 8, deferred to 7b.28): a slow or locked Credential Manager stalls no session.
+    Key {
+        parent: String,
+        request_id: String,
+        id: serde_json::Value,
+        start: AgentStart,
+        key: Result<Option<String>, String>,
+    },
+}
+
+/// An agent start checked and waiting for its server's key.
+struct AgentStart {
+    server: crate::local::LocalServer,
+    cwd: String,
+    project: Option<String>,
+    task: String,
+    mode: AgentMode,
+    wait: bool,
 }
 
 /// An agent a session started (item 264).
@@ -107,6 +126,9 @@ struct Owner {
     /// ([`CODEX_NEW`]), and who waits for the id.
     codex_starts: HashMap<String, oneshot::Sender<Result<String, String>>>,
     codex_started: u64,
+    /// Agent starts whose key is being read, by parent and call id: a call the CLI cancels, or a
+    /// parent that ends, meanwhile starts nothing.
+    key_reads: BTreeSet<(String, String)>,
 }
 
 /// The key a new Codex session has until Codex names its thread: never published.
@@ -179,6 +201,7 @@ impl Owner {
             runs: HashMap::new(),
             codex_starts: HashMap::new(),
             codex_started: 0,
+            key_reads: BTreeSet::new(),
         };
         (owner, events, checks)
     }
@@ -583,7 +606,16 @@ impl Owner {
     }
 
     fn internal(&mut self, message: Internal) {
-        let Internal::Checked { session, live } = message;
+        let (session, live) = match message {
+            Internal::Checked { session, live } => (session, live),
+            Internal::Key {
+                parent,
+                request_id,
+                id,
+                start,
+                key,
+            } => return self.key_read(parent, request_id, id, start, key),
+        };
         let pids = super::own_pids(&self.shared.pids.lock().clone(), &session);
         let Some(entry) = self.entries.get_mut(&session) else {
             return;
@@ -891,17 +923,25 @@ impl Owner {
                 mode,
                 cwd,
                 wait,
-            } => match self.start_agent(parent, &model, task, mode, cwd.as_deref(), now) {
-                Ok(agent) if wait => {
-                    self.wait_on(&agent, request_id, id, now);
+            } => match self.agent_plan(parent, &model, task, mode, cwd.as_deref(), wait) {
+                Ok(start) => {
+                    // The key is read off the owner; the call is answered once it comes.
+                    self.key_reads.insert((parent.to_owned(), id.to_string()));
+                    let internal = self.internal.clone();
+                    let parent = parent.to_owned();
+                    tokio::task::spawn_blocking(move || {
+                        let key = hive_platform::read_key(&start.server.id).map_err(|e| {
+                            format!("The key of {} could not be read: {e}", start.server.name)
+                        });
+                        let _ = internal.send(Internal::Key {
+                            parent,
+                            request_id,
+                            id,
+                            start,
+                            key,
+                        });
+                    });
                     return;
-                }
-                Ok(agent) => {
-                    let server = self.local_servers.iter().find(|s| s.id == model);
-                    Ok(server.map_or_else(
-                        || format!("Agent {agent} started."),
-                        |s| agent_runs::started_text(&agent, s, mode),
-                    ))
                 }
                 Err(why) => Err(why),
             },
@@ -978,17 +1018,17 @@ impl Owner {
             .cloned()
     }
 
-    /// Starts an agent for `parent` on local server `model` with `task` (item 264): a new session
-    /// in the parent's folder or one inside it, on the server's environment.
-    fn start_agent(
+    /// Checks an agent start for `parent` on local server `model` with `task` (item 264): the
+    /// server is kept, the folder is the parent's or one inside it. What is left is the key.
+    fn agent_plan(
         &mut self,
         parent: &str,
         model: &str,
         task: String,
         mode: AgentMode,
         cwd: Option<&str>,
-        now: Instant,
-    ) -> Result<String, String> {
+        wait: bool,
+    ) -> Result<AgentStart, String> {
         let server = self
             .local_servers
             .iter()
@@ -1004,8 +1044,61 @@ impl Owner {
             (entry.target.cwd.clone(), entry.target.project.clone())
         };
         let cwd = agent_runs::agent_folder(&own, cwd)?;
-        let key = hive_platform::read_key(&server.id)
-            .map_err(|e| format!("The key of {} could not be read: {e}", server.name))?;
+        Ok(AgentStart {
+            server,
+            cwd,
+            project,
+            task,
+            mode,
+            wait,
+        })
+    }
+
+    /// The key of an agent start came: the agent starts, unless its call went meanwhile, and the
+    /// call is answered, or waits on the agent's reply.
+    fn key_read(
+        &mut self,
+        parent: String,
+        request_id: String,
+        id: serde_json::Value,
+        start: AgentStart,
+        key: Result<Option<String>, String>,
+    ) {
+        let now = Instant::now();
+        if !self.key_reads.remove(&(parent.clone(), id.to_string()))
+            || !self.entries.contains_key(&parent)
+        {
+            return;
+        }
+        let (wait, mode, server) = (start.wait, start.mode, start.server.clone());
+        let outcome = match key.and_then(|key| self.start_agent(&parent, start, key, now)) {
+            Ok(agent) if wait => {
+                self.wait_on(&agent, request_id, id, now);
+                return;
+            }
+            Ok(agent) => Outcome::Text(agent_runs::started_text(&agent, &server, mode)),
+            Err(why) => Outcome::Error(why),
+        };
+        self.answer_run(&parent, &request_id, &id, outcome);
+    }
+
+    /// Starts an agent for `parent` as `start` says, on its server's environment with `key`: a new
+    /// session in the parent's folder or one inside it (item 264).
+    fn start_agent(
+        &mut self,
+        parent: &str,
+        start: AgentStart,
+        key: Option<String>,
+        now: Instant,
+    ) -> Result<String, String> {
+        let AgentStart {
+            server,
+            cwd,
+            project,
+            task,
+            mode,
+            ..
+        } = start;
         let agent = agent_runs::new_session_id();
         let target = Target {
             session: agent.clone(),
@@ -1115,6 +1208,9 @@ impl Owner {
         for run in self.runs.values_mut().filter(|r| r.parent == parent) {
             run.waiting.retain(|w| id.is_some_and(|id| w.id != *id));
         }
+        // A start whose key is still being read goes too.
+        self.key_reads
+            .retain(|(p, call)| p != parent || id.is_some_and(|id| *call != id.to_string()));
     }
 
     /// Each agent's state on its parent's list, and each wait whose reply came, whose agent ended
@@ -1379,7 +1475,7 @@ mod agent_tests {
     struct Rig {
         owner: Owner,
         events: mpsc::Receiver<ChildEvent>,
-        _checks: mpsc::UnboundedReceiver<Internal>,
+        checks: mpsc::UnboundedReceiver<Internal>,
         _updates: mpsc::UnboundedReceiver<Update>,
         tmp: tempfile::TempDir,
     }
@@ -1427,7 +1523,7 @@ mod agent_tests {
         Rig {
             owner,
             events,
-            _checks: checks,
+            checks,
             _updates: updates_rx,
             tmp,
         }
@@ -1437,6 +1533,19 @@ mod agent_tests {
         fn call(&mut self, request_id: &str, call: AgentRunCall) {
             self.owner
                 .run_agent("parent", request_id.into(), json!(7), call, Instant::now());
+        }
+
+        /// A start: its key is read off the owner, and the start goes on once it comes.
+        async fn call_start(&mut self, request_id: &str, call: AgentRunCall) {
+            self.call(request_id, call);
+            if self.owner.key_reads.is_empty() {
+                return;
+            }
+            let read = tokio::time::timeout(Duration::from_secs(10), self.checks.recv())
+                .await
+                .expect("the key is read")
+                .expect("the owner runs");
+            self.owner.internal(read);
         }
 
         /// The text of the parent's answer to `request_id`, once one is held.
@@ -1502,7 +1611,7 @@ mod agent_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_start_runs_a_read_only_session_on_the_server_listed_on_its_parent() {
         let mut r = rig();
-        r.call("s1", r.start(false));
+        r.call_start("s1", r.start(false)).await;
         let text = r.answer("s1").unwrap();
         let agent = r.agent();
         assert!(
@@ -1546,7 +1655,7 @@ mod agent_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_start_that_waits_answers_with_the_agents_reply_and_status_reads_it() {
         let mut r = rig();
-        r.call("s1", r.start(true));
+        r.call_start("s1", r.start(true)).await;
         assert_eq!(r.answer("s1"), None, "it waits");
         let text = r.until_answered("s1").await;
         assert!(text.contains("replied"), "{text}");
@@ -1568,7 +1677,7 @@ mod agent_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_message_goes_on_in_the_same_conversation_and_its_wait_takes_the_next_reply() {
         let mut r = rig();
-        r.call("s1", r.start(true));
+        r.call_start("s1", r.start(true)).await;
         r.until_answered("s1").await;
         let agent = r.agent();
         let first = r.owner.entries[&agent].live.state.turns;
@@ -1600,7 +1709,7 @@ mod agent_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn an_agent_started_again_from_the_ui_keeps_its_limits() {
         let mut r = rig();
-        r.call("s1", r.start(false));
+        r.call_start("s1", r.start(false)).await;
         let agent = r.agent();
         r.owner.stop(&agent, Instant::now());
         let mut from_ui = r.owner.entries[&agent].target.clone();
@@ -1624,7 +1733,7 @@ mod agent_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_wait_on_an_agent_that_ends_first_says_so() {
         let mut r = rig();
-        r.call("s1", r.start(true));
+        r.call_start("s1", r.start(true)).await;
         let agent = r.agent();
         r.owner.stop(&agent, Instant::now());
         r.owner.settle_runs(Instant::now());
@@ -1637,7 +1746,7 @@ mod agent_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_parent_that_ends_leaves_no_answer_for_its_next_process() {
         let mut r = rig();
-        r.call("s1", r.start(true));
+        r.call_start("s1", r.start(true)).await;
         let agent = r.agent();
         r.owner.stop("parent", Instant::now());
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
@@ -1657,7 +1766,7 @@ mod agent_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_cancelled_wait_is_not_answered() {
         let mut r = rig();
-        r.call("s1", r.start(true));
+        r.call_start("s1", r.start(true)).await;
         let agent = r.agent();
         r.owner
             .apply("parent", vec![Effect::RunCancelled { id: json!(7) }]);
@@ -1743,7 +1852,7 @@ mod agent_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_parent_whose_turn_ended_holds_no_wait() {
         let mut r = rig();
-        r.call("s1", r.start(true));
+        r.call_start("s1", r.start(true)).await;
         let agent = r.agent();
         r.owner.parent_settled("parent");
         assert!(r.owner.runs[&agent].waiting.is_empty());
@@ -1761,7 +1870,7 @@ mod agent_tests {
         for event in [turn_starts(), agent_started("bg", true), turn_ends()] {
             let _ = parent.on_event(event, now);
         }
-        r.call("s1", r.start(true));
+        r.call_start("s1", r.start(true)).await;
         let agent = r.agent();
         r.owner.parent_settled("parent");
         assert_eq!(
@@ -1776,7 +1885,7 @@ mod agent_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_message_without_a_wait_shows_its_agent_running() {
         let mut r = rig();
-        r.call("s1", r.start(false));
+        r.call_start("s1", r.start(false)).await;
         let agent = r.agent();
         r.call("st", AgentRunCall::Stop { id: agent.clone() });
         r.call(
@@ -1794,10 +1903,77 @@ mod agent_tests {
         r.owner.stop(&agent, Instant::now());
     }
 
+    /// 7b.27 review finding 8 (deferred to 7b.28): the key is read off the owner, so the start
+    /// is answered only once the read comes back, and the owner takes other work meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_start_reads_its_key_off_the_owner() {
+        let mut r = rig();
+        r.call("s1", r.start(false));
+        assert!(
+            r.owner.entries["parent"].live.state.agents.is_empty(),
+            "nothing starts before the key is read"
+        );
+        assert_eq!(r.answer("s1"), None);
+        assert_eq!(r.owner.key_reads.len(), 1);
+        let read = tokio::time::timeout(Duration::from_secs(10), r.checks.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        r.owner.internal(read);
+        assert!(r.answer("s1").is_some_and(|t| t.contains("started")));
+        let agent = r.agent();
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// A call the CLI cancels while its key is read starts nothing (as its wait would go).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_start_cancelled_while_its_key_is_read_starts_nothing() {
+        let mut r = rig();
+        r.call("s1", r.start(true));
+        r.owner.drop_waits("parent", Some(&json!(7)));
+        let read = tokio::time::timeout(Duration::from_secs(10), r.checks.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        r.owner.internal(read);
+        assert!(r.owner.entries["parent"].live.state.agents.is_empty());
+        assert_eq!(r.owner.entries.len(), 1, "no agent's entry");
+        assert_eq!(r.answer("s1"), None);
+    }
+
+    /// A key that could not be read answers the call with why.
+    #[test]
+    fn a_key_that_cannot_be_read_answers_why() {
+        let mut r = rig();
+        r.owner
+            .key_reads
+            .insert(("parent".into(), json!(7).to_string()));
+        let start = r
+            .owner
+            .agent_plan(
+                "parent",
+                &server().id,
+                "hello".into(),
+                AgentMode::ReadOnly,
+                None,
+                false,
+            )
+            .unwrap();
+        r.owner.internal(Internal::Key {
+            parent: "parent".into(),
+            request_id: "s1".into(),
+            id: json!(7),
+            start,
+            key: Err("The key of qwen could not be read: locked".into()),
+        });
+        assert!(r.answer("s1").is_some_and(|t| t.contains("locked")));
+        assert!(r.owner.entries["parent"].live.state.agents.is_empty());
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn two_waits_on_one_agent_are_both_answered() {
         let mut r = rig();
-        r.call("s1", r.start(false));
+        r.call_start("s1", r.start(false)).await;
         let agent = r.agent();
         r.owner
             .wait_on(&agent, "w1".into(), json!(8), Instant::now());
@@ -1835,7 +2011,7 @@ mod agent_tests {
             },
         );
         assert!(r.answer("y").unwrap().contains("started no agent"));
-        r.call("s1", r.start(false));
+        r.call_start("s1", r.start(false)).await;
         let agent = r.agent();
         r.call("st", AgentRunCall::Stop { id: agent.clone() });
         assert!(r.answer("st").unwrap().contains("stopped"));
@@ -1878,7 +2054,7 @@ mod agent_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_wait_past_the_cap_answers_that_the_agent_still_runs() {
         let mut r = rig();
-        r.call("s1", r.start(false));
+        r.call_start("s1", r.start(false)).await;
         let agent = r.agent();
         // Not pumped, the agent still owes its first reply.
         r.owner
