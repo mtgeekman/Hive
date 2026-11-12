@@ -1550,6 +1550,8 @@ export const useHive = create<HiveStore>()((set, get) => {
    * `choices` for the next start's target.
    */
   function reachable(session: string): boolean {
+    // A draft's process of the engine it left is going: nothing is sent to it (7b.29 review 2).
+    if (stopping.has(session)) return false;
     const process = get().live[session]?.process.kind;
     return process === "live" || process === "starting";
   }
@@ -1561,6 +1563,9 @@ export const useHive = create<HiveStore>()((set, get) => {
 
   /** A read of Codex's models is under way (7b.29): a second asking waits for it. */
   let codexReading = false;
+
+  /** Drafts whose warm process of the engine they left is being stopped (7b.29 review 2). */
+  const stopping = new Set<string>();
 
   /** A tab for a session Hive starts, with nothing read yet. */
   function draftTab(project: string, session: string, draft: Draft) {
@@ -2938,14 +2943,33 @@ export const useHive = create<HiveStore>()((set, get) => {
         const wasCodex = draft.engine === "codex";
         const toCodex = codexModel !== null;
         if (wasCodex !== toCodex) {
+          // Once a message has gone the engine is the session's own, as core holds it (7b.29
+          // review finding 3): a turn may be under way, or a thread starting.
+          const now = get().live[session];
+          if (onWay.has(session) || (now && (now.sent.length > 0 || now.turns > 0 || now.turn.kind === "working"))) {
+            set({ error: "This session's engine is its own once a message has gone. Continue on another model to change it." });
+            return;
+          }
           const claude: Draft = { project: draft.project, cwd: draft.cwd, start: draft.start };
           set({ drafts: { ...get().drafts, [session]: toCodex ? { ...draft, engine: "codex" } : claude } });
           const was = get().choices[session] ?? NO_CHOICES;
           set({ choices: { ...get().choices, [session]: { ...was, mode: null, effort: null } } });
+          // The other engine's warm process goes, and no pick reaches it while it does (review
+          // finding 2): the next warm or send starts this engine's.
+          if (reachable(session)) {
+            stopping.add(session);
+            ipc()
+              .stopSession(session)
+              .catch((e: unknown) => set({ error: errorText(e) }))
+              .finally(() => stopping.delete(session));
+          }
         }
       }
       if (codexModel !== null) {
-        const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), model: codexModel, local: null } };
+        // Another Codex model starts at its own default effort, as core has it (review finding 6).
+        const was = get().choices[session] ?? NO_CHOICES;
+        const effort = was.model === codexModel ? was.effort : null;
+        const choices = { ...get().choices, [session]: { ...was, model: codexModel, effort, local: null } };
         set({ choices });
         if (reachable(session) && engineOf(session) === "codex") engineCommand(() => ipc().setModel(session, codexModel));
         return;

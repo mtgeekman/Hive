@@ -74,13 +74,18 @@ const kept = new Map<string, Attached[]>();
 /** The composer showing each session: what gives it back a message refused. */
 const showing = new Map<string, (holding: boolean) => void>();
 
-// A Codex draft that became its thread (7b.29) keeps what its box held.
+/** Boxes that had the focus as their draft became its thread: they take it again (review 5). */
+const refocus = new Set<string>();
+
+// A Codex draft that became its thread (7b.29) keeps what its box held, and the focus the box
+// had: the chat remounts under the thread's id (7b.29 review finding 5).
 renameHooks.add((from, to) => {
   for (const map of [typed, kept, showing] as Map<string, unknown>[]) {
     if (!map.has(from)) continue;
     map.set(to, map.get(from));
     map.delete(from);
   }
+  if (document.activeElement?.getAttribute("data-session") === from) refocus.add(to);
 });
 
 /** No Codex models known: none read yet, or Codex could not list them. */
@@ -232,6 +237,11 @@ export function Composer({ session }: { session: string }) {
   const busy = working(live);
   const allowed = canSend(where);
   const unknownRefusal = live?.process.kind === "asleep" && live.refused?.kind === "unknown";
+
+  // A box that had the focus as its draft became its thread has it again (7b.29 review 5).
+  useEffect(() => {
+    if (refocus.delete(session)) input.current?.focus();
+  }, [session]);
 
   // Not while a send is on its way: what the box holds then includes the message going, which a
   // return would give back to send again (review F10, re-review RR4).
@@ -540,9 +550,12 @@ export function Composer({ session }: { session: string }) {
   ));
   // Unpicked and asleep, the mode the transcript last recorded, which a resume starts in (item 210);
   // a Codex session's preset, likewise from its rollout (7b.29).
+  // A process's mode counts only when it is this engine's: a draft that switched engine may show
+  // the warm process of the one it left (7b.29 review finding 1).
+  const livePreset = recordedPreset(live?.mode);
   const asked = codex
-    ? (choices?.mode ?? live?.mode ?? recordedPreset(facts?.mode) ?? CODEX_DEFAULT_MODE)
-    : (choices?.mode ?? live?.mode ?? recordedMode(facts?.mode) ?? "default");
+    ? (choices?.mode ?? livePreset ?? recordedPreset(facts?.mode) ?? CODEX_DEFAULT_MODE)
+    : (choices?.mode ?? (livePreset === null ? live?.mode : null) ?? recordedMode(facts?.mode) ?? "default");
   // On a local server Auto is never what runs: core starts the session in the default mode.
   const mode = server && asked === "auto" ? "default" : asked;
   // A running process's level as Hive knows it: the one it started with or set, or one read back
@@ -671,6 +684,7 @@ export function Composer({ session }: { session: string }) {
             ref={input}
             className="composer-input"
             aria-label="Message"
+            data-session={session}
             rows={2}
             style={height === null ? undefined : { height }}
             value={text}

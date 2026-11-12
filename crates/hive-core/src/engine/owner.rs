@@ -376,9 +376,19 @@ impl Owner {
             }
             Command::SetModel(session, model) => {
                 if let Some(entry) = self.codex_entry(&session) {
+                    // Another model starts at its own default effort: the one picked may be one
+                    // it does not take (7b.29 review finding 6).
+                    let other = entry.target.model.as_deref() != Some(model.as_str());
                     entry.target.model = Some(model.clone());
+                    if other {
+                        entry.target.effort = None;
+                        entry.live.state.effort = None;
+                    }
                     if let Some(codex) = entry.codex.as_mut() {
                         codex.settings_mut().model = Some(model.clone());
+                        if other {
+                            codex.settings_mut().effort = None;
+                        }
                     }
                     entry.live.state.model = Some(model);
                     entry.live.changed = true;
@@ -766,8 +776,10 @@ impl Owner {
                 }
                 CodexEffect::Grew => entry.live.follow_now(now),
                 CodexEffect::Thread(thread) => {
-                    // A draft's thread is named: the session is the thread from now (7b.29).
-                    if key != thread {
+                    // A draft's thread is named: the session is the thread from now (7b.29). Only
+                    // a start's: a resumed session is the one the index lists, whatever id its
+                    // answer names (7b.29 review finding 7).
+                    if key != thread && entry.target.start == Start::New {
                         self.rekey(&key, &thread);
                         key = thread;
                     }
@@ -2119,6 +2131,54 @@ mod agent_tests {
         let codex = entry.codex.as_mut().unwrap();
         let _ = codex.prompt(&mut entry.live, "u1", "hello", Instant::now());
         assert!(r.owner.poolable("draft-1").is_none(), "its message waits");
+    }
+
+    /// 7b.29 review finding 7: only a draft's start is renamed; a resumed session whose
+    /// thread/resume answer names another id stays the session the index lists.
+    #[test]
+    fn a_resumed_session_is_never_renamed() {
+        let mut r = rig();
+        codex_new(&mut r, "s-old");
+        r.owner.entries.get_mut("s-old").unwrap().target.start = Start::Resume;
+        while r._updates.try_recv().is_ok() {}
+        r.owner
+            .apply_codex("s-old", vec![CodexEffect::Thread("th-other".into())]);
+        assert!(r.owner.entries.contains_key("s-old"));
+        assert!(!r.owner.entries.contains_key("th-other"));
+        assert!(!matches!(r._updates.try_recv(), Ok(Update::Renamed { .. })));
+    }
+
+    /// 7b.29 review finding 6: another Codex model starts at its own default effort, so an
+    /// effort the new model does not take never reaches its turn; an effort picked after the
+    /// model stays.
+    #[test]
+    fn another_codex_model_starts_at_its_default_effort() {
+        let mut r = rig();
+        codex_ready(&mut r, "th-1", Begin::Resume("th-1".into()));
+        r.owner
+            .command(Command::SetEffort("th-1".into(), "ultra".into()))
+            .unwrap();
+        r.owner
+            .command(Command::SetModel("th-1".into(), "gpt-5.6-luna".into()))
+            .unwrap();
+        let entry = r.owner.entries.get_mut("th-1").unwrap();
+        assert_eq!(entry.target.effort, None);
+        assert_eq!(entry.live.state.effort, None);
+        assert_eq!(entry.codex.as_mut().unwrap().settings_mut().effort, None);
+        r.owner
+            .command(Command::SetEffort("th-1".into(), "low".into()))
+            .unwrap();
+        let entry = r.owner.entries.get_mut("th-1").unwrap();
+        assert_eq!(
+            entry
+                .codex
+                .as_mut()
+                .unwrap()
+                .settings_mut()
+                .effort
+                .as_deref(),
+            Some("low")
+        );
     }
 
     /// `key`'s Codex thread made ready, as `begin` takes it: a new one once a message waits.
