@@ -172,6 +172,7 @@ const NO_SETTINGS: Settings = {
   previewTabCap: null,
   localServers: [],
   localSessions: {},
+  agentSessions: [],
 };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */

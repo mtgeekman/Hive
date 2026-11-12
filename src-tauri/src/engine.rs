@@ -168,6 +168,19 @@ pub async fn forward(
             Update::Text(delta) => {
                 let _ = app.emit(TEXT_EVENT, delta);
             }
+            Update::LocalSession { session, server } => {
+                // An agent on a local server (item 264) is recorded to it, as a session started
+                // from the picker is, so it resumes there; saved off the forward.
+                let hive = hive.clone();
+                tauri::async_runtime::spawn(async move {
+                    let saved = hive
+                        .with_state(move |state| state.remember_local_session(&session, &server))
+                        .await;
+                    if let Ok(Err(e)) | Err(e) = saved {
+                        eprintln!("hive: {e}");
+                    }
+                });
+            }
             Update::Grew { session } => {
                 let (app, hive) = (app.clone(), hive.clone());
                 tauri::async_runtime::spawn(async move { follow(&app, &hive, session).await });

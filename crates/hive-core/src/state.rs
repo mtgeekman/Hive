@@ -55,6 +55,8 @@ pub struct Aimed {
 /// What [`State::for_engine`] holds.
 pub struct ForEngine {
     open_sites: std::collections::BTreeSet<String>,
+    agent_sessions: std::collections::BTreeSet<String>,
+    local_servers: Vec<crate::local::LocalServer>,
     artifacts: bool,
     notes: notes::Shared,
     editors: crate::claude_md::Editors,
@@ -69,6 +71,16 @@ impl ForEngine {
         if let Err(e) = engine.open_sites(self.open_sites).await {
             problems.push(format!(
                 "the sessions allowed any site were not given to the engine: {e}"
+            ));
+        }
+        if let Err(e) = engine.agent_sessions(self.agent_sessions).await {
+            problems.push(format!(
+                "the sessions allowed to start agents were not given to the engine: {e}"
+            ));
+        }
+        if let Err(e) = engine.local_servers(self.local_servers).await {
+            problems.push(format!(
+                "the local servers were not given to the engine, so no agents: {e}"
             ));
         }
         if let Err(e) = engine.artifacts(self.artifacts).await {
@@ -647,6 +659,20 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Lets a session's agent starts go without a card (an agent card's Always allow; item 264),
+    /// or takes that back.
+    pub fn set_agent_session(&mut self, session: &str, on: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| {
+            if on {
+                s.agent_sessions.insert(session.to_owned());
+            } else {
+                s.agent_sessions.remove(session);
+            }
+        });
+        saved.map_err(|e| format!("the choice holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Folds or unfolds part of the chat's right panel in a project (Phase 7b.7, items 39 and 40):
     /// the whole pane or one section ([`settings::PANEL_PARTS`]), kept per project across
     /// restarts; or a section of the Commands dialog (item 145, [`settings::folds`]). Refused for a
@@ -940,6 +966,8 @@ impl State {
         let settings = self.settings();
         ForEngine {
             open_sites: settings.open_sites,
+            agent_sessions: settings.agent_sessions,
+            local_servers: settings.local_servers,
             artifacts: settings.artifacts,
             notes: self.notes_store(),
             editors: self.editors.clone(),

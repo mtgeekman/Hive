@@ -34,6 +34,10 @@ pub async fn save_local_server(
     let settings = hive
         .with_state(move |state| state.save_local_server(server))
         .await??;
+    // Agents run on the servers as Settings keeps them (item 264).
+    hive.engine()
+        .local_servers(settings.local_servers.clone())
+        .await?;
     tokio::task::spawn_blocking(move || match key {
         KeyChange::Keep => Ok(()),
         KeyChange::Set(secret) if secret.trim().is_empty() => hive_platform::remove_key(&id),
@@ -55,8 +59,13 @@ pub async fn remove_local_server(hive: Hold<'_>, id: String) -> Result<Settings,
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("Windows refused to remove the server's key: {e}"))?;
-    hive.with_state(move |state| state.remove_local_server(&id))
-        .await?
+    let settings = hive
+        .with_state(move |state| state.remove_local_server(&id))
+        .await??;
+    hive.engine()
+        .local_servers(settings.local_servers.clone())
+        .await?;
+    Ok(settings)
 }
 
 /// Whether server `id` has a key saved; the key itself never leaves the shell.

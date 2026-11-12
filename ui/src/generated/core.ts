@@ -602,7 +602,12 @@ localServers: Array<LocalServer>,
  * Since version 20 (item 260): the server each local session Hive started runs on, by
  * session id, so it resumes there.
  */
-localSessions: { [key in string]: string }, };
+localSessions: { [key in string]: string }, 
+/**
+ * Since version 21 (item 264): the sessions whose agent starts go without a card, by
+ * session id: an agent card's Always allow, as `open_sites` is a site card's.
+ */
+agentSessions: Array<string>, };
 
 export type LocalServer = { 
 /**

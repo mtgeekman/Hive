@@ -1139,6 +1139,39 @@ pub async fn answer_site(
         .await
 }
 
+/// The user's word on an agent card (item 264): allowed, the agent starts; always allowed, it
+/// and the session's later starts go, which the UI then keeps with `set_agent_session`.
+#[tauri::command]
+pub async fn answer_agent(
+    hive: Hold<'_>,
+    session: String,
+    request_id: String,
+    answer: SiteAnswer,
+) -> Result<(), String> {
+    hive.engine()
+        .answer_agent(&session, &request_id, answer)
+        .await
+}
+
+/// Lets a session's agent starts go without a card, kept across restarts, or takes it back; the
+/// engine holds the same set at once.
+#[tauri::command]
+pub async fn set_agent_session(
+    hive: Hold<'_>,
+    session: String,
+    on: bool,
+) -> Result<Settings, String> {
+    let _both = hive.both_copies().await;
+    let (saved, sessions) = hive
+        .with_state(move |state| {
+            let saved = state.set_agent_session(&session, on);
+            (saved, state.settings().agent_sessions)
+        })
+        .await?;
+    hive.engine().agent_sessions(sessions).await?;
+    saved
+}
+
 /// The user's Accept or Decline on a proposal card (Phase 7b.7): accepted, the session's change
 /// to its project's notes is written, unless the notes changed since it was proposed, which the
 /// refusal says. Either way the session is told; a change reaches the UI as `notes-changed`.

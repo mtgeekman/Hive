@@ -790,6 +790,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       previewTabCap: null,
       localServers: [],
       localSessions: {},
+      agentSessions: [],
     },
     fonts: ["Arial", "Cascadia Code", "Segoe UI"],
     preview: { shown: false, project: null, url: null, at: null },

@@ -97,6 +97,8 @@ fn main() {
                 commands::send,
                 commands::answer,
                 commands::answer_site,
+                commands::answer_agent,
+                commands::set_agent_session,
                 commands::answer_proposal,
                 commands::set_open_site,
                 commands::interrupt,
