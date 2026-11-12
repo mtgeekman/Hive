@@ -310,8 +310,8 @@ export function SiteRow({ session, card }: { session: string; card: SiteCard }) 
 
 /** What an agent may do, as its card and tab say it (item 264). */
 export const AGENT_MODES: Record<AgentMode, string> = {
-  readOnly: "read only (Read, Glob, Grep)",
-  edits: "edits (also Edit and Write, accepted without asking)",
+  readOnly: "read only (Read, Glob, Grep, and none of your MCP servers)",
+  edits: "edits (also Edit and Write, accepted without asking; none of your MCP servers)",
   everything: "every tool (its permission requests ask you in its tab)",
 };
 

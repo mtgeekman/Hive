@@ -191,8 +191,9 @@ pub struct Target {
     #[serde(skip_deserializing)]
     #[ts(skip)]
     pub local_env: crate::local::LocalEnv,
-    /// The tools an agent starts with (`--tools`; item 264); `None` for every tool. Only the
-    /// engine sets it, never the UI.
+    /// The tools an agent starts with (`--tools`, and then `--strict-mcp-config`: no MCP server
+    /// from the user's config; item 264); `None` for every tool. Only the engine sets it, never
+    /// the UI.
     #[serde(skip_deserializing)]
     #[ts(skip)]
     pub tools: Option<String>,
@@ -1488,9 +1489,15 @@ fn spawn_options(
             .map(|(name, value)| (name.into(), value.into())),
     );
     if let Some(tools) = &target.tools {
-        options
-            .extra_args
-            .extend(["--tools".to_owned(), tools.clone()]);
+        // `--tools` limits the built-in tools only: an agent held to a list (read only, edits)
+        // gets no MCP server from the user's config either, whose tools may write (decided with
+        // the user 2026-11-11). Hive's own servers still come, in `initialize` (p37 on 2.1.322:
+        // both `connected`, `source: sdk`, under `--strict-mcp-config`).
+        options.extra_args.extend([
+            "--tools".to_owned(),
+            tools.clone(),
+            "--strict-mcp-config".to_owned(),
+        ]);
     }
     if let Some(customize) = &config.customize {
         customize(target, &mut options);

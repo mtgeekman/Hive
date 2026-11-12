@@ -1214,11 +1214,23 @@ mod agent_tests {
         assert_eq!(entry.target.agent_of.as_deref(), Some("parent"));
         assert_eq!(entry.target.cwd, r.tmp.path().to_string_lossy());
         assert!(entry.live.is_agent, "an agent starts none of its own");
+        let args = spawn_options(&r.owner.config, &entry.target, false, false).args();
         assert!(
-            spawn_options(&r.owner.config, &entry.target, false, false)
-                .args()
-                .windows(2)
-                .any(|w| w == ["--tools", "Read,Glob,Grep"]),
+            args.windows(2).any(|w| w == ["--tools", "Read,Glob,Grep"]),
+            "{args:?}"
+        );
+        assert!(
+            args.contains(&"--strict-mcp-config".to_owned()),
+            "no MCP server from the user's config: {args:?}"
+        );
+        let mut everything = entry.target.clone();
+        everything.tools = AgentMode::Everything.tools().map(str::to_owned);
+        let args = spawn_options(&r.owner.config, &everything, false, false).args();
+        assert!(
+            !args
+                .iter()
+                .any(|a| a == "--tools" || a == "--strict-mcp-config"),
+            "{args:?}"
         );
         let listed = &r.owner.entries["parent"].live.state.agents[0];
         assert_eq!(
