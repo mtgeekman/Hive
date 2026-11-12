@@ -1,0 +1,11 @@
+{
+  "description": "Codex 0.167.2: the Full access preset (7b.29), no sandbox and approval never, set in turn/start. The turn runs a shell command, which is expected to run without an approval; one asked anyway is accepted.",
+  "steps": [
+    {"kind": "answers", "answers": {"item/commandExecution/requestApproval": {"decision": "accept"}, "item/fileChange/requestApproval": {"decision": "accept"}}},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "approvalPolicy": "never", "sandboxPolicy": {"type": "dangerFullAccess"}, "input": [{"type": "text", "text": "Run the shell command `echo hive` and tell me what it printed. Use the shell tool; do not answer from memory."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}

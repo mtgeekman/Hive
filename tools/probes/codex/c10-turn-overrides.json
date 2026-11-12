@@ -1,0 +1,11 @@
+{
+  "description": "Codex 0.167.2: a thread started on Hive's standard setup with a model named (7b.29), whose turn carries the model, an effort and the Read only preset (a read-only sandbox, approval on request) in turn/start. The turn is asked to write a file, which the read-only sandbox does not allow; any approval asked is declined.",
+  "steps": [
+    {"kind": "answers", "answers": {"item/commandExecution/requestApproval": {"decision": "decline"}, "item/fileChange/requestApproval": {"decision": "decline"}}},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "model": "gpt-5.6-luna", "effort": "low", "approvalPolicy": "on-request", "sandboxPolicy": {"type": "readOnly"}, "input": [{"type": "text", "text": "Create the file c10.txt here containing the single line hive. If you cannot, say so in one sentence."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}

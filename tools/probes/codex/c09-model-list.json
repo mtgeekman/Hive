@@ -1,0 +1,8 @@
+{
+  "description": "Codex 0.167.2: the model list a new session's picker shows (7b.29), one page of model/list with the hidden models left out. No thread and no turn: nothing of the plan is spent.",
+  "steps": [
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "model/list", "params": {"limit": 100, "includeHidden": false}}
+  ]
+}
