@@ -177,3 +177,28 @@ fn a_bad_call_is_answered_at_once() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Review finding 4: a call the CLI cancels is answered, and the owner told its id, so a wait it
+/// holds for it goes.
+#[test]
+fn a_cancelled_call_tells_the_owner_its_id() {
+    let mut s = session();
+    s.on_event(
+        call("r7", 7, "agent_status", json!({"id": "a1"})),
+        Instant::now(),
+    );
+    let cancel = parse(
+        &json!({"type": "control_request", "request_id": "c1",
+                "request": {"subtype": "mcp_message", "server_name": SERVER, "message":
+                    {"method": "notifications/cancelled", "jsonrpc": "2.0",
+                     "params": {"requestId": 7, "reason": "timed out"}}}})
+        .to_string(),
+    );
+    let effects = s.on_event(cancel, Instant::now());
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::RunCancelled { id } if *id == json!(7))),
+        "{effects:?}"
+    );
+}

@@ -68,6 +68,11 @@ pub(super) enum Effect {
         id: Value,
         call: AgentRunCall,
     },
+    /// The CLI cancelled the agent call it made under JSON-RPC id `id` (7b.27 review finding 4):
+    /// a wait the owner holds for it goes.
+    RunCancelled {
+        id: Value,
+    },
     /// A preview tool call for the shell to run (Phase 7b.6), on a page on one of `hosts` only.
     Preview {
         request_id: String,
@@ -151,6 +156,8 @@ pub(super) struct LiveSession {
     pub is_agent: bool,
     /// Agent starts waiting on a card, by request id: the JSON-RPC id and the call.
     agent_waiting: HashMap<String, (Value, AgentRunCall)>,
+    /// The JSON-RPC ids of the agent calls handed to the owner, so a cancel of one is passed on.
+    agent_calls: HashSet<String>,
     /// The last turn's reply as the CLI's result gave it, and whether the turn failed.
     pub last_reply: Option<(String, bool)>,
     /// The context the last reply's request sent, in tokens.
@@ -205,6 +212,7 @@ impl LiveSession {
             any_agent: false,
             is_agent: false,
             agent_waiting: HashMap::new(),
+            agent_calls: HashSet::new(),
             last_reply: None,
             context: None,
             notes_at: None,
@@ -736,6 +744,7 @@ impl LiveSession {
             self.state.sites.clear();
             self.state.agent_cards.clear();
             self.agent_waiting.clear();
+            self.agent_calls.clear();
             self.site_waiting.clear();
             self.leave_checks.clear();
             self.state.proposals.clear();
@@ -1080,6 +1089,11 @@ impl LiveSession {
         let (id, tool) = match project_tools::handle(message) {
             project_tools::Handled::Reply(value) => return vec![reply(value)],
             project_tools::Handled::Cancelled { reply: value, id } => {
+                // A wait the owner holds for an agent call goes too (review finding 4).
+                let owner_waits = self
+                    .agent_calls
+                    .remove(&id.to_string())
+                    .then(|| Effect::RunCancelled { id: id.clone() });
                 let starts = self.agent_waiting.len();
                 self.agent_waiting.retain(|_, (waiting, _)| *waiting != id);
                 if self.agent_waiting.len() != starts {
@@ -1098,7 +1112,7 @@ impl LiveSession {
                         .retain(|card| waiting.contains_key(&card.request_id));
                     self.changed = true;
                 }
-                return vec![reply(value)];
+                return std::iter::once(reply(value)).chain(owner_waits).collect();
             }
             project_tools::Handled::Call { id, tool } => (id, tool),
         };
@@ -1527,6 +1541,7 @@ impl LiveSession {
             self.changed = true;
             return Vec::new();
         }
+        self.agent_calls.insert(id.to_string());
         vec![Effect::Run {
             request_id: request_id.to_owned(),
             id,
@@ -1549,10 +1564,13 @@ impl LiveSession {
             .agent_cards
             .retain(|c| c.request_id != request_id);
         self.changed = true;
-        let run = |request_id: String, id: Value, call: AgentRunCall| Effect::Run {
-            request_id,
-            id,
-            call,
+        let mut run = |request_id: String, id: Value, call: AgentRunCall| {
+            self.agent_calls.insert(id.to_string());
+            Effect::Run {
+                request_id,
+                id,
+                call,
+            }
         };
         match answer {
             SiteAnswer::Deny => {
@@ -1913,6 +1931,7 @@ impl LiveSession {
         self.state.sites.clear();
         self.state.agent_cards.clear();
         self.agent_waiting.clear();
+        self.agent_calls.clear();
         self.previewing.clear();
         self.page_calls.clear();
         self.leave_checks.clear();

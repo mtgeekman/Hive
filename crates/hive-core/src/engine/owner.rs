@@ -45,9 +45,9 @@ enum Internal {
 struct Run {
     /// The session that started it.
     parent: String,
-    /// The parent's call waiting on the agent's reply, if one waits. The message it waits on was
-    /// sent first, so it is owed a result: the wait's reply has come once none is owed.
-    waiting: Option<Wait>,
+    /// The parent's calls waiting on the agent's reply, each answered (review finding 5). The
+    /// message a wait is for was sent first, so a result is owed for it.
+    waiting: Vec<Wait>,
     /// The parent's `stop_agent` ended it.
     stopped: bool,
 }
@@ -57,6 +57,9 @@ struct Wait {
     request_id: String,
     id: serde_json::Value,
     since: Instant,
+    /// The agent's turns ended when the wait began: its reply is a turn ending after them, so an
+    /// agent that ends first is said so, not answered with the turn before's (review finding 2).
+    turns_at: u32,
 }
 
 struct Owner {
@@ -430,8 +433,22 @@ impl Owner {
     }
 
     /// Starts the session's process unless one runs or is starting.
-    fn ensure(&mut self, target: Target, now: Instant) -> Result<(), String> {
+    fn ensure(&mut self, mut target: Target, now: Instant) -> Result<(), String> {
         let session = target.session.clone();
+        // An agent's limits are the engine's alone (the UI's target names none): one started
+        // again from its tab keeps them (7b.27 review finding 1).
+        if let Some(kept) = self.entries.get(&session).map(|e| &e.target)
+            && kept.agent_of.is_some()
+            && target.agent_of.is_none()
+        {
+            target.agent_of = kept.agent_of.clone();
+            target.tools = kept.tools.clone();
+            target.mode = kept.mode.clone();
+            if target.local.is_none() {
+                target.local = kept.local.clone();
+                target.local_env = kept.local_env.clone();
+            }
+        }
         let open = self.open_sites.contains(&session);
         let agents_allowed = self.agent_sessions.contains(&session);
         let entry = self.entries.entry(session.clone()).or_insert_with(|| {
@@ -571,6 +588,7 @@ impl Owner {
         // caller reads the message gone (as every call's state is published before its answer).
         let mut answers = Vec::new();
         let mut runs = Vec::new();
+        let mut cancelled = Vec::new();
         for effect in effects {
             match effect {
                 Effect::Run {
@@ -578,6 +596,7 @@ impl Owner {
                     id,
                     call,
                 } => runs.push((request_id, id, call)),
+                Effect::RunCancelled { id } => cancelled.push(id),
                 Effect::Send(line) => match &entry.child {
                     Some(child) => {
                         if child.send(&line).is_err() {
@@ -634,6 +653,9 @@ impl Owner {
             for (answer, cancelled) in answers {
                 let _ = answer.send(cancelled);
             }
+        }
+        for id in cancelled {
+            self.drop_waits(session, Some(&id));
         }
         for (request_id, id, call) in runs {
             self.run_agent(session, request_id, id, call, Instant::now());
@@ -807,7 +829,7 @@ impl Owner {
             agent.clone(),
             Run {
                 parent: parent.to_owned(),
-                waiting: None,
+                waiting: Vec::new(),
                 stopped: false,
             },
         );
@@ -854,14 +876,24 @@ impl Owner {
 
     /// Holds `request_id` until `agent`'s reply, for at most [`agent_runs::WAIT_MAX`].
     fn wait_on(&mut self, agent: &str, request_id: String, id: serde_json::Value, now: Instant) {
+        let turns_at = self.entries.get(agent).map_or(0, |e| e.live.state.turns);
         if let Some(run) = self.runs.get_mut(agent) {
-            run.waiting = Some(Wait {
+            run.waiting.push(Wait {
                 request_id,
                 id,
                 since: now,
+                turns_at,
             });
         }
         self.settle_runs(now);
+    }
+
+    /// The waits `parent` holds go: its process ended, or the CLI cancelled the call (`id`), and
+    /// an answer would reach a process that never asked (review findings 3 and 4).
+    fn drop_waits(&mut self, parent: &str, id: Option<&serde_json::Value>) {
+        for run in self.runs.values_mut().filter(|r| r.parent == parent) {
+            run.waiting.retain(|w| id.is_some_and(|id| w.id != *id));
+        }
     }
 
     /// Each agent's state on its parent's list, and each wait whose reply came, whose agent ended
@@ -889,27 +921,27 @@ impl Owner {
                 "done"
             };
             views.push((run.parent.clone(), agent.clone(), state));
-            let Some(wait) = &run.waiting else {
-                continue;
-            };
-            let replied = !busy;
             let reply = live.last_reply.as_ref();
-            let text = if replied {
-                Some(agent_runs::reply_text(
-                    agent,
-                    reply.map(|(r, _)| r.as_str()),
-                    failed,
-                ))
-            } else if run.stopped || !alive {
-                Some(format!("Agent {agent} ended before it replied."))
-            } else if now.saturating_duration_since(wait.since) >= agent_runs::WAIT_MAX {
-                Some(agent_runs::still_running_text(agent))
-            } else {
-                None
-            };
-            if let Some(text) = text {
-                let wait = run.waiting.take().expect("waits");
-                answers.push((run.parent.clone(), wait, text));
+            let turns = live.state.turns;
+            for wait in std::mem::take(&mut run.waiting) {
+                let replied = !busy && turns > wait.turns_at;
+                let text = if replied {
+                    Some(agent_runs::reply_text(
+                        agent,
+                        reply.map(|(r, _)| r.as_str()),
+                        failed,
+                    ))
+                } else if run.stopped || !alive || !busy {
+                    Some(format!("Agent {agent} ended before it replied."))
+                } else if now.saturating_duration_since(wait.since) >= agent_runs::WAIT_MAX {
+                    Some(agent_runs::still_running_text(agent))
+                } else {
+                    None
+                };
+                match text {
+                    Some(text) => answers.push((run.parent.clone(), wait, text)),
+                    None => run.waiting.push(wait),
+                }
             }
         }
         for (parent, agent, state) in views {
@@ -965,6 +997,7 @@ impl Owner {
                 entry.live.exited(Some(&exit), now);
                 // A withdrawal still waiting has no word coming: its caller hears so.
                 self.withdrawals.retain(|(s, _), _| *s != session);
+                self.drop_waits(&session, None);
             }
             ChildEventKind::Oversize(bytes) => {
                 entry.live.state.notice = Some(format!(
@@ -987,6 +1020,7 @@ impl Owner {
     fn stop(&mut self, session: &str, now: Instant) {
         // A withdrawal still waiting has no word coming: its caller hears so.
         self.withdrawals.retain(|(s, _), _| s != session);
+        self.drop_waits(session, None);
         let Some(entry) = self.entries.get_mut(session) else {
             return;
         };
@@ -1295,6 +1329,96 @@ mod agent_tests {
         r.owner.stop(&agent, Instant::now());
     }
 
+    /// Review finding 1: the UI's target for an agent's session names none of its limits (they
+    /// are the engine's alone), so a restart from it kept them only by luck: it must not drop them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_started_again_from_the_ui_keeps_its_limits() {
+        let mut r = rig();
+        r.call("s1", r.start(false));
+        let agent = r.agent();
+        r.owner.stop(&agent, Instant::now());
+        let mut from_ui = r.owner.entries[&agent].target.clone();
+        from_ui.start = Start::Resume;
+        from_ui.tools = None;
+        from_ui.agent_of = None;
+        from_ui.local = None;
+        from_ui.local_env = Default::default();
+        r.owner.ensure(from_ui, Instant::now()).unwrap();
+        let entry = &r.owner.entries[&agent];
+        assert_eq!(entry.target.tools.as_deref(), Some("Read,Glob,Grep"));
+        assert_eq!(entry.target.agent_of.as_deref(), Some("parent"));
+        assert_eq!(entry.target.local.as_deref(), Some(server().id.as_str()));
+        assert!(!entry.target.local_env.is_empty());
+        assert!(entry.live.is_agent);
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Review finding 2: an agent that ended (stopped by the user, crashed, refused) before its
+    /// reply came is said so, not answered with the turn before's reply.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wait_on_an_agent_that_ends_first_says_so() {
+        let mut r = rig();
+        r.call("s1", r.start(true));
+        let agent = r.agent();
+        r.owner.stop(&agent, Instant::now());
+        r.owner.settle_runs(Instant::now());
+        let text = r.answer("s1").expect("answered");
+        assert!(text.contains("ended before it replied"), "{text}");
+    }
+
+    /// Review finding 3: a parent's process that ends takes its waits with it; the answer would
+    /// reach its next process, which never asked.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_parent_that_ends_leaves_no_answer_for_its_next_process() {
+        let mut r = rig();
+        r.call("s1", r.start(true));
+        let agent = r.agent();
+        r.owner.stop("parent", Instant::now());
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while r.owner.entries[&agent].live.state.turns == 0 {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        r.owner.settle_runs(Instant::now());
+        assert_eq!(r.answer("s1"), None, "no answer held for the next process");
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Review finding 4: a call the CLI cancelled is not answered when the agent replies later.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancelled_wait_is_not_answered() {
+        let mut r = rig();
+        r.call("s1", r.start(true));
+        let agent = r.agent();
+        r.owner
+            .apply("parent", vec![Effect::RunCancelled { id: json!(7) }]);
+        assert!(
+            r.owner.runs[&agent].waiting.is_empty(),
+            "the wait went with its call"
+        );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Review finding 5: two waits on one agent are both answered; the second took the first's
+    /// place, and the first call hung.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_waits_on_one_agent_are_both_answered() {
+        let mut r = rig();
+        r.call("s1", r.start(false));
+        let agent = r.agent();
+        r.owner
+            .wait_on(&agent, "w1".into(), json!(8), Instant::now());
+        r.owner
+            .wait_on(&agent, "w2".into(), json!(9), Instant::now());
+        r.owner.stop(&agent, Instant::now());
+        r.owner.settle_runs(Instant::now());
+        assert!(r.answer("w1").is_some(), "the first");
+        assert!(r.answer("w2").is_some(), "the second");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_session_drives_only_its_own_agents_and_a_stop_ends_one() {
         let mut r = rig();
@@ -1310,7 +1434,7 @@ mod agent_tests {
             "theirs".into(),
             Run {
                 parent: "other".into(),
-                waiting: None,
+                waiting: Vec::new(),
                 stopped: false,
             },
         );
