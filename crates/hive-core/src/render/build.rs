@@ -554,30 +554,58 @@ impl Transcript {
     /// items that are prompts are made, as `Self::item` reads a line item's last line (review
     /// F9: the list is asked with each refresh of a session's facts).
     pub fn user_messages(&self) -> Vec<super::UserMessage> {
-        if let Some(codex) = &self.codex {
-            return self
-                .order
-                .values()
-                .filter_map(|key| match key {
-                    Key::Codex(pos) => codex.item(*pos),
-                    _ => None,
-                })
-                .filter(|item| matches!(item.body, ItemBody::Prompt(_)))
-                .filter_map(super::messages::of)
-                .collect();
-        }
-        self.order
-            .values()
-            .filter(|key| {
-                matches!(key, Key::Line(_))
-                    && self
-                        .items
-                        .get(key)
-                        .and_then(|members| members.last())
-                        .is_some_and(|&r| matches!(self.recs[r].body, RecBody::Prompt(_)))
-            })
-            .filter_map(|&key| super::messages::of(&self.item(key)))
+        self.prompt_items()
+            .filter_map(|item| super::messages::of(&item))
             .collect()
+    }
+
+    /// The ids of the user's messages ([`Self::user_messages`]) whose whole text holds `query`,
+    /// without regard to case (7b.31, the user's request of 2026-11-12: the message list's search
+    /// box). An empty query matches every message; a message of attachments only, whose list row
+    /// reads how many it carried, matches by that row's words too.
+    pub fn user_messages_matching(&self, query: &str) -> Vec<String> {
+        let needle = query.to_lowercase();
+        self.prompt_items()
+            .filter_map(|item| {
+                let message = super::messages::of(&item)?;
+                let ItemBody::Prompt(prompt) = &item.body else {
+                    return None;
+                };
+                let found = prompt.text.to_lowercase().contains(&needle)
+                    || message.line.to_lowercase().contains(&needle);
+                found.then_some(message.item)
+            })
+            .collect()
+    }
+
+    /// The items that are prompts, in file order, each made as it is taken (a Codex session's
+    /// borrowed, as its reader keeps them made).
+    fn prompt_items(&self) -> Box<dyn Iterator<Item = std::borrow::Cow<'_, Item>> + '_> {
+        if let Some(codex) = &self.codex {
+            return Box::new(
+                self.order
+                    .values()
+                    .filter_map(|key| match key {
+                        Key::Codex(pos) => codex.item(*pos),
+                        _ => None,
+                    })
+                    .filter(|item| matches!(item.body, ItemBody::Prompt(_)))
+                    .map(std::borrow::Cow::Borrowed),
+            );
+        }
+        Box::new(
+            self.order
+                .values()
+                .filter(|key| {
+                    matches!(key, Key::Line(_))
+                        && self
+                            .items
+                            .get(key)
+                            .and_then(|members| members.last())
+                            .is_some_and(|&r| matches!(self.recs[r].body, RecBody::Prompt(_)))
+                })
+                .map(|&key| std::borrow::Cow::Owned(self.item(key))),
+        )
     }
 
     /// The last `n` items, in file order.

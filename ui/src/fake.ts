@@ -1907,6 +1907,21 @@ export function createFake(options: FakeOptions = {}): Fake {
         return [{ item: item.id, pos: item.pos, line, time: item.time }];
       });
     },
+    async userMessagesMatching(session, query) {
+      fake.calls.push(`userMessagesMatching ${session} ${query}`);
+      const listed = await fake.userMessages(session);
+      fake.calls.pop();
+      const items = open.get(session) ?? [];
+      const needle = query.toLowerCase();
+      // As core matches them: the whole text, or the row's words, without regard to case.
+      return listed
+        .filter((m) => {
+          const item = items.find((i) => i.id === m.item);
+          const text = item?.body.kind === "prompt" ? item.body.text : "";
+          return text.toLowerCase().includes(needle) || m.line.toLowerCase().includes(needle);
+        })
+        .map((m) => m.item);
+    },
     async toolCalls(session) {
       fake.calls.push(`toolCalls ${session}`);
       const items = open.get(session);

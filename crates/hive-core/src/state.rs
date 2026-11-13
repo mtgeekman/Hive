@@ -2302,6 +2302,14 @@ impl Window {
         Ok(hold(&shared).model().locate(uuid))
     }
 
+    /// The ids of the messages of [`State::user_messages`] whose whole text holds `query`, for the
+    /// message list's search box (7b.31).
+    pub fn user_messages_matching(&self, id: &str, query: &str) -> Result<Vec<String>, String> {
+        let shared = self.with(|s| s.session(id))?;
+        let open = hold(&shared);
+        Ok(open.model().user_messages_matching(query))
+    }
+
     /// The messages the user typed and sent in an open session, as far as it has been read
     /// (Phase 7b.7, item 45): what the composer's Up, List and Down step through.
     pub fn user_messages(&self, id: &str) -> Result<Vec<UserMessage>, String> {

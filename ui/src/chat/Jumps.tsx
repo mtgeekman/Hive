@@ -4,13 +4,16 @@
 // pick one. Each counts what you typed and sent, slash commands left out; the list comes from core
 // over the whole session, and a jump to a message above the rows loaded loads them first, as a
 // search's match does. Esc closes the list before the notes, the search bar and the sheet. Not
-// 7b.2's Up in the composer, which recalls an earlier message's text to send again.
+// 7b.2's Up in the composer, which recalls an earlier message's text to send again. Since 7b.31
+// (the user's request, 2026-11-12) the list has a search box: typing leaves only the messages whose
+// whole text holds what is typed, matched in core without regard to case.
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
 import type { UserMessage } from "../generated/core";
 import { ago } from "../hive/fade";
+import { ipc } from "../ipc";
 import { useHive } from "../store";
 
 const NO_MESSAGES: UserMessage[] = [];
@@ -69,23 +72,66 @@ export function MessageJumps({ session }: { session: string }) {
           onClick={() => below && void jumpTo(session, below)}
         />
       </Tip>
-      {open && <MessageList messages={messages} onPick={(m) => void jumpTo(session, m)} />}
+      {open && <MessageList session={session} messages={messages} onPick={(m) => void jumpTo(session, m)} />}
     </div>
   );
 }
 
-/** Every message you sent, the newest at the bottom, opening scrolled to it. */
-function MessageList({ messages, onPick }: { messages: UserMessage[]; onPick: (m: UserMessage) => void }) {
+/**
+ * Every message you sent, the newest at the bottom, opening scrolled to it, with a search box over
+ * them (7b.31). An empty box shows them all; an answer for an earlier keystroke than the last is
+ * dropped.
+ */
+function MessageList({ session, messages, onPick }: { session: string; messages: UserMessage[]; onPick: (m: UserMessage) => void }) {
   const now = useNow();
   const list = useRef<HTMLOListElement>(null);
+  const [query, setQuery] = useState("");
+  // The ids matching `query`, as core answered for it; null while no answer for it has come.
+  const [found, setFound] = useState<{ query: string; ids: ReadonlySet<string> } | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    if (query === "") return;
+    let current = true;
+    ipc()
+      .userMessagesMatching(session, query)
+      .then((ids) => {
+        if (!current) return;
+        setFound({ query, ids: new Set(ids) });
+        setFailed(null);
+      })
+      .catch((e: unknown) => current && setFailed(String(e)));
+    return () => {
+      current = false;
+    };
+  }, [session, query, messages]);
+  const searching = query !== "";
+  // Until the answer for what is typed comes, the last answer's messages stay, so the list does not
+  // blink at each key.
+  const shown = searching && found ? messages.filter((m) => found.ids.has(m.item)) : messages;
+  const none = searching && found?.query === query && shown.length === 0;
   useLayoutEffect(() => {
     const el = list.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, []);
+  }, [shown]);
   return (
     <div className="jump-list-panel" role="dialog" aria-label="Your messages in this session">
+      <input
+        type="search"
+        className="search-input jump-search"
+        aria-label="Search your messages"
+        placeholder="Search your messages"
+        autoFocus
+        spellCheck={false}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {failed !== null ? (
+        <p className="jump-none" role="status">The search could not run: {failed}</p>
+      ) : none ? (
+        <p className="jump-none" role="status">No message of yours holds that.</p>
+      ) : null}
       <ol ref={list} className="jump-messages">
-        {messages.map((m) => (
+        {shown.map((m) => (
           <li key={m.item}>
             <button type="button" className="jump-message" onClick={() => onPick(m)}>
               <span className="jump-message-line">{m.line}</span>

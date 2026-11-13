@@ -397,3 +397,30 @@ fn a_spawns_row_is_sent_again_when_its_agent_ends() {
         .expect("the spawn's row again");
     assert_eq!(state(again).as_deref(), Some("done"));
 }
+
+/// 7b.31: the message list's search box reads a Codex session's messages as it reads Claude's.
+#[test]
+fn a_codex_sessions_messages_are_searched_by_their_text() {
+    let open = open(&rollout("c02-command-approval"));
+    let model = open.model();
+    let messages = model.user_messages();
+    assert_eq!(messages.len(), 1);
+    let Some(ItemBody::Prompt(prompt)) = model.items().into_iter().next().map(|i| i.body) else {
+        panic!("the first item is the prompt");
+    };
+    let word: String = prompt
+        .text
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .to_uppercase();
+    assert_eq!(
+        model.user_messages_matching(&word),
+        vec![messages[0].item.clone()]
+    );
+    assert!(
+        model
+            .user_messages_matching("no such words in it at all")
+            .is_empty()
+    );
+}

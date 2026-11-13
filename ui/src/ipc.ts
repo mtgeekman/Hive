@@ -164,6 +164,8 @@ export interface Ipc {
   backTo(session: string, from: number, before: number): Promise<SessionPage>;
   /** The messages the user typed and sent in an open session (Phase 7b.7): what Up, List and Down step through. */
   userMessages(session: string): Promise<UserMessage[]>;
+  /** The ids of the user's messages whose whole text holds `query` (7b.31). */
+  userMessagesMatching(session: string, query: string): Promise<string[]>;
   /** An open session's tool calls, slim: its table and timeline. */
   toolCalls(session: string): Promise<CallRecord[]>;
   /** One tool call of an open session, whole: the inspector's. */
@@ -595,6 +597,7 @@ export const tauriIpc: Ipc = {
   setAlias: (key, alias) => invoke("set_alias", { key, alias }),
   setParent: (key, parent) => invoke("set_parent", { key, parent }),
   userMessages: (session) => invoke("user_messages", { session }),
+  userMessagesMatching: (session, query) => invoke("user_messages_matching", { session, query }),
   quit: () => invoke("quit"),
   terminalStart: (project, tab, shell, cwd, cols, rows, output) =>
     invoke("terminal_start", { project, tab, shell, cwd, size: { cols, rows }, output: outputChannel(output) }),

@@ -968,6 +968,18 @@ pub async fn user_messages(hive: Hold<'_>, session: String) -> Result<Vec<UserMe
         .await?
 }
 
+/// The ids of the user's messages in an open session whose whole text holds `query` (7b.31):
+/// the message list's search box.
+#[tauri::command]
+pub async fn user_messages_matching(
+    hive: Hold<'_>,
+    session: String,
+    query: String,
+) -> Result<Vec<String>, String> {
+    hive.with_window(move |window| window.user_messages_matching(&session, &query))
+        .await?
+}
+
 /// Every match of `query` in an open session, as far as it has been read.
 #[tauri::command]
 pub async fn search(hive: Hold<'_>, session: String, query: String) -> Result<Search, String> {
