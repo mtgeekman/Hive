@@ -117,7 +117,11 @@ fn local_secrets(url: &str, key: Option<&str>) -> Vec<(String, String)> {
         .next()
         .unwrap_or_default();
     let mut secrets = vec![(url.to_string(), LOCAL_URL.to_string())];
-    if !host.is_empty() {
+    // The host alone only when it is a name of the user's (a domain): replaced in every
+    // recording of the run, `localhost`, an address or a bare word would rewrite other probes'
+    // text, as any `localhost:5173` (7b.31 review finding 3). The whole address goes either way.
+    let named = host.contains('.') && host.parse::<std::net::IpAddr>().is_err();
+    if named {
         secrets.push((host.to_string(), LOCAL_HOST.to_string()));
     }
     if let Some(key) = key.filter(|k| *k != hive_core::local::NO_KEY) {
@@ -639,18 +643,23 @@ mod tests {
                 ("sk-123".into(), LOCAL_KEY.into()),
             ]
         );
-        let keyless = local_secrets("http://localhost:8080", Some(hive_core::local::NO_KEY));
-        assert_eq!(
-            keyless,
-            vec![
-                ("http://localhost:8080".into(), LOCAL_URL.into()),
-                ("localhost".into(), LOCAL_HOST.into()),
-            ]
-        );
+        // 7b.31 review finding 3: a host that is no name of the user's (localhost, an address,
+        // a bare word) is common text: replaced everywhere, it would rewrite other probes'
+        // fixtures. Only the whole address is replaced then.
+        for url in [
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
+            "http://llama:8080",
+            "http://[::1]:8080",
+        ] {
+            assert_eq!(
+                local_secrets(url, Some(hive_core::local::NO_KEY)),
+                vec![(url.into(), LOCAL_URL.into())],
+                "{url}"
+            );
+        }
     }
 
-    /// 7b.31: a local probe is never recorded on the CLI's login; one named with no server, or a
-    /// whole re-record without one, is refused before anything runs.
     #[test]
     fn a_local_probe_needs_a_server() {
         let dir = repo().join("tools/probes");
