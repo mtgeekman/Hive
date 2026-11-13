@@ -27,6 +27,9 @@ export function handoffReply(items: Item[], uuid: string, asked: string | null =
   let at = items.findIndex((i) => i.id === `line:${uuid}`);
   if (at < 0 && asked !== null) {
     const from = after === null ? -1 : items.findIndex((i) => i.id === after);
+    // The row asked at no longer held (the rows read again), nothing can be told to be after it:
+    // none is taken, and a turn that ends without one says so (re-review RR-A).
+    if (after !== null && from < 0) return null;
     for (let i = items.length - 1; i > from; i--) {
       const body = items[i]!.body;
       if (items[i]!.id.startsWith("codex:") && body.kind === "prompt" && body.text.trim() === asked.trim()) {
