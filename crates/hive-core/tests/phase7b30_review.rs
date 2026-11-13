@@ -75,7 +75,8 @@ fn finding_4_no_sub_project_goes_inside_a_hidden_project() {
 }
 
 /// Re-review RR3: a folder the layout already keeps, though no session of it is read (its
-/// sessions gone, kept for its name), keeps its place too.
+/// sessions gone, kept for its name), keeps its place too. A rule pin: it passed before any
+/// change, a project kept for its name being present.
 #[test]
 fn rr3_a_folder_the_layout_keeps_keeps_its_place() {
     let tmp = tempfile::tempdir().unwrap();
