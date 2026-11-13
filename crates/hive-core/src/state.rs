@@ -385,6 +385,16 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Remembers whether a local model's reasoning shows as it streams (7b.31). The change holds
+    /// for this run even when the file cannot be written, which the error says.
+    pub fn set_show_thinking(&mut self, show: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.show_thinking = show);
+        saved.map_err(|e| {
+            format!("the thinking shows so until Hive closes, but it was not saved: {e}")
+        })?;
+        Ok(self.settings())
+    }
+
     /// Remembers whether the chat's rail is open (showing each project's name) or closed. The
     /// change holds for this run even when the file cannot be written, which the error says.
     pub fn set_rail_open(&mut self, open: bool) -> Result<Settings, String> {

@@ -114,6 +114,7 @@ fn main() {
                 commands::settings,
                 commands::set_timeline_zoom,
                 commands::set_rail_open,
+                commands::set_show_thinking,
                 commands::set_chat_font,
                 commands::set_chat_ground,
                 commands::set_project_folder,

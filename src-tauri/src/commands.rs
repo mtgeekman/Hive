@@ -953,6 +953,13 @@ pub async fn installed_fonts() -> Result<Vec<String>, String> {
         .map_err(|e| format!("the installed fonts could not be read: {e}"))
 }
 
+/// Remembers whether a local model's reasoning shows as it streams (7b.31).
+#[tauri::command]
+pub async fn set_show_thinking(hive: Hold<'_>, show: bool) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_show_thinking(show))
+        .await?
+}
+
 /// Remembers whether the chat's rail is open.
 #[tauri::command]
 pub async fn set_rail_open(hive: Hold<'_>, open: bool) -> Result<Settings, String> {

@@ -96,7 +96,7 @@ const LineView = memo(function LineView({ session, line, root }: { session: stri
     case "sent":
       return <SentRow session={session} prompt={line.prompt} />;
     case "streaming":
-      return <StreamingRow blocks={line.blocks} />;
+      return <StreamingRow session={session} blocks={line.blocks} />;
     case "card":
       return <CardRow session={session} card={line.card} />;
     case "site":

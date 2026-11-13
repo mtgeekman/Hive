@@ -149,6 +149,7 @@ export interface Ipc {
   /** Remembers the tool calls timeline's zoom, in pixels a second. */
   setTimelineZoom(px: number): Promise<Settings>;
   setRailOpen(open: boolean): Promise<Settings>;
+  setShowThinking(show: boolean): Promise<Settings>;
   /** The user's notes on every project, by key. */
   notes(): Promise<Record<string, ProjectNotes>>;
   /** Replaces a project's notes and wiki link (empty for none); refused for a link that is not http or https. */
@@ -487,6 +488,7 @@ export const tauriIpc: Ipc = {
   settings: () => invoke("settings"),
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),
   setRailOpen: (open) => invoke("set_rail_open", { open }),
+  setShowThinking: (show) => invoke("set_show_thinking", { show }),
   notes: () => invoke("notes"),
   setNotes: (key, text, link) => invoke("set_notes", { key, text, link }),
   setRepo: (key, repo) => invoke("set_repo", { key, repo }),

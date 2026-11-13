@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 24;
+pub const SETTINGS_VERSION: u32 = 25;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -63,6 +63,10 @@ pub struct Settings {
     /// Since version 2: whether the chat's rail is open, showing each project's name.
     #[serde(default)]
     pub rail_open: bool,
+    /// Since version 25 (7b.31, the user's request of 2026-11-12): whether a session or agent on a
+    /// local server shows its model's reasoning as it streams, in place of the Thinking row.
+    #[serde(default)]
+    pub show_thinking: bool,
     /// Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
     /// face or one installed on the machine, by family name; `None` is Hive's own default.
     #[serde(default)]
@@ -598,7 +602,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 24);
+        assert_eq!(SETTINGS_VERSION, 25);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

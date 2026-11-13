@@ -443,6 +443,11 @@ codexUsage?: CodexUsage | null,
  */
 railOpen: boolean, 
 /**
+ * Since version 25 (7b.31, the user's request of 2026-11-12): whether a session or agent on a
+ * local server shows its model's reasoning as it streams, in place of the Thinking row.
+ */
+showThinking: boolean, 
+/**
  * Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
  * face or one installed on the machine, by family name; `None` is Hive's own default.
  */

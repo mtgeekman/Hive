@@ -777,6 +777,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       timelineZoom: null,
       planUsage: null,
       railOpen: false,
+      showThinking: false,
       chatFont: null,
       chatFontSize: null,
       chatGround: null,
@@ -1326,6 +1327,11 @@ export function createFake(options: FakeOptions = {}): Fake {
       const top = Math.max(0, (start < 0 ? items.length : start) - 5);
       const complete = !pending.has(session);
       return { session, items: structuredClone(items.slice(top, end < 0 ? items.length : end)), more: top > 0 || !complete, complete };
+    },
+    async setShowThinking(show) {
+      fake.calls.push(`setShowThinking ${show}`);
+      fake.settingsState = { ...fake.settingsState, showThinking: show };
+      return structuredClone(fake.settingsState);
     },
     async setRailOpen(open) {
       fake.calls.push(`setRailOpen ${open}`);

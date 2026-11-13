@@ -3,7 +3,7 @@
 // Always allow), and AskUserQuestion's question card (Phase 7b.1), with each option's preview
 // (Phase 7b.2).
 
-import { type KeyboardEvent, memo, useState } from "react";
+import { type KeyboardEvent, memo, useLayoutEffect, useRef, useState } from "react";
 import { ProposalDiff } from "./ProposalDiff";
 import { useNow } from "../clock";
 import type {
@@ -94,19 +94,53 @@ export function SentRow({ session, prompt }: { session: string; prompt: SentProm
   );
 }
 
+/**
+ * The reasoning a model is writing (7b.31, the user's request of 2026-11-12). On a local server the
+ * row offers to show the reasoning itself as it streams, which p51 found the CLI passes on; the
+ * choice is kept for every session (`Settings::show_thinking`). Elsewhere it reads Thinking only.
+ */
+function LiveThinking({ text, local }: { text: string; local: boolean }) {
+  const show = useHive((s) => s.settings?.showThinking ?? false);
+  const setShow = useHive((s) => s.setShowThinking);
+  const box = useRef<HTMLDivElement>(null);
+  const shown = local && show && text !== "";
+  // It follows the newest of the reasoning, as the chat follows its newest row.
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [text, shown]);
+  if (!local) return <div className="note-row thinking-live">Thinking…</div>;
+  return (
+    <div className="thinking-live-block">
+      <div className="note-row thinking-live">
+        Thinking…
+        <button type="button" className="thinking-toggle" aria-pressed={show} onClick={() => setShow(!show)}>
+          {show ? "Hide thinking" : "Show thinking"}
+        </button>
+      </div>
+      {shown && (
+        <div ref={box} className="thinking-text thinking-live-text" aria-label="The model's thinking">
+          {text}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** One block of the reply being written; only its own text re-parses as it grows. */
-const StreamingBlock = memo(function StreamingBlock({ block }: { block: OverlayBlock }) {
+const StreamingBlock = memo(function StreamingBlock({ block, local }: { block: OverlayBlock; local: boolean }) {
   switch (block.kind) {
     case "text":
       return <Markdown text={block.text} />;
     case "thinking":
-      return <div className="note-row thinking-live">Thinking…</div>;
+      return <LiveThinking text={block.text} local={local} />;
     default:
       return <div className="note-row">Calling {block.tool ?? "a tool"}…</div>;
   }
 });
 
-export function StreamingRow({ blocks }: { blocks: OverlayBlock[] }) {
+export function StreamingRow({ session, blocks }: { session: string; blocks: OverlayBlock[] }) {
+  // A session or agent on one of the user's model servers (7b.31).
+  const local = useHive((s) => (s.live[session]?.local ?? null) !== null);
   return (
     <div className="reply streaming" aria-live="polite" aria-busy="true">
       <span className="reply-hex hex" aria-hidden="true">
@@ -114,7 +148,7 @@ export function StreamingRow({ blocks }: { blocks: OverlayBlock[] }) {
       </span>
       <div className="reply-body">
         {blocks.map((block) => (
-          <StreamingBlock key={block.index} block={block} />
+          <StreamingBlock key={block.index} block={block} local={local} />
         ))}
       </div>
     </div>

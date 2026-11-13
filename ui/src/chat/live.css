@@ -435,6 +435,28 @@
   color: var(--text-faint);
 }
 
+.thinking-toggle {
+  margin-left: 10px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-soft);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.thinking-toggle:hover {
+  color: var(--text);
+}
+
+/* As a landed reply's opened thinking (.thinking-text), kept short while it streams. */
+.thinking-live-text {
+  max-height: 16em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
 .permission-card {
   margin: 10px 0 14px 40px;
   padding: 14px 16px;

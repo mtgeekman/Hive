@@ -157,6 +157,7 @@ const NO_SETTINGS: Settings = {
   timelineZoom: null,
   planUsage: null,
   railOpen: false,
+  showThinking: false,
   chatFont: null,
   chatFontSize: null,
   chatGround: null,
@@ -630,6 +631,8 @@ export type HiveStore = {
   setTimelineZoom(px: number): void;
   /** Opens the chat's rail to show each project's name, or closes it; remembered across restarts. */
   setRailOpen(open: boolean): void;
+  /** Shows a local model's reasoning as it streams, or the Thinking row (7b.31); kept in settings. */
+  setShowThinking(show: boolean): void;
   setSettingsOpen(open: boolean): void;
   setPreviewOpen(open: boolean): void;
   /** Reads a project's preview tabs from core. */
@@ -2401,6 +2404,13 @@ export const useHive = create<HiveStore>()((set, get) => {
       // The zoom holds for this run even when it cannot be saved; the reason is not worth a notice.
       ipc()
         .setTimelineZoom(px)
+        .catch(() => undefined);
+    },
+    setShowThinking(show) {
+      pick({ showThinking: show });
+      // As the rail: it holds for this run even when it cannot be saved.
+      ipc()
+        .setShowThinking(show)
         .catch(() => undefined);
     },
     setRailOpen(open) {
