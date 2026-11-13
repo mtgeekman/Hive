@@ -806,7 +806,7 @@ export function Composer({ session }: { session: string }) {
                   </>
                 )}
                 {/* A started session's model and server are its own; another is a new session (item 262).
-                    A Codex session's handoff is 7b.30's. */}
+                    A Codex session hands off too since 7b.31; its handoff is found by its text (Handoff.tsx). */}
                 {!fresh && (live || facts) && <option value={HANDOFF_CHOICE}>Continue on another model...</option>}
               </select>
             </Tip>
