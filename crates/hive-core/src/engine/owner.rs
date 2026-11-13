@@ -609,16 +609,6 @@ impl Owner {
                 target.local_env = kept.local_env.clone();
             }
         }
-        // A process to start on a local server needs room on it (7b.31); one already running on
-        // this target needs none.
-        let up_on_target = self.entries.get(&session).is_some_and(|e| {
-            (e.child.is_some() || e.live.state.process == Process::Starting)
-                && e.target.local == target.local
-                && e.target.engine == target.engine
-        });
-        if !up_on_target {
-            self.room_on_server(&target, now)?;
-        }
         let open = self.open_sites.contains(&session);
         let agents_allowed = self.agent_sessions.contains(&session);
         let entry = self.entries.entry(session.clone()).or_insert_with(|| {
@@ -749,6 +739,17 @@ impl Owner {
     fn spawn(&mut self, session: &str, now: Instant) -> Result<(), String> {
         if self.entries.get(session).is_some_and(|e| e.codex.is_some()) {
             return self.spawn_codex(session, now);
+        }
+        // Room on its local server, made only now that it starts (7b.31 review finding 2): after
+        // every refusal, a resume's live check among them, so nothing stops for a start that
+        // never comes. Refused, it reads as a start that failed.
+        let target = self.entries.get(session).expect("ensured").target.clone();
+        if let Err(why) = self.room_on_server(&target, now) {
+            let entry = self.entries.get_mut(session).expect("ensured");
+            entry.held.clear();
+            entry.live.state.sent.clear();
+            entry.live.refused(why.clone(), Some(Refusal::Failed));
+            return Err(why);
         }
         let entry = self.entries.get_mut(session).expect("ensured");
         let options = spawn_options(
@@ -1331,7 +1332,12 @@ impl Owner {
             agent_of: Some(parent.to_owned()),
             engine: None,
         };
-        self.ensure(target, now)?;
+        // A start refused (its server at its limit, say) leaves no session behind: the agent
+        // never was (7b.31 review finding 2).
+        if let Err(why) = self.ensure(target, now) {
+            self.entries.remove(&agent);
+            return Err(why);
+        }
         self.agent_folder(parent, &agent);
         let message = super::Outgoing {
             uuid: agent_runs::new_session_id(),
@@ -2360,6 +2366,49 @@ mod agent_tests {
         r.owner.stop(&agent, Instant::now());
     }
 
+    /// 7b.31 review finding 2: room is made on a server only for a process that will start: a
+    /// start refused first (its server its own once a turn ran) stops nothing on the server.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn review_f2_a_refused_start_stops_nothing_to_make_room() {
+        let mut r = rig();
+        r.owner.local_servers[0].sessions = Some(1);
+        let target = |session: &str, local: Option<String>| Target {
+            session: session.into(),
+            cwd: r.tmp.path().to_string_lossy().into_owned(),
+            start: Start::New,
+            model: None,
+            effort: None,
+            mode: None,
+            resume_unknown: false,
+            project: Some("p".into()),
+            local_env: local
+                .as_ref()
+                .map(|_| crate::local::LocalEnv::for_server(&server(), None))
+                .unwrap_or_default(),
+            local,
+            tools: None,
+            agent_of: None,
+            engine: None,
+        };
+        let now = Instant::now();
+        // An idle session on the server, at its limit of 1.
+        r.owner.ensure(target("on-server", Some(server().id)), now).unwrap();
+        // A Claude session that has run a turn, asked to move onto the server: refused.
+        r.owner.ensure(target("claude", None), now).unwrap();
+        r.owner.entries.get_mut("claude").unwrap().live.state.turns = 1;
+        let refused = r
+            .owner
+            .ensure(target("claude", Some(server().id)), now)
+            .unwrap_err();
+        assert!(refused.contains("its own once a turn has run"), "{refused}");
+        assert!(
+            r.owner.entries["on-server"].child.is_some(),
+            "the idle one was stopped for a start that never came"
+        );
+        r.owner.stop("on-server", now);
+        r.owner.stop("claude", now);
+    }
+
     /// 7b.31: a server at its limit (`LocalServer::sessions`) makes room by stopping its least
     /// recently used idle process (the user's choice, 2026-11-13), and refuses a start, with why,
     /// when every process on it is busy; a server with no limit takes any number.
@@ -2395,6 +2444,9 @@ mod agent_tests {
         );
         assert_eq!(r.owner.entries["parent"].live.state.agents.len(), 2);
         assert!(r.owner.entries[&second].child.is_some());
+        // The refused agent never was: no session of it is kept (review finding 2).
+        let sessions: Vec<&String> = r.owner.entries.keys().collect();
+        assert_eq!(sessions.len(), 3, "{sessions:?}");
 
         // No limit: the third starts beside the second.
         r.owner.local_servers[0].sessions = None;
