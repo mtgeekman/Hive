@@ -86,6 +86,26 @@ pub enum System {
     /// The CLI's one-line note of what a turn is doing (2.1.316; seen first in p44). Hive shows
     /// nothing of it.
     TaskSummary(TaskSummary),
+    /// A compaction ended: what it was asked by, and the context's tokens before and after it
+    /// (2.1.322; seen first in p52, a `/compact` on a local server's session, 7b.31).
+    CompactBoundary(CompactBoundary),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CompactBoundary {
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub compact_metadata: Option<CompactMetadata>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CompactMetadata {
+    /// `manual` for a `/compact`; the CLI's own compaction says otherwise.
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub trigger: Option<String>,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub pre_tokens: Option<u64>,
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub post_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -504,6 +524,7 @@ fn system(value: Value) -> Event {
         Some("bridge_state") => typed(&value, System::BridgeState),
         Some("post_turn_summary") => typed(&value, System::PostTurnSummary),
         Some("task_summary") => typed(&value, System::TaskSummary),
+        Some("compact_boundary") => typed(&value, System::CompactBoundary),
         _ => return new_type(value),
     };
     match parsed {
@@ -640,6 +661,7 @@ impl Event {
             Self::System(System::BridgeState(_)) => "system/bridge_state",
             Self::System(System::PostTurnSummary(_)) => "system/post_turn_summary",
             Self::System(System::TaskSummary(_)) => "system/task_summary",
+            Self::System(System::CompactBoundary(_)) => "system/compact_boundary",
             Self::Assistant(_) => "assistant",
             Self::User(_) => "user",
             Self::Stream(_) => "stream_event",
@@ -718,7 +740,7 @@ mod tests {
     fn new_types_and_subtypes_are_unknown() {
         for value in [
             json!({"type": "keep_alive"}),
-            json!({"type": "system", "subtype": "compact_boundary"}),
+            json!({"type": "system", "subtype": "compact_frobnicate"}),
             json!({"type": "system"}),
             json!({"type": "control_response", "response": {"subtype": "maybe", "request_id": "r"}}),
         ] {

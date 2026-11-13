@@ -1746,7 +1746,8 @@ impl LiveSession {
             | System::ThinkingTokens(_)
             | System::TaskProgress(_)
             | System::PostTurnSummary(_)
-            | System::TaskSummary(_) => return,
+            | System::TaskSummary(_)
+            | System::CompactBoundary(_) => return,
         }
         self.changed = true;
     }
