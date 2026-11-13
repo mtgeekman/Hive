@@ -1508,16 +1508,21 @@ impl Owner {
         );
     }
 
-    /// A Codex agent's draft that could not take its thread (7b.30): its start is answered
-    /// with why, and it reads as failed on its parent's list.
+    /// A Codex agent's draft that could not take its thread (7b.30): it reads as failed on its
+    /// parent's list, and its start, still waited on, is answered with why. Only an agent's draft:
+    /// any other session's end says nothing here, nor one whose thread was named (it is no draft).
     fn codex_agent_failed(&mut self, draft: &str, why: &str) {
-        // Only a start still waiting for its thread: any other session's end says nothing here.
+        if let Some(entry) = self.entries.get_mut(draft)
+            && entry.codex.is_some()
+            && entry.target.agent_of.is_some()
+            && entry.target.start == Start::New
+        {
+            // Whether or not its call still waits (re-review RR1: a cancelled one's agent too).
+            entry.live.last_reply = Some((why.to_owned(), true));
+        }
         let Some(start) = self.codex_starts.remove(draft) else {
             return;
         };
-        if let Some(entry) = self.entries.get_mut(draft) {
-            entry.live.last_reply = Some((why.to_owned(), true));
-        }
         let text = format!("The Codex agent could not start: {why}");
         self.answer_run(
             &start.parent,
@@ -2180,6 +2185,30 @@ mod agent_tests {
         let text = r.answer("s1").expect("answered at the stop");
         assert!(text.contains("could not start"), "{text}");
         assert!(r.owner.codex_starts.is_empty());
+    }
+
+    /// 7b.30 re-review RR1: a Codex agent whose start call was cancelled, and whose process then
+    /// ended before its thread was named, still reads as failed on its parent's list.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rr1_a_cancelled_codex_start_that_fails_reads_failed() {
+        let mut r = rig_with(Some("c09-model-list"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        let draft = r.agent();
+        r.owner.drop_waits("parent", Some(&json!(7)));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while r.owner.entries[&draft].child.is_some() {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before the process ended")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        r.owner.settle_runs(Instant::now());
+        assert_eq!(r.answer("s1"), None, "the call was cancelled");
+        assert_eq!(
+            r.owner.entries["parent"].live.state.agents[0].state,
+            AgentState::Failed
+        );
     }
 
     /// 7b.30 review finding 3: a Codex start whose call the parent's CLI cancelled is not
