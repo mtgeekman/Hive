@@ -298,6 +298,13 @@ fn parent_of(state: &hive_core::state::State, key: &str) -> Option<String> {
         .clone()
 }
 
+/// `path` with the platform's own separator: the CLI records a session's cwd so, and a project is
+/// keyed by it. On Windows, where Hive ships, it is the path as written; elsewhere (CI's
+/// check:rust on Linux) its backslashes are slashes, so the keys compare as they would there.
+fn native(path: &str) -> String {
+    path.replace('\\', std::path::MAIN_SEPARATOR_STR)
+}
+
 /// The user's report (2026-11-12): an agent run in a folder inside its parent's became a
 /// project of its own on the Hive view and the rail. Its folder's project now shows inside the
 /// parent's, whether its first session is already there or comes later; a folder the layout
@@ -306,8 +313,8 @@ fn parent_of(state: &hive_core::state::State, key: &str) -> Option<String> {
 fn an_agents_folder_inside_its_parents_shows_as_a_sub_project() {
     let tmp = tempfile::tempdir().unwrap();
     let claude = tmp.path().join("claude");
-    claude_in(&claude, "E:\\rig", "s-parent");
-    claude_in(&claude, "E:\\other", "s-other");
+    claude_in(&claude, &native("E:\\rig"), "s-parent");
+    claude_in(&claude, &native("E:\\other"), "s-other");
     let open = || {
         hive_core::state::State::open_with(
             hive_core::claude_paths::ClaudeRoot::at(tmp.path().join("claude")),
@@ -319,49 +326,61 @@ fn an_agents_folder_inside_its_parents_shows_as_a_sub_project() {
     // The agent's folder has no session yet, and is named with forward slashes.
     assert!(
         state
-            .agent_folder("E:/rig/sim", "E:\\rig")
+            .agent_folder("E:/rig/sim", &native("E:\\rig"))
             .unwrap()
             .is_some()
     );
-    claude_in(&claude, "E:\\rig\\sim", "s-agent");
+    claude_in(&claude, &native("E:\\rig\\sim"), "s-agent");
     let state = open();
     assert_eq!(
-        parent_of(&state, "E:\\rig\\sim").as_deref(),
-        Some("E:\\rig"),
+        parent_of(&state, &native("E:\\rig\\sim")).as_deref(),
+        Some(native("E:\\rig").as_str()),
         "kept until it came"
     );
     // A folder already a project of its own, as the user's was, keeps its place (review
     // finding 4, option A: the user sets it in the project dialog), and so does one already
     // inside another project.
-    claude_in(&claude, "E:\\rig\\flight", "s-flight");
+    claude_in(&claude, &native("E:\\rig\\flight"), "s-flight");
     let mut fresh = open();
     assert_eq!(
-        fresh.agent_folder("E:\\rig\\flight", "E:\\rig").unwrap(),
+        fresh
+            .agent_folder(&native("E:\\rig\\flight"), &native("E:\\rig"))
+            .unwrap(),
         None
     );
-    assert_eq!(parent_of(&fresh, "E:\\rig\\flight"), None);
+    assert_eq!(parent_of(&fresh, &native("E:\\rig\\flight")), None);
     fresh
-        .set_parent("E:\\rig\\flight", Some("E:\\other"))
+        .set_parent(
+            &native("E:\\rig\\flight"),
+            Some(native("E:\\other").as_str()),
+        )
         .unwrap();
     assert_eq!(
-        fresh.agent_folder("E:\\rig\\flight", "E:\\rig").unwrap(),
+        fresh
+            .agent_folder(&native("E:\\rig\\flight"), &native("E:\\rig"))
+            .unwrap(),
         None
     );
     assert_eq!(
-        parent_of(&fresh, "E:\\rig\\flight").as_deref(),
-        Some("E:\\other")
+        parent_of(&fresh, &native("E:\\rig\\flight")).as_deref(),
+        Some(native("E:\\other").as_str())
     );
     // An agent of a sub-project's session goes inside the sub-project's parent: one level.
     let mut again = open();
     again
-        .agent_folder("E:\\rig\\sim\\deeper", "E:\\rig\\sim")
+        .agent_folder(&native("E:\\rig\\sim\\deeper"), &native("E:\\rig\\sim"))
         .unwrap();
-    claude_in(&claude, "E:\\rig\\sim\\deeper", "s-deeper");
+    claude_in(&claude, &native("E:\\rig\\sim\\deeper"), "s-deeper");
     let again = open();
     assert_eq!(
-        parent_of(&again, "E:\\rig\\sim\\deeper").as_deref(),
-        Some("E:\\rig")
+        parent_of(&again, &native("E:\\rig\\sim\\deeper")).as_deref(),
+        Some(native("E:\\rig").as_str())
     );
     // The parent's own folder is never put inside itself.
-    assert_eq!(fresh.agent_folder("E:\\rig", "E:\\rig").unwrap(), None);
+    assert_eq!(
+        fresh
+            .agent_folder(&native("E:\\rig"), &native("E:\\rig"))
+            .unwrap(),
+        None
+    );
 }
