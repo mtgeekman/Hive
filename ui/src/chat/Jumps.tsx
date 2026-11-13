@@ -127,7 +127,8 @@ function MessageList({ session, messages, onPick }: { session: string; messages:
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
-      {failed !== null ? (
+      {/* Only while something is typed: a cleared box shows every message (review finding 6). */}
+      {searching && failed !== null ? (
         <p className="jump-none" role="status">The search could not run: {failed}</p>
       ) : none ? (
         <p className="jump-none" role="status">No message of yours holds that.</p>
