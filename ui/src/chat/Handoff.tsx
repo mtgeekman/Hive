@@ -19,12 +19,15 @@ const NO_SERVERS: LocalServer[] = [];
 /**
  * The handoff: the text of the last reply after the prompt sent as `uuid`, once there is one. A
  * Codex session's prompt row takes the id Codex gives its item, not the one Hive sent it with
- * (7b.31), so there it is the newest prompt holding just the text `asked`.
+ * (7b.31), so there it is the newest prompt holding just the text `asked` after `after`, the row
+ * that was newest when Hive asked: an earlier asking's prompt is not this one's (7b.31 review
+ * finding 1).
  */
-export function handoffReply(items: Item[], uuid: string, asked: string | null = null): string | null {
+export function handoffReply(items: Item[], uuid: string, asked: string | null = null, after: string | null = null): string | null {
   let at = items.findIndex((i) => i.id === `line:${uuid}`);
   if (at < 0 && asked !== null) {
-    for (let i = items.length - 1; i >= 0; i--) {
+    const from = after === null ? -1 : items.findIndex((i) => i.id === after);
+    for (let i = items.length - 1; i > from; i--) {
       const body = items[i]!.body;
       if (items[i]!.id.startsWith("codex:") && body.kind === "prompt" && body.text.trim() === asked.trim()) {
         at = i;
@@ -48,7 +51,7 @@ export function handoffReply(items: Item[], uuid: string, asked: string | null =
 export function HandoffDialog() {
   const handoff = useHive((s) => s.handoff);
   if (!handoff) return null;
-  return <Dialog key={handoff.uuid} from={handoff.from} uuid={handoff.uuid} asked={handoff.asked} failed={handoff.error} turnsBefore={handoff.turns} />;
+  return <Dialog key={handoff.uuid} from={handoff.from} uuid={handoff.uuid} asked={handoff.asked} after={handoff.after} failed={handoff.error} turnsBefore={handoff.turns} />;
 }
 
 /**
@@ -63,7 +66,21 @@ export function noHandoff(live: LiveState | undefined, turnsBefore: number): str
   return null;
 }
 
-function Dialog({ from, uuid, asked, failed, turnsBefore }: { from: string; uuid: string; asked: string; failed: string | null; turnsBefore: number }) {
+function Dialog({
+  from,
+  uuid,
+  asked,
+  after,
+  failed,
+  turnsBefore,
+}: {
+  from: string;
+  uuid: string;
+  asked: string;
+  after: string | null;
+  failed: string | null;
+  turnsBefore: number;
+}) {
   const close = useHive((s) => s.closeHandoff);
   const continueOn = useHive((s) => s.continueOn);
   const items = useHive((s) => s.sessions[from]?.items);
@@ -86,7 +103,7 @@ function Dialog({ from, uuid, asked, failed, turnsBefore }: { from: string; uuid
   const [edited, setText] = useState<string | null>(null);
   const [model, setModel] = useState("");
   const [starting, setStarting] = useState(false);
-  const text = edited ?? (items && !working ? handoffReply(items, uuid, asked) : null);
+  const text = edited ?? (items && !working ? handoffReply(items, uuid, asked, after) : null);
   const ready = text !== null;
   const ended = useHive((s) => noHandoff(s.live[from], turnsBefore));
   return (
