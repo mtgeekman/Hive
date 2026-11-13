@@ -1511,12 +1511,13 @@ impl Owner {
     /// A Codex agent's draft that could not take its thread (7b.30): its start is answered
     /// with why, and it reads as failed on its parent's list.
     fn codex_agent_failed(&mut self, draft: &str, why: &str) {
-        if let Some(entry) = self.entries.get_mut(draft) {
-            entry.live.last_reply = Some((why.to_owned(), true));
-        }
+        // Only a start still waiting for its thread: any other session's end says nothing here.
         let Some(start) = self.codex_starts.remove(draft) else {
             return;
         };
+        if let Some(entry) = self.entries.get_mut(draft) {
+            entry.live.last_reply = Some((why.to_owned(), true));
+        }
         let text = format!("The Codex agent could not start: {why}");
         self.answer_run(
             &start.parent,
@@ -1535,10 +1536,14 @@ impl Owner {
         message: Option<String>,
         now: Instant,
     ) {
-        let reply_turn = self
-            .entries
-            .get(agent)
-            .map_or(1, |e| e.live.state.turns + e.live.results_owed().max(1));
+        // A Codex session runs each message waiting as a turn of its own, after the one that
+        // runs (review finding 2): the message's is the last of those.
+        let reply_turn = self.entries.get(agent).map_or(1, |e| match &e.codex {
+            Some(codex) => {
+                e.live.state.turns + (u32::from(e.live.working()) + codex.queued()).max(1)
+            }
+            None => e.live.state.turns + e.live.results_owed().max(1),
+        });
         if let Some(run) = self.runs.get_mut(agent) {
             run.waiting.push(Wait {
                 request_id,
@@ -1574,6 +1579,9 @@ impl Owner {
         let call_id = id.map(serde_json::Value::to_string);
         self.key_reads
             .retain(|(p, call)| p != parent || call_id.as_ref().is_some_and(|id| call != id));
+        // And a Codex start not yet answered (review finding 3): its agent runs on, unanswered.
+        self.codex_starts
+            .retain(|_, s| s.parent != parent || id.is_some_and(|id| s.id != *id));
     }
 
     /// Each agent's state on its parent's list, and each wait whose reply came, whose agent ended
@@ -1676,8 +1684,9 @@ impl Owner {
                     let effects = codex.on_message(&mut entry.live, message, now);
                     self.apply_codex(&session, effects);
                     // A Codex agent's lines change how it stands (7b.30), under the id it may
-                    // have just taken.
-                    if !self.runs.is_empty() {
+                    // have just taken: an agent's only (review finding 8), as for a Claude one.
+                    let renamed = !self.entries.contains_key(&session);
+                    if renamed || self.runs.contains_key(&session) {
                         self.settle_runs(now);
                     }
                     return;
@@ -1700,6 +1709,12 @@ impl Owner {
                 // A withdrawal still waiting has no word coming: its caller hears so.
                 self.withdrawals.retain(|(s, _), _| *s != session);
                 self.drop_waits(&session, None);
+                // A Codex agent that ended before its thread was named never will be (review
+                // finding 1).
+                self.codex_agent_failed(
+                    &session,
+                    "its process ended before Codex named its thread",
+                );
             }
             ChildEventKind::Oversize(bytes) => {
                 entry.live.state.notice = Some(format!(
@@ -1740,6 +1755,8 @@ impl Owner {
         if let Some(codex) = entry.codex.as_mut() {
             codex.exited(&mut entry.live);
         }
+        // A Codex agent stopped before its thread was named never will be (review finding 1).
+        self.codex_agent_failed(session, "it was stopped before Codex named its thread");
     }
 
     fn tick(&mut self) {
@@ -2142,6 +2159,77 @@ mod agent_tests {
         }
     }
 
+    /// 7b.30 review finding 1: a Codex start whose process ends before Codex names the thread
+    /// is answered with why (c09 has no thread/start: fake-codex ends at it).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn review_1_a_codex_start_whose_process_ends_first_answers() {
+        let mut r = rig_with(Some("c09-model-list"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        let text = r.until_answered("s1").await;
+        assert!(text.contains("could not start"), "{text}");
+        assert!(r.owner.codex_starts.is_empty());
+    }
+
+    /// 7b.30 review finding 1: one stopped before its thread is named answers too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn review_1_a_codex_start_stopped_first_answers() {
+        let mut r = rig_with(Some("c01-text"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        let draft = r.agent();
+        r.owner.stop(&draft, Instant::now());
+        let text = r.answer("s1").expect("answered at the stop");
+        assert!(text.contains("could not start"), "{text}");
+        assert!(r.owner.codex_starts.is_empty());
+    }
+
+    /// 7b.30 review finding 3: a Codex start whose call the parent's CLI cancelled is not
+    /// answered once the thread is named, as a Claude start whose key is read is not.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn review_3_a_cancelled_codex_start_is_not_answered() {
+        let mut r = rig_with(Some("c01-text"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, true));
+        r.owner.drop_waits("parent", Some(&json!(7)));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while !r.owner.runs.contains_key(C01_THREAD) {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        assert_eq!(r.answer("s1"), None);
+        assert!(
+            r.owner.runs[C01_THREAD].waiting.is_empty(),
+            "no wait for it"
+        );
+        r.owner.stop(C01_THREAD, Instant::now());
+    }
+
+    /// 7b.30 review finding 2: a wait on a message to a Codex agent whose turn runs is for the
+    /// message's own turn, which Codex runs after it: never the running turn's reply. c01 runs
+    /// one turn; the message's turn/start then ends fake-codex, so the wait hears the agent
+    /// ended before it replied, not c01's "ok".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn review_2_a_wait_on_a_busy_codex_agent_is_for_its_own_turn() {
+        let mut r = rig_with(Some("c01-text"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        r.until_answered("s1").await;
+        assert!(
+            r.owner.entries[C01_THREAD].live.working(),
+            "its task's turn runs"
+        );
+        r.call(
+            "m1",
+            AgentRunCall::Message {
+                id: C01_THREAD.into(),
+                text: "more".into(),
+                wait: true,
+            },
+        );
+        let text = r.until_answered("m1").await;
+        assert!(text.contains("ended before it replied"), "{text}");
+    }
+
     /// 7b.30: with Codex here its models are listed after the servers, `codex:` before each id,
     /// read off the owner (c09's model/list on fake-codex).
     #[tokio::test(flavor = "multi_thread")]
@@ -2230,6 +2318,11 @@ mod agent_tests {
         let status = r.answer("st").unwrap();
         assert!(status.contains("done") && status.contains("ok"), "{status}");
         r.owner.stop(C01_THREAD, Instant::now());
+        // A stop after its thread was named says nothing of a start (review finding 1's fix).
+        assert_eq!(
+            r.owner.entries[C01_THREAD].live.last_reply,
+            Some(("ok".to_owned(), false))
+        );
     }
 
     #[test]

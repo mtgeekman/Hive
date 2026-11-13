@@ -858,6 +858,11 @@ impl CodexSession {
         !self.queued.is_empty()
     }
 
+    /// How many messages wait for a turn of their own (7b.30 review finding 2).
+    pub(super) fn queued(&self) -> u32 {
+        u32::try_from(self.queued.len()).unwrap_or(u32::MAX)
+    }
+
     /// Whether the process holds a thread it started that has run no turn: one with no rollout,
     /// which ended could never be resumed (seen on 0.167.2).
     pub(super) fn fresh(&self) -> bool {

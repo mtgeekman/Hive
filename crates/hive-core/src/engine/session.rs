@@ -245,7 +245,6 @@ impl LiveSession {
             .any(|j| j.state == "started" && self.background.contains(&j.task_id))
     }
 
-    /// The results still owed for messages sent.
     /// The message `uuid` was taken into the turn that ran when it came (7b.30, p23): it owes no
     /// turn of its own. Counted once, and only for a message sent while a turn ran.
     pub fn joined(&mut self, uuid: &str) {
@@ -255,6 +254,7 @@ impl LiveSession {
         }
     }
 
+    /// The results still owed for messages sent.
     pub fn results_owed(&self) -> u32 {
         self.results_owed
     }
