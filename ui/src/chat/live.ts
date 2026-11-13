@@ -164,6 +164,11 @@ export function localOf(value: string): string | null {
   return value.startsWith("local:") ? value.slice("local:".length) : null;
 }
 
+/** A Codex session's prompt row holding just the handoff's text. */
+export function isHandoffPrompt(item: Item, asked: string): boolean {
+  return item.id.startsWith("codex:") && item.body.kind === "prompt" && item.body.text.trim() === asked.trim();
+}
+
 /** The model picker's value for Codex model `id` (7b.29). */
 export function codexChoice(id: string): string {
   return `codex:${id}`;

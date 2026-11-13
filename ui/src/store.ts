@@ -16,6 +16,7 @@ import {
   codexOf,
   type Draft,
   HANDOFF_PROMPT,
+  isHandoffPrompt,
   localOf,
   NO_CHOICES,
   needsYou,
@@ -863,7 +864,7 @@ export type HiveStore = {
    * Continue on another model (item 262): the session asked for a handoff, its prompt sent as
    * `uuid`; the dialog shows the reply to edit. `error` says why there will be none.
    */
-  handoff: { from: string; uuid: string; asked: string; after: string | null; error: string | null; turns: number } | null;
+  handoff: { from: string; uuid: string; asked: string; seen: string[]; error: string | null; turns: number } | null;
   askHandoff(session: string): Promise<void>;
   closeHandoff(): void;
   /** A new session in `from`'s folder on `model` (a picker's value), `text` its first message. */
@@ -3151,13 +3152,13 @@ export const useHive = create<HiveStore>()((set, get) => {
       const turns = (now?.turns ?? 0) + (now?.turn.kind === "working" ? 1 : 0);
       // What Settings holds, or the default (item 266).
       const asking = get().settings?.handoffPrompt ?? HANDOFF_PROMPT;
-      // The newest row as it is asked: a Codex session's handoff is looked for after it (review
-      // finding 1).
-      const after = get().sessions[session]?.items.at(-1)?.id ?? null;
-      set({ handoff: { from: session, uuid, asked: asking, after, error: null, turns } });
+      // The prompts holding its text as it is asked: none of them is this asking's (review finding
+      // 1, re-review RR-A).
+      const seen = (get().sessions[session]?.items ?? []).filter((i) => isHandoffPrompt(i, asking)).map((i) => i.id);
+      set({ handoff: { from: session, uuid, asked: asking, seen, error: null, turns } });
       const sent = await get().send(session, asking, [], false, uuid);
       if (!sent && get().handoff?.uuid === uuid) {
-        set({ handoff: { from: session, uuid, asked: asking, after, error: get().error ?? "The session could not be asked for a handoff.", turns } });
+        set({ handoff: { from: session, uuid, asked: asking, seen, error: get().error ?? "The session could not be asked for a handoff.", turns } });
       }
     },
     closeHandoff() {

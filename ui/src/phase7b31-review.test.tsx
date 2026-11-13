@@ -55,6 +55,19 @@ describe("re-review RR-A: the row asked at is no longer held", () => {
     act(() => useHive.setState({ sessions: { ...useHive.getState().sessions, [from]: { items: old.slice(0, 2), more: true, complete: true, loading: false, waiting: false, error: null } } }));
     expect(screen.queryByLabelText("Handoff")).toBeNull();
   });
+
+  // Third round: the history read whole drops the row that was newest when asked; the new
+  // asking's row and reply then land, and are the handoff.
+  test("the new handoff is found though the row asked at was dropped", async () => {
+    const from = useHive.getState().newSession("E:/p", "E:/p");
+    const old = [prompt("codex:msg_old", HANDOFF_PROMPT), reply("codex:msg_r", "The old handoff."), reply("codex:msg_tail", "The tail.")];
+    act(() => useHive.setState({ sessions: { ...useHive.getState().sessions, [from]: { items: old, more: false, complete: true, loading: false, waiting: false, error: null } } }));
+    render(<HandoffDialog />);
+    await act(() => useHive.getState().askHandoff(from));
+    const read = [...old.slice(0, 2), prompt("codex:msg_new", HANDOFF_PROMPT), reply("codex:msg_r2", "The new handoff.")];
+    act(() => useHive.setState({ sessions: { ...useHive.getState().sessions, [from]: { items: read, more: false, complete: true, loading: false, waiting: false, error: null } } }));
+    expect((await screen.findByLabelText<HTMLTextAreaElement>("Handoff")).value).toBe("The new handoff.");
+  });
 });
 
 describe("the message list's search box", () => {
