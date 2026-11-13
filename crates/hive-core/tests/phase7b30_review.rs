@@ -73,3 +73,21 @@ fn finding_4_no_sub_project_goes_inside_a_hidden_project() {
     let state = open(&tmp);
     assert_eq!(parent_of(&state, "E:\\rig\\sim"), None);
 }
+
+/// Re-review RR3: a folder the layout already keeps, though no session of it is read (its
+/// sessions gone, kept for its name), keeps its place too.
+#[test]
+fn rr3_a_folder_the_layout_keeps_keeps_its_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let claude = tmp.path().join("claude");
+    claude_in(&claude, "E:\\rig", "s-parent");
+    claude_in(&claude, "E:\\rig\\flight", "s-flight");
+    let mut state = open(&tmp);
+    state.set_alias("E:\\rig\\flight", Some("Flight")).unwrap();
+    std::fs::remove_dir_all(claude.join("projects").join("E--rig-flight")).unwrap();
+    let mut state = open(&tmp);
+    assert_eq!(
+        state.agent_folder("E:\\rig\\flight", "E:\\rig").unwrap(),
+        None
+    );
+}

@@ -1458,9 +1458,11 @@ impl State {
     /// An agent's folder, inside its parent session's project `project`, shows inside that
     /// project as a sub-project (7b.30, the user's report: an agent run in a subfolder became a
     /// project of its own). The folder is keyed as the CLI records its sessions' folder, and may
-    /// have none yet: the layout keeps the parent until it appears. A folder the layout already
-    /// puts inside a project is left where it is, and a project that is itself inside another
-    /// lends its own parent, one level only as the dialog allows. The new view when it changed.
+    /// have none yet: the layout keeps the parent until it appears. Only such a folder: one
+    /// already a project (kept with no sessions included) keeps its place, wherever the user put
+    /// it (7b.30 review finding 4, option A), and a hidden project takes none. A project that is
+    /// itself inside another lends its own parent, one level only as the dialog allows. The new
+    /// view when it changed.
     pub fn agent_folder(
         &mut self,
         folder: &str,
