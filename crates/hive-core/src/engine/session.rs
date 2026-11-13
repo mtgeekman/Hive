@@ -275,7 +275,7 @@ impl LiveSession {
             last_used: self.last_used,
             // A message on its way counts, before its turn has begun: stopped then, it would be
             // lost (7b.31, found as a server's limit made room).
-            working: self.working() || self.results_owed > 0,
+            working: self.turn_owed(),
             blocked: self.state.needs_you(),
             // A job run in the background runs on after its turn; one run in the foreground ends
             // with it, even when its end was never reported (review RV2).
