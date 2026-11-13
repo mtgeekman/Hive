@@ -2170,8 +2170,13 @@ export const useHive = create<HiveStore>()((set, get) => {
         // Not found is not shown: Codex's limits are left out of the top bar.
         ipc()
           .codexInstalled()
-          .then((codexInstalled) => set({ codexInstalled }))
-          .catch(() => set({ codexInstalled: false }));
+          // A report that came first proved it here; the check never takes that back (RR2).
+          .then((codexInstalled) => {
+            if (get().codexInstalled === null) set({ codexInstalled });
+          })
+          .catch(() => {
+            if (get().codexInstalled === null) set({ codexInstalled: false });
+          });
         ipc()
           .settings()
           // A setting changed before the read came back is newer.

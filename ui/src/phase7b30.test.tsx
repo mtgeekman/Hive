@@ -86,6 +86,23 @@ describe("Codex's limits in the top bar", () => {
     await waitFor(() => expect(codexMeter()?.getAttribute("aria-valuenow")).toBe("30"));
   });
 
+  // 7b.30 re-review RR2: the start's check, answered after a report came, does not take back
+  // what the report proved.
+  test("a check that answers after a report does not hide the bar again", async () => {
+    let answer: (found: boolean) => void = () => undefined;
+    fake = createFake({ now: NOW });
+    fake.settingsState = { ...fake.settingsState, codexUsage: null };
+    fake.codexInstalled = () => new Promise<boolean>((resolve) => (answer = resolve));
+    setIpc(fake);
+    render(<App />);
+    await findTile("cinder");
+    act(() => fake.live.emitCodexUsage(report(0.3, Date.now())));
+    await waitFor(() => expect(codexMeter()).not.toBeNull());
+    await act(async () => answer(false));
+    expect(useHive.getState().codexInstalled).toBe(true);
+    expect(codexMeter()).not.toBeNull();
+  });
+
   test("a window is named by its length", () => {
     expect(codexWindowName(300)).toEqual(["5h", "5-hour"]);
     expect(codexWindowName(10_080)).toEqual(["7d", "7-day"]);
