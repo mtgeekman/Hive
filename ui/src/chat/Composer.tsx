@@ -807,7 +807,7 @@ export function Composer({ session }: { session: string }) {
                 )}
                 {/* A started session's model and server are its own; another is a new session (item 262).
                     A Codex session's handoff is 7b.30's. */}
-                {!fresh && !codex && (live || facts) && <option value={HANDOFF_CHOICE}>Continue on another model...</option>}
+                {!fresh && (live || facts) && <option value={HANDOFF_CHOICE}>Continue on another model...</option>}
               </select>
             </Tip>
             <Tip text="How much effort the model puts in">

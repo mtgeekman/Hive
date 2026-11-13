@@ -158,12 +158,12 @@ describe("7b.29: a Codex session's pickers", () => {
     render(<Composer session="t1" />);
   }
 
-  test("list Codex's models only, with no handoff yet, and the model it last ran on", () => {
+  // Since 7b.31 a Codex session hands off too (it had no handoff in 7b.29).
+  test("list Codex's models only, then the handoff, and the model it last ran on", () => {
     codexSession();
     expect(groups()).toEqual([]);
-    expect(options("Model")).toEqual(["GPT-6-Luna (default)", "GPT-5.6-Terra", "GPT-5.6-Luna"]);
+    expect(options("Model")).toEqual(["GPT-6-Luna (default)", "GPT-5.6-Terra", "GPT-5.6-Luna", "Continue on another model..."]);
     expect((screen.getByRole("combobox", { name: "Model" }) as HTMLSelectElement).value).toBe(codexChoice("gpt-5.6-luna"));
-    expect(options("Model")).not.toContain("Continue on another model...");
   });
 
   test("show the preset its rollout recorded, which a resume starts in", () => {

@@ -860,7 +860,7 @@ export type HiveStore = {
    * Continue on another model (item 262): the session asked for a handoff, its prompt sent as
    * `uuid`; the dialog shows the reply to edit. `error` says why there will be none.
    */
-  handoff: { from: string; uuid: string; error: string | null; turns: number } | null;
+  handoff: { from: string; uuid: string; asked: string; error: string | null; turns: number } | null;
   askHandoff(session: string): Promise<void>;
   closeHandoff(): void;
   /** A new session in `from`'s folder on `model` (a picker's value), `text` its first message. */
@@ -3068,10 +3068,15 @@ export const useHive = create<HiveStore>()((set, get) => {
     newSession(project, cwd) {
       const id = crypto.randomUUID();
       const { defaultModel = null, defaultEffort = null, defaultMode = null } = get().settings ?? {};
-      if (defaultModel !== null || defaultEffort !== null || defaultMode !== null) {
-        set({ choices: { ...get().choices, [id]: { ...NO_CHOICES, model: defaultModel, effort: defaultEffort, mode: defaultMode } } });
+      // A Codex model as the default makes the draft Codex's (7b.31), on Codex's default preset:
+      // the mode kept is a Claude mode.
+      const codexModel = defaultModel === null ? null : codexOf(defaultModel);
+      const model = codexModel ?? defaultModel;
+      const mode = codexModel !== null ? null : defaultMode;
+      if (model !== null || defaultEffort !== null || mode !== null) {
+        set({ choices: { ...get().choices, [id]: { ...NO_CHOICES, model, effort: defaultEffort, mode } } });
       }
-      draftTab(project, id, { project, cwd, start: { kind: "new" } });
+      draftTab(project, id, { project, cwd, start: { kind: "new" }, ...(codexModel !== null ? { engine: "codex" as const } : {}) });
       return id;
     },
     loadClaudeModels() {
@@ -3134,12 +3139,12 @@ export const useHive = create<HiveStore>()((set, get) => {
       // RR4), so the dialog knows when the handoff's turn has ended.
       const now = get().live[session];
       const turns = (now?.turns ?? 0) + (now?.turn.kind === "working" ? 1 : 0);
-      set({ handoff: { from: session, uuid, error: null, turns } });
       // What Settings holds, or the default (item 266).
       const asking = get().settings?.handoffPrompt ?? HANDOFF_PROMPT;
+      set({ handoff: { from: session, uuid, asked: asking, error: null, turns } });
       const sent = await get().send(session, asking, [], false, uuid);
       if (!sent && get().handoff?.uuid === uuid) {
-        set({ handoff: { from: session, uuid, error: get().error ?? "The session could not be asked for a handoff.", turns } });
+        set({ handoff: { from: session, uuid, asked: asking, error: get().error ?? "The session could not be asked for a handoff.", turns } });
       }
     },
     closeHandoff() {

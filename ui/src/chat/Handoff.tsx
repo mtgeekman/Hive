@@ -2,20 +2,36 @@
 // engine and server are fixed for its life, so switching is a new session. Hive asks the session
 // itself for a handoff in one turn, shows the reply to edit beside a picker of Claude's models and
 // the local servers, and Start opens a new session in the same folder on the model picked, with
-// the handoff as its first message. Nothing is carried but that text.
+// the handoff as its first message. Nothing is carried but that text. Since 7b.31 Codex is on
+// both sides: the picker lists Codex's models, and a Codex session hands off too.
 
-import { useState } from "react";
-import type { Item, LiveState, LocalServer } from "../generated/core";
+import { useEffect, useState } from "react";
+import type { Item, LiveState, LocalServer, ModelChoice } from "../generated/core";
 import { useHive } from "../store";
-import { localChoice } from "./live";
+import { codexChoice, localChoice } from "./live";
+
+const NO_CODEX: ModelChoice[] = [];
 
 export { HANDOFF_CHOICE, HANDOFF_PROMPT } from "./live";
 
 const NO_SERVERS: LocalServer[] = [];
 
-/** The handoff: the text of the last reply after the prompt sent as `uuid`, once there is one. */
-export function handoffReply(items: Item[], uuid: string): string | null {
-  const at = items.findIndex((i) => i.id === `line:${uuid}`);
+/**
+ * The handoff: the text of the last reply after the prompt sent as `uuid`, once there is one. A
+ * Codex session's prompt row takes the id Codex gives its item, not the one Hive sent it with
+ * (7b.31), so there it is the newest prompt holding just the text `asked`.
+ */
+export function handoffReply(items: Item[], uuid: string, asked: string | null = null): string | null {
+  let at = items.findIndex((i) => i.id === `line:${uuid}`);
+  if (at < 0 && asked !== null) {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const body = items[i]!.body;
+      if (items[i]!.id.startsWith("codex:") && body.kind === "prompt" && body.text.trim() === asked.trim()) {
+        at = i;
+        break;
+      }
+    }
+  }
   if (at < 0) return null;
   let text: string | null = null;
   for (const item of items.slice(at + 1)) {
@@ -32,7 +48,7 @@ export function handoffReply(items: Item[], uuid: string): string | null {
 export function HandoffDialog() {
   const handoff = useHive((s) => s.handoff);
   if (!handoff) return null;
-  return <Dialog key={handoff.uuid} from={handoff.from} uuid={handoff.uuid} failed={handoff.error} turnsBefore={handoff.turns} />;
+  return <Dialog key={handoff.uuid} from={handoff.from} uuid={handoff.uuid} asked={handoff.asked} failed={handoff.error} turnsBefore={handoff.turns} />;
 }
 
 /**
@@ -47,18 +63,30 @@ export function noHandoff(live: LiveState | undefined, turnsBefore: number): str
   return null;
 }
 
-function Dialog({ from, uuid, failed, turnsBefore }: { from: string; uuid: string; failed: string | null; turnsBefore: number }) {
+function Dialog({ from, uuid, asked, failed, turnsBefore }: { from: string; uuid: string; asked: string; failed: string | null; turnsBefore: number }) {
   const close = useHive((s) => s.closeHandoff);
   const continueOn = useHive((s) => s.continueOn);
   const items = useHive((s) => s.sessions[from]?.items);
   const working = useHive((s) => s.live[from]?.turn.kind === "working");
   const models = useHive((s) => s.live[from]?.info?.models);
   const servers = useHive((s) => s.settings?.localServers) ?? NO_SERVERS;
+  // Claude's models from a process of this session's, else Claude Code's catalog (7b.31), and
+  // Codex's, read when the dialog opens.
+  const catalog = useHive((s) => s.claudeCatalog);
+  const claude = models ?? (catalog !== null && !("failed" in catalog) ? catalog : undefined);
+  const codexRead = useHive((s) => s.codexModels);
+  const codexModels = codexRead !== null && !("failed" in codexRead) ? codexRead.models : NO_CODEX;
+  const loadCodexModels = useHive((s) => s.loadCodexModels);
+  const loadClaudeModels = useHive((s) => s.loadClaudeModels);
+  useEffect(() => {
+    loadCodexModels();
+    loadClaudeModels();
+  }, [loadCodexModels, loadClaudeModels]);
   // The reply as written, until the user edits it.
   const [edited, setText] = useState<string | null>(null);
   const [model, setModel] = useState("");
   const [starting, setStarting] = useState(false);
-  const text = edited ?? (items && !working ? handoffReply(items, uuid) : null);
+  const text = edited ?? (items && !working ? handoffReply(items, uuid, asked) : null);
   const ready = text !== null;
   const ended = useHive((s) => noHandoff(s.live[from], turnsBefore));
   return (
@@ -102,7 +130,7 @@ function Dialog({ from, uuid, failed, turnsBefore }: { from: string; uuid: strin
               <select aria-label="Continue on" value={model} onChange={(e) => setModel(e.target.value)}>
                 <option value="">The CLI's default</option>
                 <optgroup label="Claude">
-                  {(models ?? []).map((m) => (
+                  {(claude ?? []).map((m) => (
                     <option key={m.value} value={m.value}>
                       {m.label}
                     </option>
@@ -113,6 +141,15 @@ function Dialog({ from, uuid, failed, turnsBefore }: { from: string; uuid: strin
                     {servers.map((s) => (
                       <option key={s.id} value={localChoice(s.id)}>
                         {s.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {codexModels.length > 0 && (
+                  <optgroup label="Codex">
+                    {codexModels.map((m) => (
+                      <option key={m.value} value={codexChoice(m.value)}>
+                        {m.label}
                       </option>
                     ))}
                   </optgroup>

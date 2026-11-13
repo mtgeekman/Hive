@@ -424,3 +424,15 @@ fn a_codex_sessions_messages_are_searched_by_their_text() {
             .is_empty()
     );
 }
+
+/// 7b.31: a Codex session's prompt row holds just the text Hive sent, which a handoff is found by
+/// (its row takes Codex's item id, not Hive's).
+#[test]
+fn a_prompt_row_holds_just_the_text_sent() {
+    let open = open(&rollout("c01-text"));
+    let Some(ItemBody::Prompt(prompt)) = open.model().items().into_iter().next().map(|i| i.body)
+    else {
+        panic!("the first item is the prompt");
+    };
+    assert_eq!(prompt.text, "Reply with the single word ok.");
+}

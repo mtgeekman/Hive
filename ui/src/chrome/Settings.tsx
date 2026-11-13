@@ -8,11 +8,11 @@
 // Each choice shows at once and is kept in Hive's settings file; the fonts offered are the bundled
 // faces and those installed on the machine, listed by the shell, never fetched.
 
-import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LocalServers } from "./LocalServers";
 import { compactMark } from "../chat/compact";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
-import { effortLabel, effortLevels, MODES } from "../chat/live";
+import { codexChoice, codexOf, effortLabel, effortLevels, MODES } from "../chat/live";
 import { AGENTS_RECENT_DEFAULT, AGENTS_RECENT_MAX, AGENTS_RECENT_MIN, CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_HANDOFF_PROMPT, DEFAULT_OPTIMIZE_PROMPT, HANDOFF_PROMPT_MAX, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { defaultShell, type SettingsSection, useHive } from "../store";
@@ -185,9 +185,25 @@ function SessionDefaults() {
   const setDefaults = useHive((s) => s.setSessionDefaults);
   const mode = useHive((s) => s.settings?.defaultMode ?? null);
   const setMode = useHive((s) => s.setDefaultMode);
-  const models = useHive((s) => Object.values(s.live).find((l) => (l.info?.models.length ?? 0) > 0)?.info?.models ?? NO_MODELS);
-  const listed = model === null || models.some((m) => m.value === model) ? models : [{ value: model, label: model, description: null, efforts: [], resolved: null }, ...models];
-  const levels = effortLevels(models, model, null);
+  const running = useHive((s) => Object.values(s.live).find((l) => (l.info?.models.length ?? 0) > 0)?.info?.models ?? null);
+  // With none running, Claude Code's catalog (7b.31); and Codex's models, so a Codex model can be
+  // the default too (7b.31), each named as the pickers name it.
+  const catalog = useHive((s) => s.claudeCatalog);
+  const models = running ?? (catalog !== null && !("failed" in catalog) ? catalog : NO_MODELS);
+  const codexRead = useHive((s) => s.codexModels);
+  const loadCodexModels = useHive((s) => s.loadCodexModels);
+  const loadClaudeModels = useHive((s) => s.loadClaudeModels);
+  useEffect(() => {
+    loadCodexModels();
+    loadClaudeModels();
+  }, [loadCodexModels, loadClaudeModels]);
+  const codexModels = useMemo(
+    () => (codexRead !== null && !("failed" in codexRead) ? codexRead.models.map((m) => ({ ...m, value: codexChoice(m.value) })) : NO_MODELS),
+    [codexRead],
+  );
+  const known = [...models, ...codexModels].some((m) => m.value === model);
+  const kept = model === null || known ? [] : [{ value: model, label: codexOf(model) ?? model, description: null, efforts: [], resolved: null }];
+  const levels = effortLevels([...models, ...codexModels], model, null);
   const efforts = effort !== null && !levels.includes(effort) ? [effort, ...levels] : levels;
   const setCompactAt = useHive((s) => s.setCompactAt);
   const compactAt = useHive((s) => s.settings?.compactAt ?? null);
@@ -201,11 +217,35 @@ function SessionDefaults() {
         <span>Model</span>
         <select value={model ?? ""} onChange={(e) => void setDefaults(e.target.value || null, effort)}>
           <option value="">The CLI's default</option>
-          {listed.map((m) => (
+          {kept.map((m) => (
             <option key={m.value} value={m.value}>
-              {m.label || m.value}
+              {m.label}
             </option>
           ))}
+          {codexModels.length > 0 ? (
+            <>
+              <optgroup label="Claude">
+                {models.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label || m.value}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Codex">
+                {codexModels.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label || m.value}
+                  </option>
+                ))}
+              </optgroup>
+            </>
+          ) : (
+            models.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label || m.value}
+              </option>
+            ))
+          )}
         </select>
       </label>
       <label className="settings-row">
@@ -231,7 +271,7 @@ function SessionDefaults() {
         </select>
       </label>
       <p className="settings-note">
-        A new session starts on these, and its message box can still change them. A resumed session keeps the model it ran on, and the permission mode it last used.
+        A new session starts on these, and its message box can still change them. A Codex model makes a new session Codex's, on Codex's Default preset. A resumed session keeps the model it ran on, and the permission mode it last used.
         {models.length === 0 && " The models listed are those a running session offers; with none running, the one kept still shows."}
       </p>
       </section>
