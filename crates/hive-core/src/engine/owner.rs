@@ -1181,7 +1181,7 @@ impl Owner {
                 .and_then(|()| self.message_agent(&agent, text, now))
             {
                 Ok(message) if wait => {
-                    self.wait_on(&agent, request_id, id, Some(message), now);
+                    self.wait_on(&agent, request_id, id, Some(message), false, now);
                     return;
                 }
                 Ok(_) => {
@@ -1290,7 +1290,7 @@ impl Owner {
         let (wait, mode, server) = (start.wait, start.mode, start.server.clone());
         let outcome = match key.and_then(|key| self.start_agent(&parent, start, key, now)) {
             Ok(agent) if wait => {
-                self.wait_on(&agent, request_id, id, None, now);
+                self.wait_on(&agent, request_id, id, None, false, now);
                 return;
             }
             Ok(agent) => Outcome::Text(agent_runs::started_text(&agent, &server, mode)),
@@ -1529,7 +1529,7 @@ impl Owner {
             return;
         };
         if start.wait {
-            self.wait_on(thread, start.request_id, start.id, None, now);
+            self.wait_on(thread, start.request_id, start.id, None, false, now);
             return;
         }
         let text = agent_runs::codex_started_text(thread, &start.model, start.mode);
@@ -1572,6 +1572,7 @@ impl Owner {
         request_id: String,
         id: serde_json::Value,
         message: Option<String>,
+        compact: bool,
         now: Instant,
     ) {
         // A Codex session runs each message waiting as a turn of its own, after the one that
@@ -1589,7 +1590,7 @@ impl Owner {
                 since: now,
                 reply_turn,
                 message,
-                compact: false,
+                compact,
             });
         }
         self.settle_runs(now);
@@ -1626,14 +1627,9 @@ impl Owner {
         }
         entry.live.compacted = None;
         let message = self.message_agent(agent, "/compact".into(), now)?;
-        self.wait_on(agent, request_id, id.clone(), Some(message), now);
-        if let Some(wait) = self
-            .runs
-            .get_mut(agent)
-            .and_then(|r| r.waiting.iter_mut().find(|w| w.id == id))
-        {
-            wait.compact = true;
-        }
+        // Marked as it is made: a wait settled at once is answered as a compaction too (review
+        // finding 7).
+        self.wait_on(agent, request_id, id, Some(message), true, now);
         Ok(())
     }
 
@@ -2392,7 +2388,9 @@ mod agent_tests {
         };
         let now = Instant::now();
         // An idle session on the server, at its limit of 1.
-        r.owner.ensure(target("on-server", Some(server().id)), now).unwrap();
+        r.owner
+            .ensure(target("on-server", Some(server().id)), now)
+            .unwrap();
         // A Claude session that has run a turn, asked to move onto the server: refused.
         r.owner.ensure(target("claude", None), now).unwrap();
         r.owner.entries.get_mut("claude").unwrap().live.state.turns = 1;
@@ -2921,7 +2919,8 @@ mod agent_tests {
         for (n, text) in ["first", "second"].iter().enumerate() {
             let live = &mut r.owner.entries.get_mut("a").unwrap().live;
             let _ = live.prompt(message(text).input(), now);
-            r.owner.wait_on("a", format!("w{n}"), json!(n), None, now);
+            r.owner
+                .wait_on("a", format!("w{n}"), json!(n), None, false, now);
         }
         // The first message's turn ends: the second is still owed.
         let result = hive_protocol::parse(
@@ -3326,9 +3325,9 @@ mod agent_tests {
         r.call_start("s1", r.start(false)).await;
         let agent = r.agent();
         r.owner
-            .wait_on(&agent, "w1".into(), json!(8), None, Instant::now());
+            .wait_on(&agent, "w1".into(), json!(8), None, false, Instant::now());
         r.owner
-            .wait_on(&agent, "w2".into(), json!(9), None, Instant::now());
+            .wait_on(&agent, "w2".into(), json!(9), None, false, Instant::now());
         r.owner.stop(&agent, Instant::now());
         r.owner.settle_runs(Instant::now());
         assert!(r.answer("w1").is_some(), "the first");
@@ -3408,7 +3407,7 @@ mod agent_tests {
         let agent = r.agent();
         // Not pumped, the agent still owes its first reply.
         r.owner
-            .wait_on(&agent, "w1".into(), json!(8), None, Instant::now());
+            .wait_on(&agent, "w1".into(), json!(8), None, false, Instant::now());
         assert_eq!(r.answer("w1"), None, "it waits");
         let later = Instant::now() + agent_runs::WAIT_MAX + Duration::from_secs(1);
         r.owner.settle_runs(later);
