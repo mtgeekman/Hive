@@ -4,7 +4,7 @@
 
 ![The Hive view: projects as hex tiles on a honeycomb, coloured by project, with live sessions glowing](.github/assets/hive.png)
 
-Hive doesn't reimplement Claude Code. It runs your own `claude` CLI as child processes and gives it a better front end, so your login, settings, permission rules, skills and MCP servers all work as they already do.
+Hive doesn't reimplement Claude Code. It runs your own `claude` CLI as child processes and gives it a better front end, so your login, settings, permission rules, skills and MCP servers all work as they already do. A session can also run on a model server of your own, through `claude`, or on OpenAI's Codex, through your own `codex`.
 
 > **Status:** in daily use by its author and still changing quickly. It is Windows only. Download it from [Releases](https://github.com/mtgeekman/Hive/releases), or build it from source.
 
@@ -20,11 +20,11 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 
 - **Permission cards** with Deny, Allow once and Always allow, and **Stop** whenever you need it.
 - **Side jobs** (subagents and skills) listed beside the conversation, each opening to show what it did, also from its row in the conversation; a background shell's output opens from its row.
-- **Resume or fork** any session, and pick the model, effort and permission mode from the message box. New sessions start on the model, effort and permission mode you set in Settings, and a resumed session comes back in the mode it last ran in.
+- **Resume or fork** any session, and pick the model, effort and permission mode from the message box. The picker lists Claude's models before any session is running. New sessions start on the model, effort and permission mode you set in Settings, and a resumed session comes back in the mode it last ran in.
 - **Search the whole session** with `Ctrl+F`, not only the rows on screen, even in transcripts hundreds of megabytes long.
 - **A message sent while Claude works** waits behind the turn, and you can **Edit** it (it comes back to the box), **Cancel** it, or **Send now**, which stops what Claude is doing and answers it at once.
 - **Attachments**: drop or paste files and images on the message box, each image shown as itself. A long paste becomes an attachment you can open again from the conversation.
-- **A time on every message and tool call**, with the date when it isn't today.
+- **A time on every message and tool call**, with the date when it isn't today. The list of your own messages in a session has a search box that searches each message's whole text.
 - **Your plan's usage limits** in the top bar, and a breakdown of what fills the context, each list of skills, memory files, MCP tools and agents a click from its whole, with a filter. Past a context size you set, Hive suggests Compact.
 
 ### Questions you can answer properly
@@ -51,12 +51,19 @@ The Focus view puts all of one project's sessions side by side, each ringed by i
 
 Keep each project's commands in sections you can fold and drag, and run them in that project's built-in terminal, from the dialog or from the quick menu on the Commands button's arrow. Sessions can propose new commands, and nothing changes until you accept. A proposed command can be typed into the terminal for you to try, but Hive never presses Enter on it.
 
+### Your own models, and Codex
+
+- **Your own model servers**, added in Settings' Local models: an address, a model id and a context window, with the key kept in the Windows Credential Manager and never in Hive's files, and a Test button. A new session's model picker lists them beside Claude's models. A session on one runs your own `claude` against the server, counts tokens rather than dollars, and offers no Auto mode. Sessions at once caps how many run on a server: an idle one stops to make room, and a start is refused when every one is busy. Show thinking on the Thinking row streams the model's reasoning as it writes.
+- **Codex sessions**, with OpenAI's Codex CLI installed and logged in. The model picker lists Codex's models, read from Codex's own list, and Codex sessions sit in the Hive view beside Claude's, opening from Codex's own files without starting anything. A live one streams, asks on cards for commands, file changes, permissions and questions, stops and resumes, with its model, effort and one of Read only, Default and Full access, which asks you first. Hive's preview and project tools work in new Codex sessions. Codex's plan limits show in the top bar beside Claude's. Codex sessions take text only for now, and count tokens rather than dollars.
+- **Continue on another model:** a session writes a handoff you can edit, and a new session starts with it on any Claude model, server or Codex model. The prompt it asks with is yours to change in Settings.
+- **Agents on other models:** a session can start an agent on one of your servers or a Codex model, after you allow it on a card the first time, and then watch it, message it, stop it, or compact a local one. Each agent has a tab in Active agents.
+
 ### And also
 
 - **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. A tab can run PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have, and a project's command can say which shell it needs. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
-- **A git pane beside the terminal**, run by your own `git`: the branch (switch or make one), Fetch, Pull and Push with how far ahead and behind you are, your changes to stage and commit, each file's diff, the history, and tags to make and push one at a time. It folds to a strip while the terminal keeps the dock, and the folded dock still shows the branch and how much changed.
+- **A git pane beside the chat**, from the Git button in the project's header, run by your own `git`: the branch (switch or make one), Fetch, Pull and Push with how far ahead and behind you are, your changes to stage and commit, each file's diff, the history, and tags to make and push one at a time. The terminal's folded dock shows the branch and how much changed, and opens the pane.
 - **Run on a code block** in a reply, including a plain one whose lines are all commands on your PATH: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
-- **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, so you can watch several side by side. A subagent a session picks up again with SendMessage shows as running again.
+- **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, newest on the left, so you can watch several side by side. Each tab says when the agent started, how long it has run and its model. A subagent a session picks up again with SendMessage shows as running again.
 - **hive:// links**: a link to a session, such as a session-search hit, opens it in Hive at its line, once you turn the links on in Settings. A second start of Hive brings the running one forward.
 - **Agent Instructions** beside a session: your CLAUDE.md files, skills and agents, each a tab, with token estimates, undo and a diff of what you have not saved against the file. Optimize asks the session to tighten a CLAUDE.md, in words you can change in Settings. Sessions can read all three and propose changes as cards, each with the session's summary and a marked diff that picks out the changed words. A plugin's skills and agents are read-only; you can make new agents.
 - **Clean up old sessions**: move one, or all those older than a month, to the Recycle Bin, where you can restore them.
@@ -70,10 +77,10 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 
 ## How it treats your data
 
-- **The CLI is the engine.** Hive never touches the agent loop, tools or context. It never writes Claude Code's transcripts, settings or permission rules: the CLI does every such write, and a test checks that Hive leaves those files unchanged.
-- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are seven exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own. Clean up moves a session's files to the Recycle Bin, never while it is running. And turning on hive:// links in Settings writes the `hive` scheme's key for you in the registry (`HKCU\Software\Classes\hive`), which turning them off takes away. And the git pane's buttons (stage, commit, switch or make a branch, make a tag, pull) run your own `git` in the project's repository, never one inside or holding Claude Code's folder. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved.
+- **The CLI is the engine.** Hive never touches the agent loop, tools or context. It never writes Claude Code's transcripts, settings or permission rules, nor Codex's files: the CLI does every such write, and a test checks that Hive leaves Claude Code's files unchanged.
+- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are eight exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own. Clean up moves a session's files to the Recycle Bin, never while it is running. And turning on hive:// links in Settings writes the `hive` scheme's key for you in the registry (`HKCU\Software\Classes\hive`), which turning them off takes away. The git pane's buttons (stage, commit, switch or make a branch, make a tag, pull) run your own `git` in the project's repository, never one inside or holding Claude Code's folder. And Save in Settings' Local models keeps a server's key in the Windows Credential Manager, as `Hive/local-server/<id>`. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved.
 - **Sessions say they're Hive's.** On a claude.ai login, Hive starts `claude` with `CLAUDE_CODE_ENTRYPOINT=hive`, in place of the CLI's default `sdk-cli`. In one test on one account, `sdk-cli` used about 1.5x as much of the 5-hour limit per token. Anthropic hasn't explained that gap, so it may not last. Any other login keeps the default.
-- **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do. A page you open in the preview pane is your own browsing. The git pane's Fetch, Pull and Push run your own `git` against origin, only when you click them.
+- **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do, a session on your own server through `claude` too, and a Codex session through your `codex`. A page you open in the preview pane is your own browsing. The git pane's Fetch, Pull and Push run your own `git` against origin, only when you click them.
 - **Switching views costs nothing.** Changing view or project never starts or stops a process, and never parses an already read transcript again.
 
 ## Performance
@@ -82,10 +89,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 504 ms | 800 ms |
-| Switching view | 41 ms | 50 ms |
-| Opening a session, to its newest row | 138 ms | 300 ms |
-| Memory with 10 sessions open | 212 MB | 400 MB |
+| Launch to interactive | 567 ms | 800 ms |
+| Switching view | 42 ms | 50 ms |
+| Opening a session, to its newest row | 184 ms | 300 ms |
+| Memory with 10 sessions open | 210 MB | 400 MB |
 
 ## Getting started
 
@@ -93,6 +100,7 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 - Windows, with the WebView2 runtime. Hive is developed on Windows 11, which includes it, and hasn't been tried on Windows 10
 - [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321 and 2.1.322, and shows a banner on any other version
+- For Codex sessions, OpenAI's Codex CLI, installed and logged in (optional). Hive is tested on Codex 0.167.2
 
 ### Download
 
@@ -145,12 +153,12 @@ Hive is a Rust core with a React and TypeScript UI, on [Tauri 2](https://tauri.a
 
 | Path | What it holds |
 | --- | --- |
-| `crates/hive-protocol` | The CLI's stream-json and control-channel types, and the process driver |
+| `crates/hive-protocol` | The CLI's stream-json and control-channel types, Codex's `app-server` messages, and the process driver |
 | `crates/hive-core` | Session index, transcript reader, session engine, layout, settings and notes. Headless, with no Tauri |
 | `crates/hive-platform` | All the Windows-only code: process trees, the taskbar badge, the folder picker |
 | `src-tauri` | The thin shell that turns the core into commands and events |
 | `ui` | The React front end |
-| `tools` | Dev tools: `fake-claude`, the benches, the fixture recorder and the gates |
+| `tools` | Dev tools: `fake-claude` and `fake-codex`, the benches, the fixture recorder and the gates |
 
 The CLI's stream format isn't a documented API and changes between versions, so every parser has a catch-all for what it doesn't recognize and never panics on it. New CLI versions are recorded and replayed before they join the tested list.
 
