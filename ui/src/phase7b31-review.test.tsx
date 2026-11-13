@@ -44,6 +44,19 @@ describe("finding 1: a Codex session asked for a handoff again", () => {
   });
 });
 
+describe("re-review RR-A: the row asked at is no longer held", () => {
+  test("an earlier asking's handoff is not taken for this one's", async () => {
+    const from = useHive.getState().newSession("E:/p", "E:/p");
+    const old = [prompt("codex:msg_old", HANDOFF_PROMPT), reply("codex:msg_r", "The old handoff."), reply("codex:msg_tail", "The tail.")];
+    act(() => useHive.setState({ sessions: { ...useHive.getState().sessions, [from]: { items: old, more: false, complete: true, loading: false, waiting: false, error: null } } }));
+    render(<HandoffDialog />);
+    await act(() => useHive.getState().askHandoff(from));
+    // The rows are read again without the one asked at.
+    act(() => useHive.setState({ sessions: { ...useHive.getState().sessions, [from]: { items: old.slice(0, 2), more: true, complete: true, loading: false, waiting: false, error: null } } }));
+    expect(screen.queryByLabelText("Handoff")).toBeNull();
+  });
+});
+
 describe("the message list's search box", () => {
   async function openList() {
     render(<App />);
@@ -75,6 +88,21 @@ describe("the message list's search box", () => {
     expect(await within(list).findByText(/could not run/)).toBeTruthy();
     fireEvent.change(box, { target: { value: "" } });
     expect(within(list).queryByText(/could not run/)).toBeNull();
+  });
+
+  test("re-review RR-B: cleared and typed again, an earlier search's error and matches are gone", async () => {
+    const { list, box, messages } = await openList();
+    fireEvent.change(box, { target: { value: messages.at(-1)!.line } });
+    await waitFor(() => expect(within(list).getAllByRole("button")).toHaveLength(1));
+    fake.userMessagesMatching = () => Promise.reject("session atlas-s0 is not open");
+    fireEvent.change(box, { target: { value: "y" } });
+    expect(await within(list).findByText(/could not run/)).toBeTruthy();
+    fireEvent.change(box, { target: { value: "" } });
+    fake.userMessagesMatching = () => new Promise<string[]>(() => undefined);
+    fireEvent.change(box, { target: { value: "z" } });
+    expect(within(list).queryByText(/could not run/)).toBeNull();
+    // Until the new answer, the whole list shows, not the first search's one match.
+    expect(within(list).getAllByRole("button")).toHaveLength(messages.length);
   });
 
   test("finding 9: typing fast asks core once, for what was typed last", async () => {

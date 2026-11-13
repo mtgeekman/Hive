@@ -132,7 +132,15 @@ function MessageList({ session, messages, onPick }: { session: string; messages:
         autoFocus
         spellCheck={false}
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          // Cleared, the box starts afresh: an earlier search's error and matches do not show
+          // under the next one's typing (re-review RR-B).
+          if (e.target.value === "") {
+            setFailed(null);
+            setFound(null);
+          }
+        }}
       />
       {/* Only while something is typed: a cleared box shows every message (review finding 6). */}
       {searching && failed !== null ? (
