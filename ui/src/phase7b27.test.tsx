@@ -130,7 +130,8 @@ describe("item 264: agents a session starts on another model", () => {
     act(() => fake.live.emitState({ ...fake.live.liveState(SESSION)!, agents: [run], revision: 5000 }));
     fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
     const pane = await screen.findByRole("region", { name: "Active agents" });
-    fireEvent.click(within(pane).getByRole("tab", { name: /Count the files/ }));
+    // Titled by its server and start time since 7b.31, the task in its tooltip.
+    fireEvent.click(within(pane).getByRole("tab", { name: /^Qwen on llama · / }));
     await vi.waitFor(() => expect(fake.calls).toContain("openSession cinder-s1"));
     expect(useHive.getState().view).toMatchObject({ session: SESSION }, );
     const bar = within(pane).getByRole("status", { name: "Agent status" });

@@ -32,6 +32,37 @@ export function recentAgents(jobs: SideJob[], nowMs: number, minutes: number): S
   });
 }
 
+/** The prefix a Codex agent's model carries (`agent_runs::CODEX_PREFIX`). */
+const CODEX_AGENT = "codex:";
+
+/**
+ * The tabs left to right, newest first (7b.31, the user's request of 2026-11-12): a new agent takes
+ * the leftmost tab, the others moving right. A job whose start is not known goes last; jobs that
+ * started together keep their order.
+ */
+export function newestFirst(jobs: SideJob[]): SideJob[] {
+  const at = (job: SideJob) => {
+    const ms = job.started === null ? Number.NaN : Date.parse(job.started);
+    return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+  };
+  return [...jobs].sort((a, b) => {
+    const [x, y] = [at(a), at(b)];
+    return x === y ? 0 : x < y ? 1 : -1;
+  });
+}
+
+/**
+ * A tab's title. An agent started through Hive's agent tools is titled by its model and start time
+ * (7b.31, the user's request of 2026-11-13), since tasks that begin alike ("You are continuing work
+ * on...") gave tabs that read the same; its task is in the tooltip. A subagent keeps the title its
+ * task's description gives (the user's choice, 2026-11-13).
+ */
+export function tabTitle(job: SideJob): string {
+  if (job.kind !== "run") return job.detail ?? job.name;
+  const at = clockTime(job.started);
+  return at === null ? job.name : `${job.name} · ${at}`;
+}
+
 /** How long an agent has run: whole seconds under a minute, as the calls' totals above that. */
 export function elapsed(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
@@ -72,7 +103,8 @@ export function runAsJob(run: AgentRun, serverName: string | null): SideJob {
   return {
     id: run.session,
     kind: "run",
-    name: serverName ?? run.model,
+    // A Codex agent's model is named `codex:<model>` (7b.30); its model alone names it.
+    name: serverName ?? (run.model.startsWith(CODEX_AGENT) ? run.model.slice(CODEX_AGENT.length) : run.model),
     detail: run.task,
     state: going ? "started" : run.state,
     started: new Date(run.startedMs).toISOString(),
@@ -119,10 +151,11 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
   const runs = live?.agents ?? NO_RUNS;
   const servers = useHive((s) => s.settings?.localServers);
   const jobs = useMemo(
-    () => [
-      ...recentAgents(sideJobs(history ?? [], live, up), now, minutes),
-      ...runs.map((run) => runAsJob(run, servers?.find((k) => k.id === run.model)?.name ?? null)),
-    ].filter((job) => !closed.has(job.id)),
+    () =>
+      newestFirst([
+        ...recentAgents(sideJobs(history ?? [], live, up), now, minutes),
+        ...runs.map((run) => runAsJob(run, servers?.find((k) => k.id === run.model)?.name ?? null)),
+      ]).filter((job) => !closed.has(job.id)),
     [history, live, up, now, minutes, closed, runs, servers],
   );
   const shown = jobs.find((job) => job.id === chosen) ?? jobs[0] ?? null;
@@ -135,10 +168,11 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
       <AgentsGrip width={width} onDrag={setDragged} />
       <div className="preview-tabs" role="tablist" aria-label="Agents">
         {jobs.map((job) => {
-          const name = job.detail ?? job.name;
+          const name = tabTitle(job);
+          const about = job.kind === "run" && job.detail ? `${name}: ${job.detail}` : name;
           return (
             <span key={job.id} className={`preview-tab${job === shown ? " on" : ""}`}>
-              <button type="button" role="tab" className="preview-tab-name" aria-selected={job === shown} title={`${name} (${job.state === "started" ? "running" : job.state})`} onClick={() => setChosen(job.id)}>
+              <button type="button" role="tab" className="preview-tab-name" aria-selected={job === shown} title={`${about} (${job.state === "started" ? "running" : job.state})`} onClick={() => setChosen(job.id)}>
                 <span className={`agent-dot ${job.state === "started" ? "running" : "ended"}`} aria-hidden="true" />
                 {name}
               </button>
