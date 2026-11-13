@@ -86,7 +86,7 @@ describe("item 263: an agent tab's status bar", () => {
 });
 
 describe("item 264: agents a session starts on another model", () => {
-  const QWEN = { id: "qwen", name: "Qwen on llama", url: "http://localhost:8080", model: "qwen3-coder", context: 262144 };
+  const QWEN = { id: "qwen", name: "Qwen on llama", url: "http://localhost:8080", model: "qwen3-coder", context: 262144, sessions: null };
   const SESSION = "cinder-s0";
 
   async function chat() {
@@ -157,7 +157,7 @@ describe("item 264: agents a session starts on another model", () => {
 
 describe("the user's report, 2026-11-11: no Auto mode on a local server", () => {
   test("a session on a server is not offered Auto, and one kept in it shows the default", () => {
-    const QWEN = { id: "qwen", name: "Qwen on llama", url: "http://localhost:8080", model: "qwen3-coder", context: 262144 };
+    const QWEN = { id: "qwen", name: "Qwen on llama", url: "http://localhost:8080", model: "qwen3-coder", context: 262144, sessions: null };
     act(() => useHive.setState({ settings: { ...fake.settingsState, localServers: [QWEN], localSessions: { onqwen: "qwen" } }, choices: { onqwen: { model: null, effort: null, mode: "auto" } } }));
     render(<Composer session="onqwen" />);
     const modes = screen.getByRole<HTMLSelectElement>("combobox", { name: "Permission mode" });

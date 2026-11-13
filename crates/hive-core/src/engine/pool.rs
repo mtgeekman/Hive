@@ -77,9 +77,50 @@ pub fn to_stop(slots: &[Slot], limits: &Limits, now: Instant) -> Vec<String> {
     stop.into_iter().map(|s| s.session.clone()).collect()
 }
 
+/// The `count` least recently used idle processes among `slots`, to make room on a local server
+/// at its limit (7b.31, the user's choice of 2026-11-13: an idle process makes no requests, so one
+/// goes before a start is refused); `None` when fewer than `count` are idle, and none should stop.
+pub fn to_free(slots: &[Slot], count: usize) -> Option<Vec<String>> {
+    let mut idle: Vec<&Slot> = slots.iter().filter(|s| s.stoppable()).collect();
+    if idle.len() < count {
+        return None;
+    }
+    idle.sort_by_key(|s| s.last_used);
+    Some(
+        idle.into_iter()
+            .take(count)
+            .map(|s| s.session.clone())
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn room_is_made_from_the_least_recently_used_idle_processes_or_none_is() {
+        let start = Instant::now();
+        let busy = Slot {
+            working: true,
+            ..slot("busy", start)
+        };
+        let blocked = Slot {
+            blocked: true,
+            ..slot("blocked", start)
+        };
+        let old = slot("old", start);
+        let newer = slot("newer", start + MINUTE);
+        let slots = [newer.clone(), busy, old, blocked];
+        assert_eq!(to_free(&slots, 1), Some(vec!["old".to_owned()]));
+        assert_eq!(
+            to_free(&slots, 2),
+            Some(vec!["old".to_owned(), "newer".to_owned()])
+        );
+        // Two idle of three asked for: none stops, and the start is refused.
+        assert_eq!(to_free(&slots, 3), None);
+        assert_eq!(to_free(&slots, 0), Some(Vec::new()));
+    }
 
     const MINUTE: Duration = Duration::from_secs(60);
 

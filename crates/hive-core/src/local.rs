@@ -38,7 +38,16 @@ pub struct LocalServer {
     pub model: String,
     /// Its context window, in tokens, which Claude Code is told.
     pub context: u32,
+    /// Since settings version 24 (7b.31, the user's request of 2026-11-12: the user's server slows
+    /// past 2 to 4 at once): the most of Hive's processes on it at once, sessions started from
+    /// the picker and agents started through `start_agent` alike; `None`, no limit. A start past it
+    /// stops the server's least recently used idle process, and is refused when none is idle.
+    #[serde(default)]
+    pub sessions: Option<u32>,
 }
+
+/// The most a server's [`LocalServer::sessions`] may be.
+pub const SESSIONS_MAX: u32 = 64;
 
 /// `server` as Hive keeps it, or why it cannot be one.
 pub fn check_server(mut server: LocalServer) -> Result<LocalServer, String> {
@@ -70,6 +79,14 @@ pub fn check_server(mut server: LocalServer) -> Result<LocalServer, String> {
     }
     if server.model.is_empty() || server.model.contains(char::is_whitespace) {
         return Err("A server needs the id of the model it serves, with no spaces.".into());
+    }
+    if server
+        .sessions
+        .is_some_and(|n| !(1..=SESSIONS_MAX).contains(&n))
+    {
+        return Err(format!(
+            "A server runs 1 to {SESSIONS_MAX} sessions at once, or has no limit."
+        ));
     }
     if !(CONTEXT_MIN..=CONTEXT_MAX).contains(&server.context) {
         return Err(format!(
@@ -288,6 +305,7 @@ mod tests {
             url: "https://llama.example/".into(),
             model: "qwen3-coder".into(),
             context: 262_144,
+            sessions: None,
         }
     }
 

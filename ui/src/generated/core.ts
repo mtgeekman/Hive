@@ -642,7 +642,14 @@ model: string,
 /**
  * Its context window, in tokens, which Claude Code is told.
  */
-context: number, };
+context: number, 
+/**
+ * Since settings version 24 (7b.31, the user's request of 2026-11-12: the user's server slows
+ * past 2 to 4 at once): the most of Hive's processes on it at once, sessions started from
+ * the picker and agents started through `start_agent` alike; `None`, no limit. A start past it
+ * stops the server's least recently used idle process, and is refused when none is idle.
+ */
+sessions: number | null, };
 
 export type AgentMode = "readOnly" | "edits" | "everything";
 

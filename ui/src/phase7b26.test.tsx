@@ -21,8 +21,8 @@ import { findTile } from "./testTiles";
 const initial = useHive.getState();
 let fake: Fake;
 
-const QWEN: LocalServer = { id: "qwen", name: "Qwen on llama", url: "http://localhost:8080", model: "qwen3-coder", context: 262144 };
-const NEMO: LocalServer = { id: "nemo", name: "Nemotron", url: "http://localhost:8080", model: "nemotron", context: 65536 };
+const QWEN: LocalServer = { id: "qwen", name: "Qwen on llama", url: "http://localhost:8080", model: "qwen3-coder", context: 262144, sessions: null };
+const NEMO: LocalServer = { id: "nemo", name: "Nemotron", url: "http://localhost:8080", model: "nemotron", context: 65536, sessions: null };
 
 beforeEach(() => {
   useHive.setState(initial, true);

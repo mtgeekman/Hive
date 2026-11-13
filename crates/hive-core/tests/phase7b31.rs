@@ -91,3 +91,39 @@ fn an_empty_search_matches_every_message() {
     let ids: Vec<String> = model.user_messages().into_iter().map(|m| m.item).collect();
     assert_eq!(model.user_messages_matching(""), ids);
 }
+
+// A local server's sessions at once (7b.31): 1 to SESSIONS_MAX, or no limit; a server kept before
+// version 24 has none.
+
+fn server(sessions: Option<u32>) -> hive_core::local::LocalServer {
+    hive_core::local::LocalServer {
+        id: "qwen".into(),
+        name: "Qwen".into(),
+        url: "http://localhost:8080".into(),
+        model: "qwen3-coder".into(),
+        context: 65_536,
+        sessions,
+    }
+}
+
+#[test]
+fn a_servers_limit_is_one_to_the_most_or_none() {
+    use hive_core::local::{SESSIONS_MAX, check_server};
+    for ok in [None, Some(1), Some(3), Some(SESSIONS_MAX)] {
+        assert_eq!(check_server(server(ok)).unwrap().sessions, ok);
+    }
+    for bad in [Some(0), Some(SESSIONS_MAX + 1)] {
+        let why = check_server(server(bad)).unwrap_err();
+        assert!(why.contains("sessions at once"), "{why}");
+    }
+}
+
+#[test]
+fn a_server_kept_without_a_limit_reads_as_none() {
+    let kept: hive_core::local::LocalServer = serde_json::from_value(json!({
+        "id": "qwen", "name": "Qwen", "url": "http://localhost:8080",
+        "model": "qwen3-coder", "context": 65536
+    }))
+    .unwrap();
+    assert_eq!(kept.sessions, None);
+}

@@ -30,12 +30,21 @@ export function serverId(name: string, taken: string[]): string {
   return id;
 }
 
-type Form = { id: string | null; name: string; url: string; model: string; context: string; key: string; removeKey: boolean };
+type Form = { id: string | null; name: string; url: string; model: string; context: string; sessions: string; key: string; removeKey: boolean };
 
-const EMPTY: Form = { id: null, name: "", url: "", model: "", context: String(DEFAULT_CONTEXT), key: "", removeKey: false };
+const EMPTY: Form = { id: null, name: "", url: "", model: "", context: String(DEFAULT_CONTEXT), sessions: "", key: "", removeKey: false };
 
 function formOf(server: LocalServer): Form {
-  return { id: server.id, name: server.name, url: server.url, model: server.model, context: String(server.context), key: "", removeKey: false };
+  return {
+    id: server.id,
+    name: server.name,
+    url: server.url,
+    model: server.model,
+    context: String(server.context),
+    sessions: server.sessions === null ? "" : String(server.sessions),
+    key: "",
+    removeKey: false,
+  };
 }
 
 export function LocalServers() {
@@ -70,6 +79,13 @@ export function LocalServers() {
       setProblem("A context window is a whole number of tokens.");
       return;
     }
+    // Empty is no limit (7b.31); core checks the range.
+    const limit = form.sessions.trim();
+    const sessions = limit === "" ? null : Number(limit);
+    if (sessions !== null && !Number.isInteger(sessions)) {
+      setProblem("Sessions at once is a whole number, or empty for no limit.");
+      return;
+    }
     // Never an id a removed server's sessions are recorded to (re-review RR3): they would resume
     // on this one, its model and its key.
     const taken = [...servers.map((s) => s.id), ...Object.values(recorded)];
@@ -77,7 +93,7 @@ export function LocalServers() {
     const key: KeyChange = form.removeKey ? { kind: "remove" } : form.key.trim() !== "" ? { kind: "set", key: form.key } : { kind: "keep" };
     setSaving(true);
     try {
-      await save({ id, name: form.name, url: form.url, model: form.model, context }, key);
+      await save({ id, name: form.name, url: form.url, model: form.model, context, sessions }, key);
       setForm(null);
       setProblem(null);
     } catch (e) {
@@ -129,7 +145,8 @@ export function LocalServers() {
                   <span className="mono settings-value">{s.model}</span>
                 </div>
                 <div className="mono settings-value">
-                  {s.url} · {s.context.toLocaleString("en-US")} tokens · {keys[s.id] === undefined ? "" : keys[s.id] ? "key saved" : "no key"}
+                  {s.url} · {s.context.toLocaleString("en-US")} tokens · {s.sessions === null ? "" : `${s.sessions} at once · `}
+                  {keys[s.id] === undefined ? "" : keys[s.id] ? "key saved" : "no key"}
                 </div>
                 <div className="local-server-acts">
                   <button type="button" className="button" disabled={result === "running"} onClick={() => test(s.id)}>
@@ -186,6 +203,7 @@ export function LocalServers() {
           {field("Address", "url", { placeholder: "http://localhost:8080" })}
           {field("Model id", "model", { placeholder: "the id the server serves" })}
           {field("Context window, in tokens", "context", { inputMode: "numeric" })}
+          {field("Sessions at once", "sessions", { inputMode: "numeric", placeholder: "no limit" })}
           {field("Key", "key", { type: "password", placeholder: form.id !== null && keys[form.id] ? "saved; type a new one to replace it" : "none" })}
           {form.id !== null && keys[form.id] && (
             <label className="settings-row">

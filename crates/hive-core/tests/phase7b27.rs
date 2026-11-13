@@ -60,6 +60,7 @@ fn a_local_session_never_starts_in_auto_mode() {
             url: "http://localhost:8080".into(),
             model: "qwen3-coder".into(),
             context: 65_536,
+            sessions: None,
         })
         .unwrap();
     let window = hive_core::state::Window::new(state);

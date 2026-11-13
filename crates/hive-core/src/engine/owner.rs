@@ -606,6 +606,16 @@ impl Owner {
                 target.local_env = kept.local_env.clone();
             }
         }
+        // A process to start on a local server needs room on it (7b.31); one already running on
+        // this target needs none.
+        let up_on_target = self.entries.get(&session).is_some_and(|e| {
+            (e.child.is_some() || e.live.state.process == Process::Starting)
+                && e.target.local == target.local
+                && e.target.engine == target.engine
+        });
+        if !up_on_target {
+            self.room_on_server(&target, now)?;
+        }
         let open = self.open_sites.contains(&session);
         let agents_allowed = self.agent_sessions.contains(&session);
         let entry = self.entries.entry(session.clone()).or_insert_with(|| {
@@ -1795,6 +1805,55 @@ impl Owner {
         }
     }
 
+    /// Makes room for `target`'s process on its local server, when the server has a limit
+    /// (`LocalServer::sessions`, 7b.31): at the limit, the server's least recently used idle
+    /// processes stop (the user's choice, 2026-11-13); when too few are idle, none stops and the
+    /// start is refused with why, never queued (decided 2026-11-12). Processes starting count, as
+    /// they will run.
+    fn room_on_server(&mut self, target: &Target, now: Instant) -> Result<(), String> {
+        let Some(id) = target.local.as_deref() else {
+            return Ok(());
+        };
+        let Some(server) = self.local_servers.iter().find(|s| s.id == id) else {
+            return Ok(());
+        };
+        let Some(limit) = server.sessions else {
+            return Ok(());
+        };
+        let name = server.name.clone();
+        let on: Vec<&String> = self
+            .entries
+            .iter()
+            .filter(|(session, e)| {
+                **session != target.session
+                    && e.target.local.as_deref() == Some(id)
+                    && (e.child.is_some() || e.live.state.process == Process::Starting)
+            })
+            .map(|(session, _)| session)
+            .collect();
+        let limit = limit as usize;
+        if on.len() < limit {
+            return Ok(());
+        }
+        let slots: Vec<Slot> = on
+            .iter()
+            .filter(|s| self.entries.get(**s).is_some_and(|e| e.child.is_some()))
+            .filter_map(|s| self.poolable(s))
+            .collect();
+        let Some(stop) = pool::to_free(&slots, on.len() + 1 - limit) else {
+            let sessions = if limit == 1 { "session" } else { "sessions" };
+            return Err(format!(
+                "{name} runs at most {limit} {sessions} at once (its limit in Settings, Local \
+                 models), and each one running is busy. Wait for one to finish, stop one, or raise \
+                 the limit."
+            ));
+        };
+        for session in stop {
+            self.stop(&session, now);
+        }
+        Ok(())
+    }
+
     /// The running processes as the warm pool sees them.
     fn pool_slots(&self) -> Vec<Slot> {
         self.entries
@@ -1884,6 +1943,7 @@ mod agent_tests {
             url: "http://localhost:9".into(),
             model: "qwen3-coder".into(),
             context: 65_536,
+            sessions: None,
         }
     }
 
@@ -2162,6 +2222,86 @@ mod agent_tests {
         for agent in r.owner.entries["parent"].live.state.agents.clone() {
             r.owner.stop(&agent.session, Instant::now());
         }
+    }
+
+    /// 7b.31: a server at its limit (`LocalServer::sessions`) makes room by stopping its least
+    /// recently used idle process (the user's choice, 2026-11-13), and refuses a start, with why,
+    /// when every process on it is busy; a server with no limit takes any number.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_server_at_its_limit_stops_an_idle_process_or_refuses_a_start() {
+        let mut r = rig();
+        r.call_start("s1", r.start(true)).await;
+        r.until_answered("s1").await;
+        let first = r.agent();
+        assert!(
+            r.owner.entries[&first].child.is_some(),
+            "the first is up, idle"
+        );
+        r.owner.local_servers[0].sessions = Some(1);
+
+        r.call_start("s2", r.start(false)).await;
+        let second = r.owner.entries["parent"].live.state.agents[1]
+            .session
+            .clone();
+        assert!(r.answer("s2").unwrap().contains(&second));
+        assert!(
+            r.owner.entries[&first].child.is_none(),
+            "the idle one stopped to make room"
+        );
+        assert!(r.owner.entries[&second].child.is_some());
+
+        // The second's turn runs: no room, and nothing stops.
+        r.call_start("s3", r.start(false)).await;
+        let refused = r.answer("s3").unwrap();
+        assert!(
+            refused.contains("Test server runs at most 1 session at once"),
+            "{refused}"
+        );
+        assert_eq!(r.owner.entries["parent"].live.state.agents.len(), 2);
+        assert!(r.owner.entries[&second].child.is_some());
+
+        // No limit: the third starts beside the second.
+        r.owner.local_servers[0].sessions = None;
+        r.call_start("s4", r.start(false)).await;
+        assert_eq!(r.owner.entries["parent"].live.state.agents.len(), 3);
+        assert!(r.owner.entries[&second].child.is_some());
+        for agent in r.owner.entries["parent"].live.state.agents.clone() {
+            r.owner.stop(&agent.session, Instant::now());
+        }
+    }
+
+    /// 7b.31: a session started from the picker on a server counts against its limit too, and a
+    /// process already up on its target needs no room.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_picker_session_counts_against_its_servers_limit() {
+        let mut r = rig();
+        r.owner.local_servers[0].sessions = Some(1);
+        let target = |session: &str| Target {
+            session: session.into(),
+            cwd: r.tmp.path().to_string_lossy().into_owned(),
+            start: Start::New,
+            model: Some("qwen3-coder".into()),
+            effort: None,
+            mode: None,
+            resume_unknown: false,
+            project: Some("p".into()),
+            local: Some(server().id),
+            local_env: crate::local::LocalEnv::for_server(&server(), None),
+            tools: None,
+            agent_of: None,
+            engine: None,
+        };
+        let (a, b) = (target("draft-a"), target("draft-b"));
+        let now = Instant::now();
+        r.owner.ensure(a.clone(), now).unwrap();
+        // Up on its target already: no room is needed, and it is not stopped for its own start.
+        r.owner.ensure(a, now).unwrap();
+        assert!(r.owner.entries["draft-a"].child.is_some());
+        // The picker's next session on the server: the idle one goes for it.
+        r.owner.ensure(b, now).unwrap();
+        assert!(r.owner.entries["draft-a"].child.is_none());
+        assert!(r.owner.entries["draft-b"].child.is_some());
+        r.owner.stop("draft-b", now);
     }
 
     /// 7b.30 review finding 1: a Codex start whose process ends before Codex names the thread

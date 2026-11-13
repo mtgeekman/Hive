@@ -1760,6 +1760,7 @@ mod tests {
             url: "https://llama.example".into(),
             model: "qwen3-coder".into(),
             context: 262_144,
+            sessions: None,
         };
         let mut target = Target {
             session: "s-local".into(),
