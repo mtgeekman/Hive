@@ -2074,9 +2074,10 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onLink(() => void takeLinks()),
         ipc().onPlanUsage(takeUsage),
         // Kept by core for the next run, as Claude's plan usage is (7b.30).
+        // A report proves Codex is here, though the check at start missed it (review finding 10).
         ipc().onCodexUsage((codexUsage) => {
           pick({ codexUsage });
-          set({ codexUsageFresh: true });
+          set({ codexUsageFresh: true, codexInstalled: true });
         }),
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
         // An accepted proposal changed a project's notes (Phase 7b.7).

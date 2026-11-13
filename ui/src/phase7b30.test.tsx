@@ -69,7 +69,6 @@ describe("Codex's limits in the top bar", () => {
 
   test("without Codex on this machine nothing of it shows, a kept report included", async () => {
     await start(report(0.02, NOW), false);
-    act(() => fake.live.emitCodexUsage(report(0.5, Date.now())));
     expect(codexMeter()).toBeNull();
     expect(screen.queryByLabelText(/Codex's limits/)).toBeNull();
   });
@@ -77,6 +76,14 @@ describe("Codex's limits in the top bar", () => {
   test("with Codex on this machine and no report yet, nothing shows", async () => {
     await start(null, true);
     expect(screen.queryByLabelText(/Codex's limits/)).toBeNull();
+  });
+
+  // 7b.30 review finding 10: a report from a Codex process proves Codex is here, though the
+  // check at start did not find it (installed since, or found another way).
+  test("a report this run shows the bar though Codex was not found at start", async () => {
+    await start(null, false);
+    act(() => fake.live.emitCodexUsage(report(0.3, Date.now())));
+    await waitFor(() => expect(codexMeter()?.getAttribute("aria-valuenow")).toBe("30"));
   });
 
   test("a window is named by its length", () => {
