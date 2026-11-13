@@ -163,6 +163,9 @@ pub(super) struct LiveSession {
     agent_calls: HashSet<String>,
     /// The last turn's reply as the CLI's result gave it, and whether the turn failed.
     pub last_reply: Option<(String, bool)>,
+    /// The last compaction's context before and after, in tokens, as its `compact_boundary` said
+    /// (7b.31, p52): what `compact_agent` answers with.
+    pub compacted: Option<(Option<u64>, Option<u64>)>,
     /// The context the last reply's request sent, in tokens.
     pub context: Option<u64>,
     /// The project whose notes the project's tools read and propose, and the store they are kept
@@ -218,6 +221,7 @@ impl LiveSession {
             agent_waiting: HashMap::new(),
             agent_calls: HashSet::new(),
             last_reply: None,
+            compacted: None,
             context: None,
             notes_at: None,
             claude_md_at: None,
@@ -1746,8 +1750,16 @@ impl LiveSession {
             | System::ThinkingTokens(_)
             | System::TaskProgress(_)
             | System::PostTurnSummary(_)
-            | System::TaskSummary(_)
-            | System::CompactBoundary(_) => return,
+            | System::TaskSummary(_) => return,
+            // The tokens before and after, which `compact_agent`'s answer gives (7b.31).
+            System::CompactBoundary(boundary) => {
+                self.compacted = Some(
+                    boundary
+                        .compact_metadata
+                        .map_or((None, None), |m| (m.pre_tokens, m.post_tokens)),
+                );
+                return;
+            }
         }
         self.changed = true;
     }

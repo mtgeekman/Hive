@@ -844,6 +844,7 @@ mod tests {
                 "agent_status",
                 "message_agent",
                 "stop_agent",
+                "compact_agent",
             ]
         );
     }

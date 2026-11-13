@@ -107,6 +107,8 @@ struct Wait {
     reply_turn: u32,
     /// The message the wait is for, by the id it was sent with; `None` for a start's task.
     message: Option<String>,
+    /// A `compact_agent`'s (7b.31): answered with the compaction's tokens, not a reply.
+    compact: bool,
 }
 
 struct Owner {
@@ -1190,6 +1192,12 @@ impl Owner {
                 }
                 Err(why) => Err(why),
             },
+            AgentRunCall::Compact { id: agent } => {
+                match self.compact_agent(parent, &agent, request_id.clone(), id.clone(), now) {
+                    Ok(()) => return,
+                    Err(why) => Err(why),
+                }
+            }
             AgentRunCall::Stop { id: agent } => self.owned(parent, &agent).map(|()| {
                 if let Some(run) = self.runs.get_mut(&agent) {
                     run.stopped = true;
@@ -1575,9 +1583,52 @@ impl Owner {
                 since: now,
                 reply_turn,
                 message,
+                compact: false,
             });
         }
         self.settle_runs(now);
+    }
+
+    /// `compact_agent` (7b.31): a `/compact` for `parent`'s own agent on a local server, waited
+    /// on as a message is; refused for a Codex agent (the user's choice, 2026-11-12), and for one
+    /// whose turn runs, which would hold the compaction until it ended.
+    fn compact_agent(
+        &mut self,
+        parent: &str,
+        agent: &str,
+        request_id: String,
+        id: serde_json::Value,
+        now: Instant,
+    ) -> Result<(), String> {
+        self.owned(parent, agent)?;
+        let entry = self.entry(agent)?;
+        if entry.target.engine == Some(Engine::Codex) || entry.codex.is_some() {
+            return Err(format!(
+                "Agent {agent} runs on Codex: compact_agent compacts an agent on one of the user's \
+                 model servers only."
+            ));
+        }
+        if entry.target.local.is_none() {
+            return Err(format!(
+                "Agent {agent} is not on one of the user's model servers, which compact_agent is for."
+            ));
+        }
+        if entry.live.turn_owed() {
+            return Err(format!(
+                "Agent {agent}'s turn is running: compact it once the turn ends."
+            ));
+        }
+        entry.live.compacted = None;
+        let message = self.message_agent(agent, "/compact".into(), now)?;
+        self.wait_on(agent, request_id, id.clone(), Some(message), now);
+        if let Some(wait) = self
+            .runs
+            .get_mut(agent)
+            .and_then(|r| r.waiting.iter_mut().find(|w| w.id == id))
+        {
+            wait.compact = true;
+        }
+        Ok(())
     }
 
     /// A parent that owes no turn and runs no background subagent holds no live agent call: a
@@ -1636,9 +1687,22 @@ impl Owner {
             views.push((run.parent.clone(), agent.clone(), state));
             let reply = live.last_reply.as_ref();
             let turns = live.state.turns;
+            let window = entry
+                .target
+                .local
+                .as_deref()
+                .and_then(|id| self.local_servers.iter().find(|s| s.id == id))
+                .map(|s| s.context);
             for wait in std::mem::take(&mut run.waiting) {
                 let replied = turns >= wait.reply_turn;
-                let text = if replied {
+                let text = if replied && wait.compact {
+                    Some(agent_runs::compacted_text(
+                        agent,
+                        live.compacted,
+                        window,
+                        failed.then(|| reply.map_or("", |(r, _)| r.as_str())),
+                    ))
+                } else if replied {
                     Some(agent_runs::reply_text(
                         agent,
                         reply.map(|(r, _)| r.as_str()),
@@ -2231,6 +2295,69 @@ mod agent_tests {
         for agent in r.owner.entries["parent"].live.state.agents.clone() {
             r.owner.stop(&agent.session, Instant::now());
         }
+    }
+
+    /// 7b.31: compact_agent compacts the session's own agent on a local server (p52, recorded on
+    /// one) and answers with its context before and after against the server's window; mid-turn
+    /// it is refused, and so is an agent another session started.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn compact_agent_answers_with_the_context_before_and_after() {
+        let mut r = rig_on("p52-local-compact");
+        r.call_start("s1", r.start(false)).await;
+        let agent = r.agent();
+        // Its task's turn runs: no compaction then.
+        r.call("c0", AgentRunCall::Compact { id: agent.clone() });
+        let refused = r.answer("c0").unwrap();
+        assert!(refused.contains("turn is running"), "{refused}");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while r.owner.entries[&agent].live.turn_owed() {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        r.call("c1", AgentRunCall::Compact { id: agent.clone() });
+        assert_eq!(r.answer("c1"), None, "answered once the compaction ends");
+        assert_eq!(
+            r.owner.entries[&agent]
+                .live
+                .state
+                .sent
+                .last()
+                .map(|s| s.text.as_str()),
+            Some("/compact")
+        );
+        let text = r.until_answered("c1").await;
+        // p52: 13313 before, 3197 after; the rig's server has a 65536-token window.
+        assert_eq!(
+            text,
+            "Agent ".to_owned()
+                + &agent
+                + " is compacted: its context went from 13313 tokens (21% of the server's 65536) \
+                   to 3197 tokens (5% of the server's 65536)."
+        );
+        r.call(
+            "c2",
+            AgentRunCall::Compact {
+                id: "not-ours".into(),
+            },
+        );
+        assert!(r.answer("c2").is_some_and(|t| !t.contains("compacted")));
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// 7b.31: a Codex agent is not compacted (the user's choice, 2026-11-12: local agents only).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn compact_agent_refuses_a_codex_agent() {
+        let mut r = rig_with(Some("c01-text"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, true));
+        r.until_answered("s1").await;
+        let agent = r.agent();
+        r.call("c1", AgentRunCall::Compact { id: agent.clone() });
+        let refused = r.answer("c1").unwrap();
+        assert!(refused.contains("runs on Codex"), "{refused}");
+        r.owner.stop(&agent, Instant::now());
     }
 
     /// 7b.31: a server at its limit (`LocalServer::sessions`) makes room by stopping its least

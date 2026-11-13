@@ -99,6 +99,11 @@ pub enum AgentRunCall {
     Stop {
         id: String,
     },
+    /// `compact_agent` (7b.31, the user's request of 2026-11-12): a `/compact` for an agent on a
+    /// local server, answered once the compaction ends.
+    Compact {
+        id: String,
+    },
 }
 
 impl AgentRunCall {
@@ -284,6 +289,7 @@ pub fn read(name: &str, args: &Value) -> Option<Result<AgentRunCall, String>> {
             })
         })(),
         "stop_agent" => text("id").map(|id| AgentRunCall::Stop { id: id.to_owned() }),
+        "compact_agent" => text("id").map(|id| AgentRunCall::Compact { id: id.to_owned() }),
         _ => return None,
     };
     Some(call)
@@ -330,7 +336,49 @@ pub fn tools() -> Vec<Value> {
             "description": "End an agent this session started: its process stops, and its tab stays for the user to read.",
             "inputSchema": {"type": "object", "properties": {"id": id}, "required": ["id"]},
         }),
+        json!({
+            "name": "compact_agent",
+            "description": "Compact an agent this session started on one of the user's model servers, as /compact does: its conversation is summarized by its own model, freeing its context, and it keeps going from the summary. Answers once the compaction ends, with its context before and after against the server's window. Not for a Codex agent, nor one whose turn runs. Hive never compacts an agent by itself.",
+            "inputSchema": {"type": "object", "properties": {"id": id}, "required": ["id"]},
+        }),
     ]
+}
+
+/// What `compact_agent` answers once the compaction's turn ended (7b.31): the context before and
+/// after, as the CLI's `compact_boundary` gave them (p52), against the server's window.
+pub fn compacted_text(
+    id: &str,
+    tokens: Option<(Option<u64>, Option<u64>)>,
+    window: Option<u32>,
+    failed: Option<&str>,
+) -> String {
+    if let Some(why) = failed {
+        return format!(
+            "Agent {id} could not compact:\n\n{}",
+            cut(why.trim(), REPLY_MAX_CHARS)
+        );
+    }
+    let of = |n: u64| match window {
+        Some(w) if w > 0 => format!(
+            "{n} tokens ({}% of the server's {w})",
+            (n * 100).div_ceil(u64::from(w))
+        ),
+        _ => format!("{n} tokens"),
+    };
+    match tokens {
+        Some((Some(before), Some(after))) => format!(
+            "Agent {id} is compacted: its context went from {} to {}.",
+            of(before),
+            of(after)
+        ),
+        Some(_) => {
+            format!("Agent {id} is compacted; the CLI did not say its context before and after.")
+        }
+        None => format!(
+            "Agent {id}'s turn ended with no compaction: it may have had too little to compact. Its \
+             context is in agent_status."
+        ),
+    }
 }
 
 /// What `list_agent_models` answers.
@@ -514,6 +562,38 @@ mod tests {
         assert_eq!(AgentMode::Everything.permission_mode(), None);
     }
 
+    /// 7b.31: compact_agent's answer for each way a compaction can end.
+    #[test]
+    fn a_compaction_is_said_as_it_ended() {
+        assert_eq!(
+            compacted_text("a", Some((Some(1000), Some(100))), None, None),
+            "Agent a is compacted: its context went from 1000 tokens to 100 tokens."
+        );
+        assert!(
+            compacted_text("a", Some((Some(1000), None)), Some(4000), None).contains("did not say")
+        );
+        assert!(compacted_text("a", None, Some(4000), None).contains("no compaction"));
+        assert!(
+            compacted_text(
+                "a",
+                Some((Some(1), Some(1))),
+                Some(4000),
+                Some("API error: 500")
+            )
+            .starts_with(
+                "Agent a could not compact:
+
+API error: 500"
+            )
+        );
+        assert!(
+            read("compact_agent", &json!({}))
+                .unwrap()
+                .unwrap_err()
+                .contains("needs id")
+        );
+    }
+
     #[test]
     fn the_tools_are_listed_with_their_schemas() {
         let names: Vec<String> = tools()
@@ -527,7 +607,8 @@ mod tests {
                 "start_agent",
                 "agent_status",
                 "message_agent",
-                "stop_agent"
+                "stop_agent",
+                "compact_agent"
             ]
         );
         for tool in tools() {
