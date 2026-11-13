@@ -18,6 +18,9 @@ import { useHive } from "../store";
 
 const NO_MESSAGES: UserMessage[] = [];
 
+/** How long typing pauses before the message list asks core, so a word typed is one search. */
+export const SEARCH_PAUSE_MS = 150;
+
 /** Where the view's top row is when none is known yet: below every message. */
 export const BELOW_ALL = Number.MAX_SAFE_INTEGER;
 
@@ -79,8 +82,9 @@ export function MessageJumps({ session }: { session: string }) {
 
 /**
  * Every message you sent, the newest at the bottom, opening scrolled to it, with a search box over
- * them (7b.31). An empty box shows them all; an answer for an earlier keystroke than the last is
- * dropped.
+ * them (7b.31). An empty box shows them all. Core is asked once typing pauses
+ * ([`SEARCH_PAUSE_MS`], review finding 9: each search walks the session's prompts under its lock),
+ * and an answer for an earlier query than the last is dropped.
  */
 function MessageList({ session, messages, onPick }: { session: string; messages: UserMessage[]; onPick: (m: UserMessage) => void }) {
   const now = useNow();
@@ -92,16 +96,19 @@ function MessageList({ session, messages, onPick }: { session: string; messages:
   useEffect(() => {
     if (query === "") return;
     let current = true;
-    ipc()
-      .userMessagesMatching(session, query)
-      .then((ids) => {
-        if (!current) return;
-        setFound({ query, ids: new Set(ids) });
-        setFailed(null);
-      })
-      .catch((e: unknown) => current && setFailed(String(e)));
+    const asking = setTimeout(() => {
+      ipc()
+        .userMessagesMatching(session, query)
+        .then((ids) => {
+          if (!current) return;
+          setFound({ query, ids: new Set(ids) });
+          setFailed(null);
+        })
+        .catch((e: unknown) => current && setFailed(String(e)));
+    }, SEARCH_PAUSE_MS);
     return () => {
       current = false;
+      clearTimeout(asking);
     };
   }, [session, query, messages]);
   const searching = query !== "";

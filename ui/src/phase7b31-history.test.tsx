@@ -64,8 +64,12 @@ describe("the message list's search box", () => {
     const answers = new Map<string, (ids: string[]) => void>();
     fake.userMessagesMatching = (_session, query) => new Promise((resolve) => answers.set(query, resolve));
     const box = within(list).getByRole("searchbox", { name: "Search your messages" });
+    // Typing pauses between the two, so each is asked (since review finding 9, core is asked once
+    // typing pauses).
     fireEvent.change(box, { target: { value: "a" } });
+    await waitFor(() => expect(answers.has("a")).toBe(true));
     fireEvent.change(box, { target: { value: "ab" } });
+    await waitFor(() => expect(answers.has("ab")).toBe(true));
     await act(async () => answers.get("ab")!([messages[0]!.item]));
     expect(rows(list)).toHaveLength(1);
     await act(async () => answers.get("a")!(messages.map((m) => m.item)));
