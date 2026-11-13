@@ -1,0 +1,61 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "note": "7b.31, recorded with --local: one turn on a local server whose model reasons. Does the CLI pass the server's reasoning on (thinking blocks, thinking_delta stream events), or only the text? The model is the server's, from ANTHROPIC_MODEL."
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 120000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Think it through step by step before you answer: what is 17 multiplied by 23? Then reply with the number alone."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 300000,
+      "as": "r1"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

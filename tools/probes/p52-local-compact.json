@@ -1,0 +1,78 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "note": "7b.31, recorded with --local: /compact on a local server's session, for compact_agent. Compaction asks the session's own model (the local one) for the summary; its compact_boundary's compact_metadata gives the tokens before and after (get_context_usage read after it said more than before, 2026-11-13, so it is not asked)."
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 120000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Name three planets of the solar system, one per line, then stop."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 300000,
+      "as": "r1"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "/compact"
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 600000,
+      "as": "compacted"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

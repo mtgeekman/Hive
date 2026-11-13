@@ -85,6 +85,11 @@ enum Command {
         /// The CLI to record.
         #[arg(long, default_value = "claude")]
         program: String,
+        /// Record on one of Hive's local servers (7b.31), by its id in Hive's settings: the
+        /// probes run in the environment a Hive session on it gets, its key read from Hive's
+        /// Credential Manager entry. Needs --only or --add.
+        #[arg(long)]
+        local: Option<String>,
     },
     /// Record `codex app-server` probes into fixtures/codex-<version> (needs Codex's login;
     /// each turn spends the ChatGPT plan's limits).
@@ -716,6 +721,7 @@ fn main() -> ExitCode {
             sandbox,
             dest,
             program,
+            local,
         } => {
             let repo = workspace_root();
             let sandbox = sandbox.unwrap_or_else(|| repo.join("../Hive-sandbox"));
@@ -727,6 +733,7 @@ fn main() -> ExitCode {
                 sandbox,
                 dest,
                 program,
+                local,
             };
             match record::run(&args) {
                 Ok(()) => ExitCode::SUCCESS,

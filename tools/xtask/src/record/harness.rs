@@ -63,6 +63,8 @@ pub struct Options<'a> {
     pub probes_dir: &'a Path,
     /// Where timeline.jsonl, summary.json and `<proc>.stdout.jsonl` go.
     pub out: &'a Path,
+    /// Environment for every process, before `proc_env`: a local server's (7b.31, `--local`).
+    pub env: &'a [(String, String)],
     /// Extra environment per process name, applied last (tests point fake-claude here).
     pub proc_env: &'a BTreeMap<String, Vec<(String, String)>>,
 }
@@ -398,6 +400,9 @@ fn spawn(
         .flatten()
     {
         cmd.env(k, v.as_str().unwrap_or_default());
+    }
+    for (k, v) in opts.env {
+        cmd.env(k, v);
     }
     for (k, v) in opts.proc_env.get(&name).into_iter().flatten() {
         cmd.env(k, v);

@@ -62,9 +62,75 @@ pub struct Args {
     pub sandbox: PathBuf,
     pub dest: Option<PathBuf>,
     pub program: String,
+    /// One of Hive's local servers to record on (7b.31), by its id.
+    pub local: Option<String>,
+}
+
+/// What recording on a local server needs: the environment a Hive session on it gets, and the
+/// strings of it no fixture may keep (its key, its address), each with its placeholder.
+struct Local {
+    env: Vec<(String, String)>,
+    secrets: Vec<(String, String)>,
+}
+
+/// The placeholders a local server's address and key leave in the fixtures.
+pub const LOCAL_HOST: &str = "local.example";
+pub const LOCAL_URL: &str = "https://local.example";
+pub const LOCAL_KEY: &str = "local-key";
+
+/// Server `id` as the user's Hive keeps it (`%APPDATA%\Hive`, or `HIVE_DATA`), its key from Hive's
+/// Credential Manager entry: the key is handed to the probes' processes and never shown.
+fn local_server(id: &str) -> Result<Local, String> {
+    let dir = match std::env::var_os("HIVE_DATA") {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::var_os("APPDATA")
+            .map(|d| PathBuf::from(d).join("Hive"))
+            .ok_or("APPDATA is not set, so Hive's settings cannot be found")?,
+    };
+    let (store, problem) = hive_core::settings::SettingsStore::load(&dir);
+    if let Some(problem) = problem {
+        return Err(format!("Hive's settings did not read: {problem}"));
+    }
+    let server = store
+        .settings()
+        .local_servers
+        .iter()
+        .find(|s| s.id == id)
+        .cloned()
+        .ok_or_else(|| format!("Hive keeps no local server {id}"))?;
+    let key = hive_platform::read_key(id)
+        .map_err(|e| format!("the key of {id} could not be read from the Credential Manager: {e}"))?
+        .filter(|k| !k.is_empty());
+    let env = hive_core::local::LocalEnv::for_server(&server, key.clone());
+    Ok(Local {
+        env: env.vars().to_vec(),
+        secrets: local_secrets(&server.url, key.as_deref()),
+    })
+}
+
+/// A server's address, its host and its key, each with what replaces it in the fixtures.
+fn local_secrets(url: &str, key: Option<&str>) -> Vec<(String, String)> {
+    let host = url
+        .split_once("://")
+        .map_or(url, |(_, rest)| rest)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or_default();
+    let mut secrets = vec![(url.to_string(), LOCAL_URL.to_string())];
+    if !host.is_empty() {
+        secrets.push((host.to_string(), LOCAL_HOST.to_string()));
+    }
+    if let Some(key) = key.filter(|k| *k != hive_core::local::NO_KEY) {
+        secrets.push((key.to_string(), LOCAL_KEY.to_string()));
+    }
+    secrets
 }
 
 pub fn run(args: &Args) -> Result<(), String> {
+    if args.local.is_some() && args.only.is_none() && args.add.is_none() {
+        return Err("--local records chosen probes only: name them with --only or --add".into());
+    }
+    let local = args.local.as_deref().map(local_server).transpose()?;
     let version = cli_version(&args.program)?;
     let auth = auth_status(&args.program)?;
     let projects_dir = auth["projectsDirectory"]
@@ -104,6 +170,7 @@ pub fn run(args: &Args) -> Result<(), String> {
             cwd: &sandbox,
             probes_dir: &args.probes_dir,
             out: &out,
+            env: local.as_ref().map_or(&[], |l| l.env.as_slice()),
             proc_env: &BTreeMap::new(),
         };
         let failure = harness::run(&script, &opts)?;
@@ -128,13 +195,25 @@ pub fn run(args: &Args) -> Result<(), String> {
     let home = home_dir()?;
     let home_str = home.to_string_lossy().into_owned();
     let env = |k: &str| std::env::var(k).ok();
-    let id = sanitize::identity(&sanitize::IdentitySources {
+    let mut id = sanitize::identity(&sanitize::IdentitySources {
         cli_config: &home.join(".claude.json"),
         auth_status: Some(&auth),
         env: &env,
         home: &home_str,
         claude_md: Some(&home.join(".claude").join("CLAUDE.md")),
     })?;
+    // A local server's address and key are replaced, and the key is a canary too: a fixture
+    // holding it fails the run (7b.31).
+    if let Some(local) = &local {
+        for (value, placeholder) in &local.secrets {
+            id.values.push((value.clone(), placeholder.clone()));
+        }
+        id.values
+            .sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+        if let Some((key, _)) = local.secrets.iter().find(|(_, p)| p == LOCAL_KEY) {
+            id.canaries.push(key.clone());
+        }
+    }
     let sandbox_str = sandbox.to_string_lossy();
     let inputs = sanitize::Inputs {
         recordings: &recordings,
@@ -511,6 +590,47 @@ mod tests {
     use crate::testing::{fake_claude, repo};
     use serde_json::json;
 
+    /// 7b.31: a local server's address, host and key are what the fixtures may not keep; a
+    /// server run without a key leaves none to replace.
+    #[test]
+    fn a_local_servers_address_and_key_are_secrets() {
+        let secrets = local_secrets("https://llama.home.example:8443/api", Some("sk-123"));
+        assert_eq!(
+            secrets,
+            vec![
+                (
+                    "https://llama.home.example:8443/api".into(),
+                    LOCAL_URL.into()
+                ),
+                ("llama.home.example".into(), LOCAL_HOST.into()),
+                ("sk-123".into(), LOCAL_KEY.into()),
+            ]
+        );
+        let keyless = local_secrets("http://localhost:8080", Some(hive_core::local::NO_KEY));
+        assert_eq!(
+            keyless,
+            vec![
+                ("http://localhost:8080".into(), LOCAL_URL.into()),
+                ("localhost".into(), LOCAL_HOST.into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn local_recording_needs_chosen_probes() {
+        let args = Args {
+            repo: repo(),
+            probes_dir: repo().join("tools/probes"),
+            only: None,
+            add: None,
+            sandbox: std::env::temp_dir(),
+            dest: None,
+            program: "claude-is-not-run".into(),
+            local: Some("llama".into()),
+        };
+        assert!(run(&args).unwrap_err().contains("--only or --add"));
+    }
+
     fn fixture_rows(probe: &str) -> Vec<Value> {
         let path = repo().join(format!("fixtures/cli-2.1.296/stream/{probe}.jsonl"));
         fs::read_to_string(path)
@@ -550,6 +670,7 @@ mod tests {
             cwd: tmp.path(),
             probes_dir: &probes_dir,
             out: &out,
+            env: &[],
             proc_env: &proc_env,
         };
         let script = load_script(&probes_dir, probe).unwrap();
