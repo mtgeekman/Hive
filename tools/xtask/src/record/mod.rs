@@ -62,7 +62,7 @@ pub struct Args {
     pub sandbox: PathBuf,
     pub dest: Option<PathBuf>,
     pub program: String,
-    /// One of Hive's local servers to record on (7b.31), by its id.
+    /// One of Hive's local servers the probes marked `"local": true` run on (7b.31), by its id.
     pub local: Option<String>,
 }
 
@@ -126,10 +126,41 @@ fn local_secrets(url: &str, key: Option<&str>) -> Vec<(String, String)> {
     secrets
 }
 
-pub fn run(args: &Args) -> Result<(), String> {
-    if args.local.is_some() && args.only.is_none() && args.add.is_none() {
-        return Err("--local records chosen probes only: name them with --only or --add".into());
+/// Whether a probe runs on a local server (`"local": true` at its top, 7b.31).
+fn is_local(script: &Value) -> bool {
+    script.get("local").and_then(Value::as_bool) == Some(true)
+}
+
+/// The local probes among `probes` when no server was named to run them on: on the CLI's login
+/// they would spend the plan's turns on its default model and record the wrong engine.
+fn local_without_server(
+    probes_dir: &Path,
+    probes: &[String],
+    local: Option<&str>,
+) -> Result<(), String> {
+    if local.is_some() {
+        return Ok(());
     }
+    let mut named = Vec::new();
+    for probe in probes {
+        if is_local(&load_script(probes_dir, probe)?) {
+            named.push(probe.clone());
+        }
+    }
+    if named.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} run on a local server: name one of Hive's with --local <server-id>, or leave them out",
+            named.join(", ")
+        ))
+    }
+}
+
+pub fn run(args: &Args) -> Result<(), String> {
+    let chosen = args.only.as_deref().or(args.add.as_deref());
+    let probes = select_probes(&args.probes_dir, chosen)?;
+    local_without_server(&args.probes_dir, &probes, args.local.as_deref())?;
     let local = args.local.as_deref().map(local_server).transpose()?;
     let version = cli_version(&args.program)?;
     let auth = auth_status(&args.program)?;
@@ -138,8 +169,6 @@ pub fn run(args: &Args) -> Result<(), String> {
         .map(PathBuf::from)
         .ok_or("claude auth status gave no projectsDirectory")?;
 
-    let chosen = args.only.as_deref().or(args.add.as_deref());
-    let probes = select_probes(&args.probes_dir, chosen)?;
     let default_dest = args.repo.join("fixtures").join(format!("cli-{version}"));
     let dest = args.dest.clone().unwrap_or_else(|| default_dest.clone());
     if args.only.is_some() {
@@ -170,7 +199,11 @@ pub fn run(args: &Args) -> Result<(), String> {
             cwd: &sandbox,
             probes_dir: &args.probes_dir,
             out: &out,
-            env: local.as_ref().map_or(&[], |l| l.env.as_slice()),
+            // A local probe on the server's environment; every other probe on the CLI's login.
+            env: match &local {
+                Some(l) if is_local(&script) => l.env.as_slice(),
+                _ => &[],
+            },
             proc_env: &BTreeMap::new(),
         };
         let failure = harness::run(&script, &opts)?;
@@ -616,19 +649,22 @@ mod tests {
         );
     }
 
+    /// 7b.31: a local probe is never recorded on the CLI's login; one named with no server, or a
+    /// whole re-record without one, is refused before anything runs.
     #[test]
-    fn local_recording_needs_chosen_probes() {
-        let args = Args {
-            repo: repo(),
-            probes_dir: repo().join("tools/probes"),
-            only: None,
-            add: None,
-            sandbox: std::env::temp_dir(),
-            dest: None,
-            program: "claude-is-not-run".into(),
-            local: Some("llama".into()),
-        };
-        assert!(run(&args).unwrap_err().contains("--only or --add"));
+    fn a_local_probe_needs_a_server() {
+        let dir = repo().join("tools/probes");
+        let all = select_probes(&dir, None).unwrap();
+        let why = local_without_server(&dir, &all, None).unwrap_err();
+        assert!(
+            why.starts_with("p51-local-thinking, p52-local-compact run on a local server"),
+            "{why}"
+        );
+        assert!(local_without_server(&dir, &all, Some("llama")).is_ok());
+        let plain = vec!["p10".to_string()];
+        assert!(local_without_server(&dir, &plain, None).is_ok());
+        assert!(is_local(&load_script(&dir, "p52-local-compact").unwrap()));
+        assert!(!is_local(&load_script(&dir, "p10").unwrap()));
     }
 
     fn fixture_rows(probe: &str) -> Vec<Value> {
@@ -1081,7 +1117,8 @@ mod tests {
     fn probe_selection_and_the_whole_folder_rule() {
         let dir = repo().join("tools/probes");
         let all = select_probes(&dir, None).unwrap();
-        assert_eq!(all.len(), 43);
+        // 45 since 7b.31's p51 and p52, recorded on a local server.
+        assert_eq!(all.len(), 45);
         // The newest tested version is recorded with every probe; an older one may lack the
         // probes added after it (2.1.296 has none from p27 on).
         let newest = hive_protocol::TESTED.iter().max().unwrap();

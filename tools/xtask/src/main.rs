@@ -85,9 +85,9 @@ enum Command {
         /// The CLI to record.
         #[arg(long, default_value = "claude")]
         program: String,
-        /// Record on one of Hive's local servers (7b.31), by its id in Hive's settings: the
-        /// probes run in the environment a Hive session on it gets, its key read from Hive's
-        /// Credential Manager entry. Needs --only or --add.
+        /// The local server the probes marked `"local": true` run on (7b.31), by its id in Hive's
+        /// settings: they run in the environment a Hive session on it gets, its key read from
+        /// Hive's Credential Manager entry. A local probe is refused without it.
         #[arg(long)]
         local: Option<String>,
     },

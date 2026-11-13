@@ -1,4 +1,5 @@
 {
+  "local": true,
   "args": [
     "-p",
     "--input-format",
