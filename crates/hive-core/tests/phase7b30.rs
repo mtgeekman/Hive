@@ -330,16 +330,16 @@ fn an_agents_folder_inside_its_parents_shows_as_a_sub_project() {
         Some("E:\\rig"),
         "kept until it came"
     );
-    // One already a project of its own, as the user's was.
+    // A folder already a project of its own, as the user's was, keeps its place (review
+    // finding 4, option A: the user sets it in the project dialog), and so does one already
+    // inside another project.
     claude_in(&claude, "E:\\rig\\flight", "s-flight");
     let mut fresh = open();
-    assert_eq!(parent_of(&fresh, "E:\\rig\\flight"), None);
-    fresh.agent_folder("E:\\rig\\flight", "E:\\rig").unwrap();
     assert_eq!(
-        parent_of(&fresh, "E:\\rig\\flight").as_deref(),
-        Some("E:\\rig")
+        fresh.agent_folder("E:\\rig\\flight", "E:\\rig").unwrap(),
+        None
     );
-    // Already inside a project: left there.
+    assert_eq!(parent_of(&fresh, "E:\\rig\\flight"), None);
     fresh
         .set_parent("E:\\rig\\flight", Some("E:\\other"))
         .unwrap();
@@ -352,15 +352,16 @@ fn an_agents_folder_inside_its_parents_shows_as_a_sub_project() {
         Some("E:\\other")
     );
     // An agent of a sub-project's session goes inside the sub-project's parent: one level.
-    claude_in(&claude, "E:\\rig\\sim\\deeper", "s-deeper");
     let mut again = open();
     again
         .agent_folder("E:\\rig\\sim\\deeper", "E:\\rig\\sim")
         .unwrap();
+    claude_in(&claude, "E:\\rig\\sim\\deeper", "s-deeper");
+    let again = open();
     assert_eq!(
         parent_of(&again, "E:\\rig\\sim\\deeper").as_deref(),
         Some("E:\\rig")
     );
     // The parent's own folder is never put inside itself.
-    assert_eq!(again.agent_folder("E:\\rig", "E:\\rig").unwrap(), None);
+    assert_eq!(fresh.agent_folder("E:\\rig", "E:\\rig").unwrap(), None);
 }

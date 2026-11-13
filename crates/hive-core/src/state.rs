@@ -1479,12 +1479,11 @@ impl State {
         if folder == top || folder == project || stored(self, &folder).is_some() {
             return Ok(None);
         }
+        // A folder already a project keeps its place: the layout cannot tell one never placed
+        // from one the user took out (review finding 4, option A, the user's choice). A hidden
+        // project takes none, which would vanish with it.
         let present = self.present();
-        let keys = refs(&present);
-        if keys
-            .iter()
-            .any(|k| self.layout.parent_of(k, &keys) == Some(folder.as_str()))
-        {
+        if present.contains(&folder) || self.layout.is_hidden(&top) {
             return Ok(None);
         }
         self.layout.set_parent(&folder, Some(top));
