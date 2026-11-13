@@ -8,7 +8,7 @@
 // (the user's request, 2026-11-12) the list has a search box: typing leaves only the messages whose
 // whole text holds what is typed, matched in core without regard to case.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
 import type { UserMessage } from "../generated/core";
@@ -107,7 +107,9 @@ function MessageList({ session, messages, onPick }: { session: string; messages:
   const searching = query !== "";
   // Until the answer for what is typed comes, the last answer's messages stay, so the list does not
   // blink at each key.
-  const shown = searching && found ? messages.filter((m) => found.ids.has(m.item)) : messages;
+  // Made again only when they change, so a re-render does not scroll the list back to its end
+  // (7b.31 review finding 5).
+  const shown = useMemo(() => (searching && found ? messages.filter((m) => found.ids.has(m.item)) : messages), [searching, found, messages]);
   const none = searching && found?.query === query && shown.length === 0;
   useLayoutEffect(() => {
     const el = list.current;
