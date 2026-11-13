@@ -87,12 +87,22 @@ fn local_server(id: &str) -> Result<Local, String> {
             .map(|d| PathBuf::from(d).join("Hive"))
             .ok_or("APPDATA is not set, so Hive's settings cannot be found")?,
     };
-    let (store, problem) = hive_core::settings::SettingsStore::load(&dir);
-    if let Some(problem) = problem {
-        return Err(format!("Hive's settings did not read: {problem}"));
-    }
-    let server = store
-        .settings()
+    local_server_in(&dir, id)
+}
+
+/// [`local_server`] from the settings in `dir`, read only: Hive's own loader moves a file it
+/// cannot read aside, which a recorder must never do to the user's (7b.31 review finding 4).
+fn local_server_in(dir: &Path, id: &str) -> Result<Local, String> {
+    let path = dir.join("settings.json");
+    let text = fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "Hive's settings ({}) could not be read: {e}",
+            path.display()
+        )
+    })?;
+    let settings: hive_core::settings::Settings = serde_json::from_str(&text)
+        .map_err(|e| format!("Hive's settings ({}) did not read: {e}", path.display()))?;
+    let server = settings
         .local_servers
         .iter()
         .find(|s| s.id == id)
@@ -660,6 +670,33 @@ mod tests {
         }
     }
 
+    /// 7b.31 review finding 4: the recorder reads the user's settings and never moves them, as
+    /// Hive's own loader does a file it cannot read.
+    #[test]
+    fn review_f4_settings_that_do_not_read_stay_where_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        fs::write(&file, "{ not json").unwrap();
+        let why = local_server_in(dir.path(), "llama").err().unwrap();
+        assert!(why.contains("did not read"), "{why}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{ not json");
+        let names: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["settings.json"]);
+        // A file that reads, but keeps no such server, says so.
+        fs::write(&file, r#"{"version": 25, "localServers": []}"#).unwrap();
+        assert!(
+            local_server_in(dir.path(), "llama")
+                .err()
+                .unwrap()
+                .contains("no local server llama")
+        );
+    }
+
+    /// 7b.31: a local probe is never recorded on the CLI's login; one named with no server, or a
+    /// whole re-record without one, is refused before anything runs.
     #[test]
     fn a_local_probe_needs_a_server() {
         let dir = repo().join("tools/probes");
