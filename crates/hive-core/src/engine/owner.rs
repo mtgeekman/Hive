@@ -1459,7 +1459,12 @@ impl Owner {
             agent_of: Some(parent.to_owned()),
             engine: Some(Engine::Codex),
         };
-        self.ensure(target, now)?;
+        // As a local agent's (review finding 2): a start that fails keeps no session of the agent
+        // that never was (re-review RR-D).
+        if let Err(why) = self.ensure(target, now) {
+            self.entries.remove(&agent);
+            return Err(why);
+        }
         self.agent_folder(parent, &agent);
         let uuid = agent_runs::new_session_id();
         let entry = self.entry(&agent)?;
@@ -2360,6 +2365,21 @@ mod agent_tests {
         let refused = r.answer("c1").unwrap();
         assert!(refused.contains("runs on Codex"), "{refused}");
         r.owner.stop(&agent, Instant::now());
+    }
+
+    /// 7b.31 re-review RR-D: a Codex agent whose process cannot start keeps no session of the
+    /// agent that never was, as a local one's refused start does (finding 2's twin).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rr_d_a_codex_start_that_cannot_spawn_keeps_no_session() {
+        let mut r = rig_with(None);
+        let mut before: Vec<String> = r.owner.entries.keys().cloned().collect();
+        before.sort();
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        assert!(r.answer("s1").is_some(), "answered with why");
+        let mut after: Vec<String> = r.owner.entries.keys().cloned().collect();
+        after.sort();
+        assert_eq!(after, before);
+        assert!(r.owner.entries["parent"].live.state.agents.is_empty());
     }
 
     /// 7b.31 review finding 2: room is made on a server only for a process that will start: a
