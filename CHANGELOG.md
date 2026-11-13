@@ -3,7 +3,36 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.12.1 (2026-11-13)
+
+Hive 0.12.1 runs sessions on your own model servers and on OpenAI's Codex, beside Claude Code, and lets a session hand off to another model or start agents on one. It is the first published release of 0.12.0's changes: 0.12.0's build stopped at a test that failed on Linux, which 0.12.1 fixes, so 0.12.0 was never released.
+
+- **Your own model servers:** add one in Settings' Local models (an address, a model id and a context window, with its key kept in the Windows Credential Manager, never in Hive's files) and Test it. A new session's model picker lists it beside Claude's models. A session on it runs your own `claude` against the server, counts tokens rather than dollars, and offers no Auto mode. Sessions at once caps how many run on a server: an idle one stops to make room, and a start is refused when every one is busy
+- **Codex sessions:** with OpenAI's Codex CLI installed and logged in, the model picker lists Codex's models. Codex sessions sit in the Hive view beside Claude's and open from Codex's own files without starting anything. A live one streams, asks on cards for commands, file changes, permissions and questions, stops and resumes, with its model, effort and one of Read only, Default and Full access, which asks you first. Hive's preview and project tools work in new Codex sessions. Codex sessions take text only for now, and count tokens rather than dollars
+- **Codex's plan limits** in the top bar beside Claude's, while Codex is on this machine
+- **Continue on another model:** a session writes a handoff you can edit, and a new session starts with it on any Claude model, server or Codex model, from a Codex session too. The prompt it asks with is yours to change in Settings
+- **Agents on other models:** a session can start an agent on one of your servers or a Codex model, after you allow it on a card the first time, and then watch it, message it, stop it, or compact a local one. Each agent has a tab in Active agents
+- **Active agents' tabs** say when each agent started, how long it has run and its model, the newest on the left
+- **Model lists before anything starts:** the picker reads Claude Code's and Codex's own lists of models, so it lists them before a session is running, and a running Codex session refreshes Codex's
+- **A local model's thinking:** Show thinking on the Thinking row streams the model's reasoning as it writes
+- **Search your messages:** the list of your own messages in a session has a search box, which searches each message's whole text
+- **The git pane** sits beside the chat now, from the Git button in the project's header, one pane at a time with Agent Instructions, Active agents and the preview
+- **Settings' default model** can be a Codex model
+- **Codex 0.167.2** is the tested Codex version
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, and Codex sessions need OpenAI's Codex CLI, installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321 and 2.1.322, and shows a banner on any other version. It is tested on Codex 0.167.2.
+
 ## 0.12.0 (2026-11-13)
+
+Not released: the tag's build stopped at a test that failed on Linux, fixed in 0.12.1, which carries these changes.
 
 Hive 0.12.0 runs sessions on your own model servers and on OpenAI's Codex, beside Claude Code, and lets a session hand off to another model or start agents on one.
 
