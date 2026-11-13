@@ -202,6 +202,7 @@ impl Owner {
         let codex_models = Arc::new(super::codex_models::Catalog::new(
             config.codex_program.clone(),
             config.env.clone(),
+            config.codex_models_cache.clone(),
         ));
         let owner = Owner {
             config,
@@ -666,7 +667,9 @@ impl Owner {
             entry.live.state.model = settings.model.clone();
             entry.live.state.effort = settings.effort.clone();
             entry.live.state.mode = Some(settings.preset.name().to_owned());
-            entry.codex = Some(CodexSession::new(begin, &entry.target.cwd, settings));
+            let mut codex = CodexSession::new(begin, &entry.target.cwd, settings);
+            codex.set_refresh(self.config.codex_refresh);
+            entry.codex = Some(codex);
             return self.spawn(&session, now);
         }
         entry.codex = None;
@@ -886,6 +889,11 @@ impl Owner {
                 CodexEffect::Usage(usage) => {
                     let _ = self.updates.send(Update::CodexUsage(usage));
                 }
+                // What the process listed stands for the run, and the picker shows it (7b.31).
+                CodexEffect::Models(models) => {
+                    self.codex_models.refreshed(models.clone());
+                    let _ = self.updates.send(Update::CodexModels(models));
+                }
                 // A call on Hive's tools runs as a Claude session's (7b.30); its answer comes
                 // back through `apply`, which turns it into Codex's.
                 CodexEffect::Tool {
@@ -1073,8 +1081,9 @@ impl Owner {
             AgentRunCall::ListModels if !self.codex_models.installed() => {
                 Ok(agent_runs::models_text(&self.local_servers, None))
             }
-            // Codex's models are read off the owner (a short-lived process the first time), the
-            // call answered once they come; a parent that ends or a cancel meanwhile drops it.
+            // Codex's models are read off the owner (Codex's cache, or the list a session's process
+            // read, 7b.31), the call answered once they come; a parent that ends or a cancel
+            // meanwhile drops it.
             AgentRunCall::ListModels => {
                 self.key_reads.insert((parent.to_owned(), id.to_string()));
                 let (catalog, internal) = (self.codex_models.clone(), self.internal.clone());
@@ -2400,10 +2409,17 @@ mod agent_tests {
     }
 
     /// 7b.30: with Codex here its models are listed after the servers, `codex:` before each id,
-    /// read off the owner (c09's model/list on fake-codex).
+    /// read off the owner (since 7b.31 from Codex's cache, as the fixture holds it).
     #[tokio::test(flavor = "multi_thread")]
     async fn codexs_models_are_listed_once_read() {
         let mut r = rig_with(Some("c09-model-list"));
+        let cache = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/codex-0.167.2/cache/models_cache.json");
+        r.owner.codex_models = Arc::new(super::super::codex_models::Catalog::new(
+            r.owner.config.codex_program.clone(),
+            r.owner.config.env.clone(),
+            Some(cache),
+        ));
         r.call("m1", AgentRunCall::ListModels);
         assert_eq!(r.answer("m1"), None, "read off the owner");
         let read = tokio::time::timeout(Duration::from_secs(30), r.checks.recv())

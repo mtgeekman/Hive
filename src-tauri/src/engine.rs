@@ -26,6 +26,8 @@ pub const GREW_EVENT: &str = "session-grew";
 pub const USAGE_EVENT: &str = "plan-usage";
 /// Codex's limits on the ChatGPT plan, as a Codex process reported them (7b.30).
 pub const CODEX_USAGE_EVENT: &str = "codex-usage";
+/// A Codex session's process listed Codex's models (7b.31): the picker's Codex list.
+pub const CODEX_MODELS_EVENT: &str = "codex-models";
 /// A session's process said what fills its context, as the UI asked (Phase 7b.3).
 pub const CONTEXT_EVENT: &str = "context-usage";
 /// A project's notes changed as the user accepted a session's proposal (Phase 7b.7).
@@ -46,6 +48,10 @@ pub fn start() -> (Engine, mpsc::UnboundedReceiver<Update>) {
     // Each process gets the preview pane's tools (Phase 7b.6), which `preview::run` carries out.
     config.host_tools = true;
     config.guess_live = true;
+    // The picker's Codex list from Codex's own cache, refreshed by each Codex session (7b.31).
+    config.codex_models_cache = hive_core::codex_paths::CodexRoot::for_current_user()
+        .map(|root| hive_core::codex_paths::models_cache(&root));
+    config.codex_refresh = true;
     // The engine's owner task runs on Tauri's runtime.
     tauri::async_runtime::block_on(async move { Engine::start(config) })
 }
@@ -284,6 +290,9 @@ pub async fn forward(
             Update::CodexUsage(usage) => {
                 let _ = app.emit(CODEX_USAGE_EVENT, &usage);
                 let _ = keep.send(Kept::Codex(usage));
+            }
+            Update::CodexModels(models) => {
+                let _ = app.emit(CODEX_MODELS_EVENT, &models);
             }
         }
     }

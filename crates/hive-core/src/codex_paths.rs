@@ -103,6 +103,12 @@ pub fn session_index(root: &CodexRoot) -> PathBuf {
     root.dir.join("session_index.jsonl")
 }
 
+/// Codex's own list of the models it offers (`models_cache.json`, 7b.31): read only, and only its
+/// models (`engine::codex_models`); its `identity` is never read.
+pub fn models_cache(root: &CodexRoot) -> PathBuf {
+    root.dir.join("models_cache.json")
+}
+
 /// Whether Codex compressed this rollout (`.jsonl.zst`).
 pub fn compressed(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "zst")

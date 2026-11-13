@@ -968,6 +968,14 @@ pub async fn user_messages(hive: Hold<'_>, session: String) -> Result<Vec<UserMe
         .await?
 }
 
+/// Claude's models from Claude Code's model catalog (7b.31): the picker's Claude group before a
+/// process is warm.
+#[tauri::command]
+pub async fn claude_models(hive: Hold<'_>) -> Result<Vec<hive_core::engine::ModelChoice>, String> {
+    hive.with_window(move |window| window.claude_models())
+        .await?
+}
+
 /// The ids of the user's messages in an open session whose whole text holds `query` (7b.31):
 /// the message list's search box.
 #[tauri::command]
@@ -1116,8 +1124,8 @@ async fn record_local(hive: &Hold<'_>, target: Target) -> Result<(), String> {
         .await?
 }
 
-/// The models a new session may start on in Codex, for the picker's Codex group (7b.29): read
-/// once a run from a short-lived `codex app-server`, which starts no thread and runs no turn.
+/// The models a new session may start on in Codex, for the picker's Codex group (7b.29): since
+/// 7b.31 from Codex's own cache, or the list a Codex session's process read this run.
 #[tauri::command]
 pub async fn codex_models(hive: Hold<'_>) -> Result<hive_core::engine::CodexModels, String> {
     hive.engine().codex_models().await

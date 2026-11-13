@@ -2310,6 +2310,17 @@ impl Window {
         Ok(open.model().user_messages_matching(query))
     }
 
+    /// Claude's models from Claude Code's model catalog (7b.31): the picker's Claude group before
+    /// a process is warm, or why there is none.
+    pub fn claude_models(&self) -> Result<Vec<crate::engine::ModelChoice>, String> {
+        let root = self.with(|s| s.root.dir().to_path_buf());
+        let path = crate::claude_paths::model_catalog(&root)
+            .ok_or("Claude Code has not written its model catalog on this machine yet.")?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Claude Code's model catalog could not be read: {e}"))?;
+        crate::model_catalog::claude_choices(&text)
+    }
+
     /// The messages the user typed and sent in an open session, as far as it has been read
     /// (Phase 7b.7, item 45): what the composer's Up, List and Down step through.
     pub fn user_messages(&self, id: &str) -> Result<Vec<UserMessage>, String> {

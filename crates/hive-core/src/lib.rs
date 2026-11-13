@@ -29,6 +29,7 @@ pub mod layout;
 pub mod links;
 pub mod live;
 pub mod local;
+pub mod model_catalog;
 pub mod notes;
 pub mod overview;
 pub mod path_programs;

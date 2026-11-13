@@ -127,3 +127,105 @@ fn a_server_kept_without_a_limit_reads_as_none() {
     .unwrap();
     assert_eq!(kept.sessions, None);
 }
+
+// The picker's Codex list (7b.31): a Codex session's process, once initialized, asks model/list
+// and windowsSandbox/readiness before its thread (c14), and what it reads is the list from then
+// on, with the default and the readiness the cache does not hold.
+
+fn fake_codex_engine(
+    probe: &str,
+    refresh: bool,
+    cache: Option<std::path::PathBuf>,
+) -> (
+    hive_core::engine::Engine,
+    tokio::sync::mpsc::UnboundedReceiver<hive_core::engine::Update>,
+) {
+    let deps = std::env::current_exe().unwrap();
+    let dir = deps.parent().unwrap().parent().unwrap();
+    let fake = dir.join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX));
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codex-0.167.2/stream")
+        .join(format!("{probe}.jsonl"));
+    let mut config = hive_core::engine::EngineConfig::new("claude-is-not-run".into());
+    config.codex_program = fake.into_os_string();
+    config
+        .env
+        .push(("FAKE_CODEX_FIXTURE".into(), fixture.into_os_string()));
+    config.codex_refresh = refresh;
+    config.codex_models_cache = cache;
+    hive_core::engine::Engine::start(config)
+}
+
+fn codex_draft() -> hive_core::engine::Target {
+    hive_core::engine::Target {
+        session: "draft-1".into(),
+        cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+        start: hive_core::engine::Start::New,
+        model: None,
+        effort: None,
+        mode: None,
+        resume_unknown: false,
+        project: None,
+        local: None,
+        local_env: Default::default(),
+        tools: None,
+        agent_of: None,
+        engine: Some(hive_core::index::Engine::Codex),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_codex_sessions_process_refreshes_the_pickers_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("models_cache.json");
+    let (engine, mut updates) = fake_codex_engine("c14-session-models", true, Some(cache));
+    // No cache here: no list until a session reads one.
+    assert!(engine.codex_models().await.is_err());
+    engine.warm(codex_draft()).await.unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let models = loop {
+        let update = tokio::time::timeout_at(deadline, updates.recv())
+            .await
+            .expect("timed out before the list")
+            .expect("the engine runs");
+        if let hive_core::engine::Update::CodexModels(models) = update {
+            break models;
+        }
+    };
+    let values: Vec<&str> = models.models.iter().map(|m| m.value.as_str()).collect();
+    assert_eq!(values, ["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"]);
+    assert_eq!(models.default_model.as_deref(), Some("gpt-6-luna"));
+    assert_eq!(models.sandbox_ready, Some(true), "c14 read ready");
+    assert_eq!(engine.codex_models().await.unwrap(), models);
+    engine.end_all().await;
+}
+
+/// With the refresh off (a test on a probe recorded without it), the process asks neither: c01
+/// takes initialize, then thread/start, and a draft's message runs its turn as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_the_refresh_off_a_codex_process_asks_no_list() {
+    let (engine, mut updates) = fake_codex_engine("c01-text", false, None);
+    engine
+        .send(
+            codex_draft(),
+            hive_core::engine::Outgoing {
+                uuid: "hive-ok".into(),
+                text: "ok".into(),
+                attachments: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let update = tokio::time::timeout_at(deadline, updates.recv())
+            .await
+            .expect("timed out before the rename")
+            .expect("the engine runs");
+        assert!(!matches!(update, hive_core::engine::Update::CodexModels(_)));
+        if let hive_core::engine::Update::Renamed { .. } = update {
+            break;
+        }
+    }
+    engine.end_all().await;
+}

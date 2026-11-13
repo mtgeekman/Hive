@@ -1711,14 +1711,14 @@ export type CodexModels = {
  */
 models: Array<ModelChoice>, 
 /**
- * The model Codex runs when none is chosen.
+ * The model Codex runs when none is chosen; `None` when not known (the cache names none).
  */
 defaultModel: string | null, 
 /**
  * Whether Codex's Windows sandbox is set up: `Some(false)` when it is not, and the default
  * preset's turns then run read-only (7b.29: c04 and c10 asked for workspace-write and ran
  * read-only on a machine whose readiness said `notConfigured`); `None` when Codex did not
- * say.
+ * say, or no session has asked yet.
  */
 sandboxReady: boolean | null, };
 

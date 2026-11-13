@@ -96,6 +96,7 @@ renameHooks.add((from, to) => {
 
 /** No Codex models known: none read yet, or Codex could not list them. */
 const NO_CODEX: ModelChoice[] = [];
+const NO_MODELS: ModelChoice[] = [];
 
 /**
  * A message refused goes back to the box, ahead of what was typed or attached since (7b.13, item
@@ -204,6 +205,8 @@ export function Composer({ session }: { session: string }) {
   const setMode = useHive((s) => s.setMode);
   const codexRead = useHive((s) => s.codexModels);
   const loadCodexModels = useHive((s) => s.loadCodexModels);
+  const catalog = useHive((s) => s.claudeCatalog);
+  const loadClaudeModels = useHive((s) => s.loadClaudeModels);
   const now = useNow();
   // Full access picked, waiting on the user's word (7b.29): Codex would never ask first.
   const [askFull, setAskFull] = useState(false);
@@ -243,6 +246,13 @@ export function Composer({ session }: { session: string }) {
   const busy = working(live);
   const allowed = canSend(where);
   const unknownRefusal = live?.process.kind === "asleep" && live.refused?.kind === "unknown";
+
+  // A Claude session with no process's list yet reads Claude Code's catalog, once a run (7b.31):
+  // a file read, no process started.
+  const noList = live?.info === undefined || live.info === null;
+  useEffect(() => {
+    if (noList && !codex) loadClaudeModels();
+  }, [noList, codex, loadClaudeModels]);
 
   // A box that had the focus as its draft became its thread has it again (7b.29 review 5).
   useEffect(() => {
@@ -519,7 +529,8 @@ export function Composer({ session }: { session: string }) {
     if (!allowed) e.dataTransfer.dropEffect = "none";
   }
 
-  const models = live?.info?.models ?? [];
+  // A process's own list, else Claude Code's catalog until one is warm (7b.31).
+  const models = live?.info?.models ?? (catalog !== null && !("failed" in catalog) ? catalog : NO_MODELS);
   // Codex's list as read, or none: not read yet, or Codex could not list it.
   const listed = codexRead !== null && !("failed" in codexRead) ? codexRead : null;
   const codexModels = listed?.models ?? NO_CODEX;

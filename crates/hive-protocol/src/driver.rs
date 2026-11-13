@@ -406,8 +406,9 @@ pub async fn run_cli(
     })
 }
 
-/// What [`codex_models`] read: the models, and how many entries did not read (left out, and
-/// counted so the leaving out shows).
+/// What a Codex process's `model/list` and `windowsSandbox/readiness` gave (7b.29; since 7b.31 a
+/// session's own process asks, probe c14): the models, and how many entries did not read (left
+/// out, and counted so the leaving out shows).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexModels {
     pub models: Vec<crate::codex::CodexModel>,
@@ -416,119 +417,6 @@ pub struct CodexModels {
     /// when Codex gave none (7b.29). Not ready, the default preset's turns run read-only (c04,
     /// c10).
     pub sandbox: Option<String>,
-}
-
-/// The most pages of `model/list` read; a server that keeps naming another is cut there.
-const MODEL_PAGES: usize = 10;
-
-/// Asks a short-lived `codex app-server` in `cwd` for the models a session may run on (7b.29):
-/// `initialize`, `initialized`, then `model/list` page by page. It starts no thread and runs no
-/// turn, so nothing of the plan is spent (probe c09). The process runs in its own tree, as a
-/// session's does, and is ended, tree and all, once read or after `timeout`.
-pub async fn codex_models(
-    program: &OsStr,
-    env: &[(OsString, OsString)],
-    cwd: &std::path::Path,
-    timeout: Duration,
-) -> Result<CodexModels, String> {
-    use crate::codex::{Message, Outbound as CodexOut, models_page, parse};
-    let mut cmd = command(program, env);
-    cmd.arg("app-server")
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let (mut process, tree, _) = start(cmd).map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => "Codex is not installed (no codex on PATH).".to_owned(),
-        _ => format!("Hive could not start codex: {e}"),
-    })?;
-    // Dropping the tree at the end (on Windows) ends anything the process left running.
-    let _tree = tree;
-    let (Some(mut stdin), Some(stdout)) = (process.stdin.take(), process.stdout.take()) else {
-        unreachable!("both pipes were requested");
-    };
-    let talk = async move {
-        let mut lines = LineReader::new(BufReader::new(stdout), MAX_LINE);
-        let mut write = async |line: CodexOut| {
-            let text = format!("{}\n", line.to_line());
-            stdin
-                .write_all(text.as_bytes())
-                .await
-                .map_err(|e| format!("codex stopped taking input: {e}"))
-        };
-        // The answer to request `id`, the notifications before it passed over.
-        let mut answer = async |id: u64| -> Result<serde_json::Value, String> {
-            loop {
-                match lines.next().await {
-                    Ok(Line::Complete) => {}
-                    Ok(Line::TooLong(_)) => continue,
-                    Ok(Line::End) => return Err("codex ended before it answered.".into()),
-                    Err(e) => return Err(format!("reading codex failed: {e}")),
-                }
-                let text = String::from_utf8_lossy(lines.line()).into_owned();
-                if let Message::Response {
-                    id: got,
-                    result,
-                    error,
-                } = parse(&text)
-                    && got.as_u64() == Some(id)
-                {
-                    return match (result, error) {
-                        (_, Some(e)) => Err(e.message),
-                        (Some(result), None) => Ok(result),
-                        (None, None) => Err("codex answered with nothing.".into()),
-                    };
-                }
-            }
-        };
-        write(CodexOut::initialize(1, env!("CARGO_PKG_VERSION"))).await?;
-        answer(1)
-            .await
-            .map_err(|e| format!("Codex refused to start: {e}"))?;
-        write(CodexOut::initialized()).await?;
-        let mut out = CodexModels {
-            models: Vec::new(),
-            unread: 0,
-            sandbox: None,
-        };
-        let mut id = 1;
-        let mut cursor: Option<String> = None;
-        for _ in 0..MODEL_PAGES {
-            id += 1;
-            write(CodexOut::model_list(id, cursor.as_deref())).await?;
-            let result = answer(id)
-                .await
-                .map_err(|e| format!("Codex did not list its models: {e}"))?;
-            let (models, unread, next) = models_page(&result);
-            out.models.extend(models);
-            out.unread += unread;
-            cursor = next;
-            if cursor.is_none() {
-                break;
-            }
-        }
-        // A Codex that does not answer it (another platform, an older version) says nothing of
-        // its sandbox: the list stands without it.
-        id += 1;
-        write(CodexOut::sandbox_readiness(id)).await?;
-        out.sandbox = answer(id).await.ok().and_then(|r| {
-            r.get("status")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        });
-        Ok(out)
-    };
-    let result = tokio::time::timeout(timeout, talk)
-        .await
-        .unwrap_or_else(|_| {
-            Err(format!(
-                "Codex did not list its models within {} s.",
-                timeout.as_secs()
-            ))
-        });
-    let _ = process.start_kill();
-    result
 }
 
 /// The owner's handle on one child. Dropping it closes the child's stdin: an idle CLI exits

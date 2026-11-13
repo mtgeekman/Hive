@@ -1,26 +1,20 @@
 //! The models a Codex session may run on, for the new-session picker's Codex group (7b.29).
 //!
-//! They come from `model/list` on a short-lived `codex app-server`, which starts no thread and
-//! runs no turn (probe c09), asked the first time a new session's composer wants them (when it
-//! takes the focus, the moment a Claude session's process is warmed), never at launch. A list
-//! read is kept for the rest of the run. A read that failed (Codex not installed, not logged in,
-//! too slow) is kept for [`RETRY_AFTER`], so a picker opened again does not start a process each
-//! time, and then asked again.
+//! Since 7b.31 (the user's choice of 2026-11-12, "cache first, live process refreshes") they come
+//! first from Codex's own `models_cache.json` (`codex_paths::models_cache`; read only, its
+//! `identity` never read), so no process starts just to list them. Each Codex session's process,
+//! once initialized, asks `model/list` and `windowsSandbox/readiness` (probe c14), and what it
+//! reads replaces the list for the rest of the run, the default model and the sandbox's
+//! readiness with it, which the cache does not hold. With no cache file and no session run yet,
+//! there is no list, and the picker says why.
 
 use std::ffi::OsString;
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
 
-use serde::Serialize;
-use tokio::sync::Mutex;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::ModelChoice;
-
-/// How long `codex app-server` may take to answer: its start, its login read and the list.
-const READ_WITHIN: Duration = Duration::from_secs(20);
-
-/// How long a failed read stands before the next asking reads again.
-const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// Codex's models, as the picker lists them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -28,28 +22,35 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 pub struct CodexModels {
     /// In Codex's order; `value` is the model's id, which a turn takes.
     pub models: Vec<ModelChoice>,
-    /// The model Codex runs when none is chosen.
+    /// The model Codex runs when none is chosen; `None` when not known (the cache names none).
     pub default_model: Option<String>,
     /// Whether Codex's Windows sandbox is set up: `Some(false)` when it is not, and the default
     /// preset's turns then run read-only (7b.29: c04 and c10 asked for workspace-write and ran
     /// read-only on a machine whose readiness said `notConfigured`); `None` when Codex did not
-    /// say.
+    /// say, or no session has asked yet.
     pub sandbox_ready: Option<bool>,
 }
 
 pub(super) struct Catalog {
     program: OsString,
     env: Vec<(OsString, OsString)>,
-    /// The last read and when it ended; held while a read runs, so two askings read once.
-    read: Mutex<Option<(Instant, Result<CodexModels, String>)>>,
+    /// Codex's `models_cache.json`, when Codex keeps a data directory here.
+    cache: Option<PathBuf>,
+    /// The newest list a session's process read this run (7b.31), which wins over the cache.
+    live: std::sync::Mutex<Option<CodexModels>>,
 }
 
 impl Catalog {
-    pub(super) fn new(program: OsString, env: Vec<(OsString, OsString)>) -> Self {
+    pub(super) fn new(
+        program: OsString,
+        env: Vec<(OsString, OsString)>,
+        cache: Option<PathBuf>,
+    ) -> Self {
         Self {
             program,
             env,
-            read: Mutex::new(None),
+            cache,
+            live: std::sync::Mutex::new(None),
         }
     }
 
@@ -65,29 +66,117 @@ impl Catalog {
         super::installed(&self.program, path.as_deref())
     }
 
-    pub(super) async fn models(&self) -> Result<CodexModels, String> {
-        let mut read = self.read.lock().await;
-        if let Some((at, kept)) = read.as_ref()
-            && (kept.is_ok() || at.elapsed() < RETRY_AFTER)
-        {
-            return kept.clone();
-        }
-        let fresh = hive_protocol::driver::codex_models(
-            &self.program,
-            &self.env,
-            &std::env::temp_dir(),
-            READ_WITHIN,
-        )
-        .await
-        .and_then(choices);
-        *read = Some((Instant::now(), fresh.clone()));
-        fresh
+    /// The list a session's process read (7b.31): it stands for the rest of the run.
+    pub(super) fn refreshed(&self, models: CodexModels) {
+        *self.live.lock().unwrap_or_else(|e| e.into_inner()) = Some(models);
     }
+
+    /// The newest list a session read this run, else the cache's as it stands now.
+    pub(super) async fn models(&self) -> Result<CodexModels, String> {
+        let live = self.live.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(live) = live {
+            return Ok(live);
+        }
+        let Some(cache) = &self.cache else {
+            return Err("Codex keeps no data folder on this machine.".into());
+        };
+        // A small file, read on the task the caller spawned for the list.
+        match std::fs::read_to_string(cache) {
+            Ok(text) => from_cache(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(
+                "Codex has not listed its models on this machine yet: they show once a Codex \
+                 session has run here, or Codex itself has."
+                    .into(),
+            ),
+            Err(e) => Err(format!("Codex's list of its models could not be read: {e}")),
+        }
+    }
+}
+
+/// `models_cache.json` as Hive reads it: its models only. The file's other fields, its
+/// `identity` among them, are never named, so never read into anything.
+#[derive(Deserialize)]
+struct CacheFile {
+    #[serde(default)]
+    models: Vec<serde_json::Value>,
+}
+
+/// One model in the cache (seen as written by Codex 0.169.0, 2026-11-13).
+#[derive(Deserialize)]
+struct CacheModel {
+    slug: String,
+    #[serde(default, deserialize_with = "hive_protocol::json::or_default")]
+    display_name: String,
+    #[serde(default, deserialize_with = "hive_protocol::json::or_default")]
+    description: String,
+    /// `list` for a model the picker offers; `hide` (or anything else) for one it does not.
+    #[serde(default, deserialize_with = "hive_protocol::json::or_default")]
+    visibility: String,
+    /// Codex's order, lowest first.
+    #[serde(default, deserialize_with = "hive_protocol::json::or_default")]
+    priority: i64,
+    #[serde(default, deserialize_with = "hive_protocol::json::or_default")]
+    supported_reasoning_levels: Vec<CacheLevel>,
+}
+
+#[derive(Deserialize)]
+struct CacheLevel {
+    effort: String,
+}
+
+/// The picker's choices from the cache's text (7b.31): the models it lists, in Codex's order.
+/// The cache names no default and says nothing of the sandbox: both are left unknown. A model
+/// that does not read is said and left out; none listed is a failure.
+pub(super) fn from_cache(text: &str) -> Result<CodexModels, String> {
+    let file: CacheFile = serde_json::from_str(text)
+        .map_err(|e| format!("Codex's list of its models did not read: {e}"))?;
+    let mut unread = 0;
+    let mut models: Vec<CacheModel> = file
+        .models
+        .into_iter()
+        .filter_map(|m| match serde_json::from_value::<CacheModel>(m) {
+            Ok(model) => Some(model),
+            Err(_) => {
+                unread += 1;
+                None
+            }
+        })
+        .filter(|m| m.visibility == "list")
+        .collect();
+    if unread > 0 {
+        eprintln!("hive: {unread} of the models in Codex's cache did not read and are not offered");
+    }
+    if models.is_empty() {
+        return Err("Codex's list of its models holds none Hive can offer.".into());
+    }
+    models.sort_by_key(|m| m.priority);
+    Ok(CodexModels {
+        models: models
+            .into_iter()
+            .map(|m| ModelChoice {
+                label: if m.display_name.is_empty() {
+                    m.slug.clone()
+                } else {
+                    m.display_name
+                },
+                description: (!m.description.is_empty()).then_some(m.description),
+                resolved: Some(m.slug.clone()),
+                value: m.slug,
+                efforts: m
+                    .supported_reasoning_levels
+                    .into_iter()
+                    .map(|l| l.effort)
+                    .collect(),
+            })
+            .collect(),
+        default_model: None,
+        sandbox_ready: None,
+    })
 }
 
 /// The picker's choices from what was read: an entry that did not read is said, never dropped
 /// unseen (none read at all is a failure).
-fn choices(read: hive_protocol::driver::CodexModels) -> Result<CodexModels, String> {
+pub(super) fn choices(read: hive_protocol::driver::CodexModels) -> Result<CodexModels, String> {
     if read.models.is_empty() {
         return Err(if read.unread > 0 {
             format!(
@@ -187,21 +276,69 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_failed_read_is_kept_a_while_and_a_good_one_for_the_run() {
-        let missing = Catalog::new("hive-no-such-codex".into(), Vec::new());
-        let first = missing.models().await;
+    fn cache() -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/codex-0.167.2/cache/models_cache.json");
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn the_cache_lists_the_models_codex_offers_in_its_order() {
+        let read = from_cache(&cache()).unwrap();
+        let values: Vec<&str> = read.models.iter().map(|m| m.value.as_str()).collect();
+        // As c09's model/list gave them: the hidden left out.
+        assert_eq!(values, ["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"]);
+        assert_eq!(read.models[1].label, "GPT-5.6-Terra");
         assert_eq!(
-            first,
-            Err("Codex is not installed (no codex on PATH).".into())
+            read.models[1].efforts,
+            ["low", "medium", "high", "xhigh", "max", "ultra"]
         );
-        let at = missing.read.lock().await.as_ref().unwrap().0;
-        // Asked again at once, the same failure without another start.
-        assert_eq!(missing.models().await, first);
-        assert_eq!(missing.read.lock().await.as_ref().unwrap().0, at);
-        // Past the wait, it reads again.
-        missing.read.lock().await.as_mut().unwrap().0 = Instant::now() - RETRY_AFTER;
-        let _ = missing.models().await;
-        assert!(missing.read.lock().await.as_ref().unwrap().0 > at);
+        assert_eq!(read.models[1].resolved.as_deref(), Some("gpt-5.6-terra"));
+        assert_eq!(read.default_model, None, "the cache names no default");
+        assert_eq!(read.sandbox_ready, None);
+    }
+
+    #[test]
+    fn a_cache_model_that_does_not_read_is_left_out_and_none_is_a_failure() {
+        let text = json!({"models": [
+            {"slug": "b", "visibility": "list", "priority": 2},
+            {"display_name": "no slug", "visibility": "list"},
+            {"slug": "a", "display_name": "A", "visibility": "list", "priority": 1,
+             "supported_reasoning_levels": "not a list"},
+            {"slug": "h", "visibility": "hide", "priority": 0},
+            {"slug": "n", "visibility": "new-kind", "priority": 0}
+        ]})
+        .to_string();
+        let read = from_cache(&text).unwrap();
+        let values: Vec<&str> = read.models.iter().map(|m| m.value.as_str()).collect();
+        assert_eq!(values, ["a", "b"]);
+        assert!(
+            read.models[0].efforts.is_empty(),
+            "a changed shape reads as none"
+        );
+        assert_eq!(read.models[1].label, "b", "no name shows the slug");
+        assert!(from_cache(r#"{"models": []}"#).is_err());
+        assert!(from_cache(r#"{"models": [{"slug": "h", "visibility": "hide"}]}"#).is_err());
+        assert!(from_cache("not json").unwrap_err().contains("did not read"));
+    }
+
+    #[tokio::test]
+    async fn a_list_a_session_read_wins_over_the_cache_and_no_cache_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models_cache.json");
+        let catalog = Catalog::new("codex".into(), Vec::new(), Some(path.clone()));
+        let missing = catalog.models().await.unwrap_err();
+        assert!(missing.contains("has not listed its models"), "{missing}");
+        std::fs::write(&path, cache()).unwrap();
+        assert_eq!(catalog.models().await.unwrap().models.len(), 3);
+        let live = CodexModels {
+            models: Vec::new(),
+            default_model: Some("gpt-6-luna".into()),
+            sandbox_ready: Some(true),
+        };
+        catalog.refreshed(live.clone());
+        assert_eq!(catalog.models().await.unwrap(), live);
+        let none = Catalog::new("codex".into(), Vec::new(), None);
+        assert!(none.models().await.is_err());
     }
 }

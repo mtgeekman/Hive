@@ -98,6 +98,22 @@ pub fn plugin_agents(install: &Path) -> PathBuf {
     install.join("agents")
 }
 
+/// Claude Code's own model catalog (7b.31): `cache/model-catalog/<account>-cc.json`, the newest
+/// when several accounts left one. The `-ccd.json` files beside it are another app's, and a
+/// `tok-` one is a token's, not an account's. Read only, by `model_catalog`.
+pub fn model_catalog(data: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(data.join("cache").join("model-catalog")).ok()?;
+    entries
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.ends_with("-cc.json") && !name.starts_with("tok-")
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
+}
+
 /// The CLI's list of the plugins installed.
 pub fn plugins_file(data: &Path) -> PathBuf {
     data.join("plugins").join("installed_plugins.json")

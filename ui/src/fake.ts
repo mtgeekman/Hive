@@ -9,6 +9,7 @@ import { MODES } from "./chat/live";
 import type {
   CallRecord,
   CodexModels,
+  ModelChoice,
   GitCommit,
   GitCommitDetail,
   GitFile,
@@ -105,6 +106,8 @@ export type Fake = Ipc & {
   calls: string[];
   /** What `codexModels` answers (7b.29): the list, or the reason it could not be read. */
   codex: CodexModels | { failed: string };
+  /** What `claudeModels` answers (7b.31): none by default, as on a machine with no catalog. */
+  claudeCatalog: ModelChoice[] | { failed: string };
   /** What `codexInstalled` answers (7b.30). */
   codexOnMachine: boolean;
   /** Links followed and not yet taken (item 244); `follow` adds one as a later start would. */
@@ -827,10 +830,17 @@ export function createFake(options: FakeOptions = {}): Fake {
     liveStates: live.liveStates,
     warm: live.warm,
     codex: SAMPLE_CODEX,
+    claudeCatalog: { failed: "Claude Code has not written its model catalog on this machine yet." },
     codexOnMachine: true,
     async codexInstalled() {
       fake.calls.push("codexInstalled");
       return fake.codexOnMachine;
+    },
+    async claudeModels() {
+      fake.calls.push("claudeModels");
+      const answer = fake.claudeCatalog;
+      if ("failed" in answer) throw answer.failed;
+      return structuredClone(answer);
     },
     async codexModels() {
       fake.calls.push("codexModels");
@@ -861,6 +871,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     onCloseAsked: live.onCloseAsked,
     onPlanUsage: live.onPlanUsage,
     onCodexUsage: live.onCodexUsage,
+    onCodexModels: live.onCodexModels,
     onContext: live.onContext,
     readContext: live.readContext,
     setRemoteControl: live.setRemoteControl,

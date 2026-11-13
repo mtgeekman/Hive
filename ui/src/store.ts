@@ -31,6 +31,7 @@ import {
   type Choice,
   type CliStatus,
   type CodexModels,
+  type ModelChoice,
   type ContextBreakdown,
   type Focus,
   type Item,
@@ -836,12 +837,20 @@ export type HiveStore = {
   newSession(project: string, cwd: string): string;
   /**
    * Codex's models for the new-session picker's Codex group (7b.29): read once a run, when a new
-   * session's composer or picker takes the focus (`loadCodexModels`); null until then, the reason
-   * when Codex could not list them.
+   * session's composer or picker takes the focus (`loadCodexModels`), from Codex's cache since
+   * 7b.31, and replaced by the list a Codex session's process reads (`onCodexModels`); null until
+   * then, the reason when there is none.
    */
   codexModels: CodexModels | { failed: string } | null;
   /** Reads Codex's models unless they are read or being read; a failure is asked again later. */
   loadCodexModels(): void;
+  /**
+   * Claude's models from Claude Code's model catalog (7b.31): the picker's Claude group until a
+   * session's process names its own. Read once a run (`loadClaudeModels`); null until then, the
+   * reason when there is no catalog to read.
+   */
+  claudeCatalog: ModelChoice[] | { failed: string } | null;
+  loadClaudeModels(): void;
   /**
    * A new Codex session's draft became the thread Codex named (7b.29): its tab, the box's text,
    * the choices made and what was read of it follow to the thread's id.
@@ -1570,6 +1579,10 @@ export const useHive = create<HiveStore>()((set, get) => {
 
   /** A read of Codex's models is under way (7b.29): a second asking waits for it. */
   let codexReading = false;
+  /** A Codex session's process listed the models this run (7b.31), which no read of the cache replaces. */
+  let codexListed = false;
+  /** Claude Code's model catalog was asked for this run (7b.31): once is enough. */
+  let claudeReading = false;
 
   /** Drafts whose warm process of the engine they left is being stopped (7b.29 review 2). */
   const stopping = new Set<string>();
@@ -1931,6 +1944,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     drafts: {},
     choices: {},
     codexModels: null,
+    claudeCatalog: null,
     closeAsked: null,
     facts: {},
     payloads: {},
@@ -2078,6 +2092,12 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onCodexUsage((codexUsage) => {
           pick({ codexUsage });
           set({ codexUsageFresh: true, codexInstalled: true });
+        }),
+        // A Codex session's process read the list (7b.31): it replaces the cache's, and a read
+        // of the cache answered after it does not take it back.
+        ipc().onCodexModels((codexModels) => {
+          codexListed = true;
+          set({ codexModels });
         }),
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
         // An accepted proposal changed a project's notes (Phase 7b.7).
@@ -3054,14 +3074,26 @@ export const useHive = create<HiveStore>()((set, get) => {
       draftTab(project, id, { project, cwd, start: { kind: "new" } });
       return id;
     },
+    loadClaudeModels() {
+      if (claudeReading || get().claudeCatalog !== null) return;
+      claudeReading = true;
+      ipc()
+        .claudeModels()
+        .then((claudeCatalog) => set({ claudeCatalog }))
+        .catch((e: unknown) => set({ claudeCatalog: { failed: errorText(e) } }))
+        .finally(() => {
+          claudeReading = false;
+        });
+    },
+
     loadCodexModels() {
       const had = get().codexModels;
       if (codexReading || (had !== null && !("failed" in had))) return;
       codexReading = true;
       ipc()
         .codexModels()
-        .then((codexModels) => set({ codexModels }))
-        .catch((e: unknown) => set({ codexModels: { failed: errorText(e) } }))
+        .then((codexModels) => codexListed || set({ codexModels }))
+        .catch((e: unknown) => codexListed || set({ codexModels: { failed: errorText(e) } }))
         .finally(() => {
           codexReading = false;
         });

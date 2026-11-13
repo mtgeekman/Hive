@@ -276,72 +276,42 @@ async fn c03_stop_interrupts_a_turn_once_its_reply_streams() {
     run.ends_cleanly().await;
 }
 
-#[tokio::test]
-async fn c09_the_models_come_from_a_short_lived_app_server() {
-    let fixture = fixture("c09-model-list");
-    let env = vec![("FAKE_CODEX_FIXTURE".into(), fixture.into_os_string())];
-    let read = hive_protocol::driver::codex_models(
-        fake_codex().as_os_str(),
-        &env,
-        &std::env::temp_dir(),
-        Duration::from_secs(20),
-    )
-    .await
-    .expect("the models read");
-    let ids: Vec<&str> = read.models.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"]);
-    assert_eq!(read.unread, 0);
-    assert_eq!(read.sandbox.as_deref(), Some("notConfigured"));
-    let default: Vec<&str> = read
-        .models
-        .iter()
-        .filter(|m| m.is_default)
-        .map(|m| m.id.as_str())
-        .collect();
-    assert_eq!(default, ["gpt-6-luna"]);
-    let terra = &read.models[1];
-    assert_eq!(terra.display_name, "GPT-5.6-Terra");
-    assert_eq!(terra.default_reasoning_effort.as_deref(), Some("medium"));
-    let efforts: Vec<&str> = terra
-        .supported_reasoning_efforts
-        .iter()
-        .map(|e| e.reasoning_effort.as_str())
-        .collect();
-    assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max", "ultra"]);
-}
-
-#[tokio::test]
-async fn a_codex_that_will_not_start_says_so() {
-    let read = hive_protocol::driver::codex_models(
-        std::ffi::OsStr::new("hive-no-such-codex"),
-        &[],
-        &std::env::temp_dir(),
-        Duration::from_secs(5),
-    )
-    .await;
-    assert_eq!(
-        read,
-        Err("Codex is not installed (no codex on PATH).".into())
-    );
-}
-
-#[tokio::test]
-async fn a_codex_that_strays_from_the_list_ends_with_its_reason() {
-    // c01 answers initialize, then expects thread/start: model/list is input it never took, so
-    // fake-codex ends (exit 3) and the read says Codex ended before it answered.
-    let env = vec![(
-        "FAKE_CODEX_FIXTURE".into(),
-        fixture("c01-text").into_os_string(),
-    )];
-    let read = hive_protocol::driver::codex_models(
-        fake_codex().as_os_str(),
-        &env,
-        &std::env::temp_dir(),
-        Duration::from_secs(20),
-    )
-    .await;
-    assert_eq!(
-        read,
-        Err("Codex did not list its models: codex ended before it answered.".into())
-    );
+/// c09's and c14's `model/list` answers read as one page of the models a session may run on, the
+/// hidden left out (7b.29; a session's own process asks since 7b.31).
+#[test]
+fn a_model_list_answer_reads_as_its_models() {
+    for probe in ["c09-model-list", "c14-session-models"] {
+        let text = std::fs::read_to_string(fixture(probe)).unwrap();
+        let result = text
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .find_map(|row| {
+                let result = row["msg"].get("result")?;
+                result.get("data").is_some().then(|| result.clone())
+            })
+            .expect("a model/list answer");
+        let (models, unread, next) = hive_protocol::codex::models_page(&result);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"],
+            "{probe}"
+        );
+        assert_eq!((unread, next), (0, None), "{probe}");
+        let default: Vec<&str> = models
+            .iter()
+            .filter(|m| m.is_default)
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(default, ["gpt-6-luna"], "{probe}");
+        let terra = &models[1];
+        assert_eq!(terra.display_name, "GPT-5.6-Terra");
+        assert_eq!(terra.default_reasoning_effort.as_deref(), Some("medium"));
+        let efforts: Vec<&str> = terra
+            .supported_reasoning_efforts
+            .iter()
+            .map(|e| e.reasoning_effort.as_str())
+            .collect();
+        assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max", "ultra"]);
+    }
 }

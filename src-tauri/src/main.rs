@@ -192,6 +192,7 @@ fn main() {
                 commands::search,
                 commands::user_messages,
                 commands::user_messages_matching,
+                commands::claude_models,
                 commands::back_to,
                 commands::tool_calls,
                 commands::tool_call,

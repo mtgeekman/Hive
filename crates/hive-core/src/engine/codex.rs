@@ -75,6 +75,25 @@ pub(super) enum CodexEffect {
         request_id: String,
         message: Value,
     },
+    /// The process read Codex's models and its sandbox's readiness (7b.31): the owner refreshes
+    /// the picker's list with them.
+    Models(super::CodexModels),
+}
+
+/// The most pages of `model/list` a refresh reads; a server that keeps naming another is cut
+/// there.
+const MODEL_PAGES: usize = 10;
+
+/// A refresh of the picker's Codex list under way (7b.31, probe c14): what `model/list` and
+/// `windowsSandbox/readiness` have answered so far.
+#[derive(Default)]
+struct Refresh {
+    read: Option<hive_protocol::driver::CodexModels>,
+    pages: usize,
+    /// `model/list` has answered its last page, or failed (`read` then `None`).
+    listed: bool,
+    /// Readiness has answered: its status, or `None` when Codex gave none.
+    ready: Option<Option<String>>,
 }
 
 /// A call on Hive's tools waiting for its answer (7b.30).
@@ -89,6 +108,10 @@ enum Pending {
     Thread,
     Turn,
     Interrupt,
+    /// A page of `model/list`, for the picker (7b.31).
+    Models,
+    /// `windowsSandbox/readiness`, for the picker (7b.31).
+    Readiness,
 }
 
 /// A card waiting on the user, by its request id.
@@ -143,6 +166,9 @@ pub(super) struct CodexSession {
     /// The turn's answer so far: its newest agent message that is not commentary (7b.30), the
     /// session's last reply once the turn ends, which an agent's caller reads.
     reply: Option<String>,
+    /// Asks Codex's models and readiness once initialized (7b.31; `EngineConfig::codex_refresh`).
+    refresh: bool,
+    refreshing: Option<Refresh>,
 }
 
 impl CodexSession {
@@ -172,6 +198,36 @@ impl CodexSession {
             tool_calls: HashMap::new(),
             withdrawals: HashSet::new(),
             reply: None,
+            refresh: false,
+            refreshing: None,
+        }
+    }
+
+    /// Whether the process asks Codex's models and readiness once initialized (7b.31).
+    pub(super) fn set_refresh(&mut self, refresh: bool) {
+        self.refresh = refresh;
+    }
+
+    /// The refresh's next step once `model/list` or readiness answered: another page, or the
+    /// list for the owner once both have (7b.31). A list that did not read is said, and the
+    /// picker keeps what it had.
+    fn refreshed(&mut self) -> Vec<CodexEffect> {
+        let Some(refresh) = self.refreshing.as_ref() else {
+            return Vec::new();
+        };
+        let (true, Some(ready)) = (refresh.listed, refresh.ready.clone()) else {
+            return Vec::new();
+        };
+        let Some(mut read) = self.refreshing.take().and_then(|r| r.read) else {
+            return Vec::new();
+        };
+        read.sandbox = ready;
+        match super::codex_models::choices(read) {
+            Ok(models) => vec![CodexEffect::Models(models)],
+            Err(why) => {
+                eprintln!("hive: a Codex session's model list did not read: {why}");
+                Vec::new()
+            }
         }
     }
 
@@ -436,6 +492,21 @@ impl CodexSession {
                 }
                 self.initialized = true;
                 let mut effects = vec![CodexEffect::Send(Outbound::initialized())];
+                // Before the thread, as c14 recorded it: the picker's list and the sandbox's
+                // readiness, refreshed by every session's process (7b.31).
+                if self.refresh {
+                    self.refreshing = Some(Refresh {
+                        read: Some(hive_protocol::driver::CodexModels {
+                            models: Vec::new(),
+                            unread: 0,
+                            sandbox: None,
+                        }),
+                        ..Refresh::default()
+                    });
+                    effects
+                        .push(self.request(Pending::Models, |id| Outbound::model_list(id, None)));
+                    effects.push(self.request(Pending::Readiness, Outbound::sandbox_readiness));
+                }
                 match self.begin.clone() {
                     // A new thread waits for its first message (7b.29).
                     Begin::Start => effects.extend(self.start_thread()),
@@ -517,6 +588,54 @@ impl CodexSession {
                     live.changed = true;
                 }
                 Vec::new()
+            }
+            Some(Pending::Models) => {
+                let Some(refresh) = self.refreshing.as_mut() else {
+                    return Vec::new();
+                };
+                refresh.pages += 1;
+                let next = match (result, error) {
+                    (Some(result), None) => {
+                        let (models, unread, next) = hive_protocol::codex::models_page(&result);
+                        if let Some(read) = refresh.read.as_mut() {
+                            read.models.extend(models);
+                            read.unread += unread;
+                        }
+                        next.filter(|_| refresh.pages < MODEL_PAGES)
+                    }
+                    (_, why) => {
+                        eprintln!(
+                            "hive: a Codex session's process did not list its models: {}",
+                            why.unwrap_or_else(|| "it answered with nothing".into())
+                        );
+                        refresh.read = None;
+                        None
+                    }
+                };
+                match next {
+                    Some(cursor) => vec![self.request(Pending::Models, |id| {
+                        Outbound::model_list(id, Some(&cursor))
+                    })],
+                    None => {
+                        if let Some(refresh) = self.refreshing.as_mut() {
+                            refresh.listed = true;
+                        }
+                        self.refreshed()
+                    }
+                }
+            }
+            Some(Pending::Readiness) => {
+                // A Codex that does not answer it (another platform, an older version) says
+                // nothing of its sandbox: the list stands without it.
+                let status = result
+                    .as_ref()
+                    .and_then(|r| r.get("status"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                if let Some(refresh) = self.refreshing.as_mut() {
+                    refresh.ready = Some(status);
+                }
+                self.refreshed()
             }
             None => Vec::new(),
         }

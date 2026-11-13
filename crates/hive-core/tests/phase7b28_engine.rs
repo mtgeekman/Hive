@@ -275,19 +275,34 @@ async fn what_a_codex_session_does_not_take_says_so() {
     engine.end_all().await;
 }
 
-/// 7b.29: the picker's Codex models come from a short-lived app-server's `model/list` (c09).
+/// The picker's Codex models: from a short-lived app-server's `model/list` in 7b.29 (c09); since
+/// 7b.31 from Codex's own cache, so no process starts for them (c09's fixture is never replayed:
+/// a process started would end at once on it, and the list would fail).
 #[tokio::test(flavor = "multi_thread")]
-async fn the_codex_models_are_read_from_the_app_server() {
-    let (engine, _updates) = engine("c09-model-list");
+async fn the_codex_models_are_read_from_codexs_cache() {
+    let deps = std::env::current_exe().unwrap();
+    let dir = deps.parent().unwrap().parent().unwrap();
+    let mut config = EngineConfig::new("claude-is-not-run".into());
+    config.codex_program = dir
+        .join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX))
+        .into_os_string();
+    config.env.push((
+        "FAKE_CODEX_FIXTURE".into(),
+        fixture("c09-model-list").into_os_string(),
+    ));
+    config.codex_models_cache = Some(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/codex-0.167.2/cache/models_cache.json"),
+    );
+    let (engine, _updates) = Engine::start(config);
     let models = engine.codex_models().await.unwrap();
     let values: Vec<&str> = models.models.iter().map(|m| m.value.as_str()).collect();
     assert_eq!(values, ["gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"]);
-    assert_eq!(models.default_model.as_deref(), Some("gpt-6-luna"));
     assert_eq!(models.models[1].label, "GPT-5.6-Terra");
     assert!(models.models[1].efforts.contains(&"ultra".to_owned()));
-    assert_eq!(models.sandbox_ready, Some(false), "recorded notConfigured");
-    // Read once a run: asked again, no second process starts (c09 replays once only, so a
-    // second read would fail).
+    // The cache names neither, until a session's process reads them (7b.31).
+    assert_eq!(models.default_model, None);
+    assert_eq!(models.sandbox_ready, None);
     assert_eq!(engine.codex_models().await.unwrap(), models);
 }
 

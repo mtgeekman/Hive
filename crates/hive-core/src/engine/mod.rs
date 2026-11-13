@@ -115,6 +115,13 @@ pub struct EngineConfig {
     pub host_tools: bool,
     /// `codex` on PATH, or another (fake-codex in tests), for a Codex session (7b.28).
     pub codex_program: OsString,
+    /// Codex's `models_cache.json`, the picker's Codex list until a session reads one (7b.31).
+    pub codex_models_cache: Option<std::path::PathBuf>,
+    /// Each Codex session's process asks `model/list` and `windowsSandbox/readiness` once
+    /// initialized, refreshing the picker (7b.31, probe c14). The shell turns it on; a test on
+    /// fake-codex replaying a probe recorded without them keeps it off, as fake-codex refuses a
+    /// request its recording lacks.
+    pub codex_refresh: bool,
 }
 
 /// The pids `claude agents --json` may list a process of Hive's under, for a check on `session`,
@@ -158,6 +165,8 @@ impl EngineConfig {
             customize: None,
             host_tools: false,
             codex_program: OsString::from("codex"),
+            codex_models_cache: None,
+            codex_refresh: false,
         }
     }
 }
@@ -862,6 +871,9 @@ pub enum Update {
     Usage(PlanUsage),
     /// A Codex process reported the ChatGPT plan's limits (7b.30).
     CodexUsage(CodexUsage),
+    /// A Codex session's process listed Codex's models and its sandbox's readiness (7b.31): the
+    /// picker's Codex list from now on.
+    CodexModels(CodexModels),
     /// An agent started in `folder`, a folder inside its parent's, whose project is `project`
     /// (7b.30, the user's report): the folder's project shows inside that one, as a sub-project,
     /// unless the layout already puts it somewhere.
@@ -1266,6 +1278,7 @@ impl Engine {
         let codex = Arc::new(codex_models::Catalog::new(
             config.codex_program.clone(),
             config.env.clone(),
+            config.codex_models_cache.clone(),
         ));
         tokio::spawn(owner::run(
             config,
@@ -1504,8 +1517,9 @@ impl Engine {
         }
     }
 
-    /// The models a new session may start on in Codex (7b.29), read once a run from a
-    /// short-lived `codex app-server` (`codex_models`).
+    /// The models a new session may start on in Codex (7b.29): since 7b.31 the newest list a
+    /// Codex session's process read this run, else Codex's own cache (`codex_models`). No process
+    /// starts for them.
     pub async fn codex_models(&self) -> Result<CodexModels, String> {
         self.codex.models().await
     }
