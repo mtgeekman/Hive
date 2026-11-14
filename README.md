@@ -100,7 +100,7 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 - Windows, with the WebView2 runtime. Hive is developed on Windows 11, which includes it, and hasn't been tried on Windows 10
 - [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321 and 2.1.322, and shows a banner on any other version
-- For Codex sessions, OpenAI's Codex CLI, installed and logged in (optional). Hive is tested on Codex 0.167.2
+- For Codex sessions, OpenAI's Codex CLI, installed and logged in (optional). Hive is tested on Codex 0.167.2 and 0.169.0
 
 ### Download
 

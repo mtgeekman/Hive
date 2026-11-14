@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The Codex versions Hive is tested against: a fixtures folder for each.
-pub const TESTED: &[&str] = &["0.167.2"];
+pub const TESTED: &[&str] = &["0.167.2", "0.169.0"];
 
 /// The version `codex --version` prints (`codex-cli 0.167.2`), if it reads.
 pub fn version_of(output: &str) -> Option<&str> {
@@ -217,6 +217,22 @@ pub enum ThreadItem {
         /// `false` when the answer said the call failed; `None` before it was answered.
         success: Option<bool>,
     },
+    /// An image Codex's built-in `image_gen` made (Codex 0.169.0, probe c18; a ChatGPT plan
+    /// that offers it). The stream's `imageGeneration` item, a rollout's `Extension` item of kind
+    /// `image_gen.generation`. The picture itself (`result`, base64, a megabyte or more) is not
+    /// kept here: it stays in the line, and in the file Codex saved.
+    ImageGeneration {
+        id: String,
+        status: Option<String>,
+        /// The prompt as Codex rewrote it for the image model.
+        revised_prompt: Option<String>,
+        /// Where Codex saved the image, under its `generated_images` folder.
+        saved_path: Option<String>,
+        /// Whether the line holds the picture (`result` not empty).
+        has_image: bool,
+        /// Why no image came, when one did not.
+        failure: Option<String>,
+    },
     Other {
         kind: String,
         id: Option<String>,
@@ -310,7 +326,8 @@ impl ThreadItem {
             | ThreadItem::FileChange { id, .. }
             | ThreadItem::Reasoning { id, .. }
             | ThreadItem::CollabAgentToolCall { id, .. }
-            | ThreadItem::DynamicToolCall { id, .. } => Some(id),
+            | ThreadItem::DynamicToolCall { id, .. }
+            | ThreadItem::ImageGeneration { id, .. } => Some(id),
             ThreadItem::Other { id, .. } => id.as_deref(),
         }
     }
@@ -420,6 +437,11 @@ impl ThreadItem {
                 },
                 None => other(),
             },
+            // The image is an extension's item in a rollout, its fields camelCase as the
+            // stream's (0.169.0, c18); another extension stays `Other`.
+            "Extension" if s("kind").as_deref() == Some(IMAGE_GEN_KIND) => {
+                image_generation(id_text, raw)
+            }
             _ => other(),
         }
     }
@@ -529,8 +551,37 @@ impl ThreadItem {
                 },
                 None => other(),
             },
+            "imageGeneration" => image_generation(id_text, raw),
             _ => other(),
         }
+    }
+}
+
+/// The rollout `Extension` item kind of a generated image (0.169.0, c18).
+pub const IMAGE_GEN_KIND: &str = "image_gen.generation";
+
+/// A generated image's item, from the stream's or the rollout's fields (both camelCase on
+/// 0.169.0). A field of another shape reads as missing.
+fn image_generation(id: String, raw: &Value) -> ThreadItem {
+    let s = |key: &str| raw.get(key).and_then(Value::as_str).map(str::to_owned);
+    let failure = match raw.get("failure") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(other) => Some(
+            other
+                .get("message")
+                .or_else(|| other.get("type"))
+                .and_then(Value::as_str)
+                .map_or_else(|| other.to_string(), str::to_owned),
+        ),
+    };
+    ThreadItem::ImageGeneration {
+        id,
+        status: s("status"),
+        revised_prompt: s("revisedPrompt"),
+        saved_path: s("savedPath"),
+        has_image: s("result").is_some_and(|r| !r.is_empty()),
+        failure,
     }
 }
 

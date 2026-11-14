@@ -264,9 +264,15 @@ mod tests {
         );
     }
 
+    /// Every tested version's rollouts (7b.32: 0.169.0 joined 0.167.2).
     #[test]
     fn every_recorded_line_reads_and_none_is_unreadable() {
-        for probe in std::fs::read_dir(fixtures()).unwrap() {
+        let probes = crate::codex::TESTED.iter().flat_map(|version| {
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../fixtures/codex-{version}/rollout"));
+            std::fs::read_dir(dir).unwrap()
+        });
+        for probe in probes {
             let dir = probe.unwrap().path();
             for file in std::fs::read_dir(&dir).unwrap() {
                 let file = file.unwrap().path();
@@ -283,7 +289,7 @@ mod tests {
                     if let Line::Item { item, .. } = &entry.line {
                         assert!(
                             !matches!(item, ThreadItem::Other { .. }),
-                            "{}:{}: an item Hive types on 0.167.2 read as Other: {item:?}",
+                            "{}:{}: an item read as Other: {item:?}",
                             file.display(),
                             n + 1
                         );

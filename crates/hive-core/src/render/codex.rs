@@ -413,7 +413,8 @@ fn is_tool(item: &ThreadItem) -> bool {
         ThreadItem::CommandExecution { .. }
         | ThreadItem::FileChange { .. }
         | ThreadItem::CollabAgentToolCall { .. }
-        | ThreadItem::DynamicToolCall { .. } => true,
+        | ThreadItem::DynamicToolCall { .. }
+        | ThreadItem::ImageGeneration { .. } => true,
         ThreadItem::Other { kind, .. } => kind.ends_with("ToolCall"),
         ThreadItem::UserMessage { .. }
         | ThreadItem::AgentMessage { .. }
@@ -629,6 +630,41 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
                     &name,
                     None,
                     &arguments.to_string(),
+                    source(INPUT),
+                    result,
+                    &time,
+                )]),
+            )
+        }
+        // A generated image (0.169.0, c18) as a tool row: the prompt Codex gave the image model
+        // and where it saved the image, or why none came.
+        ThreadItem::ImageGeneration {
+            id,
+            status,
+            revised_prompt,
+            saved_path,
+            failure,
+            ..
+        } => {
+            let done = status.as_deref().is_some_and(|st| st != "in_progress");
+            let result = done.then(|| match (failure, saved_path) {
+                (Some(why), _) => outcome(why, true, source(OUTPUT), None, &time),
+                (None, Some(path)) => outcome(
+                    &format!("Saved to {path}"),
+                    false,
+                    source(OUTPUT),
+                    None,
+                    &time,
+                ),
+                (None, None) => outcome("No image came back.", true, source(OUTPUT), None, &time),
+            });
+            (
+                id,
+                reply(vec![tool(
+                    id.clone(),
+                    "ImageGen",
+                    saved_path.clone(),
+                    revised_prompt.as_deref().unwrap_or_default(),
                     source(INPUT),
                     result,
                     &time,
