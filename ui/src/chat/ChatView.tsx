@@ -123,19 +123,20 @@ function Banner({ session }: { session: string }) {
 /** No agents: a state read before its list (a live state of an older shape) has none. */
 const NO_RUNS: { session: string }[] = [];
 
-/** The ids of the sessions agent tools started, as one string so a selector's answer is stable. */
-const agentIdsOf = (s: ReturnType<typeof useHive.getState>): string =>
-  [...Object.keys(s.settings?.agentParents ?? {}), ...Object.values(s.live).flatMap((l) => (l.agents ?? NO_RUNS).map((a) => a.session))].sort().join("\n");
-
-/** The sessions agent tools started (7b.32): a set made again only when the ids change. */
-let agentsKey = "";
+/**
+ * The sessions agent tools started (7b.32): Hive's record and each live session's own list. Made
+ * again only when either object changes, not at each store update (review finding 3: a turn's
+ * text updates the store many times a second).
+ */
+let agentsFrom: { parents: unknown; live: unknown } = { parents: undefined, live: undefined };
 let agentsSet: ReadonlySet<string> = new Set();
 function agentSessions(s: ReturnType<typeof useHive.getState>): ReadonlySet<string> {
-  const key = agentIdsOf(s);
-  if (key !== agentsKey) {
-    agentsKey = key;
-    agentsSet = new Set(key === "" ? [] : key.split("\n"));
-  }
+  const parents = s.settings?.agentParents;
+  if (parents === agentsFrom.parents && s.live === agentsFrom.live) return agentsSet;
+  const next = new Set([...Object.keys(parents ?? {}), ...Object.values(s.live).flatMap((l) => (l.agents ?? NO_RUNS).map((a) => a.session))]);
+  agentsFrom = { parents, live: s.live };
+  // The same ids keep the same set, so the view does not draw again for nothing.
+  if (next.size !== agentsSet.size || [...next].some((id) => !agentsSet.has(id))) agentsSet = next;
   return agentsSet;
 }
 
