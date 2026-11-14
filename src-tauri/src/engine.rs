@@ -155,17 +155,34 @@ enum Kept {
 }
 
 /// Keeps the plan's usage for the next run's top bar, each in the order it came (7b.3 review RV7).
-async fn keep_usage(hive: Arc<Hive>, mut usages: mpsc::UnboundedReceiver<Kept>) {
+/// Claude's plan's is shown as kept: core merges a report with the last Fable window, and the top
+/// bar shows that one result (7b.32 review finding 6); a report that could not be saved is shown as
+/// it came.
+async fn keep_usage(app: AppHandle, hive: Arc<Hive>, mut usages: mpsc::UnboundedReceiver<Kept>) {
     while let Some(usage) = usages.recv().await {
-        match hive
-            .with_state(move |state| match usage {
-                Kept::Plan(usage) => state.set_plan_usage(usage),
-                Kept::Codex(usage) => state.set_codex_usage(usage),
-            })
-            .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) | Err(e) => eprintln!("hive: {e}"),
+        match usage {
+            Kept::Plan(usage) => {
+                let reported = usage.clone();
+                let shown = match hive
+                    .with_state(move |state| state.set_plan_usage(usage))
+                    .await
+                {
+                    Ok(Ok(kept)) => kept,
+                    Ok(Err(e)) | Err(e) => {
+                        eprintln!("hive: {e}");
+                        reported
+                    }
+                };
+                let _ = app.emit(USAGE_EVENT, &shown);
+            }
+            Kept::Codex(usage) => {
+                if let Ok(Err(e)) | Err(e) = hive
+                    .with_state(move |state| state.set_codex_usage(usage))
+                    .await
+                {
+                    eprintln!("hive: {e}");
+                }
+            }
         }
     }
 }
@@ -179,7 +196,7 @@ pub async fn forward(
     mut updates: mpsc::UnboundedReceiver<Update>,
 ) {
     let (keep, usages) = mpsc::unbounded_channel();
-    tauri::async_runtime::spawn(keep_usage(hive.clone(), usages));
+    tauri::async_runtime::spawn(keep_usage(app.clone(), hive.clone(), usages));
     let mut waiting = 0;
     while let Some(update) = updates.recv().await {
         match update {
@@ -278,9 +295,8 @@ pub async fn forward(
             Update::Preview(call) => {
                 tauri::async_runtime::spawn(crate::preview::run(app.clone(), hive.clone(), *call));
             }
+            // Shown once kept, as core merged it (7b.32 review finding 6).
             Update::Usage(usage) => {
-                let _ = app.emit(USAGE_EVENT, &usage);
-                // This run shows it either way.
                 let _ = keep.send(Kept::Plan(usage));
             }
             Update::AgentFolder { folder, project } => {

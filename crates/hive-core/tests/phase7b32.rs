@@ -51,6 +51,7 @@ fn report(
         five_hour: Some(fable_window(0.1, Some(2_000_000_000))),
         seven_day: Some(fable_window(0.4, Some(2_000_000_000))),
         fable,
+        fable_seen_ms: None,
         seen_ms,
     }
 }
@@ -145,4 +146,67 @@ fn an_agents_parent_is_kept_across_a_restart() {
             .map(String::as_str),
         Some("parent-1")
     );
+}
+
+// 7b.32's code review.
+
+/// Finding 1: a kept Fable window keeps the time it was seen, so the bar can say how old it is.
+#[test]
+fn review_f1_a_kept_fable_window_keeps_when_it_was_seen() {
+    let before = hive_core::engine::PlanUsage {
+        fable_seen_ms: Some(1_000),
+        ..report(Some(fable_window(0.59, Some(1_000_000))), 1_000)
+    };
+    let kept = report(None, 50_000).keeping_fable(Some(&before), 50);
+    assert_eq!(
+        kept.fable_seen_ms,
+        Some(1_000),
+        "the Fable reading's own time"
+    );
+    assert_eq!(kept.seen_ms, 50_000);
+    // A report's own Fable window is as new as the report.
+    let windows: hive_protocol::event::UsageWindows = serde_json::from_value(serde_json::json!({
+        "seven_day_overage_included": {"utilization": 0.5, "resetsAt": 1_000_000}
+    }))
+    .unwrap();
+    assert_eq!(
+        hive_core::engine::PlanUsage::read(&windows, 7_000).fable_seen_ms,
+        Some(7_000)
+    );
+}
+
+/// Finding 8: a Fable window with no reset time is kept a week from when it was seen, not
+/// forever.
+#[test]
+fn review_f8_a_fable_window_with_no_reset_time_is_kept_a_week() {
+    let week_ms = 7 * 86_400 * 1000;
+    let before = hive_core::engine::PlanUsage {
+        fable_seen_ms: Some(1_000),
+        ..report(Some(fable_window(0.59, None)), 1_000)
+    };
+    let within = report(None, 1_000 + week_ms - 1).keeping_fable(Some(&before), 0);
+    assert!(within.fable.is_some());
+    let after = report(None, 1_000 + week_ms + 1).keeping_fable(Some(&before), 0);
+    assert_eq!(after.fable, None);
+}
+
+/// Finding 6: the saved report is the one the UI is shown, merged once in core.
+#[test]
+fn review_f6_saving_a_report_answers_the_merged_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = hive_core::state::State::open_with(
+        hive_core::claude_paths::ClaudeRoot::at(tmp.path().join("claude")),
+        None,
+        &tmp.path().join("Hive"),
+    );
+    let far = 4_000_000_000;
+    let first = hive_core::engine::PlanUsage {
+        fable_seen_ms: Some(1_000),
+        ..report(Some(fable_window(0.59, Some(far))), 1_000)
+    };
+    state.set_plan_usage(first).unwrap();
+    let shown = state.set_plan_usage(report(None, 2_000)).unwrap();
+    assert_eq!(shown.fable, Some(fable_window(0.59, Some(far))));
+    assert_eq!(shown.fable_seen_ms, Some(1_000));
+    assert_eq!(state.settings().plan_usage, Some(shown));
 }

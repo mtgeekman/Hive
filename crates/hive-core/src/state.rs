@@ -613,7 +613,6 @@ impl State {
         Ok(())
     }
 
-    /// Records that `session` runs on local server `id` (item 260), so it resumes there.
     /// Records that `parent` started `agent` through the agent tools (7b.32): the session tabs
     /// leave it out. Recorded once; the same again writes nothing.
     pub fn remember_agent(&mut self, agent: &str, parent: &str) -> Result<(), String> {
@@ -627,6 +626,7 @@ impl State {
         saved.map_err(|e| format!("the agent's session was not recorded: {e}"))
     }
 
+    /// Records that `session` runs on local server `id` (item 260), so it resumes there.
     pub fn remember_local_session(&mut self, session: &str, id: &str) -> Result<(), String> {
         if self
             .settings
@@ -1398,13 +1398,16 @@ impl State {
     }
 
     /// Keeps the plan's usage limits a process reported, newest only, for the next run.
-    pub fn set_plan_usage(&mut self, usage: PlanUsage) -> Result<(), String> {
-        // A report from a session on another model keeps the last Fable window (7b.32).
+    /// Keeps the plan's usage a process reported for the next run, a report from a session on
+    /// another model keeping the last Fable window (7b.32), and answers the report as kept: the
+    /// one the top bar shows (review finding 6: one merge, here).
+    pub fn set_plan_usage(&mut self, usage: PlanUsage) -> Result<PlanUsage, String> {
         let now_s = usage.seen_ms / 1000;
-        let saved = self.settings.change(|s| {
-            s.plan_usage = Some(usage.keeping_fable(s.plan_usage.as_ref(), now_s));
-        });
-        saved.map_err(|e| format!("the plan's usage was not saved: {e}"))
+        let kept = usage.keeping_fable(self.settings().plan_usage.as_ref(), now_s);
+        let saved = self.settings.change(|s| s.plan_usage = Some(kept.clone()));
+        saved
+            .map(|()| kept.clone())
+            .map_err(|e| format!("the plan's usage was not saved: {e}"))
     }
 
     /// Keeps Codex's plan limits a Codex process reported, newest only, for the next run (7b.30).

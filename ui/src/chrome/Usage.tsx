@@ -195,7 +195,18 @@ export function Usage() {
       {usage.fiveHour && <Window name="5h" long="5-hour" window={usage.fiveHour} seenMs={usage.seenMs} current={current} now={now} goal={null} />}
       {usage.sevenDay && <Window name="7d" long="7-day" window={usage.sevenDay} seenMs={usage.seenMs} current={current} now={now} goal={goalNow(usage.sevenDay, goal, now)} />}
       {/* The week's Fable limit, once a session on Fable has reported it (7b.32). */}
-      {usage.fable && <Window name="Fable" long="Fable weekly" window={usage.fable} seenMs={usage.seenMs} current={current} now={now} goal={null} />}
+      {usage.fable && (
+        // As of its own reading, which a later report from another model keeps (review finding 1).
+        <Window
+          name="Fable"
+          long="Fable weekly"
+          window={usage.fable}
+          seenMs={usage.fableSeenMs ?? usage.seenMs}
+          current={fresh && now - (usage.fableSeenMs ?? usage.seenMs) < STALE_MS}
+          now={now}
+          goal={null}
+        />
+      )}
     </span>
   );
 }

@@ -232,6 +232,7 @@ fn the_plans_usage_last_reported_is_kept_for_the_next_run() {
         }),
         seven_day: None,
         fable: None,
+        fable_seen_ms: None,
         seen_ms,
     };
     state.set_plan_usage(usage(0.03, 1)).unwrap();

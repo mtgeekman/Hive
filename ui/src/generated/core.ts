@@ -827,6 +827,11 @@ export type PlanUsage = { fiveHour: UsageWindow | null, sevenDay: UsageWindow | 
  */
 fable?: UsageWindow | null, 
 /**
+ * When the Fable window was read, which a later report keeping it does not change, so the
+ * bar says how old it is (7b.32 review finding 1).
+ */
+fableSeenMs?: number | null, 
+/**
  * When Hive read it, in milliseconds since the Unix epoch.
  */
 seenMs: number, };

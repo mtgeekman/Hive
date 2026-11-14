@@ -1153,6 +1153,11 @@ pub struct PlanUsage {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub fable: Option<UsageWindow>,
+    /// When the Fable window was read, which a later report keeping it does not change, so the
+    /// bar says how old it is (7b.32 review finding 1).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub fable_seen_ms: Option<u64>,
     /// When Hive read it, in milliseconds since the Unix epoch.
     #[serde(default)]
     pub seen_ms: u64,
@@ -1183,18 +1188,32 @@ impl PlanUsage {
             five_hour: window(&windows.five_hour),
             seven_day: window(&windows.seven_day),
             fable: window(&windows.seven_day_overage_included),
+            fable_seen_ms: windows.seven_day_overage_included.map(|_| seen_ms),
             seen_ms,
         }
     }
 
-    /// This report, with `before`'s Fable window when this one has none and that window has not
-    /// started again by `now_s` (seconds since the epoch): a session on another model reports no
-    /// Fable window, which says nothing of the week's Fable use (7b.32).
+    /// This report, with `before`'s Fable window (and when it was seen) when this one has none
+    /// and that window has not started again by `now_s` (seconds since the epoch): a session on
+    /// another model reports no Fable window, which says nothing of the week's Fable use (7b.32).
+    /// A window that names no reset time is kept a week from when it was seen (review finding 8).
     pub fn keeping_fable(mut self, before: Option<&PlanUsage>, now_s: u64) -> Self {
-        if self.fable.is_none() {
-            self.fable = before
-                .and_then(|b| b.fable)
-                .filter(|w| w.resets_at.is_none_or(|at| at > now_s));
+        const WEEK_MS: u64 = 7 * 86_400 * 1000;
+        if self.fable.is_some() {
+            return self;
+        }
+        let Some(before) = before else {
+            return self;
+        };
+        let lasts = before.fable.is_some_and(|w| match w.resets_at {
+            Some(at) => at > now_s,
+            None => before
+                .fable_seen_ms
+                .is_some_and(|seen| self.seen_ms < seen.saturating_add(WEEK_MS)),
+        });
+        if lasts {
+            self.fable = before.fable;
+            self.fable_seen_ms = before.fable_seen_ms;
         }
         self
     }
