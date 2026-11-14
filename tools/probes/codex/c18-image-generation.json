@@ -1,0 +1,11 @@
+{
+  "description": "Codex 0.169.0 (recorded 2026-11-13; not yet a tested version) on a ChatGPT Plus plan: one turn that generates one image with the built-in image_gen tool (7b.32: showing a generated image in the chat). What the stream sends for it (the imageGeneration item, its result or file reference, where the file lands) and what the rollout keeps. On the free plan Codex offers no image_gen (seen 2026-11-13). Default preset (workspace-write); any approval is declined. Spends one image of the plan's allowance.",
+  "steps": [
+    {"kind": "answers", "answers": {"item/commandExecution/requestApproval": {"decision": "decline"}, "item/fileChange/requestApproval": {"decision": "decline"}}},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}, "capabilities": {"experimentalApi": true, "requestAttestation": false}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "model": "gpt-5.6-luna", "effort": "low", "approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}, "input": [{"type": "text", "text": "Use your built-in image generation tool once to make one small, simple image: a flat blue hexagon on a plain white background, no text. Do not copy or move the file, and do nothing else. Then reply in one sentence."}]}},
+    {"kind": "turn", "timeout": 300}
+  ]
+}
