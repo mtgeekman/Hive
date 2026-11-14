@@ -1386,7 +1386,11 @@ impl State {
 
     /// Keeps the plan's usage limits a process reported, newest only, for the next run.
     pub fn set_plan_usage(&mut self, usage: PlanUsage) -> Result<(), String> {
-        let saved = self.settings.change(|s| s.plan_usage = Some(usage));
+        // A report from a session on another model keeps the last Fable window (7b.32).
+        let now_s = usage.seen_ms / 1000;
+        let saved = self.settings.change(|s| {
+            s.plan_usage = Some(usage.keeping_fable(s.plan_usage.as_ref(), now_s));
+        });
         saved.map_err(|e| format!("the plan's usage was not saved: {e}"))
     }
 

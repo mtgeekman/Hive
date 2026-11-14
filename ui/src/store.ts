@@ -1352,7 +1352,12 @@ export const useHive = create<HiveStore>()((set, get) => {
   const goalTold = new Set<string>();
 
   /** Takes the plan's usage a process reported: newer than any kept, and kept for the next run by core. */
-  function takeUsage(usage: PlanUsage) {
+  function takeUsage(reported: PlanUsage) {
+    // A session on another model reports no Fable window, which says nothing of the week's Fable
+    // use: the last one stays until it starts again, as core keeps it (7b.32).
+    const before = get().settings?.planUsage?.fable ?? null;
+    const lasts = before !== null && (before.resetsAt === null || before.resetsAt * 1000 > reported.seenMs);
+    const usage = reported.fable == null && lasts ? { ...reported, fable: before } : reported;
     pick({ planUsage: usage });
     set({ usageFresh: true });
     const notice = goalNotice(usage.sevenDay, get().settings?.usageGoal, Date.now(), goalTold);

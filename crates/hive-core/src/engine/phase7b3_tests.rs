@@ -106,6 +106,7 @@ fn the_plans_usage_is_kept_as_a_share_and_epoch_seconds() {
             utilization: 1.7,
             resets_at: Some(-5),
         }),
+        seven_day_overage_included: None,
     };
     let usage = super::PlanUsage::read(&windows, 1_792_600_000_000);
     let five = usage.five_hour.unwrap();

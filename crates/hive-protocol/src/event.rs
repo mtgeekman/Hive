@@ -444,6 +444,11 @@ pub struct UsageWindows {
     pub five_hour: Option<UsageWindow>,
     #[serde(default, deserialize_with = "crate::json::or_none")]
     pub seven_day: Option<UsageWindow>,
+    /// The week's Fable limit, which Claude Code's `/usage` calls "Current week (Fable)" (7b.32:
+    /// p53, a Fable turn on 2.1.322, matched the user's `/usage` on 2026-11-14). Only a
+    /// process whose turns run on Fable reports it; the Haiku probes never held it.
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub seven_day_overage_included: Option<UsageWindow>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]

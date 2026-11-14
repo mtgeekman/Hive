@@ -1144,6 +1144,12 @@ pub struct PlanUsage {
     pub five_hour: Option<UsageWindow>,
     #[serde(default)]
     pub seven_day: Option<UsageWindow>,
+    /// The week's Fable limit (7b.32; `seven_day_overage_included` in the CLI's line). Only a
+    /// process on Fable reports it, so a report without it keeps the last one while that window
+    /// lasts ([`PlanUsage::keeping_fable`]).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub fable: Option<UsageWindow>,
     /// When Hive read it, in milliseconds since the Unix epoch.
     #[serde(default)]
     pub seen_ms: u64,
@@ -1173,8 +1179,21 @@ impl PlanUsage {
         Self {
             five_hour: window(&windows.five_hour),
             seven_day: window(&windows.seven_day),
+            fable: window(&windows.seven_day_overage_included),
             seen_ms,
         }
+    }
+
+    /// This report, with `before`'s Fable window when this one has none and that window has not
+    /// started again by `now_s` (seconds since the epoch): a session on another model reports no
+    /// Fable window, which says nothing of the week's Fable use (7b.32).
+    pub fn keeping_fable(mut self, before: Option<&PlanUsage>, now_s: u64) -> Self {
+        if self.fable.is_none() {
+            self.fable = before
+                .and_then(|b| b.fable)
+                .filter(|w| w.resets_at.is_none_or(|at| at > now_s));
+        }
+        self
     }
 }
 

@@ -231,6 +231,7 @@ fn the_plans_usage_last_reported_is_kept_for_the_next_run() {
             resets_at: Some(1792635000),
         }),
         seven_day: None,
+        fable: None,
         seen_ms,
     };
     state.set_plan_usage(usage(0.03, 1)).unwrap();

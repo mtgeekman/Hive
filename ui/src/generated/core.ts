@@ -815,6 +815,12 @@ time: string | null, };
 
 export type PlanUsage = { fiveHour: UsageWindow | null, sevenDay: UsageWindow | null, 
 /**
+ * The week's Fable limit (7b.32; `seven_day_overage_included` in the CLI's line). Only a
+ * process on Fable reports it, so a report without it keeps the last one while that window
+ * lasts ([`PlanUsage::keeping_fable`]).
+ */
+fable?: UsageWindow | null, 
+/**
  * When Hive read it, in milliseconds since the Unix epoch.
  */
 seenMs: number, };

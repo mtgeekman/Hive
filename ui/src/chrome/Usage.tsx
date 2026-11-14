@@ -194,6 +194,8 @@ export function Usage() {
     <span className={`chip usage${current ? "" : " stale"}`} onClick={openUsage}>
       {usage.fiveHour && <Window name="5h" long="5-hour" window={usage.fiveHour} seenMs={usage.seenMs} current={current} now={now} goal={null} />}
       {usage.sevenDay && <Window name="7d" long="7-day" window={usage.sevenDay} seenMs={usage.seenMs} current={current} now={now} goal={goalNow(usage.sevenDay, goal, now)} />}
+      {/* The week's Fable limit, once a session on Fable has reported it (7b.32). */}
+      {usage.fable && <Window name="Fable" long="Fable weekly" window={usage.fable} seenMs={usage.seenMs} current={current} now={now} goal={null} />}
     </span>
   );
 }
