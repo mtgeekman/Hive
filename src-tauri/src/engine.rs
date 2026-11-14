@@ -156,8 +156,7 @@ enum Kept {
 
 /// Keeps the plan's usage for the next run's top bar, each in the order it came (7b.3 review RV7).
 /// Claude's plan's is shown as kept: core merges a report with the last Fable window, and the top
-/// bar shows that one result (7b.32 review finding 6); a report that could not be saved is shown as
-/// it came.
+/// bar shows that one result (7b.32 review finding 6), saved or not (re-review RR1).
 async fn keep_usage(app: AppHandle, hive: Arc<Hive>, mut usages: mpsc::UnboundedReceiver<Kept>) {
     while let Some(usage) = usages.recv().await {
         match usage {
@@ -167,8 +166,14 @@ async fn keep_usage(app: AppHandle, hive: Arc<Hive>, mut usages: mpsc::Unbounded
                     .with_state(move |state| state.set_plan_usage(usage))
                     .await
                 {
-                    Ok(Ok(kept)) => kept,
-                    Ok(Err(e)) | Err(e) => {
+                    Ok((kept, saved)) => {
+                        if let Err(e) = saved {
+                            eprintln!("hive: {e}");
+                        }
+                        kept
+                    }
+                    // No state to merge with (Hive is still starting): the report as it came.
+                    Err(e) => {
                         eprintln!("hive: {e}");
                         reported
                     }

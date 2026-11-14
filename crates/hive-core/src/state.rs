@@ -1399,15 +1399,17 @@ impl State {
 
     /// Keeps the plan's usage limits a process reported, newest only, for the next run.
     /// Keeps the plan's usage a process reported for the next run, a report from a session on
-    /// another model keeping the last Fable window (7b.32), and answers the report as kept: the
-    /// one the top bar shows (review finding 6: one merge, here).
-    pub fn set_plan_usage(&mut self, usage: PlanUsage) -> Result<PlanUsage, String> {
+    /// another model keeping the last Fable window (7b.32), and answers the report as kept, the
+    /// one the top bar shows (review finding 6: one merge, here), whether or not it could be
+    /// saved (re-review RR1: the settings hold it this run either way), with the save's result.
+    pub fn set_plan_usage(&mut self, usage: PlanUsage) -> (PlanUsage, Result<(), String>) {
         let now_s = usage.seen_ms / 1000;
         let kept = usage.keeping_fable(self.settings().plan_usage.as_ref(), now_s);
         let saved = self.settings.change(|s| s.plan_usage = Some(kept.clone()));
-        saved
-            .map(|()| kept.clone())
-            .map_err(|e| format!("the plan's usage was not saved: {e}"))
+        (
+            kept,
+            saved.map_err(|e| format!("the plan's usage was not saved: {e}")),
+        )
     }
 
     /// Keeps Codex's plan limits a Codex process reported, newest only, for the next run (7b.30).

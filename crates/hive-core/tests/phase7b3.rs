@@ -235,8 +235,8 @@ fn the_plans_usage_last_reported_is_kept_for_the_next_run() {
         fable_seen_ms: None,
         seen_ms,
     };
-    state.set_plan_usage(usage(0.03, 1)).unwrap();
-    state.set_plan_usage(usage(0.05, 2)).unwrap();
+    state.set_plan_usage(usage(0.03, 1)).1.unwrap();
+    state.set_plan_usage(usage(0.05, 2)).1.unwrap();
     // The zoom set before is kept beside it.
     state.set_timeline_zoom(25).unwrap();
     let again = State::open(root, &dir);

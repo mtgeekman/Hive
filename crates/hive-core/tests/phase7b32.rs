@@ -107,8 +107,9 @@ fn the_saved_report_keeps_the_fable_week_too() {
     let far = 4_000_000_000;
     state
         .set_plan_usage(report(Some(fable_window(0.59, Some(far))), 1_000))
+        .1
         .unwrap();
-    state.set_plan_usage(report(None, 2_000)).unwrap();
+    state.set_plan_usage(report(None, 2_000)).1.unwrap();
     let saved = state.settings().plan_usage.unwrap();
     assert_eq!(saved.seen_ms, 2_000, "the newer report");
     assert_eq!(saved.fable, Some(fable_window(0.59, Some(far))));
@@ -204,9 +205,35 @@ fn review_f6_saving_a_report_answers_the_merged_one() {
         fable_seen_ms: Some(1_000),
         ..report(Some(fable_window(0.59, Some(far))), 1_000)
     };
-    state.set_plan_usage(first).unwrap();
-    let shown = state.set_plan_usage(report(None, 2_000)).unwrap();
+    state.set_plan_usage(first).1.unwrap();
+    let (shown, saved) = state.set_plan_usage(report(None, 2_000));
+    saved.unwrap();
     assert_eq!(shown.fable, Some(fable_window(0.59, Some(far))));
     assert_eq!(shown.fable_seen_ms, Some(1_000));
     assert_eq!(state.settings().plan_usage, Some(shown));
+}
+
+/// Re-review RR1: when the report cannot be saved (here a newer Hive's settings, which this one
+/// never writes), the report shown is still the merged one, the last Fable window kept.
+#[test]
+fn rr1_a_report_that_cannot_be_saved_is_still_merged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Hive");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{"version": 9999}"#).unwrap();
+    let mut state = hive_core::state::State::open_with(
+        hive_core::claude_paths::ClaudeRoot::at(tmp.path().join("claude")),
+        None,
+        &dir,
+    );
+    let far = 4_000_000_000;
+    let first = hive_core::engine::PlanUsage {
+        fable_seen_ms: Some(1_000),
+        ..report(Some(fable_window(0.59, Some(far))), 1_000)
+    };
+    let (_, saved) = state.set_plan_usage(first);
+    assert!(saved.is_err(), "a newer Hive's file is not written");
+    let (shown, saved) = state.set_plan_usage(report(None, 2_000));
+    assert!(saved.is_err());
+    assert_eq!(shown.fable, Some(fable_window(0.59, Some(far))));
 }
