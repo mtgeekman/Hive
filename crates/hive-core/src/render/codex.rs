@@ -835,14 +835,21 @@ pub(crate) fn payload_text(line: &[u8], block: u32, part: Option<u32>) -> Option
         ),
         (ThreadItem::DynamicToolCall { arguments, .. }, INPUT) => Some(arguments.to_string()),
         (ThreadItem::DynamicToolCall { output, .. }, OUTPUT) => Some(output.join("\n")),
+        // As the row's result says it (review finding 2): why it failed, or that none came.
         (
             ThreadItem::ImageGeneration {
                 saved_path,
                 revised_prompt,
+                has_image,
+                failure,
                 ..
             },
             OUTPUT,
-        ) => Some(image_text(saved_path.as_deref(), revised_prompt.as_deref())),
+        ) => Some(match failure {
+            Some(why) => why,
+            None if !has_image => "No image came back.".to_owned(),
+            None => image_text(saved_path.as_deref(), revised_prompt.as_deref()),
+        }),
         (ThreadItem::ImageGeneration { revised_prompt, .. }, INPUT) => revised_prompt,
         (ThreadItem::Other { raw, .. }, INPUT) => Some(raw.to_string()),
         _ => None,

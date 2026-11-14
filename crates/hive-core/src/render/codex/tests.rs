@@ -541,3 +541,31 @@ fn an_images_media_type_is_read_from_its_first_bytes() {
     assert_eq!(image_of(&line("")), None);
     assert_eq!(image_of(b"not json"), None);
 }
+
+/// 7b.32 review finding 2: a failed image's whole result, read again, is why it failed, as its
+/// row says; one that came back empty says so.
+#[test]
+fn review_f2_a_failed_images_whole_result_is_why() {
+    let line = |item: serde_json::Value| {
+        serde_json::json!({"type": "event_msg", "timestamp": "2026-11-14T00:00:00.000Z",
+            "payload": {"type": "item_completed", "thread_id": "t", "turn_id": "u", "item": item}})
+        .to_string()
+        .into_bytes()
+    };
+    let failed = line(
+        serde_json::json!({"type": "Extension", "kind": "image_gen.generation",
+        "id": "img", "status": "failed", "failure": "usage limit reached"}),
+    );
+    assert_eq!(
+        payload_text(&failed, OUTPUT, None).as_deref(),
+        Some("usage limit reached")
+    );
+    let empty = line(
+        serde_json::json!({"type": "Extension", "kind": "image_gen.generation",
+        "id": "img", "status": "completed", "result": ""}),
+    );
+    assert_eq!(
+        payload_text(&empty, OUTPUT, None).as_deref(),
+        Some("No image came back.")
+    );
+}
