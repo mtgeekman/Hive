@@ -51,6 +51,7 @@ fn no_body_field_collides_with_the_tag() {
         }),
         ItemBody::Reply(Reply {
             model: None,
+            context: None,
             blocks: vec![
                 ReplyBlock::Tool(Box::new(ToolCall {
                     id: "t".into(),

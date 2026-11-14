@@ -31,6 +31,18 @@ export function modelOf(items: Item[] | undefined): string | null {
   return null;
 }
 
+/**
+ * The context in use: the newest reply's (7b.32), as the session's facts read theirs. `null` while
+ * no reply has said one (a Codex agent's never do).
+ */
+export function contextOf(items: Item[] | undefined): number | null {
+  for (let i = (items?.length ?? 0) - 1; i >= 0; i--) {
+    const body = items![i]!.body;
+    if (body.kind === "reply" && body.apiError === null && body.context != null) return body.context;
+  }
+  return null;
+}
+
 /** What heads a subagent's rows: the job, not "this session" (item 66). */
 function startOf(job: SideJob): string {
   return job.detail ? `${job.name}: ${job.detail}` : `The start of ${job.name}`;

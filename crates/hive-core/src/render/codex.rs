@@ -477,6 +477,7 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
             model: None,
             blocks,
             api_error: None,
+            context: None,
         })
     };
     let (id, body) = match item {

@@ -30,7 +30,7 @@ pub use search::{SEARCH_HITS_MAX, Search, SearchHit};
 pub const ERROR_CHARS: usize = 200;
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 14;
+pub const RENDER_MODEL_VERSION: u32 = 15;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -129,6 +129,11 @@ pub struct Reply {
     pub blocks: Vec<ReplyBlock>,
     /// Set when the CLI wrote this reply itself to report an API error: the error code.
     pub api_error: Option<String>,
+    /// Tokens in the context the reply was given (its usage's input, cache creation and cache
+    /// read), as the session's facts read theirs; the Active agents bar shows an agent's newest
+    /// (7b.32). `None` when the reply's lines say none, as a Codex reply's do.
+    #[ts(optional = nullable)]
+    pub context: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]

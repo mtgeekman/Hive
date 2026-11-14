@@ -1238,12 +1238,15 @@ impl Transcript {
                     model: None,
                     blocks: Vec::new(),
                     api_error: None,
+                    context: None,
                 };
                 for rec in &recs {
                     if let RecBody::Reply(line) = &rec.body {
                         reply.model = reply
                             .model
                             .or_else(|| line.model.map(|m| self.names.name(m).to_owned()));
+                        // The newest line's, as the facts read the newest reply's.
+                        reply.context = line.context.or(reply.context);
                         reply.api_error = reply.api_error.or_else(|| line.api_error.clone());
                         reply.blocks.extend(
                             line.blocks

@@ -14,8 +14,8 @@ import { AGENTS_RECENT_DEFAULT, type AgentRun, PREVIEW_WIDTH_DEFAULT, type SideJ
 import { processRuns, useHive } from "../store";
 import { AgentsGrip } from "./PreviewGrip";
 import { sideJobs } from "./RightPanel";
-import { clockTime, span, wholeTime } from "./format";
-import { AgentTranscript, modelOf, SkillSheet } from "./Sheet";
+import { clockTime, span, tokens, wholeTime } from "./format";
+import { AgentTranscript, contextOf, modelOf, SkillSheet } from "./Sheet";
 import { Transcript } from "./Transcript";
 
 /**
@@ -75,10 +75,13 @@ const ENDED: Record<string, string> = { done: "Done", failed: "Failed", stopped:
  * The bar over an agent's tab (item 263): its start, how long it has run (ticking while it runs)
  * or ran, and its model, read from the newest reply among its own rows as its sheet's head does.
  */
-export function AgentStatus({ job, rows }: { job: SideJob; rows: string | null }) {
+export function AgentStatus({ job, rows, window = null }: { job: SideJob; rows: string | null; window?: number | null }) {
   const running = job.state === "started";
   const now = useNow(running ? 1_000 : 60_000);
   const model = useHive((s) => (rows ? modelOf(s.sessions[rows]?.items) : null));
+  // The context in use, live as each reply lands (7b.32, the user's choice of 2026-11-14): of the
+  // server's window for an agent on one.
+  const context = useHive((s) => (rows ? contextOf(s.sessions[rows]?.items) : null));
   const started = job.started === null ? null : Date.parse(job.started);
   const until = running ? now : job.ended === null ? null : Date.parse(job.ended);
   const ran = started === null || until === null || Number.isNaN(started) || Number.isNaN(until) ? null : elapsed((until - started) / 1000);
@@ -87,6 +90,7 @@ export function AgentStatus({ job, rows }: { job: SideJob; rows: string | null }
       <span title={job.started ? wholeTime(job.started) : undefined}>Started {clockTime(job.started) ?? "at a time not known"}</span>
       <span>{running ? `Running ${ran ?? ""}`.trim() : `${ENDED[job.state] ?? job.state}${ran ? ` after ${ran}` : ""}`}</span>
       <span>{model ?? "Model not known yet"}</span>
+      {context !== null && <span>{window ? `${tokens(context).replace(/ tokens$/, "")} of ${tokens(window)}` : tokens(context)}</span>}
     </div>
   );
 }
@@ -159,6 +163,13 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
     [history, live, up, now, minutes, closed, runs, servers],
   );
   const shown = jobs.find((job) => job.id === chosen) ?? jobs[0] ?? null;
+  // The context window of the server an agent of Hive's tools runs on (7b.32); none for a subagent
+  // or a Codex agent.
+  const windowOf = (job: SideJob) => {
+    if (job.kind !== "run") return null;
+    const run = runs.find((r) => r.session === job.id);
+    return servers?.find((k) => k.id === run?.model)?.context ?? null;
+  };
   // A tab's body reports the rows its own transcript is kept under, which the bar reads its model
   // from (item 263).
   const [rows, setRows] = useState<string | null>(null);
@@ -189,7 +200,7 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
         </p>
       ) : (
         <>
-          <AgentStatus job={shown} rows={rows} />
+          <AgentStatus job={shown} rows={rows} window={windowOf(shown)} />
           {shown.kind === "run" ? (
             <RunTranscript key={shown.id} session={shown.id} root={root} onRows={onRows} />
           ) : shown.kind === "agent" ? (
