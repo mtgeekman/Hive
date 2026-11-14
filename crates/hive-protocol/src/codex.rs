@@ -580,7 +580,11 @@ fn image_generation(id: String, raw: &Value) -> ThreadItem {
         status: s("status"),
         revised_prompt: s("revisedPrompt"),
         saved_path: s("savedPath"),
-        has_image: s("result").is_some_and(|r| !r.is_empty()),
+        // Looked at where it lies: the picture is a megabyte and more (review finding 9).
+        has_image: raw
+            .get("result")
+            .and_then(Value::as_str)
+            .is_some_and(|r| !r.is_empty()),
         failure,
     }
 }
