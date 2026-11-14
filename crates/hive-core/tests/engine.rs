@@ -260,6 +260,7 @@ impl Rig {
                 | Update::AgentEdit { .. }
                 | Update::Renamed { .. }
                 | Update::LocalSession { .. }
+                | Update::AgentStarted { .. }
                 | Update::CodexUsage(_)
                 | Update::CodexModels(_)
                 | Update::AgentFolder { .. } => {}

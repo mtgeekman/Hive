@@ -61,6 +61,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     localServers: [],
     localSessions: {},
     agentSessions: [],
+    agentParents: {},
   };
   if (read) {
     const settle = fake.settings.bind(fake);

@@ -811,6 +811,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       localServers: [],
       localSessions: {},
       agentSessions: [],
+      agentParents: {},
     },
     fonts: ["Arial", "Cascadia Code", "Segoe UI"],
     preview: { shown: false, project: null, url: null, at: null },

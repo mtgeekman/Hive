@@ -192,6 +192,7 @@ const NO_SETTINGS: Settings = {
   localServers: [],
   localSessions: {},
   agentSessions: [],
+  agentParents: {},
 };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */

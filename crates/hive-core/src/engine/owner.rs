@@ -1368,6 +1368,10 @@ impl Owner {
             session: agent.clone(),
             server: server.id,
         });
+        let _ = self.updates.send(Update::AgentStarted {
+            agent: agent.clone(),
+            parent: parent.to_owned(),
+        });
         Ok(agent)
     }
 
@@ -1528,6 +1532,10 @@ impl Owner {
                 row.session = thread.to_owned();
                 entry.live.changed = true;
             }
+            let _ = self.updates.send(Update::AgentStarted {
+                agent: thread.to_owned(),
+                parent: run.parent.clone(),
+            });
             self.runs.insert(thread.to_owned(), run);
         }
         let Some(start) = self.codex_starts.remove(draft) else {
@@ -2365,6 +2373,41 @@ mod agent_tests {
         let refused = r.answer("c1").unwrap();
         assert!(refused.contains("runs on Codex"), "{refused}");
         r.owner.stop(&agent, Instant::now());
+    }
+
+    /// 7b.32, the user's report (2026-11-14): an agent's start is recorded with its parent, so
+    /// the session tabs leave it out; a Codex agent's under the thread Codex named, not its draft.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agents_start_is_recorded_with_its_parent() {
+        let started = |r: &mut Rig| {
+            let mut seen = Vec::new();
+            while let Ok(update) = r._updates.try_recv() {
+                if let Update::AgentStarted { agent, parent } = update {
+                    seen.push((agent, parent));
+                }
+            }
+            seen
+        };
+        let mut r = rig();
+        r.call_start("s1", r.start(false)).await;
+        let agent = r.agent();
+        assert_eq!(started(&mut r), vec![(agent.clone(), "parent".to_owned())]);
+        r.owner.stop(&agent, Instant::now());
+
+        let mut r = rig_with(Some("c01-text"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        let draft = r.agent();
+        assert!(
+            started(&mut r).is_empty(),
+            "nothing before Codex names the thread"
+        );
+        r.until_answered("s1").await;
+        assert_eq!(
+            started(&mut r),
+            vec![(C01_THREAD.to_owned(), "parent".to_owned())]
+        );
+        assert_ne!(draft, C01_THREAD);
+        r.owner.stop(C01_THREAD, Instant::now());
     }
 
     /// 7b.31 re-review RR-D: a Codex agent whose process cannot start keeps no session of the

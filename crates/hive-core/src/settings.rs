@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 26;
+pub const SETTINGS_VERSION: u32 = 27;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -212,6 +212,11 @@ pub struct Settings {
     /// session id: an agent card's Always allow, as `open_sites` is a site card's.
     #[serde(default)]
     pub agent_sessions: BTreeSet<String>,
+    /// Since version 27 (7b.32, the user's report of 2026-11-14): each session an agent tool
+    /// started, by its id, with the session that started it. The session tabs leave an agent out
+    /// (the user's choice): it is watched from its parent's Active agents pane.
+    #[serde(default)]
+    pub agent_parents: std::collections::BTreeMap<String, String>,
 }
 
 /// Spend limits (item 211), each in millionths of a dollar, `None` for none. Past one the bar says
@@ -602,7 +607,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 26);
+        assert_eq!(SETTINGS_VERSION, 27);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

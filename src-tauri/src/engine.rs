@@ -197,6 +197,18 @@ pub async fn forward(
             Update::Renamed { from, to } => {
                 let _ = app.emit(RENAMED_EVENT, Renamed { from, to });
             }
+            Update::AgentStarted { agent, parent } => {
+                // Saved off the forward: the session tabs leave the agent out (7b.32).
+                let hive = hive.clone();
+                tauri::async_runtime::spawn(async move {
+                    let saved = hive
+                        .with_state(move |state| state.remember_agent(&agent, &parent))
+                        .await;
+                    if let Ok(Err(e)) | Err(e) = saved {
+                        eprintln!("hive: {e}");
+                    }
+                });
+            }
             Update::LocalSession { session, server } => {
                 // An agent on a local server (item 264) is recorded to it, as a session started
                 // from the picker is, so it resumes there; saved off the forward.

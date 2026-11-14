@@ -112,3 +112,37 @@ fn the_saved_report_keeps_the_fable_week_too() {
     assert_eq!(saved.seen_ms, 2_000, "the newer report");
     assert_eq!(saved.fable, Some(fable_window(0.59, Some(far))));
 }
+
+/// The user's report (2026-11-14): an agent's session is kept with its parent across a restart,
+/// so the session tabs leave it out then too; the same record again writes nothing.
+#[test]
+fn an_agents_parent_is_kept_across_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let open = || {
+        hive_core::state::State::open_with(
+            hive_core::claude_paths::ClaudeRoot::at(tmp.path().join("claude")),
+            None,
+            &tmp.path().join("Hive"),
+        )
+    };
+    let mut state = open();
+    assert!(state.settings().agent_parents.is_empty());
+    state.remember_agent("agent-1", "parent-1").unwrap();
+    let file = tmp.path().join("Hive").join("settings.json");
+    let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+    state.remember_agent("agent-1", "parent-1").unwrap();
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().modified().unwrap(),
+        written,
+        "the same record writes nothing"
+    );
+    let again = open();
+    assert_eq!(
+        again
+            .settings()
+            .agent_parents
+            .get("agent-1")
+            .map(String::as_str),
+        Some("parent-1")
+    );
+}

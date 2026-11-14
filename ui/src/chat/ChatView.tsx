@@ -120,6 +120,25 @@ function Banner({ session }: { session: string }) {
   );
 }
 
+/** No agents: a state read before its list (a live state of an older shape) has none. */
+const NO_RUNS: { session: string }[] = [];
+
+/** The ids of the sessions agent tools started, as one string so a selector's answer is stable. */
+const agentIdsOf = (s: ReturnType<typeof useHive.getState>): string =>
+  [...Object.keys(s.settings?.agentParents ?? {}), ...Object.values(s.live).flatMap((l) => (l.agents ?? NO_RUNS).map((a) => a.session))].sort().join("\n");
+
+/** The sessions agent tools started (7b.32): a set made again only when the ids change. */
+let agentsKey = "";
+let agentsSet: ReadonlySet<string> = new Set();
+function agentSessions(s: ReturnType<typeof useHive.getState>): ReadonlySet<string> {
+  const key = agentIdsOf(s);
+  if (key !== agentsKey) {
+    agentsKey = key;
+    agentsSet = new Set(key === "" ? [] : key.split("\n"));
+  }
+  return agentsSet;
+}
+
 export function ChatView() {
   const view = useHive((s) => s.view);
   const overview = useHive((s) => s.overview);
@@ -144,6 +163,9 @@ export function ChatView() {
   const linked = useHive((s) => `${s.notes?.[shownProject]?.link ? "wiki" : ""}${s.notes?.[shownProject]?.repo ? "repo" : ""}`);
   const compact = useCompactHeader(head, actions, `${shownProject}|${linked}`);
   const setActiveAgentsOpen = useHive((s) => s.setActiveAgentsOpen);
+  // The sessions agent tools started, which the session tabs leave out (7b.32, the user's report
+  // of 2026-11-14): Hive's record, for those of earlier runs, and each live session's own list.
+  const agents = useHive(agentSessions);
   const checkWhereabouts = useHive((s) => s.checkWhereabouts);
   const sheet = useHive((s) => s.sheet);
   const now = useNow();
@@ -168,7 +190,8 @@ export function ChatView() {
     ...Object.entries(drafts)
       .filter(([, d]) => d.project === view.project)
       .map(([id, d]) => draftSummary(id, d, now)),
-    ...(tile?.sessions ?? []),
+    // An agent is watched from its parent's Active agents pane; one opened on purpose keeps its tab.
+    ...(tile?.sessions ?? []).filter((s) => s.id === view.session || !agents.has(s.id)),
   ];
   const count = tile?.sessions.length ?? 0;
   const where = [root ?? view.project, facts?.branch, `${count} ${count === 1 ? "session" : "sessions"}`]

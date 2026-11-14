@@ -863,6 +863,9 @@ pub enum Update {
     /// An agent started on a local server (item 264): the shell records it, as a local session
     /// started from the picker is.
     LocalSession { session: String, server: String },
+    /// A session an agent tool started, with the session that started it (7b.32): the shell
+    /// records it, and the session tabs leave it out. A Codex agent's, once Codex named its thread.
+    AgentStarted { agent: String, parent: String },
     /// Text streamed in.
     Text(TextDelta),
     /// The session's transcript has probably grown: read it.

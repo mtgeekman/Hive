@@ -630,7 +630,13 @@ localSessions: { [key in string]: string },
  * Since version 21 (item 264): the sessions whose agent starts go without a card, by
  * session id: an agent card's Always allow, as `open_sites` is a site card's.
  */
-agentSessions: Array<string>, };
+agentSessions: Array<string>, 
+/**
+ * Since version 27 (7b.32, the user's report of 2026-11-14): each session an agent tool
+ * started, by its id, with the session that started it. The session tabs leave an agent out
+ * (the user's choice): it is watched from its parent's Active agents pane.
+ */
+agentParents: { [key in string]: string }, };
 
 export type LocalServer = { 
 /**

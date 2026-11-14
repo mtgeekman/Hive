@@ -614,6 +614,19 @@ impl State {
     }
 
     /// Records that `session` runs on local server `id` (item 260), so it resumes there.
+    /// Records that `parent` started `agent` through the agent tools (7b.32): the session tabs
+    /// leave it out. Recorded once; the same again writes nothing.
+    pub fn remember_agent(&mut self, agent: &str, parent: &str) -> Result<(), String> {
+        let settings = self.settings.settings();
+        if settings.agent_parents.get(agent).map(String::as_str) == Some(parent) {
+            return Ok(());
+        }
+        let saved = self.settings.change(|s| {
+            s.agent_parents.insert(agent.to_owned(), parent.to_owned());
+        });
+        saved.map_err(|e| format!("the agent's session was not recorded: {e}"))
+    }
+
     pub fn remember_local_session(&mut self, session: &str, id: &str) -> Result<(), String> {
         if self
             .settings
