@@ -3,6 +3,8 @@
 // under the project's name and still ran past the edge (measured in the real layout). When the
 // buttons do not fit beside the name, Wiki, Repo, Agent Instructions, Active agents, Git (7b.28), Preview and
 // Focus project go into More; Notes, Commands and Back stay. A wide header shows them all, as before.
+// Since 7b.32 the header runs across the chat and the pane beside it, so a pane no longer
+// narrows it, and More shows only when the window itself is narrow (the user's choice, 2026-11-14).
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useInstructions } from "../chrome/Instructions";

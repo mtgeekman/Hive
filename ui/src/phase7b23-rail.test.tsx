@@ -32,7 +32,8 @@ describe("the terminal under the message box (item 242)", () => {
     expect(children[0]).toBe("rail");
     expect(children.at(-1)).toBe("right-panel");
     const center = view.querySelector(":scope > .chat-center")!;
-    expect([...center.children].map((c) => c.className.split(" ")[0])).toEqual(["chat-row", "terminal-dock"]);
+    // Since 7b.32 the project's header runs across the chat and the pane beside it, over both.
+    expect([...center.children].map((c) => c.className.split(" ")[0])).toEqual(["project-head", "chat-row", "terminal-dock"]);
     expect(center.querySelector(".chat-row > .chat-main .composer-area")).not.toBeNull();
     // One dock, the chat's.
     expect(container.querySelectorAll(".terminal-dock")).toHaveLength(1);

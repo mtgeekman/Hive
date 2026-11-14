@@ -181,50 +181,53 @@ export function ChatView() {
       {/* The rail and the right panel run the window's height; the terminal opens under the
           conversation and the pane beside it (item 242, decided 2026-11-06). */}
       <div className="chat-center">
+        {/* The project's header runs across the chat and the pane beside it, so its buttons fold
+            into More only when the window itself is narrow (7b.32, the user's request of
+            2026-11-14: switching panes through More was clicks the header can save). */}
+        <div className="project-head" ref={setHead}>
+          <span className="project-hex hex" style={colors ? { background: colors.rim } : undefined} aria-hidden="true">
+            <span className="hex" style={colors ? { background: colors.fill } : undefined} />
+          </span>
+          <div className="project-titles">
+            <h1>{tile?.name ?? folderName(view.project)}</h1>
+            <span className="mono project-where">{where}</span>
+          </div>
+          <div className="project-actions" ref={setActions}>
+            <NotesButtons project={view.project} compact={compact} />
+            {compact && <HeaderMore project={view.project} canFocus={tile !== undefined} />}
+            {!compact && (
+              <>
+            <Tip text="The session's subagents, running or lately ended, beside the chat">
+              <button type="button" className="button" aria-pressed={activeAgentsOpen} onClick={() => setActiveAgentsOpen(!activeAgentsOpen)}>
+                Active agents
+              </button>
+            </Tip>
+            <Tip text="The project's git: changes, history, branches and tags, beside the session">
+              <button type="button" className="button" aria-pressed={gitOpen} onClick={() => setGitOpen(!gitOpen)}>
+                Git
+              </button>
+            </Tip>
+            <Tip text="A browser beside the session">
+              <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
+                Preview
+              </button>
+            </Tip>
+            {tile && (
+              <Tip text="This project's sessions and side jobs on one view">
+                <button type="button" className="button" onClick={() => openFocus(view.project)}>
+                  Focus project
+                </button>
+              </Tip>
+            )}
+              </>
+            )}
+            <button type="button" className="button" onClick={back}>
+              {backTo === "focus" ? "Back to Focus" : "Back to the hive"} <kbd>Esc</kbd>
+            </button>
+          </div>
+        </div>
         <div className="chat-row">
           <section className="chat-main" aria-label="Chat">
-            <div className="project-head" ref={setHead}>
-              <span className="project-hex hex" style={colors ? { background: colors.rim } : undefined} aria-hidden="true">
-                <span className="hex" style={colors ? { background: colors.fill } : undefined} />
-              </span>
-              <div className="project-titles">
-                <h1>{tile?.name ?? folderName(view.project)}</h1>
-                <span className="mono project-where">{where}</span>
-              </div>
-              <div className="project-actions" ref={setActions}>
-                <NotesButtons project={view.project} compact={compact} />
-                {compact && <HeaderMore project={view.project} canFocus={tile !== undefined} />}
-                {!compact && (
-                  <>
-                <Tip text="The session's subagents, running or lately ended, beside the chat">
-                  <button type="button" className="button" aria-pressed={activeAgentsOpen} onClick={() => setActiveAgentsOpen(!activeAgentsOpen)}>
-                    Active agents
-                  </button>
-                </Tip>
-                <Tip text="The project's git: changes, history, branches and tags, beside the session">
-                  <button type="button" className="button" aria-pressed={gitOpen} onClick={() => setGitOpen(!gitOpen)}>
-                    Git
-                  </button>
-                </Tip>
-                <Tip text="A browser beside the session">
-                  <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
-                    Preview
-                  </button>
-                </Tip>
-                {tile && (
-                  <Tip text="This project's sessions and side jobs on one view">
-                    <button type="button" className="button" onClick={() => openFocus(view.project)}>
-                      Focus project
-                    </button>
-                  </Tip>
-                )}
-                  </>
-                )}
-                <button type="button" className="button" onClick={back}>
-                  {backTo === "focus" ? "Back to Focus" : "Back to the hive"} <kbd>Esc</kbd>
-                </button>
-              </div>
-            </div>
             {(root || tabs.length > 0) && <Tabs project={view.project} sessions={tabs} current={view.session} root={root} />}
             <GroupTabs project={view.project} current={view.session} />
             <Banner session={view.session} />
