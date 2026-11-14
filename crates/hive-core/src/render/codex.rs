@@ -33,6 +33,8 @@ use super::{
 /// Which of an item's payloads a [`PayloadRef`] names: its input, or its output.
 pub(crate) const INPUT: u32 = 0;
 pub(crate) const OUTPUT: u32 = 1;
+/// A generated image's picture, read from its line (7b.32): the base64 `result`.
+pub(crate) const IMAGE: u32 = 2;
 
 /// A Codex session's model, by line offset.
 #[derive(Default)]
@@ -636,27 +638,41 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
                 )]),
             )
         }
-        // A generated image (0.169.0, c18) as a tool row: the prompt Codex gave the image model
-        // and where it saved the image, or why none came.
+        // A generated image (0.169.0, c18) as a tool row with its picture as a thumbnail (7b.32,
+        // the user's choice of 2026-11-14): where Codex saved it and the prompt it gave the
+        // image model, or why none came. The picture is read from the line when it shows.
         ThreadItem::ImageGeneration {
             id,
             status,
             revised_prompt,
             saved_path,
+            has_image,
             failure,
-            ..
         } => {
             let done = status.as_deref().is_some_and(|st| st != "in_progress");
-            let result = done.then(|| match (failure, saved_path) {
-                (Some(why), _) => outcome(why, true, source(OUTPUT), None, &time),
-                (None, Some(path)) => outcome(
-                    &format!("Saved to {path}"),
-                    false,
-                    source(OUTPUT),
-                    None,
-                    &time,
-                ),
-                (None, None) => outcome("No image came back.", true, source(OUTPUT), None, &time),
+            let result = done.then(|| {
+                let mut result = match failure {
+                    Some(why) => outcome(why, true, source(OUTPUT), None, &time),
+                    None if !has_image => {
+                        outcome("No image came back.", true, source(OUTPUT), None, &time)
+                    }
+                    None => outcome(
+                        &image_text(saved_path.as_deref(), revised_prompt.as_deref()),
+                        false,
+                        source(OUTPUT),
+                        None,
+                        &time,
+                    ),
+                };
+                if *has_image && failure.is_none() {
+                    result.images.push(super::AttachmentRef {
+                        kind: "image".into(),
+                        media_type: Some("image/png".into()),
+                        title: saved_path.as_deref().map(file_name),
+                        source: source(IMAGE),
+                    });
+                }
+                result
             });
             (
                 id,
@@ -818,9 +834,54 @@ pub(crate) fn payload_text(line: &[u8], block: u32, part: Option<u32>) -> Option
         ),
         (ThreadItem::DynamicToolCall { arguments, .. }, INPUT) => Some(arguments.to_string()),
         (ThreadItem::DynamicToolCall { output, .. }, OUTPUT) => Some(output.join("\n")),
+        (
+            ThreadItem::ImageGeneration {
+                saved_path,
+                revised_prompt,
+                ..
+            },
+            OUTPUT,
+        ) => Some(image_text(saved_path.as_deref(), revised_prompt.as_deref())),
+        (ThreadItem::ImageGeneration { revised_prompt, .. }, INPUT) => revised_prompt,
         (ThreadItem::Other { raw, .. }, INPUT) => Some(raw.to_string()),
         _ => None,
     }
+}
+
+/// What a generated image's row says when opened: where Codex saved it, then the prompt it gave
+/// the image model.
+fn image_text(saved_path: Option<&str>, revised_prompt: Option<&str>) -> String {
+    let saved = saved_path.map_or_else(
+        || "Codex named no file for it.".to_owned(),
+        |path| format!("Saved to {path}"),
+    );
+    match revised_prompt {
+        Some(prompt) => format!("{saved}\n\nPrompt Codex used:\n{prompt}"),
+        None => saved,
+    }
+}
+
+/// The last part of a Windows or other path.
+fn file_name(path: &str) -> String {
+    path.rsplit(['\\', '/']).next().unwrap_or(path).to_owned()
+}
+
+/// A generated image's picture as its line holds it (`result`, base64), and its media type from
+/// its first bytes: PNG as Codex writes them (0.169.0, c18), else JPEG or WebP when it is one.
+pub(crate) fn image_of(line: &[u8]) -> Option<(String, String)> {
+    let value: serde_json::Value = serde_json::from_slice(line).ok()?;
+    let item = value
+        .pointer("/payload/item")
+        .or_else(|| value.pointer("/params/item"))?;
+    let base64 = item.get("result")?.as_str().filter(|r| !r.is_empty())?;
+    let media = if base64.starts_with("/9j/") {
+        "image/jpeg"
+    } else if base64.starts_with("UklGR") {
+        "image/webp"
+    } else {
+        "image/png"
+    };
+    Some((media.to_owned(), base64.to_owned()))
 }
 
 /// A file change's whole patch, read from its line again.

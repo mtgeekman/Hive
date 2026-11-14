@@ -267,6 +267,15 @@ impl OpenTranscript {
     pub fn payload(&self, source: PayloadRef) -> io::Result<Payload> {
         if self.model.is_codex() {
             let line = self.bytes_at(source)?;
+            // A generated image's picture, from its line (7b.32).
+            if source.block == crate::render::codex::IMAGE {
+                return crate::render::codex::image_of(&line)
+                    .map(|(media_type, base64)| Payload::Data {
+                        media_type: Some(media_type),
+                        base64,
+                    })
+                    .ok_or_else(|| bad("the item holds no image"));
+            }
             return crate::render::codex::payload_text(&line, source.block, source.part)
                 .map(|text| Payload::Text { text })
                 .ok_or_else(|| bad("the item has no such payload"));

@@ -436,3 +436,108 @@ fn a_prompt_row_holds_just_the_text_sent() {
     };
     assert_eq!(prompt.text, "Reply with the single word ok.");
 }
+
+/// 7b.32 (the user's choice of 2026-11-14): a generated image is an ImageGen tool row whose
+/// result names where Codex saved it and the prompt it used, with the picture as one image the
+/// thumbnail reads from the line (0.169.0, c18).
+#[test]
+fn a_generated_image_is_a_tool_row_with_its_picture() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codex-0.169.0/rollout/c18-image-generation");
+    let path = std::fs::read_dir(dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let open = open(&path);
+    let items = open.model().items();
+    let calls = tools(&items);
+    let image = calls
+        .iter()
+        .find(|c| c.name == "ImageGen")
+        .expect("an ImageGen row");
+    assert!(
+        image
+            .subject
+            .as_deref()
+            .is_some_and(|s| s.ends_with(".png")),
+        "{:?}",
+        image.subject
+    );
+    let result = image.result.as_ref().expect("the image came");
+    assert!(!result.is_error);
+    assert!(
+        result.text.text.starts_with("Saved to "),
+        "{}",
+        result.text.text
+    );
+    assert!(result.text.text.contains("Prompt Codex used:\n"));
+    assert_eq!(result.images.len(), 1);
+    let picture = &result.images[0];
+    assert_eq!(picture.kind, "image");
+    assert_eq!(picture.source.block, IMAGE);
+    assert!(
+        picture
+            .title
+            .as_deref()
+            .is_some_and(|t| t.ends_with(".png") && !t.contains('\\'))
+    );
+    let Payload::Data { media_type, base64 } = open.payload(picture.source).unwrap() else {
+        panic!("the picture is data");
+    };
+    assert_eq!(media_type.as_deref(), Some("image/png"));
+    assert!(base64.starts_with("iVBORw0KGgo"), "a PNG's base64");
+    assert!(base64.len() > 100_000);
+    // The row's input is the prompt, read again whole.
+    let Payload::Text { text } = open.payload(image.input.source).unwrap() else {
+        panic!("the prompt is text");
+    };
+    assert!(text.contains("hexagon"));
+}
+
+/// 7b.32: an image that did not come is a failed row with why, and no picture; one still being
+/// made has no result yet.
+#[test]
+fn an_image_that_failed_or_is_being_made_shows_no_picture() {
+    let item = |status: &str, failure: Option<&str>, has_image: bool| ThreadItem::ImageGeneration {
+        id: "img".into(),
+        status: Some(status.into()),
+        revised_prompt: Some("a hexagon".into()),
+        saved_path: None,
+        has_image,
+        failure: failure.map(str::to_owned),
+    };
+    let result_of = |item: ThreadItem| {
+        let built = item_of(&item, 0, 10, None).expect("a row");
+        let ItemBody::Reply(reply) = built.body else {
+            panic!("a reply")
+        };
+        let ReplyBlock::Tool(call) = reply.blocks.into_iter().next().unwrap() else {
+            panic!("a tool row")
+        };
+        call.result
+    };
+    let failed = result_of(item("failed", Some("usage limit reached"), false)).unwrap();
+    assert!(failed.is_error);
+    assert_eq!(failed.text.text, "usage limit reached");
+    assert!(failed.images.is_empty());
+    let empty = result_of(item("completed", None, false)).unwrap();
+    assert!(empty.is_error);
+    assert!(empty.images.is_empty());
+    assert!(result_of(item("in_progress", None, false)).is_none());
+}
+
+#[test]
+fn an_images_media_type_is_read_from_its_first_bytes() {
+    let line = |result: &str| {
+        serde_json::json!({"payload": {"item": {"type": "Extension", "result": result}}})
+            .to_string()
+            .into_bytes()
+    };
+    assert_eq!(image_of(&line("iVBORw0KGgo")).unwrap().0, "image/png");
+    assert_eq!(image_of(&line("/9j/4AAQ")).unwrap().0, "image/jpeg");
+    assert_eq!(image_of(&line("UklGRlYAAABXRUJQ")).unwrap().0, "image/webp");
+    assert_eq!(image_of(&line("")), None);
+    assert_eq!(image_of(b"not json"), None);
+}
