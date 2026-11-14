@@ -236,4 +236,6 @@ fn rr1_a_report_that_cannot_be_saved_is_still_merged() {
     let (shown, saved) = state.set_plan_usage(report(None, 2_000));
     assert!(saved.is_err());
     assert_eq!(shown.fable, Some(fable_window(0.59, Some(far))));
+    // What is shown is what core holds this run, which the next report merges with.
+    assert_eq!(state.settings().plan_usage, Some(shown));
 }

@@ -172,7 +172,7 @@ async fn keep_usage(app: AppHandle, hive: Arc<Hive>, mut usages: mpsc::Unbounded
                         }
                         kept
                     }
-                    // No state to merge with (Hive is still starting): the report as it came.
+                    // No state to merge with (the startup scan failed): the report as it came.
                     Err(e) => {
                         eprintln!("hive: {e}");
                         reported
