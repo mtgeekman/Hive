@@ -13,6 +13,11 @@ import { findTile } from "./testTiles";
 const initial = useHive.getState();
 let fake: Fake;
 
+// A session of 30 rows, not the fake's 120: the zoom needs a timeline, not a long one. At 120 the
+// first test ran past vitest's 15 s on MiniServer, which runs it about four times slower than
+// here (13.8 s in pipeline #830, over 15 s in #835 and #836; 3.4 s here, 2026-11-13).
+const ITEMS = 30;
+
 beforeEach(() => {
   useHive.setState(initial, true);
 });
@@ -20,12 +25,12 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 async function timeline(saved: number | null = null) {
-  fake = createFake({ now: Date.now() });
+  fake = createFake({ now: Date.now(), items: ITEMS });
   fake.settingsState.timelineZoom = saved;
   setIpc(fake);
   render(<App />);
   fireEvent.click(await findTile("cinder"));
-  await screen.findByText("Reply 119");
+  await screen.findByText("Reply 29");
   fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
   await screen.findByRole("group", { name: "Timeline" });
 }
@@ -37,7 +42,7 @@ const pressed = () =>
     .map((b) => b.textContent);
 
 describe("the timeline's zoom", () => {
-  test("holds as the views switch and the sheet reopens, and is saved", async () => {
+  test("holds as the views switch, and is saved", async () => {
     await timeline();
     expect(pressed()).toEqual(["10 px/s"]);
     fireEvent.click(screen.getByRole("button", { name: "50 px/s" }));
@@ -45,7 +50,12 @@ describe("the timeline's zoom", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Table" }));
     fireEvent.click(screen.getByRole("tab", { name: "Timeline" }));
     expect(pressed()).toEqual(["50 px/s"]);
-    // Closed and opened again.
+  });
+
+  test("holds as the sheet closes and opens again", async () => {
+    await timeline();
+    fireEvent.click(screen.getByRole("button", { name: "50 px/s" }));
+    expect(pressed()).toEqual(["50 px/s"]);
     fireEvent.click(within(screen.getByRole("region", { name: /^Tool calls/ })).getByRole("button", { name: /^Close/ }));
     fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
     await screen.findByRole("group", { name: "Timeline" });
@@ -58,7 +68,7 @@ describe("the timeline's zoom", () => {
   });
 
   test("a zoom picked before the saved settings are read is not undone by them", async () => {
-    fake = createFake({ now: Date.now() });
+    fake = createFake({ now: Date.now(), items: ITEMS });
     let release: () => void = () => undefined;
     const read = fake.settings.bind(fake);
     // The file is read when the read begins; its answer is held back.
@@ -69,7 +79,7 @@ describe("the timeline's zoom", () => {
     setIpc(fake);
     render(<App />);
     fireEvent.click(await findTile("cinder"));
-    await screen.findByText("Reply 119");
+    await screen.findByText("Reply 29");
     fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
     await screen.findByRole("group", { name: "Timeline" });
     fireEvent.click(screen.getByRole("button", { name: "50 px/s" }));
