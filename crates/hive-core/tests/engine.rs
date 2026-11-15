@@ -1171,11 +1171,15 @@ async fn stop_during_a_tool_ends_the_turn_and_the_process_takes_the_next() {
         .send(target.clone(), message("sleep 20 && echo finished"))
         .await
         .unwrap();
-    rig.until("the tool to start", |r| {
+    // The tool's row comes from the transcript and the working turn from the stream's init line,
+    // so either may land first (seen on a loaded CI runner, 2026-11-15): wait for both.
+    rig.until("the tool to start in a working turn", |r| {
         r.tool_calls(session).iter().any(|c| c.name == "Bash")
+            && r.states
+                .get(session)
+                .is_some_and(|s| matches!(s.turn, Turn::Working { .. }))
     })
     .await;
-    assert!(matches!(rig.state(session).turn, Turn::Working { .. }));
     rig.engine.interrupt(session).await.unwrap();
     rig.until("the stopped turn", |r| r.turns(session) == 1)
         .await;
