@@ -24,8 +24,9 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 - **Search the whole session** with `Ctrl+F`, not only the rows on screen, even in transcripts hundreds of megabytes long.
 - **A message sent while Claude works** waits behind the turn, and you can **Edit** it (it comes back to the box), **Cancel** it, or **Send now**, which stops what Claude is doing and answers it at once.
 - **Attachments**: drop or paste files and images on the message box, each image shown as itself. A long paste becomes an attachment you can open again from the conversation.
+- **The project's header** runs across the chat and the pane beside it, so its buttons stay in view; only a narrow window folds them into More.
 - **A time on every message and tool call**, with the date when it isn't today. The list of your own messages in a session has a search box that searches each message's whole text.
-- **Your plan's usage limits** in the top bar, and a breakdown of what fills the context, each list of skills, memory files, MCP tools and agents a click from its whole, with a filter. Past a context size you set, Hive suggests Compact.
+- **Your plan's usage limits** in the top bar, with the week's Fable limit as a third bar once a Fable session reports it, and a breakdown of what fills the context, each list of skills, memory files, MCP tools and agents a click from its whole, with a filter. Past a context size you set, Hive suggests Compact.
 
 ### Questions you can answer properly
 
@@ -54,9 +55,9 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 ### Your own models, and Codex
 
 - **Your own model servers**, added in Settings' Local models: an address, a model id and a context window, with the key kept in the Windows Credential Manager and never in Hive's files, and a Test button. A new session's model picker lists them beside Claude's models. A session on one runs your own `claude` against the server, counts tokens rather than dollars, and offers no Auto mode. Sessions at once caps how many run on a server: an idle one stops to make room, and a start is refused when every one is busy. Show thinking on the Thinking row streams the model's reasoning as it writes.
-- **Codex sessions**, with OpenAI's Codex CLI installed and logged in. The model picker lists Codex's models, read from Codex's own list, and Codex sessions sit in the Hive view beside Claude's, opening from Codex's own files without starting anything. A live one streams, asks on cards for commands, file changes, permissions and questions, stops and resumes, with its model, effort and one of Read only, Default and Full access, which asks you first. Hive's preview and project tools work in new Codex sessions. Codex's plan limits show in the top bar beside Claude's. Codex sessions take text only for now, and count tokens rather than dollars.
+- **Codex sessions**, with OpenAI's Codex CLI installed and logged in. The model picker lists Codex's models, read from Codex's own list, and Codex sessions sit in the Hive view beside Claude's, opening from Codex's own files without starting anything. A live one streams, asks on cards for commands, file changes, permissions and questions, stops and resumes, with its model, effort and one of Read only, Default and Full access, which asks you first. Hive's preview and project tools work in new Codex sessions. Codex's plan limits show in the top bar beside Claude's. An image Codex generates shows in the chat as a row with its picture. Codex sessions take text only for now, and count tokens rather than dollars.
 - **Continue on another model:** a session writes a handoff you can edit, and a new session starts with it on any Claude model, server or Codex model. The prompt it asks with is yours to change in Settings.
-- **Agents on other models:** a session can start an agent on one of your servers or a Codex model, after you allow it on a card the first time, and then watch it, message it, stop it, or compact a local one. Each agent has a tab in Active agents.
+- **Agents on other models:** a session can start an agent on one of your servers or a Codex model, after you allow it on a card the first time, and then watch it, message it, stop it, or compact a local one. Each agent has a tab in Active agents, whose bar shows how much context the agent is using (against the server's window for a local one), and an agent's session stays off the project's session tabs.
 
 ### And also
 
@@ -89,10 +90,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 567 ms | 800 ms |
-| Switching view | 42 ms | 50 ms |
-| Opening a session, to its newest row | 184 ms | 300 ms |
-| Memory with 10 sessions open | 210 MB | 400 MB |
+| Launch to interactive | 564 ms | 800 ms |
+| Switching view | 40 ms | 50 ms |
+| Opening a session, to its newest row | 190 ms | 300 ms |
+| Memory with 10 sessions open | 220 MB | 400 MB |
 
 ## Getting started
 

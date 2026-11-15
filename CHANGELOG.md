@@ -3,6 +3,27 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.13.0 (2026-11-14)
+
+Hive 0.13.0 shows the images Codex makes, how much context each agent is using, and the week's Fable limit, with a project header that keeps its buttons in view.
+
+- **Codex's generated images** show in the chat as a row with the picture, and a failed one says why
+- **Agents' context in use:** each agent's bar in Active agents shows the context it is using as it runs, against the server's window for an agent on one of your own servers
+- **The week's Fable limit** as a third bar in the top bar, beside the 5-hour and 7-day limits, once a session on Fable reports it. A session on another model keeps the last reading, marked with its time, until the week starts again
+- **The project's header** runs across the chat and the pane beside it, so its buttons stay in view; only a narrow window folds them into More
+- **Agents stay off the session tabs:** a session an agent tool started no longer shows as a tab of its own in the project; it stays in Active agents
+- **Codex 0.169.0** is a tested Codex version, beside 0.167.2
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings and notes are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, and Codex sessions need OpenAI's Codex CLI, installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321 and 2.1.322, and shows a banner on any other version. It is tested on Codex 0.167.2 and 0.169.0.
+
 ## 0.12.1 (2026-11-13)
 
 Hive 0.12.1 runs sessions on your own model servers and on OpenAI's Codex, beside Claude Code, and lets a session hand off to another model or start agents on one. It is the first published release of 0.12.0's changes: 0.12.0's build stopped at a test that failed on Linux, which 0.12.1 fixes, so 0.12.0 was never released.
