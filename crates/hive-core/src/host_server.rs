@@ -282,7 +282,8 @@ mod tests {
     fn every_namespace_codex_is_given_fits_its_limit() {
         for namespace in [
             crate::preview_tools::codex_tools(),
-            crate::project_tools::codex_tools(),
+            crate::project_tools::codex_tools(true),
+            crate::project_tools::codex_tools(false),
         ] {
             let description = namespace["description"].as_str().unwrap();
             assert!(

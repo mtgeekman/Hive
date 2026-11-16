@@ -1294,6 +1294,9 @@ enum Command {
     ServeNotes(crate::notes::Shared),
     /// The task lists the window state holds, for the project's task tools (7b.33).
     ServeTasks(crate::tasks::Shared),
+    /// The Settings switch for the task lists (7b.33): a process started from then on is served
+    /// the task tools or not; one running keeps what it started with.
+    TaskLists(bool),
     ServeEditors(crate::claude_md::Editors),
     /// The user's Accept or Decline on a proposal card.
     AnswerProposal {
@@ -1519,6 +1522,11 @@ impl Engine {
     /// the task tools on its project's list.
     pub async fn serve_tasks(&self, tasks: crate::tasks::Shared) -> Result<(), String> {
         self.call(Command::ServeTasks(tasks)).await
+    }
+
+    /// The Settings switch for the task lists (7b.33).
+    pub async fn task_lists(&self, on: bool) -> Result<(), String> {
+        self.call(Command::TaskLists(on)).await
     }
 
     /// The user's word on a proposal card. Accepted, the change is written, unless what it

@@ -589,7 +589,7 @@ mod tools {
                 .unwrap()
                 .contains("hive-project")
         );
-        codex.set_tools(vec![crate::project_tools::codex_tools()]);
+        codex.set_tools(vec![crate::project_tools::codex_tools(true)]);
         let (server, request_id, message) =
             tool_effect(codex.on_message(&mut live, parse(&other), Instant::now()));
         let refused = answer_of(&live.host_message(&server, &request_id, &message));

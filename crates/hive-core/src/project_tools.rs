@@ -26,8 +26,10 @@ use crate::skills::{SKILL_MD, SkillCall, SkillFile, SkillScope};
 /// The server's name: its tools are `mcp__hive-project__<tool>`.
 pub const SERVER: &str = "hive-project";
 
-/// What the server tells the model about itself (MCP's `instructions`).
-const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps on this \
+/// What the server tells the model about itself, the task tools aside.
+macro_rules! instructions_base {
+    () => {
+        "These tools read and change the notes the user keeps on this \
     project in Hive: Markdown about where the project stands, a link to the project's main wiki \
     page, and the commands that matter for the project, which the user runs in the project's \
     terminal (PowerShell by default, or another shell found) from Hive. Reading needs nothing. A change is a proposal: the user sees \
@@ -41,12 +43,24 @@ const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps
     tools do the same for the files of the user's skills, each global, this project's or a \
     plugin's: list_skills names them, and a plugin's are read-only. The agent tools start an \
     agent on another model the user keeps (list_agent_models), as a session of its own the user \
-    sees in Hive: the first start in a session asks the user on a card. The task tools work on \
+    sees in Hive: the first start in a session asks the user on a card."
+    };
+}
+
+/// What the server tells the model about itself (MCP's `instructions`).
+const INSTRUCTIONS: &str = concat!(
+    instructions_base!(),
+    " The task tools work on \
     the project's task list, the queue of what is next, in phases and items: a change there \
     takes effect at once, with no card, and the user sees your session as its author. Read the \
     working slice (read_tasks) when asked what is next; mark an item active when you start it \
     and done when it is finished; add an item when the user asks, or to park work found along \
-    the way, as planned and never as active.";
+    the way, as planned and never as active."
+);
+
+/// What the server says of itself while the task lists are off (7b.33): no word of the task
+/// tools, which it does not list.
+const INSTRUCTIONS_NO_TASKS: &str = instructions_base!();
 
 /// What Codex is told of the server (7b.30): the instructions are past Codex's limit
 /// ([`host_server::CODEX_DESCRIPTION_MAX`]), and say a session holds both CLAUDE.md files from
@@ -162,14 +176,54 @@ const PROJECT: Server<ProjectTool> = Server {
     read: tool,
 };
 
+/// The server while the task lists are off (7b.33, the Settings switch): no task tools.
+const PROJECT_NO_TASKS: Server<ProjectTool> = Server {
+    name: SERVER,
+    instructions: INSTRUCTIONS_NO_TASKS,
+    tools: tools_without_tasks,
+    read: tool_without_tasks,
+};
+
 /// Reads one message from the CLI.
 pub fn handle(message: &Value) -> Handled {
     host_server::handle(message, &PROJECT)
 }
 
+/// Reads one message from the CLI, the task tools served only when `tasks` (7b.33).
+pub fn handle_with(message: &Value, tasks: bool) -> Handled {
+    if tasks {
+        handle(message)
+    } else {
+        host_server::handle(message, &PROJECT_NO_TASKS)
+    }
+}
+
+fn tools_without_tasks() -> Value {
+    let mut all = tools();
+    if let Some(list) = all.as_array_mut() {
+        list.retain(|t| {
+            !t["name"]
+                .as_str()
+                .is_some_and(|n| crate::tasks::TOOLS.contains(&n))
+        });
+    }
+    all
+}
+
+/// A task tool's name is no tool while the task lists are off.
+fn tool_without_tasks(name: &str, args: &Value) -> Result<ProjectTool, String> {
+    if crate::tasks::TOOLS.contains(&name) {
+        return Err(format!(
+            "{name} is not served: the task lists are off in Hive's Settings."
+        ));
+    }
+    tool(name, args)
+}
+
 /// The server's tools as a Codex session takes them, one `dynamicTools` namespace (7b.30).
-pub fn codex_tools() -> Value {
-    host_server::codex_namespace(&PROJECT, CODEX_INSTRUCTIONS)
+pub fn codex_tools(tasks: bool) -> Value {
+    let server = if tasks { &PROJECT } else { &PROJECT_NO_TASKS };
+    host_server::codex_namespace(server, CODEX_INSTRUCTIONS)
 }
 
 /// Reads a call's arguments, or says what is wrong with them. A proposal is checked as the notes

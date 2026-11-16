@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 27;
+pub const SETTINGS_VERSION: u32 = 28;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -217,6 +217,10 @@ pub struct Settings {
     /// (the user's choice): it is watched from its parent's Active agents pane.
     #[serde(default)]
     pub agent_parents: std::collections::BTreeMap<String, String>,
+    /// Since version 28 (7b.33, the user's request of 2026-11-16): the project task lists, the
+    /// Tasks button and pane and a session's task tools. Off until the user turns it on.
+    #[serde(default)]
+    pub task_lists: bool,
 }
 
 /// Spend limits (item 211), each in millionths of a dollar, `None` for none. Past one the bar says
@@ -607,7 +611,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 27);
+        assert_eq!(SETTINGS_VERSION, 28);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

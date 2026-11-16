@@ -140,6 +140,8 @@ struct Owner {
     notes: Option<notes::Shared>,
     /// The task lists the window state holds, served with the project's tools (7b.33).
     tasks: Option<crate::tasks::Shared>,
+    /// The Settings switch for the task lists (7b.33): off, a process starts with no task tools.
+    task_lists: bool,
     editors: Option<crate::claude_md::Editors>,
     /// The local servers agents run on, as Settings keeps them (item 264).
     local_servers: Vec<crate::local::LocalServer>,
@@ -225,6 +227,7 @@ impl Owner {
             subscription: false,
             notes: None,
             tasks: None,
+            task_lists: false,
             editors: None,
             local_servers: Vec::new(),
             agent_sessions: BTreeSet::new(),
@@ -339,6 +342,10 @@ impl Owner {
             }
             Command::ServeTasks(store) => {
                 self.tasks = Some(store);
+                Ok(())
+            }
+            Command::TaskLists(on) => {
+                self.task_lists = on;
                 Ok(())
             }
             Command::ServeEditors(editors) => {
@@ -787,7 +794,7 @@ impl Owner {
         entry.live.state.agent_of = entry.target.agent_of.clone();
         // The project's tools are served on the project's notes, once the store is here.
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
-        entry.live.tasks = self.tasks.clone();
+        entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -830,7 +837,7 @@ impl Owner {
         entry.live.is_agent = entry.target.agent_of.is_some();
         entry.live.state.agent_of = entry.target.agent_of.clone();
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
-        entry.live.tasks = self.tasks.clone();
+        entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -839,7 +846,9 @@ impl Owner {
         if hosted(self.config.host_tools, &entry.target) && !entry.live.is_agent {
             tools.push(crate::preview_tools::codex_tools());
             if entry.live.notes_at.is_some() {
-                tools.push(crate::project_tools::codex_tools());
+                tools.push(crate::project_tools::codex_tools(
+                    entry.live.tasks.is_some(),
+                ));
             }
         }
         let effects = match entry.codex.as_mut() {

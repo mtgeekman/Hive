@@ -652,7 +652,12 @@ agentSessions: Array<string>,
  * started, by its id, with the session that started it. The session tabs leave an agent out
  * (the user's choice): it is watched from its parent's Active agents pane.
  */
-agentParents: { [key in string]: string }, };
+agentParents: { [key in string]: string }, 
+/**
+ * Since version 28 (7b.33, the user's request of 2026-11-16): the project task lists, the
+ * Tasks button and pane and a session's task tools. Off until the user turns it on.
+ */
+taskLists: boolean, };
 
 export type LocalServer = { 
 /**
@@ -804,7 +809,7 @@ export type UserChange = { "kind": "addPhase", name: string, status: Status, pos
 /**
  * The new note; empty clears it, and none keeps it.
  */
-note?: string, phase?: string, position?: number, };
+note?: string, phase?: string, position?: number, } | { "kind": "deleteTask", task: string, } | { "kind": "deletePhase", phase: string, };
 
 export type ProjectCommand = { name: string, command: string, description: string, 
 /**

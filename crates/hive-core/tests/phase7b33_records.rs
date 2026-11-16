@@ -87,3 +87,14 @@ fn a_startup_with_nothing_to_drop_writes_nothing() {
     let _again = open(&tmp);
     assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), written);
 }
+
+/// 7b.33: the task lists are off until the user turns them on, and the switch is kept.
+#[test]
+fn the_task_lists_are_off_until_turned_on_and_the_switch_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = open(&tmp);
+    assert!(!state.settings().task_lists);
+    assert!(state.set_task_lists(true).unwrap().task_lists);
+    drop(state);
+    assert!(open(&tmp).settings().task_lists);
+}

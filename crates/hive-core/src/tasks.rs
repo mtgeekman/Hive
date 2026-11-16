@@ -2,10 +2,12 @@
 //! 2026-11-16, the wiki's `enhancements/task-list`): a queue of what is next, in phases and their
 //! items, two levels and no deeper. The user changes it in a pane beside the chat; a session's
 //! agent reads and changes it through the project tools, at once and with no card. Every record
-//! says who added it and who changed it last. Nothing is removed: delete means dropped.
+//! says who added it and who changed it last.
 //!
 //! It is one of Hive's own files (`tasks.json` beside the notes), loaded through `versioned` and
-//! written through `layout::write_whole`, so it needs no pillar 1 exception. Every change goes
+//! written through `layout::write_whole`, so it needs no pillar 1 exception. A session's tools
+//! never remove anything: delete is the user's alone, from the pane (decided 2026-11-16), and
+//! the session's word for giving up an item is dropped. Every change goes
 //! through the one store under its lock, item by item, so two sessions changing different items
 //! never overwrite each other.
 
@@ -387,6 +389,31 @@ impl TasksStore {
         })
     }
 
+    /// Removes item `id` for good: the user's act alone (decided 2026-11-16).
+    pub fn delete_task(&mut self, project: &str, id: &str) -> Result<TaskList, String> {
+        self.change(project, |_, list| {
+            let (p, i) = list.find_task(id)?;
+            list.phases[p].items.remove(i);
+            Ok(())
+        })
+        .map(|((), list)| list)
+    }
+
+    /// Removes phase `id` and every item in it for good: the user's act alone, which the pane asks
+    /// first when the phase holds items (decided 2026-11-16).
+    pub fn delete_phase(&mut self, project: &str, id: &str) -> Result<TaskList, String> {
+        self.change(project, |_, list| {
+            let at = list
+                .phases
+                .iter()
+                .position(|p| p.id == id)
+                .ok_or_else(|| format!("no phase {id:?} in this project's task list"))?;
+            list.phases.remove(at);
+            Ok(())
+        })
+        .map(|((), list)| list)
+    }
+
     pub fn update_task(
         &mut self,
         project: &str,
@@ -737,6 +764,50 @@ mod tests {
     }
 
     #[test]
+    fn the_user_deletes_an_item_or_a_phase_with_its_items_for_good() {
+        let (tmp, mut s) = store();
+        let (one, _) = s.add_phase(P, "One", Status::Active, None, user()).unwrap();
+        let (two, _) = s
+            .add_phase(P, "Two", Status::Planned, None, user())
+            .unwrap();
+        let (a, _) = s
+            .add_task(P, &one.id, "A", Status::Planned, None, None, user())
+            .unwrap();
+        s.add_task(P, &one.id, "B", Status::Planned, None, None, user())
+            .unwrap();
+        s.add_task(P, &two.id, "C", Status::Planned, None, None, user())
+            .unwrap();
+        let list = s.delete_task(P, &a.id).unwrap();
+        let titles: Vec<&str> = list.phases[0]
+            .items
+            .iter()
+            .map(|t| t.title.as_str())
+            .collect();
+        assert_eq!(titles, ["B"]);
+        let list = s.delete_phase(P, &two.id).unwrap();
+        assert_eq!(list.phases.len(), 1);
+        assert!(s.delete_task(P, &a.id).is_err(), "gone");
+        assert!(s.delete_phase(P, &two.id).is_err(), "gone");
+        let (again, _) = TasksStore::load(tmp.path());
+        assert_eq!(again.get(P), list, "and so on disk");
+        // The last phase deleted leaves no list.
+        s.delete_phase(P, &one.id).unwrap();
+        assert!(s.get(P).phases.is_empty());
+    }
+
+    #[test]
+    fn a_sessions_calls_have_no_delete() {
+        for name in ["delete_task", "delete_phase", "remove_task"] {
+            assert!(read_call(name, &serde_json::json!({})).is_none(), "{name}");
+        }
+        assert!(
+            !tools()
+                .iter()
+                .any(|t| t["name"].as_str().is_some_and(|n| n.contains("delete")))
+        );
+    }
+
+    #[test]
     fn a_newer_hives_file_is_read_and_never_written() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -1035,6 +1106,10 @@ pub enum UserChange {
         #[ts(optional)]
         position: Option<usize>,
     },
+    /// Removes an item for good.
+    DeleteTask { task: String },
+    /// Removes a phase and its items for good.
+    DeletePhase { phase: String },
 }
 
 /// Runs the user's change on `project`'s list: the list after it.
@@ -1102,6 +1177,8 @@ pub fn apply_user(
             };
             store.update_task(project, &task, change, stamp)?.1
         }
+        UserChange::DeleteTask { task } => store.delete_task(project, &task)?,
+        UserChange::DeletePhase { phase } => store.delete_phase(project, &phase)?,
     })
 }
 

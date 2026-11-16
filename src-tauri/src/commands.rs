@@ -1360,6 +1360,16 @@ pub async fn set_optimize_prompt(
         .await?
 }
 
+/// Turns the task lists on or off (7b.33), kept across restarts; the engine holds it at once, for
+/// the processes that start from now on.
+#[tauri::command]
+pub async fn set_task_lists(hive: Hold<'_>, on: bool) -> Result<Settings, String> {
+    let _both = hive.both_copies().await;
+    let saved = hive.with_state(move |state| state.set_task_lists(on)).await;
+    hive.engine().task_lists(on).await?;
+    saved?
+}
+
 /// Turns the artifacts switch on or off, kept across restarts; the engine holds it at once, for
 /// the processes that start from now on. The change holds for this run even when the file cannot
 /// be written, which the error says.

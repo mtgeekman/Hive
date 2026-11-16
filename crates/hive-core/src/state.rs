@@ -64,6 +64,7 @@ pub struct ForEngine {
     artifacts: bool,
     notes: notes::Shared,
     tasks: crate::tasks::Shared,
+    task_lists: bool,
     editors: crate::claude_md::Editors,
 }
 
@@ -99,6 +100,11 @@ impl ForEngine {
         if let Err(e) = engine.serve_notes(self.notes).await {
             problems.push(format!(
                 "the notes were not given to the engine, so no project tools: {e}"
+            ));
+        }
+        if let Err(e) = engine.task_lists(self.task_lists).await {
+            problems.push(format!(
+                "the task lists' switch was not given to the engine: {e}"
             ));
         }
         if let Err(e) = engine.serve_tasks(self.tasks).await {
@@ -1097,6 +1103,7 @@ impl State {
             artifacts: settings.artifacts,
             notes: self.notes_store(),
             tasks: self.tasks.clone(),
+            task_lists: settings.task_lists,
             editors: self.editors.clone(),
         }
     }
@@ -1200,6 +1207,14 @@ impl State {
 
     /// Turns on or off whether a session's process, when it next starts, may publish artifacts
     /// (Phase 7b.10, item 62). The change holds for this run even when the file cannot be written.
+    /// Turns the task lists on or off (7b.33): the Tasks button and pane, and a session's task
+    /// tools from its process's next start. The lists stay in their file either way.
+    pub fn set_task_lists(&mut self, on: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.task_lists = on);
+        saved.map_err(|e| format!("the switch holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     pub fn set_artifacts(&mut self, on: bool) -> Result<Settings, String> {
         let saved = self.settings.change(|s| s.artifacts = on);
         saved.map_err(|e| format!("the switch holds until Hive closes, but was not saved: {e}"))?;

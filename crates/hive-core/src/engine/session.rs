@@ -1147,7 +1147,7 @@ impl LiveSession {
     /// told so.
     fn project_message(&mut self, request_id: &str, message: &Value) -> Vec<Effect> {
         let reply = |value: Value| Effect::Send(Outbound::Answer(Answer::mcp(request_id, value)));
-        let (id, tool) = match project_tools::handle(message) {
+        let (id, tool) = match project_tools::handle_with(message, self.tasks.is_some()) {
             project_tools::Handled::Reply(value) => return vec![reply(value)],
             project_tools::Handled::Cancelled { reply: value, id } => {
                 // A wait the owner holds for an agent call goes too (review finding 4).

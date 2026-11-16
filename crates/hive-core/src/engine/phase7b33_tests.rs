@@ -156,7 +156,64 @@ fn with_no_task_lists_served_a_task_call_says_so() {
     let (_dir, mut s, _) = session(false);
     let read = s.on_event(call("c1", 2, "read_tasks", json!({})), Instant::now());
     let (text, error) = reply(&read);
-    assert!(error && text.contains("no task list"), "{text}");
+    assert!(error && text.contains("the task lists are off"), "{text}");
+}
+
+/// The Settings switch off (7b.33, off by default): the server neither lists the task tools nor
+/// says a word of them, and lists them again once it is on.
+#[test]
+fn with_the_task_lists_off_the_server_lists_no_task_tools() {
+    let names = |s: &mut LiveSession| -> Vec<String> {
+        let list = s.on_event(
+            parse(
+                &json!({"type": "control_request", "request_id": "l1",
+                        "request": {"subtype": "mcp_message", "server_name": SERVER, "message":
+                            {"method": "tools/list", "jsonrpc": "2.0", "id": 9}}})
+                .to_string(),
+            ),
+            Instant::now(),
+        );
+        let reply = list
+            .iter()
+            .find_map(|e| match e {
+                Effect::Send(Outbound::Answer(Answer {
+                    body: AnswerBody::Mcp(reply),
+                    ..
+                })) => Some(reply.clone()),
+                _ => None,
+            })
+            .unwrap();
+        reply["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (_dir, mut off, _) = session(false);
+    let listed = names(&mut off);
+    assert!(listed.contains(&"read_notes".to_owned()));
+    assert!(
+        !listed
+            .iter()
+            .any(|n| crate::tasks::TOOLS.contains(&n.as_str())),
+        "{listed:?}"
+    );
+    let (_dir, mut on, _) = session(true);
+    let listed = names(&mut on);
+    assert!(
+        crate::tasks::TOOLS
+            .iter()
+            .all(|t| listed.contains(&(*t).to_owned()))
+    );
+    // Codex is told the same.
+    let codex = crate::project_tools::codex_tools(false).to_string();
+    assert!(
+        !codex.contains("read_tasks")
+            && crate::project_tools::codex_tools(true)
+                .to_string()
+                .contains("read_tasks")
+    );
 }
 
 #[test]

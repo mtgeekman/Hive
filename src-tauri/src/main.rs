@@ -187,6 +187,7 @@ fn main() {
                 commands::tasks,
                 commands::task_counts,
                 commands::change_tasks,
+                commands::set_task_lists,
                 commands::set_repo,
                 commands::repo_suggestion,
                 commands::set_commands,
