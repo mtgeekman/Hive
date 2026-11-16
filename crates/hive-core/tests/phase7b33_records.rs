@@ -1,0 +1,89 @@
+//! Phase 7b.33 (deferred/phase-07b32 and phase-07b26): Hive's records of which sessions are agents
+//! (`agent_parents`, 7b.32) and which run on a local server (`local_sessions`, 7b.26) grew with
+//! every session and were never pruned. At startup, before any process runs (so no agent is
+//! mid-start with no transcript yet), a record whose session is no longer on disk is dropped.
+
+use std::fs;
+
+use hive_core::claude_paths::ClaudeRoot;
+use hive_core::state::State;
+use serde_json::json;
+
+const FOLDER: &str = "E--rig";
+
+fn transcript(tmp: &tempfile::TempDir, session: &str) {
+    let lines = [
+        json!({"type": "user", "uuid": format!("p-{session}"), "parentUuid": null, "isSidechain": false,
+               "cwd": "E:\\rig", "timestamp": "2026-11-16T10:00:00.000Z",
+               "message": {"role": "user", "content": format!("hi from {session}")}}),
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let dir = tmp.path().join("claude").join("projects").join(FOLDER);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(format!("{session}.jsonl")), text).unwrap();
+}
+
+fn open(tmp: &tempfile::TempDir) -> State {
+    State::open_with(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        None,
+        &tmp.path().join("Hive"),
+    )
+}
+
+#[test]
+fn records_of_sessions_no_longer_on_disk_go_at_startup() {
+    let tmp = tempfile::tempdir().unwrap();
+    for session in ["parent", "agent-kept", "local-kept"] {
+        transcript(&tmp, session);
+    }
+    let mut state = open(&tmp);
+    state.remember_agent("agent-kept", "parent").unwrap();
+    state.remember_agent("agent-gone", "parent").unwrap();
+    state.remember_local_session("local-kept", "qwen").unwrap();
+    state.remember_local_session("local-gone", "qwen").unwrap();
+    // This run keeps them all: an agent just started may have no transcript yet.
+    assert_eq!(state.settings().agent_parents.len(), 2);
+    drop(state);
+
+    let again = open(&tmp);
+    let settings = again.settings();
+    let agents: Vec<&str> = settings.agent_parents.keys().map(String::as_str).collect();
+    assert_eq!(agents, ["agent-kept"]);
+    let local: Vec<&str> = settings.local_sessions.keys().map(String::as_str).collect();
+    assert_eq!(local, ["local-kept"]);
+    // And so on disk.
+    let saved = fs::read_to_string(tmp.path().join("Hive").join("settings.json")).unwrap();
+    assert!(
+        !saved.contains("agent-gone") && !saved.contains("local-gone"),
+        "{saved}"
+    );
+}
+
+#[test]
+fn with_no_sessions_read_at_all_nothing_is_dropped() {
+    // A Claude data directory that did not read (moved, or not there yet) is no sign the sessions
+    // are gone.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut state = open(&tmp);
+    state.remember_agent("agent-1", "parent-1").unwrap();
+    state.remember_local_session("local-1", "qwen").unwrap();
+    drop(state);
+    let again = open(&tmp);
+    assert_eq!(again.settings().agent_parents.len(), 1);
+    assert_eq!(again.settings().local_sessions.len(), 1);
+}
+
+#[test]
+fn a_startup_with_nothing_to_drop_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    transcript(&tmp, "parent");
+    transcript(&tmp, "agent");
+    let mut state = open(&tmp);
+    state.remember_agent("agent", "parent").unwrap();
+    drop(state);
+    let file = tmp.path().join("Hive").join("settings.json");
+    let written = fs::metadata(&file).unwrap().modified().unwrap();
+    let _again = open(&tmp);
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), written);
+}

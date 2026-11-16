@@ -248,7 +248,52 @@ impl State {
         };
         state.keep_touched();
         state.settle();
+        state.forget_gone_sessions();
         state
+    }
+
+    /// Drops Hive's records of sessions no longer on disk: which are agents (`agent_parents`) and
+    /// which run on a local server (`local_sessions`), which otherwise grow with every session
+    /// (deferred from 7b.32 and 7b.26). Only at startup, before any process runs: later, an agent
+    /// just started may have no transcript yet. A scan that read no session at all (a Claude
+    /// directory not there or not readable) drops nothing. A Codex agent's record goes too while
+    /// Codex's folder does not read, since its thread is then not listed.
+    fn forget_gone_sessions(&mut self) {
+        if self.index.projects.is_empty() {
+            return;
+        }
+        let here = |id: &str| overview::session_of(&self.index, id).is_some();
+        let settings = self.settings.settings();
+        let agents: Vec<String> = settings
+            .agent_parents
+            .keys()
+            .filter(|id| !here(id))
+            .cloned()
+            .collect();
+        let local: Vec<String> = settings
+            .local_sessions
+            .keys()
+            .filter(|id| !here(id))
+            .cloned()
+            .collect();
+        if agents.is_empty() && local.is_empty() {
+            return;
+        }
+        let saved = self.settings.change(|s| {
+            for id in &agents {
+                s.agent_parents.remove(id);
+            }
+            for id in &local {
+                s.local_sessions.remove(id);
+            }
+        });
+        if let Err(e) = saved {
+            // Kept in memory as dropped; the next startup tries again.
+            eprintln!(
+                "hive: the records of {} sessions no longer on disk were not removed: {e}",
+                agents.len() + local.len()
+            );
+        }
     }
 
     /// Item 219: projects come from their sessions, so a project whose last session went would
