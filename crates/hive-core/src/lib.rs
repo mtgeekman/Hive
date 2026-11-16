@@ -45,6 +45,7 @@ pub mod skills;
 pub mod spend;
 pub mod spend_period;
 pub mod state;
+pub mod tasks;
 pub mod terminal;
 pub mod transcript;
 pub mod typescript;

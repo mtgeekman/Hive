@@ -32,6 +32,8 @@ pub const CODEX_MODELS_EVENT: &str = "codex-models";
 pub const CONTEXT_EVENT: &str = "context-usage";
 /// A project's notes changed as the user accepted a session's proposal (Phase 7b.7).
 pub const NOTES_EVENT: &str = "notes-changed";
+/// A session's tool changed a project's task list (7b.33).
+pub const TASKS_EVENT: &str = "tasks-changed";
 /// The user accepted a session's change to a CLAUDE.md (item 161): the editor's text, unsaved.
 pub const CLAUDE_MD_EVENT: &str = "claude-md-edit";
 pub const SKILL_EVENT: &str = "skill-edit";
@@ -96,6 +98,13 @@ struct Renamed {
 struct NotesChanged {
     project: String,
     notes: ProjectNotes,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TasksChanged {
+    project: String,
+    list: hive_core::tasks::TaskList,
 }
 
 /// The `session-grew` event.
@@ -253,6 +262,9 @@ pub async fn forward(
             }
             Update::Notes { project, notes } => {
                 let _ = app.emit(NOTES_EVENT, NotesChanged { project, notes });
+            }
+            Update::Tasks { project, list } => {
+                let _ = app.emit(TASKS_EVENT, TasksChanged { project, list });
             }
             Update::ClaudeMdEdit {
                 project,

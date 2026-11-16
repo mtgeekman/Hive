@@ -62,6 +62,11 @@ pub(super) enum Effect {
         message: String,
         cancelled: Result<bool, String>,
     },
+    /// A session's tool changed a project's task list (7b.33): the list now, for an open pane.
+    Tasks {
+        project: String,
+        list: crate::tasks::TaskList,
+    },
     /// An agent tool call for the owner to run (item 264): allowed, or one that starts nothing.
     Run {
         request_id: String,
@@ -171,6 +176,8 @@ pub(super) struct LiveSession {
     /// The project whose notes the project's tools read and propose, and the store they are kept
     /// in (Phase 7b.7): set by the owner before each start; with none, those tools are not served.
     pub notes_at: Option<(String, notes::Shared)>,
+    /// The task lists, served with the project's tools on the project of `notes_at` (7b.33).
+    pub tasks: Option<crate::tasks::Shared>,
     /// The project's folder and the CLAUDE.md editors, for the project's tools (item 161).
     pub claude_md_at: Option<(String, crate::claude_md::Editors)>,
     /// The highlighted text the model last read; a replace must follow a read of what is there.
@@ -224,6 +231,7 @@ impl LiveSession {
             compacted: None,
             context: None,
             notes_at: None,
+            tasks: None,
             claude_md_at: None,
             highlight_read: None,
             proposing: HashMap::new(),
@@ -1177,10 +1185,41 @@ impl LiveSession {
             let none = Outcome::Error("Hive serves no notes to this session.".into());
             return vec![reply(host_server::result(&id, &none))];
         };
+        // A change to the task list runs at once, with no card (7b.33, decided 2026-11-15).
+        if let ProjectTool::Task(call) = tool {
+            let Some(tasks) = &self.tasks else {
+                let none = Outcome::Error("Hive serves no task list to this session.".into());
+                return vec![reply(host_server::result(&id, &none))];
+            };
+            let stamp = crate::tasks::Stamp {
+                by: crate::tasks::Author::Session {
+                    id: self.state.session.clone(),
+                },
+                at_ms: now_ms(),
+            };
+            let ran = crate::tasks::run(&mut tasks.lock(), project, call, stamp);
+            return match ran {
+                Ok((text, list)) => {
+                    let mut out = vec![reply(host_server::result(&id, &Outcome::Text(text)))];
+                    if let Some(list) = list {
+                        out.push(Effect::Tasks {
+                            project: project.clone(),
+                            list,
+                        });
+                    }
+                    out
+                }
+                Err(why) => vec![reply(host_server::result(&id, &Outcome::Error(why)))],
+            };
+        }
         let now = store.lock().get(project);
         let project = project.clone();
         let (summary, tool) = tool.summarized();
         let change = match tool {
+            ProjectTool::Task(_) => {
+                let misplaced = Outcome::Error("A task call reached the notes.".into());
+                return vec![reply(host_server::result(&id, &misplaced))];
+            }
             ProjectTool::Run(_) => {
                 let misplaced = Outcome::Error("An agent call reached the notes.".into());
                 return vec![reply(host_server::result(&id, &misplaced))];

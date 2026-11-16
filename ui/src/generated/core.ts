@@ -782,6 +782,30 @@ pressEnter: boolean,
  */
 repo: string | null, };
 
+export type TaskList = { phases: Array<Phase>, };
+
+export type Phase = { id: string, name: string, status: Status, 
+/**
+ * In order: the first is next in line.
+ */
+items: Array<Task>, added: Stamp, changed: Stamp, };
+
+export type Task = { id: string, title: string, status: Status, note: Note | null, added: Stamp, changed: Stamp, };
+
+export type Note = { text: string, changed: Stamp, };
+
+export type Stamp = { by: Author, atMs: number, };
+
+export type Author = { "kind": "user" } | { "kind": "session", id: string, };
+
+export type Status = "planned" | "active" | "done" | "dropped";
+
+export type UserChange = { "kind": "addPhase", name: string, status: Status, position?: number, } | { "kind": "updatePhase", phase: string, name?: string, status?: Status, position?: number, } | { "kind": "addTask", phase: string, title: string, status: Status, note?: string, position?: number, } | { "kind": "updateTask", task: string, title?: string, status?: Status, 
+/**
+ * The new note; empty clears it, and none keeps it.
+ */
+note?: string, phase?: string, position?: number, };
+
 export type ProjectCommand = { name: string, command: string, description: string, 
 /**
  * The section it shows under in the Commands dialog (version 3, item 145): free text, with

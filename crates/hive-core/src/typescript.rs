@@ -34,6 +34,7 @@ use crate::settings::{
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
+use crate::tasks::{Author, Note, Phase, Stamp, Status, Task, TaskList, UserChange};
 use crate::terminal::{ShellChoice, TerminalInfo, TerminalState};
 use crate::transcript::open::{Payload, Streams};
 
@@ -85,6 +86,14 @@ pub fn typescript() -> String {
         TabsView::decl(&cfg),
         TabView::decl(&cfg),
         ProjectNotes::decl(&cfg),
+        TaskList::decl(&cfg),
+        Phase::decl(&cfg),
+        Task::decl(&cfg),
+        Note::decl(&cfg),
+        Stamp::decl(&cfg),
+        Author::decl(&cfg),
+        Status::decl(&cfg),
+        UserChange::decl(&cfg),
         ProjectCommand::decl(&cfg),
         Search::decl(&cfg),
         SearchHit::decl(&cfg),

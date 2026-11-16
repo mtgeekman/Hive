@@ -314,6 +314,29 @@ pub async fn notes(hive: Hold<'_>) -> Result<BTreeMap<String, ProjectNotes>, Str
     hive.with_state(|state| state.notes()).await
 }
 
+/// A project's task list (7b.33).
+#[tauri::command]
+pub async fn tasks(hive: Hold<'_>, key: String) -> Result<hive_core::tasks::TaskList, String> {
+    hive.with_state(move |state| state.tasks(&key)).await
+}
+
+/// How many items are still to do in each project's task list that has any (7b.33).
+#[tauri::command]
+pub async fn task_counts(hive: Hold<'_>) -> Result<BTreeMap<String, usize>, String> {
+    hive.with_state(|state| state.task_counts()).await
+}
+
+/// The user's change to a project's task list, from the pane (7b.33): the list after it.
+#[tauri::command]
+pub async fn change_tasks(
+    hive: Hold<'_>,
+    key: String,
+    change: hive_core::tasks::UserChange,
+) -> Result<hive_core::tasks::TaskList, String> {
+    hive.with_state(move |state| state.change_tasks(&key, change))
+        .await?
+}
+
 /// Replaces a project's notes and wiki link.
 #[tauri::command]
 pub async fn set_notes(

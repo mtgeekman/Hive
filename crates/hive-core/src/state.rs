@@ -63,6 +63,7 @@ pub struct ForEngine {
     local_servers: Vec<crate::local::LocalServer>,
     artifacts: bool,
     notes: notes::Shared,
+    tasks: crate::tasks::Shared,
     editors: crate::claude_md::Editors,
 }
 
@@ -98,6 +99,11 @@ impl ForEngine {
         if let Err(e) = engine.serve_notes(self.notes).await {
             problems.push(format!(
                 "the notes were not given to the engine, so no project tools: {e}"
+            ));
+        }
+        if let Err(e) = engine.serve_tasks(self.tasks).await {
+            problems.push(format!(
+                "the task lists were not given to the engine, so no task tools: {e}"
             ));
         }
         problems
@@ -191,6 +197,9 @@ pub struct State {
     editors: crate::claude_md::Editors,
     /// What loading the notes file reported.
     notes_notice: Option<String>,
+    /// Each project's task list (7b.33), shared with the session engine for the task tools.
+    tasks: crate::tasks::Shared,
+    tasks_notice: Option<String>,
     /// Why the last save failed, until one succeeds or the user dismisses it.
     save_error: Option<String>,
     live: Option<Live>,
@@ -229,6 +238,8 @@ impl State {
         let (settings, settings_notice) = SettingsStore::load(layout_dir);
         let (notes, notes_notice) = NotesStore::load(layout_dir);
         let notes = Arc::new(parking_lot::Mutex::new(notes));
+        let (tasks, tasks_notice) = crate::tasks::TasksStore::load(layout_dir);
+        let tasks = Arc::new(parking_lot::Mutex::new(tasks));
         let mut state = Self {
             root,
             codex,
@@ -240,6 +251,8 @@ impl State {
             notes,
             editors: crate::claude_md::Editors::default(),
             notes_notice,
+            tasks,
+            tasks_notice,
             save_error: None,
             live: None,
             cache: Arc::new(MemoryCache::new()),
@@ -388,6 +401,7 @@ impl State {
             &mut self.load_notice,
             &mut self.settings_notice,
             &mut self.notes_notice,
+            &mut self.tasks_notice,
         ] {
             if held.as_deref() == Some(notice) {
                 *held = None;
@@ -403,7 +417,8 @@ impl State {
             .as_deref()
             .or(self.load_notice.as_deref())
             .or(self.settings_notice.as_deref())
-            .or(self.notes_notice.as_deref());
+            .or(self.notes_notice.as_deref())
+            .or(self.tasks_notice.as_deref());
         overview::build(&self.index, &self.layout, self.live.as_ref(), notice)
     }
 
@@ -1081,6 +1096,7 @@ impl State {
             local_servers: settings.local_servers,
             artifacts: settings.artifacts,
             notes: self.notes_store(),
+            tasks: self.tasks.clone(),
             editors: self.editors.clone(),
         }
     }
@@ -1440,6 +1456,31 @@ impl State {
             return Err(format!("there is no project {key}"));
         }
         self.notes.lock().keep_commands(key, commands, press_enter)
+    }
+
+    /// A project's task list (7b.33): empty when it has none.
+    pub fn tasks(&self, key: &str) -> crate::tasks::TaskList {
+        self.tasks.lock().get(key)
+    }
+
+    /// How many items are still to do in each project's list that has any (7b.33): the count on
+    /// the project's Tasks button.
+    pub fn task_counts(&self) -> BTreeMap<String, usize> {
+        self.tasks.lock().open_counts()
+    }
+
+    /// The user's change to a project's task list, from the pane (7b.33): refused for a key that
+    /// names no project, or as the store refuses it. The list after it, which holds for this run
+    /// even when the file cannot be written, which the error says.
+    pub fn change_tasks(
+        &mut self,
+        key: &str,
+        change: crate::tasks::UserChange,
+    ) -> Result<crate::tasks::TaskList, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        crate::tasks::apply_user(&mut self.tasks.lock(), key, change)
     }
 
     /// Keeps the plan's usage limits a process reported, newest only, for the next run.

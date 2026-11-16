@@ -109,8 +109,8 @@ fn the_notes_are_read_at_once_from_the_store() {
             .as_array()
             .unwrap()
             .len(),
-        31,
-        "the agent tools of item 264 too, compact_agent (7b.31) among them"
+        36,
+        "the agent tools of item 264 too, compact_agent (7b.31) among them, and the task tools (7b.33)"
     );
     let read = s.on_event(project_call("c1", 2, "read_notes", json!({})), now);
     assert_eq!(

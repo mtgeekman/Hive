@@ -47,6 +47,8 @@ mod phase7b27_tests;
 #[cfg(test)]
 mod phase7b2_tests;
 #[cfg(test)]
+mod phase7b33_tests;
+#[cfg(test)]
 mod phase7b3_review_tests;
 #[cfg(test)]
 mod phase7b3_tests;
@@ -885,6 +887,11 @@ pub enum Update {
     Context(Box<ContextBreakdown>),
     /// A session called a preview tool: the shell runs it and answers.
     Preview(Box<PreviewCall>),
+    /// A session's tool changed a project's task list (7b.33): the list now, for an open pane.
+    Tasks {
+        project: String,
+        list: crate::tasks::TaskList,
+    },
     /// A project's notes changed as the user accepted a session's proposal (Phase 7b.7): what
     /// they read now, for an open notes panel.
     Notes {
@@ -1285,6 +1292,8 @@ enum Command {
     Subscription(bool),
     /// The notes store the window state holds, for the project's tools.
     ServeNotes(crate::notes::Shared),
+    /// The task lists the window state holds, for the project's task tools (7b.33).
+    ServeTasks(crate::tasks::Shared),
     ServeEditors(crate::claude_md::Editors),
     /// The user's Accept or Decline on a proposal card.
     AnswerProposal {
@@ -1504,6 +1513,12 @@ impl Engine {
     /// project's notes.
     pub async fn serve_notes(&self, notes: crate::notes::Shared) -> Result<(), String> {
         self.call(Command::ServeNotes(notes)).await
+    }
+
+    /// The task lists the window state holds (7b.33): a process served the project's tools gets
+    /// the task tools on its project's list.
+    pub async fn serve_tasks(&self, tasks: crate::tasks::Shared) -> Result<(), String> {
+        self.call(Command::ServeTasks(tasks)).await
     }
 
     /// The user's word on a proposal card. Accepted, the change is written, unless what it

@@ -1,0 +1,208 @@
+//! Phase 7b.33 in the engine: a session's task tools change the project's task list at once, with
+//! no card (decided 2026-11-15), as the session's own change, and the list goes out for an open
+//! pane; a read changes nothing and sends nothing out.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use hive_protocol::{Answer, AnswerBody, Event, Outbound, parse};
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+
+use super::session::{Effect, LiveSession};
+use crate::notes::NotesStore;
+use crate::project_tools::SERVER;
+use crate::tasks::{Author, Stamp, Status, TasksStore};
+
+const PROJECT: &str = "E:\\marigold";
+
+fn call(request_id: &str, id: u64, name: &str, arguments: Value) -> Event {
+    parse(
+        &json!({"type": "control_request", "request_id": request_id,
+                "request": {"subtype": "mcp_message", "server_name": SERVER, "message":
+                    {"method": "tools/call", "jsonrpc": "2.0", "id": id,
+                     "params": {"name": name, "arguments": arguments}}}})
+        .to_string(),
+    )
+}
+
+/// The session `s7` on PROJECT, with its notes and the task lists, its process up.
+fn session(tasks: bool) -> (tempfile::TempDir, LiveSession, crate::tasks::Shared) {
+    let dir = tempfile::tempdir().unwrap();
+    let (notes, _) = NotesStore::load(dir.path());
+    let (mut store, _) = TasksStore::load(dir.path());
+    let user = Stamp {
+        by: Author::User,
+        at_ms: 1,
+    };
+    store
+        .add_phase(PROJECT, "Fixes", Status::Active, None, user)
+        .unwrap();
+    let store = Arc::new(Mutex::new(store));
+    let now = Instant::now();
+    let mut s = LiveSession::new("s7", now);
+    s.notes_at = Some((PROJECT.into(), Arc::new(Mutex::new(notes))));
+    s.tasks = tasks.then(|| store.clone());
+    s.spawned(7, true, now);
+    (dir, s, store)
+}
+
+/// The text of the one MCP reply among `effects`, and whether it is an error.
+fn reply(effects: &[Effect]) -> (String, bool) {
+    let replies: Vec<&Value> = effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Send(Outbound::Answer(Answer {
+                body: AnswerBody::Mcp(reply),
+                ..
+            })) => Some(reply),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies.len(), 1, "{effects:?}");
+    let result = &replies[0]["result"];
+    (
+        result["content"][0]["text"].as_str().unwrap().to_owned(),
+        result["isError"].as_bool().unwrap_or(false),
+    )
+}
+
+fn sent_list(effects: &[Effect]) -> Option<&crate::tasks::TaskList> {
+    effects.iter().find_map(|e| match e {
+        Effect::Tasks { project, list } if project == PROJECT => Some(list),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_sessions_item_lands_at_once_as_its_own_and_goes_out_to_the_pane() {
+    let (_dir, mut s, store) = session(true);
+    let now = Instant::now();
+    let phase = store.lock().get(PROJECT).phases[0].id.clone();
+    let added = s.on_event(
+        call(
+            "c1",
+            2,
+            "add_task",
+            json!({"phase": phase, "title": "Fix the zoom test"}),
+        ),
+        now,
+    );
+    let (text, error) = reply(&added);
+    assert!(!error, "{text}");
+    let list = store.lock().get(PROJECT);
+    let task = &list.phases[0].items[0];
+    assert_eq!(task.title, "Fix the zoom test");
+    assert_eq!(
+        task.status,
+        Status::Planned,
+        "a session's item starts planned"
+    );
+    assert_eq!(task.added.by, Author::Session { id: "s7".into() });
+    assert!(text.contains(&task.id), "{text}");
+    assert_eq!(sent_list(&added), Some(&list), "the pane is sent the list");
+    assert!(s.state.proposals.is_empty(), "no card");
+
+    // Marked active, then read: the read answers the slice and sends nothing out.
+    let id = task.id.clone();
+    let marked = s.on_event(
+        call(
+            "c2",
+            3,
+            "update_task",
+            json!({"task": id, "status": "active", "note": "on it"}),
+        ),
+        now,
+    );
+    assert!(!reply(&marked).1);
+    let read = s.on_event(call("c3", 4, "read_tasks", json!({})), now);
+    let (slice, _) = reply(&read);
+    assert!(
+        slice.contains("[active] Fix the zoom test (note: on it)"),
+        "{slice}"
+    );
+    assert!(sent_list(&read).is_none());
+}
+
+#[test]
+fn a_refused_change_is_an_error_and_changes_nothing() {
+    let (_dir, mut s, store) = session(true);
+    let now = Instant::now();
+    let before = store.lock().get(PROJECT);
+    let long = "x".repeat(crate::tasks::TITLE_MAX_CHARS + 1);
+    let phase = before.phases[0].id.clone();
+    let refused = s.on_event(
+        call("c1", 2, "add_task", json!({"phase": phase, "title": long})),
+        now,
+    );
+    let (text, error) = reply(&refused);
+    assert!(error && text.contains("at most"), "{text}");
+    let bad_status = s.on_event(
+        call(
+            "c2",
+            3,
+            "update_phase",
+            json!({"phase": phase, "status": "finished"}),
+        ),
+        now,
+    );
+    assert!(reply(&bad_status).1);
+    assert_eq!(store.lock().get(PROJECT), before);
+    assert!(sent_list(&refused).is_none());
+}
+
+#[test]
+fn with_no_task_lists_served_a_task_call_says_so() {
+    let (_dir, mut s, _) = session(false);
+    let read = s.on_event(call("c1", 2, "read_tasks", json!({})), Instant::now());
+    let (text, error) = reply(&read);
+    assert!(error && text.contains("no task list"), "{text}");
+}
+
+#[test]
+fn two_sessions_changing_different_items_keep_both_changes() {
+    let (_dir, mut one, store) = session(true);
+    let now = Instant::now();
+    let mut two = LiveSession::new("s8", now);
+    two.notes_at = one.notes_at.clone();
+    two.tasks = Some(store.clone());
+    two.spawned(8, true, now);
+    let phase = store.lock().get(PROJECT).phases[0].id.clone();
+    for (s, title) in [(&mut one, "A"), (&mut two, "B")] {
+        let added = s.on_event(
+            call("c1", 2, "add_task", json!({"phase": phase, "title": title})),
+            now,
+        );
+        assert!(!reply(&added).1);
+    }
+    let ids: Vec<String> = store.lock().get(PROJECT).phases[0]
+        .items
+        .iter()
+        .map(|t| t.id.clone())
+        .collect();
+    let done = one.on_event(
+        call(
+            "c2",
+            3,
+            "update_task",
+            json!({"task": ids[0], "status": "done"}),
+        ),
+        now,
+    );
+    let noted = two.on_event(
+        call(
+            "c2",
+            3,
+            "update_task",
+            json!({"task": ids[1], "note": "mine"}),
+        ),
+        now,
+    );
+    assert!(!reply(&done).1 && !reply(&noted).1);
+    let list = store.lock().get(PROJECT);
+    let items = &list.phases[0].items;
+    assert_eq!(items[0].status, Status::Done);
+    assert_eq!(items[0].changed.by, Author::Session { id: "s7".into() });
+    assert_eq!(items[1].note.as_ref().unwrap().text, "mine");
+    assert_eq!(items[1].changed.by, Author::Session { id: "s8".into() });
+}

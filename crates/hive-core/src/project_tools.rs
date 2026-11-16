@@ -41,7 +41,12 @@ const INSTRUCTIONS: &str = "These tools read and change the notes the user keeps
     tools do the same for the files of the user's skills, each global, this project's or a \
     plugin's: list_skills names them, and a plugin's are read-only. The agent tools start an \
     agent on another model the user keeps (list_agent_models), as a session of its own the user \
-    sees in Hive: the first start in a session asks the user on a card.";
+    sees in Hive: the first start in a session asks the user on a card. The task tools work on \
+    the project's task list, the queue of what is next, in phases and items: a change there \
+    takes effect at once, with no card, and the user sees your session as its author. Read the \
+    working slice (read_tasks) when asked what is next; mark an item active when you start it \
+    and done when it is finished; add an item when the user asks, or to park work found along \
+    the way, as planned and never as active.";
 
 /// What Codex is told of the server (7b.30): the instructions are past Codex's limit
 /// ([`host_server::CODEX_DESCRIPTION_MAX`]), and say a session holds both CLAUDE.md files from
@@ -68,6 +73,8 @@ pub enum ProjectTool {
     Agent(AgentCall),
     /// A call on the agents this session starts on another model (item 264).
     Run(crate::agent_runs::AgentRunCall),
+    /// A call on the project's task list (7b.33): it runs at once, with no card.
+    Task(crate::tasks::TaskCall),
     ReadNotes,
     /// The whole new text of the notes.
     ProposeNotes {
@@ -170,6 +177,9 @@ pub fn codex_tools() -> Value {
 fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
     if let Some(call) = crate::agent_runs::read(name, args) {
         return call.map(ProjectTool::Run);
+    }
+    if let Some(call) = crate::tasks::read_call(name, args) {
+        return call.map(ProjectTool::Task);
     }
     let text = |key: &str| {
         args.get(key)
@@ -764,6 +774,7 @@ fn tools() -> Value {
     }
     if let Some(list) = all.as_array_mut() {
         list.extend(crate::agent_runs::tools());
+        list.extend(crate::tasks::tools());
     }
     all
 }
@@ -845,6 +856,12 @@ mod tests {
                 "message_agent",
                 "stop_agent",
                 "compact_agent",
+                // The task tools (7b.33).
+                "read_tasks",
+                "add_phase",
+                "update_phase",
+                "add_task",
+                "update_task",
             ]
         );
     }

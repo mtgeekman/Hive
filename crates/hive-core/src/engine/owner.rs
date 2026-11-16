@@ -138,6 +138,8 @@ struct Owner {
     /// The notes store the window state holds, once the shell gives it (Phase 7b.7): a process
     /// started with a project is served the project's tools on it.
     notes: Option<notes::Shared>,
+    /// The task lists the window state holds, served with the project's tools (7b.33).
+    tasks: Option<crate::tasks::Shared>,
     editors: Option<crate::claude_md::Editors>,
     /// The local servers agents run on, as Settings keeps them (item 264).
     local_servers: Vec<crate::local::LocalServer>,
@@ -222,6 +224,7 @@ impl Owner {
             artifacts: false,
             subscription: false,
             notes: None,
+            tasks: None,
             editors: None,
             local_servers: Vec::new(),
             agent_sessions: BTreeSet::new(),
@@ -332,6 +335,10 @@ impl Owner {
             }
             Command::ServeNotes(store) => {
                 self.notes = Some(store);
+                Ok(())
+            }
+            Command::ServeTasks(store) => {
+                self.tasks = Some(store);
                 Ok(())
             }
             Command::ServeEditors(editors) => {
@@ -780,6 +787,7 @@ impl Owner {
         entry.live.state.agent_of = entry.target.agent_of.clone();
         // The project's tools are served on the project's notes, once the store is here.
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
+        entry.live.tasks = self.tasks.clone();
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -822,6 +830,7 @@ impl Owner {
         entry.live.is_agent = entry.target.agent_of.is_some();
         entry.live.state.agent_of = entry.target.agent_of.clone();
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
+        entry.live.tasks = self.tasks.clone();
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -1014,6 +1023,9 @@ impl Owner {
                 Effect::Context(usage) => {
                     let breakdown = ContextBreakdown::read(session, &usage, now_ms());
                     let _ = self.updates.send(Update::Context(Box::new(breakdown)));
+                }
+                Effect::Tasks { project, list } => {
+                    let _ = self.updates.send(Update::Tasks { project, list });
                 }
                 Effect::Usage(windows) => {
                     let seen = now_ms();
