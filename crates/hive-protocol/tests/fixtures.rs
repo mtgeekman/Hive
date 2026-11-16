@@ -165,8 +165,8 @@ fn mcp_messages_are_read_whole() {
         );
     }
     assert_eq!(
-        versions, 5,
-        "p36 and p37 are on 2.1.311, 2.1.316, 2.1.318, 2.1.321 and 2.1.322"
+        versions, 6,
+        "p36 and p37 are on 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322 and 2.1.325"
     );
 }
 
