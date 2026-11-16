@@ -80,9 +80,7 @@ fn authentic_nonces(text: &str) -> Option<Vec<&str>> {
     const SAYS: &str = "authentic event nonces for this delivery:";
     let at = text.find(SAYS)? + SAYS.len();
     let rest = &text[at..];
-    let end = rest
-        .find(['\u{2014}', '<', '\n'])
-        .unwrap_or(rest.len());
+    let end = rest.find(['\u{2014}', '<', '\n']).unwrap_or(rest.len());
     Some(
         rest[..end]
             .split([',', ' '])
