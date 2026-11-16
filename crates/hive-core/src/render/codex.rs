@@ -59,6 +59,9 @@ pub(super) struct Codex {
     /// picked.
     preset: Option<(u64, String)>,
     context: Option<(u64, u64)>,
+    /// Each token count's context in use, by offset: a reply shows the first after it, as the
+    /// Active agents bar reads a Codex agent's (deferred from 7b.32).
+    tokens: BTreeMap<u64, u64>,
     window: Option<(u64, u64)>,
     last_reply: Option<(u64, String)>,
     pub(super) unknown_kinds: BTreeMap<String, u64>,
@@ -119,6 +122,7 @@ impl Codex {
     pub(super) fn item_now(&self, pos: u64) -> Option<Item> {
         let mut item = self.item(pos)?.clone();
         if let ItemBody::Reply(reply) = &mut item.body {
+            reply.context = self.tokens.range(pos..).next().map(|(_, &total)| total);
             for block in &mut reply.blocks {
                 if let ReplyBlock::Tool(call) = block
                     && call.job.is_some()
@@ -270,6 +274,20 @@ impl Codex {
                 ..
             } => {
                 newest(&mut self.context, pos, last.total_tokens);
+                // The replies since the count before this one show it now.
+                let before = self
+                    .tokens
+                    .range(..pos)
+                    .next_back()
+                    .map_or(0, |(&at, _)| at);
+                if self.tokens.insert(pos, last.total_tokens).is_none() {
+                    let replies = self
+                        .items
+                        .range(before..pos)
+                        .filter(|(_, item)| matches!(item.body, ItemBody::Reply(_)))
+                        .map(|(&at, _)| at);
+                    self.touched.extend(replies);
+                }
                 if let Some(window) = context_window {
                     newest(&mut self.window, pos, window);
                 }

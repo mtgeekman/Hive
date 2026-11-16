@@ -569,3 +569,103 @@ fn review_f2_a_failed_images_whole_result_is_why() {
         Some("No image came back.")
     );
 }
+
+/// Deferred from 7b.32: a Codex agent's bar in Active agents showed no tokens, since its replies
+/// carried no context. Each reply now shows the first token count after it, so the newest shows
+/// the session's newest, whichever way the file is read.
+#[test]
+fn a_reply_shows_the_token_count_after_it() {
+    for probe in ["c01-text", "c02-command-approval", "c08-resume"] {
+        let path = rollout(probe);
+        for chunk in [600, 4096, 1 << 20] {
+            let open = open_in(&path, chunk);
+            let newest = open
+                .model()
+                .items()
+                .iter()
+                .rev()
+                .find_map(|i| match &i.body {
+                    ItemBody::Reply(r) => r.context,
+                    _ => None,
+                });
+            let context = open.model().facts().context;
+            assert!(context.is_some(), "{probe}: the rollout has a token count");
+            assert_eq!(newest, context, "{probe} in chunks of {chunk}");
+        }
+    }
+}
+
+/// The same, as the UI holds the rows: the tail first, then each chunk's changes, newest first.
+/// A token count read after its reply sends the reply again.
+#[test]
+fn a_replys_token_count_reaches_the_rows_as_they_are_read() {
+    use crate::render::Change;
+    for probe in ["c01-text", "c02-command-approval", "c08-resume"] {
+        let path = rollout(probe);
+        let whole = open(&path).model().items();
+        for chunk in [300, 600, 4096] {
+            let mut open = OpenTranscript::open_codex(&path, chunk).unwrap();
+            let mut rows: std::collections::HashMap<String, Item> = open
+                .model()
+                .items()
+                .into_iter()
+                .map(|i| (i.id.clone(), i))
+                .collect();
+            while !open.history_done() {
+                for change in open.read_history().unwrap() {
+                    match change {
+                        Change::Upsert { item } => {
+                            rows.insert(item.id.clone(), item);
+                        }
+                        Change::Remove { id } => {
+                            rows.remove(&id);
+                        }
+                    }
+                }
+            }
+            let mut rows: Vec<Item> = rows.into_values().collect();
+            rows.sort_by_key(|i| i.pos);
+            assert_eq!(rows, whole, "{probe} in chunks of {chunk}");
+        }
+    }
+}
+
+/// As a live session grows: the token count the CLI appends after a reply sends the reply again
+/// with it.
+#[test]
+fn a_token_count_appended_after_a_reply_sends_the_reply_again() {
+    use crate::render::Change;
+    let path = rollout("c01-text");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let last_count = lines
+        .iter()
+        .rposition(|l| l.contains("\"token_count\""))
+        .expect("a token count");
+    let tmp = tempfile::tempdir().unwrap();
+    let grown = tmp.path().join(path.file_name().unwrap());
+    let head: String = lines[..last_count]
+        .iter()
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&grown, head).unwrap();
+    let mut open = open_in(&grown, 1 << 20);
+    let tail: String = lines[last_count..]
+        .iter()
+        .map(|l| format!("{l}\n"))
+        .collect();
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&grown)
+        .unwrap()
+        .write_all(tail.as_bytes())
+        .unwrap();
+    let changes = open.read_growth().unwrap();
+    let context = open.model().facts().context;
+    assert!(
+        changes.iter().any(|c| matches!(c, Change::Upsert { item }
+            if matches!(&item.body, ItemBody::Reply(r) if r.context.is_some() && r.context == context))),
+        "{changes:?}"
+    );
+}
