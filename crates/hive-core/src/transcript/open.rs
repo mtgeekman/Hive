@@ -281,6 +281,34 @@ impl OpenTranscript {
                 .ok_or_else(|| bad("the item has no such payload"));
         }
         let message = self.line_at(source)?;
+        // A Code Mode script's output, from the event in this line that delivered it (7b.33).
+        if source.block == crate::render::script::EVAL_BLOCK {
+            let eval = source
+                .part
+                .ok_or_else(|| bad("the payload names no script run"))?;
+            let texts: Vec<String> = match message.body {
+                Body::Attachment(attachment) => attachment.events,
+                Body::User(user) => match user.content {
+                    UserContent::Blocks(blocks) => blocks
+                        .into_iter()
+                        .filter_map(|b| match b {
+                            ContentBlock::ToolResult(r) => {
+                                Some(tool_result_text(&r.content).0.into_owned())
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                    UserContent::Text(_) => Vec::new(),
+                },
+                _ => Vec::new(),
+            };
+            return texts
+                .iter()
+                .flat_map(|text| crate::render::script::repl_evals(text))
+                .find(|(n, _, _)| *n == eval)
+                .map(|(_, _, text)| Payload::Text { text })
+                .ok_or_else(|| bad("the line holds no output of that script run"));
+        }
         let block = source.block as usize;
         let blocks = match message.body {
             Body::Assistant(a) => a.content,

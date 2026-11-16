@@ -201,7 +201,7 @@ describe("7b.29 re-review", () => {
     act(() =>
       useHive.setState({
         drafts: { t1: { project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" } },
-        facts: { t1: { model: "gpt-5.6-terra", context: null, branch: null, mode: null, files: [], jobs: [], lastReply: null, calls: [] } },
+        facts: { t1: { model: "gpt-5.6-terra", context: null, branch: null, mode: null, files: [], jobs: [], lastReply: null, calls: [], codeMode: false } },
         choices: { t1: { model: null, effort: "high", mode: null, local: null } },
         codexModels: SAMPLE_CODEX,
       }),
@@ -248,7 +248,7 @@ describe("7b.29 third round", () => {
     act(() =>
       useHive.setState({
         drafts: { t1: { project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" } },
-        facts: { t1: { model: "gpt-5.6-terra", context: null, branch: null, mode: null, files: [], jobs: [], lastReply: null, calls: [] } },
+        facts: { t1: { model: "gpt-5.6-terra", context: null, branch: null, mode: null, files: [], jobs: [], lastReply: null, calls: [], codeMode: false } },
         choices: { t1: { model: null, effort: "high", mode: null, local: null } },
         live: { t1: { ...structuredClone(useHive.getState().live.t1 ?? ({} as never)), session: "t1", process: { kind: "starting" }, model: null } as never },
         codexModels: SAMPLE_CODEX,

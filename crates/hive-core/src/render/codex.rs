@@ -735,6 +735,7 @@ fn tool(
         result: result.map(Box::new),
         reports: Vec::new(),
         resumed_call: None,
+        script: None,
     }))
 }
 
@@ -755,6 +756,7 @@ fn outcome(
         task: None,
         agent: None,
         resumed: None,
+        eval: None,
     }
 }
 

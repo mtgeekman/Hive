@@ -1651,6 +1651,13 @@
   padding: 8px 0;
 }
 
+/* A Code Mode script's tool calls, under its output (7b.33). */
+.script-calls {
+  margin: 8px 0 0 16px;
+  border-left: 2px solid var(--hairline);
+  padding-left: 8px;
+}
+
 .tool-output,
 .tool-input {
   margin: 0;

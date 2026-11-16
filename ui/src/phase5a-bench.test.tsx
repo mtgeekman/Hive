@@ -35,6 +35,7 @@ describe("Phase 5a bench", () => {
       jobs: Array.from({ length: 30 }, (_, i) => ({ id: `j${i}`, kind: "agent", name: `agent ${i}`, detail: null, state: "done", started: null, ended: null, task: null })),
       lastReply: null,
       calls: [],
+      codeMode: false,
     };
     fake.facts = async () => facts;
     render(<App />);

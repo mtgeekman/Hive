@@ -564,7 +564,7 @@ function sampleFacts(items: Item[]): SessionFacts {
     }
   }
   const calls = callRecords(items).reverse().slice(0, RECENT_CALLS);
-  return { model: "claude-opus-5-5", context: 41_000, branch: "main", mode: null, files: [...files.values()], jobs, lastReply, calls };
+  return { model: "claude-opus-5-5", context: 41_000, branch: "main", mode: null, files: [...files.values()], jobs, lastReply, calls, codeMode: false };
 }
 
 /** As core lists them: every call of the replies read, slim, in order. */

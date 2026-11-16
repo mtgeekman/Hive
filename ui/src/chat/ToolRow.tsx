@@ -12,7 +12,7 @@ import { processRuns, rowKey, skillKey, sourceKey, useHive } from "../store";
 import { stillRunning } from "./calls";
 import { duration, headLines, relativePath, toolMeta } from "./format";
 import { Thumbnails } from "./Images";
-import { Markdown } from "./Markdown";
+import { CodeBlock, Markdown } from "./Markdown";
 import { inputLine } from "./rows";
 import { RowTime } from "./RowTime";
 
@@ -614,9 +614,52 @@ function PlainRow({ session, call, root }: Props) {
   );
 }
 
+/**
+ * A Code Mode script's row (7b.33): its description, then, open, its code, its output and the
+ * tool calls it made, each a row of its own.
+ */
+function ScriptRow({ session, call, root }: Props) {
+  const script = call.script!;
+  const result = call.result;
+  const [open, toggle] = useOpen(session, call.id, result?.isError ?? false);
+  const took = result ? duration(call.time, result.time) : null;
+  const made = script.calls.length;
+  return (
+    <div className={`tool script${result?.isError ? " failed" : ""}`}>
+      <div className="tool-line">
+        <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+          <span className="tool-name">Script</span>{" "}
+          <span className="tool-subject">{call.subject ?? inputLine(script.code)}</span>{" "}
+          {made > 0 && <span className="tool-meta">{made === 1 ? "1 tool call" : `${made} tool calls`} </span>}
+          {result === null && <span className="tool-meta">no result</span>}
+          {result?.isError && <span className="tool-failed mono">failed </span>}
+          {took && <span className="tool-meta">{took}</span>}
+        </button>
+        <RowTime time={call.time} />
+        <OpenCall session={session} call={call} />
+      </div>
+      {open && (
+        <div className="tool-body">
+          <CodeBlock code={script.codeCut ? `${script.code}\n…` : script.code} language="javascript" />
+          {result ? <Output session={session} call={call} /> : <div className="tool-meta">No output was written.</div>}
+          {made > 0 && (
+            <div className="script-calls" role="group" aria-label="The script's tool calls">
+              {script.calls.map((inner) => (
+                <ToolRow key={inner.id} session={session} call={inner} root={root} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export const ToolRow = memo(function ToolRow({ session, call, root }: Props) {
   const row =
-    call.job !== null ? (
+    call.script ? (
+      <ScriptRow session={session} call={call} root={root} />
+    ) : call.job !== null ? (
       <SideJobRow session={session} call={call} />
     ) : call.result?.detail?.kind === "patch" ? (
       <EditRow session={session} call={call} root={root} />

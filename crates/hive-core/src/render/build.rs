@@ -70,6 +70,7 @@ pub struct SessionMeta {
     last_prompt: Option<(u64, String)>,
     branch: Option<(u64, String)>,
     mode: Option<(u64, String)>,
+    code_mode: Option<(u64, bool)>,
 }
 
 impl SessionMeta {
@@ -113,6 +114,11 @@ impl SessionMeta {
         }
     }
 
+    /// Whether the newest `repl-mode` line says the session runs in Code Mode (7b.33).
+    pub fn code_mode(&self) -> bool {
+        self.code_mode.is_some_and(|(_, on)| on)
+    }
+
     /// Takes in one metadata line at file offset `pos`.
     pub fn note(&mut self, pos: u64, meta: Meta) {
         let (slot, value) = match meta {
@@ -125,6 +131,12 @@ impl SessionMeta {
             Meta::LastPrompt { prompt: None, .. } => return,
             Meta::PermissionMode(mode) => {
                 self.note_mode(pos, &mode);
+                return;
+            }
+            Meta::ReplMode(on) => {
+                if self.code_mode.is_none_or(|(at, _)| at < pos) {
+                    self.code_mode = Some((pos, on));
+                }
                 return;
             }
         };
@@ -315,6 +327,24 @@ struct Rec {
     body: RecBody,
     key: Option<Key>,
     state: State,
+    /// A line the CLI wrote for a Code Mode script's tool call (`isVirtual`, 7b.33).
+    is_virtual: bool,
+}
+
+/// A Code Mode script's output, from the `repl-eval` event that delivered it (7b.33).
+#[derive(Debug)]
+struct EvalRec {
+    /// `settled`, or another word for a run that did not end well.
+    status: Box<str>,
+    output: Preview,
+}
+
+/// What a walk up from a script's tool call found (see [`Transcript::script_above`]).
+enum ScriptAbove {
+    Found(u32),
+    /// A line on the way is not read yet.
+    Pending,
+    None,
 }
 
 /// One session's render model.
@@ -356,6 +386,20 @@ pub struct Transcript {
     diagnostics: Diagnostics,
     /// Set for a Codex session, whose lines are a rollout's (7b.28).
     codex: Option<Box<super::codex::Codex>>,
+    /// Code Mode (7b.33): each script run's output by its eval number, by the offset of the line
+    /// that delivered it (a later process can number its runs from 1 again).
+    evals: HashMap<u32, BTreeMap<u64, EvalRec>>,
+    /// An eval number to the script calls whose results name it.
+    eval_calls: HashMap<u32, Vec<u32>>,
+    /// Eval numbers read in this batch, whose script calls' replies need drawing again.
+    evals_read: Vec<u32>,
+    /// The script calls (`REPL`) read, and the `Poll` calls, which show no row.
+    scripts: HashSet<u32>,
+    polls: HashSet<u32>,
+    /// A script's tool-call lines not yet filed under the reply holding the script.
+    unscripted: Vec<usize>,
+    /// Each filed script tool-call line to the script call that made it.
+    script_of: HashMap<usize, u32>,
 }
 
 /// Item keys a batch touched or emptied.
@@ -721,6 +765,8 @@ impl Transcript {
     /// Takes a later copy of a line out, for the earlier copy that replaces it.
     fn retire(&mut self, index: usize, touched: &mut Touched) {
         self.by_pos.remove(&self.recs[index].pos);
+        self.unscripted.retain(|&r| r != index);
+        self.script_of.remove(&index);
         if let Some(key) = self.recs[index].key {
             self.remove_member(key, index, touched);
         }
@@ -803,6 +849,8 @@ impl Transcript {
                 self.command_above(rec.parent)
                     .unwrap_or(rec.parent.unwrap_or(rec.uuid)),
             )),
+            // A Code Mode script's tool call: filed with its script once that is read (7b.33).
+            RecBody::Reply(_) if rec.is_virtual => None,
             RecBody::Reply(_) => Some(Key::Reply(rec.msg.unwrap_or(rec.uuid))),
             RecBody::Boundary(_) => Some(Key::Compaction(rec.uuid)),
             RecBody::Summary(_) => Some(Key::Compaction(rec.parent.unwrap_or(rec.uuid))),
@@ -832,6 +880,14 @@ impl Transcript {
                     .iter()
                     .filter_map(|(t, o)| o.resumed.clone().map(|a| (*t, a))),
             );
+            for &(tool, ref outcome) in results.iter() {
+                if let Some(eval) = outcome.eval {
+                    let calls = self.eval_calls.entry(eval).or_default();
+                    if !calls.contains(&tool) {
+                        calls.push(tool);
+                    }
+                }
+            }
             for (tool, j) in tools {
                 let earlier = self
                     .results
@@ -916,7 +972,113 @@ impl Transcript {
         if let Some(key) = key {
             self.recs[index].key = Some(key);
             self.add_member(key, index, touched);
+        } else if self.recs[index].is_virtual && matches!(self.recs[index].body, RecBody::Reply(_))
+        {
+            self.unscripted.push(index);
         }
+    }
+
+    /// Files each script tool-call line waiting for its script under the reply holding that
+    /// script, once both are read (7b.33). Once the whole file is read, a line whose script is
+    /// nowhere is filed as a reply of its own, as it was before.
+    fn place_scripts(&mut self, touched: &mut Touched) {
+        for index in std::mem::take(&mut self.unscripted) {
+            if self.recs[index].key.is_some() || !matches!(self.recs[index].body, RecBody::Reply(_))
+            {
+                continue;
+            }
+            match self.script_above(index) {
+                ScriptAbove::Found(tool) => match self.tool_owner.get(&tool).copied() {
+                    Some(owner) => {
+                        self.script_of.insert(index, tool);
+                        self.file_reply(index, owner, touched);
+                    }
+                    None if !self.complete => self.unscripted.push(index),
+                    None => self.file_own(index, touched),
+                },
+                ScriptAbove::Pending if !self.complete => self.unscripted.push(index),
+                ScriptAbove::Pending | ScriptAbove::None => self.file_own(index, touched),
+            }
+        }
+    }
+
+    fn file_own(&mut self, index: usize, touched: &mut Touched) {
+        let rec = &self.recs[index];
+        let key = Key::Reply(rec.msg.unwrap_or(rec.uuid));
+        self.file_reply(index, key, touched);
+    }
+
+    /// Files reply line `index` under `key`, which then owns its tool calls.
+    fn file_reply(&mut self, index: usize, key: Key, touched: &mut Touched) {
+        if let RecBody::Reply(reply) = &self.recs[index].body {
+            let tools: Vec<u32> = reply
+                .blocks
+                .iter()
+                .filter_map(|b| match b {
+                    ReplyBlock::Tool(call) => self.names.get(&call.id),
+                    _ => None,
+                })
+                .collect();
+            for tool in tools {
+                self.tool_owner.insert(tool, key);
+            }
+        }
+        self.recs[index].key = Some(key);
+        self.add_member(key, index, touched);
+    }
+
+    /// The script call a script tool-call line at `index` came from: the nearest script above it,
+    /// past hidden lines, the script's other tool calls and their results, and Poll results. The
+    /// CLI writes a script's tool calls after the script settles, under the line that delivered
+    /// its output (the user's Code Mode session on 2.1.325, 2026-11-16).
+    fn script_above(&self, index: usize) -> ScriptAbove {
+        let mut at = self.recs[index].parent;
+        for _ in 0..64 {
+            let Some(uuid) = at else {
+                return ScriptAbove::None;
+            };
+            let Some(&r) = self.by_uuid.get(&uuid) else {
+                return ScriptAbove::Pending;
+            };
+            let rec = &self.recs[r];
+            match &rec.body {
+                RecBody::Hidden | RecBody::Instructions(_) => {}
+                RecBody::Reply(reply) => {
+                    let script = reply.blocks.iter().rev().find_map(|b| match b {
+                        ReplyBlock::Tool(call) if call.script.is_some() => self.names.get(&call.id),
+                        _ => None,
+                    });
+                    if let Some(tool) = script {
+                        return ScriptAbove::Found(tool);
+                    }
+                    if !rec.is_virtual {
+                        return ScriptAbove::None;
+                    }
+                }
+                RecBody::ToolResults(results) => {
+                    if let Some(&(tool, _)) =
+                        results.iter().rev().find(|(t, _)| self.scripts.contains(t))
+                    {
+                        return ScriptAbove::Found(tool);
+                    }
+                    let polls = results.iter().all(|(t, _)| self.polls.contains(t));
+                    if !(rec.is_virtual || polls) {
+                        // A result whose call is not read yet may be a Poll's.
+                        let unread = results
+                            .iter()
+                            .any(|(t, _)| !self.tool_owner.contains_key(t));
+                        return if unread {
+                            ScriptAbove::Pending
+                        } else {
+                            ScriptAbove::None
+                        };
+                    }
+                }
+                _ => return ScriptAbove::None,
+            }
+            at = rec.parent;
+        }
+        ScriptAbove::None
     }
 
     /// Notes that the result at `pos` of tool call `tool` names subagent `agent`; the earliest
@@ -1011,6 +1173,14 @@ impl Transcript {
 
     /// Re-derives the active branch, then lists the changes for every item touched.
     fn finish(&mut self, mut touched: Touched) -> Vec<Change> {
+        self.place_scripts(&mut touched);
+        for eval in std::mem::take(&mut self.evals_read) {
+            for tool in self.eval_calls.get(&eval).into_iter().flatten() {
+                if let Some(&owner) = self.tool_owner.get(tool) {
+                    touched.keys.insert(owner);
+                }
+            }
+        }
         for index in self.classify() {
             if let Some(key) = self.recs[index].key
                 && self.items.get(&key).and_then(|m| m.first()) == Some(&index)
@@ -1240,7 +1410,22 @@ impl Transcript {
                     api_error: None,
                     context: None,
                 };
-                for rec in &recs {
+                // A script's tool calls, by the script call that made them (7b.33).
+                let mut script_calls: HashMap<u32, Vec<ToolCall>> = HashMap::new();
+                for (&r, rec) in members.iter().zip(&recs) {
+                    if let (Some(&script), RecBody::Reply(line)) =
+                        (self.script_of.get(&r), &rec.body)
+                    {
+                        let calls = script_calls.entry(script).or_default();
+                        for block in &line.blocks {
+                            if let ReplyBlock::Tool(call) =
+                                self.with_result(block, rec.time.as_deref())
+                            {
+                                calls.push(*call);
+                            }
+                        }
+                        continue;
+                    }
                     if let RecBody::Reply(line) = &rec.body {
                         reply.model = reply
                             .model
@@ -1253,6 +1438,17 @@ impl Transcript {
                                 .iter()
                                 .map(|b| self.with_result(b, rec.time.as_deref())),
                         );
+                    }
+                }
+                for block in &mut reply.blocks {
+                    if let ReplyBlock::Tool(call) = block
+                        && let Some(script) = call.script.as_mut()
+                        && let Some(calls) = self
+                            .names
+                            .get(&call.id)
+                            .and_then(|t| script_calls.remove(&t))
+                    {
+                        script.calls = calls;
                     }
                 }
                 ItemBody::Reply(reply)
@@ -1347,6 +1543,14 @@ impl Transcript {
                 ..outcome.clone()
             })
         });
+        // A script's output, in place of "(dispatched #N)", once its event is read (7b.33).
+        if let Some(result) = call.result.as_mut()
+            && let Some(eval) = result.eval
+            && let Some(found) = self.eval_output(&call.id, eval)
+        {
+            result.text = found.output.clone();
+            result.is_error = &*found.status != "settled";
+        }
         let job = self.job(&call, call.result.as_deref());
         call.job = job.map(|(kind, _)| kind.to_owned());
         call.job_state = job.map(|(_, state)| state.to_owned());
@@ -1358,6 +1562,22 @@ impl Transcript {
             .and_then(|agent| self.names.get(agent))
             .and_then(|agent| self.call_of(agent));
         ReplyBlock::Tool(call)
+    }
+
+    /// The output of script run `eval` that script call `id` started: the first event naming the
+    /// run after the call's result, or the newest one when none is after it.
+    fn eval_output(&self, id: &str, eval: u32) -> Option<&EvalRec> {
+        let by_pos = self.evals.get(&eval)?;
+        let after = self
+            .names
+            .get(id)
+            .and_then(|tool| self.results.get(&tool))
+            .map_or(0, |&(r, _)| self.recs[r].pos);
+        by_pos
+            .range(after..)
+            .next()
+            .or_else(|| by_pos.iter().next_back())
+            .map(|(_, found)| found)
     }
 
     /// The call that started subagent `agent`, once both it and the result naming the subagent
@@ -1588,6 +1808,7 @@ impl Transcript {
         let mut facts = SessionFacts {
             branch: self.meta.branch().map(str::to_owned),
             mode: self.meta.mode().map(str::to_owned),
+            code_mode: self.meta.code_mode(),
             ..SessionFacts::default()
         };
         // By the path as Windows compares it; an entry shows the newest casing, the first seen.
@@ -1944,7 +2165,14 @@ impl Transcript {
                         ContentBlock::Text(t) => ReplyBlock::Text { text: t.text },
                         ContentBlock::Thinking(t) => ReplyBlock::Thinking { text: t.thinking },
                         ContentBlock::ToolUse(t) => {
-                            self.names.id(&t.id);
+                            let tool = self.names.id(&t.id);
+                            let script = (t.name == "REPL").then(|| {
+                                self.scripts.insert(tool);
+                                Box::new(super::script::script_code(&t.input))
+                            });
+                            if t.name == "Poll" {
+                                self.polls.insert(tool);
+                            }
                             let input = serde_json::to_string(&t.input).unwrap_or_default();
                             let agent = matches!(t.name.as_str(), "Agent" | "Task")
                                 .then(|| t.input.get("subagent_type").and_then(Value::as_str))
@@ -1965,6 +2193,7 @@ impl Transcript {
                                 result: None,
                                 reports: Vec::new(),
                                 resumed_call: None,
+                                script,
                             }))
                         }
                         ContentBlock::Fallback(f) => ReplyBlock::Fallback {
@@ -1985,12 +2214,21 @@ impl Transcript {
                         },
                     });
                 }
-                let body = RecBody::Reply(Box::new(ReplyRec {
-                    model: a.model.as_deref().map(|m| self.names.id(m)),
-                    blocks,
-                    api_error: a.api_error,
-                    context: a.usage.map(|u| u.context()),
-                }));
+                // A Poll call only fetches a Code Mode script's output, which its script's row
+                // shows (7b.33): no row of its own, and a line of nothing else is hidden.
+                let before = blocks.len();
+                blocks.retain(|b| !matches!(b, ReplyBlock::Tool(call) if call.name == "Poll"));
+                let body = if blocks.is_empty() && before > 0 {
+                    self.hide("assistant: Poll")
+                } else {
+                    RecBody::Reply(Box::new(ReplyRec {
+                        model: a.model.as_deref().map(|m| self.names.id(m)),
+                        blocks,
+                        api_error: a.api_error,
+                        // A script's tool call carries no usage of its own.
+                        context: a.usage.filter(|_| !m.is_virtual).map(|u| u.context()),
+                    }))
+                };
                 (Role::Assistant, body)
             }
             Body::Attachment(att) => {
@@ -2024,7 +2262,13 @@ impl Transcript {
                             }
                         }
                     },
-                    (kind, _, _) => self.hide(&format!("attachment: {kind}")),
+                    (kind, _, _) => {
+                        // The events a Code Mode session was handed hold its scripts' output.
+                        for event in &att.events {
+                            self.note_eval(event, pos, len);
+                        }
+                        self.hide(&format!("attachment: {kind}"))
+                    }
                 };
                 (Role::Attachment, body)
             }
@@ -2089,6 +2333,28 @@ impl Transcript {
             body,
             key: None,
             state: State::Pending,
+            is_virtual: m.is_virtual,
+        }
+    }
+
+    /// Notes the script output a `repl-eval` event in the line at `pos` delivered, if `event` is
+    /// one (7b.33); the first copy at an offset wins.
+    fn note_eval(&mut self, event: &str, pos: u64, len: u64) {
+        for (eval, status, output) in super::script::repl_evals(event) {
+            let source = PayloadRef {
+                offset: pos,
+                len,
+                block: super::script::EVAL_BLOCK,
+                part: Some(eval),
+            };
+            let by_pos = self.evals.entry(eval).or_default();
+            if let std::collections::btree_map::Entry::Vacant(slot) = by_pos.entry(pos) {
+                slot.insert(EvalRec {
+                    status: status.into(),
+                    output: preview(&output, source),
+                });
+                self.evals_read.push(eval);
+            }
         }
     }
 
@@ -2115,12 +2381,18 @@ impl Transcript {
             let task = structured.as_ref().and_then(|r| r.task.clone());
             let agent = structured.as_ref().and_then(|r| r.agent.clone());
             let resumed = structured.as_ref().and_then(|r| r.resumed.clone());
+            let eval = structured.as_ref().and_then(|r| r.eval);
             let detail = structured.as_ref().and_then(detail);
             let mut results = Vec::new();
             for (j, block) in blocks.iter().enumerate() {
                 match block {
                     ContentBlock::ToolResult(r) => {
                         let text = self.result_text(&r.content);
+                        // A Poll call's result holds the output of the scripts it waited on.
+                        if text.contains("kind=\"repl-eval\"") {
+                            let at = source(j);
+                            self.note_eval(&text, at.offset, at.len);
+                        }
                         let images = result_images(&r.content, source(j));
                         let tool = self.names.id(&r.tool_use_id);
                         results.push((
@@ -2135,6 +2407,7 @@ impl Transcript {
                                 task: task.clone(),
                                 agent: agent.clone(),
                                 resumed: resumed.clone(),
+                                eval,
                             },
                         ));
                     }
@@ -2324,7 +2597,7 @@ fn subject(name: &str, input: &Value) -> Option<String> {
         "NotebookEdit" => "notebook_path",
         "Bash" | "PowerShell" | "Monitor" => "command",
         "Grep" | "Glob" => "pattern",
-        "Agent" | "Task" => "description",
+        "Agent" | "Task" | "REPL" => "description",
         "Skill" => "skill",
         "WebFetch" => "url",
         "WebSearch" | "ToolSearch" => "query",

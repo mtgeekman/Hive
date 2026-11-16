@@ -193,6 +193,9 @@ pub struct Message {
     /// `permissionMode`: the mode the session was in when the line was written, on a prompt
     /// (`default`, `auto`, `acceptEdits`, `plan` and others; the user's transcripts, 2026-11-05).
     pub permission_mode: Option<String>,
+    /// `isVirtual`: a line the CLI wrote for a tool call a Code Mode script made, after the
+    /// script ran (7b.33): its reply is `<synthetic>` and its call ids start `repl_`.
+    pub is_virtual: bool,
     pub body: Body,
 }
 
@@ -244,6 +247,9 @@ pub struct Attachment {
     pub handback: Option<Handback>,
     /// On a `queued_command` another session or the parent session sent: who, and its words.
     pub from_other: Option<FromOther>,
+    /// On a `poll_events`: the events delivered to a Code Mode session, each an `<event>` element
+    /// as text; a script's output is a `repl-eval` one (7b.33).
+    pub events: Vec<String>,
 }
 
 /// A message queued by someone other than the user, and not a hand-back: `origin.kind` is `peer`
@@ -303,6 +309,10 @@ pub enum Meta {
     /// `permission-mode`: the mode the session went to (7b.21 review finding 7), written when it
     /// changes, beside the `permissionMode` each prompt carries.
     PermissionMode(String),
+    /// `repl-mode`: whether the session runs in Code Mode (2.1.323 on, experimental), where the
+    /// model writes JavaScript that calls its tools. Such a session resumes only in a terminal
+    /// with Code Mode on (7b.33; the CLI's refusal, 2026-11-16).
+    ReplMode(bool),
 }
 
 impl Line {
@@ -343,6 +353,9 @@ pub fn parse(bytes: &[u8]) -> Parsed {
         Some(kind @ "permission-mode") => meta(text, kind, |raw: RawPermissionMode| {
             Meta::PermissionMode(raw.permission_mode)
         }),
+        Some(kind @ "repl-mode") => {
+            meta(text, kind, |raw: RawReplMode| Meta::ReplMode(raw.repl_mode))
+        }
         Some(kind @ "last-prompt") => meta(text, kind, |raw: RawLastPrompt| Meta::LastPrompt {
             prompt: raw.last_prompt,
             leaf: raw.leaf_uuid,
@@ -490,6 +503,8 @@ struct RawMessage {
     is_sidechain: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     is_meta: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    is_virtual: bool,
     /// Who put a user line there, when not the user (read whole: a few fields).
     #[serde(default)]
     origin: Option<Value>,
@@ -604,6 +619,7 @@ impl RawMessage {
                     source_uuid: attachment.source_uuid,
                     handback: attachment.origin.as_ref().and_then(handback),
                     from_other: attachment.origin.as_ref().and_then(from_other),
+                    events: attachment.envelopes,
                 })
             }
             _ => Body::System(System {
@@ -641,6 +657,7 @@ impl RawMessage {
             version: self.version,
             git_branch: self.git_branch,
             permission_mode: self.permission_mode,
+            is_virtual: self.is_virtual,
             body,
         })
     }
@@ -658,6 +675,24 @@ struct AttachmentBody {
     /// one and each is a few kilobytes.
     #[serde(default)]
     origin: Option<Value>,
+    /// A `poll_events` attachment's events; a list of another shape reads as none.
+    #[serde(default, deserialize_with = "texts_or_none")]
+    envelopes: Vec<String>,
+}
+
+/// A list of strings; any other shape reads as an empty list and is counted as a changed shape.
+fn texts_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let value = Value::deserialize(d)?;
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    match serde_json::from_value::<Vec<String>>(value) {
+        Ok(texts) => Ok(texts),
+        Err(_) => {
+            hive_protocol::json::changed_shape("a transcript line's events");
+            Ok(Vec::new())
+        }
+    }
 }
 
 /// The frame's last words in a hand-back's `body`; under them, the report with every line
@@ -741,6 +776,13 @@ struct RawAgentName {
 #[serde(rename_all = "camelCase")]
 struct RawPermissionMode {
     permission_mode: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawReplMode {
+    #[serde(default, deserialize_with = "null_as_default")]
+    repl_mode: bool,
 }
 
 #[derive(Deserialize)]
@@ -966,6 +1008,7 @@ mod tests {
                 source_uuid: Some("u-sent".into()),
                 handback: None,
                 from_other: None,
+                events: Vec::new(),
             })
         );
         let Line::Message(m) = line(with(
@@ -975,7 +1018,7 @@ mod tests {
             panic!()
         };
         assert!(
-            matches!(m.body, Body::Attachment(Attachment { ref kind, prompt: None, source_uuid: None, handback: None, from_other: None }) if kind == "hook_additional_context")
+            matches!(m.body, Body::Attachment(Attachment { ref kind, prompt: None, source_uuid: None, handback: None, from_other: None, .. }) if kind == "hook_additional_context")
         );
     }
 

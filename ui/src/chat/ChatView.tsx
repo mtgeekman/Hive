@@ -85,11 +85,32 @@ export function draftSummary(id: string, draft: Draft, now: number): SessionSumm
   };
 }
 
-function Banner({ session }: { session: string }) {
+/**
+ * The line that resumes a Code Mode session in a terminal (7b.33): the CLI refuses to resume one
+ * headless, or with Code Mode off, so Hive's own processes cannot (its refusal, 2026-11-16).
+ */
+export function codeModeResume(session: string): string {
+  return `$env:CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = "1"; claude --resume ${session}`;
+}
+
+function Banner({ session, project }: { session: string; project: string }) {
   const where = useHive((s) => s.whereabouts[session]);
   const live = useHive((s) => s.live[session]);
   const draft = useHive((s) => s.drafts[session]);
   const fork = useHive((s) => s.fork);
+  const codeMode = useHive((s) => s.facts[session]?.codeMode ?? false);
+  const shells = useHive((s) => s.shells);
+  const runCommand = useHive((s) => s.runCommand);
+  // Neither a fork nor a resume of a Code Mode session runs headless (7b.33): one live in another
+  // window is left there, and one asleep resumes in the project's terminal.
+  if (codeMode && where?.kind === "elsewhere") {
+    return (
+      <div className="read-only-banner elsewhere code-mode">
+        <span className="badge">Code Mode</span>
+        This session is live in another window, in Code Mode, which Hive cannot send to or fork.
+      </div>
+    );
+  }
   if (where?.kind === "elsewhere") {
     return (
       <div className="read-only-banner elsewhere">
@@ -108,6 +129,20 @@ function Banner({ session }: { session: string }) {
         {draft.start.kind === "fork"
           ? "A fork: the conversation so far is copied into a new session when you send."
           : `A new session in ${draft.cwd}. It is written once you send the first message.`}
+      </div>
+    );
+  }
+  if (codeMode && !(live && live.process.kind !== "asleep")) {
+    // The line is PowerShell's: PowerShell 7 when it is here, else Windows PowerShell.
+    const shell = shells.some((s) => s.id === "pwsh") ? "pwsh" : "powershell";
+    return (
+      <div className="read-only-banner code-mode">
+        <span className="badge">Code Mode</span>
+        This session ran in Code Mode, which only a terminal with Code Mode on can resume, so Hive
+        cannot send to it or fork it.
+        <button type="button" className="button accent" onClick={() => runCommand(project, codeModeResume(session), true, shell)}>
+          Resume in the terminal
+        </button>
       </div>
     );
   }
@@ -254,7 +289,7 @@ export function ChatView() {
           <section className="chat-main" aria-label="Chat">
             {(root || tabs.length > 0) && <Tabs project={view.project} sessions={tabs} current={view.session} root={root} />}
             <GroupTabs project={view.project} current={view.session} />
-            <Banner session={view.session} />
+            <Banner session={view.session} project={view.project} />
             {state?.error && <div className="chat-error">{state.error}</div>}
             {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}
             <div className="chat-body">

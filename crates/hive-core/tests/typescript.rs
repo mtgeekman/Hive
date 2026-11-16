@@ -66,6 +66,7 @@ fn no_body_field_collides_with_the_tag() {
                     result: None,
                     reports: Vec::new(),
                     resumed_call: None,
+                    script: None,
                 })),
                 ReplyBlock::Unknown { block_type: None },
             ],

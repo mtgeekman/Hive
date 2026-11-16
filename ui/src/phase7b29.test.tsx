@@ -151,7 +151,7 @@ describe("7b.29: a Codex session's pickers", () => {
     act(() =>
       useHive.setState({
         drafts: { t1: { project: "E:/p", cwd: "E:/p", start: { kind: "resume" }, engine: "codex" } },
-        facts: { t1: { model: "gpt-5.6-luna", context: null, branch: null, mode: null, files: [], jobs: [], lastReply: null, calls: [], ...facts } },
+        facts: { t1: { model: "gpt-5.6-luna", context: null, branch: null, mode: null, files: [], jobs: [], lastReply: null, calls: [], codeMode: false, ...facts } },
         codexModels: SAMPLE_CODEX,
       }),
     );

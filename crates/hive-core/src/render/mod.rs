@@ -16,6 +16,7 @@ pub(crate) use findings_text::report_in_text;
 mod build;
 pub(crate) mod codex;
 mod messages;
+pub(crate) mod script;
 mod search;
 
 use serde::{Deserialize, Serialize};
@@ -30,7 +31,7 @@ pub use search::{SEARCH_HITS_MAX, Search, SearchHit};
 pub const ERROR_CHARS: usize = 200;
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 15;
+pub const RENDER_MODEL_VERSION: u32 = 16;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -193,7 +194,26 @@ pub struct ToolCall {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub resumed_call: Option<String>,
+    /// On a Code Mode script's call (`REPL`, 2.1.323 on): its code and the tool calls it made
+    /// (7b.33). `None` on every other call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub script: Option<Box<Script>>,
 }
+
+/// A Code Mode script: the JavaScript the model wrote, and the tool calls it made, each with its
+/// result, in the order the CLI wrote them (7b.33). The script's output is its call's result.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Script {
+    /// At most [`SCRIPT_CODE_BYTES`]; `code_cut` says whether more was left out.
+    pub code: String,
+    pub code_cut: bool,
+    pub calls: Vec<ToolCall>,
+}
+
+/// The most of a script's code a row carries.
+pub const SCRIPT_CODE_BYTES: usize = 64 * 1024;
 
 /// One tool call, for the session's table and timeline of calls (Phase 7b.2): what it was, when
 /// it ran, how it ended and how big it was, with no previews, so a session of thousands of calls
@@ -261,6 +281,11 @@ pub struct ToolOutcome {
     #[serde(skip)]
     #[ts(skip)]
     pub resumed: Option<String>,
+    /// A Code Mode script's run (`evalId`), whose output core reads from its `repl-eval` event
+    /// in place of this result's "(dispatched #N)" (7b.33).
+    #[serde(skip)]
+    #[ts(skip)]
+    pub eval: Option<u32>,
 }
 
 /// A tool result's summary, read from its shape rather than the tool's name, so it does not
@@ -407,6 +432,9 @@ pub struct SessionFacts {
     /// The newest tool calls, the newest first, at most [`RECENT_CALLS`] (Phase 7b.7, item 41):
     /// the right panel lists them, each opening whole in the inspector.
     pub calls: Vec<CallRecord>,
+    /// The session runs in Code Mode (its newest `repl-mode` line, 7b.33): only a terminal with
+    /// Code Mode on resumes it, so Hive offers that in place of Resume and Fork.
+    pub code_mode: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

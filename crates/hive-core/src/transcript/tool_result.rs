@@ -68,6 +68,9 @@ pub struct ToolUseResult {
     /// The subagent a SendMessage resumed (`resumedAgentId`; probe p48, 2.1.318): it runs
     /// again under its own id, and the notice naming this call ends that run.
     pub resumed: Option<String>,
+    /// A Code Mode script's run (`evalId` on a REPL result, 2.1.323 on): its output comes later,
+    /// in a `repl-eval` event naming the same number (7b.33).
+    pub eval: Option<u32>,
 }
 
 /// One finding of a ReportFindings call. Each is the CLI's own text, `None` when it does not say.
@@ -413,6 +416,7 @@ impl Shape for ToolUseResult {
                 "agentId" => r.agent = map.next_value::<Lenient<String>>()?.0,
                 "resumedAgentId" => r.resumed = map.next_value::<Lenient<String>>()?.0,
                 "level" => r.level = map.next_value::<Lenient<String>>()?.0,
+                "evalId" => r.eval = map.next_value::<Lenient<u32>>()?.0,
                 "findings" => {
                     if let Some(findings) = map.next_value::<Lenient<Findings>>()?.0 {
                         r.findings_listed = true;

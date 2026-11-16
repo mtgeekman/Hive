@@ -244,7 +244,9 @@ export function Composer({ session }: { session: string }) {
   }, []);
 
   const busy = working(live);
-  const allowed = canSend(where);
+  // A Code Mode session resumes only in a terminal (7b.33): its banner offers that.
+  const codeMode = useHive((s) => s.facts[session]?.codeMode ?? false);
+  const allowed = canSend(where) && !(codeMode && (live === undefined || live.process.kind === "asleep"));
   const unknownRefusal = live?.process.kind === "asleep" && live.refused?.kind === "unknown";
 
   // A Claude session with no process's list yet reads Claude Code's catalog, once a run (7b.31):
