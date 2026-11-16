@@ -1,3 +1,11 @@
+import { configure } from "@testing-library/react";
+
+// `findBy…` and `waitFor` give up after 5 s, not Testing Library's 1 s (7b.33, the user's choice
+// of 2026-11-16): on a loaded CI runner a wait that takes milliseconds here ran past 1 s, and a
+// different test failed so each time (pipelines 764, 814 and 850). No test waits for something
+// that must not come, so a longer limit changes no outcome; a wait that holds is as fast as before.
+configure({ asyncUtilTimeout: 5_000 });
+
 // jsdom lays nothing out, so every element measures 0 by 0. The chat's virtualized list shows
 // only the rows that fit its scroller, and measures each row by its `offsetHeight`, so both are
 // given a size here: each row is `ROW` tall, and the scroller is taller than every test's rows,
