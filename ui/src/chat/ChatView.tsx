@@ -9,7 +9,8 @@ import { useNow } from "../clock";
 import type { SessionSummary, Whereabouts } from "../generated/core";
 import { freshness, tint } from "../hive/fade";
 import { GitPane } from "../terminal/GitPane";
-import { agentsPaneOpen, gitPaneOpen, previewIsOpen, useHive } from "../store";
+import { agentsPaneOpen, gitPaneOpen, previewIsOpen, tasksPaneOpen, useHive } from "../store";
+import { TasksPane } from "./TasksPane";
 import { Composer } from "./Composer";
 import type { Draft } from "./live";
 import { RightPanel } from "./RightPanel";
@@ -192,6 +193,9 @@ export function ChatView() {
   const activeAgentsOpen = useHive(agentsPaneOpen);
   const gitOpen = useHive(gitPaneOpen);
   const setGitOpen = useHive((s) => s.setGitOpen);
+  const tasksOpen = useHive(tasksPaneOpen);
+  const setTasksOpen = useHive((s) => s.setTasksOpen);
+  const openTasks = useHive((s) => (view.kind === "session" ? (s.taskCounts[view.project] ?? 0) : 0));
   // A header too narrow for its buttons folds some into More (item 248).
   const [head, setHead] = useState<HTMLDivElement | null>(null);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
@@ -261,6 +265,11 @@ export function ChatView() {
                 Active agents
               </button>
             </Tip>
+            <Tip text="The project's task list: what is next, in phases, beside the session">
+              <button type="button" className="button" aria-pressed={tasksOpen} onClick={() => setTasksOpen(!tasksOpen)}>
+                Tasks{openTasks > 0 && <span className="count-badge" aria-label={`${openTasks} open`}> {openTasks}</span>}
+              </button>
+            </Tip>
             <Tip text="The project's git: changes, history, branches and tags, beside the session">
               <button type="button" className="button" aria-pressed={gitOpen} onClick={() => setGitOpen(!gitOpen)}>
                 Git
@@ -304,7 +313,7 @@ export function ChatView() {
             <Composer key={`composer:${view.session}`} session={view.session} />
           </section>
           {/* The two share the room beside the conversation; the preview's tabs stay to come back to. */}
-          {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={tile?.name ?? folderName(view.project)} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : agentsOpen === view.project ? <AgentsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : activeAgentsOpen ? <ActiveAgents key={view.session} session={view.session} root={root} /> : gitOpen && tile?.path ? <GitPane key={tile.path} root={tile.path} /> : previewOpen && <PreviewPane project={view.project} />}
+          {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={tile?.name ?? folderName(view.project)} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : agentsOpen === view.project ? <AgentsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : activeAgentsOpen ? <ActiveAgents key={view.session} session={view.session} root={root} /> : gitOpen && tile?.path ? <GitPane key={tile.path} root={tile.path} /> : tasksOpen ? <TasksPane key={view.project} project={view.project} /> : previewOpen && <PreviewPane project={view.project} />}
         </div>
         <TerminalDock key={view.project} project={view.project} />
       </div>

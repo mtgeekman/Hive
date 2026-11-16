@@ -70,7 +70,10 @@ import {
   type UsageGoal,
   type PeriodSpend,
   type SpendLimits,
+  type TaskList,
+  type UserChange,
 } from "./generated/core";
+import { openItems } from "./tasks/lists";
 import { type FocusSet, setKey } from "./focus/sets";
 import { periodStarts } from "./chrome/spendLimits";
 import { goalNotice } from "./chrome/usageGoal";
@@ -480,6 +483,18 @@ export type HiveStore = {
   setActiveAgentsOpen(open: boolean): void;
   /** Opens or closes the git pane beside the shown project's chat (item 265). */
   setGitOpen(open: boolean): void;
+  /** Opens or closes the task list's pane beside the shown project's chat (7b.33). */
+  setTasksOpen(open: boolean): void;
+  /** Each project's task list read this run (7b.33), by key. */
+  tasks: Record<string, TaskList>;
+  /** Why a project's list could not be read, by key; the pane says so. */
+  tasksFailed: Record<string, string>;
+  /** How many items are still to do in each project's list, by key: the Tasks button's count. */
+  taskCounts: Record<string, number>;
+  /** Reads a project's task list for its pane. */
+  loadTasks(project: string): Promise<void>;
+  /** The user's change to a project's task list; false when core refused it, which `error` says. */
+  changeTasks(project: string, change: UserChange): Promise<boolean>;
   /** A Commands quick menu is open (item 241): it takes Esc before the terminal's close question. */
   quickMenu: boolean;
   setQuickMenu(open: boolean): void;
@@ -1016,7 +1031,16 @@ const previewShown = new Map<string, string>();
  * review finding 9), the commands dialog or the CLAUDE.md dialog.
  */
 /** A pane beside a project's sessions (see `sidePane`). */
-export type SidePane = "preview" | "agents" | "git";
+export type SidePane = "preview" | "agents" | "git" | "tasks";
+
+/** `counts` with `project`'s set from `list`: none listed when nothing is left to do. */
+function withCount(counts: Record<string, number>, project: string, list: TaskList): Record<string, number> {
+  const open = openItems(list);
+  if ((counts[project] ?? 0) === open) return counts;
+  const rest = { ...counts };
+  delete rest[project];
+  return open > 0 ? { ...rest, [project]: open } : rest;
+}
 
 /** `sidePane` with `project`'s set to `pane`, or taken away for `null`. */
 function withPane(panes: Record<string, SidePane>, project: string, pane: SidePane | null): Record<string, SidePane> {
@@ -1035,6 +1059,11 @@ export function previewIsOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean 
 /** Whether the active agents pane is open beside the session in view, as its project keeps it. */
 export function agentsPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean {
   return s.view.kind === "session" && s.sidePane[s.view.project] === "agents";
+}
+
+/** The task list's pane is open beside the shown project's chat (7b.33). */
+export function tasksPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean {
+  return s.view.kind === "session" && s.sidePane[s.view.project] === "tasks";
 }
 
 /** The git pane is open beside the shown project's chat (item 265). */
@@ -1775,6 +1804,29 @@ export const useHive = create<HiveStore>()((set, get) => {
     notes: null,
     notesAccepted: {},
     notesFailed: null,
+    tasks: {},
+    tasksFailed: {},
+    taskCounts: {},
+    async loadTasks(project) {
+      try {
+        const list = await ipc().tasks(project);
+        const failed = { ...get().tasksFailed };
+        delete failed[project];
+        set({ tasks: { ...get().tasks, [project]: list }, tasksFailed: failed, taskCounts: withCount(get().taskCounts, project, list) });
+      } catch (e) {
+        set({ tasksFailed: { ...get().tasksFailed, [project]: errorText(e) } });
+      }
+    },
+    async changeTasks(project, change) {
+      try {
+        const list = await ipc().changeTasks(project, change);
+        set({ tasks: { ...get().tasks, [project]: list }, taskCounts: withCount(get().taskCounts, project, list) });
+        return true;
+      } catch (e) {
+        set({ error: errorText(e) });
+        return false;
+      }
+    },
     notesOpen: null,
     commandsOpen: null,
     cleanup: null,
@@ -1877,6 +1929,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       // One side pane at a time, as the others (item 265).
       if (open) set({ sidePane: withPane(panes, view.project, "git") });
       else if (panes[view.project] === "git") set({ sidePane: withPane(panes, view.project, null) });
+    },
+    setTasksOpen(open) {
+      const view = get().view;
+      if (view.kind !== "session") return;
+      const panes = get().sidePane;
+      // One side pane at a time, as the others (7b.33).
+      if (open) set({ sidePane: withPane(panes, view.project, "tasks") });
+      else if (panes[view.project] === "tasks") set({ sidePane: withPane(panes, view.project, null) });
     },
     previewTabs: {},
     previewTitles: {},
@@ -2106,6 +2166,8 @@ export const useHive = create<HiveStore>()((set, get) => {
           set({ codexModels });
         }),
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
+        // A session's task tool changed a project's list (7b.33): at once, with no card.
+        ipc().onTasks(({ project, list }) => set({ tasks: { ...get().tasks, [project]: list }, taskCounts: withCount(get().taskCounts, project, list) })),
         // An accepted proposal changed a project's notes (Phase 7b.7).
         ipc().onNotes(({ project, notes }) =>
           set({
@@ -2212,6 +2274,11 @@ export const useHive = create<HiveStore>()((set, get) => {
           .notes()
           .then((notes) => set({ notes: { ...notes, ...get().notes } }))
           .catch((e) => set({ error: errorText(e), notesFailed: errorText(e) }));
+        // The Tasks buttons' counts (7b.33); a list read since is newer.
+        ipc()
+          .taskCounts()
+          .then((counts) => set({ taskCounts: { ...counts, ...get().taskCounts } }))
+          .catch((e) => set({ error: errorText(e) }));
         offs.push(
           // The notes panel belongs to its project: a move to another one (or the hive) closes it.
           useHive.subscribe((now, before) => {

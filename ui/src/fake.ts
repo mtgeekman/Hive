@@ -35,6 +35,7 @@ import type {
   ToolCall,
   ToolDetail,
   ProjectNotes,
+  TaskList,
   Search,
   SearchHit,
 } from "./generated/core";
@@ -43,7 +44,8 @@ import type { AgentEntry, AgentFile, ClaudeMd, ClaudeMdKind, FolderEntry, Projec
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
-import type { HistoryEvent, Ipc, NotesChanged, PreviewRect } from "./ipc";
+import type { HistoryEvent, Ipc, NotesChanged, PreviewRect, TasksChanged } from "./ipc";
+import { applyChange, fakeTasks, openItems, type FakeTasks } from "./tasks/lists";
 
 const DIRECTIONS: Cell[] = [
   { q: 1, r: 0 },
@@ -167,6 +169,10 @@ export type Fake = Ipc & {
   emitCloseTab(project: string, tab: number): void;
   /** The notes file, by project key. */
   notesState: Record<string, ProjectNotes>;
+  /** The task lists (7b.33), as core keeps them. */
+  tasksState: FakeTasks;
+  /** A session's task tool changing `project`'s list, as the engine sends it. */
+  emitTasks(project: string, list: TaskList): void;
   /** Each project folder's origin remote as its web page, for the repository Suggest (item 204). */
   origins: Record<string, string>;
   emitOverview(overview: Overview): void;
@@ -641,6 +647,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   const tabsHandlers = new Set<(e: { project: string; tabs: TabsView; reveal?: boolean }) => void>();
   const titleHandlers = new Set<(e: { project: string; tab: number; title: string }) => void>();
   const notesHandlers = new Set<(e: NotesChanged) => void>();
+  const tasksHandlers = new Set<(e: TasksChanged) => void>();
   const linkHandlers = new Set<(e: null) => void>();
   /** A hive:// link read and placed as core does: the project whose tile lists its session. */
   const readLink = (text: string): Followed => {
@@ -828,6 +835,10 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     redirects: {},
     notesState: {},
+    tasksState: fakeTasks(),
+    emitTasks(project, list) {
+      tasksHandlers.forEach((h) => h({ project, list: structuredClone(list) }));
+    },
     origins: {},
     liveStates: live.liveStates,
     warm: live.warm,
@@ -1272,6 +1283,21 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push("notes");
       return structuredClone(fake.notesState);
     },
+    async tasks(key) {
+      fake.calls.push(`tasks ${key}`);
+      return structuredClone(fake.tasksState.lists[key] ?? { phases: [] });
+    },
+    async taskCounts() {
+      fake.calls.push("taskCounts");
+      const counts: Record<string, number> = {};
+      for (const [key, list] of Object.entries(fake.tasksState.lists)) if (openItems(list) > 0) counts[key] = openItems(list);
+      return counts;
+    },
+    async changeTasks(key, change) {
+      fake.calls.push(`changeTasks ${key} ${change.kind}`);
+      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+      return applyChange(fake.tasksState, key, change, { kind: "user" }, Date.now());
+    },
     async setNotes(key, text, link) {
       fake.calls.push(`setNotes ${key} ${JSON.stringify(text)} ${JSON.stringify(link)}`);
       // As core refuses them.
@@ -1600,6 +1626,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       notesHandlers.forEach((h) => h({ project: card.project, notes: keepNotes(card.project, kept) }));
     },
     onNotes: (handler) => listener(notesHandlers, handler),
+    onTasks: (handler) => listener(tasksHandlers, handler),
     onLink: (handler) => listener(linkHandlers, () => handler()),
     links: [],
     follow(text) {

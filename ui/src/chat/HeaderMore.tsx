@@ -9,7 +9,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useInstructions } from "../chrome/Instructions";
 import { Tip } from "../chrome/Tip";
-import { agentsPaneOpen, gitPaneOpen, previewIsOpen, useHive } from "../store";
+import { agentsPaneOpen, gitPaneOpen, previewIsOpen, tasksPaneOpen, useHive } from "../store";
 
 /** What the header keeps beside its buttons: its padding, the hex, two gaps and a short name. */
 export const TITLE_ROOM = 48 + 26 + 2 * 16 + 120;
@@ -76,6 +76,8 @@ export function HeaderMore({ project, canFocus }: { project: string; canFocus: b
   const previewOpen = useHive(previewIsOpen);
   const activeAgentsOpen = useHive(agentsPaneOpen);
   const gitOpen = useHive(gitPaneOpen);
+  const tasksOpen = useHive(tasksPaneOpen);
+  const openTasks = useHive((s) => s.taskCounts[project] ?? 0);
   const instructions = useInstructions(project);
   const setQuickMenu = useHive((s) => s.setQuickMenu);
   const [open, setOpen] = useState(false);
@@ -139,6 +141,9 @@ export function HeaderMore({ project, canFocus }: { project: string; canFocus: b
           </button>
           <button type="button" role="menuitemcheckbox" aria-checked={activeAgentsOpen} onClick={act(() => s().setActiveAgentsOpen(!activeAgentsOpen))}>
             Active agents
+          </button>
+          <button type="button" role="menuitemcheckbox" aria-checked={tasksOpen} onClick={act(() => s().setTasksOpen(!tasksOpen))}>
+            Tasks{openTasks > 0 ? ` (${openTasks} open)` : ""}
           </button>
           <button type="button" role="menuitemcheckbox" aria-checked={gitOpen} onClick={act(() => s().setGitOpen(!gitOpen))}>
             Git

@@ -121,7 +121,7 @@ describe("item 248: the header's buttons beside the project's name", () => {
     const bar = within(head());
     fireEvent.click(await bar.findByRole("button", { name: /^More/ }));
     const menu = bar.getByRole("menu", { name: "More" });
-    expect([...menu.querySelectorAll("[role^=menuitem]")].map((m) => m.textContent)).toEqual(["Wiki", "Agent Instructions", "Active agents", "Git", "Preview", "Focus project"]);
+    expect([...menu.querySelectorAll("[role^=menuitem]")].map((m) => m.textContent)).toEqual(["Wiki", "Agent Instructions", "Active agents", "Tasks", "Git", "Preview", "Focus project"]);
     // Since 7b.28 (item 265) Git is one of them too.
     fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Git" }));
     expect(gitPaneOpen(useHive.getState())).toBe(true);

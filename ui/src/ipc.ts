@@ -45,6 +45,8 @@ import type {
   Whereabouts,
   ProjectCommand,
   ProjectNotes,
+  TaskList,
+  UserChange,
   UserMessage,
   Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, FileShown, FolderList, ProjectSpends, UsageGoal, PeriodSpend, SpendLimits,
   ToolDetail,
@@ -65,6 +67,8 @@ export type CloseAsked = { sessions: boolean; remote: boolean; terminals: string
 
 /** A project's notes as they now read, after the user accepted a session's proposal (Phase 7b.7). */
 export type NotesChanged = { project: string; notes: ProjectNotes };
+/** A project's task list as a session's tool left it (7b.33). */
+export type TasksChanged = { project: string; list: TaskList };
 
 /** Takes a terminal's output, in order, as it is read. */
 export type TerminalOutput = (bytes: Uint8Array) => void;
@@ -152,6 +156,12 @@ export interface Ipc {
   setShowThinking(show: boolean): Promise<Settings>;
   /** The user's notes on every project, by key. */
   notes(): Promise<Record<string, ProjectNotes>>;
+  /** A project's task list (7b.33). */
+  tasks(key: string): Promise<TaskList>;
+  /** How many items are still to do in each project's list that has any. */
+  taskCounts(): Promise<Record<string, number>>;
+  /** The user's change to a project's task list: the list after it. */
+  changeTasks(key: string, change: UserChange): Promise<TaskList>;
   /** Replaces a project's notes and wiki link (empty for none); refused for a link that is not http or https. */
   setNotes(key: string, text: string, link: string): Promise<ProjectNotes>;
   /** A project's repository link, an http or https address or "" for none (item 204). */
@@ -338,6 +348,8 @@ export interface Ipc {
   answerProposal(session: string, requestId: string, accept: boolean): Promise<void>;
   /** A project's notes changed as the user accepted a session's proposal (Phase 7b.7). */
   onNotes(handler: (change: NotesChanged) => void): Promise<Unsubscribe>;
+  /** A session's task tool changed a project's list (7b.33). */
+  onTasks(handler: (change: TasksChanged) => void): Promise<Unsubscribe>;
   /** The user accepted a session's change to a CLAUDE.md: the text the editor is to hold, unsaved. */
   onClaudeMdEdit(handler: (edit: { project: string; file: ClaudeMdKind; text: string }) => void): Promise<Unsubscribe>;
   onSkillEdit(handler: (edit: { project: string; file: SkillFile; text: string }) => void): Promise<Unsubscribe>;
@@ -490,6 +502,9 @@ export const tauriIpc: Ipc = {
   setRailOpen: (open) => invoke("set_rail_open", { open }),
   setShowThinking: (show) => invoke("set_show_thinking", { show }),
   notes: () => invoke("notes"),
+  tasks: (key) => invoke("tasks", { key }),
+  taskCounts: () => invoke("task_counts"),
+  changeTasks: (key, change) => invoke("change_tasks", { key, change }),
   setNotes: (key, text, link) => invoke("set_notes", { key, text, link }),
   setRepo: (key, repo) => invoke("set_repo", { key, repo }),
   repoSuggestion: (key) => invoke("repo_suggestion", { key }),
@@ -591,6 +606,7 @@ export const tauriIpc: Ipc = {
   setAgentSession: (session, on) => invoke("set_agent_session", { session, on }),
   answerProposal: (session, requestId, accept) => invoke("answer_proposal", { session, requestId, accept }),
   onNotes: (handler) => subscribe("notes-changed", handler),
+  onTasks: (handler) => subscribe("tasks-changed", handler),
   onClaudeMdEdit: (handler) => subscribe("claude-md-edit", handler),
   onSkillEdit: (handler) => subscribe("skill-edit", handler),
   onAgentEdit: (handler) => subscribe("agent-edit", handler),
