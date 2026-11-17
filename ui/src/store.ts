@@ -2285,7 +2285,12 @@ export const useHive = create<HiveStore>()((set, get) => {
         // The Tasks buttons' counts (7b.33); a list read since is newer.
         ipc()
           .taskCounts()
-          .then((counts) => set({ taskCounts: { ...counts, ...get().taskCounts } }))
+          // A list read since says its own count, and a cleared one has none (review finding 8).
+          .then((counts) => {
+            const read = get().tasks;
+            const unread = Object.fromEntries(Object.entries(counts).filter(([project]) => !(project in read)));
+            set({ taskCounts: { ...unread, ...get().taskCounts } });
+          })
           .catch((e) => set({ error: errorText(e) }));
         offs.push(
           // The notes panel belongs to its project: a move to another one (or the hive) closes it.
