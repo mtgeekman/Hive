@@ -138,7 +138,9 @@ describe("the task list's pane", () => {
     fireEvent.change(within(item).getByRole("textbox", { name: "Note on Park this" }), { target: { value: "after the release" } });
     fireEvent.click(within(item).getByRole("button", { name: "Save" }));
     await within(now).findByText(/after the release/);
-    act_on(within(now).getByRole("listitem", { name: "Park this" }), "Actions for Park this", "Move to Later");
+    act_on(within(now).getByRole("listitem", { name: "Park this" }), "Actions for Park this", "Move to…");
+    const moving = await screen.findByRole("dialog", { name: "Move “Park this” to" });
+    fireEvent.click(within(moving).getByRole("button", { name: /^Later/ }));
     const later = within(pane).getByRole("region", { name: "Later" });
     expect(await within(later).findByRole("listitem", { name: "Park this" })).toBeTruthy();
     expect(within(later).getByText(/after the release/)).toBeTruthy();

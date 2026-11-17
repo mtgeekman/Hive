@@ -137,7 +137,24 @@ describe("7b.33 review", () => {
     });
     const mover = await within(pane).findByRole("listitem", { name: "Mover" });
     fireEvent.click(within(mover).getByRole("button", { name: "Actions for Mover" }));
-    expect(within(mover).getAllByRole("menuitem", { name: "Move to Fixes" })).toHaveLength(2);
+    fireEvent.click(within(mover).getByRole("menuitem", { name: "Move to…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Mover” to" });
+    expect(within(dialog).getAllByRole("button", { name: /^Fixes/ })).toHaveLength(2);
     expect(errors.mock.calls.some((c) => String(c[0]).includes("same key"))).toBe(false);
+  });
+
+  test("the user's report: the Tasks pane's divider drags and steps, as the git pane's does", async () => {
+    const pane = await paneWith(() => {});
+    const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 800, height: 800, x: left, y: 0, toJSON: () => ({}) });
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(rect(550, 450));
+    vi.spyOn(pane.previousElementSibling!, "getBoundingClientRect").mockReturnValue(rect(0, 550));
+    vi.spyOn(pane.parentElement!, "getBoundingClientRect").mockReturnValue(rect(0, 1000));
+    const grip = within(pane).getByRole("separator", { name: "Tasks pane width" });
+    const share = () => pane.style.getPropertyValue("--preview-width");
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 550 });
+    fireEvent.pointerMove(grip, { buttons: 1, pointerId: 1, clientX: 400 });
+    expect(share()).toBe("60%");
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 400 });
+    await waitFor(() => expect(fake.calls.some((c) => c.startsWith("setPreviewWidth 600"))).toBe(true));
   });
 });

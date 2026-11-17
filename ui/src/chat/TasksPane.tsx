@@ -6,12 +6,13 @@
 // Every item says who added it and who changed it last, a session by its title, a link that opens
 // it. Delete is the user's alone; deleting a phase that holds items asks first.
 
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useNow } from "../clock";
-import type { Author, Phase, Status, Task, TaskList, Tile, UserChange } from "../generated/core";
+import { PREVIEW_WIDTH_DEFAULT, type Author, type Phase, type Status, type Task, type TaskList, type Tile, type UserChange } from "../generated/core";
 import { useHive } from "../store";
 import { NOTE_MAX_CHARS, PHASE_NAME_MAX_CHARS, TITLE_MAX_CHARS } from "../tasks/lists";
 import { groupOf } from "./GroupTabs";
+import { TasksGrip } from "./PreviewGrip";
 
 const STATUSES: Status[] = ["active", "planned", "done", "dropped"];
 const LABEL: Record<Status, string> = { planned: "Planned", active: "Active", done: "Done", dropped: "Dropped" };
@@ -134,6 +135,7 @@ function TextEdit({ label, initial, max, onSave, onClose }: { label: string; ini
 
 function TaskCard({ project, task, phase, phases, shown, change }: { project: string; task: Task; phase: Phase; phases: Phase[]; shown: Task[]; change: Change }) {
   const [editing, setEditing] = useState<"title" | "note" | null>(null);
+  const [moving, setMoving] = useState(false);
   const now = useNow(60_000);
   // Up and down go past the item shown next to it, not a hidden one (review finding 5): to its
   // place in the phase.
@@ -143,7 +145,7 @@ function TaskCard({ project, task, phase, phases, shown, change }: { project: st
   const tag = tagOf(task, phase);
   const update = (fields: Omit<Extract<UserChange, { kind: "updateTask" }>, "kind" | "task">) => change({ kind: "updateTask", task: task.id, ...fields });
   const statusItems = STATUSES.filter((s) => s !== task.status).map((s) => ({ label: s === "active" ? "Start (active)" : s === "dropped" ? "Drop" : `Mark ${LABEL[s].toLowerCase()}`, act: () => void update({ status: s }) }));
-  const moveItems = phases.filter((p) => p.id !== phase.id).map((p) => ({ label: `Move to ${p.name}`, act: () => void update({ phase: p.id }) }));
+  const others = phases.filter((p) => p.id !== phase.id);
   return (
     <li className={`task-card ${task.status}`} aria-label={task.title} data-project={project}>
       <span className={`task-tag ${tag.toLowerCase()}`}>{tag}</span>
@@ -190,11 +192,49 @@ function TaskCard({ project, task, phase, phases, shown, change }: { project: st
           { label: task.note ? "Edit note" : "Add a note", act: () => setEditing("note") },
           { label: "Move up", disabled: above === null, act: () => above !== null && void update({ position: above }) },
           { label: "Move down", disabled: below === null, act: () => below !== null && void update({ position: below }) },
-          ...moveItems,
+          ...(others.length > 0 ? [{ label: "Move to…", act: () => setMoving(true) }] : []),
           { label: "Delete", danger: true, act: () => void change({ kind: "deleteTask", task: task.id }) },
         ]}
       />
+      {moving && (
+        <MoveTo
+          task={task}
+          phases={others}
+          onCancel={() => setMoving(false)}
+          onPick={(to) => {
+            setMoving(false);
+            void update({ phase: to });
+          }}
+        />
+      )}
     </li>
+  );
+}
+
+/** Where an item goes: every other phase, its name whole however long (the user's report of
+ * 2026-11-16: the menu ran long names over each other). */
+function MoveTo({ task, phases, onPick, onCancel }: { task: Task; phases: Phase[]; onPick: (phase: string) => void; onCancel: () => void }) {
+  return (
+    <div className="dialog-backdrop" onKeyDown={(e) => escape(e, onCancel)}>
+      <section className="dialog task-move-dialog" role="dialog" aria-modal="true" aria-labelledby="task-move-title">
+        <h2 id="task-move-title">Move “{task.title}” to</h2>
+        <ul className="task-move-list">
+          {phases.map((p, i) => (
+            <li key={p.id}>
+              <button type="button" className="task-move-choice" autoFocus={i === 0} onClick={() => onPick(p.id)}>
+                <span className="task-move-name">{p.name}</span>
+                <span className="task-move-status">{LABEL[p.status]}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="task-delete-actions">
+          <button type="button" className="button" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -359,6 +399,10 @@ export function TasksPane({ project }: { project: string }) {
   const [phase, setPhase] = useState("");
   const [wide, setWide] = useState(false);
   const [naming, setNaming] = useState<string | null>(null);
+  // The room's width, which the preview, the agents and the git pane keep too: they take turns there.
+  const [dragged, setDragged] = useState<number | null>(null);
+  const keptWidth = useHive((s) => s.settings?.previewWidth ?? null);
+  const width = dragged ?? keptWidth ?? PREVIEW_WIDTH_DEFAULT;
   const group = groupOf(project, tiles);
   const members = wide && group ? group.members : tiles.filter((t) => t.key === project);
   const projects = members.length > 0 ? members.map((t) => t.key) : [project];
@@ -380,7 +424,8 @@ export function TasksPane({ project }: { project: string }) {
     setShown(next);
   };
   return (
-    <aside className="tasks-pane" aria-label="Tasks">
+    <aside className="tasks-pane" aria-label="Tasks" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
+      <TasksGrip width={width} onDrag={setDragged} />
       <div className="tasks-head">
         <h2>Tasks</h2>
         <div className="tasks-filters" role="group" aria-label="Show">

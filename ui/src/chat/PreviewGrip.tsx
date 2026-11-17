@@ -82,6 +82,22 @@ export function GitGrip({ width, onDrag }: { width: number; onDrag: (share: numb
   );
 }
 
+/** The Tasks pane's divider (7b.33, the user's request of 2026-11-16): the room's width, as git's. */
+export function TasksGrip({ width, onDrag }: { width: number; onDrag: (share: number | null) => void }) {
+  const setPreviewWidth = useHive((s) => s.setPreviewWidth);
+  return (
+    <PaneGrip
+      pane=".tasks-pane"
+      label="Tasks pane width"
+      tip="Drag to resize the Tasks pane; double-click for its default width"
+      least={PANE_MIN}
+      width={width}
+      onDrag={onDrag}
+      keep={setPreviewWidth}
+    />
+  );
+}
+
 /** The CLAUDE.md pane's least width: its toolbar's room. The stylesheet has it too. */
 const CLAUDE_MD_MIN = 380;
 
