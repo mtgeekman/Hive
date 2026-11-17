@@ -56,6 +56,24 @@ pub struct Aimed {
 /// models.
 pub const AUTO_MODE: &str = "auto";
 
+/// The records of sessions the startup scan did not list, agents' then local sessions': none
+/// when it read no session at all (a Claude directory not there or not readable), or hit a problem
+/// (a folder or transcript it could not read may hold a session still on disk; 7b.33 review
+/// finding 2).
+fn records_to_drop(index: &Index, settings: &Settings) -> (Vec<String>, Vec<String>) {
+    if index.projects.is_empty() || !index.problems.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let here = |id: &str| overview::session_of(index, id).is_some();
+    let gone = |ids: &mut dyn Iterator<Item = &String>| -> Vec<String> {
+        ids.filter(|id| !here(id)).cloned().collect()
+    };
+    (
+        gone(&mut settings.agent_parents.keys()),
+        gone(&mut settings.local_sessions.keys()),
+    )
+}
+
 /// What [`State::for_engine`] holds.
 pub struct ForEngine {
     open_sites: std::collections::BTreeSet<String>,
@@ -271,30 +289,14 @@ impl State {
         state
     }
 
-    /// Drops Hive's records of sessions no longer on disk: which are agents (`agent_parents`) and
+    /// Drops Hive's records of sessions no longer on disk (see [`records_to_drop`]): which are agents (`agent_parents`) and
     /// which run on a local server (`local_sessions`), which otherwise grow with every session
     /// (deferred from 7b.32 and 7b.26). Only at startup, before any process runs: later, an agent
     /// just started may have no transcript yet. A scan that read no session at all (a Claude
     /// directory not there or not readable) drops nothing. A Codex agent's record goes too while
     /// Codex's folder does not read, since its thread is then not listed.
     fn forget_gone_sessions(&mut self) {
-        if self.index.projects.is_empty() {
-            return;
-        }
-        let here = |id: &str| overview::session_of(&self.index, id).is_some();
-        let settings = self.settings.settings();
-        let agents: Vec<String> = settings
-            .agent_parents
-            .keys()
-            .filter(|id| !here(id))
-            .cloned()
-            .collect();
-        let local: Vec<String> = settings
-            .local_sessions
-            .keys()
-            .filter(|id| !here(id))
-            .cloned()
-            .collect();
+        let (agents, local) = records_to_drop(&self.index, &self.settings.settings());
         if agents.is_empty() && local.is_empty() {
             return;
         }
@@ -2821,6 +2823,44 @@ fn refs(keys: &[String]) -> Vec<&str> {
 /// (7b.28; the plan's open question 1, before 7b.30).
 fn spent(session: &crate::index::Session) -> bool {
     session.engine == crate::index::Engine::Claude
+}
+
+#[cfg(test)]
+mod review_7b33 {
+    use super::*;
+
+    /// 7b.33 review finding 2: a scan that hit a problem may have missed a session still on
+    /// disk, so it drops no record; a clean one drops those it did not list.
+    #[test]
+    fn review_f2_a_scan_with_a_problem_drops_no_record() {
+        let mut settings = Settings::default();
+        settings
+            .agent_parents
+            .insert("agent-gone".into(), "parent".into());
+        settings
+            .local_sessions
+            .insert("local-gone".into(), "qwen".into());
+        let mut index = Index::default();
+        index.projects.push(crate::index::Project {
+            folder: "E--rig".into(),
+            path: None,
+            sessions: Vec::new(),
+        });
+        index
+            .problems
+            .push("cannot list project E--rig: denied".into());
+        assert_eq!(records_to_drop(&index, &settings), (Vec::new(), Vec::new()));
+        index.problems.clear();
+        assert_eq!(
+            records_to_drop(&index, &settings),
+            (vec!["agent-gone".to_owned()], vec!["local-gone".to_owned()])
+        );
+        // And no project read at all drops nothing, as before.
+        assert_eq!(
+            records_to_drop(&Index::default(), &settings),
+            (Vec::new(), Vec::new())
+        );
+    }
 }
 
 #[cfg(test)]
