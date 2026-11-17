@@ -293,14 +293,17 @@ impl State {
     /// agents (`agent_parents`) and which run on a local server (`local_sessions`), which
     /// otherwise grow with every session (deferred from 7b.32 and 7b.26). Only at startup, before
     /// any process runs: later, an agent just started may have no transcript yet. A scan that read
-    /// no session at all, or hit a problem, drops nothing, and says so. A Codex agent's record
+    /// no session at all, or hit a problem, drops nothing; a problem keeping records says so. A
+    /// Codex agent's record
     /// goes when Codex is not on this machine (its folder absent), since its thread is then not
     /// listed.
     fn forget_gone_sessions(&mut self) {
-        if !self.index.problems.is_empty() {
+        let settings = self.settings.settings();
+        let held = settings.agent_parents.len() + settings.local_sessions.len();
+        if !self.index.problems.is_empty() && held > 0 {
             // Not silent (7b.33 re-review RR2): a problem that stays keeps the records growing.
             eprintln!(
-                "hive: the session records were not pruned: the scan could not read {} folders or files",
+                "hive: {held} session records were not checked: the scan reported {} problems",
                 self.index.problems.len()
             );
         }

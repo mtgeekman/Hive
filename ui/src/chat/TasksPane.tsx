@@ -353,6 +353,7 @@ function ProjectList({ project, name, shown, phase }: { project: string; name: s
 export function TasksPane({ project }: { project: string }) {
   const tiles = useHive((s) => s.overview?.tiles ?? NO_TILES);
   const lists = useHive((s) => s.tasks);
+  const failed = useHive((s) => s.tasksFailed);
   const changeTasks = useHive((s) => s.changeTasks);
   const [shown, setShown] = useState<Set<Status>>(() => new Set<Status>(["planned", "active"]));
   const [phase, setPhase] = useState("");
@@ -367,7 +368,8 @@ export function TasksPane({ project }: { project: string }) {
   // A phase picked and since renamed or deleted picks none (review finding 6), and stays none
   // when a phase of that name comes later (re-review RR5): the filter is cleared, once the lists
   // are read, not hidden.
-  const read = projects.every((key) => key in lists);
+  // A list that failed to read is as read as it will be (third round T1).
+  const read = projects.every((key) => key in lists || key in failed);
   if (phase !== "" && read && !phaseNames.includes(phase)) setPhase("");
   const picked = phaseNames.includes(phase) ? phase : "";
   const count = (s: Status) => all.flatMap((p) => p.items).filter((t) => t.status === s).length;
