@@ -289,13 +289,21 @@ impl State {
         state
     }
 
-    /// Drops Hive's records of sessions no longer on disk (see [`records_to_drop`]): which are agents (`agent_parents`) and
-    /// which run on a local server (`local_sessions`), which otherwise grow with every session
-    /// (deferred from 7b.32 and 7b.26). Only at startup, before any process runs: later, an agent
-    /// just started may have no transcript yet. A scan that read no session at all (a Claude
-    /// directory not there or not readable) drops nothing. A Codex agent's record goes too while
-    /// Codex's folder does not read, since its thread is then not listed.
+    /// Drops Hive's records of sessions no longer on disk (see [`records_to_drop`]): which are
+    /// agents (`agent_parents`) and which run on a local server (`local_sessions`), which
+    /// otherwise grow with every session (deferred from 7b.32 and 7b.26). Only at startup, before
+    /// any process runs: later, an agent just started may have no transcript yet. A scan that read
+    /// no session at all, or hit a problem, drops nothing, and says so. A Codex agent's record
+    /// goes when Codex is not on this machine (its folder absent), since its thread is then not
+    /// listed.
     fn forget_gone_sessions(&mut self) {
+        if !self.index.problems.is_empty() {
+            // Not silent (7b.33 re-review RR2): a problem that stays keeps the records growing.
+            eprintln!(
+                "hive: the session records were not pruned: the scan could not read {} folders or files",
+                self.index.problems.len()
+            );
+        }
         let (agents, local) = records_to_drop(&self.index, self.settings.settings());
         if agents.is_empty() && local.is_empty() {
             return;
@@ -1487,8 +1495,8 @@ impl State {
     }
 
     /// The user's change to a project's task list, from the pane (7b.33): refused for a key that
-    /// names no project, or as the store refuses it. The list after it, which holds for this run
-    /// even when the file cannot be written, which the error says.
+    /// names no project, or as the store refuses it, a change that cannot be saved included
+    /// (nothing changes then). The list after it.
     pub fn change_tasks(
         &mut self,
         key: &str,

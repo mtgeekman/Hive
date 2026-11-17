@@ -297,6 +297,9 @@ impl OpenTranscript {
                             }
                             _ => None,
                         })
+                        // A Poll result's, as the builder reads them: not another tool's result
+                        // quoting an event (7b.33 re-review RR1).
+                        .filter(|text| text.starts_with(crate::render::script::DELIVERY))
                         .collect(),
                     UserContent::Text(_) => Vec::new(),
                 },
