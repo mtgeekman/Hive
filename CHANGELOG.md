@@ -3,6 +3,23 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.14.1 (2026-11-16)
+
+Hive 0.14.1 fixes two things in 0.14.0's Tasks pane.
+
+- **Move to…** in an item's menu opens a dialog listing the other phases, each name whole, in place of one menu entry per phase, whose long names ran over each other
+- **The Tasks pane's divider** drags to resize it, as the Active agents, git and preview panes' do
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings, notes and task lists are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, and Codex sessions need OpenAI's Codex CLI, installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322 and 2.1.325, and shows a banner on any other version. It is tested on Codex 0.167.2 and 0.169.0.
+
 ## 0.14.0 (2026-11-16)
 
 Hive 0.14.0 adds a task list for each project, shows Claude Code's Code Mode sessions properly, and is tested on Claude Code 2.1.325.
