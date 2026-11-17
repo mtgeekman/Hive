@@ -2388,8 +2388,10 @@ impl Transcript {
                 match block {
                     ContentBlock::ToolResult(r) => {
                         let text = self.result_text(&r.content);
-                        // A Poll call's result holds the output of the scripts it waited on.
-                        if text.contains("kind=\"repl-eval\"") {
+                        // A Poll call's result holds the output of the scripts it waited on: it opens
+                        // with the delivery's nonces, which another tool's result quoting an event
+                        // (a file read) does not (7b.33 review finding 3).
+                        if text.starts_with(super::script::DELIVERY) {
                             let at = source(j);
                             self.note_eval(&text, at.offset, at.len);
                         }

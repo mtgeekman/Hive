@@ -38,21 +38,30 @@ pub(super) fn script_code(input: &Value) -> Script {
     }
 }
 
+/// How a Poll call's result opens: the delivery's nonces.
+pub const DELIVERY: &str = "<system>authentic event nonces for this delivery:";
+
 /// Every `repl-eval` event in `text`: its eval number, its status and the script's output. The
 /// output is the event's `<stdout>`, `<result>`, `<stderr>` and `<error>` parts in that order,
-/// each on its own; an event with none of them gives its whole body.
+/// each on its own; an event with none of them gives its whole body. A Poll result's events are
+/// those its nonces name; text with no nonces is one envelope, one event, whatever it quotes
+/// (7b.33 review finding 4).
 pub fn repl_evals(text: &str) -> Vec<(u32, &str, String)> {
     let nonces = authentic_nonces(text);
-    let starts: Vec<usize> = event_starts(text)
-        .into_iter()
-        .filter(
-            |&at| match (&nonces, attr(open_tag(&text[at..]), "nonce")) {
-                (Some(list), Some(nonce)) => list.contains(&nonce),
-                (Some(_), None) => false,
-                (None, _) => true,
-            },
-        )
-        .collect();
+    let starts: Vec<usize> = match &nonces {
+        Some(list) => event_starts(text)
+            .into_iter()
+            .filter(|&at| attr(open_tag(&text[at..]), "nonce").is_some_and(|n| list.contains(&n)))
+            .collect(),
+        None => {
+            let lead = text.len() - text.trim_start().len();
+            text[lead..]
+                .starts_with("<event ")
+                .then_some(lead)
+                .into_iter()
+                .collect()
+        }
+    };
     let mut evals = Vec::new();
     for (n, &at) in starts.iter().enumerate() {
         let tag = open_tag(&text[at..]);
@@ -77,8 +86,7 @@ pub fn repl_evals(text: &str) -> Vec<(u32, &str, String)> {
 
 /// The nonces a Poll result names as this delivery's, if it names any.
 fn authentic_nonces(text: &str) -> Option<Vec<&str>> {
-    const SAYS: &str = "authentic event nonces for this delivery:";
-    let at = text.find(SAYS)? + SAYS.len();
+    let at = text.find(DELIVERY)? + DELIVERY.len();
     let rest = &text[at..];
     let end = rest.find(['\u{2014}', '<', '\n']).unwrap_or(rest.len());
     Some(
@@ -160,6 +168,21 @@ mod tests {
         assert_eq!(evals[0].0, 2);
         assert!(evals[0].2.starts_with("printed <event"), "{:?}", evals[0].2);
         assert!(evals[0].2.ends_with("{ ok: true }"), "{:?}", evals[0].2);
+    }
+
+    /// 7b.33 review finding 4: an envelope is one event, so event text a script printed inside it
+    /// neither cuts the event short nor counts as a run of its own.
+    #[test]
+    fn review_f4_an_event_quoted_in_an_envelope_is_its_text() {
+        let envelope = "<event nonce=\"a\" kind=\"repl-eval\" eval=\"1\" status=\"settled\">                        <stdout>printed <event kind=\"repl-eval\" eval=\"9\">x</event></stdout>                        <result>{ ok: true }</result></event>";
+        let evals = repl_evals(envelope);
+        assert_eq!(evals.len(), 1, "{evals:?}");
+        assert_eq!(evals[0].0, 1);
+        assert_eq!(
+            evals[0].2,
+            "printed <event kind=\"repl-eval\" eval=\"9\">x</event>
+{ ok: true }"
+        );
     }
 
     #[test]

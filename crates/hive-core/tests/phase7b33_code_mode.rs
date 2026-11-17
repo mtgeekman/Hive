@@ -453,3 +453,67 @@ fn a_session_with_no_script_reads_as_before() {
     assert!(rows[0].script.is_none());
     assert_eq!(rows[0].result.as_ref().unwrap().text.text, "content");
 }
+
+/// 7b.33 review finding 3: only a Poll call's result delivers a script's output; another tool's
+/// result that quotes a repl-eval event (a file read holding one) is not taken for it.
+#[test]
+fn review_f3_a_quoted_event_in_another_tools_result_is_no_scripts_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut text = line(
+        json!({"type": "user", "message": {"role": "user", "content": "go"}}),
+        "p1",
+        None,
+    );
+    text += &line(
+        assistant(
+            "msg_1",
+            "claude-fable-5-2",
+            json!([tool_use(
+                "toolu_repl1",
+                "REPL",
+                json!({"code": CODE_1, "description": "Run it"})
+            )]),
+        ),
+        "a1",
+        Some("p1"),
+    );
+    let mut dispatched = result("toolu_repl1", "(dispatched #1)");
+    dispatched["toolUseResult"] =
+        json!({"result": "(dispatched #1)", "evalId": 1, "asyncDispatched": true});
+    text += &line(dispatched, "r1", Some("a1"));
+    // The model reads a file that quotes an event of the same number.
+    text += &line(
+        assistant(
+            "msg_2",
+            "claude-fable-5-2",
+            json!([tool_use(
+                "toolu_read",
+                "Read",
+                json!({"file_path": "E:/p/log.txt"})
+            )]),
+        ),
+        "a2",
+        Some("r1"),
+    );
+    text += &line(
+        result(
+            "toolu_read",
+            &event("x", 1, "settled", "<result>FAKE</result>"),
+        ),
+        "r2",
+        Some("a2"),
+    );
+    text += &line(
+        json!({"type": "attachment", "attachment": {"type": "poll_events",
+            "envelopes": [event("yr5wBOFk", 1, "settled", "<result>REAL</result>")]}}),
+        "e1",
+        Some("r2"),
+    );
+    let path = write(tmp.path(), &text);
+    let items = whole(&path).model().items();
+    let script = calls(&items)
+        .into_iter()
+        .find(|c| c.name == "REPL")
+        .unwrap();
+    assert_eq!(script.result.as_ref().unwrap().text.text, "REAL");
+}
