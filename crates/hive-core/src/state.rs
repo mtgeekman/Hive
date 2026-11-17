@@ -296,7 +296,7 @@ impl State {
     /// directory not there or not readable) drops nothing. A Codex agent's record goes too while
     /// Codex's folder does not read, since its thread is then not listed.
     fn forget_gone_sessions(&mut self) {
-        let (agents, local) = records_to_drop(&self.index, &self.settings.settings());
+        let (agents, local) = records_to_drop(&self.index, self.settings.settings());
         if agents.is_empty() && local.is_empty() {
             return;
         }
