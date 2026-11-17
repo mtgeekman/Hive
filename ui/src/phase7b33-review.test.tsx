@@ -66,6 +66,41 @@ describe("7b.33 review", () => {
     await waitFor(() => expect(within(card).getAllByRole("listitem").map((i) => i.getAttribute("aria-label"))).toEqual(["C", "B"]));
   });
 
+  test("re-review RR4: Move down goes past a hidden item to below the one shown next", async () => {
+    const pane = await paneWith(() => {
+      const p = phase("Fixes");
+      item(p, "A");
+      item(p, "B", "done");
+      item(p, "C");
+    });
+    const card = within(pane).getByRole("region", { name: "Fixes" });
+    const a = await within(card).findByRole("listitem", { name: "A" });
+    fireEvent.click(within(a).getByRole("button", { name: "Actions for A" }));
+    fireEvent.click(within(a).getByRole("menuitem", { name: "Move down" }));
+    await waitFor(() => expect(within(card).getAllByRole("listitem").map((i) => i.getAttribute("aria-label"))).toEqual(["C", "A"]));
+  });
+
+  test("re-review RR5: a filter cleared by its phase's rename stays cleared when a phase of that name comes back", async () => {
+    const pane = await paneWith(() => {
+      const a = phase("A");
+      item(a, "In A");
+      phase("B");
+    });
+    fireEvent.change(within(pane).getByRole("combobox", { name: "Phase" }), { target: { value: "A" } });
+    const a = within(pane).getByRole("region", { name: "A" });
+    fireEvent.click(within(a).getByRole("button", { name: "Actions for phase A" }));
+    fireEvent.click(within(a).getByRole("menuitem", { name: "Rename" }));
+    fireEvent.change(within(a).getByRole("textbox", { name: "Name of A" }), { target: { value: "A2" } });
+    fireEvent.click(within(a).getByRole("button", { name: "Save" }));
+    await within(pane).findByRole("region", { name: "A2" });
+    // A session adds a new phase named A.
+    const list = applyChange(fake.tasksState, ATLAS, { kind: "addPhase", name: "A", status: "active" }, { kind: "session", id: "s1" }, 2);
+    act(() => fake.emitTasks(ATLAS, list));
+    await within(pane).findByRole("region", { name: "A" });
+    expect(within(pane).getByRole("region", { name: "A2" })).toBeTruthy();
+    expect(within(pane).getByRole("region", { name: "B" })).toBeTruthy();
+  });
+
   test("finding 6: a phase filter whose phase was renamed shows every phase again", async () => {
     const pane = await paneWith(() => {
       const a = phase("A");

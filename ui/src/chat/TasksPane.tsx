@@ -364,7 +364,11 @@ export function TasksPane({ project }: { project: string }) {
   const all = projects.flatMap((key) => lists[key]?.phases ?? []);
   // A phase is picked by name, so the group's projects' phases of one name filter together.
   const phaseNames = [...new Set(all.map((p) => p.name))];
-  // A phase picked and since renamed or deleted picks none (review finding 6).
+  // A phase picked and since renamed or deleted picks none (review finding 6), and stays none
+  // when a phase of that name comes later (re-review RR5): the filter is cleared, once the lists
+  // are read, not hidden.
+  const read = projects.every((key) => key in lists);
+  if (phase !== "" && read && !phaseNames.includes(phase)) setPhase("");
   const picked = phaseNames.includes(phase) ? phase : "";
   const count = (s: Status) => all.flatMap((p) => p.items).filter((t) => t.status === s).length;
   const toggle = (status: Status) => {
