@@ -9,7 +9,7 @@ import { useNow } from "../clock";
 import type { SessionSummary, Whereabouts } from "../generated/core";
 import { freshness, tint } from "../hive/fade";
 import { GitPane } from "../terminal/GitPane";
-import { agentsPaneOpen, gitPaneOpen, previewIsOpen, tasksPaneOpen, useHive } from "../store";
+import { agentsPaneOpen, gitPaneOpen, previewIsOpen, tasksOn, tasksPaneOpen, useHive } from "../store";
 import { TasksPane } from "./TasksPane";
 import { Composer } from "./Composer";
 import type { Draft } from "./live";
@@ -194,6 +194,7 @@ export function ChatView() {
   const gitOpen = useHive(gitPaneOpen);
   const setGitOpen = useHive((s) => s.setGitOpen);
   const tasksOpen = useHive(tasksPaneOpen);
+  const tasksShown = useHive(tasksOn);
   const setTasksOpen = useHive((s) => s.setTasksOpen);
   const openTasks = useHive((s) => (view.kind === "session" ? (s.taskCounts[view.project] ?? 0) : 0));
   // A header too narrow for its buttons folds some into More (item 248).
@@ -265,11 +266,13 @@ export function ChatView() {
                 Active agents
               </button>
             </Tip>
-            <Tip text="The project's task list: what is next, in phases, beside the session">
-              <button type="button" className="button" aria-pressed={tasksOpen} onClick={() => setTasksOpen(!tasksOpen)}>
-                Tasks{openTasks > 0 && <span className="count-badge" aria-label={`${openTasks} open`}> {openTasks}</span>}
-              </button>
-            </Tip>
+            {tasksShown && (
+              <Tip text="The project's task list: what is next, in phases, beside the session">
+                <button type="button" className="button" aria-pressed={tasksOpen} onClick={() => setTasksOpen(!tasksOpen)}>
+                  Tasks{openTasks > 0 && <span className="count-badge" aria-label={`${openTasks} open`}> {openTasks}</span>}
+                </button>
+              </Tip>
+            )}
             <Tip text="The project's git: changes, history, branches and tags, beside the session">
               <button type="button" className="button" aria-pressed={gitOpen} onClick={() => setGitOpen(!gitOpen)}>
                 Git

@@ -41,9 +41,9 @@ function labelsShown(): string[] {
 }
 
 describe("item 250: the Settings page in sections", () => {
-  test("lists its nine sections and opens on Conversation, showing one at a time", async () => {
+  test("lists its ten sections and opens on Conversation, showing one at a time", async () => {
     await openPage();
-    expect(tabs().map((t) => t.textContent)).toEqual(["Conversation", "Sessions", "Local models", "Preview and links", "Usage", "Terminal", "Projects", "Agent Instructions", "About"]);
+    expect(tabs().map((t) => t.textContent)).toEqual(["Conversation", "Sessions", "Local models", "Preview and links", "Usage", "Terminal", "Projects", "Agent Instructions", "Features", "About"]);
     expect(within(shownSection()).getByRole("heading", { level: 2 }).textContent).toBe("Conversation");
     expect(within(page()).queryByRole("combobox", { name: "Model" })).toBeNull();
     fireEvent.click(within(page()).getByRole("tab", { name: "Sessions" }));

@@ -256,7 +256,7 @@ export const TERM_TABS_MAX = 8;
 const ONE_TAB: TermTabs = { tabs: [0], shown: 0, next: 1 };
 
 /** The Settings page's sections (item 250), as `SECTIONS` in chrome/Settings.tsx lists them. */
-export type SettingsSection = "conversation" | "sessions" | "local" | "preview" | "usage" | "terminal" | "projects" | "instructions" | "about";
+export type SettingsSection = "conversation" | "sessions" | "local" | "preview" | "usage" | "terminal" | "projects" | "instructions" | "features" | "about";
 
 /** What the link card says (item 244). */
 export type LinkCard =
@@ -694,6 +694,8 @@ export type HiveStore = {
   filesOpen: Record<string, string[]>;
   toggleFileFolder(project: string, folder: string): void;
   setArtifacts(on: boolean): Promise<void>;
+  /** Turns the task lists on or off (7b.33): the Tasks button and pane, and sessions' task tools. */
+  setTaskLists(on: boolean): Promise<void>;
   setOptimizePrompt(prompt: string | null): Promise<void>;
   /** What a handoff asks (item 266); `null` is the default. */
   setHandoffPrompt(prompt: string | null): Promise<void>;
@@ -1063,8 +1065,13 @@ export function agentsPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean
 }
 
 /** The task list's pane is open beside the shown project's chat (7b.33). */
-export function tasksPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean {
-  return s.view.kind === "session" && s.sidePane[s.view.project] === "tasks";
+export function tasksPaneOpen(s: Pick<HiveStore, "view" | "sidePane" | "settings">): boolean {
+  return s.view.kind === "session" && s.sidePane[s.view.project] === "tasks" && tasksOn(s);
+}
+
+/** The task lists are on in Settings (7b.33, off by default). */
+export function tasksOn(s: Pick<HiveStore, "settings">): boolean {
+  return s.settings?.taskLists ?? false;
 }
 
 /** The git pane is open beside the shown project's chat (item 265). */
@@ -2697,6 +2704,16 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setArtifacts(on) {
       pick({ artifacts: on });
       await kept(["artifacts"], () => ipc().setArtifacts(on));
+    },
+    async setTaskLists(on) {
+      pick({ taskLists: on });
+      // Off, the pane goes with the button.
+      if (!on) {
+        const panes = { ...get().sidePane };
+        for (const [project, pane] of Object.entries(panes)) if (pane === "tasks") delete panes[project];
+        set({ sidePane: panes });
+      }
+      await kept(["taskLists"], () => ipc().setTaskLists(on));
     },
     async dismissNotice(notice) {
       await overviewCommand(() => ipc().dismissNotice(notice));

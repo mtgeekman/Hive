@@ -82,6 +82,17 @@ export function applyChange(store: FakeTasks, project: string, change: UserChang
       to.items.splice(Math.min(position, to.items.length), 0, task!);
       break;
     }
+    case "deleteTask": {
+      const from = list.phases.find((p) => p.items.some((t) => t.id === change.task));
+      if (!from) throw `no item ${JSON.stringify(change.task)} in this project's task list`;
+      from.items = from.items.filter((t) => t.id !== change.task);
+      break;
+    }
+    case "deletePhase": {
+      const phase = phaseOf(change.phase);
+      list.phases.splice(list.phases.indexOf(phase), 1);
+      break;
+    }
   }
   if (list.phases.length === 0) delete store.lists[project];
   else store.lists[project] = list;

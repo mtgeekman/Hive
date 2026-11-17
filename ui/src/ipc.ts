@@ -288,6 +288,8 @@ export interface Ipc {
   /** Shows a project's file or folder in Explorer; an empty `relative` is the project's own. */
   revealInExplorer(root: string, relative: string): Promise<void>;
   setArtifacts(on: boolean): Promise<Settings>;
+  /** Turns the task lists on or off (7b.33). */
+  setTaskLists(on: boolean): Promise<Settings>;
   setOptimizePrompt(prompt: string | null): Promise<Settings>;
   /** What a handoff asks (item 266); `null` is the default. */
   setHandoffPrompt(prompt: string | null): Promise<Settings>;
@@ -571,6 +573,7 @@ export const tauriIpc: Ipc = {
   saveFile: (root, relative, text, version) => invoke("save_file", { root, relative, text, version }),
   revealInExplorer: (root, relative) => invoke("reveal_in_explorer", { root, relative }),
   setArtifacts: (on) => invoke("set_artifacts", { on }),
+  setTaskLists: (on) => invoke("set_task_lists", { on }),
   setOptimizePrompt: (prompt) => invoke("set_optimize_prompt", { prompt }),
   setHandoffPrompt: (prompt) => invoke("set_handoff_prompt", { prompt }),
   setSessionDefaults: (model, effort) => invoke("set_session_defaults", { model, effort }),

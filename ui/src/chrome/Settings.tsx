@@ -527,6 +527,7 @@ export const SECTIONS = [
   { id: "terminal", label: "Terminal", settings: ["Open and close the terminal", "New terminals run"] },
   { id: "projects", label: "Projects", settings: ["Add project opens in"] },
   { id: "instructions", label: "Agent Instructions", settings: ["What Optimize asks the session", "What a handoff asks the session"] },
+  { id: "features", label: "Features", settings: ["Task lists"] },
   { id: "about", label: "About", settings: ["Version", "Licences"] },
 ] as const satisfies readonly { id: SettingsSection; label: string; settings: readonly string[] }[];
 
@@ -681,7 +682,27 @@ function SectionBody({ section }: { section: SettingsSection }) {
         <HandoffPrompt />
       </>
     ) : null;
+  if (section === "features") return <Features />;
   return <About />;
+}
+
+/** Parts of Hive the user turns on or off (7b.33): the task lists, off by default. */
+function Features() {
+  const settings = useHive((s) => s.settings);
+  const setTaskLists = useHive((s) => s.setTaskLists);
+  return (
+    <>
+      <label className="settings-row">
+        <span>Task lists</span>
+        <input type="checkbox" checked={settings?.taskLists ?? false} onChange={(e) => void setTaskLists(e.target.checked)} />
+      </label>
+      <p className="settings-note">
+        Each project&apos;s queue of what is next, in phases and items: a Tasks button in the project&apos;s header, and tools a session reads and changes it with. Off,
+        sessions are not given those tools, and the lists stay as they are until you turn it on again. A session already running keeps what it started with until its
+        process next starts.
+      </p>
+    </>
+  );
 }
 
 /** How a session's conversation reads: its font, size, background and width. */

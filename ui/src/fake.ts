@@ -1585,6 +1585,11 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.settingsState = { ...fake.settingsState, version: 22, handoffPrompt: prompt };
       return fake.settingsState;
     },
+    async setTaskLists(on) {
+      fake.calls.push(`setTaskLists ${on}`);
+      fake.settingsState = { ...fake.settingsState, taskLists: on };
+      return structuredClone(fake.settingsState);
+    },
     async setArtifacts(on) {
       fake.calls.push(`setArtifacts ${on}`);
       fake.settingsState = { ...fake.settingsState, version: 8, artifacts: on };
