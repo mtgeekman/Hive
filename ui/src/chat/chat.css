@@ -3120,7 +3120,7 @@
   flex: 0 1 max(var(--preview-min), var(--preview-width));
   background: var(--ground);
   border-left: 1px solid var(--hairline);
-  overflow: hidden;
+  /* No clip: the divider's grip stands just outside the left edge; the body scrolls itself. */
   font-size: 13px;
 }
 

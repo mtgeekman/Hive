@@ -150,6 +150,9 @@ describe("7b.33 review", () => {
     vi.spyOn(pane.previousElementSibling!, "getBoundingClientRect").mockReturnValue(rect(0, 550));
     vi.spyOn(pane.parentElement!, "getBoundingClientRect").mockReturnValue(rect(0, 1000));
     const grip = within(pane).getByRole("separator", { name: "Tasks pane width" });
+    // The grip stands outside the pane's left edge, as the others' do: a pane that clips its
+    // overflow hides it (the user's report: the divider did not drag).
+    expect(getComputedStyle(pane).overflow).not.toBe("hidden");
     const share = () => pane.style.getPropertyValue("--preview-width");
     fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 550 });
     fireEvent.pointerMove(grip, { buttons: 1, pointerId: 1, clientX: 400 });
