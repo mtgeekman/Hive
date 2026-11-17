@@ -46,9 +46,10 @@ function Menu({ label, items }: { label: string; items: { label: string; danger?
       </button>
       {open && (
         <span className="task-menu-list" role="menu" aria-label={label}>
-          {items.map((item) => (
+          {items.map((item, i) => (
             <button
-              key={item.label}
+              // A label can repeat (two phases of one name, review finding 10): the place cannot.
+              key={`${i}:${item.label}`}
               type="button"
               role="menuitem"
               className={item.danger ? "danger" : undefined}
@@ -131,10 +132,14 @@ function TextEdit({ label, initial, max, onSave, onClose }: { label: string; ini
   );
 }
 
-function TaskCard({ project, task, phase, phases, change }: { project: string; task: Task; phase: Phase; phases: Phase[]; change: Change }) {
+function TaskCard({ project, task, phase, phases, shown, change }: { project: string; task: Task; phase: Phase; phases: Phase[]; shown: Task[]; change: Change }) {
   const [editing, setEditing] = useState<"title" | "note" | null>(null);
   const now = useNow(60_000);
-  const index = phase.items.indexOf(task);
+  // Up and down go past the item shown next to it, not a hidden one (review finding 5): to its
+  // place in the phase.
+  const at = shown.indexOf(task);
+  const above = at > 0 ? phase.items.indexOf(shown[at - 1]!) : null;
+  const below = at >= 0 && at < shown.length - 1 ? phase.items.indexOf(shown[at + 1]!) : null;
   const tag = tagOf(task, phase);
   const update = (fields: Omit<Extract<UserChange, { kind: "updateTask" }>, "kind" | "task">) => change({ kind: "updateTask", task: task.id, ...fields });
   const statusItems = STATUSES.filter((s) => s !== task.status).map((s) => ({ label: s === "active" ? "Start (active)" : s === "dropped" ? "Drop" : `Mark ${LABEL[s].toLowerCase()}`, act: () => void update({ status: s }) }));
@@ -183,8 +188,8 @@ function TaskCard({ project, task, phase, phases, change }: { project: string; t
           ...statusItems,
           { label: "Edit title", act: () => setEditing("title") },
           { label: task.note ? "Edit note" : "Add a note", act: () => setEditing("note") },
-          { label: "Move up", disabled: index === 0, act: () => void update({ position: index - 1 }) },
-          { label: "Move down", disabled: index === phase.items.length - 1, act: () => void update({ position: index + 1 }) },
+          { label: "Move up", disabled: above === null, act: () => above !== null && void update({ position: above }) },
+          { label: "Move down", disabled: below === null, act: () => below !== null && void update({ position: below }) },
           ...moveItems,
           { label: "Delete", danger: true, act: () => void change({ kind: "deleteTask", task: task.id }) },
         ]}
@@ -292,7 +297,7 @@ function PhaseCard({ project, phase, list, shown, change }: { project: string; p
         <div className="task-phase-items">
           <ol className="task-cards">
             {items.map((task) => (
-              <TaskCard key={task.id} project={project} task={task} phase={phase} phases={list.phases} change={change} />
+              <TaskCard key={task.id} project={project} task={task} phase={phase} phases={list.phases} shown={items} change={change} />
             ))}
           </ol>
           {items.length === 0 && <p className="task-empty">{phase.items.length === 0 ? "No items yet." : "No items to show with these filters."}</p>}
@@ -359,6 +364,8 @@ export function TasksPane({ project }: { project: string }) {
   const all = projects.flatMap((key) => lists[key]?.phases ?? []);
   // A phase is picked by name, so the group's projects' phases of one name filter together.
   const phaseNames = [...new Set(all.map((p) => p.name))];
+  // A phase picked and since renamed or deleted picks none (review finding 6).
+  const picked = phaseNames.includes(phase) ? phase : "";
   const count = (s: Status) => all.flatMap((p) => p.items).filter((t) => t.status === s).length;
   const toggle = (status: Status) => {
     const next = new Set(shown);
@@ -384,7 +391,7 @@ export function TasksPane({ project }: { project: string }) {
       {(phaseNames.length > 1 || group) && (
         <div className="tasks-subhead">
           {phaseNames.length > 1 && (
-            <select aria-label="Phase" value={phase} onChange={(e) => setPhase(e.target.value)}>
+            <select aria-label="Phase" value={picked} onChange={(e) => setPhase(e.target.value)}>
               <option value="">All phases</option>
               {phaseNames.map((n) => (
                 <option key={n} value={n}>
@@ -407,7 +414,7 @@ export function TasksPane({ project }: { project: string }) {
       )}
       <div className="tasks-body">
         {projects.map((key) => (
-          <ProjectList key={key} project={key} name={projects.length > 1 ? (tiles.find((t) => t.key === key)?.name ?? key) : null} shown={shown} phase={phase} />
+          <ProjectList key={key} project={key} name={projects.length > 1 ? (tiles.find((t) => t.key === key)?.name ?? key) : null} shown={shown} phase={picked} />
         ))}
       </div>
     </aside>
