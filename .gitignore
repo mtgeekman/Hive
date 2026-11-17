@@ -6,8 +6,10 @@
 node_modules/
 dist/
 
-# Local tooling
-.claude/settings.local.json
+# Local tooling: Claude Code's project folder, codegraph's index, JetBrains' project files
+/.claude/
+/.codegraph/
+/.idea/
 *.log
 
 # OS
