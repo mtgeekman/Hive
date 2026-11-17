@@ -3,6 +3,26 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.14.0 (2026-11-16)
+
+Hive 0.14.0 adds a task list for each project, shows Claude Code's Code Mode sessions properly, and is tested on Claude Code 2.1.325.
+
+- **Task lists** (turn them on in Settings › Features; off by default): each project gets a queue of what is next, in phases and items, in a Tasks pane beside the chat. Each phase is a card with its progress; items are tagged Now, Next or Later, and say who added and changed them, you or a session, with a link to that session. Change, reorder, move, drop or delete anything; deleting a phase that still holds items asks first. A session reads and changes the list through its own tools, at once and with no card, and can never delete anything
+- **Code Mode sessions** (Claude Code's experimental mode, turned on in a terminal): each script shows as one row, with its description, its code, its output and the tool calls it made under it. Hive can't resume a Code Mode session, so its banner offers Resume in the terminal, which runs the resume command with Code Mode on in the project's terminal
+- **A Codex agent's bar** in Active agents shows the context it is using
+- **Hive's records of agents and local-server sessions** are tidied at startup: those of sessions no longer on disk are dropped
+- **Claude Code 2.1.325** is a tested version
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings, notes and task lists are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, and Codex sessions need OpenAI's Codex CLI, installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322 and 2.1.325, and shows a banner on any other version. It is tested on Codex 0.167.2 and 0.169.0.
+
 ## 0.13.1 (2026-11-15)
 
 Hive 0.13.1 shows the images Codex makes, how much context each agent is using, and the week's Fable limit, with a project header that keeps its buttons in view. It is the first published release of 0.13.0's changes: 0.13.0's build stopped at a test that raced on a busy Linux runner, which 0.13.1 fixes, so 0.13.0 was never released.

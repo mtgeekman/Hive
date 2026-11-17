@@ -59,10 +59,15 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 - **Continue on another model:** a session writes a handoff you can edit, and a new session starts with it on any Claude model, server or Codex model. The prompt it asks with is yours to change in Settings.
 - **Agents on other models:** a session can start an agent on one of your servers or a Codex model, after you allow it on a card the first time, and then watch it, message it, stop it, or compact a local one. Each agent has a tab in Active agents, whose bar shows how much context the agent is using (against the server's window for a local one), and an agent's session stays off the project's session tabs.
 
+### A task list for each project
+
+Turn on Task lists in Settings › Features (it's off by default) and each project gets a queue of what is next, in phases and items, in a Tasks pane beside the chat, its open items counted on the header's Tasks button. Each phase is a card with its progress, the active one marked; items are tagged Now, Next or Later and say who added and last changed them, you or a session, with a link to that session. Change, reorder, move, drop or delete anything; deleting a phase that still holds items asks first. A session reads the work in hand and changes the list through its own tools, at once and with no card, and can never delete anything.
+
 ### And also
 
 - **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. A tab can run PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have, and a project's command can say which shell it needs. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
 - **A git pane beside the chat**, from the Git button in the project's header, run by your own `git`: the branch (switch or make one), Fetch, Pull and Push with how far ahead and behind you are, your changes to stage and commit, each file's diff, the history, and tags to make and push one at a time. The terminal's folded dock shows the branch and how much changed, and opens the pane.
+- **Code Mode sessions**, from Claude Code's experimental mode in a terminal: each script is one row with its description, its code, its output and the tool calls it made. Hive can't resume one itself, so its banner offers Resume in the terminal, with Code Mode on.
 - **Run on a code block** in a reply, including a plain one whose lines are all commands on your PATH: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
 - **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, newest on the left, so you can watch several side by side. Each tab says when the agent started, how long it has run and its model. A subagent a session picks up again with SendMessage shows as running again.
 - **hive:// links**: a link to a session, such as a session-search hit, opens it in Hive at its line, once you turn the links on in Settings. A second start of Hive brings the running one forward.
@@ -79,7 +84,7 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 ## How it treats your data
 
 - **The CLI is the engine.** Hive never touches the agent loop, tools or context. It never writes Claude Code's transcripts, settings or permission rules, nor Codex's files: the CLI does every such write, and a test checks that Hive leaves Claude Code's files unchanged.
-- **Hive's own files stay in its own folders**: settings, layout and notes in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are eight exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own. Clean up moves a session's files to the Recycle Bin, never while it is running. And turning on hive:// links in Settings writes the `hive` scheme's key for you in the registry (`HKCU\Software\Classes\hive`), which turning them off takes away. The git pane's buttons (stage, commit, switch or make a branch, make a tag, pull) run your own `git` in the project's repository, never one inside or holding Claude Code's folder. And Save in Settings' Local models keeps a server's key in the Windows Credential Manager, as `Hive/local-server/<id>`. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved.
+- **Hive's own files stay in its own folders**: settings, layout, notes and task lists in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are eight exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own. Clean up moves a session's files to the Recycle Bin, never while it is running. And turning on hive:// links in Settings writes the `hive` scheme's key for you in the registry (`HKCU\Software\Classes\hive`), which turning them off takes away. The git pane's buttons (stage, commit, switch or make a branch, make a tag, pull) run your own `git` in the project's repository, never one inside or holding Claude Code's folder. And Save in Settings' Local models keeps a server's key in the Windows Credential Manager, as `Hive/local-server/<id>`. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved.
 - **Sessions say they're Hive's.** On a claude.ai login, Hive starts `claude` with `CLAUDE_CODE_ENTRYPOINT=hive`, in place of the CLI's default `sdk-cli`. In one test on one account, `sdk-cli` used about 1.5x as much of the 5-hour limit per token. Anthropic hasn't explained that gap, so it may not last. Any other login keeps the default.
 - **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do, a session on your own server through `claude` too, and a Codex session through your `codex`. A page you open in the preview pane is your own browsing. The git pane's Fetch, Pull and Push run your own `git` against origin, only when you click them.
 - **Switching views costs nothing.** Changing view or project never starts or stops a process, and never parses an already read transcript again.
@@ -90,17 +95,17 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 564 ms | 800 ms |
-| Switching view | 40 ms | 50 ms |
-| Opening a session, to its newest row | 190 ms | 300 ms |
-| Memory with 10 sessions open | 220 MB | 400 MB |
+| Launch to interactive | 606 ms | 800 ms |
+| Switching view | 46 ms | 50 ms |
+| Opening a session, to its newest row | 177 ms | 300 ms |
+| Memory with 10 sessions open | 237 MB | 400 MB |
 
 ## Getting started
 
 ### You'll need
 
 - Windows, with the WebView2 runtime. Hive is developed on Windows 11, which includes it, and hasn't been tried on Windows 10
-- [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321 and 2.1.322, and shows a banner on any other version
+- [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322 and 2.1.325, and shows a banner on any other version
 - For Codex sessions, OpenAI's Codex CLI, installed and logged in (optional). Hive is tested on Codex 0.167.2 and 0.169.0
 
 ### Download
