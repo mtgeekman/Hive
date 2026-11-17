@@ -262,9 +262,9 @@ impl TasksStore {
         format!("{prefix}{}", self.file.next)
     }
 
-    /// Runs `change` on `project`'s list and writes the file; the list after it either way. The
-    /// change holds for this run even when the file cannot be written, which the error says; a
-    /// change refused leaves the list as it was.
+    /// Runs `change` on `project`'s list and writes the file; the list after it. A change that
+    /// cannot be saved is not made, so a refusal is true and a retry adds no second copy (7b.33
+    /// review finding 1); a change refused leaves the list as it was.
     fn change<T>(
         &mut self,
         project: &str,
@@ -272,19 +272,20 @@ impl TasksStore {
     ) -> Result<(T, TaskList), String> {
         let mut list = self.get(project);
         let made = change(self, &mut list)?;
+        // Ids taken are kept even when the change is not: an id is never given twice.
+        let mut file = self.file.clone();
         if list.phases.is_empty() {
-            self.file.projects.remove(project);
+            file.projects.remove(project);
         } else {
-            self.file.projects.insert(project.to_owned(), list.clone());
+            file.projects.insert(project.to_owned(), list.clone());
         }
-        self.file.version = TASKS_VERSION;
+        file.version = TASKS_VERSION;
         let saved = match &self.read_only {
             Some(why) => Err(io::Error::new(io::ErrorKind::PermissionDenied, why.clone())),
-            None => write_whole(&self.dir, FILE, &self.file),
+            None => write_whole(&self.dir, FILE, &file),
         };
-        saved.map_err(|e| {
-            format!("the change holds until Hive closes, but the task list was not saved: {e}")
-        })?;
+        saved.map_err(|e| format!("the task list was not saved, so nothing changed: {e}"))?;
+        self.file = file;
         Ok((made, list))
     }
 
@@ -821,7 +822,10 @@ mod tests {
         assert!(made.unwrap_err().contains("not saved"));
         let on_disk = std::fs::read_to_string(tmp.path().join(FILE)).unwrap();
         assert!(on_disk.contains("\"version\": 99"), "{on_disk}");
-        assert_eq!(s.get(P).phases.len(), 1, "it holds for this run");
+        assert!(
+            s.get(P).phases.is_empty(),
+            "nothing changed (review finding 1)"
+        );
     }
 }
 
@@ -949,6 +953,14 @@ pub fn run(
             ))
         }
         TaskCall::UpdatePhase { phase, change } => {
+            // An active phase is the user's word that it is the work now (7b.33 review finding 7).
+            if change.status == Some(Status::Active) {
+                return Err(
+                    "A session may not make a phase active: that is the user's word, in \
+                    Hive's Tasks pane. Mark its items active instead."
+                        .into(),
+                );
+            }
             let (phase, list) = store.update_phase(project, &phase, change, stamp)?;
             Ok((
                 format!(
@@ -1016,7 +1028,7 @@ pub fn tools() -> Vec<serde_json::Value> {
         }),
         json!({
             "name": "update_phase",
-            "description": "Rename a phase, change its status or move it, by its id from read_tasks.",
+            "description": "Rename a phase, change its status (planned, done or dropped: only the user makes a phase active) or move it, by its id from read_tasks.",
             "inputSchema": {"type": "object", "properties": {
                 "phase": {"type": "string", "description": "The phase's id."},
                 "name": {"type": "string"},
