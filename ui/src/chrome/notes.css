@@ -662,7 +662,8 @@
   position: absolute;
   right: 0;
   top: calc(100% + 4px);
-  z-index: 5;
+  /* Over a side pane's divider (6), whose highlight showed through (7b.34), as the More menu is. */
+  z-index: 30;
   min-width: 130px;
   padding: 6px;
   display: flex;
