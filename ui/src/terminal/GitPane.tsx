@@ -113,7 +113,12 @@ export function GitPane({ root }: { root: string }) {
             setStatus(s);
             setReads((n) => n + 1);
           },
-          (e: unknown) => current && setSaid({ text: errorText(e), failed: true }),
+          (e: unknown) => {
+            if (!current) return;
+            setSaid({ text: errorText(e), failed: true });
+            // The commit box will not come: a Commit… ask goes (re-review RR1).
+            if (useHive.getState().gitCommitPending !== null) useHive.getState().gitCommitTaken();
+          },
         );
     };
     load();

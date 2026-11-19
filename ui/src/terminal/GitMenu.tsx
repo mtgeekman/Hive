@@ -39,12 +39,15 @@ function GitQuick({ root }: { root: string }) {
   const box = useRef<HTMLSpanElement>(null);
   const arrow = useRef<HTMLButtonElement>(null);
 
-  const read = async () => {
+  /** Reads the repository; answers why it could not, if it could not. */
+  const read = async (): Promise<string | null> => {
     try {
       setStatus(await ipc().gitStatus(root));
       setFailed(null);
+      return null;
     } catch (e) {
       setFailed(errorText(e));
+      return errorText(e);
     }
   };
 
@@ -82,10 +85,17 @@ function GitQuick({ root }: { root: string }) {
       setOpen(false);
       arrow.current?.focus();
     };
+    // The focus gone elsewhere (the palette, a dialog, the message box) closes it, so what has the
+    // focus gets the next Esc, the topmost thing first (re-review RR2).
+    const left = (e: FocusEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
     document.addEventListener("pointerdown", away);
+    document.addEventListener("focusin", left);
     window.addEventListener("keydown", key, true);
     return () => {
       document.removeEventListener("pointerdown", away);
+      document.removeEventListener("focusin", left);
       window.removeEventListener("keydown", key, true);
     };
   }, [open]);
@@ -93,14 +103,17 @@ function GitQuick({ root }: { root: string }) {
   const act = async (what: GitAct, doing: string) => {
     setBusy(doing);
     setSaid(null);
+    let said: { text: string; failed: boolean };
     try {
       const text = await ipc().gitAct(root, what);
-      setSaid({ text: text.trim() || "Done.", failed: false });
+      said = { text: text.trim() || "Done.", failed: false };
     } catch (e) {
-      setSaid({ text: errorText(e), failed: true });
+      said = { text: errorText(e), failed: true };
     }
+    // The counts read again; a read that fails says they are not fresh (re-review RR4).
+    const unread = await read();
+    setSaid(unread === null ? said : { text: `${said.text}\nThe repository could not be read again: ${unread}`, failed: true });
     setBusy(null);
-    await read();
   };
 
   const ready = status !== undefined && status !== null;

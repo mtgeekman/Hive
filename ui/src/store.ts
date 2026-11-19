@@ -1955,7 +1955,10 @@ export const useHive = create<HiveStore>()((set, get) => {
       const view = get().view;
       if (view.kind !== "session") return;
       get().setGitOpen(true);
-      set({ gitCommitPending: view.project });
+      // A pane over the room (CLAUDE.md, skills, agents) keeps the git pane from showing: no ask
+      // waits for it to take the focus later (re-review RR1).
+      const covered = [get().claudeMdOpen, get().skillsOpen, get().agentsOpen].includes(view.project);
+      set({ gitCommitPending: covered ? null : view.project });
     },
     gitCommitTaken() {
       set({ gitCommitPending: null });
@@ -2523,11 +2526,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       const was = get().settings?.hiddenSubprojects ?? [];
       const others = was.filter((k) => k !== key);
       pick({ hiddenSubprojects: hidden ? [...others, key].sort() : others });
-      // A change core refuses is taken back, and says why (review finding 9).
+      // A change core refuses is taken back, its own project only (review finding 9, re-review
+      // RR3: another change made meanwhile stands), and says why.
+      void was;
       ipc()
         .setSubprojectsHidden(key, hidden)
         .catch((e: unknown) => {
-          pick({ hiddenSubprojects: was });
+          const now = (get().settings?.hiddenSubprojects ?? []).filter((k) => k !== key);
+          pick({ hiddenSubprojects: hidden ? now : [...now, key].sort() });
           set({ error: errorText(e) });
         });
     },

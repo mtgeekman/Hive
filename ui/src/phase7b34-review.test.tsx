@@ -115,3 +115,57 @@ describe("7b.34 review: finished phases", () => {
     expect(within(pane).getByRole("button", { name: "Done" }).textContent).toContain("0");
   });
 });
+
+describe("7b.34 re-review", () => {
+  test("RR1: a Commit… ask with another pane over the git pane does not wait to steal the focus", async () => {
+    await openChat();
+    act(() => useHive.setState({ claudeMdOpen: ATLAS }));
+    act(() => useHive.getState().askGitCommit());
+    expect(useHive.getState().gitCommitPending).toBeNull();
+  });
+
+  test("RR1: a pane whose read fails drops the ask", async () => {
+    fake.gitStatus = async () => {
+      throw "a lock is held";
+    };
+    await openChat();
+    act(() => useHive.getState().askGitCommit());
+    await screen.findByRole("region", { name: "Git pane" });
+    await waitFor(() => expect(useHive.getState().gitCommitPending).toBeNull());
+  });
+
+  test("RR2: the menu closes when the focus goes elsewhere, so what took it gets the next Esc", async () => {
+    await openChat();
+    fireEvent.click(screen.getByRole("button", { name: "Git actions" }));
+    await waitFor(() => expect(gitMenu()).not.toBeNull());
+    const elsewhere = screen.getByRole("button", { name: "Commands" });
+    act(() => elsewhere.focus());
+    expect(gitMenu()).toBeNull();
+  });
+
+  test("RR3: a refused hide takes back only its own project", async () => {
+    let refuse: (why: string) => void = () => {};
+    fake.setSubprojectsHidden = (key) =>
+      key === CINDER ? new Promise((_, reject) => (refuse = reject)) : Promise.resolve(fake.settingsState);
+    render(<App />);
+    await findTile("cinder");
+    act(() => useHive.getState().setSubprojectsHidden(CINDER, true));
+    act(() => useHive.getState().setSubprojectsHidden(ATLAS, true));
+    await act(async () => refuse("there is no project"));
+    await waitFor(() => expect(useHive.getState().settings?.hiddenSubprojects).toEqual([ATLAS]));
+  });
+
+  test("RR4: a failed read after an act says the counts are not fresh", async () => {
+    await openChat();
+    fireEvent.click(screen.getByRole("button", { name: "Git actions" }));
+    const push = await within(gitMenu()!).findByRole("menuitem", { name: /Push/ });
+    fake.gitStatus = async () => {
+      throw "a lock is held";
+    };
+    fireEvent.click(push);
+    const status = within(gitMenu()!).getByRole("status");
+    await waitFor(() => expect(status.textContent).toContain("a lock is held"));
+    expect(status.className).toContain("failed");
+  });
+});
+
