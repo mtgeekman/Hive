@@ -55,7 +55,8 @@ const INSTRUCTIONS: &str = concat!(
     takes effect at once, with no card, and the user sees your session as its author. Read the \
     working slice (read_tasks) when asked what is next; mark an item active when you start it \
     and done when it is finished; add an item when the user asks, or to park work found along \
-    the way, as planned and never as active."
+    the way, as planned and never as active. The ids (t12, p3) are for these tools only: Hive's \
+    pane does not show them, so to the user name an item by its title, and its phase."
 );
 
 /// What the server says of itself while the task lists are off (7b.33): no word of the task
@@ -917,6 +918,28 @@ mod tests {
                 "add_task",
                 "update_task",
             ]
+        );
+    }
+
+    /// 7b.34 (the user's report): an agent asked the user to "look at t72", an id the pane never
+    /// shows; the server's instructions and read_tasks both say to name an item by its title.
+    #[test]
+    fn the_task_tools_say_ids_are_not_for_the_user() {
+        assert!(
+            INSTRUCTIONS.contains("name an item by its title"),
+            "{INSTRUCTIONS}"
+        );
+        assert!(!INSTRUCTIONS_NO_TASKS.contains("t12"));
+        let read = crate::tasks::tools()
+            .into_iter()
+            .find(|t| t["name"] == "read_tasks")
+            .unwrap();
+        assert!(
+            read["description"]
+                .as_str()
+                .unwrap()
+                .contains("name an item by its title"),
+            "{read}"
         );
     }
 

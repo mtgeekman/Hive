@@ -1012,7 +1012,9 @@ pub fn tools() -> Vec<serde_json::Value> {
             "name": "read_tasks",
             "description": "This project's task list: the open items of every active phase, in \
                 order (the first is next), each with its id and note, then one line per other \
-                phase. Read it when asked what is next. Done and dropped items only when asked for.",
+                phase. Read it when asked what is next. Done and dropped items only when asked for. The \
+                ids are for these tools only, since the user's pane does not show them: to the \
+                user, name an item by its title and its phase.",
             "inputSchema": {"type": "object", "properties": {
                 "include_done": {"type": "boolean", "description": "Also list done items."},
                 "include_dropped": {"type": "boolean", "description": "Also list dropped items."},
