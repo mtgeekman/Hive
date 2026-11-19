@@ -207,10 +207,14 @@ fn with_the_task_lists_off_the_server_lists_no_task_tools() {
             .all(|t| listed.contains(&(*t).to_owned()))
     );
     // Codex is told the same.
-    let codex = crate::project_tools::codex_tools(false).to_string();
+    let codex = crate::project_tools::codex_tools(crate::project_tools::Served {
+        tasks: false,
+        agents: true,
+    })
+    .to_string();
     assert!(
         !codex.contains("read_tasks")
-            && crate::project_tools::codex_tools(true)
+            && crate::project_tools::codex_tools(crate::project_tools::Served::ALL)
                 .to_string()
                 .contains("read_tasks")
     );

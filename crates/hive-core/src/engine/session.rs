@@ -178,6 +178,9 @@ pub(super) struct LiveSession {
     pub notes_at: Option<(String, notes::Shared)>,
     /// The task lists, served with the project's tools on the project of `notes_at` (7b.33).
     pub tasks: Option<crate::tasks::Shared>,
+    /// Whether the agent tools are served (7b.35): set by the owner before each start, as there
+    /// is something to run an agent on; served until it says otherwise.
+    pub agent_tools: bool,
     /// The project's folder and the CLAUDE.md editors, for the project's tools (item 161).
     pub claude_md_at: Option<(String, crate::claude_md::Editors)>,
     /// The highlighted text the model last read; a replace must follow a read of what is there.
@@ -232,6 +235,7 @@ impl LiveSession {
             context: None,
             notes_at: None,
             tasks: None,
+            agent_tools: true,
             claude_md_at: None,
             highlight_read: None,
             proposing: HashMap::new(),
@@ -1142,12 +1146,20 @@ impl LiveSession {
         }]
     }
 
+    /// The project server's optional tools this session is served (7b.33, 7b.35).
+    pub fn served(&self) -> project_tools::Served {
+        project_tools::Served {
+            tasks: self.tasks.is_some(),
+            agents: self.agent_tools,
+        }
+    }
+
     /// A message for the project's tool server (Phase 7b.7): the notes are read at once; a
     /// proposal that changes something waits on a proposal card, and one that changes nothing is
     /// told so.
     fn project_message(&mut self, request_id: &str, message: &Value) -> Vec<Effect> {
         let reply = |value: Value| Effect::Send(Outbound::Answer(Answer::mcp(request_id, value)));
-        let (id, tool) = match project_tools::handle_with(message, self.tasks.is_some()) {
+        let (id, tool) = match project_tools::handle_with(message, self.served()) {
             project_tools::Handled::Reply(value) => return vec![reply(value)],
             project_tools::Handled::Cancelled { reply: value, id } => {
                 // A wait the owner holds for an agent call goes too (review finding 4).

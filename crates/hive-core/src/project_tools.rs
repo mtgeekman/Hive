@@ -26,7 +26,7 @@ use crate::skills::{SKILL_MD, SkillCall, SkillFile, SkillScope};
 /// The server's name: its tools are `mcp__hive-project__<tool>`.
 pub const SERVER: &str = "hive-project";
 
-/// What the server tells the model about itself, the task tools aside.
+/// What the server tells the model about itself, the agent and task tools aside.
 macro_rules! instructions_base {
     () => {
         "These tools read and change the notes the user keeps on this \
@@ -40,32 +40,38 @@ macro_rules! instructions_base {
     and agents, in Hive's editor, reading what the user sees, unsaved text included. You already \
     hold both CLAUDE.md files from your start, possibly older, so read a part where that is \
     enough. A change is a proposal too: accepted, it goes into the editor unsaved, and only the \
-    user's Save writes the file. A plugin's skills and agents are read-only. The agent tools start an \
+    user's Save writes the file. A plugin's skills and agents are read-only."
+    };
+}
+
+/// What it says of the agent tools, served while there is something to run an agent on (7b.35).
+macro_rules! agents_sentence {
+    () => {
+        " The agent tools start an \
     agent on another model the user keeps (list_agent_models), as a session of its own the user \
     sees in Hive: the first start in a session asks the user on a card."
     };
 }
 
-/// What the server tells the model about itself (MCP's `instructions`).
-const INSTRUCTIONS: &str = concat!(
-    instructions_base!(),
-    " The task tools work on \
+/// What it says of the task tools, served while the task lists are on (7b.33).
+macro_rules! tasks_sentence {
+    () => {
+        " The task tools work on \
     the project's task list, the queue of what is next, in phases and items: a change there \
     takes effect at once, with no card, and the user sees your session as its author. Read the \
     working slice (read_tasks) when asked what is next; mark an item active when you start it \
     and done when it is finished; add an item when the user asks, or to park work found along \
     the way, as planned and never as active. The ids (t12, p3) are for these tools only: Hive's \
     pane does not show them, so to the user name an item by its title, and its phase."
-);
+    };
+}
 
-/// What the server says of itself while the task lists are off (7b.33): no word of the task
-/// tools, which it does not list.
-const INSTRUCTIONS_NO_TASKS: &str = instructions_base!();
-
-/// What Codex is told of the server (7b.30): the instructions are past Codex's limit
-/// ([`host_server::CODEX_DESCRIPTION_MAX`]), and say a session holds both CLAUDE.md files from
-/// its start, which a Claude session does and a Codex one, reading AGENTS.md, does not.
-const CODEX_INSTRUCTIONS: &str = "These tools read and change what the user keeps on this \
+/// What Codex is told of the server (7b.30), the agent tools aside: the instructions are past
+/// Codex's limit ([`host_server::CODEX_DESCRIPTION_MAX`]), and say a session holds both CLAUDE.md
+/// files from its start, which a Claude session does and a Codex one, reading AGENTS.md, does not.
+macro_rules! codex_base {
+    () => {
+        "These tools read and change what the user keeps on this \
     project in Hive: its notes (Markdown on where the project stands, a wiki link, a repository \
     link, and the commands the user runs in the project's terminal), this project's CLAUDE.md \
     and the global one in Hive's editor, and the files of the user's skills and agents. Reading \
@@ -74,9 +80,33 @@ const CODEX_INSTRUCTIONS: &str = "These tools read and change what the user keep
     CLAUDE.md, a skill or an agent goes into Hive's editor unsaved, and only the user's Save \
     writes the file. Propose the whole new text of the notes, built on what read_notes gave, \
     short and to the point: where the project stands and what is next. A plugin's skills are \
-    read-only. The agent tools start an agent on another model the user keeps \
-    (list_agent_models), as a session of its own the user sees in Hive: the first start in a \
-    session asks the user on a card.";
+    read-only."
+    };
+}
+
+/// Which of the project server's optional tools a session is served, decided as it starts and
+/// kept for its life, since a changed tool list breaks the prompt's cache (7b.35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Served {
+    /// The task tools: the task lists are on in Settings (7b.33).
+    pub tasks: bool,
+    /// The agent tools: the user keeps a model server, or Codex is set up (7b.35, sub-phase H).
+    pub agents: bool,
+}
+
+impl Served {
+    pub const ALL: Served = Served {
+        tasks: true,
+        agents: true,
+    };
+}
+
+const INSTRUCTIONS: &str = concat!(instructions_base!(), agents_sentence!(), tasks_sentence!());
+const INSTRUCTIONS_NO_TASKS: &str = concat!(instructions_base!(), agents_sentence!());
+const INSTRUCTIONS_NO_AGENTS: &str = concat!(instructions_base!(), tasks_sentence!());
+const INSTRUCTIONS_NEITHER: &str = instructions_base!();
+const CODEX_INSTRUCTIONS: &str = concat!(codex_base!(), agents_sentence!());
+const CODEX_INSTRUCTIONS_NO_AGENTS: &str = codex_base!();
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
@@ -174,54 +204,129 @@ const PROJECT: Server<ProjectTool> = Server {
     read: tool,
 };
 
-/// The server while the task lists are off (7b.33, the Settings switch): no task tools.
+/// The server without the task tools (7b.33, the Settings switch).
 const PROJECT_NO_TASKS: Server<ProjectTool> = Server {
     name: SERVER,
     instructions: INSTRUCTIONS_NO_TASKS,
-    tools: tools_without_tasks,
-    read: tool_without_tasks,
+    tools: || {
+        tools_served(Served {
+            tasks: false,
+            agents: true,
+        })
+    },
+    read: |name, args| {
+        tool_served(
+            Served {
+                tasks: false,
+                agents: true,
+            },
+            name,
+            args,
+        )
+    },
 };
 
-/// Reads one message from the CLI.
+/// The server without the agent tools (7b.35): nothing to run an agent on.
+const PROJECT_NO_AGENTS: Server<ProjectTool> = Server {
+    name: SERVER,
+    instructions: INSTRUCTIONS_NO_AGENTS,
+    tools: || {
+        tools_served(Served {
+            tasks: true,
+            agents: false,
+        })
+    },
+    read: |name, args| {
+        tool_served(
+            Served {
+                tasks: true,
+                agents: false,
+            },
+            name,
+            args,
+        )
+    },
+};
+
+/// The server with neither.
+const PROJECT_NEITHER: Server<ProjectTool> = Server {
+    name: SERVER,
+    instructions: INSTRUCTIONS_NEITHER,
+    tools: || {
+        tools_served(Served {
+            tasks: false,
+            agents: false,
+        })
+    },
+    read: |name, args| {
+        tool_served(
+            Served {
+                tasks: false,
+                agents: false,
+            },
+            name,
+            args,
+        )
+    },
+};
+
+fn server(served: Served) -> &'static Server<ProjectTool> {
+    match (served.tasks, served.agents) {
+        (true, true) => &PROJECT,
+        (false, true) => &PROJECT_NO_TASKS,
+        (true, false) => &PROJECT_NO_AGENTS,
+        (false, false) => &PROJECT_NEITHER,
+    }
+}
+
+/// Reads one message from the CLI, every tool served.
 pub fn handle(message: &Value) -> Handled {
     host_server::handle(message, &PROJECT)
 }
 
-/// Reads one message from the CLI, the task tools served only when `tasks` (7b.33).
-pub fn handle_with(message: &Value, tasks: bool) -> Handled {
-    if tasks {
-        handle(message)
-    } else {
-        host_server::handle(message, &PROJECT_NO_TASKS)
-    }
+/// Reads one message from the CLI, the optional tools served as `served` says.
+pub fn handle_with(message: &Value, served: Served) -> Handled {
+    host_server::handle(message, server(served))
 }
 
-fn tools_without_tasks() -> Value {
+/// The tools, those `served` leaves out taken away.
+fn tools_served(served: Served) -> Value {
     let mut all = tools();
     if let Some(list) = all.as_array_mut() {
         list.retain(|t| {
-            !t["name"]
-                .as_str()
-                .is_some_and(|n| crate::tasks::TOOLS.contains(&n))
+            let name = t["name"].as_str().unwrap_or_default();
+            (served.tasks || !crate::tasks::TOOLS.contains(&name))
+                && (served.agents || !crate::agent_runs::TOOLS.contains(&name))
         });
     }
     all
 }
 
-/// A task tool's name is no tool while the task lists are off.
-fn tool_without_tasks(name: &str, args: &Value) -> Result<ProjectTool, String> {
-    if crate::tasks::TOOLS.contains(&name) {
+/// A tool `served` leaves out is no tool, and the answer says why.
+fn tool_served(served: Served, name: &str, args: &Value) -> Result<ProjectTool, String> {
+    if !served.tasks && crate::tasks::TOOLS.contains(&name) {
         return Err(format!(
             "{name} is not served: the task lists are off in Hive's Settings."
+        ));
+    }
+    if !served.agents && crate::agent_runs::TOOLS.contains(&name) {
+        return Err(format!(
+            "{name} is not served: Hive keeps no model server for agents and Codex is not set \
+             up here. Once the user adds a server in Hive's Settings, a new session has the \
+             agent tools."
         ));
     }
     tool(name, args)
 }
 
 /// The server's tools as a Codex session takes them, one `dynamicTools` namespace (7b.30).
-pub fn codex_tools(tasks: bool) -> Value {
-    let server = if tasks { &PROJECT } else { &PROJECT_NO_TASKS };
-    host_server::codex_namespace(server, CODEX_INSTRUCTIONS)
+pub fn codex_tools(served: Served) -> Value {
+    let description = if served.agents {
+        CODEX_INSTRUCTIONS
+    } else {
+        CODEX_INSTRUCTIONS_NO_AGENTS
+    };
+    host_server::codex_namespace(server(served), description)
 }
 
 /// Reads a call's arguments, or says what is wrong with them. A proposal is checked as the notes
@@ -1615,5 +1720,70 @@ mod tests {
                 skill: Some("wiki-docs".into())
             })
         );
+    }
+
+    /// 7b.35 sub-phase H: with nothing to run an agent on, the project server lists none of the agent
+    /// tools, its instructions say nothing of them, Codex is told the same, and a call to one says
+    /// plainly why it is not served.
+    #[test]
+    fn with_nothing_to_run_an_agent_on_no_agent_tool_is_served() {
+        let init = json!({"method": "initialize", "jsonrpc": "2.0", "id": 0, "params": {}});
+        let list = json!({"method": "tools/list", "jsonrpc": "2.0", "id": 1});
+        let reply = |h: Handled| match h {
+            Handled::Reply(v) => v,
+            other => panic!("{other:?}"),
+        };
+        for tasks in [true, false] {
+            let none = Served {
+                tasks,
+                agents: false,
+            };
+            let names: Vec<String> = reply(handle_with(&list, none))["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_owned())
+                .collect();
+            assert!(names.contains(&"read_notes".to_owned()), "{names:?}");
+            for agent_tool in crate::agent_runs::TOOLS {
+                assert!(
+                    !names.contains(&agent_tool.to_owned()),
+                    "{agent_tool} listed"
+                );
+            }
+            assert_eq!(
+                crate::tasks::TOOLS
+                    .iter()
+                    .all(|t| names.contains(&(*t).to_owned())),
+                tasks
+            );
+            let said = reply(handle_with(&init, none))["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            assert!(
+                !said.contains("agent tools") && !said.contains("list_agent_models"),
+                "{said}"
+            );
+            let codex = codex_tools(none).to_string();
+            assert!(
+                !codex.contains("start_agent") && !codex.contains("list_agent_models"),
+                "{codex}"
+            );
+            let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "start_agent", "arguments": {"model": "q", "task": "t"}}});
+            let refused = reply(handle_with(&call, none));
+            let why = refused["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(
+                why.contains("not served") && why.contains("a new session has the agent tools"),
+                "{why}"
+            );
+        }
+        // With something to run on, they are all there, and said.
+        let names = reply(handle_with(&list, Served::ALL)).to_string();
+        assert!(crate::agent_runs::TOOLS.iter().all(|t| names.contains(t)));
+        let said = reply(handle_with(&init, Served::ALL)).to_string();
+        assert!(said.contains("list_agent_models"), "{said}");
+        assert!(codex_tools(Served::ALL).to_string().contains("start_agent"));
     }
 }

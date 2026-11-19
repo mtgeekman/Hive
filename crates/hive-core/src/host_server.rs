@@ -282,8 +282,11 @@ mod tests {
     fn every_namespace_codex_is_given_fits_its_limit() {
         for namespace in [
             crate::preview_tools::codex_tools(),
-            crate::project_tools::codex_tools(true),
-            crate::project_tools::codex_tools(false),
+            crate::project_tools::codex_tools(crate::project_tools::Served::ALL),
+            crate::project_tools::codex_tools(crate::project_tools::Served {
+                tasks: false,
+                agents: true,
+            }),
         ] {
             let description = namespace["description"].as_str().unwrap();
             assert!(
@@ -325,7 +328,7 @@ mod tests {
     #[test]
     fn each_server_stays_within_its_size_budget() {
         // (server, its handler, instructions ceiling, tool list ceiling), in characters.
-        let budgets: [(&str, Handler, usize, usize); 3] = [
+        let budgets: [(&str, Handler, usize, usize); 4] = [
             (
                 "hive-preview",
                 &|m| reply(crate::preview_tools::handle(m)),
@@ -338,17 +341,45 @@ mod tests {
             ),
             (
                 "hive-project",
-                &|m| reply(crate::project_tools::handle_with(m, true)),
+                &|m| {
+                    reply(crate::project_tools::handle_with(
+                        m,
+                        crate::project_tools::Served::ALL,
+                    ))
+                },
                 1_900,
                 // 7b.35 G: the eighteen editor tools merged into seven (19,540 before).
                 14_400,
             ),
             (
                 "hive-project, task lists off",
-                &|m| reply(crate::project_tools::handle_with(m, false)),
+                &|m| {
+                    reply(crate::project_tools::handle_with(
+                        m,
+                        crate::project_tools::Served {
+                            tasks: false,
+                            agents: true,
+                        },
+                    ))
+                },
                 1_400,
                 // 7b.35 G, as above (16,585 before).
                 11_400,
+            ),
+            (
+                // 7b.35 H: the task lists off, and nothing to run an agent on.
+                "hive-project, neither",
+                &|m| {
+                    reply(crate::project_tools::handle_with(
+                        m,
+                        crate::project_tools::Served {
+                            tasks: false,
+                            agents: false,
+                        },
+                    ))
+                },
+                1_100,
+                7_600,
             ),
         ];
         let mut over = vec![];
@@ -369,7 +400,7 @@ mod tests {
             ("hive-preview", crate::preview_tools::codex_tools(), 7_200),
             (
                 "hive-project",
-                crate::project_tools::codex_tools(true),
+                crate::project_tools::codex_tools(crate::project_tools::Served::ALL),
                 15_800,
             ),
         ] {

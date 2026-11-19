@@ -776,6 +776,7 @@ impl Owner {
             entry.live.refused(why.clone(), Some(Refusal::Failed));
             return Err(why);
         }
+        let agents = self.agents_to_run_on();
         let entry = self.entries.get_mut(session).expect("ensured");
         let options = spawn_options(
             &self.config,
@@ -806,6 +807,7 @@ impl Owner {
         // The project's tools are served on the project's notes, once the store is here.
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
+        entry.live.agent_tools = agents;
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -827,6 +829,7 @@ impl Owner {
 
     /// Starts a Codex session's `codex app-server` (7b.28).
     fn spawn_codex(&mut self, session: &str, now: Instant) -> Result<(), String> {
+        let agents = self.agents_to_run_on();
         let entry = self.entries.get_mut(session).expect("ensured");
         let mut options = CodexSpawn::new(self.config.codex_program.clone(), &entry.target.cwd);
         options.env = self.config.env.clone();
@@ -849,6 +852,7 @@ impl Owner {
         entry.live.state.agent_of = entry.target.agent_of.clone();
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
+        entry.live.agent_tools = agents;
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -857,9 +861,7 @@ impl Owner {
         if hosted(self.config.host_tools, &entry.target) && !entry.live.is_agent {
             tools.push(crate::preview_tools::codex_tools());
             if entry.live.notes_at.is_some() {
-                tools.push(crate::project_tools::codex_tools(
-                    entry.live.tasks.is_some(),
-                ));
+                tools.push(crate::project_tools::codex_tools(entry.live.served()));
             }
         }
         let effects = match entry.codex.as_mut() {
@@ -1627,6 +1629,13 @@ impl Owner {
             &start.id,
             Outcome::Error(text),
         );
+    }
+
+    /// Whether a session starting now is served the agent tools (7b.35, sub-phase H): the user
+    /// keeps a model server, or Codex is set up here. Read as each session starts and kept for its
+    /// life, since a changed tool list breaks the prompt's cache.
+    fn agents_to_run_on(&self) -> bool {
+        !self.local_servers.is_empty() || self.codex_models.installed()
     }
 
     /// Holds `request_id` until `agent`'s reply, for at most [`agent_runs::WAIT_MAX`].
@@ -3581,5 +3590,25 @@ mod agent_tests {
         let text = r.answer("w1").unwrap();
         assert!(text.contains("still running"), "{text}");
         r.owner.stop(&agent, Instant::now());
+    }
+    /// 7b.35 sub-phase H: a session starting with a model server kept is served the agent tools;
+    /// one starting with none, and no Codex here, is not.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_is_served_the_agent_tools_only_with_something_to_run_them_on() {
+        let mut r = rig();
+        let now = Instant::now();
+        r.owner.spawn("parent", now).unwrap();
+        assert!(
+            r.owner.entries["parent"].live.agent_tools,
+            "a server is kept"
+        );
+        r.owner.stop("parent", now);
+        r.owner.local_servers.clear();
+        r.owner.spawn("parent", now).unwrap();
+        assert!(
+            !r.owner.entries["parent"].live.agent_tools,
+            "no server, and no Codex on this machine"
+        );
+        r.owner.stop("parent", now);
     }
 }

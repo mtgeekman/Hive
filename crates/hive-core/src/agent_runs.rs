@@ -316,6 +316,16 @@ pub fn read(name: &str, args: &Value) -> Option<Result<AgentRunCall, String>> {
     Some(call)
 }
 
+/// The agent tools' names: left out of a session with nothing to run an agent on (7b.35).
+pub const TOOLS: [&str; 6] = [
+    "list_agent_models",
+    "start_agent",
+    "agent_status",
+    "message_agent",
+    "stop_agent",
+    "compact_agent",
+];
+
 /// The tools' schemas, for the project server's `tools/list`.
 pub fn tools() -> Vec<Value> {
     let id =
