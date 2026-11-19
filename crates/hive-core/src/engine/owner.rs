@@ -72,7 +72,8 @@ struct CodexStart {
     id: serde_json::Value,
     model: String,
     mode: AgentMode,
-    wait: bool,
+    /// The most of the reply a waiting call answers; `None` for one that does not wait.
+    wait: Option<usize>,
 }
 
 /// An agent start checked and waiting for its server's key.
@@ -82,7 +83,8 @@ struct AgentStart {
     project: Option<String>,
     task: String,
     mode: AgentMode,
-    wait: bool,
+    /// As [`CodexStart`]'s.
+    wait: Option<usize>,
 }
 
 /// An agent a session started (item 264).
@@ -107,8 +109,17 @@ struct Wait {
     reply_turn: u32,
     /// The message the wait is for, by the id it was sent with; `None` for a start's task.
     message: Option<String>,
-    /// A `compact_agent`'s (7b.31): answered with the compaction's tokens, not a reply.
-    compact: bool,
+    /// What it is answered with.
+    awaited: Awaited,
+}
+
+/// What a wait on an agent is answered with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Awaited {
+    /// The agent's reply, cut at `chars` (7b.35).
+    Reply { chars: usize },
+    /// A `compact_agent`'s (7b.31): the compaction's tokens, not a reply.
+    Compaction,
 }
 
 struct Owner {
@@ -1177,7 +1188,10 @@ impl Owner {
                 }
                 Err(why) => Err(why),
             },
-            AgentRunCall::Status { id: agent } => self.owned(parent, &agent).map(|()| {
+            AgentRunCall::Status {
+                id: agent,
+                reply_chars,
+            } => self.owned(parent, &agent).map(|()| {
                 let entry = self.entries.get(&agent);
                 let view = self.view_of(parent, &agent);
                 let reply = entry
@@ -1190,7 +1204,7 @@ impl Owner {
                 let context = entry.and_then(|e| e.live.context).zip(window);
                 view.map_or_else(
                     || format!("Agent {agent} is not known."),
-                    |v| agent_runs::status_text(&v, reply, context),
+                    |v| agent_runs::status_text(&v, reply, context, reply_chars),
                 )
             }),
             AgentRunCall::Message {
@@ -1201,8 +1215,16 @@ impl Owner {
                 .owned(parent, &agent)
                 .and_then(|()| self.message_agent(&agent, text, now))
             {
-                Ok(message) if wait => {
-                    self.wait_on(&agent, request_id, id, Some(message), false, now);
+                Ok(message) if wait.is_some() => {
+                    let chars = wait.unwrap_or(agent_runs::REPLY_CHARS);
+                    self.wait_on(
+                        &agent,
+                        request_id,
+                        id,
+                        Some(message),
+                        Awaited::Reply { chars },
+                        now,
+                    );
                     return;
                 }
                 Ok(_) => {
@@ -1265,7 +1287,7 @@ impl Owner {
         task: String,
         mode: AgentMode,
         cwd: Option<&str>,
-        wait: bool,
+        wait: Option<usize>,
     ) -> Result<AgentStart, String> {
         let server = self
             .local_servers
@@ -1310,8 +1332,9 @@ impl Owner {
         }
         let (wait, mode, server) = (start.wait, start.mode, start.server.clone());
         let outcome = match key.and_then(|key| self.start_agent(&parent, start, key, now)) {
-            Ok(agent) if wait => {
-                self.wait_on(&agent, request_id, id, None, false, now);
+            Ok(agent) if wait.is_some() => {
+                let chars = wait.unwrap_or(agent_runs::REPLY_CHARS);
+                self.wait_on(&agent, request_id, id, None, Awaited::Reply { chars }, now);
                 return;
             }
             Ok(agent) => Outcome::Text(agent_runs::started_text(&agent, &server, mode)),
@@ -1562,8 +1585,15 @@ impl Owner {
         let Some(start) = self.codex_starts.remove(draft) else {
             return;
         };
-        if start.wait {
-            self.wait_on(thread, start.request_id, start.id, None, false, now);
+        if let Some(chars) = start.wait {
+            self.wait_on(
+                thread,
+                start.request_id,
+                start.id,
+                None,
+                Awaited::Reply { chars },
+                now,
+            );
             return;
         }
         let text = agent_runs::codex_started_text(thread, &start.model, start.mode);
@@ -1606,7 +1636,7 @@ impl Owner {
         request_id: String,
         id: serde_json::Value,
         message: Option<String>,
-        compact: bool,
+        awaited: Awaited,
         now: Instant,
     ) {
         // A Codex session runs each message waiting as a turn of its own, after the one that
@@ -1624,7 +1654,7 @@ impl Owner {
                 since: now,
                 reply_turn,
                 message,
-                compact,
+                awaited,
             });
         }
         self.settle_runs(now);
@@ -1663,7 +1693,14 @@ impl Owner {
         let message = self.message_agent(agent, "/compact".into(), now)?;
         // Marked as it is made: a wait settled at once is answered as a compaction too (review
         // finding 7).
-        self.wait_on(agent, request_id, id, Some(message), true, now);
+        self.wait_on(
+            agent,
+            request_id,
+            id,
+            Some(message),
+            Awaited::Compaction,
+            now,
+        );
         Ok(())
     }
 
@@ -1731,7 +1768,7 @@ impl Owner {
                 .map(|s| s.context);
             for wait in std::mem::take(&mut run.waiting) {
                 let replied = turns >= wait.reply_turn;
-                let text = if replied && wait.compact {
+                let text = if replied && wait.awaited == Awaited::Compaction {
                     Some(agent_runs::compacted_text(
                         agent,
                         live.compacted,
@@ -1743,6 +1780,10 @@ impl Owner {
                         agent,
                         reply.map(|(r, _)| r.as_str()),
                         failed,
+                        match wait.awaited {
+                            Awaited::Reply { chars } => chars,
+                            Awaited::Compaction => agent_runs::REPLY_CHARS,
+                        },
                     ))
                 } else if run.stopped || !alive || !busy {
                     Some(format!("Agent {agent} ended before it replied."))
@@ -2202,7 +2243,7 @@ mod agent_tests {
                 task: "hello".into(),
                 mode: AgentMode::ReadOnly,
                 cwd: None,
-                wait,
+                wait: wait.then_some(agent_runs::REPLY_CHARS),
             }
         }
 
@@ -2240,7 +2281,7 @@ mod agent_tests {
             task: "Use the Bash tool to run exactly: sleep 8 && echo first  Then reply with its output.".into(),
             mode: AgentMode::Everything,
             cwd: None,
-            wait: false,
+            wait: None,
         };
         r.call_start("s1", task).await;
         let agent = r.agent();
@@ -2260,7 +2301,7 @@ mod agent_tests {
             AgentRunCall::Message {
                 id: agent.clone(),
                 text: "Reply with exactly: second".into(),
-                wait: true,
+                wait: Some(agent_runs::REPLY_CHARS),
             },
         );
         let message = r.owner.entries[&agent]
@@ -2314,7 +2355,7 @@ mod agent_tests {
             task: "hello".into(),
             mode: AgentMode::ReadOnly,
             cwd,
-            wait: false,
+            wait: None,
         };
         r.call_start("s0", start(None)).await;
         r.call_start("s1", start(Some("sim".into()))).await;
@@ -2662,7 +2703,7 @@ mod agent_tests {
             AgentRunCall::Message {
                 id: C01_THREAD.into(),
                 text: "more".into(),
-                wait: true,
+                wait: Some(agent_runs::REPLY_CHARS),
             },
         );
         let text = r.until_answered("m1").await;
@@ -2704,7 +2745,7 @@ mod agent_tests {
             task: "Reply with ok.".into(),
             mode,
             cwd: None,
-            wait,
+            wait: wait.then_some(agent_runs::REPLY_CHARS),
         }
     }
 
@@ -2759,6 +2800,7 @@ mod agent_tests {
             "st",
             AgentRunCall::Status {
                 id: C01_THREAD.into(),
+                reply_chars: agent_runs::REPLY_CHARS,
             },
         );
         let status = r.answer("st").unwrap();
@@ -2831,7 +2873,13 @@ mod agent_tests {
         let text = r.until_answered("s1").await;
         assert!(text.contains("replied"), "{text}");
         let agent = r.agent();
-        r.call("st", AgentRunCall::Status { id: agent.clone() });
+        r.call(
+            "st",
+            AgentRunCall::Status {
+                id: agent.clone(),
+                reply_chars: agent_runs::REPLY_CHARS,
+            },
+        );
         let status = r.answer("st").unwrap();
         assert!(status.contains("done"), "{status}");
         assert!(
@@ -2857,7 +2905,8 @@ mod agent_tests {
             AgentRunCall::Message {
                 id: agent.clone(),
                 text: "again".into(),
-                wait: true,
+                // 7b.35: the size the call asked for reaches the answer.
+                wait: Some(1),
             },
         );
         assert_eq!(
@@ -2867,6 +2916,7 @@ mod agent_tests {
         );
         let text = r.until_answered("m1").await;
         assert!(text.contains("replied"), "{text}");
+        assert!(text.contains("[cut at 1 of "), "{text}");
         assert_eq!(
             r.owner.entries[&agent].live.state.turns,
             first + 1,
@@ -3003,8 +3053,16 @@ mod agent_tests {
         for (n, text) in ["first", "second"].iter().enumerate() {
             let live = &mut r.owner.entries.get_mut("a").unwrap().live;
             let _ = live.prompt(message(text).input(), now);
-            r.owner
-                .wait_on("a", format!("w{n}"), json!(n), None, false, now);
+            r.owner.wait_on(
+                "a",
+                format!("w{n}"),
+                json!(n),
+                None,
+                Awaited::Reply {
+                    chars: agent_runs::REPLY_CHARS,
+                },
+                now,
+            );
         }
         // The first message's turn ends: the second is still owed.
         let result = hive_protocol::parse(
@@ -3065,7 +3123,7 @@ mod agent_tests {
             AgentRunCall::Message {
                 id: agent.clone(),
                 text: "again".into(),
-                wait: false,
+                wait: None,
             },
         );
         assert_eq!(
@@ -3389,7 +3447,7 @@ mod agent_tests {
                 "hello".into(),
                 AgentMode::ReadOnly,
                 None,
-                false,
+                None,
             )
             .unwrap();
         r.owner.internal(Internal::Key {
@@ -3408,10 +3466,26 @@ mod agent_tests {
         let mut r = rig();
         r.call_start("s1", r.start(false)).await;
         let agent = r.agent();
-        r.owner
-            .wait_on(&agent, "w1".into(), json!(8), None, false, Instant::now());
-        r.owner
-            .wait_on(&agent, "w2".into(), json!(9), None, false, Instant::now());
+        r.owner.wait_on(
+            &agent,
+            "w1".into(),
+            json!(8),
+            None,
+            Awaited::Reply {
+                chars: agent_runs::REPLY_CHARS,
+            },
+            Instant::now(),
+        );
+        r.owner.wait_on(
+            &agent,
+            "w2".into(),
+            json!(9),
+            None,
+            Awaited::Reply {
+                chars: agent_runs::REPLY_CHARS,
+            },
+            Instant::now(),
+        );
         r.owner.stop(&agent, Instant::now());
         r.owner.settle_runs(Instant::now());
         assert!(r.answer("w1").is_some(), "the first");
@@ -3425,6 +3499,7 @@ mod agent_tests {
             "x",
             AgentRunCall::Status {
                 id: "someone-else".into(),
+                reply_chars: agent_runs::REPLY_CHARS,
             },
         );
         assert!(r.answer("x").unwrap().contains("started no agent"));
@@ -3465,7 +3540,7 @@ mod agent_tests {
                 task: "t".into(),
                 mode: AgentMode::ReadOnly,
                 cwd: None,
-                wait: false,
+                wait: None,
             },
         );
         assert!(r.answer("s1").unwrap().contains("No model gone"));
@@ -3477,7 +3552,7 @@ mod agent_tests {
                 task: "t".into(),
                 mode: AgentMode::ReadOnly,
                 cwd: Some(outside.path().to_string_lossy().into_owned()),
-                wait: false,
+                wait: None,
             },
         );
         assert!(r.answer("s2").unwrap().contains("inside it"));
@@ -3490,8 +3565,16 @@ mod agent_tests {
         r.call_start("s1", r.start(false)).await;
         let agent = r.agent();
         // Not pumped, the agent still owes its first reply.
-        r.owner
-            .wait_on(&agent, "w1".into(), json!(8), None, false, Instant::now());
+        r.owner.wait_on(
+            &agent,
+            "w1".into(),
+            json!(8),
+            None,
+            Awaited::Reply {
+                chars: agent_runs::REPLY_CHARS,
+            },
+            Instant::now(),
+        );
         assert_eq!(r.answer("w1"), None, "it waits");
         let later = Instant::now() + agent_runs::WAIT_MAX + Duration::from_secs(1);
         r.owner.settle_runs(later);

@@ -20,8 +20,12 @@ use crate::local::LocalServer;
 /// likely limit (decided with the user 2026-11-11); `agent_status` reads the rest.
 pub const WAIT_MAX: Duration = Duration::from_secs(5 * 60);
 
-/// The most of an agent's reply an answer carries, in characters.
+/// The most of an agent's reply an answer carries, in characters, whatever the call asks.
 pub const REPLY_MAX_CHARS: usize = 20_000;
+
+/// The most of an agent's reply an answer carries when the call says nothing (7b.35, the user's
+/// value of 2026-11-19: 6,000, down from 20,000); `max_chars` asks for up to [`REPLY_MAX_CHARS`].
+pub const REPLY_CHARS: usize = 6_000;
 
 /// The most a task or a message may hold, in characters.
 pub const TASK_MAX_CHARS: usize = 50_000;
@@ -86,15 +90,19 @@ pub enum AgentRunCall {
         mode: AgentMode,
         /// A folder at or below the session's own; `None` for the session's.
         cwd: Option<String>,
-        wait: bool,
+        /// Whether the call waits for the agent's reply, and then the most of it to answer.
+        wait: Option<usize>,
     },
     Status {
         id: String,
+        /// The most of the last reply to answer.
+        reply_chars: usize,
     },
     Message {
         id: String,
         text: String,
-        wait: bool,
+        /// As [`AgentRunCall::Start`]'s.
+        wait: Option<usize>,
     },
     Stop {
         id: String,
@@ -249,9 +257,17 @@ pub fn read(name: &str, args: &Value) -> Option<Result<AgentRunCall, String>> {
         }
         Ok(given.to_owned())
     };
+    let reply_chars = || match args.get("max_chars") {
+        None | Some(Value::Null) => Ok(REPLY_CHARS),
+        Some(n) => n
+            .as_u64()
+            .filter(|&n| n > 0)
+            .map(|n| n.min(REPLY_MAX_CHARS as u64) as usize)
+            .ok_or_else(|| format!("{name}'s max_chars is a whole number above 0.")),
+    };
     let wait = || match args.get("wait") {
-        None | Some(Value::Null) => Ok(false),
-        Some(Value::Bool(b)) => Ok(*b),
+        None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(None),
+        Some(Value::Bool(true)) => reply_chars().map(Some),
         Some(_) => Err(format!("{name}'s wait is true or false.")),
     };
     let call = match name {
@@ -280,7 +296,12 @@ pub fn read(name: &str, args: &Value) -> Option<Result<AgentRunCall, String>> {
                 wait: wait()?,
             })
         })(),
-        "agent_status" => text("id").map(|id| AgentRunCall::Status { id: id.to_owned() }),
+        "agent_status" => (|| {
+            Ok(AgentRunCall::Status {
+                id: text("id")?.to_owned(),
+                reply_chars: reply_chars()?,
+            })
+        })(),
         "message_agent" => (|| {
             Ok(AgentRunCall::Message {
                 id: text("id")?.to_owned(),
@@ -300,6 +321,7 @@ pub fn tools() -> Vec<Value> {
     let id =
         json!({"type": "string", "description": "The agent's id, as start_agent answered it."});
     let wait = json!({"type": "boolean", "description": "Wait for the agent's reply, for at most five minutes; without, the call answers at once and agent_status reads how it goes."});
+    let max_chars = json!({"type": "integer", "description": format!("The most of the reply (default {REPLY_CHARS}).")});
     vec![
         json!({
             "name": "list_agent_models",
@@ -315,12 +337,13 @@ pub fn tools() -> Vec<Value> {
                 "mode": {"type": "string", "enum": ["read_only", "edits", "everything"], "description": "read_only (Read, Glob, Grep, and no MCP server, the user's or Hive's; the default), edits (also Edit and Write, accepted without asking; no MCP server) or everything (every tool and MCP server; its permission requests ask the user in its tab). On a Codex model read_only is Codex's read-only sandbox, and edits and everything its workspace-write sandbox, whose requests outside the folder ask the user in its tab."},
                 "cwd": {"type": "string", "description": "The folder it runs in, at or below this session's; this session's by default."},
                 "wait": wait,
+                "max_chars": max_chars,
             }, "required": ["model", "task"]},
         }),
         json!({
             "name": "agent_status",
             "description": "How an agent this session started stands: running, waiting on the user, done, failed or stopped; its last reply once a turn of it has ended; and its context used against its model's window.",
-            "inputSchema": {"type": "object", "properties": {"id": id}, "required": ["id"]},
+            "inputSchema": {"type": "object", "properties": {"id": id, "max_chars": max_chars}, "required": ["id"]},
         }),
         json!({
             "name": "message_agent",
@@ -329,6 +352,7 @@ pub fn tools() -> Vec<Value> {
                 "id": id,
                 "text": {"type": "string", "description": "The message."},
                 "wait": wait,
+                "max_chars": max_chars,
             }, "required": ["id", "text"]},
         }),
         json!({
@@ -451,17 +475,34 @@ pub fn still_running_text(id: &str) -> String {
     )
 }
 
-/// An agent's reply as an answer carries it.
-pub fn reply_text(id: &str, reply: Option<&str>, failed: bool) -> String {
+/// An agent's reply as an answer carries it, cut at `max` characters.
+pub fn reply_text(id: &str, reply: Option<&str>, failed: bool, max: usize) -> String {
     match (reply.map(str::trim).filter(|r| !r.is_empty()), failed) {
-        (Some(r), false) => format!("Agent {id} replied:\n\n{}", cut(r, REPLY_MAX_CHARS)),
-        (Some(r), true) => format!("Agent {id}'s turn failed:\n\n{}", cut(r, REPLY_MAX_CHARS)),
+        (Some(r), false) => format!("Agent {id} replied:\n\n{}", cut_said(r, max)),
+        (Some(r), true) => format!("Agent {id}'s turn failed:\n\n{}", cut_said(r, max)),
         (None, _) => format!("Agent {id}'s turn ended with no reply."),
     }
 }
 
-/// What `agent_status` answers.
-pub fn status_text(run: &AgentRun, reply: Option<&str>, context: Option<(u64, u32)>) -> String {
+/// `text` cut at `max` characters, saying how long it was and how to read more (7b.35).
+fn cut_said(text: &str, max: usize) -> String {
+    let chars = text.chars().count();
+    if chars <= max {
+        return text.to_owned();
+    }
+    format!(
+        "{}\n[cut at {max} of {chars} characters: agent_status with a larger max_chars reads more, up to {REPLY_MAX_CHARS}]",
+        text.chars().take(max).collect::<String>()
+    )
+}
+
+/// What `agent_status` answers, its reply cut at `max` characters.
+pub fn status_text(
+    run: &AgentRun,
+    reply: Option<&str>,
+    context: Option<(u64, u32)>,
+    max: usize,
+) -> String {
     let mut out = format!(
         "Agent {} on {} ({}): {}.",
         run.session,
@@ -473,10 +514,7 @@ pub fn status_text(run: &AgentRun, reply: Option<&str>, context: Option<(u64, u3
         out.push_str(&format!(" Context: {used} of {window} tokens."));
     }
     if let Some(r) = reply.map(str::trim).filter(|r| !r.is_empty()) {
-        out.push_str(&format!(
-            "\n\nIts last reply:\n\n{}",
-            cut(r, REPLY_MAX_CHARS)
-        ));
+        out.push_str(&format!("\n\nIts last reply:\n\n{}", cut_said(r, max)));
     }
     out
 }
@@ -505,7 +543,7 @@ mod tests {
                 task: "Count the files.".into(),
                 mode: AgentMode::ReadOnly,
                 cwd: None,
-                wait: false,
+                wait: None,
             }
         );
         let AgentRunCall::Start {
@@ -519,7 +557,7 @@ mod tests {
         };
         assert_eq!(
             (mode, cwd.as_deref(), wait),
-            (AgentMode::Edits, Some("E:/p/sub"), true)
+            (AgentMode::Edits, Some("E:/p/sub"), Some(REPLY_CHARS))
         );
     }
 
@@ -543,12 +581,50 @@ mod tests {
             )
             .contains("true or false")
         );
+        assert!(
+            read_err("agent_status", json!({"id": "a", "max_chars": 0}))
+                .contains("max_chars is a whole number above 0")
+        );
         let long = "x".repeat(TASK_MAX_CHARS + 1);
         assert!(read_err("message_agent", json!({"id": "a", "text": long})).contains("at most"));
         assert!(read_err("stop_agent", json!({})).contains("needs id"));
         assert!(
             read("read_notes", &json!({})).is_none(),
             "not an agent tool"
+        );
+    }
+
+    /// 7b.35 sub-phase E: a reply's size is 6,000 unless asked, up to 20,000, and only a call
+    /// that waits carries one.
+    #[test]
+    fn a_reply_is_6000_characters_unless_asked() {
+        assert_eq!(REPLY_CHARS, 6_000, "the user's value");
+        assert_eq!(
+            read_ok("agent_status", json!({"id": "a"})),
+            AgentRunCall::Status {
+                id: "a".into(),
+                reply_chars: REPLY_CHARS
+            }
+        );
+        assert_eq!(
+            read_ok("agent_status", json!({"id": "a", "max_chars": 99_999})),
+            AgentRunCall::Status {
+                id: "a".into(),
+                reply_chars: REPLY_MAX_CHARS
+            }
+        );
+        let waited = |args: Value| match read_ok("message_agent", args) {
+            AgentRunCall::Message { wait, .. } => wait,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(waited(json!({"id": "a", "text": "go"})), None);
+        assert_eq!(
+            waited(json!({"id": "a", "text": "go", "wait": true, "max_chars": 900})),
+            Some(900)
+        );
+        assert_eq!(
+            waited(json!({"id": "a", "text": "go", "wait": true})),
+            Some(REPLY_CHARS)
         );
     }
 
@@ -657,10 +733,21 @@ API error: 500"
     #[test]
     fn a_reply_is_cut_and_an_empty_one_says_so() {
         let long = "y".repeat(REPLY_MAX_CHARS + 50);
-        let said = reply_text("a1", Some(&long), false);
-        assert!(said.ends_with("..."), "cut");
-        assert!(reply_text("a1", Some("  "), false).contains("no reply"));
-        assert!(reply_text("a1", Some("401"), true).contains("failed"));
+        // 7b.35: a cut says where and how to read more.
+        let said = reply_text("a1", Some(&long), false, REPLY_MAX_CHARS);
+        assert!(
+            said.ends_with("[cut at 20000 of 20050 characters: agent_status with a larger max_chars reads more, up to 20000]"),
+            "{said}"
+        );
+        let said = reply_text("a1", Some(&long), false, REPLY_CHARS);
+        let reply = said.strip_prefix("Agent a1 replied:\n\n").unwrap();
+        assert_eq!(
+            reply.split("\n[cut at").next().unwrap().chars().count(),
+            6_000
+        );
+        assert!(!reply_text("a1", Some("short"), false, REPLY_CHARS).contains("[cut at"));
+        assert!(reply_text("a1", Some("  "), false, REPLY_CHARS).contains("no reply"));
+        assert!(reply_text("a1", Some("401"), true, REPLY_CHARS).contains("failed"));
         assert!(models_text(&[], None).contains("no model server"));
     }
 }
