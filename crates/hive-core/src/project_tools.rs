@@ -35,13 +35,12 @@ macro_rules! instructions_base {
     terminal (PowerShell by default, or another shell found) from Hive. Reading needs nothing. A change is a proposal: the user sees \
     it beside what it replaces on a card in Hive, and the call answers once they accept or decline \
     it. Propose the whole new text of the notes, built on what read_notes gave, short and to the \
-    point: where the project stands and what is next. The claude_md \
-    tools work with the user on this project's CLAUDE.md and the global one in Hive's editor, \
-    reading what the user sees, unsaved text included. You already hold both files from your \
-    start, possibly older, so read a part where that is enough. A change is a proposal too: \
-    accepted, it goes into the editor unsaved, and only the user's Save writes the file. The skill \
-    tools do the same for the files of the user's skills, each global, this project's or a \
-    plugin's: list_skills names them, and a plugin's are read-only. The agent tools start an \
+    point: where the project stands and what is next. The instructions \
+    tools work with the user on this project's CLAUDE.md and the global one, the user's skills \
+    and agents, in Hive's editor, reading what the user sees, unsaved text included. You already \
+    hold both CLAUDE.md files from your start, possibly older, so read a part where that is \
+    enough. A change is a proposal too: accepted, it goes into the editor unsaved, and only the \
+    user's Save writes the file. A plugin's skills and agents are read-only. The agent tools start an \
     agent on another model the user keeps (list_agent_models), as a session of its own the user \
     sees in Hive: the first start in a session asks the user on a card."
     };
@@ -118,6 +117,11 @@ pub enum ProjectTool {
     },
     /// A call on a CLAUDE.md (item 161).
     ClaudeMd(ClaudeMdCall),
+    /// `read_highlighted` (no text) or `replace_highlighted` (7b.35, sub-phase G): on the
+    /// highlight of whichever editor holds one, the CLAUDE.md editor's or the skills editor's.
+    Highlighted {
+        text: Option<String>,
+    },
     /// A proposal to a CLAUDE.md or a skill's file with the summary its card shows (item 191):
     /// every tool in [`SUMMARIZED`] comes as one.
     Summarized {
@@ -136,17 +140,10 @@ impl ProjectTool {
     }
 }
 
-/// The tools that propose a change to a CLAUDE.md or a skill's file, each of which must say what
-/// it changes in a summary (item 191).
-pub const SUMMARIZED: [&str; 7] = [
-    "propose_claude_md",
-    "replace_claude_md_section",
-    "replace_claude_md_highlighted",
-    "propose_skill_file",
-    "replace_skill_section",
-    "replace_skill_highlighted",
-    "propose_agent",
-];
+/// The tools that propose a change to a CLAUDE.md, a skill's file or an agent's file, each of
+/// which must say what it changes in a summary (item 191; since 7b.35's merge, two tools in place
+/// of seven).
+pub const SUMMARIZED: [&str; 2] = ["propose_instructions", "replace_highlighted"];
 
 /// The most a proposal's summary may hold, in characters (item 191, decided 2026-11-04): about one
 /// sentence. A longer one is refused, not cut, so the model writes it again shorter.
@@ -241,54 +238,22 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{name} needs {key}, a string."))
     };
-    let file = || match args.get("file").and_then(Value::as_str) {
-        None | Some("project") => Ok(ClaudeMdKind::Project),
-        Some("global") => Ok(ClaudeMdKind::Global),
-        Some(other) => Err(format!("{name}'s file is project or global, not {other}.")),
-    };
     let new_text = || {
         let new = text("text")?;
         let chars = new.chars().count();
         if chars > CLAUDE_MD_MAX_CHARS {
             return Err(format!(
-                "A CLAUDE.md proposal is at most {CLAUDE_MD_MAX_CHARS} characters; this text has {chars}."
+                "A proposal is at most {CLAUDE_MD_MAX_CHARS} characters; this text has {chars}."
             ));
         }
         Ok::<_, String>(new.to_owned())
     };
-    let skill_file = || {
-        let scope = match text("scope")? {
-            "global" => SkillScope::Global,
-            "project" => SkillScope::Project,
-            "plugin" => SkillScope::Plugin,
-            other => {
-                return Err(format!(
-                    "{name}'s scope is global, project or plugin, not {other}."
-                ));
-            }
-        };
-        let path = args.get("path").and_then(Value::as_str).unwrap_or(SKILL_MD);
-        Ok(SkillFile {
-            scope,
-            skill: text("skill")?.to_owned(),
-            path: path.to_owned(),
-        })
-    };
-    let agent_file = || {
-        let scope = match text("scope")? {
-            "global" => SkillScope::Global,
-            "project" => SkillScope::Project,
-            "plugin" => SkillScope::Plugin,
-            other => {
-                return Err(format!(
-                    "{name}'s scope is global, project or plugin, not {other}."
-                ));
-            }
-        };
-        Ok(AgentFile {
-            scope,
-            name: text("name")?.trim().to_owned(),
-        })
+    let heading = || {
+        args.get("heading")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .map(str::to_owned)
     };
     let summary = || {
         let given = args.get("summary").and_then(Value::as_str).map(str::trim);
@@ -308,15 +273,10 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
         }
         Ok(given.to_owned())
     };
+    let whole_only =
+        || format!("{name}: an agent's file is read and proposed whole; leave out heading.");
     let tool = match name {
         "list_agents" => ProjectTool::Agent(AgentCall::List),
-        "read_agent" => ProjectTool::Agent(AgentCall::Read {
-            file: agent_file()?,
-        }),
-        "propose_agent" => ProjectTool::Agent(AgentCall::Propose {
-            file: agent_file()?,
-            text: new_text()?,
-        }),
         "list_skills" => ProjectTool::Skill(SkillCall::List {
             skill: args
                 .get("skill")
@@ -324,48 +284,62 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
                 .filter(|s| !s.trim().is_empty())
                 .map(str::to_owned),
         }),
-        "read_skill_file" => ProjectTool::Skill(SkillCall::Read {
-            file: skill_file()?,
-        }),
-        "skill_file_outline" => ProjectTool::Skill(SkillCall::Outline {
-            file: skill_file()?,
-        }),
-        "read_skill_section" => ProjectTool::Skill(SkillCall::ReadSection {
-            file: skill_file()?,
-            heading: text("heading")?.to_owned(),
-        }),
-        "read_skill_highlighted" => ProjectTool::Skill(SkillCall::ReadHighlighted),
-        "propose_skill_file" => ProjectTool::Skill(SkillCall::Propose {
-            file: skill_file()?,
-            text: new_text()?,
-        }),
-        "replace_skill_section" => ProjectTool::Skill(SkillCall::ReplaceSection {
-            file: skill_file()?,
-            heading: text("heading")?.to_owned(),
-            text: new_text()?,
-        }),
-        "replace_skill_highlighted" => {
-            ProjectTool::Skill(SkillCall::ReplaceHighlighted { text: new_text()? })
-        }
-        "read_claude_md" => ProjectTool::ClaudeMd(ClaudeMdCall::Read { file: file()? }),
-        "claude_md_outline" => ProjectTool::ClaudeMd(ClaudeMdCall::Outline { file: file()? }),
-        "read_claude_md_section" => ProjectTool::ClaudeMd(ClaudeMdCall::ReadSection {
-            file: file()?,
-            heading: text("heading")?.to_owned(),
-        }),
-        "read_claude_md_highlighted" => ProjectTool::ClaudeMd(ClaudeMdCall::ReadHighlighted),
-        "propose_claude_md" => ProjectTool::ClaudeMd(ClaudeMdCall::Propose {
-            file: file()?,
-            text: new_text()?,
-        }),
-        "replace_claude_md_section" => ProjectTool::ClaudeMd(ClaudeMdCall::ReplaceSection {
-            file: file()?,
-            heading: text("heading")?.to_owned(),
-            text: new_text()?,
-        }),
-        "replace_claude_md_highlighted" => {
-            ProjectTool::ClaudeMd(ClaudeMdCall::ReplaceHighlighted { text: new_text()? })
-        }
+        "outline_instructions" => match target(name, args)? {
+            Instructions::ClaudeMd(file) => ProjectTool::ClaudeMd(ClaudeMdCall::Outline { file }),
+            Instructions::Skill(file) => ProjectTool::Skill(SkillCall::Outline { file }),
+            Instructions::Agent(_) => {
+                return Err(format!(
+                    "{name}: an agent's file has no outline; read_instructions reads it whole."
+                ));
+            }
+        },
+        "read_instructions" => match (target(name, args)?, heading()) {
+            (Instructions::ClaudeMd(file), None) => {
+                ProjectTool::ClaudeMd(ClaudeMdCall::Read { file })
+            }
+            (Instructions::ClaudeMd(file), Some(heading)) => {
+                ProjectTool::ClaudeMd(ClaudeMdCall::ReadSection { file, heading })
+            }
+            (Instructions::Skill(file), None) => ProjectTool::Skill(SkillCall::Read { file }),
+            (Instructions::Skill(file), Some(heading)) => {
+                ProjectTool::Skill(SkillCall::ReadSection { file, heading })
+            }
+            (Instructions::Agent(file), None) => ProjectTool::Agent(AgentCall::Read { file }),
+            (Instructions::Agent(_), Some(_)) => return Err(whole_only()),
+        },
+        "propose_instructions" => match (target(name, args)?, heading()) {
+            (Instructions::ClaudeMd(file), None) => ProjectTool::ClaudeMd(ClaudeMdCall::Propose {
+                file,
+                text: new_text()?,
+            }),
+            (Instructions::ClaudeMd(file), Some(heading)) => {
+                ProjectTool::ClaudeMd(ClaudeMdCall::ReplaceSection {
+                    file,
+                    heading,
+                    text: new_text()?,
+                })
+            }
+            (Instructions::Skill(file), None) => ProjectTool::Skill(SkillCall::Propose {
+                file,
+                text: new_text()?,
+            }),
+            (Instructions::Skill(file), Some(heading)) => {
+                ProjectTool::Skill(SkillCall::ReplaceSection {
+                    file,
+                    heading,
+                    text: new_text()?,
+                })
+            }
+            (Instructions::Agent(file), None) => ProjectTool::Agent(AgentCall::Propose {
+                file,
+                text: new_text()?,
+            }),
+            (Instructions::Agent(_), Some(_)) => return Err(whole_only()),
+        },
+        "read_highlighted" => ProjectTool::Highlighted { text: None },
+        "replace_highlighted" => ProjectTool::Highlighted {
+            text: Some(new_text()?),
+        },
         "read_notes" => ProjectTool::ReadNotes,
         "propose_notes" => {
             let text = text("text")?;
@@ -415,6 +389,74 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
         });
     }
     Ok(tool)
+}
+
+/// The file an editor tool names (7b.35, sub-phase G): a CLAUDE.md, a skill's file or an agent's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Instructions {
+    ClaudeMd(ClaudeMdKind),
+    Skill(SkillFile),
+    Agent(AgentFile),
+}
+
+/// Reads a call's `target`: `kind` and that kind's own fields. A target sent as JSON text, as a
+/// model sometimes sends an object, is read as the object it holds.
+fn target(name: &str, args: &Value) -> Result<Instructions, String> {
+    let given = args.get("target").cloned().unwrap_or(Value::Null);
+    let given = match given {
+        Value::String(text) => serde_json::from_str(&text).unwrap_or(Value::Null),
+        other => other,
+    };
+    if !given.is_object() {
+        return Err(format!(
+            "{name} needs target: an object with kind claude_md, skill or agent."
+        ));
+    }
+    let field = |key: &str| given.get(key).and_then(Value::as_str).map(str::trim);
+    let needs = |key: &str, of: &str| {
+        field(key)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{name}: a {of} target needs {key}, a string."))
+    };
+    let scope = |of: &str| match field("scope") {
+        Some("global") => Ok(SkillScope::Global),
+        Some("project") => Ok(SkillScope::Project),
+        Some("plugin") => Ok(SkillScope::Plugin),
+        Some(other) => Err(format!(
+            "{name}: a {of}'s scope is global, project or plugin, not {other}."
+        )),
+        None => Err(format!(
+            "{name}: a {of} target needs scope: global, project or plugin."
+        )),
+    };
+    match field("kind") {
+        Some("claude_md") => match field("file") {
+            None | Some("") | Some("project") => Ok(Instructions::ClaudeMd(ClaudeMdKind::Project)),
+            Some("global") => Ok(Instructions::ClaudeMd(ClaudeMdKind::Global)),
+            Some(other) => Err(format!(
+                "{name}: a CLAUDE.md's file is project or global, not {other}."
+            )),
+        },
+        Some("skill") => Ok(Instructions::Skill(SkillFile {
+            scope: scope("skill")?,
+            skill: needs("skill", "skill")?,
+            path: field("path")
+                .filter(|p| !p.is_empty())
+                .unwrap_or(SKILL_MD)
+                .to_owned(),
+        })),
+        Some("agent") => Ok(Instructions::Agent(AgentFile {
+            scope: scope("agent")?,
+            name: needs("name", "agent")?,
+        })),
+        Some(other) => Err(format!(
+            "{name}'s target kind is claude_md, skill or agent, not {other}."
+        )),
+        None => Err(format!(
+            "{name}'s target needs kind: claude_md, skill or agent."
+        )),
+    }
 }
 
 /// What `read_notes` answers: the link first, as it is short, then the notes as kept.
@@ -578,27 +620,20 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
 }
 
 /// The tools, as `tools/list` answers them.
-/// `base`'s properties and a string property more.
-fn with(base: &Value, key: &str, description: &str) -> Value {
-    let mut all = base.clone();
-    all[key] = json!({"type": "string", "description": description});
-    all
-}
-
 fn tools() -> Value {
-    let agent_file = json!({
-        "scope": {"type": "string", "enum": ["global", "project", "plugin"], "description": "Where the agent is, as list_agents marks it."},
-        "name": {"type": "string", "description": "The agent's name, its file's name without .md, as list_agents gives it."},
-    });
-    let skill_file = json!({
-        "scope": {"type": "string", "enum": ["global", "project", "plugin"], "description": "Where the skill is, as list_skills marks it."},
-        "skill": {"type": "string", "description": "The skill's name, as list_skills gives it."},
-        "path": {"type": "string", "description": "The file, relative to the skill's folder with /. SKILL.md if left out."},
-    });
-    let file = json!({
-        "type": "string",
-        "enum": ["project", "global"],
-        "description": "This project's CLAUDE.md, the default, or the global one.",
+    // 7b.35, sub-phase G: one target for the three kinds of file the editors hold.
+    let target = json!({
+        "type": "object",
+        "description": "The file: kind claude_md (file project, the default, or global), skill (scope, skill, and path in its folder, SKILL.md by default) or agent (scope, name), as list_skills and list_agents give them.",
+        "properties": {
+            "kind": {"type": "string", "enum": ["claude_md", "skill", "agent"]},
+            "file": {"type": "string", "enum": ["project", "global"]},
+            "scope": {"type": "string", "enum": ["global", "project", "plugin"]},
+            "skill": {"type": "string"},
+            "path": {"type": "string"},
+            "name": {"type": "string"},
+        },
+        "required": ["kind"],
     });
     let mut all = json!([
         {
@@ -682,125 +717,12 @@ fn tools() -> Value {
             },
         },
         {
-            "name": "read_claude_md",
-            "description": "A CLAUDE.md whole, as the user sees it in Hive's editor, unsaved text \
-                included.",
-            "inputSchema": {"type": "object", "properties": {"file": file}},
-        },
-        {
-            "name": "claude_md_outline",
-            "description": "A CLAUDE.md's headings, each with about how many tokens its section \
-                costs, to see where the bulk is without reading it all.",
-            "inputSchema": {"type": "object", "properties": {"file": file}},
-        },
-        {
-            "name": "read_claude_md_section",
-            "description": "One section of a CLAUDE.md, by its heading, down to the next heading \
-                of the same or a higher level.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {"file": file, "heading": {"type": "string", "description": "The heading's text."}},
-                "required": ["heading"],
-            },
-        },
-        {
-            "name": "read_claude_md_highlighted",
-            "description": "The text the user has highlighted in Hive's CLAUDE.md editor, and which \
-                file it is in. Refused when nothing is highlighted.",
-            "inputSchema": {"type": "object", "properties": {}},
-        },
-        {
-            "name": "propose_claude_md",
-            "description": "Propose the whole new text of a CLAUDE.md. The user accepts or declines \
-                it on a card in Hive; the call answers which. Accepted, it goes into the editor \
-                unsaved, and the file changes only when the user saves it.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {"file": file, "text": {"type": "string", "description": "The whole new text."}},
-                "required": ["text"],
-            },
-        },
-        {
-            "name": "replace_claude_md_section",
-            "description": "Propose new text for one section of a CLAUDE.md, by its heading. The \
-                section runs to the next heading of the same or a higher level, sections under it \
-                included. The text replaces all of that, heading included, so give the heading \
-                too. Answered as propose_claude_md is.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "file": file,
-                    "heading": {"type": "string", "description": "The heading's text."},
-                    "text": {"type": "string", "description": "The section's new text, its heading included."},
-                },
-                "required": ["heading", "text"],
-            },
-        },
-        {
-            "name": "replace_claude_md_highlighted",
-            "description": "Propose new text for what the user has highlighted, which you must have \
-                read with read_claude_md_highlighted first. Answered as propose_claude_md is.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {"text": {"type": "string", "description": "The text to put in its place."}},
-                "required": ["text"],
-            },
-        },
-        {
             "name": "list_skills",
             "description": "The user's skills, each marked global, project or plugin, with its \
-                file count; name one for its description and files. A plugin's are read-only.",
+                file count; name one for its description and files.",
             "inputSchema": {"type": "object", "properties": {
                 "skill": {"type": "string", "description": "A skill's name."},
             }},
-        },
-        {
-            "name": "read_skill_file",
-            "description": "A file of a skill as the user sees it in Hive's skills editor, unsaved \
-                changes included.",
-            "inputSchema": {"type": "object", "properties": skill_file.clone(), "required": ["scope", "skill"]},
-        },
-        {
-            "name": "skill_file_outline",
-            "description": "A skill file's headings, each with about how many tokens its section \
-                costs.",
-            "inputSchema": {"type": "object", "properties": skill_file.clone(), "required": ["scope", "skill"]},
-        },
-        {
-            "name": "read_skill_section",
-            "description": "One section of a skill's file, by its heading.",
-            "inputSchema": {"type": "object", "properties": with(&skill_file, "heading", "The heading, as skill_file_outline gives it."), "required": ["scope", "skill", "heading"]},
-        },
-        {
-            "name": "read_skill_highlighted",
-            "description": "The text the user has highlighted in Hive's skills editor, and which \
-                file it is in. Refused when nothing is highlighted.",
-            "inputSchema": {"type": "object", "properties": {}},
-        },
-        {
-            "name": "propose_skill_file",
-            "description": "Propose the whole new text of a file of a global or project skill. The \
-                user accepts or declines it on a card in Hive; the call answers which. Accepted, \
-                it goes into the editor unsaved, and the file changes only when the user saves \
-                it. The file must exist already.",
-            "inputSchema": {"type": "object", "properties": with(&skill_file, "text", "The whole new text."), "required": ["scope", "skill", "text"]},
-        },
-        {
-            "name": "replace_skill_section",
-            "description": "Propose new text for one section of a skill's file, its heading line \
-                too. Answered as propose_skill_file is.",
-            "inputSchema": {"type": "object", "properties": with(&with(&skill_file, "heading", "The heading, as skill_file_outline gives it."), "text", "The section's new text, its heading line too."), "required": ["scope", "skill", "heading", "text"]},
-        },
-        {
-            "name": "replace_skill_highlighted",
-            "description": "Propose new text for what the user has highlighted in the skills \
-                editor, which you must have read with read_skill_highlighted first. Answered as \
-                propose_skill_file is.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {"text": {"type": "string", "description": "The text to put in its place."}},
-                "required": ["text"],
-            },
         },
         {
             "name": "list_agents",
@@ -809,19 +731,56 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
-            "name": "read_agent",
-            "description": "An agent's file as the user sees it in Hive's editor, unsaved text \
-                included.",
-            "inputSchema": {"type": "object", "properties": agent_file.clone(), "required": ["scope", "name"]},
+            "name": "outline_instructions",
+            "description": "A CLAUDE.md's or a skill file's headings, each with about how many \
+                tokens its section costs, to see where the bulk is without reading it all.",
+            "inputSchema": {"type": "object", "properties": {"target": target.clone()}, "required": ["target"]},
         },
         {
-            "name": "propose_agent",
-            "description": "Propose the whole new text of a global or project agent's file, or a \
-                new agent when there is none of that name (a name of lowercase letters, digits \
-                and hyphens). The user accepts or declines it on a card in Hive; the call answers \
-                which. Accepted, it goes into the editor unsaved, and the file is written only \
-                when the user saves it. A plugin's agents are read-only.",
-            "inputSchema": {"type": "object", "properties": with(&agent_file, "text", "The whole text of the agent's file, its front matter too."), "required": ["scope", "name", "text"]},
+            "name": "read_instructions",
+            "description": "A CLAUDE.md, a skill's file or an agent's file as the user sees it in \
+                Hive's editor, unsaved text included; with heading, one section of it, down to \
+                the next heading of the same or a higher level.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"target": target.clone(), "heading": {"type": "string"}},
+                "required": ["target"],
+            },
+        },
+        {
+            "name": "propose_instructions",
+            "description": "Propose new text for a CLAUDE.md, a skill's file or an agent's file: \
+                the whole text, or with heading that section, sections under it included, its \
+                heading in the text too. A skill's file must exist; an agent is made new when \
+                there is none of that name (lowercase letters, digits and hyphens). A plugin's \
+                are read-only. The user accepts or declines it on a card in Hive; the call answers \
+                which. Accepted, it goes into the editor unsaved, and only the user's Save writes \
+                the file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": target,
+                    "heading": {"type": "string"},
+                    "text": {"type": "string", "description": "The new text."},
+                },
+                "required": ["target", "text"],
+            },
+        },
+        {
+            "name": "read_highlighted",
+            "description": "The text the user has highlighted in Hive's CLAUDE.md or skills \
+                editor, and which file it is in. Refused when nothing is highlighted.",
+            "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "replace_highlighted",
+            "description": "Propose new text for what the user has highlighted, which you must \
+                have read with read_highlighted first. Answered as propose_instructions is.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "The text to put in its place."}},
+                "required": ["text"],
+            },
         },
     ]);
     // Each proposal to a CLAUDE.md, a skill's file or an agent says what it changes (item 191).
@@ -894,24 +853,14 @@ mod tests {
                 "list_commands",
                 "propose_command",
                 "propose_remove_command",
-                "read_claude_md",
-                "claude_md_outline",
-                "read_claude_md_section",
-                "read_claude_md_highlighted",
-                "propose_claude_md",
-                "replace_claude_md_section",
-                "replace_claude_md_highlighted",
+                // The editor tools, seven in place of eighteen (7b.35).
                 "list_skills",
-                "read_skill_file",
-                "skill_file_outline",
-                "read_skill_section",
-                "read_skill_highlighted",
-                "propose_skill_file",
-                "replace_skill_section",
-                "replace_skill_highlighted",
                 "list_agents",
-                "read_agent",
-                "propose_agent",
+                "outline_instructions",
+                "read_instructions",
+                "propose_instructions",
+                "read_highlighted",
+                "replace_highlighted",
                 // The agent tools (item 264).
                 "list_agent_models",
                 "start_agent",
@@ -951,46 +900,217 @@ mod tests {
         );
     }
 
+    /// 7b.35 sub-phase G: every act of the eighteen editor tools, through the seven.
     #[test]
     fn claude_md_calls_read_their_arguments() {
         let tool = |name, arguments| match call(name, arguments) {
             Handled::Call { tool, .. } => tool,
             other => panic!("{other:?}"),
         };
+        let md = json!({"kind": "claude_md"});
+        let global = json!({"kind": "claude_md", "file": "global"});
+        let skill = json!({"kind": "skill", "scope": "global", "skill": "style"});
+        let agent = json!({"kind": "agent", "scope": "project", "name": "helper"});
+        let style = |path: &str| SkillFile {
+            scope: SkillScope::Global,
+            skill: "style".into(),
+            path: path.into(),
+        };
+        let helper = AgentFile {
+            scope: SkillScope::Project,
+            name: "helper".into(),
+        };
+        let summarized = |tool: ProjectTool| ProjectTool::Summarized {
+            summary: "Says T.".into(),
+            tool: Box::new(tool),
+        };
+        // Reads: whole, one section, an outline.
         assert_eq!(
-            tool("read_claude_md", json!({})),
+            tool("read_instructions", json!({"target": md})),
             ProjectTool::ClaudeMd(ClaudeMdCall::Read {
                 file: ClaudeMdKind::Project
             })
         );
         assert_eq!(
-            tool("claude_md_outline", json!({"file": "global"})),
+            tool("outline_instructions", json!({"target": global})),
             ProjectTool::ClaudeMd(ClaudeMdCall::Outline {
                 file: ClaudeMdKind::Global
             })
         );
         assert_eq!(
+            tool("read_instructions", json!({"target": md, "heading": "H"})),
+            ProjectTool::ClaudeMd(ClaudeMdCall::ReadSection {
+                file: ClaudeMdKind::Project,
+                heading: "H".into()
+            })
+        );
+        assert_eq!(
+            tool("read_instructions", json!({"target": skill})),
+            ProjectTool::Skill(SkillCall::Read {
+                file: style(SKILL_MD)
+            })
+        );
+        assert_eq!(
             tool(
-                "replace_claude_md_section",
-                json!({"heading": "H", "text": "T", "summary": " Says T. "})
+                "outline_instructions",
+                json!({"target": {"kind": "skill", "scope": "global", "skill": "style", "path": "ref/a.md"}})
             ),
-            ProjectTool::Summarized {
-                summary: "Says T.".into(),
-                tool: Box::new(ProjectTool::ClaudeMd(ClaudeMdCall::ReplaceSection {
-                    file: ClaudeMdKind::Project,
-                    heading: "H".into(),
-                    text: "T".into()
-                }))
+            ProjectTool::Skill(SkillCall::Outline {
+                file: style("ref/a.md")
+            })
+        );
+        assert_eq!(
+            tool(
+                "read_instructions",
+                json!({"target": skill, "heading": "H"})
+            ),
+            ProjectTool::Skill(SkillCall::ReadSection {
+                file: style(SKILL_MD),
+                heading: "H".into()
+            })
+        );
+        assert_eq!(
+            tool("read_instructions", json!({"target": agent})),
+            ProjectTool::Agent(AgentCall::Read {
+                file: helper.clone()
+            })
+        );
+        // Proposals: whole, one section, each with its summary.
+        let propose = |target: &Value, heading: Option<&str>| {
+            let mut args = json!({"target": target, "text": "T", "summary": " Says T. "});
+            if let Some(h) = heading {
+                args["heading"] = json!(h);
             }
+            tool("propose_instructions", args)
+        };
+        assert_eq!(
+            propose(&md, Some("H")),
+            summarized(ProjectTool::ClaudeMd(ClaudeMdCall::ReplaceSection {
+                file: ClaudeMdKind::Project,
+                heading: "H".into(),
+                text: "T".into()
+            }))
         );
-        assert!(
-            refused(call("read_claude_md", json!({"file": "other"}))).contains("project or global")
+        assert_eq!(
+            propose(&global, None),
+            summarized(ProjectTool::ClaudeMd(ClaudeMdCall::Propose {
+                file: ClaudeMdKind::Global,
+                text: "T".into()
+            }))
         );
-        assert!(refused(call("read_claude_md_section", json!({}))).contains("needs heading"));
-        assert!(refused(call("replace_claude_md_highlighted", json!({}))).contains("needs text"));
+        assert_eq!(
+            propose(&skill, None),
+            summarized(ProjectTool::Skill(SkillCall::Propose {
+                file: style(SKILL_MD),
+                text: "T".into()
+            }))
+        );
+        assert_eq!(
+            propose(&skill, Some("H")),
+            summarized(ProjectTool::Skill(SkillCall::ReplaceSection {
+                file: style(SKILL_MD),
+                heading: "H".into(),
+                text: "T".into()
+            }))
+        );
+        assert_eq!(
+            propose(&agent, None),
+            summarized(ProjectTool::Agent(AgentCall::Propose {
+                file: helper,
+                text: "T".into()
+            }))
+        );
+        // The highlight, in whichever editor holds it.
+        assert_eq!(
+            tool("read_highlighted", json!({})),
+            ProjectTool::Highlighted { text: None }
+        );
+        assert_eq!(
+            tool(
+                "replace_highlighted",
+                json!({"text": "T", "summary": "Says T."})
+            ),
+            summarized(ProjectTool::Highlighted {
+                text: Some("T".into())
+            })
+        );
+        // A target sent as JSON text is read as the object it holds.
+        assert_eq!(
+            tool("read_instructions", json!({"target": md.to_string()})),
+            ProjectTool::ClaudeMd(ClaudeMdCall::Read {
+                file: ClaudeMdKind::Project
+            })
+        );
+        // What is wrong is said.
+        for (name, args, why) in [
+            ("read_instructions", json!({}), "needs target"),
+            (
+                "read_instructions",
+                json!({"target": {"kind": "readme"}}),
+                "not readme",
+            ),
+            (
+                "read_instructions",
+                json!({"target": {"kind": "claude_md", "file": "other"}}),
+                "project or global",
+            ),
+            (
+                "read_instructions",
+                json!({"target": {"kind": "skill", "skill": "style"}}),
+                "needs scope",
+            ),
+            (
+                "read_instructions",
+                json!({"target": {"kind": "skill", "scope": "global"}}),
+                "needs skill",
+            ),
+            (
+                "read_instructions",
+                json!({"target": {"kind": "agent", "scope": "global"}}),
+                "needs name",
+            ),
+            (
+                "read_instructions",
+                json!({"target": agent, "heading": "H"}),
+                "read and proposed whole",
+            ),
+            (
+                "outline_instructions",
+                json!({"target": agent}),
+                "no outline",
+            ),
+            (
+                "propose_instructions",
+                json!({"target": md, "summary": "S."}),
+                "needs text",
+            ),
+            (
+                "replace_highlighted",
+                json!({"summary": "S."}),
+                "needs text",
+            ),
+            ("save_claude_md", json!({"text": "x"}), "no tool"),
+        ] {
+            let said = refused(call(name, args.clone()));
+            assert!(said.contains(why), "{name} {args}: {said}");
+        }
         let long = "x".repeat(CLAUDE_MD_MAX_CHARS + 1);
-        assert!(refused(call("propose_claude_md", json!({"text": long}))).contains("at most"));
-        assert!(refused(call("save_claude_md", json!({"text": "x"}))).contains("no tool"));
+        assert!(
+            refused(call(
+                "propose_instructions",
+                json!({"target": md, "text": long, "summary": "S."})
+            ))
+            .contains("at most")
+        );
+        // The old names are gone (a clean break, the user's decision of 2026-11-19).
+        for old in [
+            "read_claude_md",
+            "propose_claude_md",
+            "read_skill_file",
+            "propose_agent",
+        ] {
+            assert!(refused(call(old, json!({}))).contains("no tool"), "{old}");
+        }
     }
 
     /// Item 191: the tools a proposal to a CLAUDE.md or a skill's file comes through, each asking
@@ -1020,7 +1140,7 @@ mod tests {
     #[test]
     fn a_summary_is_required_and_refused_past_its_cap_not_cut() {
         let args = |summary: Option<&str>| {
-            let mut args = json!({"scope": "global", "skill": "style", "name": "helper", "heading": "H", "text": "T"});
+            let mut args = json!({"target": {"kind": "skill", "scope": "global", "skill": "style"}, "heading": "H", "text": "T"});
             if let Some(summary) = summary {
                 args["summary"] = json!(summary);
             }
@@ -1037,12 +1157,12 @@ mod tests {
             );
         }
         let most = "é".repeat(SUMMARY_MAX_CHARS);
-        let Handled::Call { tool, .. } = call("propose_skill_file", args(Some(&most))) else {
+        let Handled::Call { tool, .. } = call("propose_instructions", args(Some(&most))) else {
             panic!("the cap itself is taken")
         };
         assert_eq!(tool.summarized().0.as_deref(), Some(most.as_str()));
         let past = "x".repeat(SUMMARY_MAX_CHARS + 1);
-        let why = refused(call("propose_skill_file", args(Some(&past))));
+        let why = refused(call("propose_instructions", args(Some(&past))));
         assert!(
             why.contains("at most 200") && why.contains("has 201"),
             "{why}"

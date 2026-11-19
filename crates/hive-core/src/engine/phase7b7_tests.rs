@@ -109,8 +109,9 @@ fn the_notes_are_read_at_once_from_the_store() {
             .as_array()
             .unwrap()
             .len(),
-        31,
-        "the agent tools of item 264 too, compact_agent (7b.31) among them; no task tools, the          task lists not served (7b.33)"
+        20,
+        "the agent tools of item 264 too, compact_agent (7b.31) among them; no task tools, the \
+         task lists not served (7b.33); the editor tools seven, not eighteen (7b.35)"
     );
     let read = s.on_event(project_call("c1", 2, "read_notes", json!({})), now);
     assert_eq!(
@@ -386,8 +387,8 @@ fn a_claude_md_change_waits_on_a_card_and_settling_it_writes_nothing() {
         project_call(
             "c1",
             2,
-            "read_claude_md_section",
-            json!({"heading": "Rules"}),
+            "read_instructions",
+            json!({"target": {"kind": "claude_md"}, "heading": "Rules"}),
         ),
         now,
     );
@@ -400,15 +401,23 @@ fn a_claude_md_change_waits_on_a_card_and_settling_it_writes_nothing() {
             ..EditorState::default()
         },
     );
-    let draft = s.on_event(project_call("c2", 3, "read_claude_md", json!({})), now);
+    let draft = s.on_event(
+        project_call(
+            "c2",
+            3,
+            "read_instructions",
+            json!({"target": {"kind": "claude_md"}}),
+        ),
+        now,
+    );
     assert!(text_of(&replied(&draft, "c2")).contains("# Draft"));
 
     let waits = s.on_event(
         project_call(
             "c3",
             4,
-            "replace_claude_md_section",
-            json!({"heading": "Rules", "text": "## Rules\nNew\n", "summary": "The rule says New."}),
+            "propose_instructions",
+            json!({"target": {"kind": "claude_md"}, "heading": "Rules", "text": "## Rules\nNew\n", "summary": "The rule says New."}),
         ),
         now,
     );
@@ -438,8 +447,8 @@ fn a_claude_md_change_waits_on_a_card_and_settling_it_writes_nothing() {
         project_call(
             "c4",
             5,
-            "replace_claude_md_section",
-            json!({"heading": "Rules", "text": "## Rules\nNew\n", "summary": "Again."}),
+            "propose_instructions",
+            json!({"target": {"kind": "claude_md"}, "heading": "Rules", "text": "## Rules\nNew\n", "summary": "Again."}),
         ),
         now,
     );
@@ -450,7 +459,12 @@ fn a_claude_md_change_waits_on_a_card_and_settling_it_writes_nothing() {
 fn a_session_with_no_editors_is_refused_a_claude_md_call() {
     let (_dir, mut s, _, _) = with_notes("# Marigold");
     let refused = s.on_event(
-        project_call("c1", 2, "read_claude_md", json!({})),
+        project_call(
+            "c1",
+            2,
+            "read_instructions",
+            json!({"target": {"kind": "claude_md"}}),
+        ),
         Instant::now(),
     );
     assert!(text_of(&replied(&refused, "c1")).contains("no CLAUDE.md editor"));
@@ -505,4 +519,63 @@ fn a_proposal_with_no_shell_keeps_the_commands() {
         };
         assert_eq!(after.shell.as_deref(), shell, "{id}");
     }
+}
+
+/// 7b.35 sub-phase G: read_highlighted reads the highlight of whichever editor holds one, the
+/// CLAUDE.md editor's or the skills editor's, and says plainly when neither does.
+#[test]
+fn read_highlighted_reads_the_editor_that_holds_a_highlight() {
+    use crate::claude_md::{ClaudeMdKind, EditorState, Editors, Highlight};
+    use crate::skills::{SkillFile, SkillHighlight, SkillScope, SkillsHeld};
+
+    let (_dir, mut s, _, _) = with_notes("# Marigold");
+    let project = tempfile::tempdir().unwrap();
+    let editors = Editors::default();
+    s.claude_md_at = Some((project.path().display().to_string(), editors.clone()));
+    let now = Instant::now();
+    let read = |s: &mut LiveSession, n: u64| {
+        let id = format!("h{n}");
+        let answer = s.on_event(project_call(&id, n, "read_highlighted", json!({})), now);
+        text_of(&replied(&answer, &id)).to_owned()
+    };
+
+    assert!(read(&mut s, 1).contains("nothing highlighted in Hive's CLAUDE.md or skills editor"));
+
+    editors.lock().insert(
+        PROJECT.to_owned(),
+        EditorState {
+            highlight: Some(Highlight {
+                file: ClaudeMdKind::Project,
+                start: 0,
+                text: "the rule".into(),
+            }),
+            ..EditorState::default()
+        },
+    );
+    let said = read(&mut s, 2);
+    assert!(
+        said.contains("CLAUDE.md") && said.ends_with("the rule"),
+        "{said}"
+    );
+
+    editors.lock().insert(
+        PROJECT.to_owned(),
+        EditorState {
+            skills: SkillsHeld {
+                drafts: Vec::new(),
+                highlight: Some(SkillHighlight {
+                    file: SkillFile {
+                        scope: SkillScope::Global,
+                        skill: "style".into(),
+                        path: "SKILL.md".into(),
+                    },
+                    start: 0,
+                    text: "a step".into(),
+                }),
+            },
+            ..EditorState::default()
+        },
+    );
+    let said = read(&mut s, 3);
+    assert!(said.contains("style") && said.ends_with("a step"), "{said}");
 }

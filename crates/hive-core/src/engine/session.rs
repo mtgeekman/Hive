@@ -1237,6 +1237,15 @@ impl LiveSession {
                 }
                 Asked::Propose(change) => change,
             },
+            ProjectTool::Highlighted { text } => match self.highlighted_call(&project, text) {
+                Asked::Answer(text) => {
+                    return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
+                }
+                Asked::Refused(why) => {
+                    return vec![reply(host_server::result(&id, &Outcome::Error(why)))];
+                }
+                Asked::Propose(change) => change,
+            },
             ProjectTool::Skill(call) => match self.skill_call(&project, call) {
                 Asked::Answer(text) => {
                     return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
@@ -1341,6 +1350,37 @@ impl LiveSession {
             data: &data,
         };
         claude_md::run(&scope, call, &mut self.highlight_read)
+    }
+
+    /// `read_highlighted` or `replace_highlighted` (7b.35, sub-phase G): on the CLAUDE.md
+    /// editor's highlight or the skills editor's, whichever holds one. Only one can: the Agent
+    /// Instructions pane shows one editor at a time, and a closing editor tells core it holds
+    /// nothing.
+    fn highlighted_call(&mut self, project: &str, text: Option<String>) -> Asked {
+        let held = self.claude_md_at.as_ref().and_then(|(_, editors)| {
+            let editors = editors.lock();
+            let state = editors.get(project)?;
+            Some((state.highlight.is_some(), state.skills.highlight.is_some()))
+        });
+        match held {
+            Some((true, _)) => self.claude_md_call(
+                project,
+                text.map_or(claude_md::ClaudeMdCall::ReadHighlighted, |text| {
+                    claude_md::ClaudeMdCall::ReplaceHighlighted { text }
+                }),
+            ),
+            Some((false, true)) => self.skill_call(
+                project,
+                text.map_or(crate::skills::SkillCall::ReadHighlighted, |text| {
+                    crate::skills::SkillCall::ReplaceHighlighted { text }
+                }),
+            ),
+            _ => Asked::Refused(
+                "The user has nothing highlighted in Hive's CLAUDE.md or skills editor. Ask them \
+                 to highlight the text."
+                    .into(),
+            ),
+        }
     }
 
     /// Runs a call on the skills (item 176), where the CLAUDE.md tools' editors are served.

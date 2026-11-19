@@ -340,16 +340,15 @@ mod tests {
                 "hive-project",
                 &|m| reply(crate::project_tools::handle_with(m, true)),
                 1_900,
-                // 7b.35 C and E: list_skills' skill, and the agent replies' max_chars.
-                19_600,
+                // 7b.35 G: the eighteen editor tools merged into seven (19,540 before).
+                14_400,
             ),
             (
                 "hive-project, task lists off",
                 &|m| reply(crate::project_tools::handle_with(m, false)),
                 1_400,
-                // 7b.35 C: list_skills' skill argument, against every description and file name
-                // off each plain list; E: the agent replies' max_chars.
-                16_600,
+                // 7b.35 G, as above (16,585 before).
+                11_400,
             ),
         ];
         let mut over = vec![];
@@ -371,7 +370,7 @@ mod tests {
             (
                 "hive-project",
                 crate::project_tools::codex_tools(true),
-                21_300,
+                15_800,
             ),
         ] {
             let size = namespace.to_string().chars().count();

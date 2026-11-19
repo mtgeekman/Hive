@@ -343,7 +343,7 @@ pub(crate) fn section_of<'a>(text: &'a str, heading: &str) -> Result<(&'a str, u
     match found.as_slice() {
         [one] => Ok((&text[one.start..one.end], one.start)),
         [] => Err(format!(
-            "There is no heading {wanted:?}. claude_md_outline lists them."
+            "There is no heading {wanted:?}. outline_instructions lists them."
         )),
         many => Err(format!(
             "{} headings read {wanted:?}. Highlighted text can name one of them: ask the user to highlight it.",
@@ -461,7 +461,7 @@ pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Aske
             if read.as_deref() != Some(seen.text.as_str()) {
                 return refused(
                     "The highlighted text is not what you last read: the user may have moved it. \
-                     Call read_claude_md_highlighted first."
+                     Call read_highlighted first."
                         .to_owned(),
                 );
             }
@@ -876,7 +876,7 @@ mod tests {
         );
         bench.hold(highlighted("Intro", 8));
         assert!(
-            matches!(bench.run(call(), &mut read), Asked::Refused(why) if why.contains("read_claude_md_highlighted"))
+            matches!(bench.run(call(), &mut read), Asked::Refused(why) if why.contains("read_highlighted"))
         );
         assert!(answer(bench.run(ClaudeMdCall::ReadHighlighted, &mut read)).ends_with("Intro"));
         // The user moves it: what was read is not what would be replaced.

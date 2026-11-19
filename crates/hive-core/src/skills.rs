@@ -614,7 +614,7 @@ pub fn run(scope: &Scope, call: SkillCall, read: &mut Option<String>) -> Asked {
             if read.as_deref() != Some(seen.text.as_str()) {
                 return Asked::Refused(
                     "The highlighted text is not what you last read: the user may have moved it. \
-                     Call read_skill_highlighted first."
+                     Call read_highlighted first."
                         .to_owned(),
                 );
             }
