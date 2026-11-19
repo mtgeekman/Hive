@@ -2528,7 +2528,6 @@ export const useHive = create<HiveStore>()((set, get) => {
       pick({ hiddenSubprojects: hidden ? [...others, key].sort() : others });
       // A change core refuses is taken back, its own project only (review finding 9, re-review
       // RR3: another change made meanwhile stands), and says why.
-      void was;
       ipc()
         .setSubprojectsHidden(key, hidden)
         .catch((e: unknown) => {

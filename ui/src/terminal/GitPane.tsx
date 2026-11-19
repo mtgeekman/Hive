@@ -97,8 +97,18 @@ export function GitPane({ root }: { root: string }) {
       setReads((n) => n + 1);
     } catch (e) {
       setSaid({ text: errorText(e), failed: true });
+      // The commit box will not come: a Commit… ask goes (re-review RR1).
+      if (useHive.getState().gitCommitPending !== null) useHive.getState().gitCommitTaken();
     }
   }, [root]);
+
+  // An ask reaching a pane with no repository read (its last read failed) reads again now, so it
+  // is taken or dropped at once, not at the window's next focus (third round T1).
+  useEffect(() => {
+    if (!commitAsked || status) return;
+    const soon = setTimeout(() => void read(), 0);
+    return () => clearTimeout(soon);
+  }, [commitAsked, status, read]);
 
   // Read as it shows, and when the window gains the focus. Another project's folder is a pane of
   // its own (the chat keys it by the folder), so nothing read here carries over.

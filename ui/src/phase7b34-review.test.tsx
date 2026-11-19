@@ -169,3 +169,22 @@ describe("7b.34 re-review", () => {
   });
 });
 
+describe("7b.34 third round", () => {
+  test("T1: an ask reaching a pane whose earlier read failed reads again, and takes the focus then", async () => {
+    let fail = true;
+    const status = fake.git.status;
+    fake.gitStatus = async () => {
+      if (fail) throw "a lock is held";
+      return structuredClone(status);
+    };
+    await openChat();
+    act(() => useHive.getState().setGitOpen(true));
+    const pane = await screen.findByRole("region", { name: "Git pane" });
+    await within(pane).findByText(/a lock is held/);
+    fail = false;
+    act(() => useHive.getState().askGitCommit());
+    await waitFor(() => expect(document.activeElement).toBe(within(pane).getByRole("textbox", { name: "Commit message" })));
+    expect(useHive.getState().gitCommitPending).toBeNull();
+  });
+});
+
