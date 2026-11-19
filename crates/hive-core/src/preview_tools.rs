@@ -747,7 +747,10 @@ fn tools() -> Value {
         },
         {
             "name": "screenshot",
-            "description": "A picture of the preview page as it is drawn, as a PNG.",
+            "description": "A PNG of the preview page as drawn, with the page's size in CSS \
+                pixels. click and type take CSS pixels from the top left of what shows: for a \
+                point in the picture, take its share of the picture's width and height and \
+                multiply by the page's.",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
@@ -1357,5 +1360,25 @@ mod tests {
         long["cut"] = json!(true);
         let answer = read_answer(&long, None, READ_CHARS, 0);
         assert!(answer.contains("runs past 1000000 characters"), "{answer}");
+    }
+
+    /// 7b.35 sub-phase D: how a point in a screenshot meets the page's CSS pixels is said once, in
+    /// the description (review finding 10's rule, moved from every caption).
+    #[test]
+    fn a_screenshots_description_says_how_its_pixels_meet_the_pages() {
+        let tools = tools();
+        let shot = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "screenshot")
+            .unwrap();
+        let said = shot["description"].as_str().unwrap();
+        assert!(
+            said.contains("share of the picture's width and height"),
+            "{said}"
+        );
+        assert!(said.contains("multiply by the page's"), "{said}");
+        assert!(said.contains("CSS pixels from the top left"), "{said}");
     }
 }

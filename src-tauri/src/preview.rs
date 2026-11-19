@@ -1186,18 +1186,17 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// What a screenshot says with its picture (7b.6 review finding 10): the page's size in CSS
-/// pixels, which click and type take from the top left of what shows, and the picture's own. A
-/// point read off the picture is given as a share of its width and height, since the model may see
-/// the picture at another size than WebView2 drew it (re-review RR5: a large one is scaled down).
+/// pixels, which click and type take from the top left of what shows, and the picture's own. How
+/// a point read off the picture becomes CSS pixels (a share of its width and height, since the
+/// model may see the picture at another size than WebView2 drew it: re-review RR5) is said once,
+/// in the tool's description, not with every picture (7b.35, sub-phase D).
 fn drawn(here: &Value, picture: Option<(u32, u32)>) -> String {
     let (width, height) = (&here["width"], &here["height"]);
     let size = picture
         .map(|(wide, high)| format!(", in a {wide} x {high} picture"))
         .unwrap_or_default();
     format!(
-        "The page at {}, as drawn: {width} x {height} CSS pixels{size}. click and type take CSS \
-         pixels from the top left of what shows: for a point seen in the picture, take where it \
-         sits as a share of the picture's width and height and multiply by {width} and {height}.",
+        "The page at {}: {width} x {height} CSS pixels{size}.",
         here["url"].as_str().unwrap_or("its address"),
     )
 }
@@ -1304,22 +1303,26 @@ mod tests {
     /// Review finding 10, as re-review RR5 corrected it: the picture is WebView2's, in its own
     /// pixels, and the model may see it smaller still (a large picture is scaled down before it
     /// reads it), while click and type take CSS pixels from the top left of what shows. So the
-    /// screenshot gives a point as a share of the picture's width and height, which holds at any
-    /// size, and both sizes.
+    /// screenshot gives both sizes, and the tool's description (since 7b.35, sub-phase D: core's
+    /// `a_screenshots_description_says_how_its_pixels_meet_the_pages`) says to take a point as a
+    /// share of the picture's width and height, which holds at any size.
     #[test]
     fn rv10_a_screenshot_says_how_its_pixels_meet_the_pages() {
         let here = json!({"url": "http://localhost:3000/", "width": 800, "height": 600});
         for picture in [Some((1200, 900)), Some((800, 600)), None] {
             let said = drawn(&here, picture);
             assert!(said.contains("800 x 600 CSS pixels"), "{said}");
-            assert!(
-                said.contains("as a share of the picture's width and height"),
-                "{said}"
-            );
-            assert!(said.contains("multiply by 800 and 600"), "{said}");
             assert!(!said.contains("0.667"), "no factor of pixels: {said}");
+            // 7b.35: the caption holds the address and sizes only.
+            assert!(
+                !said.contains("share of"),
+                "the rule is the description's: {said}"
+            );
         }
-        assert!(drawn(&here, Some((1200, 900))).contains("a 1200 x 900 picture"));
+        assert_eq!(
+            drawn(&here, Some((1200, 900))),
+            "The page at http://localhost:3000/: 800 x 600 CSS pixels, in a 1200 x 900 picture."
+        );
     }
 
     #[test]

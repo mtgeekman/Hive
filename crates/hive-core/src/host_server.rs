@@ -331,8 +331,9 @@ mod tests {
                 &|m| reply(crate::preview_tools::handle(m)),
                 1_000,
                 // 7b.35 B: read_page's selector and offset, paid once per load, against about
-                // 14,000 characters off every default read.
-                5_700,
+                // 14,000 characters off every default read; D: screenshot's click rule, said
+                // once here in place of about 280 characters with every picture.
+                5_900,
             ),
             (
                 "hive-project",
@@ -364,7 +365,7 @@ mod tests {
             }
         }
         for (name, namespace, max) in [
-            ("hive-preview", crate::preview_tools::codex_tools(), 6_900),
+            ("hive-preview", crate::preview_tools::codex_tools(), 7_100),
             (
                 "hive-project",
                 crate::project_tools::codex_tools(true),
