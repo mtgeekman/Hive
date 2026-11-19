@@ -26,61 +26,48 @@ use crate::skills::{SKILL_MD, SkillCall, SkillFile, SkillScope};
 /// The server's name: its tools are `mcp__hive-project__<tool>`.
 pub const SERVER: &str = "hive-project";
 
-/// What the server tells the model about itself, the agent and task tools aside.
+// What the server tells the model about itself, in parts (7b.35, sub-phase F: routing only, each
+// tool's own rules in its description). Each part a session is not served is left out.
+
+/// The notes and the editors, and the one rule over them: a change is a proposal on a card.
 macro_rules! instructions_base {
     () => {
-        "These tools read and change the notes the user keeps on this \
-    project in Hive: Markdown about where the project stands, a link to the project's main wiki \
-    page, and the commands that matter for the project, which the user runs in the project's \
-    terminal (PowerShell by default, or another shell found) from Hive. Reading needs nothing. A change is a proposal: the user sees \
-    it beside what it replaces on a card in Hive, and the call answers once they accept or decline \
-    it. Propose the whole new text of the notes, built on what read_notes gave, short and to the \
-    point: where the project stands and what is next. The instructions \
-    tools work with the user on this project's CLAUDE.md and the global one, the user's skills \
-    and agents, in Hive's editor, reading what the user sees, unsaved text included. You already \
-    hold both CLAUDE.md files from your start, possibly older, so read a part where that is \
-    enough. A change is a proposal too: accepted, it goes into the editor unsaved, and only the \
-    user's Save writes the file. A plugin's skills and agents are read-only."
+        "These tools work on what the user keeps on this project in Hive: its notes (where the \
+    project stands, a wiki link, and the commands the user runs in its terminal), and, in Hive's \
+    editor, this project's CLAUDE.md and the global one, the user's skills and agents. A change \
+    to any of them is a proposal: the user accepts or declines it on a card, and the call answers \
+    which. You hold both CLAUDE.md files from your start, possibly older: read a part where that \
+    is enough."
     };
 }
 
-/// What it says of the agent tools, served while there is something to run an agent on (7b.35).
+/// The agent tools, served while there is something to run an agent on (7b.35, sub-phase H).
 macro_rules! agents_sentence {
     () => {
-        " The agent tools start an \
-    agent on another model the user keeps (list_agent_models), as a session of its own the user \
-    sees in Hive: the first start in a session asks the user on a card."
+        " The agent tools start an agent on another model the user keeps, as a session of its \
+    own the user sees in Hive."
     };
 }
 
-/// What it says of the task tools, served while the task lists are on (7b.33).
+/// The task tools, served while the task lists are on (7b.33); the ids are kept from the user
+/// (7b.34, the user's report).
 macro_rules! tasks_sentence {
     () => {
-        " The task tools work on \
-    the project's task list, the queue of what is next, in phases and items: a change there \
-    takes effect at once, with no card, and the user sees your session as its author. Read the \
-    working slice (read_tasks) when asked what is next; mark an item active when you start it \
-    and done when it is finished; add an item when the user asks, or to park work found along \
-    the way, as planned and never as active. The ids (t12, p3) are for these tools only: Hive's \
-    pane does not show them, so to the user name an item by its title, and its phase."
+        " The task tools keep the project's task list: a change there takes effect at once, \
+    with no card. To the user, name an item by its title and its phase, never its id (t12, p3)."
     };
 }
 
-/// What Codex is told of the server (7b.30), the agent tools aside: the instructions are past
-/// Codex's limit ([`host_server::CODEX_DESCRIPTION_MAX`]), and say a session holds both CLAUDE.md
-/// files from its start, which a Claude session does and a Codex one, reading AGENTS.md, does not.
+/// What Codex is told (7b.30), within its limit ([`host_server::CODEX_DESCRIPTION_MAX`]): as a
+/// Claude session's, but a Codex session, reading AGENTS.md, does not hold the CLAUDE.md files
+/// from its start.
 macro_rules! codex_base {
     () => {
-        "These tools read and change what the user keeps on this \
-    project in Hive: its notes (Markdown on where the project stands, a wiki link, a repository \
-    link, and the commands the user runs in the project's terminal), this project's CLAUDE.md \
-    and the global one in Hive's editor, and the files of the user's skills and agents. Reading \
-    needs nothing. A change is a proposal: the user sees it beside what it replaces on a card in \
-    Hive, and the call answers once they accept or decline it. An accepted change to a \
-    CLAUDE.md, a skill or an agent goes into Hive's editor unsaved, and only the user's Save \
-    writes the file. Propose the whole new text of the notes, built on what read_notes gave, \
-    short and to the point: where the project stands and what is next. A plugin's skills are \
-    read-only."
+        "These tools work on what the user keeps on this project in Hive: its notes (where the \
+    project stands, a wiki link, and the commands the user runs in its terminal), and, in Hive's \
+    editor, this project's CLAUDE.md and the global one, the user's skills and agents. A change \
+    to any of them is a proposal: the user accepts or declines it on a card, and the call answers \
+    which."
     };
 }
 
@@ -750,9 +737,10 @@ fn tools() -> Value {
         {
             "name": "propose_notes",
             "description": format!(
-                "Propose new text for the project's notes: the whole text, Markdown, at most \
-                 {PROPOSED_NOTES_MAX_CHARS} characters. Keep it short: where the project stands \
-                 and what is next, not a history. The user accepts or declines it on a card in \
+                "Propose new text for the project's notes: the whole text, Markdown, built on \
+                 what read_notes gave, at most {PROPOSED_NOTES_MAX_CHARS} characters. Keep it \
+                 short and to the point: where the project stands and what is next, not a \
+                 history. The user accepts or declines it on a card in \
                  Hive; the call answers which, and nothing changes until they accept."
             ),
             "inputSchema": {
@@ -1642,7 +1630,9 @@ mod tests {
             words.contains("at most 1500 characters") && words.contains("short"),
             "{words}"
         );
-        assert!(INSTRUCTIONS.contains("short and to the point"));
+        // 7b.35, sub-phase F: the rule is said in the tool's description, not the instructions.
+        assert!(words.contains("short and to the point"), "{words}");
+        assert!(words.contains("built on what read_notes gave"), "{words}");
     }
 
     /// Item 204: a session proposes the repository link as it does the wiki link; accepted, it is
@@ -1783,7 +1773,7 @@ mod tests {
         let names = reply(handle_with(&list, Served::ALL)).to_string();
         assert!(crate::agent_runs::TOOLS.iter().all(|t| names.contains(t)));
         let said = reply(handle_with(&init, Served::ALL)).to_string();
-        assert!(said.contains("list_agent_models"), "{said}");
+        assert!(said.contains("The agent tools"), "{said}");
         assert!(codex_tools(Served::ALL).to_string().contains("start_agent"));
     }
 }

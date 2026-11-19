@@ -55,19 +55,15 @@ pub const CONSOLE_LINE_CHARS_MAX: u32 = 2_000;
 /// a page longer than this is read only this far, and the answer says so.
 pub const PAGE_TEXT_MAX: u32 = 1_000_000;
 
-/// What the server tells the model about itself (MCP's `instructions`).
+/// What the server tells the model about itself (MCP's `instructions`): routing only, each tool's
+/// rules in its description (7b.35, sub-phase F), and what changes the user's view, which no one
+/// tool says (item 77).
 const INSTRUCTIONS: &str = "These tools drive the preview pane beside this session in Hive, \
-    which the user can see. Each project has its own tabs. Use read_page to see a page and get \
-    refs for click and type; screenshot to see it drawn. They act on a page on this machine, or \
-    on a host the user allowed this session. On any other host the user is asked on a card, and \
-    the call goes on once allowed, so to read a page the user has open, call read_page: no address \
-    is needed. claude.ai, claude.com and anthropic.com are closed to \
-    them, whatever the user allowed: give the user such a page as a link instead, and a tab on one \
-    stays as it is. The preview holds \
-    tabs: list_tabs names them, each \
-    page tool takes a tab (else the one the user sees), and open_tab opens one without taking the \
-    user's view. switch_tab changes what the user sees, and so does a navigate on the tab the user \
-    sees, a link on it that opens a new window, or closing it.";
+    which the user sees: read_page and screenshot see a page, click and type act on it, and the \
+    tab tools hold its tabs. To read a page the user has open, call read_page: no address is \
+    needed. A page on a host this session may not act on yet asks the user on a card first. What \
+    the user sees changes with switch_tab, a navigate on the tab the user sees, a link on it that \
+    opens a new window, or closing it.";
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]

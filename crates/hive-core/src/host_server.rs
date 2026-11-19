@@ -328,11 +328,12 @@ mod tests {
     #[test]
     fn each_server_stays_within_its_size_budget() {
         // (server, its handler, instructions ceiling, tool list ceiling), in characters.
+        // 7b.35 F: the instructions cut to routing (908 and 1,803 before).
         let budgets: [(&str, Handler, usize, usize); 4] = [
             (
                 "hive-preview",
                 &|m| reply(crate::preview_tools::handle(m)),
-                1_000,
+                500,
                 // 7b.35 B: read_page's selector and offset, paid once per load, against about
                 // 14,000 characters off every default read; D: screenshot's click rule, said
                 // once here in place of about 280 characters with every picture; E: console's
@@ -347,7 +348,7 @@ mod tests {
                         crate::project_tools::Served::ALL,
                     ))
                 },
-                1_900,
+                800,
                 // 7b.35 G: the eighteen editor tools merged into seven (19,540 before).
                 14_400,
             ),
@@ -362,7 +363,7 @@ mod tests {
                         },
                     ))
                 },
-                1_400,
+                600,
                 // 7b.35 G, as above (16,585 before).
                 11_400,
             ),
@@ -378,7 +379,7 @@ mod tests {
                         },
                     ))
                 },
-                1_100,
+                500,
                 7_600,
             ),
         ];
@@ -397,11 +398,11 @@ mod tests {
             }
         }
         for (name, namespace, max) in [
-            ("hive-preview", crate::preview_tools::codex_tools(), 7_200),
+            ("hive-preview", crate::preview_tools::codex_tools(), 6_700),
             (
                 "hive-project",
                 crate::project_tools::codex_tools(crate::project_tools::Served::ALL),
-                15_800,
+                15_400,
             ),
         ] {
             let size = namespace.to_string().chars().count();
