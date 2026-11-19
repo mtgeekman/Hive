@@ -294,4 +294,85 @@ mod tests {
             );
         }
     }
+
+    /// What one of Hive's servers costs a session: its instructions, held from the start, and
+    /// its `tools/list`, the schemas a session loads (all of them, up front, in a Codex one), in
+    /// characters of compact JSON.
+    fn sizes(handle: &dyn Fn(&Value) -> Value) -> (usize, usize) {
+        let init = handle(&json!({"method": "initialize", "jsonrpc": "2.0", "id": 0,
+            "params": {}}));
+        let list = handle(&json!({"method": "tools/list", "jsonrpc": "2.0", "id": 1}));
+        let instructions = init["result"]["instructions"].as_str().unwrap_or_default();
+        (
+            instructions.chars().count(),
+            list["result"]["tools"].to_string().chars().count(),
+        )
+    }
+
+    /// A server's handler, its reply taken out.
+    type Handler<'a> = &'a dyn Fn(&Value) -> Value;
+
+    fn reply<T: std::fmt::Debug>(handled: Handled<T>) -> Value {
+        match handled {
+            Handled::Reply(reply) => reply,
+            other => panic!("not a reply: {other:?}"),
+        }
+    }
+
+    /// 7b.35 (the tool token cost plan, sub-phase A): each server's instructions and tool list
+    /// against a ceiling, so a change that makes them cost more is seen, and a sub-phase that
+    /// makes them cost less lowers its ceiling. The sizes are printed (`--nocapture`).
+    #[test]
+    fn each_server_stays_within_its_size_budget() {
+        // (server, its handler, instructions ceiling, tool list ceiling), in characters.
+        let budgets: [(&str, Handler, usize, usize); 3] = [
+            (
+                "hive-preview",
+                &|m| reply(crate::preview_tools::handle(m)),
+                1_000,
+                5_500,
+            ),
+            (
+                "hive-project",
+                &|m| reply(crate::project_tools::handle_with(m, true)),
+                1_900,
+                19_300,
+            ),
+            (
+                "hive-project, task lists off",
+                &|m| reply(crate::project_tools::handle_with(m, false)),
+                1_400,
+                16_300,
+            ),
+        ];
+        let mut over = vec![];
+        for (name, handle, instructions_max, tools_max) in budgets {
+            let (instructions, tools) = sizes(handle);
+            println!("{name}: instructions {instructions} characters, tools {tools}");
+            assert!(instructions > 0 && tools > 0, "{name} said nothing");
+            if instructions > instructions_max {
+                over.push(format!(
+                    "{name}'s instructions: {instructions} > {instructions_max}"
+                ));
+            }
+            if tools > tools_max {
+                over.push(format!("{name}'s tools: {tools} > {tools_max}"));
+            }
+        }
+        for (name, namespace, max) in [
+            ("hive-preview", crate::preview_tools::codex_tools(), 6_700),
+            (
+                "hive-project",
+                crate::project_tools::codex_tools(true),
+                21_000,
+            ),
+        ] {
+            let size = namespace.to_string().chars().count();
+            println!("{name} as Codex is given it: {size} characters");
+            if size > max {
+                over.push(format!("{name} for Codex: {size} > {max}"));
+            }
+        }
+        assert!(over.is_empty(), "over budget: {over:?}");
+    }
 }
