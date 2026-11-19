@@ -317,7 +317,13 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
             file: agent_file()?,
             text: new_text()?,
         }),
-        "list_skills" => ProjectTool::Skill(SkillCall::List),
+        "list_skills" => ProjectTool::Skill(SkillCall::List {
+            skill: args
+                .get("skill")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned),
+        }),
         "read_skill_file" => ProjectTool::Skill(SkillCall::Read {
             file: skill_file()?,
         }),
@@ -742,9 +748,11 @@ fn tools() -> Value {
         },
         {
             "name": "list_skills",
-            "description": "The user's skills, each marked global, project or plugin, with what it \
-                says of itself and its files. A plugin's are read-only.",
-            "inputSchema": {"type": "object", "properties": {}},
+            "description": "The user's skills, each marked global, project or plugin, with its \
+                file count; name one for its description and files. A plugin's are read-only.",
+            "inputSchema": {"type": "object", "properties": {
+                "skill": {"type": "string", "description": "A skill's name."},
+            }},
         },
         {
             "name": "read_skill_file",
@@ -1463,6 +1471,29 @@ mod tests {
             saved.repo,
             store.get("E:\\m").repo,
             "a stale proposal writes nothing"
+        );
+    }
+
+    /// 7b.35 sub-phase C: list_skills takes a skill's name; an empty one is the plain list.
+    #[test]
+    fn list_skills_takes_a_skills_name() {
+        let listed = |args: Value| match call("list_skills", args) {
+            Handled::Call { tool, .. } => tool,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            listed(json!({})),
+            ProjectTool::Skill(SkillCall::List { skill: None })
+        );
+        assert_eq!(
+            listed(json!({"skill": " "})),
+            ProjectTool::Skill(SkillCall::List { skill: None })
+        );
+        assert_eq!(
+            listed(json!({"skill": "wiki-docs"})),
+            ProjectTool::Skill(SkillCall::List {
+                skill: Some("wiki-docs".into())
+            })
         );
     }
 }

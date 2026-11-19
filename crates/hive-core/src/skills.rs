@@ -433,7 +433,11 @@ pub fn save(
 /// One tool call on the skills, its arguments read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillCall {
-    List,
+    /// The skills by name and file count; with `skill`, each skill of that name with its
+    /// description and files (7b.35, the user's decision of 2026-11-19).
+    List {
+        skill: Option<String>,
+    },
     Read {
         file: SkillFile,
     },
@@ -512,7 +516,18 @@ pub fn run(scope: &Scope, call: SkillCall, read: &mut Option<String>) -> Asked {
             })
         };
     match call {
-        SkillCall::List => Asked::Answer(list_text(&list_in(Some(scope.root), scope.data))),
+        SkillCall::List { skill: None } => {
+            Asked::Answer(list_text(&list_in(Some(scope.root), scope.data)))
+        }
+        SkillCall::List { skill: Some(name) } => {
+            let skills = list_in(Some(scope.root), scope.data);
+            let named: Vec<&Skill> = skills.iter().filter(|s| s.name == name).collect();
+            if named.is_empty() {
+                Asked::Refused(format!("There is no skill {name}: list_skills names them."))
+            } else {
+                Asked::Answer(described(&named))
+            }
+        }
         SkillCall::Read { file } => match current(scope, &file) {
             Ok((text, draft)) => {
                 let state = if draft {
@@ -615,10 +630,33 @@ pub fn run(scope: &Scope, call: SkillCall, read: &mut Option<String>) -> Asked {
     }
 }
 
+/// The plain list: each skill's scope, name and how many files it has (7b.35). A Claude session
+/// holds the descriptions from its start; naming a skill gives them ([`described`]).
 fn list_text(skills: &[Skill]) -> String {
     if skills.is_empty() {
         return "There are no skills.".to_owned();
     }
+    let mut out = String::new();
+    for skill in skills {
+        let count = skill.files.len();
+        let more = if skill.more { "+" } else { "" };
+        let files = if count == 1 && !skill.more {
+            "file"
+        } else {
+            "files"
+        };
+        out.push_str(&format!(
+            "[{}] {} ({count}{more} {files})\n",
+            skill.scope.word(),
+            skill.name
+        ));
+    }
+    out.push_str("Name a skill to list_skills for what it says of itself and its files.");
+    out
+}
+
+/// The skills a call named: what each says of itself, and its files.
+fn described(skills: &[&Skill]) -> String {
     let mut out = String::new();
     for skill in skills {
         out.push_str(&format!("[{}] {}", skill.scope.word(), skill.name));
@@ -1128,9 +1166,28 @@ mod tests {
                 read.contains("unsaved changes") && read.ends_with("unsaved"),
                 "{read}"
             );
-            let listed = answer(run(scope, SkillCall::List, &mut None));
-            assert!(listed.contains("[global] style: How to write"), "{listed}");
-            assert!(listed.contains("[plugin] kit:tool"), "{listed}");
+            let plain = SkillCall::List { skill: None };
+            let listed = answer(run(scope, plain, &mut None));
+            assert!(listed.contains("[plugin] kit:tool ("), "{listed}");
+            // 7b.35: the plain list holds no description and no file names.
+            assert!(listed.contains("[global] style (3 files)"), "{listed}");
+            assert!(
+                !listed.contains("How to write") && !listed.contains("run.sh"),
+                "{listed}"
+            );
+            let named = SkillCall::List {
+                skill: Some("style".into()),
+            };
+            let named = answer(run(scope, named, &mut None));
+            assert!(named.contains("[global] style: How to write"), "{named}");
+            assert!(named.contains("  run.sh"), "{named}");
+            let gone = SkillCall::List {
+                skill: Some("gone".into()),
+            };
+            let Asked::Refused(why) = run(scope, gone, &mut None) else {
+                panic!("no skill gone");
+            };
+            assert!(why.contains("There is no skill gone"), "{why}");
         });
     }
 

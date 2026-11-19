@@ -344,7 +344,9 @@ mod tests {
                 "hive-project, task lists off",
                 &|m| reply(crate::project_tools::handle_with(m, false)),
                 1_400,
-                16_300,
+                // 7b.35 C: list_skills' skill argument, against every description and file name
+                // off each plain list.
+                16_400,
             ),
         ];
         let mut over = vec![];
