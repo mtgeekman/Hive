@@ -486,6 +486,11 @@ export type HiveStore = {
   setActiveAgentsOpen(open: boolean): void;
   /** Opens or closes the git pane beside the shown project's chat (item 265). */
   setGitOpen(open: boolean): void;
+  /** Commit… was picked from the Git button's menu (7b.34): the git pane opens on its commit box
+   * once, and takes the ask with `gitCommitTaken`. */
+  gitCommitPending: boolean;
+  askGitCommit(): void;
+  gitCommitTaken(): void;
   /** Opens or closes the task list's pane beside the shown project's chat (7b.33). */
   setTasksOpen(open: boolean): void;
   /** Each project's task list read this run (7b.33), by key. */
@@ -1943,6 +1948,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       // One side pane at a time, as the others (item 265).
       if (open) set({ sidePane: withPane(panes, view.project, "git") });
       else if (panes[view.project] === "git") set({ sidePane: withPane(panes, view.project, null) });
+    },
+    gitCommitPending: false,
+    askGitCommit() {
+      get().setGitOpen(true);
+      set({ gitCommitPending: true });
+    },
+    gitCommitTaken() {
+      set({ gitCommitPending: false });
     },
     setTasksOpen(open) {
       const view = get().view;

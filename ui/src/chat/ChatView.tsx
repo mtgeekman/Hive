@@ -8,6 +8,7 @@ import { HeaderMore, useCompactHeader } from "./HeaderMore";
 import { useNow } from "../clock";
 import type { SessionSummary, Whereabouts } from "../generated/core";
 import { freshness, tint } from "../hive/fade";
+import { GitButton } from "../terminal/GitMenu";
 import { GitPane } from "../terminal/GitPane";
 import { agentsPaneOpen, gitPaneOpen, previewIsOpen, tasksOn, tasksPaneOpen, useHive } from "../store";
 import { TasksPane } from "./TasksPane";
@@ -273,11 +274,7 @@ export function ChatView() {
                 </button>
               </Tip>
             )}
-            <Tip text="The project's git: changes, history, branches and tags, beside the session">
-              <button type="button" className="button" aria-pressed={gitOpen} onClick={() => setGitOpen(!gitOpen)}>
-                Git
-              </button>
-            </Tip>
+            <GitButton root={tile?.path ?? null} open={gitOpen} onToggle={() => setGitOpen(!gitOpen)} />
             <Tip text="A browser beside the session">
               <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
                 Preview

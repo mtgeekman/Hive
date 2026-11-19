@@ -41,6 +41,45 @@ describe("a side pane's divider and the header's menus", () => {
   });
 });
 
+describe("item 1: the Git button's menu", () => {
+  const menu = () => screen.getByRole("menu", { name: "Git actions" });
+
+  test("Fetch, Pull and Push, with how far behind and ahead, each saying what git said", async () => {
+    fake.git.status = { ...fake.git.status!, ahead: 2, behind: 1 };
+    await openChat();
+    fireEvent.click(screen.getByRole("button", { name: "Git actions" }));
+    await within(menu()).findByRole("menuitem", { name: "↑ Push 2" });
+    expect(within(menu()).getByRole("menuitem", { name: "↓ Pull 1" })).toBeTruthy();
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: "↑ Push 2" }));
+    await waitFor(() => expect(fake.calls).toContain("gitAct push"));
+    // It stays open, saying what git said.
+    expect(await within(menu()).findByRole("status")).toBeTruthy();
+    fake.git.fail = "rejected: non-fast-forward";
+    fireEvent.click(within(menu()).getByRole("menuitem", { name: "⟳ Fetch" }));
+    await waitFor(() => expect(within(menu()).getByRole("status").textContent).toContain("non-fast-forward"));
+  });
+
+  test("Commit… opens the git pane with the cursor in its commit box", async () => {
+    await openChat();
+    fireEvent.click(screen.getByRole("button", { name: "Git actions" }));
+    fireEvent.click(await within(menu()).findByRole("menuitem", { name: "Commit…" }));
+    const pane = await screen.findByRole("region", { name: "Git pane" });
+    await waitFor(() => expect(document.activeElement).toBe(within(pane).getByRole("textbox", { name: "Commit message" })));
+    expect(screen.queryByRole("menu", { name: "Git actions" })).toBeNull();
+    expect(useHive.getState().gitCommitPending).toBe(false);
+  });
+
+  test("Esc closes the menu and stops no turn", async () => {
+    await openChat();
+    fireEvent.click(screen.getByRole("button", { name: "Git actions" }));
+    const fetch = await within(menu()).findByRole("menuitem", { name: "⟳ Fetch" });
+    fireEvent.keyDown(fetch, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Git actions" })).toBeNull();
+    expect(fake.calls.some((c) => c.startsWith("interrupt"))).toBe(false);
+    expect(useHive.getState().view.kind).toBe("session");
+  });
+});
+
 describe("item 2: a project's sub-projects hide from the rail", () => {
   test("the rail's menu on a project holding one hides and shows them, kept", async () => {
     render(<App />);

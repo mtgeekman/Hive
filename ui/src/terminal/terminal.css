@@ -939,3 +939,33 @@
 .git-summary-clean {
   color: var(--green);
 }
+
+/* The Git button's menu (7b.34): what git said, under the actions. */
+.git-quick {
+  min-width: 200px;
+}
+
+.git-quick .git-quick-commit {
+  margin-top: 4px;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0 0 6px 6px;
+}
+
+.git-quick-said {
+  margin-top: 6px;
+  padding: 6px 8px;
+  max-width: 320px;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.git-quick-said.failed {
+  color: var(--coral);
+}
