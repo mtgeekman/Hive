@@ -850,7 +850,11 @@ async fn tool(
             .await?;
             acted(&webview, hosts, answer).await
         }
-        PreviewTool::Console { errors_only } => console(&existing()?, hosts, errors_only).await,
+        PreviewTool::Console {
+            errors_only,
+            lines,
+            line_chars,
+        } => console(&existing()?, hosts, errors_only, lines, line_chars).await,
         PreviewTool::RunScript { code } => run_script(&existing()?, hosts, &code).await,
         PreviewTool::Screenshot => screenshot(&existing()?, hosts).await,
         PreviewTool::ListTabs
@@ -1109,17 +1113,28 @@ async fn acted(webview: &Webview, hosts: &Hosts, answer: Value) -> Result<Outcom
     ))
 }
 
-async fn console(webview: &Webview, hosts: &Hosts, errors_only: bool) -> Result<Outcome, String> {
+/// The page's kept console lines, the last `lines` of them each cut to `line_chars`
+/// (`preview_tools::console_answer`, 7b.35).
+async fn console(
+    webview: &Webview,
+    hosts: &Hosts,
+    errors_only: bool,
+    lines: u32,
+    line_chars: u32,
+) -> Result<Outcome, String> {
     let answer = call(webview, hosts, "console", &[json!(errors_only)]).await?;
-    Ok(Outcome::Text(match answer["ok"].as_array() {
-        None => "The page has kept no console lines (it loaded before Hive watched it).".into(),
-        Some(lines) if lines.is_empty() => "Nothing in the console since the page loaded.".into(),
-        Some(lines) => lines
+    let kept: Option<Vec<String>> = answer["ok"].as_array().map(|lines| {
+        lines
             .iter()
             .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    }))
+            .map(str::to_owned)
+            .collect()
+    });
+    Ok(Outcome::Text(preview_tools::console_answer(
+        kept.as_deref(),
+        lines,
+        line_chars,
+    )))
 }
 
 /// Runs the session's own script, on a local page only (decided 2026-10-28: elsewhere it could

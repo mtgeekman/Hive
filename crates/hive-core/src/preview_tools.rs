@@ -42,6 +42,15 @@ pub const SERVER: &str = "hive-preview";
 pub const READ_CHARS: u32 = 6_000;
 /// The most `read_page` answers whatever the call asks.
 pub const READ_CHARS_MAX: u32 = 100_000;
+/// How many of the console's last lines `console` answers when the call says nothing, and each
+/// line's most characters (7b.35, the user's values of 2026-11-19); a call may ask for up to what
+/// the page keeps, [`CONSOLE_LINES_MAX`] lines of [`CONSOLE_LINE_CHARS_MAX`].
+pub const CONSOLE_LINES: u32 = 50;
+pub const CONSOLE_LINE_CHARS: u32 = 500;
+/// What the shell's keeper holds of a page's console (`CONSOLE_KEEPER` in `preview.rs`).
+pub const CONSOLE_LINES_MAX: u32 = 200;
+pub const CONSOLE_LINE_CHARS_MAX: u32 = 2_000;
+
 /// The most of a page's text the page script hands over, so an `offset` past a cut can be read:
 /// a page longer than this is read only this far, and the answer says so.
 pub const PAGE_TEXT_MAX: u32 = 1_000_000;
@@ -90,6 +99,10 @@ pub enum PreviewTool {
     Screenshot,
     Console {
         errors_only: bool,
+        /// How many of the last lines to answer.
+        lines: u32,
+        /// The most characters of each.
+        line_chars: u32,
     },
     RunScript {
         code: String,
@@ -244,9 +257,21 @@ fn tool(name: &str, args: &Value) -> Result<PreviewTool, String> {
             submit: flag("submit"),
         },
         "screenshot" => PreviewTool::Screenshot,
-        "console" => PreviewTool::Console {
-            errors_only: flag("errors_only"),
-        },
+        "console" => {
+            let count = |key: &str, default: u32, max: u32| match args.get(key) {
+                None | Some(Value::Null) => Ok(default),
+                Some(n) => n
+                    .as_u64()
+                    .filter(|&n| n > 0)
+                    .map(|n| n.min(u64::from(max)) as u32)
+                    .ok_or(format!("{key} is a whole number above 0")),
+            };
+            PreviewTool::Console {
+                errors_only: flag("errors_only"),
+                lines: count("lines", CONSOLE_LINES, CONSOLE_LINES_MAX)?,
+                line_chars: count("line_chars", CONSOLE_LINE_CHARS, CONSOLE_LINE_CHARS_MAX)?,
+            }
+        }
         "run_script" => PreviewTool::RunScript {
             code: text("code")
                 .ok_or("run_script needs the code to run")?
@@ -309,6 +334,37 @@ pub fn read_answer(read: &Value, selector: Option<&str>, max_chars: u32, offset:
         out +=
             &format!("\n[cut at character {end} of {total}: read_page with offset {end} goes on]");
     }
+    out
+}
+
+/// `console`'s answer from the page's kept lines (`None` when it kept none: it loaded before Hive
+/// watched it): the last `lines` of them, each cut to `line_chars` (7b.35), saying how many came
+/// before when some are left out.
+pub fn console_answer(kept: Option<&[String]>, lines: u32, line_chars: u32) -> String {
+    let Some(kept) = kept else {
+        return "The page has kept no console lines (it loaded before Hive watched it).".into();
+    };
+    if kept.is_empty() {
+        return "Nothing in the console since the page loaded.".into();
+    }
+    let skip = kept.len().saturating_sub(lines as usize);
+    let mut out = String::new();
+    if skip > 0 {
+        out += &format!("[{skip} earlier lines left out; lines asks for more]\n");
+    }
+    let shown: Vec<String> = kept[skip..]
+        .iter()
+        .map(|line| {
+            let chars = line.chars().count();
+            if chars > line_chars as usize {
+                let head: String = line.chars().take(line_chars as usize).collect();
+                format!("{head} [cut at {line_chars} of {chars} characters]")
+            } else {
+                line.clone()
+            }
+        })
+        .collect();
+    out += &shown.join("\n");
     out
 }
 
@@ -755,11 +811,16 @@ fn tools() -> Value {
         },
         {
             "name": "console",
-            "description": "What the preview page wrote to its console, and its uncaught errors, \
-                since it loaded (the last 200).",
+            "description": format!("What the preview page wrote to its console, and its uncaught \
+                errors, since it loaded: by default the last {CONSOLE_LINES} lines, each cut at \
+                {CONSOLE_LINE_CHARS} characters."),
             "inputSchema": {
                 "type": "object",
-                "properties": {"errors_only": {"type": "boolean", "description": "Only errors."}},
+                "properties": {
+                    "errors_only": {"type": "boolean", "description": "Only errors."},
+                    "lines": {"type": "integer"},
+                    "line_chars": {"type": "integer"},
+                },
             },
         },
         {
@@ -1057,7 +1118,24 @@ mod tests {
         assert_eq!(tool("screenshot", json!({})), PreviewTool::Screenshot);
         assert_eq!(
             tool("console", json!({"errors_only": true})),
-            PreviewTool::Console { errors_only: true }
+            PreviewTool::Console {
+                errors_only: true,
+                lines: CONSOLE_LINES,
+                line_chars: CONSOLE_LINE_CHARS,
+            }
+        );
+        assert_eq!(
+            tool("console", json!({"lines": 5000, "line_chars": 120})),
+            PreviewTool::Console {
+                errors_only: false,
+                lines: CONSOLE_LINES_MAX,
+                line_chars: 120,
+            }
+        );
+        assert_eq!(
+            (CONSOLE_LINES, CONSOLE_LINE_CHARS),
+            (50, 500),
+            "the user's values"
         );
         assert_eq!(
             tool("run_script", json!({"code": "1 + 1"})),
@@ -1096,6 +1174,16 @@ mod tests {
                 "read_page",
                 json!({"offset": -5}),
                 "offset is a whole number",
+            ),
+            (
+                "console",
+                json!({"lines": 0}),
+                "lines is a whole number above 0",
+            ),
+            (
+                "console",
+                json!({"line_chars": "all"}),
+                "line_chars is a whole number",
             ),
             ("click", json!({}), "one way"),
             ("click", json!({"ref": 1, "selector": "a"}), "one way"),
@@ -1380,5 +1468,35 @@ mod tests {
         );
         assert!(said.contains("multiply by the page's"), "{said}");
         assert!(said.contains("CSS pixels from the top left"), "{said}");
+    }
+
+    /// 7b.35 sub-phase E: console answers the last lines, each cut, and says what it left out.
+    #[test]
+    fn a_console_answer_keeps_the_last_lines_each_cut() {
+        let kept: Vec<String> = (1..=60).map(|n| format!("log: line {n}")).collect();
+        let said = console_answer(Some(&kept), 50, 500);
+        assert!(
+            said.starts_with("[10 earlier lines left out; lines asks for more]\n"),
+            "{said}"
+        );
+        assert!(
+            said.contains("log: line 11\n") && said.ends_with("log: line 60"),
+            "{said}"
+        );
+        assert!(!said.contains("log: line 10\n"), "{said}");
+        let all = console_answer(Some(&kept), 200, 500);
+        assert!(
+            !all.contains("left out") && all.starts_with("log: line 1\n"),
+            "{all}"
+        );
+
+        let long = vec![format!("error: {}", "z".repeat(1_993))];
+        let said = console_answer(Some(&long), 50, 500);
+        assert!(said.ends_with(" [cut at 500 of 2000 characters]"), "{said}");
+        assert_eq!(said.split(" [cut at").next().unwrap().chars().count(), 500);
+        assert!(!console_answer(Some(&long), 50, 2_000).contains("[cut at"));
+
+        assert!(console_answer(None, 50, 500).contains("kept no console lines"));
+        assert!(console_answer(Some(&[]), 50, 500).contains("Nothing in the console"));
     }
 }
