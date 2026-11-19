@@ -983,6 +983,24 @@ pub async fn set_show_thinking(hive: Hold<'_>, show: bool) -> Result<Settings, S
         .await?
 }
 
+/// Hides or shows a project's sub-projects in the rail (7b.34).
+#[tauri::command]
+pub async fn set_subprojects_hidden(
+    hive: Hold<'_>,
+    key: String,
+    hidden: bool,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_subprojects_hidden(&key, hidden))
+        .await?
+}
+
+/// Whether the Tasks pane shows finished phases (7b.34).
+#[tauri::command]
+pub async fn set_tasks_finished_shown(hive: Hold<'_>, shown: bool) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_tasks_finished_shown(shown))
+        .await?
+}
+
 /// Remembers whether the chat's rail is open.
 #[tauri::command]
 pub async fn set_rail_open(hive: Hold<'_>, open: bool) -> Result<Settings, String> {

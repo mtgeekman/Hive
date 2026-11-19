@@ -474,6 +474,34 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Hides or shows project `key`'s sub-projects in the rail (7b.34), kept across restarts.
+    /// Refused for a key that names no project. The change holds for this run even when the
+    /// file cannot be written, which the error says.
+    pub fn set_subprojects_hidden(&mut self, key: &str, hidden: bool) -> Result<Settings, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        let saved = self.settings.change(|s| {
+            if hidden {
+                s.hidden_subprojects.insert(key.to_owned());
+            } else {
+                s.hidden_subprojects.remove(key);
+            }
+        });
+        saved
+            .map_err(|e| format!("the rail stays so until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Whether the Tasks pane shows finished phases (7b.34), kept across restarts. The change
+    /// holds for this run even when the file cannot be written, which the error says.
+    pub fn set_tasks_finished_shown(&mut self, shown: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.tasks_finished_shown = shown);
+        saved
+            .map_err(|e| format!("the pane stays so until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Remembers whether the chat's rail is open (showing each project's name) or closed. The
     /// change holds for this run even when the file cannot be written, which the error says.
     pub fn set_rail_open(&mut self, open: bool) -> Result<Settings, String> {

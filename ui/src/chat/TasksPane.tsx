@@ -367,7 +367,7 @@ function PhaseCard({ project, phase, list, shown, change }: { project: string; p
   );
 }
 
-function ProjectList({ project, name, shown, phase }: { project: string; name: string | null; shown: Set<Status>; phase: string }) {
+function ProjectList({ project, name, shown, phase, finished }: { project: string; name: string | null; shown: Set<Status>; phase: string; finished: boolean }) {
   const list = useHive((s) => s.tasks[project]);
   const failed = useHive((s) => s.tasksFailed[project]);
   const loadTasks = useHive((s) => s.loadTasks);
@@ -378,7 +378,8 @@ function ProjectList({ project, name, shown, phase }: { project: string; name: s
   }, [project, loadTasks]);
   if (failed) return <p className="tool-error">The task list could not be read: {failed}</p>;
   if (!list) return <p className="task-empty">Reading the task list…</p>;
-  const phases = list.phases.filter((p) => phase === "" || p.name === phase);
+  // A phase picked by name shows whatever its status; otherwise finished ones only when shown.
+  const phases = list.phases.filter((p) => (phase === "" ? finished || (p.status !== "done" && p.status !== "dropped") : p.name === phase));
   return (
     <div className="task-project">
       {name !== null && <h2 className="task-project-name">{name}</h2>}
@@ -398,6 +399,9 @@ export function TasksPane({ project }: { project: string }) {
   const [shown, setShown] = useState<Set<Status>>(() => new Set<Status>(["planned", "active"]));
   const [phase, setPhase] = useState("");
   const [wide, setWide] = useState(false);
+  // Finished phases (done or dropped) are hidden until shown, kept in settings (7b.34).
+  const finishedShown = useHive((s) => s.settings?.tasksFinishedShown ?? false);
+  const setFinishedShown = useHive((s) => s.setTasksFinishedShown);
   const [naming, setNaming] = useState<string | null>(null);
   // The room's width, which the preview, the agents and the git pane keep too: they take turns there.
   const [dragged, setDragged] = useState<number | null>(null);
@@ -417,6 +421,7 @@ export function TasksPane({ project }: { project: string }) {
   if (phase !== "" && read && !phaseNames.includes(phase)) setPhase("");
   const picked = phaseNames.includes(phase) ? phase : "";
   const count = (s: Status) => all.flatMap((p) => p.items).filter((t) => t.status === s).length;
+  const finished = all.filter((p) => p.status === "done" || p.status === "dropped").length;
   const toggle = (status: Status) => {
     const next = new Set(shown);
     if (next.has(status)) next.delete(status);
@@ -434,6 +439,9 @@ export function TasksPane({ project }: { project: string }) {
               {LABEL[s]} <span className="task-pill-count">{count(s)}</span>
             </button>
           ))}
+          <button type="button" className="task-pill" aria-pressed={finishedShown} aria-label="Finished phases" onClick={() => setFinishedShown(!finishedShown)}>
+            Finished phases <span className="task-pill-count">{finished}</span>
+          </button>
         </div>
         <button type="button" className="task-add-phase" aria-label="Add a phase" title="Add a phase" onClick={() => setNaming("")}>
           +
@@ -465,7 +473,7 @@ export function TasksPane({ project }: { project: string }) {
       )}
       <div className="tasks-body">
         {projects.map((key) => (
-          <ProjectList key={key} project={key} name={projects.length > 1 ? (tiles.find((t) => t.key === key)?.name ?? key) : null} shown={shown} phase={picked} />
+          <ProjectList key={key} project={key} name={projects.length > 1 ? (tiles.find((t) => t.key === key)?.name ?? key) : null} shown={shown} phase={picked} finished={finishedShown} />
         ))}
       </div>
     </aside>

@@ -820,6 +820,8 @@ export function createFake(options: FakeOptions = {}): Fake {
       agentSessions: [],
       agentParents: {},
       taskLists: false,
+      hiddenSubprojects: [],
+      tasksFinishedShown: false,
     },
     fonts: ["Arial", "Cascadia Code", "Segoe UI"],
     preview: { shown: false, project: null, url: null, at: null },
@@ -1359,6 +1361,17 @@ export function createFake(options: FakeOptions = {}): Fake {
     async setShowThinking(show) {
       fake.calls.push(`setShowThinking ${show}`);
       fake.settingsState = { ...fake.settingsState, showThinking: show };
+      return structuredClone(fake.settingsState);
+    },
+    async setSubprojectsHidden(key, hidden) {
+      fake.calls.push(`setSubprojectsHidden ${key} ${hidden}`);
+      const others = fake.settingsState.hiddenSubprojects.filter((k) => k !== key);
+      fake.settingsState = { ...fake.settingsState, hiddenSubprojects: hidden ? [...others, key].sort() : others };
+      return structuredClone(fake.settingsState);
+    },
+    async setTasksFinishedShown(shown) {
+      fake.calls.push(`setTasksFinishedShown ${shown}`);
+      fake.settingsState = { ...fake.settingsState, tasksFinishedShown: shown };
       return structuredClone(fake.settingsState);
     },
     async setRailOpen(open) {

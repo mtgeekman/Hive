@@ -197,6 +197,8 @@ const NO_SETTINGS: Settings = {
   agentSessions: [],
   agentParents: {},
   taskLists: false,
+  hiddenSubprojects: [],
+  tasksFinishedShown: false,
 };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
@@ -649,6 +651,10 @@ export type HiveStore = {
   setTimelineZoom(px: number): void;
   /** Opens the chat's rail to show each project's name, or closes it; remembered across restarts. */
   setRailOpen(open: boolean): void;
+  /** Hides or shows a project's sub-projects in the rail (7b.34), kept. */
+  setSubprojectsHidden(key: string, hidden: boolean): void;
+  /** Whether the Tasks pane shows finished phases (7b.34), kept. */
+  setTasksFinishedShown(shown: boolean): void;
   /** Shows a local model's reasoning as it streams, or the Thinking row (7b.31); kept in settings. */
   setShowThinking(show: boolean): void;
   setSettingsOpen(open: boolean): void;
@@ -2494,6 +2500,20 @@ export const useHive = create<HiveStore>()((set, get) => {
       // As the rail: it holds for this run even when it cannot be saved.
       ipc()
         .setShowThinking(show)
+        .catch(() => undefined);
+    },
+    setSubprojectsHidden(key, hidden) {
+      const others = (get().settings?.hiddenSubprojects ?? []).filter((k) => k !== key);
+      pick({ hiddenSubprojects: hidden ? [...others, key].sort() : others });
+      // As the rail's open state: it holds for this run even when it cannot be saved.
+      ipc()
+        .setSubprojectsHidden(key, hidden)
+        .catch((e: unknown) => set({ error: errorText(e) }));
+    },
+    setTasksFinishedShown(shown) {
+      pick({ tasksFinishedShown: shown });
+      ipc()
+        .setTasksFinishedShown(shown)
         .catch(() => undefined);
     },
     setRailOpen(open) {

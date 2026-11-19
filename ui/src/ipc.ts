@@ -153,6 +153,10 @@ export interface Ipc {
   /** Remembers the tool calls timeline's zoom, in pixels a second. */
   setTimelineZoom(px: number): Promise<Settings>;
   setRailOpen(open: boolean): Promise<Settings>;
+  /** Hides or shows a project's sub-projects in the rail (7b.34). */
+  setSubprojectsHidden(key: string, hidden: boolean): Promise<Settings>;
+  /** Whether the Tasks pane shows finished phases (7b.34). */
+  setTasksFinishedShown(shown: boolean): Promise<Settings>;
   setShowThinking(show: boolean): Promise<Settings>;
   /** The user's notes on every project, by key. */
   notes(): Promise<Record<string, ProjectNotes>>;
@@ -502,6 +506,8 @@ export const tauriIpc: Ipc = {
   settings: () => invoke("settings"),
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),
   setRailOpen: (open) => invoke("set_rail_open", { open }),
+  setSubprojectsHidden: (key, hidden) => invoke("set_subprojects_hidden", { key, hidden }),
+  setTasksFinishedShown: (shown) => invoke("set_tasks_finished_shown", { shown }),
   setShowThinking: (show) => invoke("set_show_thinking", { show }),
   notes: () => invoke("notes"),
   tasks: (key) => invoke("tasks", { key }),

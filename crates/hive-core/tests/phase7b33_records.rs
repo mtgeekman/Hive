@@ -98,3 +98,35 @@ fn the_task_lists_are_off_until_turned_on_and_the_switch_is_kept() {
     drop(state);
     assert!(open(&tmp).settings().task_lists);
 }
+
+/// 7b.34: a project's sub-projects hidden in the rail, and the Tasks pane's finished phases, are
+/// kept across restarts; hiding is refused for a key that names no project.
+#[test]
+fn hidden_sub_projects_and_finished_phases_are_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    transcript(&tmp, "parent");
+    let mut state = open(&tmp);
+    let key = state.overview().tiles[0].key.clone();
+    assert!(state.settings().hidden_subprojects.is_empty());
+    assert!(!state.settings().tasks_finished_shown, "hidden by default");
+    assert!(
+        state
+            .set_subprojects_hidden(&key, true)
+            .unwrap()
+            .hidden_subprojects
+            .contains(&key)
+    );
+    assert!(state.set_subprojects_hidden("E:/nowhere", true).is_err());
+    state.set_tasks_finished_shown(true).unwrap();
+    drop(state);
+    let mut again = open(&tmp);
+    assert!(again.settings().hidden_subprojects.contains(&key));
+    assert!(again.settings().tasks_finished_shown);
+    assert!(
+        !again
+            .set_subprojects_hidden(&key, false)
+            .unwrap()
+            .hidden_subprojects
+            .contains(&key)
+    );
+}

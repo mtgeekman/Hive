@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 28;
+pub const SETTINGS_VERSION: u32 = 29;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -221,6 +221,14 @@ pub struct Settings {
     /// Tasks button and pane and a session's task tools. Off until the user turns it on.
     #[serde(default)]
     pub task_lists: bool,
+    /// Since version 29 (7b.34, the user's request): the projects whose sub-projects the rail
+    /// does not list, by key, kept across restarts. The Hive view's tiles are not changed.
+    #[serde(default)]
+    pub hidden_subprojects: BTreeSet<String>,
+    /// Since version 29 (7b.34): the Tasks pane shows finished phases (done or dropped); off,
+    /// the user's choice of default, they are hidden until shown.
+    #[serde(default)]
+    pub tasks_finished_shown: bool,
 }
 
 /// Spend limits (item 211), each in millionths of a dollar, `None` for none. Past one the bar says
@@ -611,7 +619,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 28);
+        assert_eq!(SETTINGS_VERSION, 29);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

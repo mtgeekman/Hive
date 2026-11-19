@@ -63,6 +63,8 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     agentSessions: [],
     agentParents: {},
     taskLists: false,
+    hiddenSubprojects: [],
+    tasksFinishedShown: false,
   };
   if (read) {
     const settle = fake.settings.bind(fake);

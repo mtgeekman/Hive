@@ -657,7 +657,17 @@ agentParents: { [key in string]: string },
  * Since version 28 (7b.33, the user's request of 2026-11-16): the project task lists, the
  * Tasks button and pane and a session's task tools. Off until the user turns it on.
  */
-taskLists: boolean, };
+taskLists: boolean, 
+/**
+ * Since version 29 (7b.34, the user's request): the projects whose sub-projects the rail
+ * does not list, by key, kept across restarts. The Hive view's tiles are not changed.
+ */
+hiddenSubprojects: Array<string>, 
+/**
+ * Since version 29 (7b.34): the Tasks pane shows finished phases (done or dropped); off,
+ * the user's choice of default, they are hidden until shown.
+ */
+tasksFinishedShown: boolean, };
 
 export type LocalServer = { 
 /**

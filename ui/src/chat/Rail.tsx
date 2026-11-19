@@ -32,6 +32,8 @@ type Menu = { key: string; kind: "project" | "group"; x: number; y: number; open
  */
 type PinDrag = { key: string; pinned: boolean; pointerId: number; startY: number; moved: boolean; before: string | null | undefined; into: string | undefined };
 
+const NO_KEYS: string[] = [];
+
 /** The sections of the projects no group shows (item 197). */
 function ungrouped(tiles: Tile[], grouped: Set<string>): Tile[] {
   return tiles.filter((t) => !grouped.has(t.key) && !grouped.has(t.parent ?? ""));
@@ -56,6 +58,8 @@ export function Rail({ current = null, home = false }: { current?: string | null
   const openFocusSet = useHive((s) => s.openFocusSet);
   const waitingList = useHive((s) => s.waiting);
   const open = useHive((s) => s.settings?.railOpen ?? false);
+  const hiddenSubs = useHive((s) => s.settings?.hiddenSubprojects ?? NO_KEYS);
+  const setSubprojectsHidden = useHive((s) => s.setSubprojectsHidden);
   const setRailOpen = useHive((s) => s.setRailOpen);
   const setPinned = useHive((s) => s.setPinned);
   const movePin = useHive((s) => s.movePin);
@@ -202,8 +206,15 @@ export function Rail({ current = null, home = false }: { current?: string | null
     }
   };
 
-  /** A project's row and, under it, its sub-projects' (item 178); `inBlock` under a group's heading. */
-  const rows = (tile: Tile, inBlock = false) => [row(tile, false, inBlock), ...(subs.get(tile.key) ?? []).map((s) => row(s, true, inBlock))];
+  /**
+   * A project's row and, under it, its sub-projects' (item 178); `inBlock` under a group's heading.
+   * Sub-projects the user hid (7b.34) are left out, bar the one showing, so the rail keeps its place.
+   */
+  const rows = (tile: Tile, inBlock = false) => {
+    const hide = hiddenSubs.includes(tile.key);
+    const under = (subs.get(tile.key) ?? []).filter((s) => !hide || s.key === current);
+    return [row(tile, false, inBlock), ...under.map((s) => row(s, true, inBlock))];
+  };
 
   const row = (tile: Tile, sub: boolean, inBlock = false) => {
     const colors = tint(tile.hue, freshness(tile.lastActiveMs, now));
@@ -403,6 +414,11 @@ export function Rail({ current = null, home = false }: { current?: string | null
         <RailMenu
           menu={menu}
           sub={(tiles ?? []).some((t) => t.key === menu.key && t.parent !== null)}
+          subs={(subs.get(menu.key) ?? []).length > 0 ? hiddenSubs.includes(menu.key) : null}
+          onSubs={(hide) => {
+            closeMenu(menu);
+            setSubprojectsHidden(menu.key, hide);
+          }}
           pinned={(pinned ?? []).includes(menu.key)}
           onPin={(p) => void pin(menu, p)}
           moves={pinMoves(pinnedOrder, menu.key)}
@@ -516,6 +532,8 @@ type Moves = ReturnType<typeof pinMoves>;
 function RailMenu({
   menu,
   sub,
+  subs,
+  onSubs,
   pinned,
   onPin,
   moves,
@@ -529,6 +547,9 @@ function RailMenu({
   menu: Menu;
   /** It shows inside another project, so it is not pinned or moved on its own. */
   sub: boolean;
+  /** Whether its sub-projects are hidden in the rail (7b.34); null when it has none. */
+  subs: boolean | null;
+  onSubs: (hide: boolean) => void;
   pinned: boolean;
   onPin: (pin: boolean) => void;
   moves: Moves;
@@ -562,6 +583,11 @@ function RailMenu({
           </button>
         )}
         <ProjectItems project={menu.key} sub={sub} first={sub} onDone={onClose} />
+        {subs !== null && (
+          <button type="button" role="menuitem" onClick={() => onSubs(!subs)}>
+            {subs ? "Show sub-projects" : "Hide sub-projects"}
+          </button>
+        )}
         {moves.up !== undefined && (
           <button type="button" role="menuitem" onClick={() => onMove(moves.up!)}>
             Move up
