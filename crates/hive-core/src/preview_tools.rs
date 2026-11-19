@@ -37,10 +37,14 @@ use crate::host_server::{self, Server};
 /// own server could be called, and the CLI keeps servers by name.
 pub const SERVER: &str = "hive-preview";
 
-/// The most of a page's text `read_page` answers when the call says nothing.
-pub const READ_CHARS: u32 = 20_000;
+/// The most of a page's text and list `read_page` answers when the call says nothing (7b.35, the
+/// user's decision of 2026-11-19: 6,000, down from 20,000).
+pub const READ_CHARS: u32 = 6_000;
 /// The most `read_page` answers whatever the call asks.
 pub const READ_CHARS_MAX: u32 = 100_000;
+/// The most of a page's text the page script hands over, so an `offset` past a cut can be read:
+/// a page longer than this is read only this far, and the answer says so.
+pub const PAGE_TEXT_MAX: u32 = 1_000_000;
 
 /// What the server tells the model about itself (MCP's `instructions`).
 const INSTRUCTIONS: &str = "These tools drive the preview pane beside this session in Hive, \
@@ -69,6 +73,11 @@ pub enum PreviewTool {
     },
     ReadPage {
         max_chars: u32,
+        /// A CSS selector: only the first element it matches is read, its text and its links,
+        /// buttons and fields (7b.35).
+        selector: Option<String>,
+        /// Where in the answer's text and list to start, in characters, to continue past a cut.
+        offset: u32,
     },
     Click {
         target: Target,
@@ -208,6 +217,21 @@ fn tool(name: &str, args: &Value) -> Result<PreviewTool, String> {
                     .ok_or("max_chars is a whole number above 0")?
                     .min(u64::from(READ_CHARS_MAX)) as u32,
             },
+            selector: match args.get("selector") {
+                None | Some(Value::Null) => None,
+                Some(s) => Some(
+                    s.as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .ok_or("a selector is a CSS selector, as text")?
+                        .to_owned(),
+                ),
+            },
+            offset: match args.get("offset") {
+                None | Some(Value::Null) => 0,
+                Some(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or(
+                    "offset is a whole number, the character a cut read said to go on from",
+                )?,
+            },
         },
         "click" => PreviewTool::Click {
             target: target(args)?,
@@ -239,6 +263,53 @@ fn tool(name: &str, args: &Value) -> Result<PreviewTool, String> {
         "switch_tab" => PreviewTool::SwitchTab { tab: tab_id(args)? },
         other => return Err(format!("Hive's preview server has no tool {other}")),
     })
+}
+
+/// `read_page`'s answer from what the page script's `read` gave (`url`, `title`, `text`, `cut`
+/// when the text ran past [`PAGE_TEXT_MAX`], and `items`, one line each): the address and title,
+/// then the text and the list of links, buttons and fields as one run of characters, of which
+/// `max_chars` from `offset` are answered (7b.35). A cut says the offset that goes on, and a
+/// continued answer where it starts, so the model reads on without reading again from the top.
+pub fn read_answer(read: &Value, selector: Option<&str>, max_chars: u32, offset: u32) -> String {
+    let text = |key: &str| read[key].as_str().unwrap_or_default();
+    let mut head = format!("Address: {}\nTitle: {}", text("url"), text("title"));
+    if let Some(selector) = selector {
+        head += &format!("\nPart read: the first element matching {selector}");
+    }
+    let mut body = text("text").to_owned();
+    if read["cut"] == true {
+        body += &format!(
+            "\n[the page's text runs past {PAGE_TEXT_MAX} characters; the rest is not read]"
+        );
+    }
+    let items: Vec<&str> = read["items"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if items.is_empty() {
+        body += "\n\nNo links, buttons or fields.";
+    } else {
+        body += "\n\nLinks, buttons and fields (ref, kind, name):\n";
+        body += &items.join("\n");
+    }
+    let total = body.chars().count();
+    let start = offset as usize;
+    if start > 0 && start >= total {
+        return format!("{head}\n\nNothing past character {offset}: this read ends at {total}.");
+    }
+    let end = total.min(start + max_chars as usize);
+    let part: String = body.chars().skip(start).take(end - start).collect();
+    let mut out = head;
+    if start > 0 {
+        out += &format!("\n[from character {start}]");
+    }
+    out += "\n\n";
+    out += &part;
+    if end < total {
+        out +=
+            &format!("\n[cut at character {end} of {total}: read_page with offset {end} goes on]");
+    }
+    out
 }
 
 /// The element a call names: one of a ref, a selector, or a point.
@@ -640,14 +711,18 @@ fn tools() -> Value {
         {
             "name": "read_page",
             "description": "The preview page's address, title and visible text, then its links, \
-                buttons and fields, each with a ref that click and type take. Text past \
-                max_chars is cut.",
+                buttons and fields, each with a ref for click and type that lasts until the page \
+                loads again. A cut answer names the offset to go on from.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"max_chars": {
-                    "type": "integer",
-                    "description": format!("The most text to answer (default {READ_CHARS}, at most {READ_CHARS_MAX})."),
-                }},
+                "properties": {
+                    "max_chars": {
+                        "type": "integer",
+                        "description": format!("The most to answer (default {READ_CHARS}, at most {READ_CHARS_MAX})."),
+                    },
+                    "selector": {"type": "string", "description": "Read only the first element this CSS selector matches."},
+                    "offset": {"type": "integer", "description": "Where to go on from."},
+                },
             },
         },
         {
@@ -940,13 +1015,17 @@ mod tests {
         assert_eq!(
             tool("read_page", json!({})),
             PreviewTool::ReadPage {
-                max_chars: READ_CHARS
+                max_chars: READ_CHARS,
+                selector: None,
+                offset: 0,
             }
         );
         assert_eq!(
             tool("read_page", json!({"max_chars": 10_000_000})),
             PreviewTool::ReadPage {
-                max_chars: READ_CHARS_MAX
+                max_chars: READ_CHARS_MAX,
+                selector: None,
+                offset: 0,
             }
         );
         assert_eq!(
@@ -1008,6 +1087,13 @@ mod tests {
             ("navigate", json!({"url": "http://"}), "not an address"),
             ("read_page", json!({"max_chars": 0}), "above 0"),
             ("read_page", json!({"max_chars": "lots"}), "above 0"),
+            ("read_page", json!({"selector": 3}), "a CSS selector"),
+            ("read_page", json!({"selector": "  "}), "a CSS selector"),
+            (
+                "read_page",
+                json!({"offset": -5}),
+                "offset is a whole number",
+            ),
             ("click", json!({}), "one way"),
             ("click", json!({"ref": 1, "selector": "a"}), "one way"),
             ("click", json!({"ref": -1}), "the number read_page gave"),
@@ -1170,5 +1256,106 @@ mod tests {
         ] {
             assert!(preview_address(refused).is_err(), "{refused}");
         }
+    }
+
+    /// 7b.35 sub-phase B: read_page takes a selector and an offset.
+    #[test]
+    fn a_read_takes_a_part_and_a_place_to_go_on_from() {
+        let read = |args: Value| match handle(&json!({"jsonrpc": "2.0", "id": 1,
+            "method": "tools/call", "params": {"name": "read_page", "arguments": args}}))
+        {
+            Handled::Call { tool, .. } => tool.tool,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            read(json!({"selector": "main", "offset": 6000})),
+            PreviewTool::ReadPage {
+                max_chars: READ_CHARS,
+                selector: Some("main".into()),
+                offset: 6000,
+            }
+        );
+    }
+
+    fn page(text: &str, items: &[&str]) -> Value {
+        json!({"url": "http://localhost:5173/", "title": "Docs", "text": text, "cut": false,
+            "items": items})
+    }
+
+    /// 7b.35 sub-phase B: the answer is the text and the list as one run, cut at max_chars with
+    /// the offset that goes on, and a read from there starts where the cut was.
+    #[test]
+    fn a_long_read_is_cut_and_says_where_to_go_on() {
+        let text = "x".repeat(50);
+        let read = page(&text, &["[1] link \"Home\" -> /", "[2] button \"Save\""]);
+        let whole = read_answer(&read, None, 1_000, 0);
+        assert!(
+            whole.starts_with("Address: http://localhost:5173/\nTitle: Docs\n\n"),
+            "{whole}"
+        );
+        assert!(whole.contains("[2] button \"Save\""), "{whole}");
+        assert!(!whole.contains("[cut at"), "{whole}");
+
+        let total = whole
+            .split_once("Title: Docs\n\n")
+            .unwrap()
+            .1
+            .chars()
+            .count();
+        let first = read_answer(&read, None, 40, 0);
+        let cut = format!("[cut at character 40 of {total}: read_page with offset 40 goes on]");
+        assert!(first.ends_with(&cut), "{first}");
+        assert!(!first.contains("Save"), "{first}");
+        let next = read_answer(&read, None, 1_000, 40);
+        assert!(next.contains("[from character 40]"), "{next}");
+        assert!(next.contains("[2] button \"Save\""), "{next}");
+        // The two parts together are the whole run, nothing lost or said twice.
+        let body = |s: &str, from: &str| s.split_once(from).unwrap().1.to_owned();
+        let first_part = body(&first, "Title: Docs\n\n");
+        let first_part = first_part.split("\n[cut at").next().unwrap();
+        let next_part = body(&next, "[from character 40]\n\n");
+        assert_eq!(
+            format!("{first_part}{next_part}"),
+            body(&whole, "Title: Docs\n\n")
+        );
+
+        let past = read_answer(&read, None, 40, 500);
+        let end = format!("Nothing past character 500: this read ends at {total}.");
+        assert!(past.contains(&end), "{past}");
+    }
+
+    /// The default answers no more than READ_CHARS of the page, its head aside.
+    #[test]
+    fn a_default_read_answers_no_more_than_the_default() {
+        // The user's value (2026-11-19).
+        assert_eq!(READ_CHARS, 6_000);
+        let read = page(&"word ".repeat(10_000), &["[1] link \"Home\" -> /"]);
+        let answer = read_answer(&read, None, READ_CHARS, 0);
+        let head = "Address: http://localhost:5173/\nTitle: Docs\n\n";
+        let body = answer.strip_prefix(head).unwrap();
+        let part = body.split("\n[cut at").next().unwrap();
+        assert_eq!(part.chars().count(), READ_CHARS as usize);
+        assert!(
+            answer.contains(&format!("offset {READ_CHARS} goes on")),
+            "{answer}"
+        );
+    }
+
+    /// A part read says so; a page whose text ran past what the script hands over says that too.
+    #[test]
+    fn a_part_read_and_an_overlong_page_say_so() {
+        let answer = read_answer(&page("Intro", &[]), Some("#intro"), READ_CHARS, 0);
+        assert!(
+            answer.contains("Part read: the first element matching #intro"),
+            "{answer}"
+        );
+        assert!(
+            answer.ends_with("Intro\n\nNo links, buttons or fields."),
+            "{answer}"
+        );
+        let mut long = page("a", &[]);
+        long["cut"] = json!(true);
+        let answer = read_answer(&long, None, READ_CHARS, 0);
+        assert!(answer.contains("runs past 1000000 characters"), "{answer}");
     }
 }

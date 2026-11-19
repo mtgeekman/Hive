@@ -141,29 +141,49 @@
     return el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + ' "' + this.name(el) + '"';
   },
 
-  /** The page's address, title and text, and its links, buttons and fields with a ref each. */
-  read(max) {
+  /** The page's address, title and text, and its links, buttons and fields with a ref each; or,
+   * with `selector`, those of the first element it matches (7b.35). A ref keeps naming its element
+   * from read to read until the page loads again (7b.35): a read of one part, or one after the
+   * page changed, never makes an earlier ref name another element. */
+  read(max, selector) {
     const shown = (el) => {
       if (!el.getClientRects().length) return false;
       const style = getComputedStyle(el);
       return style.visibility !== "hidden" && style.display !== "none";
     };
-    const refs = [];
+    let root = document.body;
+    if (selector != null) {
+      try {
+        root = document.querySelector(selector);
+      } catch (e) {
+        return { error: "not a CSS selector: " + selector };
+      }
+      if (!root) return { error: "nothing matches " + selector };
+    }
+    const refs = (window.__hiveRefs = window.__hiveRefs || []);
+    const refOf = (el) => {
+      const at = refs.indexOf(el);
+      if (at >= 0) return at + 1;
+      refs.push(el);
+      return refs.length;
+    };
     const items = [];
-    const all = document.querySelectorAll(
-      'a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=""], [contenteditable=true]',
-    );
+    const all = root
+      ? root.querySelectorAll(
+          'a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=""], [contenteditable=true]',
+        )
+      : [];
     for (const el of all) {
       if (items.length >= 300) break;
       if (!shown(el)) continue;
-      refs.push(el);
+      const ref = refOf(el);
       const tag = el.tagName.toLowerCase();
       const type = (el.type || "").toLowerCase();
       let kind = el.getAttribute("role") || { a: "link", textarea: "field", select: "select" }[tag] || tag;
       if (tag === "input") {
         kind = /^(checkbox|radio)$/.test(type) ? type : /^(button|submit|reset)$/.test(type) ? "button" : "field " + (type || "text");
       }
-      let line = "[" + refs.length + "] " + kind + ' "' + this.name(el) + '"';
+      let line = "[" + ref + "] " + kind + ' "' + this.name(el) + '"';
       if (tag === "a") line += " -> " + el.getAttribute("href");
       if (tag === "select" && el.selectedOptions[0]) line += ' = "' + el.selectedOptions[0].text.slice(0, 80) + '"';
       else if ((tag === "input" || tag === "textarea") && !/^(button|submit|reset|checkbox|radio)$/.test(type)) {
@@ -174,8 +194,7 @@
       if (el.disabled) line += " (disabled)";
       items.push(line);
     }
-    window.__hiveRefs = refs;
-    let text = (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
+    let text = (root ? root.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
     const cut = text.length > max;
     if (cut) text = text.slice(0, max);
     return { url: location.href, title: document.title, text, cut, items };

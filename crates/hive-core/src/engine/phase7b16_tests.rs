@@ -25,7 +25,11 @@ fn asked(now: Instant) -> super::session::LiveSession {
     let effects = s.on_event(call("r1", 1, "read_page", json!({})), now);
     assert_eq!(
         preview(&effects).1,
-        PreviewTool::ReadPage { max_chars: 20_000 }
+        PreviewTool::ReadPage {
+            max_chars: crate::preview_tools::READ_CHARS,
+            selector: None,
+            offset: 0
+        }
     );
     s.changed = false;
     let done = s.preview_done("r1", &refused()).unwrap();
@@ -63,7 +67,14 @@ fn allowed_the_call_goes_on_where_it_was_and_the_host_stays_allowed() {
     let [Effect::Preview { tool, hosts, .. }] = effects.as_slice() else {
         panic!("the same call again: {effects:?}");
     };
-    assert_eq!(*tool, PreviewTool::ReadPage { max_chars: 20_000 });
+    assert_eq!(
+        *tool,
+        PreviewTool::ReadPage {
+            max_chars: crate::preview_tools::READ_CHARS,
+            selector: None,
+            offset: 0
+        }
+    );
     assert!(hosts.allows(PAGE));
     let done = s
         .preview_done("r1", &Outcome::Text("the page".into()))

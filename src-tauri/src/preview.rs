@@ -31,7 +31,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use hive_core::engine::PreviewCall;
 use hive_core::preview_tabs::{self, NewWindow, TabsView};
-use hive_core::preview_tools::{CLOSED, Hosts, Outcome, PreviewTool, Target, blocked};
+use hive_core::preview_tools::{self, CLOSED, Hosts, Outcome, PreviewTool, Target, blocked};
 use hive_core::state::Aimed;
 use hive_platform::Captured;
 use serde::Serialize;
@@ -76,6 +76,8 @@ const CAPTURE_WAIT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(50);
 /// How long a move within the page may take to show in its address.
 const WITHIN_WAIT: Duration = Duration::from_secs(2);
+/// How long a click or a typing waits before saying where the page is (7b.35).
+const AFTER_ACT: Duration = Duration::from_millis(150);
 /// The most of a script's value `run_script` answers.
 const VALUE_CHARS: usize = 20_000;
 
@@ -823,23 +825,31 @@ async fn tool(
             may_leave(app, project, tab)?;
             navigate_to(app, project, tab, &url, hosts, true).await
         }
-        PreviewTool::ReadPage { max_chars } => read_page(&existing()?, hosts, max_chars).await,
+        PreviewTool::ReadPage {
+            max_chars,
+            selector,
+            offset,
+        } => read_page(&existing()?, hosts, max_chars, selector.as_deref(), offset).await,
         PreviewTool::Click { target } => {
-            said(call(&existing()?, hosts, "click", &[target_of(&target)]).await?)
+            let webview = existing()?;
+            let answer = call(&webview, hosts, "click", &[target_of(&target)]).await?;
+            acted(&webview, hosts, answer).await
         }
         PreviewTool::Type {
             target,
             text,
             submit,
-        } => said(
-            call(
-                &existing()?,
+        } => {
+            let webview = existing()?;
+            let answer = call(
+                &webview,
                 hosts,
                 "type",
                 &[target_of(&target), json!(text), json!(submit)],
             )
-            .await?,
-        ),
+            .await?;
+            acted(&webview, hosts, answer).await
+        }
         PreviewTool::Console { errors_only } => console(&existing()?, hosts, errors_only).await,
         PreviewTool::RunScript { code } => run_script(&existing()?, hosts, &code).await,
         PreviewTool::Screenshot => screenshot(&existing()?, hosts).await,
@@ -1053,29 +1063,50 @@ async fn within(webview: &Webview, hosts: &Hosts, to: &Url) -> Result<Outcome, S
     }
 }
 
-async fn read_page(webview: &Webview, hosts: &Hosts, max_chars: u32) -> Result<Outcome, String> {
-    let read = call(webview, hosts, "read", &[json!(max_chars)]).await?;
-    let text = |key: &str| read[key].as_str().unwrap_or_default().to_owned();
-    let mut out = format!(
-        "Address: {}\nTitle: {}\n\n{}",
-        text("url"),
-        text("title"),
-        text("text")
-    );
-    if read["cut"] == true {
-        out += &format!("\n[cut at {max_chars} characters]");
+/// Reads the page, or the part `selector` names, and answers `max_chars` of it from `offset`
+/// (7b.35): the page script hands over its text up to `PAGE_TEXT_MAX` and its list, and core cuts
+/// them (`preview_tools::read_answer`).
+async fn read_page(
+    webview: &Webview,
+    hosts: &Hosts,
+    max_chars: u32,
+    selector: Option<&str>,
+    offset: u32,
+) -> Result<Outcome, String> {
+    let read = call(
+        webview,
+        hosts,
+        "read",
+        &[json!(preview_tools::PAGE_TEXT_MAX), json!(selector)],
+    )
+    .await?;
+    if let Some(error) = read.get("error").and_then(Value::as_str) {
+        return Ok(Outcome::Error(error.to_owned()));
     }
-    let items: Vec<&str> = read["items"]
-        .as_array()
-        .map(|items| items.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    if items.is_empty() {
-        out += "\n\nNo links, buttons or fields.";
-    } else {
-        out += "\n\nLinks, buttons and fields (ref, kind, name):\n";
-        out += &items.join("\n");
-    }
-    Ok(Outcome::Text(out))
+    Ok(Outcome::Text(preview_tools::read_answer(
+        &read, selector, max_chars, offset,
+    )))
+}
+
+/// A click's or a typing's answer, then where the page is after it (7b.35), so a click that
+/// moves the page needs no read to learn where it went: asked after a short pause, since a load
+/// a click starts takes a moment to show.
+async fn acted(webview: &Webview, hosts: &Hosts, answer: Value) -> Result<Outcome, String> {
+    let outcome = said(answer)?;
+    let Outcome::Text(text) = outcome else {
+        return Ok(outcome);
+    };
+    tokio::time::sleep(AFTER_ACT).await;
+    Ok(Outcome::Text(
+        match call(webview, hosts, "where", &[]).await {
+            Ok(here) => format!(
+                "{text}\nNow at {} (title: {})",
+                here["url"].as_str().unwrap_or_default(),
+                here["title"]
+            ),
+            Err(_) => format!("{text}\nThe page is changing; read_page shows where it lands."),
+        },
+    ))
 }
 
 async fn console(webview: &Webview, hosts: &Hosts, errors_only: bool) -> Result<Outcome, String> {

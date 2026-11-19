@@ -330,7 +330,9 @@ mod tests {
                 "hive-preview",
                 &|m| reply(crate::preview_tools::handle(m)),
                 1_000,
-                5_500,
+                // 7b.35 B: read_page's selector and offset, paid once per load, against about
+                // 14,000 characters off every default read.
+                5_700,
             ),
             (
                 "hive-project",
@@ -360,7 +362,7 @@ mod tests {
             }
         }
         for (name, namespace, max) in [
-            ("hive-preview", crate::preview_tools::codex_tools(), 6_700),
+            ("hive-preview", crate::preview_tools::codex_tools(), 6_900),
             (
                 "hive-project",
                 crate::project_tools::codex_tools(true),
