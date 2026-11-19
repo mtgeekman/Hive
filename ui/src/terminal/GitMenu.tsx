@@ -19,15 +19,21 @@ export function GitButton({ root, open, onToggle }: { root: string | null; open:
           Git
         </button>
       </Tip>
-      {root !== null && <GitQuick root={root} />}
+      {/* Keyed by the folder: a menu open as the project changes closes, holding nothing of the
+          last one's (review finding 7). */}
+      {root !== null && <GitQuick key={root} root={root} />}
     </span>
   );
 }
 
 function GitQuick({ root }: { root: string }) {
   const askGitCommit = useHive((s) => s.askGitCommit);
+  const setQuickMenu = useHive((s) => s.setQuickMenu);
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<GitStatus | null | undefined>(undefined);
+  // A read that failed says why; null status is git's own word that this is no repository
+  // (review finding 8).
+  const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<{ text: string; failed: boolean } | null>(null);
   const box = useRef<HTMLSpanElement>(null);
@@ -36,31 +42,52 @@ function GitQuick({ root }: { root: string }) {
   const read = async () => {
     try {
       setStatus(await ipc().gitStatus(root));
+      setFailed(null);
     } catch (e) {
-      setStatus(null);
-      setSaid({ text: errorText(e), failed: true });
+      setFailed(errorText(e));
     }
   };
 
   const show = () => {
     setOpen(true);
     setStatus(undefined);
+    setFailed(null);
     setSaid(null);
     void read();
   };
+
+  // A quick menu, as the Commands arrow's: the preview page gives way, and other Esc guards
+  // know it is open (review finding 2).
+  useEffect(() => {
+    setQuickMenu(open);
+    return () => setQuickMenu(false);
+  }, [open, setQuickMenu]);
 
   const close = (focus: boolean) => {
     setOpen(false);
     if (focus) arrow.current?.focus();
   };
 
+  // A press outside closes it, and Esc closes it wherever the focus is, before anything under it
+  // (review finding 1: with the focus on the arrow, Esc stopped the turn).
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
       if (!box.current?.contains(e.target as Node)) setOpen(false);
     };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      arrow.current?.focus();
+    };
     document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      window.removeEventListener("keydown", key, true);
+    };
   }, [open]);
 
   const act = async (what: GitAct, doing: string) => {
@@ -105,18 +132,7 @@ function GitQuick({ root }: { root: string }) {
         </button>
       </Tip>
       {open && (
-        <div
-          className="command-menu quick-menu git-quick"
-          role="menu"
-          aria-label="Git actions"
-          onKeyDown={(e) => {
-            if (e.key !== "Escape") return;
-            // The menu's Esc, before the window's, which would stop a turn or leave the session.
-            e.preventDefault();
-            e.stopPropagation();
-            close(true);
-          }}
-        >
+        <div className="command-menu quick-menu git-quick" role="menu" aria-label="Git actions">
           {status === null ? (
             <div className="quick-none" role="none">
               Not in a git repository
@@ -146,9 +162,9 @@ function GitQuick({ root }: { root: string }) {
               </button>
             </>
           )}
-          {(busy !== null || said !== null || status === undefined) && (
-            <div className={`git-quick-said${said?.failed ? " failed" : ""}`} role="status">
-              {busy ?? (status === undefined ? "Reading the repository…" : said?.text)}
+          {(busy !== null || said !== null || status === undefined || failed !== null) && (
+            <div className={`git-quick-said${said?.failed || (failed !== null && busy === null && said === null) ? " failed" : ""}`} role="status">
+              {busy ?? said?.text ?? failed ?? "Reading the repository…"}
             </div>
           )}
         </div>

@@ -74,7 +74,7 @@ export function GitPane({ root }: { root: string }) {
   const [shown, setShown] = useState<Shown>({ kind: "changes" });
   // Commit… from the Git button's menu (7b.34): the changes, the cursor in the commit box, once,
   // when the box is there (the repository read); a later read takes no focus.
-  const commitAsked = useHive((s) => s.gitCommitPending);
+  const commitAsked = useHive((s) => s.gitCommitPending !== null);
   const gitCommitTaken = useHive((s) => s.gitCommitTaken);
   if (commitAsked && shown.kind !== "changes") setShown({ kind: "changes" });
   useEffect(() => {

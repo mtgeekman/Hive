@@ -384,6 +384,7 @@ function ProjectList({ project, name, shown, phase, finished }: { project: strin
     <div className="task-project">
       {name !== null && <h2 className="task-project-name">{name}</h2>}
       {list.phases.length === 0 && <p className="task-empty">No phases yet. Add one with + to start the list.</p>}
+      {list.phases.length > 0 && phases.length === 0 && phase === "" && <p className="task-empty">Every phase is finished: Finished phases shows them.</p>}
       {phases.map((p) => (
         <PhaseCard key={p.id} project={project} phase={p} list={list} shown={shown} change={change} />
       ))}
@@ -420,7 +421,9 @@ export function TasksPane({ project }: { project: string }) {
   const read = projects.every((key) => key in lists || key in failed);
   if (phase !== "" && read && !phaseNames.includes(phase)) setPhase("");
   const picked = phaseNames.includes(phase) ? phase : "";
-  const count = (s: Status) => all.flatMap((p) => p.items).filter((t) => t.status === s).length;
+  // The pills count the items of the phases that show (review finding 6).
+  const showing = all.filter((p) => (picked === "" ? finishedShown || (p.status !== "done" && p.status !== "dropped") : p.name === picked));
+  const count = (s: Status) => showing.flatMap((p) => p.items).filter((t) => t.status === s).length;
   const finished = all.filter((p) => p.status === "done" || p.status === "dropped").length;
   const toggle = (status: Status) => {
     const next = new Set(shown);

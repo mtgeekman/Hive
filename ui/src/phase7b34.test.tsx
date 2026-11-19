@@ -66,7 +66,7 @@ describe("item 1: the Git button's menu", () => {
     const pane = await screen.findByRole("region", { name: "Git pane" });
     await waitFor(() => expect(document.activeElement).toBe(within(pane).getByRole("textbox", { name: "Commit message" })));
     expect(screen.queryByRole("menu", { name: "Git actions" })).toBeNull();
-    expect(useHive.getState().gitCommitPending).toBe(false);
+    expect(useHive.getState().gitCommitPending).toBeNull();
   });
 
   test("Esc closes the menu and stops no turn", async () => {

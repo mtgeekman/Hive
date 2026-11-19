@@ -486,9 +486,10 @@ export type HiveStore = {
   setActiveAgentsOpen(open: boolean): void;
   /** Opens or closes the git pane beside the shown project's chat (item 265). */
   setGitOpen(open: boolean): void;
-  /** Commit… was picked from the Git button's menu (7b.34): the git pane opens on its commit box
-   * once, and takes the ask with `gitCommitTaken`. */
-  gitCommitPending: boolean;
+  /** Commit… was picked from the Git button's menu (7b.34), in this project: its git pane opens on
+   * its commit box once, and takes the ask with `gitCommitTaken`; a move to another project drops
+   * it (review finding 3). */
+  gitCommitPending: string | null;
   askGitCommit(): void;
   gitCommitTaken(): void;
   /** Opens or closes the task list's pane beside the shown project's chat (7b.33). */
@@ -1949,13 +1950,15 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (open) set({ sidePane: withPane(panes, view.project, "git") });
       else if (panes[view.project] === "git") set({ sidePane: withPane(panes, view.project, null) });
     },
-    gitCommitPending: false,
+    gitCommitPending: null,
     askGitCommit() {
+      const view = get().view;
+      if (view.kind !== "session") return;
       get().setGitOpen(true);
-      set({ gitCommitPending: true });
+      set({ gitCommitPending: view.project });
     },
     gitCommitTaken() {
-      set({ gitCommitPending: false });
+      set({ gitCommitPending: null });
     },
     setTasksOpen(open) {
       const view = get().view;
@@ -2315,6 +2318,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           // The notes panel belongs to its project: a move to another one (or the hive) closes it.
           useHive.subscribe((now, before) => {
             if (now.notesOpen !== null && now.view !== before.view && viewProject(now.view) !== now.notesOpen) set({ notesOpen: null });
+            if (now.gitCommitPending !== null && now.view !== before.view && viewProject(now.view) !== now.gitCommitPending) set({ gitCommitPending: null });
             if (now.commandsOpen !== null && now.view !== before.view && viewProject(now.view) !== now.commandsOpen) set({ commandsOpen: null });
             // The terminal, the CLAUDE.md editor and the skills pane are each place's own (items
             // 190, 193): what the place left had open is kept, and the place shown gets back what
@@ -2516,12 +2520,16 @@ export const useHive = create<HiveStore>()((set, get) => {
         .catch(() => undefined);
     },
     setSubprojectsHidden(key, hidden) {
-      const others = (get().settings?.hiddenSubprojects ?? []).filter((k) => k !== key);
+      const was = get().settings?.hiddenSubprojects ?? [];
+      const others = was.filter((k) => k !== key);
       pick({ hiddenSubprojects: hidden ? [...others, key].sort() : others });
-      // As the rail's open state: it holds for this run even when it cannot be saved.
+      // A change core refuses is taken back, and says why (review finding 9).
       ipc()
         .setSubprojectsHidden(key, hidden)
-        .catch((e: unknown) => set({ error: errorText(e) }));
+        .catch((e: unknown) => {
+          pick({ hiddenSubprojects: was });
+          set({ error: errorText(e) });
+        });
     },
     setTasksFinishedShown(shown) {
       pick({ tasksFinishedShown: shown });

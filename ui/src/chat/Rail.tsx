@@ -219,9 +219,14 @@ export function Rail({ current = null, home = false }: { current?: string | null
   const row = (tile: Tile, sub: boolean, inBlock = false) => {
     const colors = tint(tile.hue, freshness(tile.lastActiveMs, now));
     const here = tile.key === current;
-    const needs = waiting.has(tile.key);
+    // A project whose sub-projects are hidden carries their marks, so a hidden one that needs you
+    // still shows (review finding 4).
+    const hidden = !sub && hiddenSubs.includes(tile.key) ? (subs.get(tile.key) ?? []).filter((s) => s.key !== current) : [];
+    const needs = waiting.has(tile.key) || hidden.some((s) => waiting.has(s.key));
+    const live = tile.live + hidden.reduce((n, s) => n + s.live, 0);
+    const busy = tile.busy + hidden.reduce((n, s) => n + s.busy, 0);
     const code = codes.get(tile.key) ?? "";
-    const state = needs ? "needs you" : tile.live > 0 ? `${tile.live} live` : null;
+    const state = needs ? "needs you" : live > 0 ? `${live} live` : null;
     const label = `${tile.name}${sub ? ", a sub-project" : ""}${here ? " (current project)" : ""}${state ? `, ${state}` : ""}`;
     return (
       <Tip key={tile.key} text={open ? "" : tile.name}>
@@ -254,9 +259,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
               {code}
             </span>
           </span>
-          {(needs || tile.live > 0) && (
-            <span className={`rail-mark${needs ? " waiting" : ""}${tile.busy > 0 && !needs ? " pulse" : ""}`} aria-hidden="true" />
-          )}
+          {(needs || live > 0) && <span className={`rail-mark${needs ? " waiting" : ""}${busy > 0 && !needs ? " pulse" : ""}`} aria-hidden="true" />}
           {open && (
             <span className="rail-text" aria-hidden="true">
               <span className="rail-name">{tile.name}</span>
