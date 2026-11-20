@@ -268,6 +268,7 @@ pub fn content(
                 FieldKind::Text {
                     min_length,
                     max_length,
+                    format,
                     ..
                 },
                 Value_::Text(text),
@@ -278,6 +279,12 @@ pub fn content(
                 let chars = text.chars().count() as u64;
                 if min_length.is_some_and(|m| chars < m) || max_length.is_some_and(|m| chars > m) {
                     return Err(format!("{} is not the length it asks for.", field.title));
+                }
+                // The formats MCP names (7b.35 review finding 5); another is taken as text.
+                if let Some(format) = format.as_deref()
+                    && !in_format(text.trim(), format)
+                {
+                    return Err(format!("{} is not {}.", field.title, format_word(format)));
                 }
                 Value::String(text.clone())
             }
@@ -325,6 +332,10 @@ pub fn content(
                 },
                 Value_::Choices(chosen),
             ) => {
+                // None ticked is left out, so a required list needs one (review finding 5).
+                if chosen.is_empty() && min_items.is_none_or(|m| m == 0) {
+                    continue;
+                }
                 if let Some(bad) = chosen
                     .iter()
                     .find(|c| !options.iter().any(|o| &o.value == *c))
@@ -349,6 +360,66 @@ pub fn content(
         return Err(format!("{} must be filled in.", missing.title));
     }
     Ok(out)
+}
+
+/// Whether `text` is in MCP's string `format`: `email`, `uri`, `date` (YYYY-MM-DD) or
+/// `date-time` (a date, `T`, a time). A format MCP does not name is any text.
+fn in_format(text: &str, format: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let date = |s: &str| {
+        let parts: Vec<&str> = s.split('-').collect();
+        parts.len() == 3
+            && parts[0].len() == 4
+            && parts[1].len() == 2
+            && parts[2].len() == 2
+            && parts.iter().all(|p| digits(p))
+    };
+    if text.contains(char::is_whitespace) {
+        return format != "email" && format != "uri" && format != "date" && format != "date-time";
+    }
+    match format {
+        "email" => {
+            let mut at = text.split('@');
+            let (user, host) = (at.next().unwrap_or(""), at.next().unwrap_or(""));
+            at.next().is_none()
+                && !user.is_empty()
+                && host.contains('.')
+                && !host.starts_with('.')
+                && !host.ends_with('.')
+        }
+        "uri" => text.split_once(':').is_some_and(|(scheme, rest)| {
+            scheme
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+                && !rest.is_empty()
+        }),
+        "date" => date(text),
+        "date-time" => text.split_once(['T', 't']).is_some_and(|(day, time)| {
+            let hm: Vec<&str> = time.splitn(3, ':').collect();
+            date(day)
+                && hm.len() >= 2
+                && hm[0].len() == 2
+                && digits(hm[0])
+                && hm[1].len() >= 2
+                && digits(&hm[1][..2])
+        }),
+        _ => true,
+    }
+}
+
+/// What a format is called in a refusal.
+fn format_word(format: &str) -> &'static str {
+    match format {
+        "email" => "an email address",
+        "uri" => "an address (scheme:...)",
+        "date" => "a date (YYYY-MM-DD)",
+        "date-time" => "a date and time (YYYY-MM-DDTHH:MM)",
+        _ => "in its format",
+    }
 }
 
 #[cfg(test)]
@@ -572,5 +643,55 @@ mod tests {
                 .unwrap_err()
                 .contains("no choice c")
         );
+    }
+
+    /// 7b.35 review finding 5: a text's format is checked, and a required list of choices needs
+    /// at least one ticked.
+    #[test]
+    fn rv5_formats_and_an_empty_required_list_are_refused() {
+        let card = card(
+            "e1",
+            &asked(
+                json!({"type": "object", "properties": {
+                    "mail": {"type": "string", "format": "email"},
+                    "day": {"type": "string", "format": "date"},
+                    "when": {"type": "string", "format": "date-time"},
+                    "site": {"type": "string", "format": "uri"},
+                    "tags": {"type": "array", "items": {"enum": ["a", "b"]}}},
+                    "required": ["tags"]}),
+                &[],
+            ),
+            5,
+        )
+        .unwrap();
+        let tags = |t: &[&str]| FieldValue {
+            name: "tags".into(),
+            value: Value_::Choices(t.iter().map(|s| (*s).to_owned()).collect()),
+        };
+        assert!(
+            content(&card, &[tags(&[])])
+                .unwrap_err()
+                .contains("must be filled in")
+        );
+        for (name, bad) in [
+            ("mail", "bob"),
+            ("day", "tomorrow"),
+            ("when", "2026-11-20"),
+            ("site", "not a link"),
+        ] {
+            let said = content(&card, &[tags(&["a"]), text(name, bad)]).unwrap_err();
+            assert!(said.contains("is not"), "{name}: {said}");
+        }
+        let good = content(
+            &card,
+            &[
+                tags(&["a"]),
+                text("mail", "bob@example.com"),
+                text("day", "2026-11-20"),
+                text("when", "2026-11-20T10:30:00Z"),
+                text("site", "https://example.com/x"),
+            ],
+        );
+        assert!(good.is_ok(), "{good:?}");
     }
 }

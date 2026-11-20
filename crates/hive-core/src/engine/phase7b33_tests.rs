@@ -422,3 +422,38 @@ fn an_ask_with_nothing_to_ask_raises_no_card() {
     assert!(error && text.contains("no phase p999"), "{text}");
     assert!(s.state.proposals.is_empty());
 }
+
+/// 7b.35 review finding 4: a second ask for a phase already asked about raises no second card.
+#[test]
+fn rv4_a_second_ask_for_the_same_phase_raises_no_second_card() {
+    let (_dir, mut s, store) = session(true);
+    let now = Instant::now();
+    let next = store
+        .lock()
+        .add_phase(
+            PROJECT,
+            "Next",
+            Status::Planned,
+            None,
+            Stamp {
+                by: Author::User,
+                at_ms: 1,
+            },
+        )
+        .unwrap()
+        .0
+        .id;
+    let ask = |id: &str, n: u64| {
+        call(
+            id,
+            n,
+            "update_phase",
+            json!({"phase": next, "status": "active"}),
+        )
+    };
+    assert!(s.on_event(ask("c1", 2), now).is_empty());
+    let again = s.on_event(ask("c2", 3), now);
+    let (text, error) = reply(&again);
+    assert!(error && text.contains("already asked"), "{text}");
+    assert_eq!(s.state.proposals.len(), 1);
+}

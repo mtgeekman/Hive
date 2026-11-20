@@ -54,7 +54,8 @@ macro_rules! agents_sentence {
 macro_rules! tasks_sentence {
     () => {
         " The task tools keep the project's task list: a change there takes effect at once, \
-    with no card. To the user, name an item by its title and its phase, never its id (t12, p3)."
+    with no card, but making a phase active asks on one. To the user, name an item by its \
+    title and its phase, never its id (t12, p3)."
     };
 }
 
@@ -1777,5 +1778,14 @@ mod tests {
         let said = reply(handle_with(&init, Served::ALL)).to_string();
         assert!(said.contains("The agent tools"), "{said}");
         assert!(codex_tools(Served::ALL).to_string().contains("start_agent"));
+    }
+
+    /// 7b.35 review finding 4: the task sentence says a phase made active asks on a card.
+    #[test]
+    fn rv4_the_task_sentence_says_active_asks_on_a_card() {
+        assert!(
+            INSTRUCTIONS.contains("making a phase active asks"),
+            "{INSTRUCTIONS}"
+        );
     }
 }

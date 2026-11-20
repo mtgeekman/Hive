@@ -1554,9 +1554,6 @@ impl Engine {
         self.call(Command::TaskLists(on)).await
     }
 
-    /// The user's word on a proposal card. Accepted, the change is written, unless what it
-    /// replaces changed since it was proposed: then nothing is, and the refusal says so. Either
-    /// way the session is told the outcome.
     /// The user's answer to an MCP server's question (7b.35): checked against the card's form,
     /// then sent to the CLI, which hands it to the server.
     pub async fn answer_elicitation(
@@ -1573,6 +1570,9 @@ impl Engine {
         .await
     }
 
+    /// The user's word on a proposal card. Accepted, the change is written, unless what it
+    /// replaces changed since it was proposed: then nothing is, and the refusal says so. Either
+    /// way the session is told the outcome.
     pub async fn answer_proposal(
         &self,
         session: &str,

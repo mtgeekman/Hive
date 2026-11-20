@@ -1255,6 +1255,15 @@ impl LiveSession {
                         return vec![reply(host_server::result(&id, &Outcome::Error(why)))];
                     }
                 };
+                // One card a phase (7b.35 review finding 4).
+                let asked =
+                    self.state.proposals.iter().any(
+                        |c| matches!(&c.change, Proposed::Phase { phase: p, .. } if *p == phase),
+                    );
+                if asked {
+                    let why = format!("Phase {phase} is already asked about on a card.");
+                    return vec![reply(host_server::result(&id, &Outcome::Error(why)))];
+                }
                 self.state.proposals.push(ProposalCard {
                     request_id: request_id.to_owned(),
                     project: project.clone(),

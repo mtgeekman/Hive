@@ -165,6 +165,9 @@ struct Owner {
     key_reads: BTreeSet<(String, String)>,
     /// Codex's models, as the engine reads them for the picker (7b.30: an agent's models too).
     codex_models: Arc<super::codex_models::Catalog>,
+    /// Whether Codex is on this machine, looked for once, the first time a session starts
+    /// (7b.35 review finding 7): a look walks PATH, on this one task.
+    codex_here: std::cell::OnceCell<bool>,
     /// Codex agents started whose thread Codex has not named yet, by the draft's id.
     codex_starts: HashMap<String, CodexStart>,
 }
@@ -245,6 +248,7 @@ impl Owner {
             runs: HashMap::new(),
             key_reads: BTreeSet::new(),
             codex_models,
+            codex_here: std::cell::OnceCell::new(),
             codex_starts: HashMap::new(),
         };
         (owner, events, checks)
@@ -389,7 +393,12 @@ impl Owner {
                         let project = card.project;
                         let _ = self.updates.send(Update::Tasks { project, list });
                     }
-                    return Ok(());
+                    // As a refused CLAUDE.md, skill or agent change is: the user is told too
+                    // (7b.35 review finding 2).
+                    return match outcome {
+                        Outcome::Error(why) => Err(why),
+                        _ => Ok(()),
+                    };
                 }
                 if matches!(card.change, Proposed::ClaudeMd { .. }) {
                     let settled = self.hosting(&session)?.settle_claude_md(&card, accept);
@@ -1656,7 +1665,10 @@ impl Owner {
     /// keeps a model server, or Codex is set up here. Read as each session starts and kept for its
     /// life, since a changed tool list breaks the prompt's cache.
     fn agents_to_run_on(&self) -> bool {
-        !self.local_servers.is_empty() || self.codex_models.installed()
+        !self.local_servers.is_empty()
+            || *self
+                .codex_here
+                .get_or_init(|| self.codex_models.installed())
     }
 
     /// Holds `request_id` until `agent`'s reply, for at most [`agent_runs::WAIT_MAX`].
@@ -3689,5 +3701,80 @@ mod agent_tests {
         }
         assert!(told, "the window is told");
         r.owner.stop("parent", now);
+    }
+
+    /// 7b.35 review finding 2: an Accept that cannot make the phase active says so to the user,
+    /// as a refused CLAUDE.md, skill or agent change does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv2_an_accept_that_fails_tells_the_user() {
+        use crate::tasks::{Author, Stamp, Status, TasksStore, UserChange};
+        let mut r = rig();
+        let now = Instant::now();
+        let (notes, _) = notes::NotesStore::load(r.tmp.path());
+        let (mut store, _) = TasksStore::load(r.tmp.path());
+        let user = Stamp {
+            by: Author::User,
+            at_ms: 1,
+        };
+        let phase = store
+            .add_phase("p", "Next", Status::Planned, None, user)
+            .unwrap()
+            .0
+            .id;
+        let store = Arc::new(parking_lot::Mutex::new(store));
+        r.owner.notes = Some(Arc::new(parking_lot::Mutex::new(notes)));
+        r.owner.tasks = Some(store.clone());
+        r.owner.task_lists = true;
+        r.owner.spawn("parent", now).unwrap();
+        let ask = hive_protocol::parse(
+            &json!({"type": "control_request", "request_id": "c1",
+                "request": {"subtype": "mcp_message", "server_name": crate::project_tools::SERVER,
+                    "message": {"method": "tools/call", "jsonrpc": "2.0", "id": 2,
+                        "params": {"name": "update_phase",
+                            "arguments": {"phase": phase, "status": "active"}}}}})
+            .to_string(),
+        );
+        r.owner
+            .entries
+            .get_mut("parent")
+            .unwrap()
+            .live
+            .on_event(ask, now);
+        // The user deletes the phase before answering the card.
+        crate::tasks::apply_user(
+            &mut store.lock(),
+            "p",
+            UserChange::DeletePhase {
+                phase: phase.clone(),
+            },
+        )
+        .unwrap();
+        let said = r.owner.command(Command::AnswerProposal {
+            session: "parent".into(),
+            request_id: "c1".into(),
+            accept: true,
+        });
+        assert!(
+            said.as_ref()
+                .is_err_and(|e| e.contains("could not be made active")),
+            "{said:?}"
+        );
+        r.owner.stop("parent", now);
+    }
+
+    /// 7b.35 review finding 7: whether Codex is here is looked for once, not at every start
+    /// on the owner's one task.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv7_codex_is_looked_for_once() {
+        let mut r = rig_with(Some("c01-text"));
+        r.owner.local_servers.clear();
+        assert!(r.owner.agents_to_run_on(), "fake-codex is here");
+        r.owner.config.codex_program = "hive-test-no-codex-here".into();
+        r.owner.codex_models = Arc::new(super::super::codex_models::Catalog::new(
+            r.owner.config.codex_program.clone(),
+            r.owner.config.env.clone(),
+            r.owner.config.codex_models_cache.clone(),
+        ));
+        assert!(r.owner.agents_to_run_on(), "read once, as the run began");
     }
 }
