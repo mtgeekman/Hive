@@ -707,6 +707,20 @@ button.ring-hex:hover .ring-fill {
   color: var(--text);
 }
 
+/* The project picker sits among the header's buttons and looks like one: unstyled, it drew as the
+   system's light control on the dark header (found taking the README's screenshots, 2026-11-20). */
 .focus-add {
   max-width: 14em;
+  height: 36px;
+  padding: 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--edge-strong);
+  border-radius: 8px;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 12px;
+}
+
+.focus-add:hover {
+  background: var(--hover-ground);
 }
