@@ -99,7 +99,7 @@
   /** The element a click or a typing names: a ref from read, a CSS selector, or a point. */
   find(t) {
     if (t.ref != null) {
-      const el = (window.__hiveRefs || [])[t.ref - 1];
+      const el = window.__hiveRefs && window.__hiveRefs.get(t.ref);
       if (!el || !el.isConnected) throw new Error("ref " + t.ref + " is gone: read the page again");
       return el;
     }
@@ -160,17 +160,19 @@
       }
       if (!root) return { error: "nothing matches " + selector };
     }
-    // A ref's number by its element, held weakly, and its element by number; one that left the
-    // page is let go, its number never reused (7b.35 review finding 3).
-    const refs = (window.__hiveRefs = window.__hiveRefs || []);
+    // A ref's element by its number, and its number by its element, held weakly: one that left
+    // the page is let go, and its number never comes back (7b.35 review finding 3, re-review RR4:
+    // only what is on the page is held).
+    const refs = (window.__hiveRefs = window.__hiveRefs || new Map());
     const known = (window.__hiveRefOf = window.__hiveRefOf || new WeakMap());
-    for (let i = 0; i < refs.length; i++) if (refs[i] && !refs[i].isConnected) refs[i] = null;
+    for (const [ref, el] of refs) if (!el.isConnected) refs.delete(ref);
     const refOf = (el) => {
       const at = known.get(el);
-      if (at !== undefined && refs[at - 1] === el) return at;
-      refs.push(el);
-      known.set(el, refs.length);
-      return refs.length;
+      if (at !== undefined && refs.get(at) === el) return at;
+      const ref = (window.__hiveNextRef = (window.__hiveNextRef || 0) + 1);
+      refs.set(ref, el);
+      known.set(el, ref);
+      return ref;
     };
     const items = [];
     const all = root
@@ -200,9 +202,16 @@
       items.push(line);
     }
     // Only as much text as the read needs goes back, with the whole text's length (review
-    // finding 6): core counts the run from it.
+    // finding 6), both in characters as core counts them, never cutting one in two (re-review
+    // RR2: a string's own length and slice count halves of an emoji).
     const text = (root ? root.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
-    return { url: location.href, title: document.title, text: text.slice(0, max), length: text.length, items };
+    let length = 0;
+    let end = 0;
+    for (const ch of text) {
+      if (length < max) end += ch.length;
+      length++;
+    }
+    return { url: location.href, title: document.title, text: text.slice(0, end), length, items };
   },
 
   /** A click, as a pointer's: down, up, then the element's own click. */

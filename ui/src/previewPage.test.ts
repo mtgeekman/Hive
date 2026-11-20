@@ -28,7 +28,8 @@ beforeEach(() => {
       return this.textContent ?? "";
     },
   });
-  delete (window as { __hiveRefs?: unknown }).__hiveRefs;
+  // As a page load leaves them: no refs, no numbers given yet.
+  for (const key of ["__hiveRefs", "__hiveRefOf", "__hiveNextRef"]) delete (window as unknown as Record<string, unknown>)[key];
   document.body.innerHTML = `
     <nav><a href="/">Home</a><button>Menu</button></nav>
     <main id="main"><p>Body text</p><button>Save</button><input aria-label="Name"></main>`;
@@ -76,8 +77,9 @@ describe("read_page in the page", () => {
     document.body.innerHTML = `<main><button>Fresh</button></main>`;
     const read = page.read(1_000_000, null);
     expect(read.items).toEqual(['[5] button "Fresh"']);
-    const kept = (window as unknown as { __hiveRefs: (Element | null)[] }).__hiveRefs;
-    expect(kept.filter((e) => e !== null)).toHaveLength(1);
+    // Re-review RR4: only the elements still on the page are held, not a slot for each gone one.
+    const kept = (window as unknown as { __hiveRefs: Map<number, Element> }).__hiveRefs;
+    expect(kept.size).toBe(1);
     expect(() => page.find({ ref: 1 })).toThrow("ref 1 is gone");
   });
 
@@ -85,5 +87,21 @@ describe("read_page in the page", () => {
     const read = script().read(4, null);
     expect(read.text).toHaveLength(4);
     expect(read.length).toBeGreaterThan(4);
+  });
+
+  test("re-review RR2: text is cut and counted in characters, never inside one", () => {
+    document.body.innerHTML = `<p>Hi \u{1F600} there</p>`;
+    const read = script().read(4, null);
+    expect(read.text).toBe("Hi \u{1F600}");
+    expect(read.length).toBe(Array.from("Hi \u{1F600} there").length);
+  });
+
+  test("re-review RR4: a page read again and again holds no more than what is on it", () => {
+    const page = script();
+    for (let i = 0; i < 20; i++) {
+      document.body.innerHTML = `<main><button>One</button><button>Two</button></main>`;
+      page.read(1_000_000, null);
+    }
+    expect((window as unknown as { __hiveRefs: Map<number, Element> }).__hiveRefs.size).toBe(2);
   });
 });

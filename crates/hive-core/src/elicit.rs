@@ -286,7 +286,11 @@ pub fn content(
                 {
                     return Err(format!("{} is not {}.", field.title, format_word(format)));
                 }
-                Value::String(text.clone())
+                Value::String(if format.is_some() {
+                    text.trim().to_owned()
+                } else {
+                    text.clone()
+                })
             }
             (
                 FieldKind::Number {
@@ -383,7 +387,7 @@ fn in_format(text: &str, format: &str) -> bool {
             let (user, host) = (at.next().unwrap_or(""), at.next().unwrap_or(""));
             at.next().is_none()
                 && !user.is_empty()
-                && host.contains('.')
+                && !host.is_empty()
                 && !host.starts_with('.')
                 && !host.ends_with('.')
         }
@@ -404,8 +408,7 @@ fn in_format(text: &str, format: &str) -> bool {
                 && hm.len() >= 2
                 && hm[0].len() == 2
                 && digits(hm[0])
-                && hm[1].len() >= 2
-                && digits(&hm[1][..2])
+                && hm[1].get(..2).is_some_and(digits)
         }),
         _ => true,
     }
@@ -693,5 +696,32 @@ mod tests {
             ],
         );
         assert!(good.is_ok(), "{good:?}");
+    }
+
+    /// 7b.35 re-review RR1: a time with a character of more than one byte in it is refused,
+    /// never a panic on the engine's one task. And a formatted value goes trimmed, an email on a
+    /// host with no dot (user@localhost) is one.
+    #[test]
+    fn rr1_a_wide_character_in_a_time_is_refused_not_a_panic() {
+        let card = card(
+            "e1",
+            &asked(
+                json!({"type": "object", "properties": {
+                    "when": {"type": "string", "format": "date-time"},
+                    "mail": {"type": "string", "format": "email"}}}),
+                &[],
+            ),
+            5,
+        )
+        .unwrap();
+        for wide in [
+            "2026-11-20T10:\u{20ac}5",
+            "2026-11-20T1\u{ff10}:30",
+            "2026-11-20T\u{20ac}",
+        ] {
+            assert!(content(&card, &[text("when", wide)]).is_err(), "{wide}");
+        }
+        let sent = content(&card, &[text("mail", " user@localhost ")]).unwrap();
+        assert_eq!(sent["mail"], json!("user@localhost"));
     }
 }

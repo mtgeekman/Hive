@@ -286,8 +286,9 @@ fn tool(name: &str, args: &Value) -> Result<PreviewTool, String> {
     })
 }
 
-/// `read_page`'s answer from what the page script's `read` gave (`url`, `title`, `text`, `cut`
-/// when the text ran past [`PAGE_TEXT_MAX`], and `items`, one line each): the address and title,
+/// `read_page`'s answer from what the page script's `read` gave (`url`, `title`, `text` as far as
+/// the read needs it, `length`, the whole text's in characters, and `items`, one line each): the
+/// address and title,
 /// then the text and the list of links, buttons and fields as one run of characters, of which
 /// `max_chars` from `offset` are answered (7b.35). A cut says the offset that goes on, and a
 /// continued answer where it starts, so the model reads on without reading again from the top.

@@ -928,7 +928,6 @@ fn refused_at(here: Option<&Url>, hosts: &Hosts) -> Option<String> {
     hosts.refuses(here?.as_str())
 }
 
-/// What a call on a page the session may not act on answers.
 /// Runs `script` in the page and answers its value, as WebView2 gives it back as JSON.
 async fn eval(webview: &Webview, script: String) -> Result<Value, String> {
     let (tx, rx) = oneshot::channel();
@@ -1068,8 +1067,9 @@ async fn within(webview: &Webview, hosts: &Hosts, to: &Url) -> Result<Outcome, S
 }
 
 /// Reads the page, or the part `selector` names, and answers `max_chars` of it from `offset`
-/// (7b.35): the page script hands over its text up to `PAGE_TEXT_MAX` and its list, and core cuts
-/// them (`preview_tools::read_answer`).
+/// (7b.35): the page script hands over its text as far as `offset + max_chars` (at most
+/// `PAGE_TEXT_MAX`), the text's whole length and its list, and core cuts them
+/// (`preview_tools::read_answer`).
 async fn read_page(
     webview: &Webview,
     hosts: &Hosts,
