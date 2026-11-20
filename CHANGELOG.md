@@ -3,6 +3,28 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.15.0 (2026-11-20)
+
+Hive 0.15.0 adds a menu to the Git button, answers your MCP servers' questions on a card, lets a session ask to make a task phase active, and makes Hive's own tools cost sessions far less of their context.
+
+- **The Git button's arrow** opens a menu of Fetch, Pull and Push, with how far behind and ahead the branch is, and Commit…, which opens the git pane on its commit box. It says what git said and stays open until you close it
+- **An MCP server's question** (MCP elicitation): when one of your servers asks you something mid-call, you get a card with the form it asked for (text, numbers, a check box, a choice of one or several), checked before it is sent. Decline says no. Hive used to refuse these
+- **Hide a project's sub-projects** in the rail from its right-click menu; the choice is kept, and the project's row still says when a hidden sub-project's session needs you
+- **Finished phases** in the Tasks pane stay hidden until Finished phases shows them
+- **A session asks to make a phase active** on a card naming the phase and what is active now; accepted, it is your act, and other active phases stay active. Sessions also name items by their title, never an id you can't see
+- **Hive's tools cost sessions less**: the preview and project servers' instructions are a third of their size; the CLAUDE.md, skill and agent tools are seven in place of eighteen; a page read answers 6,000 characters unless asked for more, and goes on from where it was cut; the console, agent replies and the skills list answer less by default; a screenshot's caption is short; and a session with no model server and no Codex is not given the agent tools. A session still running from before keeps the old tools until it restarts
+- **The Commands menu** draws over a side pane's divider, whose highlight showed through it
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings, notes and task lists are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, and Codex sessions need OpenAI's Codex CLI, installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322 and 2.1.325, and shows a banner on any other version. It is tested on Codex 0.167.2 and 0.169.0.
+
 ## 0.14.1 (2026-11-16)
 
 Hive 0.14.1 fixes two things in 0.14.0's Tasks pane.

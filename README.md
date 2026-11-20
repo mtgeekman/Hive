@@ -12,7 +12,7 @@ Hive doesn't reimplement Claude Code. It runs your own `claude` CLI as child pro
 
 ### See everything at a glance
 
-Hive finds your projects from Claude Code's own session files, so there is nothing to import. Arrange the tiles and group them into painted regions, or let Hive tidy them by activity. The rail beside the chat shows those regions as groups, and groups of your own, which fold and pin. Give a project a name of your own, or put one inside another as a sub-project, shown in its tile and under it in the rail. Live sessions glow, and a badge on the taskbar tells you when one needs you. `Ctrl+K` jumps to any project or session.
+Hive finds your projects from Claude Code's own session files, so there is nothing to import. Arrange the tiles and group them into painted regions, or let Hive tidy them by activity. The rail beside the chat shows those regions as groups, and groups of your own, which fold and pin. Give a project a name of your own, or put one inside another as a sub-project, shown in its tile and under it in the rail; a right click on the project in the rail hides or shows its sub-projects, and its row still says when one of them needs you. Live sessions glow, and a badge on the taskbar tells you when one needs you. `Ctrl+K` jumps to any project or session.
 
 ### A chat built for long sessions
 
@@ -32,7 +32,7 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 
 ![A question card: Claude asks which error a missing stash should return, with options, a code preview of the option and a box for your own answer](.github/assets/question.png)
 
-When Claude asks you something, you get a real card with the options, a preview of each, room for your own answer and a note beside each answer. Your picks stay put while you look at another session.
+When Claude asks you something, you get a real card with the options, a preview of each, room for your own answer and a note beside each answer. Your picks stay put while you look at another session. When one of your MCP servers asks you something mid-call, you get a card with the form it asked for, and it receives what you fill in, or that you declined.
 
 ### Every tool call, on the record
 
@@ -61,12 +61,12 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 
 ### A task list for each project
 
-Turn on Task lists in Settings › Features (it's off by default) and each project gets a queue of what is next, in phases and items, in a Tasks pane beside the chat, its open items counted on the header's Tasks button. Each phase is a card with its progress, the active one marked; items are tagged Now, Next or Later and say who added and last changed them, you or a session, with a link to that session. Change, reorder, move, drop or delete anything; deleting a phase that still holds items asks first. A session reads the work in hand and changes the list through its own tools, at once and with no card, and can never delete anything.
+Turn on Task lists in Settings › Features (it's off by default) and each project gets a queue of what is next, in phases and items, in a Tasks pane beside the chat, its open items counted on the header's Tasks button. Each phase is a card with its progress, the active one marked; finished phases stay out of the way until Finished phases shows them. Items are tagged Now, Next or Later and say who added and last changed them, you or a session, with a link to that session. Change, reorder, move, drop or delete anything; deleting a phase that still holds items asks first. A session reads the work in hand and changes the list through its own tools, at once and with no card, and can never delete anything. Only you make a phase active: a session asks on a card, and the phases already active stay so.
 
 ### And also
 
 - **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. A tab can run PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have, and a project's command can say which shell it needs. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
-- **A git pane beside the chat**, from the Git button in the project's header, run by your own `git`: the branch (switch or make one), Fetch, Pull and Push with how far ahead and behind you are, your changes to stage and commit, each file's diff, the history, and tags to make and push one at a time. The terminal's folded dock shows the branch and how much changed, and opens the pane.
+- **A git pane beside the chat**, from the Git button in the project's header, whose arrow also offers Fetch, Pull and Push (with how far behind and ahead you are) and Commit…, run by your own `git`: the branch (switch or make one), Fetch, Pull and Push with how far ahead and behind you are, your changes to stage and commit, each file's diff, the history, and tags to make and push one at a time. The terminal's folded dock shows the branch and how much changed, and opens the pane.
 - **Code Mode sessions**, from Claude Code's experimental mode in a terminal: each script is one row with its description, its code, its output and the tool calls it made. Hive can't resume one itself, so its banner offers Resume in the terminal, with Code Mode on.
 - **Run on a code block** in a reply, including a plain one whose lines are all commands on your PATH: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
 - **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, newest on the left, so you can watch several side by side. Each tab says when the agent started, how long it has run and its model. A subagent a session picks up again with SendMessage shows as running again.
@@ -76,6 +76,7 @@ Turn on Task lists in Settings › Features (it's off by default) and each proje
 - **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known. A review run as a forked skill shows its findings under its row, a click away, and its run as it goes.
 - **A file browser** in the right panel: a Markdown file opens formatted, and a right click opens a file or folder in Explorer, copies its path, or makes a folder, renames, moves or deletes it (to the Recycle Bin). A text file can be edited and saved there, and an edit you have not saved waits for you.
 - **Spend per project**, a **daily goal** on the 7-day limit, and **spend limits** for a day, a week or a month when you log in with an API key or an enterprise account. They count what the CLI recorded in this machine's sessions, so your account's own figure can be higher.
+- **Lean tools for sessions**: Hive's preview and project tools cost a session less of its context. Their instructions are a third of the size, the CLAUDE.md, skill and agent tools are seven in place of eighteen, a page read answers 6,000 characters unless asked for more, and the agent tools are left out when there is nothing to run an agent on.
 - **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. It opens web pages and files, on your drives or a network share. Sites other than your own machine, and files outside a session's project folder, need your approval on a card; Claude Code's own data folder is closed to sessions. Each project keeps its preview and Active agents pane open or closed as you left them.
 - **Project notes, a wiki link and a repository link**, which sessions can read, and can change only if you accept. Hive can fill the repository link from the folder's git origin.
 - **Remote Control** for a session Hive runs, so you can carry on from your phone. A permission you answer there clears from Hive at once.
@@ -95,10 +96,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 606 ms | 800 ms |
+| Launch to interactive | 589 ms | 800 ms |
 | Switching view | 46 ms | 50 ms |
-| Opening a session, to its newest row | 177 ms | 300 ms |
-| Memory with 10 sessions open | 237 MB | 400 MB |
+| Opening a session, to its newest row | 182 ms | 300 ms |
+| Memory with 10 sessions open | 253 MB | 400 MB |
 
 ## Getting started
 
