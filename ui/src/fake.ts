@@ -1620,6 +1620,12 @@ export function createFake(options: FakeOptions = {}): Fake {
       // As core: nothing is written when what the change replaces changed since.
       const now = fake.notesState[card.project] ?? projectNotes("");
       const change = card.change;
+      if (change.kind === "phase") {
+        // As core: the user's own act on the task list, and the list goes out (7b.35).
+        const list = applyChange(fake.tasksState, card.project, { kind: "updatePhase", phase: change.phase, status: "active" }, { kind: "user" }, Date.now());
+        fake.emitTasks(card.project, list);
+        return;
+      }
       if (change.kind === "skill") {
         fake.emitSkillEdit({ project: card.project, file: change.file, text: change.after });
       }

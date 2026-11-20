@@ -267,3 +267,158 @@ fn two_sessions_changing_different_items_keep_both_changes() {
     assert_eq!(items[1].note.as_ref().unwrap().text, "mine");
     assert_eq!(items[1].changed.by, Author::Session { id: "s8".into() });
 }
+
+/// 7b.35 (the user's decision of 2026-11-19): a session's update_phase to active asks on a card,
+/// naming the phase, its open items and the phases active now; the list is unchanged until the
+/// user answers.
+#[test]
+fn a_sessions_ask_to_make_a_phase_active_waits_on_a_card() {
+    let (_dir, mut s, store) = session(true);
+    let now = Instant::now();
+    let next = {
+        let mut store = store.lock();
+        let user = Stamp {
+            by: Author::User,
+            at_ms: 1,
+        };
+        let (next, _) = store
+            .add_phase(PROJECT, "Next", Status::Planned, None, user.clone())
+            .unwrap();
+        store
+            .add_task(
+                PROJECT,
+                &next.id,
+                "One",
+                Status::Planned,
+                None,
+                None,
+                user.clone(),
+            )
+            .unwrap();
+        store
+            .add_task(PROJECT, &next.id, "Two", Status::Done, None, None, user)
+            .unwrap();
+        next.id
+    };
+    let before = store.lock().get(PROJECT);
+    let asked = s.on_event(
+        call(
+            "c1",
+            2,
+            "update_phase",
+            json!({"phase": next, "status": "active"}),
+        ),
+        now,
+    );
+    assert!(asked.is_empty(), "no answer until the user's: {asked:?}");
+    assert_eq!(store.lock().get(PROJECT), before, "nothing changes yet");
+    assert_eq!(
+        s.state.proposals[0].change,
+        super::Proposed::Phase {
+            phase: next,
+            name: "Next".into(),
+            open: 1,
+            active: vec!["Fixes".into()],
+        }
+    );
+    assert!(s.state.needs_you());
+}
+
+/// Accepted, the phase is active as the user's own act, the phase already active stays so (the
+/// user's choice), and the list goes out; declined, nothing changes. The session is told either way.
+#[test]
+fn the_users_answer_settles_the_ask() {
+    for accept in [true, false] {
+        let (_dir, mut s, store) = session(true);
+        let now = Instant::now();
+        let next = store
+            .lock()
+            .add_phase(
+                PROJECT,
+                "Next",
+                Status::Planned,
+                None,
+                Stamp {
+                    by: Author::User,
+                    at_ms: 1,
+                },
+            )
+            .unwrap()
+            .0
+            .id;
+        s.on_event(
+            call(
+                "c1",
+                2,
+                "update_phase",
+                json!({"phase": next, "status": "active"}),
+            ),
+            now,
+        );
+        let (_, card) = s.take_proposal("c1").unwrap();
+        let (outcome, list) = s.settle_phase(&card, accept);
+        let phases = store.lock().get(PROJECT).phases;
+        let asked = phases.iter().find(|p| p.id == next).unwrap();
+        let fixes = phases.iter().find(|p| p.name == "Fixes").unwrap();
+        assert_eq!(fixes.status, Status::Active, "the other active phase stays");
+        if accept {
+            assert_eq!(asked.status, Status::Active);
+            assert_eq!(asked.changed.by, Author::User, "the user's act");
+            assert!(list.is_some());
+            assert!(
+                matches!(&outcome, crate::host_server::Outcome::Text(t) if t.contains("accepted")),
+                "{outcome:?}"
+            );
+        } else {
+            assert_eq!(asked.status, Status::Planned);
+            assert!(list.is_none());
+            assert!(
+                matches!(&outcome, crate::host_server::Outcome::Text(t) if t.contains("declined")),
+                "{outcome:?}"
+            );
+        }
+    }
+}
+
+/// An ask for a phase already active is answered at once; one that also renames or moves it, or
+/// names no phase, is refused, and no card is raised.
+#[test]
+fn an_ask_with_nothing_to_ask_raises_no_card() {
+    let (_dir, mut s, store) = session(true);
+    let now = Instant::now();
+    let fixes = store.lock().get(PROJECT).phases[0].id.clone();
+    let already = s.on_event(
+        call(
+            "c1",
+            2,
+            "update_phase",
+            json!({"phase": fixes, "status": "active"}),
+        ),
+        now,
+    );
+    let (text, error) = reply(&already);
+    assert!(!error && text.contains("already [active]"), "{text}");
+    let both = s.on_event(
+        call(
+            "c2",
+            3,
+            "update_phase",
+            json!({"phase": fixes, "status": "active", "name": "Renamed"}),
+        ),
+        now,
+    );
+    let (text, error) = reply(&both);
+    assert!(error && text.contains("Ask for active alone"), "{text}");
+    let gone = s.on_event(
+        call(
+            "c3",
+            4,
+            "update_phase",
+            json!({"phase": "p999", "status": "active"}),
+        ),
+        now,
+    );
+    let (text, error) = reply(&gone);
+    assert!(error && text.contains("no phase p999"), "{text}");
+    assert!(s.state.proposals.is_empty());
+}

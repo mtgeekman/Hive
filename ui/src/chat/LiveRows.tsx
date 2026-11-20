@@ -457,7 +457,17 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
       </div>
       {/* What the session says the change does, in a sentence (item 191). */}
       {card.summary && <p className="proposal-summary">{card.summary}</p>}
-      {change.kind === "agent" ? (
+      {change.kind === "phase" ? (
+        // A session's ask to make a phase active (7b.35): what it holds, and what is active now.
+        <dl className="card-subject proposal-command" aria-label="The phase">
+          <dt>Phase</dt>
+          <dd>{change.name}</dd>
+          <dt>Open items</dt>
+          <dd>{change.open}</dd>
+          <dt>Active now</dt>
+          <dd>{change.active.length > 0 ? `${change.active.join(", ")}, which stay active` : "None"}</dd>
+        </dl>
+      ) : change.kind === "agent" ? (
         // An agent is Markdown, shown as a skill's file is (item 206).
         <ProposalDiff before={change.before} after={change.after} markdown />
       ) : change.kind === "claudeMd" || change.kind === "skill" ? (
@@ -476,7 +486,9 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
             ? `The session proposed this. Accept puts it in the skills editor, unsaved: the file changes only when you save it.${/\.(md|markdown)$/i.test(change.file.path) ? "" : " A skill can run this file, so read it closely."}`
             : change.kind === "agent"
               ? "The session proposed this. Accept puts it in the agents editor, unsaved: the file is written only when you save it."
-              : "The session proposed this through Hive's project tools. Nothing changes until you accept."}
+              : change.kind === "phase"
+                ? "The session asked through Hive's task tools. Only you make a phase active: nothing changes until you accept."
+                : "The session proposed this through Hive's project tools. Nothing changes until you accept."}
       </div>
       <div className="card-actions">
         {toRun !== undefined && (
@@ -519,6 +531,8 @@ function proposalTitle(change: Proposed): string {
       return `Change ${change.what} ${change.file.path} of the ${change.file.scope === "global" ? "global" : "project"} skill ${change.file.skill}?`;
     case "agent":
       return `${change.new ? "Add" : "Change"} the ${change.file.scope === "global" ? "global" : "project"} agent ${change.file.name}?`;
+    case "phase":
+      return `Make the phase ${change.name} active?`;
   }
 }
 

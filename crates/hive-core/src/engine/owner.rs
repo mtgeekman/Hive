@@ -370,6 +370,16 @@ impl Owner {
             } => {
                 let store = self.notes.clone().ok_or("Hive serves no project notes.")?;
                 let (id, card) = self.hosting(&session)?.take_proposal(&request_id)?;
+                if matches!(card.change, Proposed::Phase { .. }) {
+                    let (outcome, list) = self.hosting(&session)?.settle_phase(&card, accept);
+                    let answer = LiveSession::project_answer(&request_id, &id, &outcome);
+                    self.apply(&session, vec![answer]);
+                    if let Some(list) = list {
+                        let project = card.project;
+                        let _ = self.updates.send(Update::Tasks { project, list });
+                    }
+                    return Ok(());
+                }
                 if matches!(card.change, Proposed::ClaudeMd { .. }) {
                     let settled = self.hosting(&session)?.settle_claude_md(&card, accept);
                     let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
@@ -3609,6 +3619,64 @@ mod agent_tests {
             !r.owner.entries["parent"].live.agent_tools,
             "no server, and no Codex on this machine"
         );
+        r.owner.stop("parent", now);
+    }
+
+    /// 7b.35: the user's Accept on a session's ask makes the phase active through the owner, and
+    /// the list goes out to the window for an open Tasks pane.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_accepted_ask_makes_the_phase_active_and_tells_the_window() {
+        use crate::tasks::{Author, Stamp, Status, TasksStore};
+        let mut r = rig();
+        let now = Instant::now();
+        let (notes, _) = notes::NotesStore::load(r.tmp.path());
+        let (mut store, _) = TasksStore::load(r.tmp.path());
+        let user = Stamp {
+            by: Author::User,
+            at_ms: 1,
+        };
+        let phase = store
+            .add_phase("p", "Next", Status::Planned, None, user)
+            .unwrap()
+            .0
+            .id;
+        let store = Arc::new(parking_lot::Mutex::new(store));
+        r.owner.notes = Some(Arc::new(parking_lot::Mutex::new(notes)));
+        r.owner.tasks = Some(store.clone());
+        r.owner.task_lists = true;
+        r.owner.spawn("parent", now).unwrap();
+        let ask = hive_protocol::parse(
+            &json!({"type": "control_request", "request_id": "c1",
+                "request": {"subtype": "mcp_message", "server_name": crate::project_tools::SERVER,
+                    "message": {"method": "tools/call", "jsonrpc": "2.0", "id": 2,
+                        "params": {"name": "update_phase",
+                            "arguments": {"phase": phase, "status": "active"}}}}})
+            .to_string(),
+        );
+        let effects = r
+            .owner
+            .entries
+            .get_mut("parent")
+            .unwrap()
+            .live
+            .on_event(ask, now);
+        assert!(effects.is_empty(), "it waits on the card");
+        while r._updates.try_recv().is_ok() {}
+        r.owner
+            .command(Command::AnswerProposal {
+                session: "parent".into(),
+                request_id: "c1".into(),
+                accept: true,
+            })
+            .unwrap();
+        assert_eq!(store.lock().get("p").phases[0].status, Status::Active);
+        let mut told = false;
+        while let Ok(update) = r._updates.try_recv() {
+            if let Update::Tasks { project, list } = update {
+                told = project == "p" && list.phases[0].status == Status::Active;
+            }
+        }
+        assert!(told, "the window is told");
         r.owner.stop("parent", now);
     }
 }

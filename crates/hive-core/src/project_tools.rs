@@ -632,6 +632,8 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
         Proposed::Skill { .. } => "skill is",
         // Likewise, through `agents::settle`.
         Proposed::Agent { .. } => "agent is",
+        // The owner settles it through `LiveSession::settle_phase`, on the task list.
+        Proposed::Phase { .. } => "task list is",
     };
     let told = |text: String| Settled {
         outcome: Outcome::Text(text),

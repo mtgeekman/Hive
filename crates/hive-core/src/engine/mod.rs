@@ -516,6 +516,16 @@ pub enum Proposed {
         before: String,
         after: String,
     },
+    /// A phase of the project's task list made active (7b.35, the user's decision of 2026-11-19:
+    /// a session asks through update_phase, and only the user's Accept makes it active). `open`
+    /// is its open items; `active` names the phases active now, which stay active.
+    Phase {
+        phase: String,
+        name: String,
+        #[ts(type = "number")]
+        open: u64,
+        active: Vec<String>,
+    },
 }
 
 impl Proposed {
@@ -529,6 +539,8 @@ impl Proposed {
             Proposed::ClaudeMd { before, after, .. } => before == after,
             Proposed::Skill { before, after, .. } => before == after,
             Proposed::Agent { before, after, .. } => before == after,
+            // An active phase is answered before a card is raised.
+            Proposed::Phase { .. } => false,
         }
     }
 }

@@ -1209,6 +1209,41 @@ impl LiveSession {
                 },
                 at_ms: now_ms(),
             };
+            // Active is the user's word: the ask goes on a card (7b.35).
+            if let crate::tasks::TaskCall::UpdatePhase { phase, change } = &call
+                && change.status == Some(crate::tasks::Status::Active)
+            {
+                let asked = crate::tasks::ask_active(&tasks.lock(), project, phase, change);
+                let (phase, name, open, active) = match asked {
+                    crate::tasks::AskActive::Card {
+                        phase,
+                        name,
+                        open,
+                        active,
+                    } => (phase, name, open, active),
+                    crate::tasks::AskActive::Answer(text) => {
+                        return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
+                    }
+                    crate::tasks::AskActive::Refused(why) => {
+                        return vec![reply(host_server::result(&id, &Outcome::Error(why)))];
+                    }
+                };
+                self.state.proposals.push(ProposalCard {
+                    request_id: request_id.to_owned(),
+                    project: project.clone(),
+                    change: Proposed::Phase {
+                        phase,
+                        name,
+                        open,
+                        active,
+                    },
+                    summary: None,
+                    since_ms: now_ms(),
+                });
+                self.proposing.insert(request_id.to_owned(), id);
+                self.changed = true;
+                return Vec::new();
+            }
             let ran = crate::tasks::run(&mut tasks.lock(), project, call, stamp);
             return match ran {
                 Ok((text, list)) => {
@@ -1428,6 +1463,31 @@ impl LiveSession {
             data: &data,
         };
         crate::agents::run(&scope, call)
+    }
+
+    /// Settles a session's ask to make a phase active (7b.35): accepted, the user's own act on the
+    /// task list. The answer for the model, and the list after a change.
+    pub fn settle_phase(
+        &self,
+        card: &ProposalCard,
+        accept: bool,
+    ) -> (Outcome, Option<crate::tasks::TaskList>) {
+        let Proposed::Phase { phase, .. } = &card.change else {
+            return (Outcome::Error("Not a phase's card.".into()), None);
+        };
+        let Some(tasks) = &self.tasks else {
+            return (
+                Outcome::Error("Hive serves no task list to this session.".into()),
+                None,
+            );
+        };
+        let (said, list) =
+            crate::tasks::settle_active(&mut tasks.lock(), &card.project, phase, accept, now_ms());
+        let outcome = match said {
+            Ok(text) => Outcome::Text(text),
+            Err(why) => Outcome::Error(why),
+        };
+        (outcome, list)
     }
 
     /// Settles a proposal on an agent the user answered: nothing is written (item 206).

@@ -934,6 +934,97 @@ pub fn read_call(name: &str, args: &serde_json::Value) -> Option<Result<TaskCall
     Some(read())
 }
 
+/// What a session's update_phase to active comes to (7b.35): a card to raise, or an answer now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskActive {
+    /// The phase, its open items and the phases active now, for the card.
+    Card {
+        phase: String,
+        name: String,
+        open: u64,
+        active: Vec<String>,
+    },
+    /// Answered at once: it is active already.
+    Answer(String),
+    Refused(String),
+}
+
+/// A session's ask to make `phase` active (7b.35): refused with another change in the same call,
+/// so a card asks one thing; answered at once when it is active already; else a card.
+pub fn ask_active(
+    store: &TasksStore,
+    project: &str,
+    phase: &str,
+    change: &PhaseChange,
+) -> AskActive {
+    if change.name.is_some() || change.position.is_some() {
+        return AskActive::Refused(
+            "Ask for active alone: rename or move the phase in another call.".into(),
+        );
+    }
+    let list = store.get(project);
+    let Some(found) = list.phases.iter().find(|p| p.id == phase) else {
+        return AskActive::Refused(format!("There is no phase {phase}: read_tasks names them."));
+    };
+    if found.status == Status::Active {
+        return AskActive::Answer(format!(
+            "Phase {} {} is already [active].",
+            found.id, found.name
+        ));
+    }
+    AskActive::Card {
+        phase: found.id.clone(),
+        name: found.name.clone(),
+        open: found.items.iter().filter(|t| t.status.open()).count() as u64,
+        active: list
+            .phases
+            .iter()
+            .filter(|p| p.status == Status::Active)
+            .map(|p| p.name.clone())
+            .collect(),
+    }
+}
+
+/// The user's answer to a session's ask: accepted, the phase is made active as the user's own
+/// act; the answer for the model, and the list after a change.
+pub fn settle_active(
+    store: &mut TasksStore,
+    project: &str,
+    phase: &str,
+    accept: bool,
+    at_ms: u64,
+) -> (Result<String, String>, Option<TaskList>) {
+    if !accept {
+        return (
+            Ok(format!(
+                "The user declined: phase {phase} is not made active."
+            )),
+            None,
+        );
+    }
+    let change = PhaseChange {
+        status: Some(Status::Active),
+        ..PhaseChange::default()
+    };
+    let stamp = Stamp {
+        by: Author::User,
+        at_ms,
+    };
+    match store.update_phase(project, phase, change, stamp) {
+        Ok((phase, list)) => (
+            Ok(format!(
+                "The user accepted: phase {} {} is [active].",
+                phase.id, phase.name
+            )),
+            Some(list),
+        ),
+        Err(why) => (
+            Err(format!("The phase could not be made active: {why}")),
+            None,
+        ),
+    }
+}
+
 /// Runs a session's call on `project`'s list as `stamp`'s author: the answer for the model, and
 /// the list after a change (none for a read). An item or phase a session adds starts planned.
 pub fn run(
@@ -953,11 +1044,12 @@ pub fn run(
             ))
         }
         TaskCall::UpdatePhase { phase, change } => {
-            // An active phase is the user's word that it is the work now (7b.33 review finding 7).
+            // An active phase is the user's word that it is the work now (7b.33 review finding 7):
+            // a session's ask goes to a card first (7b.35, `ask_active`), never through here.
             if change.status == Some(Status::Active) {
                 return Err(
-                    "A session may not make a phase active: that is the user's word, in \
-                    Hive's Tasks pane. Mark its items active instead."
+                    "A session may not make a phase active: that is the user's word, asked on a \
+                    card."
                         .into(),
                 );
             }
@@ -1030,7 +1122,7 @@ pub fn tools() -> Vec<serde_json::Value> {
         }),
         json!({
             "name": "update_phase",
-            "description": "Rename a phase, change its status (planned, done or dropped: only the user makes a phase active) or move it, by its id from read_tasks.",
+            "description": "Rename a phase, change its status or move it, by its id from read_tasks. Making it active asks the user on a card, and the call answers whether they accepted.",
             "inputSchema": {"type": "object", "properties": {
                 "phase": {"type": "string", "description": "The phase's id."},
                 "name": {"type": "string"},
