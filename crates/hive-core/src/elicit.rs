@@ -276,21 +276,23 @@ pub fn content(
                 if text.trim().is_empty() {
                     continue;
                 }
-                let chars = text.chars().count() as u64;
+                // A formatted value goes trimmed, and is measured as it goes (third round T1).
+                let sent = if format.is_some() {
+                    text.trim()
+                } else {
+                    text.as_str()
+                };
+                let chars = sent.chars().count() as u64;
                 if min_length.is_some_and(|m| chars < m) || max_length.is_some_and(|m| chars > m) {
                     return Err(format!("{} is not the length it asks for.", field.title));
                 }
                 // The formats MCP names (7b.35 review finding 5); another is taken as text.
                 if let Some(format) = format.as_deref()
-                    && !in_format(text.trim(), format)
+                    && !in_format(sent, format)
                 {
                     return Err(format!("{} is not {}.", field.title, format_word(format)));
                 }
-                Value::String(if format.is_some() {
-                    text.trim().to_owned()
-                } else {
-                    text.clone()
-                })
+                Value::String(sent.to_owned())
             }
             (
                 FieldKind::Number {
@@ -723,5 +725,25 @@ mod tests {
         }
         let sent = content(&card, &[text("mail", " user@localhost ")]).unwrap();
         assert_eq!(sent["mail"], json!("user@localhost"));
+    }
+
+    /// 7b.35 third round T1: a formatted value's length is counted as it is sent, trimmed.
+    #[test]
+    fn t1_a_formatted_value_is_measured_as_sent() {
+        let card = card(
+            "e1",
+            &asked(
+                json!({"type": "object", "properties": {
+                    "mail": {"type": "string", "format": "email", "minLength": 10}}}),
+                &[],
+            ),
+            5,
+        )
+        .unwrap();
+        assert!(
+            content(&card, &[text("mail", "  a@b.co  ")])
+                .unwrap_err()
+                .contains("length")
+        );
     }
 }
