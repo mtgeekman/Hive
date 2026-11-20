@@ -14,6 +14,7 @@ Hive 0.15.0 adds a menu to the Git button, answers your MCP servers' questions o
 - **A session asks to make a phase active** on a card naming the phase and what is active now; accepted, it is your act, and other active phases stay active. Sessions also name items by their title, never an id you can't see
 - **Hive's tools cost sessions less**: the preview and project servers' instructions are a third of their size; the CLAUDE.md, skill and agent tools are seven in place of eighteen; a page read answers 6,000 characters unless asked for more, and goes on from where it was cut; the console, agent replies and the skills list answer less by default; a screenshot's caption is short; and a session with no model server and no Codex is not given the agent tools. A session still running from before keeps the old tools until it restarts
 - **The Commands menu** draws over a side pane's divider, whose highlight showed through it
+- **The Focus view's Add project picker** matches the header's buttons, in place of a light system control
 
 ---
 

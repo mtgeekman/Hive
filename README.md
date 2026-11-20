@@ -16,7 +16,7 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 
 ### A chat built for long sessions
 
-![A session in the chat: the conversation, a permission card asking to run cargo test, and a right panel with the session's side jobs, tool calls and changed files](.github/assets/chat.png)
+![A session in the chat: the conversation, a permission card asking to run cargo test, and a right panel with the session's side jobs, tool calls and the project's files](.github/assets/chat.png)
 
 - **Permission cards** with Deny, Allow once and Always allow, and **Stop** whenever you need it.
 - **Side jobs** (subagents and skills) listed beside the conversation, each opening to show what it did, also from its row in the conversation; a background shell's output opens from its row.
@@ -61,12 +61,19 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 
 ### A task list for each project
 
+![The Tasks pane beside a session: the active phase as a card with its progress and its items tagged Now, Next and Later, and a planned phase below](.github/assets/tasks.png)
+
 Turn on Task lists in Settings › Features (it's off by default) and each project gets a queue of what is next, in phases and items, in a Tasks pane beside the chat, its open items counted on the header's Tasks button. Each phase is a card with its progress, the active one marked; finished phases stay out of the way until Finished phases shows them. Items are tagged Now, Next or Later and say who added and last changed them, you or a session, with a link to that session. Change, reorder, move, drop or delete anything; deleting a phase that still holds items asks first. A session reads the work in hand and changes the list through its own tools, at once and with no card, and can never delete anything. Only you make a phase active: a session asks on a card, and the phases already active stay so.
+
+### Your project's git, beside the chat
+
+![The git pane beside a session: staged and unstaged changes with their line counts, and the Git button's menu open with Fetch, Pull 1, Push 2 and Commit](.github/assets/git.png)
+
+The Git button in the project's header opens a pane run by your own `git`: the branch (switch or make one), Fetch, Pull and Push with how far behind and ahead you are, your changes to stage and commit, each file's diff, the history, and tags to make and push one at a time. Its arrow opens a quick menu of Fetch, Pull, Push and Commit…, and the terminal's folded dock shows the branch and how much changed.
 
 ### And also
 
 - **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. A tab can run PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have, and a project's command can say which shell it needs. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
-- **A git pane beside the chat**, from the Git button in the project's header, whose arrow also offers Fetch, Pull and Push (with how far behind and ahead you are) and Commit…, run by your own `git`: the branch (switch or make one), Fetch, Pull and Push with how far ahead and behind you are, your changes to stage and commit, each file's diff, the history, and tags to make and push one at a time. The terminal's folded dock shows the branch and how much changed, and opens the pane.
 - **Code Mode sessions**, from Claude Code's experimental mode in a terminal: each script is one row with its description, its code, its output and the tool calls it made. Hive can't resume one itself, so its banner offers Resume in the terminal, with Code Mode on.
 - **Run on a code block** in a reply, including a plain one whose lines are all commands on your PATH: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
 - **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, newest on the left, so you can watch several side by side. Each tab says when the agent started, how long it has run and its model. A subagent a session picks up again with SendMessage shows as running again.
@@ -111,7 +118,7 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 ### Download
 
-Get `Hive-<version>.exe` from [Releases](https://github.com/mtgeekman/Hive/releases) and run it. It is a single portable file with no installer, and it keeps your layout, settings and notes in `%APPDATA%\Hive`. It isn't code-signed yet, so Windows SmartScreen may warn you the first time.
+Get `Hive-<version>.exe` from [Releases](https://github.com/mtgeekman/Hive/releases) and run it. It is a single portable file with no installer, and it keeps your layout, settings, notes and task lists in `%APPDATA%\Hive`. It isn't code-signed yet, so Windows SmartScreen may warn you the first time.
 
 ### Build from source
 
@@ -161,7 +168,7 @@ Hive is a Rust core with a React and TypeScript UI, on [Tauri 2](https://tauri.a
 | Path | What it holds |
 | --- | --- |
 | `crates/hive-protocol` | The CLI's stream-json and control-channel types, Codex's `app-server` messages, and the process driver |
-| `crates/hive-core` | Session index, transcript reader, session engine, layout, settings and notes. Headless, with no Tauri |
+| `crates/hive-core` | Session index, transcript reader, session engine, layout, settings, notes and task lists. Headless, with no Tauri |
 | `crates/hive-platform` | All the Windows-only code: process trees, the taskbar badge, the folder picker |
 | `src-tauri` | The thin shell that turns the core into commands and events |
 | `ui` | The React front end |
