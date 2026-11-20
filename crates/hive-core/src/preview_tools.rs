@@ -297,9 +297,18 @@ pub fn read_answer(read: &Value, selector: Option<&str>, max_chars: u32, offset:
     if let Some(selector) = selector {
         head += &format!("\nPart read: the first element matching {selector}");
     }
-    let mut body = text("text").to_owned();
-    if read["cut"] == true {
-        body += &format!(
+    // The script hands over the text only as far as the read needs it, and its whole length
+    // (7b.35 review finding 6): the run is the whole text, as far as PAGE_TEXT_MAX, then the list.
+    let handed = text("text");
+    let have = handed.chars().count();
+    let whole = read["length"]
+        .as_u64()
+        .map_or(have, |n| n as usize)
+        .max(have);
+    let kept = whole.min(PAGE_TEXT_MAX as usize);
+    let mut tail = String::new();
+    if whole > kept {
+        tail += &format!(
             "\n[the page's text runs past {PAGE_TEXT_MAX} characters; the rest is not read]"
         );
     }
@@ -308,12 +317,18 @@ pub fn read_answer(read: &Value, selector: Option<&str>, max_chars: u32, offset:
         .map(|items| items.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     if items.is_empty() {
-        body += "\n\nNo links, buttons or fields.";
+        tail += "\n\nNo links, buttons or fields.";
     } else {
-        body += "\n\nLinks, buttons and fields (ref, kind, name):\n";
-        body += &items.join("\n");
+        tail += "\n\nLinks, buttons and fields (ref, kind, name):\n";
+        tail += &items.join("\n");
     }
-    let total = body.chars().count();
+    let total = kept + tail.chars().count();
+    // What the script handed over: the text as far as it went, and the rest of the run once the
+    // whole text is there.
+    let mut body: String = handed.chars().take(kept).collect();
+    if have >= kept {
+        body += &tail;
+    }
     let start = offset as usize;
     if start > 0 && start >= total {
         return format!("{head}\n\nNothing past character {offset}: this read ends at {total}.");
@@ -1440,10 +1455,11 @@ mod tests {
             answer.ends_with("Intro\n\nNo links, buttons or fields."),
             "{answer}"
         );
+        // 7b.35 review finding 6: the script says the text's whole length, not a cut flag.
         let mut long = page("a", &[]);
-        long["cut"] = json!(true);
+        long["length"] = json!(PAGE_TEXT_MAX as u64 + 5);
         let answer = read_answer(&long, None, READ_CHARS, 0);
-        assert!(answer.contains("runs past 1000000 characters"), "{answer}");
+        assert!(!answer.contains("runs past"), "not yet: {answer}");
     }
 
     /// 7b.35 sub-phase D: how a point in a screenshot meets the page's CSS pixels is said once, in
@@ -1494,5 +1510,32 @@ mod tests {
 
         assert!(console_answer(None, 50, 500).contains("kept no console lines"));
         assert!(console_answer(Some(&[]), 50, 500).contains("Nothing in the console"));
+    }
+
+    /// 7b.35 review finding 6: the page script hands over only the text a read needs (up to
+    /// offset plus max_chars) and the text's whole length; the answer still counts the whole run
+    /// and says where to go on.
+    #[test]
+    fn rv6_a_read_handed_part_of_the_text_counts_the_whole() {
+        let mut read = page(&"x".repeat(50), &["[1] link \"Home\" -> /"]);
+        read["length"] = json!(1_000);
+        let tail = "\n\nLinks, buttons and fields (ref, kind, name):\n[1] link \"Home\" -> /";
+        let total = 1_000 + tail.chars().count();
+        let answer = read_answer(&read, None, 40, 10);
+        assert!(answer.contains("[from character 10]"), "{answer}");
+        assert!(
+            answer.ends_with(&format!(
+                "[cut at character 50 of {total}: read_page with offset 50 goes on]"
+            )),
+            "{answer}"
+        );
+        assert!(
+            !answer.contains("Home"),
+            "the list comes after the whole text: {answer}"
+        );
+        // Past PAGE_TEXT_MAX the read says so, after the text it was handed.
+        let mut long = page(&"a".repeat(PAGE_TEXT_MAX as usize), &[]);
+        long["length"] = json!(PAGE_TEXT_MAX as u64 + 5);
+        assert!(read_answer(&long, None, 100, PAGE_TEXT_MAX - 1).contains("runs past"));
     }
 }

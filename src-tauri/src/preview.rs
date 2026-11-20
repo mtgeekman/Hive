@@ -1077,13 +1077,11 @@ async fn read_page(
     selector: Option<&str>,
     offset: u32,
 ) -> Result<Outcome, String> {
-    let read = call(
-        webview,
-        hosts,
-        "read",
-        &[json!(preview_tools::PAGE_TEXT_MAX), json!(selector)],
-    )
-    .await?;
+    // As far into the text as this read goes, and no further (7b.35 review finding 6).
+    let needed = offset
+        .saturating_add(max_chars)
+        .min(preview_tools::PAGE_TEXT_MAX);
+    let read = call(webview, hosts, "read", &[json!(needed), json!(selector)]).await?;
     if let Some(error) = read.get("error").and_then(Value::as_str) {
         return Ok(Outcome::Error(error.to_owned()));
     }
@@ -1101,16 +1099,27 @@ async fn acted(webview: &Webview, hosts: &Hosts, answer: Value) -> Result<Outcom
         return Ok(outcome);
     };
     tokio::time::sleep(AFTER_ACT).await;
-    Ok(Outcome::Text(
-        match call(webview, hosts, "where", &[]).await {
-            Ok(here) => format!(
-                "{text}\nNow at {} (title: {})",
-                here["url"].as_str().unwrap_or_default(),
-                here["title"]
-            ),
-            Err(_) => format!("{text}\nThe page is changing; read_page shows where it lands."),
-        },
-    ))
+    // A page that went where the session may not act is said so (7b.35 review finding 9).
+    let refused = refused_at(webview.url().ok().as_ref(), hosts);
+    let here = match refused {
+        Some(_) => None,
+        None => call(webview, hosts, "where", &[]).await.ok(),
+    };
+    Ok(Outcome::Text(after_act(&text, refused, here.as_ref())))
+}
+
+/// What a click or a typing answers, then where the page is: on a host the session may not act
+/// on (`refused`), there (`here`), or still moving.
+fn after_act(text: &str, refused: Option<String>, here: Option<&Value>) -> String {
+    match (refused, here) {
+        (Some(host), _) => format!("{text}\nThe page went to {host}: {}", blocked(&host)),
+        (None, Some(here)) => format!(
+            "{text}\nNow at {} (title: {})",
+            here["url"].as_str().unwrap_or_default(),
+            here["title"]
+        ),
+        (None, None) => format!("{text}\nThe page is changing; read_page shows where it lands."),
+    }
 }
 
 /// The page's kept console lines, the last `lines` of them each cut to `line_chars`
@@ -1378,5 +1387,21 @@ mod tests {
         );
         let shown = made_at(at, true);
         assert_eq!((shown.x, shown.y, shown.width), (600.0, 80.0, 400.0));
+    }
+
+    /// 7b.35 review finding 9: a click that took the page to a host the session may not act on
+    /// says so, not that the page is changing.
+    #[test]
+    fn rv9_a_click_that_lands_where_the_session_may_not_act_says_so() {
+        let refused = after_act("Clicked a \"Sign in\"", Some("claude.ai".into()), None);
+        assert!(refused.contains("closed to the preview tools"), "{refused}");
+        let moving = after_act("Clicked a \"Next\"", None, None);
+        assert!(moving.contains("The page is changing"), "{moving}");
+        let here = json!({"url": "http://localhost:5173/next", "title": "Next"});
+        let at = after_act("Clicked a \"Next\"", None, Some(&here));
+        assert!(
+            at.ends_with("Now at http://localhost:5173/next (title: \"Next\")"),
+            "{at}"
+        );
     }
 }

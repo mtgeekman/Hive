@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import source from "../../src-tauri/src/preview_page.js?raw";
 
-type Read = { url: string; title: string; text: string; cut: boolean; items: string[]; error?: string };
+type Read = { url: string; title: string; text: string; length: number; items: string[]; error?: string };
 type Page = {
   read(max: number, selector?: string | null): Read;
   find(t: { ref?: number; selector?: string }): Element;
@@ -68,5 +68,22 @@ describe("read_page in the page", () => {
   test("a selector that matches nothing, or is not one, says so", () => {
     expect(script().read(1_000_000, "#gone").error).toBe("nothing matches #gone");
     expect(script().read(1_000_000, "[[").error).toBe("not a CSS selector: [[");
+  });
+
+  test("review finding 3: a ref whose element left the page is let go, and says it is gone", () => {
+    const page = script();
+    page.read(1_000_000, null);
+    document.body.innerHTML = `<main><button>Fresh</button></main>`;
+    const read = page.read(1_000_000, null);
+    expect(read.items).toEqual(['[5] button "Fresh"']);
+    const kept = (window as unknown as { __hiveRefs: (Element | null)[] }).__hiveRefs;
+    expect(kept.filter((e) => e !== null)).toHaveLength(1);
+    expect(() => page.find({ ref: 1 })).toThrow("ref 1 is gone");
+  });
+
+  test("review finding 6: a read hands over no more text than asked, and the text's whole length", () => {
+    const read = script().read(4, null);
+    expect(read.text).toHaveLength(4);
+    expect(read.length).toBeGreaterThan(4);
   });
 });

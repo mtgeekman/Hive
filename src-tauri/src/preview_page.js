@@ -160,11 +160,16 @@
       }
       if (!root) return { error: "nothing matches " + selector };
     }
+    // A ref's number by its element, held weakly, and its element by number; one that left the
+    // page is let go, its number never reused (7b.35 review finding 3).
     const refs = (window.__hiveRefs = window.__hiveRefs || []);
+    const known = (window.__hiveRefOf = window.__hiveRefOf || new WeakMap());
+    for (let i = 0; i < refs.length; i++) if (refs[i] && !refs[i].isConnected) refs[i] = null;
     const refOf = (el) => {
-      const at = refs.indexOf(el);
-      if (at >= 0) return at + 1;
+      const at = known.get(el);
+      if (at !== undefined && refs[at - 1] === el) return at;
       refs.push(el);
+      known.set(el, refs.length);
       return refs.length;
     };
     const items = [];
@@ -194,10 +199,10 @@
       if (el.disabled) line += " (disabled)";
       items.push(line);
     }
-    let text = (root ? root.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
-    const cut = text.length > max;
-    if (cut) text = text.slice(0, max);
-    return { url: location.href, title: document.title, text, cut, items };
+    // Only as much text as the read needs goes back, with the whole text's length (review
+    // finding 6): core counts the run from it.
+    const text = (root ? root.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
+    return { url: location.href, title: document.title, text: text.slice(0, max), length: text.length, items };
   },
 
   /** A click, as a pointer's: down, up, then the element's own click. */
