@@ -71,6 +71,8 @@ const liveWith = (session: string, cards: string[], revision = 1): LiveState =>
     remote: null,
     sites: [],
     proposals: cards.map((requestId) => ({ requestId, project: P, change: { kind: "notes", before: "", after: "" }, summary: null, sinceMs: 0 })),
+    elicitations: [],
+    agentCards: [],
   }) as unknown as LiveState;
 
 describe("the Typed mark goes with its line (item 249)", () => {

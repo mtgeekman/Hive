@@ -19,7 +19,7 @@ const job = (id: string, state: string, kind = "agent", started: string | null =
 const summary = (live: SessionSummary["live"]): SessionSummary => ({ id: "s", title: null, lastPrompt: null, modifiedMs: 0, live });
 
 const liveState = (patch: Partial<LiveState>): LiveState =>
-  ({ cards: [], sites: [], proposals: [], elicitations: [], turn: { kind: "idle" }, process: { kind: "asleep" }, ...patch }) as unknown as LiveState;
+  ({ cards: [], sites: [], proposals: [], elicitations: [], agentCards: [], turn: { kind: "idle" }, process: { kind: "asleep" }, ...patch }) as unknown as LiveState;
 
 describe("the field", () => {
   test("rows of four and three, as core's", () => {
