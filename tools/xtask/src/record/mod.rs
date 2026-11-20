@@ -52,6 +52,8 @@ const PROBE_MEMORY: &str = "This project is a sandbox for Hive's recordings.
 
 /// The slow stand-in MCP server p26 starts from the sandbox (`node hive-slow-mcp.mjs`).
 const SLOW_MCP: &str = include_str!("../../../probes/assets/hive-slow-mcp.mjs");
+/// Probe p54's server (7b.35): a tool that asks the user through MCP elicitation.
+const ASK_MCP: &str = include_str!("../../../probes/assets/hive-ask-mcp.mjs");
 
 pub struct Args {
     pub repo: PathBuf,
@@ -588,6 +590,8 @@ pub(crate) fn prepare_sandbox(sandbox: &Path) -> Result<(), String> {
     fs::write(&path, FORK_SKILL).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     let path = sandbox.join("hive-slow-mcp.mjs");
     fs::write(&path, SLOW_MCP).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let path = sandbox.join("hive-ask-mcp.mjs");
+    fs::write(&path, ASK_MCP).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     // A memory file only p42 loads, by `--add-dir`: the other probes' sessions never see it.
     let memory = sandbox.join("probe-memory");
     fs::create_dir_all(&memory).map_err(|e| format!("cannot create {}: {e}", memory.display()))?;
@@ -1163,8 +1167,9 @@ mod tests {
     fn probe_selection_and_the_whole_folder_rule() {
         let dir = repo().join("tools/probes");
         let all = select_probes(&dir, None).unwrap();
-        // 45 since 7b.31's p51 and p52, recorded on a local server; 46 with 7b.32's p53, on Fable.
-        assert_eq!(all.len(), 46);
+        // 45 since 7b.31's p51 and p52, recorded on a local server; 46 with 7b.32's p53, on Fable;
+        // 47 with 7b.35's p54, an MCP server's elicitation.
+        assert_eq!(all.len(), 47);
         // The newest tested version is recorded with every probe; an older one may lack the
         // probes added after it (2.1.296 has none from p27 on).
         let newest = hive_protocol::TESTED.iter().max().unwrap();

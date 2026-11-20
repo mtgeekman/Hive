@@ -1346,6 +1346,11 @@ sites: Array<SiteCard>,
  */
 proposals: Array<ProposalCard>, 
 /**
+ * Questions the user's MCP servers asked through the CLI (MCP elicitation, 7b.35), waiting
+ * for the user's answer on a card.
+ */
+elicitations: Array<ElicitationCard>, 
+/**
  * Agents the session asked to start on another model, waiting on the user's card (item 264).
  */
 agentCards: Array<AgentCard>, 
@@ -1434,6 +1439,36 @@ project: string, change: Proposed,
 summary: string | null, sinceMs: number, };
 
 export type Proposed = { "kind": "notes", before: string, after: string, } | { "kind": "link", before: string | null, after: string | null, } | { "kind": "repo", before: string | null, after: string | null, } | { "kind": "command", name: string, before: ProjectCommand | null, after: ProjectCommand | null, } | { "kind": "claudeMd", file: ClaudeMdKind, whole: boolean, what: string, before: string, after: string, start: number, } | { "kind": "skill", file: SkillFile, whole: boolean, what: string, before: string, after: string, start: number, } | { "kind": "agent", file: AgentFile, new: boolean, before: string, after: string, } | { "kind": "phase", phase: string, name: string, open: number, active: Array<string>, };
+
+export type ElicitationCard = { requestId: string, 
+/**
+ * The MCP server that asks, by the name the user gave it.
+ */
+server: string, 
+/**
+ * What it says, as it wrote it.
+ */
+message: string, fields: Array<ElicitField>, sinceMs: number, };
+
+export type ElicitField = { 
+/**
+ * The property's name, which keys its value in the answer.
+ */
+name: string, 
+/**
+ * What the server calls it; the name when it says nothing.
+ */
+title: string, description: string | null, required: boolean, kind: FieldKind, };
+
+export type FieldKind = { "kind": "text", format: string | null, minLength: number | null, maxLength: number | null, default: string | null, } | { "kind": "number", integer: boolean, minimum: number | null, maximum: number | null, default: number | null, } | { "kind": "boolean", default: boolean | null, } | { "kind": "choice", options: Array<ChoiceOption>, default: string | null, } | { "kind": "choices", options: Array<ChoiceOption>, minItems: number | null, maxItems: number | null, default: Array<string>, };
+
+export type ChoiceOption = { value: string, label: string, };
+
+export type ElicitReply = { "kind": "accept", values: Array<FieldValue>, } | { "kind": "decline" } | { "kind": "cancel" };
+
+export type FieldValue = { name: string, value: ElicitValue, };
+
+export type ElicitValue = { "kind": "text", "value": string } | { "kind": "number", "value": number } | { "kind": "boolean", "value": boolean } | { "kind": "choices", "value": Array<string> };
 
 export type Question = { 
 /**

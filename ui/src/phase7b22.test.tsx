@@ -213,7 +213,7 @@ describe("item 211: spend limits for a login with no plan bars", () => {
       refused: { kind: "unknown" } as never,
       info: null,
       sites: [],
-      proposals: [],
+      proposals: [], elicitations: [],
     };
     act(() => fake.live.emitState(refused));
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "go on" } });
@@ -626,7 +626,7 @@ describe("item 222: a delta shows once, whichever comes first, it or the state",
       refused: null,
       info: null,
       sites: [],
-      proposals: [],
+      proposals: [], elicitations: [],
     };
   }
   const shown = () => useHive.getState().overlays[SESSION]?.blocks[0]?.text;

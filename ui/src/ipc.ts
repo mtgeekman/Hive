@@ -50,6 +50,7 @@ import type {
   UserMessage,
   Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, FileShown, FolderList, ProjectSpends, UsageGoal, PeriodSpend, SpendLimits,
   ToolDetail,
+  ElicitReply,
 } from "./generated/core";
 
 /**
@@ -352,6 +353,8 @@ export interface Ipc {
    * when the notes changed since the session proposed it. A change arrives as `onNotes`.
    */
   answerProposal(session: string, requestId: string, accept: boolean): Promise<void>;
+  /** The user's answer to an MCP server's question (7b.35). */
+  answerElicitation(session: string, requestId: string, reply: ElicitReply): Promise<void>;
   /** A project's notes changed as the user accepted a session's proposal (Phase 7b.7). */
   onNotes(handler: (change: NotesChanged) => void): Promise<Unsubscribe>;
   /** A session's task tool changed a project's list (7b.33). */
@@ -614,6 +617,7 @@ export const tauriIpc: Ipc = {
   answerAgent: (session, requestId, answer) => invoke("answer_agent", { session, requestId, answer }),
   setAgentSession: (session, on) => invoke("set_agent_session", { session, on }),
   answerProposal: (session, requestId, accept) => invoke("answer_proposal", { session, requestId, accept }),
+  answerElicitation: (session, requestId, reply) => invoke("answer_elicitation", { session, requestId, reply }),
   onNotes: (handler) => subscribe("notes-changed", handler),
   onTasks: (handler) => subscribe("tasks-changed", handler),
   onClaudeMdEdit: (handler) => subscribe("claude-md-edit", handler),

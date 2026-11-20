@@ -363,6 +363,17 @@ impl Owner {
                 self.editors = Some(editors);
                 Ok(())
             }
+            Command::AnswerElicitation {
+                session,
+                request_id,
+                reply,
+            } => {
+                let effects = self
+                    .hosting(&session)?
+                    .answer_elicitation(&request_id, reply)?;
+                self.apply(&session, effects);
+                Ok(())
+            }
             Command::AnswerProposal {
                 session,
                 request_id,

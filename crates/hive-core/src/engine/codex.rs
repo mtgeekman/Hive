@@ -256,6 +256,9 @@ impl CodexSession {
             AnswerBody::Permission(_) => {
                 return Err("A permission answer reached a Codex tool call.".into());
             }
+            AnswerBody::Elicitation(_) => {
+                return Err("An elicitation answer reached a Codex tool call.".into());
+            }
         };
         Ok(Some(Outbound::Answer {
             id: call.id,

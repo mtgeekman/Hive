@@ -93,7 +93,7 @@ function working(session: string, sinceMs: number): LiveState {
     refused: null,
     info: null,
     sites: [],
-    proposals: [],
+    proposals: [], elicitations: [],
   };
 }
 

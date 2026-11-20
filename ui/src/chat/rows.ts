@@ -14,6 +14,7 @@ import type {
   SentPrompt,
   SiteCard,
   AgentCard,
+  ElicitationCard,
 } from "../generated/core";
 import { onTheirWay, unlanded } from "./live";
 
@@ -25,6 +26,7 @@ export type Row =
   | { kind: "card"; id: string; card: PermissionCard }
   | { kind: "site"; id: string; card: SiteCard }
   | { kind: "proposal"; id: string; card: ProposalCard }
+  | { kind: "elicitation"; id: string; card: ElicitationCard }
   | { kind: "agent"; id: string; card: AgentCard };
 
 /** The rows a live session adds below its transcript's, each gone once its line is read. */
@@ -35,6 +37,7 @@ export function liveRows(live: LiveState | undefined, overlay: Overlay | null | 
   for (const card of live?.cards ?? []) out.push({ kind: "card", id: `card:${card.requestId}`, card });
   for (const card of live?.sites ?? []) out.push({ kind: "site", id: `site:${card.requestId}`, card });
   for (const card of live?.proposals ?? []) out.push({ kind: "proposal", id: `proposal:${card.requestId}`, card });
+  for (const card of live?.elicitations ?? []) out.push({ kind: "elicitation", id: `elicitation:${card.requestId}`, card });
   for (const card of live?.agentCards ?? []) out.push({ kind: "agent", id: `agent:${card.requestId}`, card });
   return out;
 }

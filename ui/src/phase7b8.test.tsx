@@ -381,7 +381,7 @@ describe("item 46 and 47 in the chat: the tab's right-click menu", () => {
     const waiting = {
       session: "cinder-s2", revision: 1, process: { kind: "live", pid: 1 }, turn: { kind: "idle" }, model: null,
       mode: null, effort: null, decisions: [], sent: [], spendUsd: 0, turns: 0, jobs: [], overlay: null,
-      notice: null, refused: null, info: null, sites: [], proposals: [],
+      notice: null, refused: null, info: null, sites: [], proposals: [], elicitations: [],
       cards: [{ requestId: "r1" }],
     } as unknown as LiveState;
     act(() => useHive.setState({ live: { ...useHive.getState().live, "cinder-s2": waiting } }));

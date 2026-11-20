@@ -72,6 +72,7 @@ import {
   type SpendLimits,
   type TaskList,
   type UserChange,
+  type ElicitReply,
 } from "./generated/core";
 import { openItems } from "./tasks/lists";
 import { type FocusSet, setKey } from "./focus/sets";
@@ -803,6 +804,8 @@ export type HiveStore = {
   setAgentSession(session: string, on: boolean): Promise<void>;
   /** The user's Accept or Decline on a proposal to change the project's notes (Phase 7b.7). */
   answerProposal(session: string, requestId: string, accept: boolean): void;
+  /** Answers an MCP server's question (7b.35); a form core refuses shows why, as any command's refusal does. */
+  answerElicitation(session: string, requestId: string, reply: ElicitReply): void;
   /** Lets a session's preview open any host but a closed site, or takes it back (the right panel's Stop). */
   setOpenSite(session: string, open: boolean): Promise<void>;
   /** Folds or unfolds part of the chat's right panel in a project, kept per project (Phase 7b.7). */
@@ -3057,6 +3060,9 @@ export const useHive = create<HiveStore>()((set, get) => {
       const others = (get().settings?.agentSessions ?? []).filter((s) => s !== session);
       pick({ agentSessions: on ? [...others, session].sort() : others });
       await kept(["agentSessions"], () => ipc().setAgentSession(session, on));
+    },
+    answerElicitation(session, requestId, reply) {
+      engineCommand(() => ipc().answerElicitation(session, requestId, reply));
     },
     answerProposal(session, requestId, accept) {
       // A refusal (the notes changed since the proposal) shows as any engine command's does.

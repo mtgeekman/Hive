@@ -112,6 +112,19 @@ pub fn request_from(msg: &Value) -> Option<Request> {
     })
 }
 
+/// The answer a recorded `control_response` in line gave to an MCP server's question (p54).
+pub fn elicit_answer_from(msg: &Value) -> hive_protocol::ElicitAnswer {
+    let said = &msg["response"]["response"];
+    match said["action"].as_str() {
+        Some("accept") => hive_protocol::ElicitAnswer::Accept(
+            said["content"].as_object().cloned().unwrap_or_default(),
+        ),
+        Some("cancel") => hive_protocol::ElicitAnswer::Cancel,
+        Some("decline") => hive_protocol::ElicitAnswer::Decline,
+        other => panic!("an unrecorded elicitation answer {other:?}"),
+    }
+}
+
 /// The permission answer a recorded `control_response` in line gave to `request`.
 pub fn answer_from(msg: &Value, request: &CliRequest) -> PermissionAnswer {
     let CliRequestKind::CanUseTool(permission) = &request.kind else {

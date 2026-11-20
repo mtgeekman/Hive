@@ -16,6 +16,7 @@ import type {
   SessionPage,
   ProposalCard,
   Proposed,
+  ElicitationCard,
   SiteAnswer,
   SiteCard,
   Target,
@@ -78,6 +79,12 @@ export type FakeLive = {
   propose(session: string, project: string, change: Proposed): ProposalCard;
   /** Takes a proposal card the user answered, as the engine does; throws when it is gone. */
   takeProposal(session: string, requestId: string): ProposalCard;
+  /** An MCP server's question to the user, on a card (7b.35). */
+  elicit(session: string, card: Omit<ElicitationCard, "requestId" | "sinceMs">): ElicitationCard;
+  /** The card asked under `requestId`, if it still is. */
+  elicitation(session: string, requestId: string): ElicitationCard | undefined;
+  /** The answered question's card, taken; refused when none is asked under `requestId`. */
+  takeElicitation(session: string, requestId: string): ElicitationCard;
   /** Sessions live in another window, by id. */
   elsewhere: Set<string>;
   /** Whether live status is unknown. */
@@ -209,7 +216,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       refused: null,
       info: null,
       sites: [],
-      proposals: [],
+      proposals: [], elicitations: [],
     };
   }
 
@@ -634,6 +641,27 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       const card = current.proposals.find((p) => p.requestId === requestId);
       if (!card) throw "That proposal was already answered or withdrawn.";
       current.proposals = current.proposals.filter((p) => p !== card);
+      emit(session);
+      return card;
+    },
+
+    elicit(session, asked) {
+      const current = state(session);
+      const card: ElicitationCard = { ...asked, requestId: `elicit-${++serial}`, sinceMs: options.now - 5_000 };
+      current.elicitations.push(card);
+      emit(session);
+      return card;
+    },
+
+    elicitation(session, requestId) {
+      return state(session).elicitations.find((c) => c.requestId === requestId);
+    },
+
+    takeElicitation(session, requestId) {
+      const current = state(session);
+      const card = current.elicitations.find((c) => c.requestId === requestId);
+      if (!card) throw "That question is no longer asked.";
+      current.elicitations = current.elicitations.filter((c) => c !== card);
       emit(session);
       return card;
     },

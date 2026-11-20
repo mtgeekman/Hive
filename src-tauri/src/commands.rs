@@ -1269,6 +1269,20 @@ pub async fn answer_proposal(
         .await
 }
 
+/// The user's answer to an MCP server's question on its card (7b.35): an accepted form is
+/// checked in core first, and a refusal says what to put right.
+#[tauri::command]
+pub async fn answer_elicitation(
+    hive: Hold<'_>,
+    session: String,
+    request_id: String,
+    reply: hive_core::elicit::ElicitReply,
+) -> Result<(), String> {
+    hive.engine()
+        .answer_elicitation(&session, &request_id, reply)
+        .await
+}
+
 /// Sets a project's pinned session tabs, the whole list in the strip's order (Phase 7b.8,
 /// item 46).
 #[tauri::command]

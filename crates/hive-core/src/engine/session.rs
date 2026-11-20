@@ -712,6 +712,9 @@ impl LiveSession {
                 // modeled on p44's permission cancel; no recording holds one).
                 self.state.sites.retain(|c| c.request_id != request_id);
                 self.state.proposals.retain(|c| c.request_id != request_id);
+                self.state
+                    .elicitations
+                    .retain(|c| c.request_id != request_id);
                 self.site_waiting.remove(&request_id);
                 self.leave_checks.remove(&request_id);
                 self.proposing.remove(&request_id);
@@ -805,6 +808,8 @@ impl LiveSession {
             self.leave_checks.clear();
             self.state.proposals.clear();
             self.proposing.clear();
+            // An MCP server's question names no agent either (7b.35).
+            self.state.elicitations.clear();
         }
         for sent in &self.state.sent {
             self.sent_until
@@ -1016,6 +1021,28 @@ impl LiveSession {
                     questions,
                 });
                 self.waiting.insert(request.request_id.clone(), request);
+            }
+            // An MCP server's question to the user (7b.35, probe p54): a card with its form; a
+            // mode Hive shows no card for is declined at once, and said.
+            CliRequestKind::Elicitation(asked) => {
+                match crate::elicit::card(&request.request_id, asked, now_ms()) {
+                    Some(card) => self.state.elicitations.push(card),
+                    None => {
+                        self.state.notice = Some(format!(
+                            "The MCP server {} asked something Hive shows no card for ({} \
+                             mode); Hive declined it.",
+                            asked.server,
+                            asked.mode.as_deref().unwrap_or("no")
+                        ));
+                        self.changed = true;
+                        return vec![Effect::Send(Outbound::Answer(
+                            hive_protocol::Answer::elicitation(
+                                &request.request_id,
+                                hive_protocol::ElicitAnswer::Decline,
+                            ),
+                        ))];
+                    }
+                }
             }
             // The driver already answered these with an error; say so, never silently.
             CliRequestKind::Unsupported { subtype, .. }
@@ -1463,6 +1490,35 @@ impl LiveSession {
             data: &data,
         };
         crate::agents::run(&scope, call)
+    }
+
+    /// The user's answer to an MCP server's question (7b.35): an accepted form is checked against
+    /// the card first, and a refused one leaves the card for the user to put right.
+    pub fn answer_elicitation(
+        &mut self,
+        request_id: &str,
+        reply: crate::elicit::ElicitReply,
+    ) -> Result<Vec<Effect>, String> {
+        let card = self
+            .state
+            .elicitations
+            .iter()
+            .find(|c| c.request_id == request_id)
+            .ok_or("That question is no longer asked.")?;
+        let answer = match reply {
+            crate::elicit::ElicitReply::Accept { values } => {
+                hive_protocol::ElicitAnswer::Accept(crate::elicit::content(card, &values)?)
+            }
+            crate::elicit::ElicitReply::Decline => hive_protocol::ElicitAnswer::Decline,
+            crate::elicit::ElicitReply::Cancel => hive_protocol::ElicitAnswer::Cancel,
+        };
+        self.state
+            .elicitations
+            .retain(|c| c.request_id != request_id);
+        self.changed = true;
+        Ok(vec![Effect::Send(Outbound::Answer(
+            hive_protocol::Answer::elicitation(request_id, answer),
+        ))])
     }
 
     /// Settles a session's ask to make a phase active (7b.35): accepted, the user's own act on the
@@ -2152,6 +2208,7 @@ impl LiveSession {
         self.allowed_hosts.clear();
         self.state.proposals.clear();
         self.proposing.clear();
+        self.state.elicitations.clear();
         self.background.clear();
         self.requests.drain();
         self.asked.clear();

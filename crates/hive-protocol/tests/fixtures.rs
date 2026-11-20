@@ -87,6 +87,8 @@ fn recorded_permission_requests_are_read_whole() {
                 CliRequestKind::CanUseTool(permission) => permission,
                 // p36's and p37's host tool servers, read in mcp_messages_are_read_whole.
                 CliRequestKind::McpMessage { .. } => continue,
+                // p54's MCP server's question, read in elicitations_are_read_whole.
+                CliRequestKind::Elicitation(_) => continue,
                 other => panic!("{}: {other:?}", row.probe),
             };
             assert!(permission.tool_use_id.is_some(), "{}", row.probe);
@@ -170,6 +172,30 @@ fn mcp_messages_are_read_whole() {
     );
 }
 
+/// p54 (2.1.325, 7b.35): each MCP server's question the CLI handed over is read whole: the server
+/// that asks, its message, the form mode, the schema and the order of its fields.
+#[test]
+fn elicitations_are_read_whole() {
+    let mut asked = 0;
+    for dir in fixture_dirs() {
+        for row in rows(&dir).iter().filter(|r| r.dir == "out") {
+            let Event::ControlRequest(request) = parse(&row.msg.to_string()) else {
+                continue;
+            };
+            let CliRequestKind::Elicitation(elicit) = &request.kind else {
+                continue;
+            };
+            assert_eq!(elicit.server, "hive-ask", "{}", row.probe);
+            assert_eq!(elicit.mode.as_deref(), Some("form"));
+            assert!(!elicit.message.is_empty());
+            assert_eq!(elicit.property_order, ["colour", "note", "loud"]);
+            assert_eq!(elicit.requested_schema["required"], json!(["colour"]));
+            asked += 1;
+        }
+    }
+    assert_eq!(asked, 2, "p54 asked twice: one accepted, one declined");
+}
+
 /// What Hive's encoder writes for the message a recorded in line carried, with the recorded
 /// request id. `None` for the one deliberately unsupported request p03 sends.
 fn rebuild(row: &Row, permission: Option<&CliRequest>) -> Option<Outbound> {
@@ -186,6 +212,11 @@ fn rebuild(row: &Row, permission: Option<&CliRequest>) -> Option<Outbound> {
                 CliRequestKind::McpMessage { .. } => Outbound::Answer(Answer::mcp(
                     &cli_request.request_id,
                     msg["response"]["response"]["mcp_response"].clone(),
+                )),
+                // An MCP server's question gets its recorded answer (p54, 7b.35).
+                CliRequestKind::Elicitation(_) => Outbound::Answer(Answer::elicitation(
+                    &cli_request.request_id,
+                    common::elicit_answer_from(msg),
                 )),
                 _ => Outbound::Answer(Answer::permission(
                     cli_request,

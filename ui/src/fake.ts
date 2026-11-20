@@ -8,6 +8,7 @@ import { setKey } from "./focus/sets";
 import { MODES } from "./chat/live";
 import type {
   CallRecord,
+  ElicitReply,
   CodexModels,
   ModelChoice,
   GitCommit,
@@ -105,6 +106,8 @@ export type FakeOptions = {
 };
 
 export type Fake = Ipc & {
+  /** Every answer to an MCP server's question, as the card sent it (7b.35). */
+  elicitReplies: ElicitReply[];
   calls: string[];
   /** What `codexModels` answers (7b.29): the list, or the reason it could not be read. */
   codex: CodexModels | { failed: string };
@@ -777,6 +780,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     projectFiles: {},
     calls,
+    elicitReplies: [],
     live,
     state: sampleOverview(now, options.projects ?? 20),
     settingsState: {
@@ -1612,6 +1616,17 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`dismissNotice ${notice}`);
       if (fake.state.layoutNotice === notice) fake.state = { ...fake.state, layoutNotice: null };
       return served();
+    },
+    async answerElicitation(session, requestId, reply) {
+      fake.calls.push(`answerElicitation ${session} ${requestId} ${reply.kind}`);
+      fake.elicitReplies.push(reply);
+      // As core: a required field left empty is refused, and the card stays.
+      if (reply.kind === "accept") {
+        const card = fake.live.elicitation(session, requestId);
+        const missing = card?.fields.find((f) => f.required && !reply.values.some((v) => v.name === f.name && !(v.value.kind === "text" && v.value.value.trim() === "")));
+        if (missing) throw `${missing.title} must be filled in.`;
+      }
+      fake.live.takeElicitation(session, requestId);
     },
     async answerProposal(session, requestId, accept) {
       fake.calls.push(`answerProposal ${session} ${requestId} ${accept}`);

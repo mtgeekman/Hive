@@ -526,6 +526,10 @@ pub enum CliRequestKind {
     /// `initialize`; probe p36, 2.1.311): the MCP handshake, `tools/list`, `tools/call`. Answered
     /// with [`AnswerBody::Mcp`], a notification too: the CLI waits for every answer.
     McpMessage { server: String, message: Value },
+    /// An MCP server's question to the user (MCP elicitation, probe p54, 2.1.325): one of the
+    /// user's servers asked the CLI, which hands it to Hive. Answered with
+    /// [`AnswerBody::Elicitation`]. Boxed, as [`CliRequestKind::CanUseTool`] is.
+    Elicitation(Box<ElicitationRequest>),
     /// A subtype Hive does not handle. The driver answers it with an error itself, as the
     /// CLI does for subtypes it does not know.
     Unsupported { subtype: String, raw: Value },
@@ -545,6 +549,14 @@ impl CliRequest {
         let subtype = request.get("subtype")?.as_str()?.to_owned();
         let kind = match subtype.as_str() {
             "can_use_tool" => match typed(request, |p| CliRequestKind::CanUseTool(Box::new(p))) {
+                Ok(kind) => kind,
+                Err(error) => CliRequestKind::Malformed {
+                    subtype,
+                    error,
+                    raw: value.clone(),
+                },
+            },
+            "elicitation" => match typed(request, |e| CliRequestKind::Elicitation(Box::new(e))) {
                 Ok(kind) => kind,
                 Err(error) => CliRequestKind::Malformed {
                     subtype,
@@ -578,7 +590,9 @@ impl CliRequest {
     /// itself); `None` for a request the owner answers.
     pub fn automatic_answer(&self) -> Option<Answer> {
         let message = match &self.kind {
-            CliRequestKind::CanUseTool(_) | CliRequestKind::McpMessage { .. } => return None,
+            CliRequestKind::CanUseTool(_)
+            | CliRequestKind::McpMessage { .. }
+            | CliRequestKind::Elicitation(_) => return None,
             CliRequestKind::Unsupported { subtype, .. } => {
                 format!("Unsupported control request subtype: {subtype} (Hive)")
             }
@@ -595,8 +609,51 @@ impl CliRequest {
     pub(crate) fn is_known(&self) -> bool {
         matches!(
             self.kind,
-            CliRequestKind::CanUseTool(_) | CliRequestKind::McpMessage { .. }
+            CliRequestKind::CanUseTool(_)
+                | CliRequestKind::McpMessage { .. }
+                | CliRequestKind::Elicitation(_)
         )
+    }
+}
+
+/// An `elicitation` request (probe p54, 2.1.325): which server asks, what it says, and the form it
+/// wants filled. `mode` was `form` in every recording; MCP also names `url`, which asks the user to
+/// open an address, and Hive shows no card for it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ElicitationRequest {
+    #[serde(rename = "mcp_server_name")]
+    pub server: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// A JSON Schema object of flat properties (strings, numbers, booleans, choices), as MCP
+    /// restricts it; read into fields by the engine.
+    #[serde(default)]
+    pub requested_schema: Value,
+    /// The properties in the order the server listed them.
+    #[serde(default, deserialize_with = "crate::json::null_as_default")]
+    pub property_order: Vec<String>,
+}
+
+/// The user's answer to an elicitation, as MCP's `ElicitResult` has it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElicitAnswer {
+    /// The form, filled: an object of the properties' values.
+    Accept(serde_json::Map<String, Value>),
+    /// The user said no.
+    Decline,
+    /// The user dismissed it without saying.
+    Cancel,
+}
+
+impl ElicitAnswer {
+    fn body(&self) -> Value {
+        match self {
+            ElicitAnswer::Accept(content) => json!({"action": "accept", "content": content}),
+            ElicitAnswer::Decline => json!({"action": "decline"}),
+            ElicitAnswer::Cancel => json!({"action": "cancel"}),
+        }
     }
 }
 
@@ -786,6 +843,8 @@ pub enum AnswerBody {
     Permission(PermissionAnswer),
     /// A host tool server's JSON-RPC reply to an `mcp_message`, sent as `mcp_response`.
     Mcp(Value),
+    /// The user's answer to an `elicitation` (7b.35, probe p54).
+    Elicitation(ElicitAnswer),
     Error(String),
 }
 
@@ -794,6 +853,14 @@ impl Answer {
         Self {
             request_id: request.request_id.clone(),
             body: AnswerBody::Permission(answer),
+        }
+    }
+
+    /// The user's answer to the `elicitation` request `request_id`.
+    pub fn elicitation(request_id: &str, answer: ElicitAnswer) -> Self {
+        Self {
+            request_id: request_id.to_owned(),
+            body: AnswerBody::Elicitation(answer),
         }
     }
 
@@ -816,6 +883,11 @@ impl Answer {
                 "subtype": "success",
                 "request_id": self.request_id,
                 "response": {"mcp_response": reply},
+            }),
+            AnswerBody::Elicitation(answer) => json!({
+                "subtype": "success",
+                "request_id": self.request_id,
+                "response": answer.body(),
             }),
             AnswerBody::Error(message) => json!({
                 "subtype": "error",
@@ -1022,11 +1094,63 @@ mod tests {
         );
     }
 
+    /// Probe p54 (2.1.325): an MCP server's question, as the CLI hands it over, and the answers
+    /// the recording showed the server receiving.
+    #[test]
+    fn an_elicitation_is_read_and_answered_as_p54_recorded() {
+        let asked = parse(
+            &json!({"type": "control_request", "request_id": "e1", "request": {
+                "subtype": "elicitation", "mcp_server_name": "hive-ask",
+                "message": "Which colour should the probe use?", "mode": "form",
+                "requested_schema": {"type": "object", "properties": {
+                    "colour": {"type": "string", "enum": ["red", "green"]}}, "required": ["colour"]},
+                "property_order": ["colour"]}})
+            .to_string(),
+        );
+        let Event::ControlRequest(request) = asked else {
+            panic!()
+        };
+        assert!(request.is_known());
+        assert_eq!(request.automatic_answer(), None);
+        let CliRequestKind::Elicitation(asked) = &request.kind else {
+            panic!("{:?}", request.kind)
+        };
+        assert_eq!(asked.server, "hive-ask");
+        assert_eq!(asked.mode.as_deref(), Some("form"));
+        assert_eq!(asked.property_order, ["colour"]);
+        assert_eq!(asked.requested_schema["required"], json!(["colour"]));
+        let mut content = serde_json::Map::new();
+        content.insert("colour".into(), json!("green"));
+        assert_eq!(
+            Answer::elicitation("e1", ElicitAnswer::Accept(content)).to_value(),
+            json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": "e1", "response": {"action": "accept", "content": {"colour": "green"}}}})
+        );
+        assert_eq!(
+            Answer::elicitation("e1", ElicitAnswer::Decline).to_value()["response"]["response"],
+            json!({"action": "decline"})
+        );
+        assert_eq!(
+            Answer::elicitation("e1", ElicitAnswer::Cancel).to_value()["response"]["response"],
+            json!({"action": "cancel"})
+        );
+        // One with no server to name is malformed, answered with an error.
+        let bare = parse(
+            &json!({"type": "control_request", "request_id": "e2",
+                    "request": {"subtype": "elicitation"}})
+            .to_string(),
+        );
+        let Event::ControlRequest(bare) = bare else {
+            panic!()
+        };
+        assert!(matches!(bare.kind, CliRequestKind::Malformed { .. }));
+    }
+
     #[test]
     fn unsupported_and_malformed_requests_get_an_automatic_error() {
         let unsupported = parse(
             &json!({"type": "control_request", "request_id": "c1",
-                    "request": {"subtype": "elicitation"}})
+                    "request": {"subtype": "hive_never_seen"}})
             .to_string(),
         );
         let Event::ControlRequest(unsupported) = unsupported else {

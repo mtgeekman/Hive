@@ -844,6 +844,43 @@ button.finding-file {
   color: var(--text);
 }
 
+/* An MCP server's question: its form (7b.35). */
+.elicit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ground);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.elicit-field label,
+.elicit-field legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.elicit-field label:has(> input[type="checkbox"]) {
+  flex-direction: row;
+  align-items: center;
+}
+
+.elicit-field fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.elicit-description {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .proposal-views {
   display: flex;
   gap: 6px;

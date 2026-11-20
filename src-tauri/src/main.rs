@@ -102,6 +102,7 @@ fn main() {
                 commands::answer_agent,
                 commands::set_agent_session,
                 commands::answer_proposal,
+                commands::answer_elicitation,
                 commands::set_open_site,
                 commands::interrupt,
                 commands::cancel_queued,

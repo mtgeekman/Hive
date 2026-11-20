@@ -133,6 +133,19 @@ async fn replay(options: &SpawnOptions, mut script: VecDeque<Value>) -> Outcome 
                         script.pop_front();
                         continue;
                     }
+                    // An MCP server's question gets the answer recorded (p54, 7b.35).
+                    if let CliRequestKind::Elicitation(_) = request.kind {
+                        answers.push("elicitation");
+                        let answer = common::elicit_answer_from(msg);
+                        child
+                            .send(&Outbound::Answer(Answer::elicitation(
+                                &request.request_id,
+                                answer,
+                            )))
+                            .unwrap();
+                        script.pop_front();
+                        continue;
+                    }
                     let answer = answer_from(msg, &request);
                     answers.push(match answer {
                         PermissionAnswer::Allow { .. } => "allow",
@@ -159,7 +172,9 @@ async fn replay(options: &SpawnOptions, mut script: VecDeque<Value>) -> Outcome 
             ChildEventKind::Event(Event::ControlRequest(request)) => {
                 assert!(matches!(
                     request.kind,
-                    CliRequestKind::CanUseTool(_) | CliRequestKind::McpMessage { .. }
+                    CliRequestKind::CanUseTool(_)
+                        | CliRequestKind::McpMessage { .. }
+                        | CliRequestKind::Elicitation(_)
                 ));
                 asked.push_back(request);
             }

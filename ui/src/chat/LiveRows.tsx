@@ -9,6 +9,9 @@ import { useNow } from "../clock";
 import type {
   AgentCard,
   AgentMode,
+  ElicitationCard,
+  ElicitField,
+  ElicitValue,
   OverlayBlock,
   PermissionCard,
   ProjectCommand,
@@ -507,6 +510,128 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
           Decline
         </button>
         <button type="button" className="button accent" onClick={() => answerProposal(session, card.requestId, true)}>
+          Accept
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** What a field starts at: the server's default, or empty. */
+function startValue(field: ElicitField): ElicitValue {
+  const kind = field.kind;
+  switch (kind.kind) {
+    case "text":
+      return { kind: "text", value: kind.default ?? "" };
+    case "number":
+      return { kind: "text", value: kind.default === null ? "" : String(kind.default) };
+    case "boolean":
+      return { kind: "boolean", value: kind.default ?? false };
+    case "choice":
+      return { kind: "text", value: kind.default ?? "" };
+    case "choices":
+      return { kind: "choices", value: kind.default };
+  }
+}
+
+/**
+ * One of the user's MCP servers asked the user something through the CLI (MCP elicitation,
+ * 7b.35): the server's message and its form. Accept sends what is filled in, which core checks
+ * against the form first (a refusal shows as a notice, and the card stays to put right);
+ * Decline says no.
+ */
+export function ElicitationRow({ session, card }: { session: string; card: ElicitationCard }) {
+  const answerElicitation = useHive((s) => s.answerElicitation);
+  const now = useNow(1000);
+  const [values, setValues] = useState<Record<string, ElicitValue>>(() => Object.fromEntries(card.fields.map((f) => [f.name, startValue(f)])));
+  const set = (name: string, value: ElicitValue) => setValues((was) => ({ ...was, [name]: value }));
+  const accept = () => {
+    const sent = card.fields.map((field) => {
+      const value = values[field.name]!;
+      // A number is typed as text and sent as one; an empty one is left out.
+      if (field.kind.kind === "number" && value.kind === "text") {
+        return value.value.trim() === "" ? null : { name: field.name, value: { kind: "number", value: Number(value.value) } as ElicitValue };
+      }
+      return { name: field.name, value };
+    });
+    answerElicitation(session, card.requestId, { kind: "accept", values: sent.filter((v) => v !== null) });
+  };
+  const title = `${card.server} asks`;
+  return (
+    <section className="permission-card" aria-label={title}>
+      <div className="card-head">
+        <span className="card-title">{title}</span>
+        <span className="card-waited mono">{waited(card.sinceMs, now)}</span>
+      </div>
+      <p className="proposal-summary">{card.message}</p>
+      <form
+        className="elicit-form"
+        aria-label={`${card.server}'s form`}
+        onSubmit={(e) => {
+          e.preventDefault();
+          accept();
+        }}
+      >
+        {card.fields.map((field) => {
+          const value = values[field.name]!;
+          const label = `${field.title}${field.required ? " (required)" : ""}`;
+          const kind = field.kind;
+          return (
+            <div className="elicit-field" key={field.name}>
+              {kind.kind === "boolean" ? (
+                <label>
+                  <input type="checkbox" checked={value.kind === "boolean" && value.value} onChange={(e) => set(field.name, { kind: "boolean", value: e.target.checked })} />
+                  {label}
+                </label>
+              ) : kind.kind === "choices" ? (
+                <fieldset>
+                  <legend>{label}</legend>
+                  {kind.options.map((option) => {
+                    const chosen = value.kind === "choices" ? value.value : [];
+                    return (
+                      <label key={option.value}>
+                        <input
+                          type="checkbox"
+                          checked={chosen.includes(option.value)}
+                          onChange={(e) => set(field.name, { kind: "choices", value: e.target.checked ? [...chosen, option.value] : chosen.filter((c) => c !== option.value) })}
+                        />
+                        {option.label}
+                      </label>
+                    );
+                  })}
+                </fieldset>
+              ) : (
+                <label>
+                  {label}
+                  {kind.kind === "choice" ? (
+                    <select value={value.kind === "text" ? value.value : ""} onChange={(e) => set(field.name, { kind: "text", value: e.target.value })}>
+                      <option value="">Choose…</option>
+                      {kind.options.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type={kind.kind === "number" ? "number" : kind.format === "email" ? "email" : kind.format === "date" ? "date" : "text"}
+                      value={value.kind === "text" ? value.value : ""}
+                      onChange={(e) => set(field.name, { kind: "text", value: e.target.value })}
+                    />
+                  )}
+                </label>
+              )}
+              {field.description && <div className="elicit-description">{field.description}</div>}
+            </div>
+          );
+        })}
+      </form>
+      <div className="card-why mono">An MCP server you added asked this through Claude Code. What you accept goes to {card.server}.</div>
+      <div className="card-actions">
+        <button type="button" className="button" onClick={() => answerElicitation(session, card.requestId, { kind: "decline" })}>
+          Decline
+        </button>
+        <button type="button" className="button accent" onClick={accept}>
           Accept
         </button>
       </div>

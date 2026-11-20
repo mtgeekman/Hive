@@ -49,6 +49,8 @@ mod phase7b2_tests;
 #[cfg(test)]
 mod phase7b33_tests;
 #[cfg(test)]
+mod phase7b35_tests;
+#[cfg(test)]
 mod phase7b3_review_tests;
 #[cfg(test)]
 mod phase7b3_tests;
@@ -423,6 +425,9 @@ pub struct LiveState {
     /// Changes the session proposed to its project's notes (Phase 7b.7, item 43), waiting for the
     /// user's Accept or Decline.
     pub proposals: Vec<ProposalCard>,
+    /// Questions the user's MCP servers asked through the CLI (MCP elicitation, 7b.35), waiting
+    /// for the user's answer on a card.
+    pub elicitations: Vec<crate::elicit::ElicitationCard>,
     /// Agents the session asked to start on another model, waiting on the user's card (item 264).
     pub agent_cards: Vec<crate::agent_runs::AgentCard>,
     /// The agents the session started this run, oldest first (item 264).
@@ -618,6 +623,7 @@ impl LiveState {
             remote: None,
             sites: Vec::new(),
             proposals: Vec::new(),
+            elicitations: Vec::new(),
             agent_cards: Vec::new(),
             agents: Vec::new(),
             agent_of: None,
@@ -629,6 +635,7 @@ impl LiveState {
         !self.cards.is_empty()
             || !self.sites.is_empty()
             || !self.proposals.is_empty()
+            || !self.elicitations.is_empty()
             || !self.agent_cards.is_empty()
     }
 }
@@ -1316,6 +1323,12 @@ enum Command {
         request_id: String,
         accept: bool,
     },
+    /// The user's answer on an MCP server's question (7b.35).
+    AnswerElicitation {
+        session: String,
+        request_id: String,
+        reply: crate::elicit::ElicitReply,
+    },
 }
 
 /// The handle the shell holds. Cloning it is cheap; the engine runs until every handle is gone.
@@ -1544,6 +1557,22 @@ impl Engine {
     /// The user's word on a proposal card. Accepted, the change is written, unless what it
     /// replaces changed since it was proposed: then nothing is, and the refusal says so. Either
     /// way the session is told the outcome.
+    /// The user's answer to an MCP server's question (7b.35): checked against the card's form,
+    /// then sent to the CLI, which hands it to the server.
+    pub async fn answer_elicitation(
+        &self,
+        session: &str,
+        request_id: &str,
+        reply: crate::elicit::ElicitReply,
+    ) -> Result<(), String> {
+        self.call(Command::AnswerElicitation {
+            session: session.to_owned(),
+            request_id: request_id.to_owned(),
+            reply,
+        })
+        .await
+    }
+
     pub async fn answer_proposal(
         &self,
         session: &str,
