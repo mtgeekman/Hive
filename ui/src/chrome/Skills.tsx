@@ -307,7 +307,7 @@ function Editor({ project, name }: { project: string; name: string }) {
   return (
     <section
       ref={whole}
-      className="claude-md claude-md-pane skills-pane"
+      className="side-pane claude-md claude-md-pane skills-pane"
       role="region"
       aria-label={`Skills for ${name}`}
       style={{ "--preview-width": `${width / 10}%` } as CSSProperties}

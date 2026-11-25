@@ -84,7 +84,7 @@ export function ClaudeMdDialog({ project, name }: { project: string; name: strin
 export function ClaudeMdPane({ project, name, session }: { project: string; name: string; session?: string }) {
   const open = useHive((s) => s.claudeMdOpen === project);
   if (!open) return null;
-  return <Editor key={project} project={project} name={name} className="claude-md claude-md-pane" modal={false} session={session} />;
+  return <Editor key={project} project={project} name={name} className="side-pane claude-md claude-md-pane" modal={false} session={session} />;
 }
 
 /** Why Optimize cannot ask this session now, or `null` when it can: only a session at rest takes it. */

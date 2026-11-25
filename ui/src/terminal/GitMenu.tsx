@@ -5,7 +5,8 @@
 // so Pull and Push carry how far behind and ahead the branch is, and says what git said, staying
 // open until the user closes it (Esc, the arrow again, or a click outside).
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useQuickMenu } from "../chrome/quickMenu";
 import { Tip } from "../chrome/Tip";
 import type { GitAct, GitStatus } from "../generated/core";
 import { errorText, ipc } from "../ipc";
@@ -28,7 +29,6 @@ export function GitButton({ root, open, onToggle }: { root: string | null; open:
 
 function GitQuick({ root }: { root: string }) {
   const askGitCommit = useHive((s) => s.askGitCommit);
-  const setQuickMenu = useHive((s) => s.setQuickMenu);
   const [open, setOpen] = useState(false);
   // The store's one read, which the git pane and the dock share (7b.36), shown only once this
   // opening's own read is in, so Pull and Push carry counts read as the menu opened.
@@ -60,46 +60,15 @@ function GitQuick({ root }: { root: string }) {
     void read();
   };
 
-  // A quick menu, as the Commands arrow's: the preview page gives way, and other Esc guards
-  // know it is open (review finding 2).
-  useEffect(() => {
-    setQuickMenu(open);
-    return () => setQuickMenu(false);
-  }, [open, setQuickMenu]);
-
   const close = (focus: boolean) => {
     setOpen(false);
     if (focus) arrow.current?.focus();
   };
 
-  // A press outside closes it, and Esc closes it wherever the focus is, before anything under it
-  // (review finding 1: with the focus on the arrow, Esc stopped the turn).
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
-      arrow.current?.focus();
-    };
-    // The focus gone elsewhere (the palette, a dialog, the message box) closes it, so what has the
-    // focus gets the next Esc, the topmost thing first (re-review RR2).
-    const left = (e: FocusEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("focusin", left);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("focusin", left);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, [open]);
+  // A quick menu as the Commands arrow's and More (7b.36): the preview page gives way, a press
+  // outside or the focus going elsewhere closes it (re-review RR2), and Esc closes it wherever the
+  // focus is in it, before anything under it (review finding 1).
+  useQuickMenu(open, box, close);
 
   const act = async (what: GitAct, doing: string) => {
     setBusy(doing);

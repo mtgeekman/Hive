@@ -551,7 +551,7 @@ describe("item 174: the CLAUDE.md pane's divider", () => {
   test("opens at the side panes' default, and the stylesheet takes that width", async () => {
     const { section } = await pane();
     expect(share(section)).toBe(`${PREVIEW_WIDTH_DEFAULT / 10}%`);
-    expect(rule(notesCss, ".claude-md-pane")).toContain("max(380px, var(--preview-width))");
+    expect(rule(notesCss, ".side-pane.claude-md-pane")).toContain("max(380px, var(--preview-width))");
   });
 
   test("opens at the width the other side panes were left at", async () => {

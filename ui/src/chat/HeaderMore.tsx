@@ -8,6 +8,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useInstructions } from "../chrome/Instructions";
+import { useQuickMenu } from "../chrome/quickMenu";
 import { Tip } from "../chrome/Tip";
 import { agentsPaneOpen, gitPaneOpen, previewIsOpen, tasksOn, tasksPaneOpen, useHive } from "../store";
 
@@ -80,32 +81,19 @@ export function HeaderMore({ project, canFocus, running = 0 }: { project: string
   const tasksShown = useHive(tasksOn);
   const openTasks = useHive((s) => s.taskCounts[project] ?? 0);
   const instructions = useInstructions(project);
-  const setQuickMenu = useHive((s) => s.setQuickMenu);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  // Opened, the keyboard starts on its first item.
   useEffect(() => {
-    setQuickMenu(open);
-    if (!open) return;
-    box.current?.querySelector<HTMLButtonElement>("[role^=menuitem]")?.focus();
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      // Taken: App's Esc, which would stop a turn or leave the session, passes a prevented key by.
-      e.preventDefault();
-      setOpen(false);
-      button.current?.focus();
-    };
-    const away = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("keydown", key, true);
-    window.addEventListener("pointerdown", away, true);
-    return () => {
-      window.removeEventListener("keydown", key, true);
-      window.removeEventListener("pointerdown", away, true);
-      setQuickMenu(false);
-    };
-  }, [open, setQuickMenu]);
+    if (open) box.current?.querySelector<HTMLButtonElement>("[role^=menuitem]")?.focus();
+  }, [open]);
+  // A quick menu as the Commands and Git arrows' (7b.36): Esc closes it and stops no turn, and a
+  // press outside or the focus going elsewhere closes it (7b.34 re-review RR2).
+  useQuickMenu(open, box, (refocus) => {
+    setOpen(false);
+    if (refocus) button.current?.focus();
+  });
   const act = (f: () => void) => () => {
     setOpen(false);
     f();

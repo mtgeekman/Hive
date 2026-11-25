@@ -186,7 +186,7 @@ export function PreviewPane({ project }: { project: string }) {
   };
 
   return (
-    <section className="preview" aria-label="Preview" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
+    <section className="side-pane preview" aria-label="Preview" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
       <PreviewGrip width={width} onDrag={setDragged} />
       <div className="preview-tabs" role="tablist" aria-label="Preview tabs">
         {view?.tabs.map((t) => (

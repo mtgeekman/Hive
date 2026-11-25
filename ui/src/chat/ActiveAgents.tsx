@@ -198,7 +198,7 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
   const [rows, setRows] = useState<string | null>(null);
   const onRows = useCallback((id: string | null) => setRows(id), []);
   return (
-    <section className="active-agents" aria-label="Active agents" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
+    <section className="side-pane active-agents" aria-label="Active agents" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
       <AgentsGrip width={width} onDrag={setDragged} />
       <div className="preview-tabs" role="tablist" aria-label="Agents">
         {jobs.map((job) => {

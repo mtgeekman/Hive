@@ -432,7 +432,7 @@ export function TasksPane({ project }: { project: string }) {
     setShown(next);
   };
   return (
-    <aside className="tasks-pane" aria-label="Tasks" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
+    <aside className="side-pane tasks-pane" aria-label="Tasks" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
       <TasksGrip width={width} onDrag={setDragged} />
       <div className="tasks-head">
         <h2>Tasks</h2>

@@ -143,7 +143,7 @@ export function GitPane({ root }: { root: string }) {
   const publish = status !== null && status !== undefined && status.upstream === null && status.branch !== null;
 
   return (
-    <section className="git-room" aria-label="Git pane" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
+    <section className="side-pane git-room" aria-label="Git pane" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
       <GitGrip width={width} onDrag={setDragged} />
       <aside className="git-pane" aria-label="Git">
         <header className="git-head">

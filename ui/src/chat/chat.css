@@ -2653,13 +2653,16 @@
 /* The preview pane beside a session (Phase 7b.5): its bar, and the surface the shell lays the page
    over. The page is a native surface, so the surface only holds its place (and a word when no
    address is kept). */
-.preview {
-  /* The width as dragged or core's default, never under its least while the window has room. Only
-     the pane gives way when it has not: the conversation keeps its least below. The limits and the
-     width come from the code (PANE_LIMITS, --preview-width), which holds their one copy. */
+/* A pane of the room beside the chat: the preview, Active agents, Tasks, Git and Agent Instructions,
+   one at a time (7b.36, 7b.34 review finding 10: each repeated these). The width as dragged or
+   core's default, never under its least while the window has room. Only the pane gives way when it
+   has not: the conversation keeps its least below. The limits and the width come from the code
+   (PANE_LIMITS, --preview-width), which holds their one copy. */
+.side-pane {
   position: relative;
   flex: 0 1 max(var(--preview-min), var(--preview-width));
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--hairline);
@@ -2672,16 +2675,6 @@
 }
 
 /* The active agents pane (item 238): the preview's place and width, one at a time. */
-.active-agents {
-  position: relative;
-  flex: 0 1 max(var(--preview-min), var(--preview-width));
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border-left: 1px solid var(--hairline);
-  background: var(--panel);
-}
 
 .chat-view:has(.active-agents) .chat-main {
   flex: 1 1 var(--chat-min);
@@ -3150,15 +3143,8 @@
 }
 
 /* The task list's pane beside the chat (7b.33): phase cards, the design canvas's direction B. */
-.tasks-pane {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  flex: 0 1 max(var(--preview-min), var(--preview-width));
+.side-pane.tasks-pane {
   background: var(--ground);
-  border-left: 1px solid var(--hairline);
   /* No clip: the divider's grip stands just outside the left edge; the body scrolls itself. */
   font-size: 13px;
 }

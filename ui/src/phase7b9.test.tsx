@@ -344,7 +344,8 @@ describe("item 61: the preview pane's divider", () => {
   });
 
   test("the stylesheet lets only the pane give way", () => {
-    expect(/\.preview \{[^}]*flex: 0 1 max\(var\(--preview-min\), var\(--preview-width\)\)/.test(chatCss)).toBe(true);
+    // Every side pane's rule since 7b.36 (`.side-pane`), the preview's included.
+    expect(/\.side-pane \{[^}]*flex: 0 1 max\(var\(--preview-min\), var\(--preview-width\)\)/.test(chatCss)).toBe(true);
     expect(/\.chat-view:has\(\.preview\) \.chat-main \{[^}]*min-width: var\(--chat-min\)/.test(chatCss)).toBe(true);
     // The right panel keeps its width, so the divider follows the pointer, and folded it stays a strip.
     expect(/\.chat-view:has\(\.preview\) \.right-panel:not\(\.folded\) \{[^}]*flex: 0 0 320px/.test(chatCss)).toBe(true);

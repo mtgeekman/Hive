@@ -307,16 +307,6 @@
 
 /* The git pane (item 255, mock-up 2026-11-11). */
 /* The room beside the chat (item 265): at the preview's width, as the agents pane is. */
-.git-room {
-  position: relative;
-  flex: 0 1 max(var(--preview-min), var(--preview-width));
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border-left: 1px solid var(--hairline);
-  background: var(--panel);
-}
 
 .chat-view:has(.git-room) .chat-main {
   flex: 1 1 var(--chat-min);

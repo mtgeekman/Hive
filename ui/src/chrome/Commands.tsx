@@ -15,6 +15,7 @@ import { type KeyboardEvent as KeyEvent, type PointerEvent, type ReactNode, type
 import { pinDrop } from "../chat/railRules";
 import { commandDropped, groupsOf, inOrder, inSection, rowKey, sectionKey, sectionMoved, sectionOf, sectionsOf } from "./commandGroups";
 import { CopyButton } from "./CopyButton";
+import { useQuickMenu } from "./quickMenu";
 import type { ProjectCommand } from "../generated/core";
 import { COMMANDS_FOLD } from "../generated/core";
 import { DRAG_THRESHOLD } from "../hive/geometry";
@@ -86,13 +87,6 @@ function QuickCommands({ project }: { project: string }) {
   };
   useEffect(() => stay, []);
   const groups = groupsOf(commands);
-  // The terminal's close question yields Esc to the menu while it is open (the user's word, 7b.23 close).
-  const setQuickMenu = useHive((s) => s.setQuickMenu);
-  useEffect(() => {
-    setQuickMenu(open);
-    return () => setQuickMenu(false);
-  }, [open, setQuickMenu]);
-
   const close = (refocus: boolean) => {
     // A switch on its way would open a section after the menu closed (7b.23 review finding 6).
     stay();
@@ -101,37 +95,18 @@ function QuickCommands({ project }: { project: string }) {
     if (refocus) arrow.current?.focus();
   };
 
-  // A press outside closes it, and Esc closes a section, then the menu, before anything under it.
-  useEffect(() => {
-    if (!open) return;
-    const press = (e: MouseEvent) => {
-      if (box.current?.contains(e.target as Node)) return;
-      if (pending.current !== null) clearTimeout(pending.current);
-      pending.current = null;
-      setOpen(false);
-      setSection(null);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      // A switch on its way would undo the Esc (7b.23 re-review RR3).
-      if (pending.current !== null) clearTimeout(pending.current);
-      pending.current = null;
-      const was = section;
-      setSection(null);
-      if (was !== null) setFocus({ to: "header", name: was });
-      else {
-        setOpen(false);
-        arrow.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", press);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      document.removeEventListener("mousedown", press);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, [open, section]);
+  // A quick menu (7b.36, as the Git arrow's and More): the terminal's close question yields Esc to
+  // it while it is open (the user's word, 7b.23 close); a press outside or the focus going
+  // elsewhere closes it (7b.34 re-review RR2); and Esc closes a section, then the menu, before
+  // anything under it.
+  useQuickMenu(open, box, close, () => {
+    // A switch on its way would undo the Esc (7b.23 re-review RR3).
+    stay();
+    if (section === null) return false;
+    setSection(null);
+    setFocus({ to: "header", name: section });
+    return true;
+  });
 
   useEffect(() => {
     if (focus === null || !menu.current) return;

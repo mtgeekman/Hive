@@ -571,7 +571,7 @@ describe("item 117: the preview pane's limits are in one place", () => {
       expect(at).toBeGreaterThanOrEqual(0);
       return chatCss.slice(at, chatCss.indexOf("}", at));
     };
-    expect(rule(".preview")).not.toMatch(/320px|45%/);
+    expect(rule(".side-pane")).not.toMatch(/320px|45%/);
     expect(rule(".chat-view:has(.preview) .chat-main")).not.toMatch(/360px/);
   });
 });

@@ -3,13 +3,15 @@
 // the user's choice of 2026-11-25), and shows no number when none does.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { runningAgents } from "./chat/ActiveAgents";
+import { HeaderMore } from "./chat/HeaderMore";
+import { CommandsButton } from "./chrome/Commands";
 import { forgetAgentsAway } from "./chrome/Agents";
 import { forgetAway } from "./chrome/ClaudeMd";
 import { forgetSkillsAway } from "./chrome/Skills";
-import { createFake, type Fake } from "./fake";
+import { createFake, type Fake, projectNotes } from "./fake";
 import type { AgentRun, Proposed, SideJob } from "./generated/core";
 import { setIpc } from "./ipc";
 import { previewIsOpen, useHive } from "./store";
@@ -362,6 +364,48 @@ describe("one git status", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /^Open git: / }).getAttribute("aria-label")).toContain(`${before - staged} change`));
     // One read after the commit served the pane and the dock both.
     expect(fake.calls.filter((c) => c.startsWith("gitStatus")).length).toBe(reads + 1);
+  });
+});
+
+// One quick-menu hook for the Commands arrow, the Git arrow and More (deferred from 7b.34, review
+// finding 10 and RR2): the Commands menu and More lacked RR2's rule, so a dialog opened over one of
+// them, taking the focus, lost its first Esc to the menu.
+describe("one quick-menu hook", () => {
+  const PROJECT = "E:\\dev\\atlas";
+  const outside = () => {
+    const other = document.createElement("button");
+    document.body.appendChild(other);
+    return other;
+  };
+
+  test("the Commands menu closes as the focus goes elsewhere, and leaves Esc to what took it", () => {
+    act(() => useHive.setState({ notes: { [PROJECT]: projectNotes("", null, { commands: [{ name: "build", command: "run build", description: "" }] }) } }));
+    render(<CommandsButton project={PROJECT} />);
+    fireEvent.click(screen.getByRole("button", { name: "Run a command" }));
+    expect(screen.getByRole("menu", { name: "Run a command" })).toBeTruthy();
+    expect(useHive.getState().quickMenu).toBe(true);
+    const dialog = outside();
+    act(() => dialog.focus());
+    expect(screen.queryByRole("menu", { name: "Run a command" })).toBeNull();
+    expect(useHive.getState().quickMenu).toBe(false);
+    // Esc now reaches what has the focus: the menu took it on the window's capture before.
+    const seen = vi.fn();
+    dialog.addEventListener("keydown", seen);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(seen).toHaveBeenCalled();
+  });
+
+  test("More closes as the focus goes elsewhere too; Esc in it closes it, the button taking the focus", () => {
+    render(<HeaderMore project={PROJECT} canFocus />);
+    const more = screen.getByRole("button", { name: /^More/ });
+    fireEvent.click(more);
+    const menu = screen.getByRole("menu", { name: "More" });
+    fireEvent.keyDown(within(menu).getAllByRole("menuitemcheckbox")[0]!, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "More" })).toBeNull();
+    expect(document.activeElement).toBe(more);
+    fireEvent.click(more);
+    act(() => outside().focus());
+    expect(screen.queryByRole("menu", { name: "More" })).toBeNull();
   });
 });
 
