@@ -205,7 +205,9 @@ pub enum ThreadItem {
         agents: Vec<CollabAgent>,
     },
     /// A call on a tool the client named on `thread/start`'s `dynamicTools` (7b.30, probe c13):
-    /// Hive's own, under the tool server's name as its namespace.
+    /// Hive's own, under the tool server's name as its namespace. Since 7b.36 also a call on an MCP
+    /// server's tool (the stream's `mcpToolCall`, a rollout's `McpToolCall`; 0.169.0, c19), the
+    /// server's name as its namespace: the same thing to show.
     DynamicToolCall {
         id: String,
         namespace: Option<String>,
@@ -257,6 +259,53 @@ fn dynamic_output(items: Option<&Value>) -> Vec<String> {
             other => format!("({})", other.unwrap_or("an untyped item")),
         })
         .collect()
+}
+
+/// An MCP tool call's item (7b.36, c19) as a [`ThreadItem::DynamicToolCall`]: its result's text
+/// items, an image as `(an image)`; failed when its status says so or it carries an error, and
+/// not yet answered while it runs.
+fn mcp_tool_call(id: String, raw: &Value) -> ThreadItem {
+    let s = |key: &str| raw.get(key).and_then(Value::as_str).map(str::to_owned);
+    let status = s("status");
+    let error = raw.get("error").filter(|e| !e.is_null());
+    let mut output: Vec<String> = raw
+        .pointer("/result/content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|item| match item.get("type").and_then(Value::as_str) {
+            Some("text") => item
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            Some("image") => "(an image)".to_owned(),
+            other => format!("({})", other.unwrap_or("an untyped item")),
+        })
+        .collect();
+    if let Some(error) = error {
+        output.push(
+            error
+                .get("message")
+                .and_then(Value::as_str)
+                .map_or_else(|| error.to_string(), str::to_owned),
+        );
+    }
+    let success = match status.as_deref() {
+        _ if error.is_some() => Some(false),
+        Some("completed") => Some(true),
+        Some("failed") => Some(false),
+        _ => None,
+    };
+    ThreadItem::DynamicToolCall {
+        id,
+        namespace: s("server"),
+        tool: s("tool").unwrap_or_default(),
+        arguments: raw.get("arguments").cloned().unwrap_or(Value::Null),
+        status,
+        output,
+        success,
+    }
 }
 
 /// A child thread a subagent call reached (7b.28).
@@ -437,6 +486,7 @@ impl ThreadItem {
                 },
                 None => other(),
             },
+            "McpToolCall" if s("tool").is_some() => mcp_tool_call(id_text, raw),
             // The image is an extension's item in a rollout, its fields camelCase as the
             // stream's (0.169.0, c18); another extension stays `Other`.
             "Extension" if s("kind").as_deref() == Some(IMAGE_GEN_KIND) => {
@@ -552,6 +602,7 @@ impl ThreadItem {
                 None => other(),
             },
             "imageGeneration" => image_generation(id_text, raw),
+            "mcpToolCall" if s("tool").is_some() => mcp_tool_call(id_text, raw),
             _ => other(),
         }
     }

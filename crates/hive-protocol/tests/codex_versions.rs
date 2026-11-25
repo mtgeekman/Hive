@@ -111,3 +111,90 @@ fn a_generated_image_reads_without_its_picture() {
     assert_eq!(status.as_deref(), Some("in_progress"));
     assert!(!has_image, "no picture while it is made");
 }
+
+/// An MCP server's tool call (0.169.0, c19, 7b.36) reads, in the stream and in the rollout, as a
+/// call on the server's tool, answered with its text: running first, then done.
+#[test]
+fn an_mcp_tool_call_reads_as_a_call_on_its_servers_tool() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/codex-0.169.0");
+    let mut stream = Vec::new();
+    for line in std::fs::read_to_string(fixtures.join("stream/c19-mcp-elicitation.jsonl"))
+        .unwrap()
+        .lines()
+    {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        if let Message::Notification(
+            Notification::ItemStarted { item, .. } | Notification::ItemCompleted { item, .. },
+        ) = parse(&row["msg"].to_string())
+            && let ThreadItem::DynamicToolCall { .. } = item
+        {
+            stream.push(item);
+        }
+    }
+    let answered = r#"ANSWERED {"action":"accept","content":{"colour":"blue"}}"#;
+    let [started, done] = stream.as_slice() else {
+        panic!("started, then completed: {stream:?}");
+    };
+    for item in [started, done] {
+        let ThreadItem::DynamicToolCall {
+            namespace, tool, ..
+        } = item
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            (namespace.as_deref(), tool.as_str()),
+            (Some("hive-ask"), "ask")
+        );
+    }
+    let ThreadItem::DynamicToolCall {
+        success, output, ..
+    } = started
+    else {
+        unreachable!()
+    };
+    assert_eq!((success, output.len()), (&None, 0), "running");
+    let ThreadItem::DynamicToolCall {
+        success,
+        output,
+        status,
+        ..
+    } = done
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        (success, status.as_deref()),
+        (&Some(true), Some("completed"))
+    );
+    assert_eq!(output, &[answered]);
+
+    let rollouts = std::fs::read_dir(fixtures.join("rollout/c19-mcp-elicitation")).unwrap();
+    let mut read = Vec::new();
+    for file in rollouts {
+        for line in std::fs::read_to_string(file.unwrap().path())
+            .unwrap()
+            .lines()
+        {
+            if let hive_protocol::codex::rollout::Line::Item { item, .. } =
+                hive_protocol::codex::rollout::read(line).line
+                && let ThreadItem::DynamicToolCall {
+                    namespace,
+                    output,
+                    success,
+                    ..
+                } = item
+            {
+                read.push((namespace, output, success));
+            }
+        }
+    }
+    assert_eq!(
+        read,
+        [(
+            Some("hive-ask".to_owned()),
+            vec![answered.to_owned()],
+            Some(true)
+        )]
+    );
+}
