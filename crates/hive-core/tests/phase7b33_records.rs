@@ -155,8 +155,21 @@ fn a_gone_projects_rail_and_tab_keys_go_at_startup() {
     for key in &keys {
         state.set_subprojects_hidden(key, true).unwrap();
         state.set_sub_tabs(key, true).unwrap();
+        // The other settings kept by project go the same way.
+        state.set_folded(key, "jobs", true).unwrap();
+        let session = if key.contains("other") { "o" } else { "parent" };
+        state.set_session_hidden(key, session, true).unwrap();
     }
     drop(state);
+    // Its pinned session tabs and preview tabs too, put in the file as Hive keeps them.
+    let file = tmp.path().join("Hive").join("settings.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for key in &keys {
+        saved["pinnedSessions"][key] = json!(["o"]);
+        saved["previewTabs"][key] = json!({"pages": ["http://localhost:5173/"], "shown": 0});
+    }
+    fs::write(&file, saved.to_string()).unwrap();
     // The other project's folder goes; this project stays.
     fs::remove_dir_all(&other).unwrap();
     let again = open(&tmp);
@@ -167,6 +180,10 @@ fn a_gone_projects_rail_and_tab_keys_go_at_startup() {
         [&kept]
     );
     assert_eq!(settings.sub_tabs.iter().collect::<Vec<_>>(), [&kept]);
+    assert_eq!(settings.folded.keys().collect::<Vec<_>>(), [&kept]);
+    assert_eq!(settings.hidden_sessions.keys().collect::<Vec<_>>(), [&kept]);
+    assert_eq!(settings.pinned_sessions.keys().collect::<Vec<_>>(), [&kept]);
+    assert_eq!(settings.preview_tabs.keys().collect::<Vec<_>>(), [&kept]);
     let saved = fs::read_to_string(tmp.path().join("Hive").join("settings.json")).unwrap();
     assert!(!saved.contains("other"), "{saved}");
 }

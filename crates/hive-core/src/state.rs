@@ -8,7 +8,7 @@
 //! and says so in [`Overview::layout_notice`].
 
 use crate::render::{ItemBody, ReplyBlock, ToolDetail};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -74,21 +74,37 @@ fn records_to_drop(index: &Index, settings: &Settings) -> (Vec<String>, Vec<Stri
     )
 }
 
-/// The project keys in `hidden_subprojects` and `sub_tabs` that name no project on disk now
-/// (deferred from 7b.34, done in 7b.36), with [`records_to_drop`]'s guard: a scan that read no
-/// project, or hit a problem, drops nothing, since a project it missed is not gone.
-fn project_keys_to_drop(index: &Index, settings: &Settings) -> (Vec<String>, Vec<String>) {
+/// The project keys Hive's settings keep something under (the rail's hidden sub-projects, the
+/// shown sub-project tabs, the folded panel parts, the pinned and hidden session tabs, the preview
+/// tabs) that name no project on disk now (deferred from 7b.34, done in 7b.36), with
+/// [`records_to_drop`]'s guard: a scan that read no project, or hit a problem, drops nothing,
+/// since a project it missed is not gone.
+fn project_keys_to_drop(index: &Index, settings: &Settings) -> BTreeSet<String> {
     if index.projects.is_empty() || !index.problems.is_empty() {
-        return (Vec::new(), Vec::new());
+        return BTreeSet::new();
     }
     let present = overview::present(index);
-    let gone = |keys: &std::collections::BTreeSet<String>| -> Vec<String> {
-        keys.iter()
-            .filter(|key| !present.contains(&key.as_str()))
-            .cloned()
-            .collect()
-    };
-    (gone(&settings.hidden_subprojects), gone(&settings.sub_tabs))
+    let kept = settings
+        .hidden_subprojects
+        .iter()
+        .chain(&settings.sub_tabs)
+        .chain(settings.folded.keys())
+        .chain(settings.pinned_sessions.keys())
+        .chain(settings.hidden_sessions.keys())
+        .chain(settings.preview_tabs.keys());
+    kept.filter(|key| !present.contains(&key.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// Takes `key`, a project no longer on disk, out of every setting kept by project.
+fn forget_project(s: &mut Settings, key: &str) {
+    s.hidden_subprojects.remove(key);
+    s.sub_tabs.remove(key);
+    s.folded.remove(key);
+    s.pinned_sessions.remove(key);
+    s.hidden_sessions.remove(key);
+    s.preview_tabs.remove(key);
 }
 
 /// What [`State::for_engine`] holds.
@@ -325,9 +341,9 @@ impl State {
             );
         }
         let (agents, local) = records_to_drop(&self.index, self.settings.settings());
-        // A gone project's keys go too (7b.36): the rail's hidden sub-projects and the shown tabs.
-        let (hidden, tabs) = project_keys_to_drop(&self.index, self.settings.settings());
-        if agents.is_empty() && local.is_empty() && hidden.is_empty() && tabs.is_empty() {
+        // A gone project's keys go too (7b.36), from every setting kept by project.
+        let projects = project_keys_to_drop(&self.index, self.settings.settings());
+        if agents.is_empty() && local.is_empty() && projects.is_empty() {
             return;
         }
         let saved = self.settings.change(|s| {
@@ -337,11 +353,8 @@ impl State {
             for id in &local {
                 s.local_sessions.remove(id);
             }
-            for key in &hidden {
-                s.hidden_subprojects.remove(key);
-            }
-            for key in &tabs {
-                s.sub_tabs.remove(key);
+            for key in &projects {
+                forget_project(s, key);
             }
         });
         if let Err(e) = saved {
@@ -350,7 +363,7 @@ impl State {
                 "hive: the records of {} sessions and {} projects no longer on disk were not \
                  removed: {e}",
                 agents.len() + local.len(),
-                hidden.len() + tabs.len()
+                projects.len()
             );
         }
     }
