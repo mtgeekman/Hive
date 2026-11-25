@@ -373,6 +373,15 @@ impl Owner {
                 request_id,
                 reply,
             } => {
+                // A Codex session's question is answered in Codex's terms (7b.36, c19).
+                if let Some(entry) = self.entries.get_mut(&session)
+                    && let Some(codex) = entry.codex.as_mut()
+                {
+                    let effects =
+                        codex.answer_elicitation(&mut entry.live, &request_id, reply, now)?;
+                    self.apply_codex(&session, effects);
+                    return Ok(());
+                }
                 let effects = self
                     .hosting(&session)?
                     .answer_elicitation(&request_id, reply)?;

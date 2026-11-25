@@ -126,6 +126,9 @@ enum AskedKind {
     Command,
     FileChange,
     Permissions(Value),
+    /// Codex's own approval asked as an MCP question (`_meta.codex_approval_kind`, c19 on 0.169.0:
+    /// `mcp_tool_call` before an MCP tool runs in a turn), its form empty: accepted or declined.
+    Approval,
     /// The questions' ids, by their text, which keys the user's answers.
     Question(BTreeMap<String, String>),
 }
@@ -155,6 +158,9 @@ pub(super) struct CodexSession {
     /// File changes started this turn, by item id: their approval names only the item.
     changes: HashMap<String, Vec<FileChange>>,
     asked: HashMap<String, Asked>,
+    /// An MCP server's questions on the elicitation card (7b.36, c19): the JSON-RPC id each
+    /// answer goes under, by its card's request id.
+    elicits: HashMap<String, Value>,
     cards_made: u64,
     seq: u64,
     /// Hive's tools, as `thread/start` names them (7b.30); none for an agent.
@@ -192,6 +198,7 @@ impl CodexSession {
             unnamed: Vec::new(),
             changes: HashMap::new(),
             asked: HashMap::new(),
+            elicits: HashMap::new(),
             cards_made: 0,
             seq: 0,
             tools: Vec::new(),
@@ -449,11 +456,56 @@ impl CodexSession {
                 json!({"decision": "acceptForSession"})
             }
             (AskedKind::Command | AskedKind::FileChange, _) => json!({"decision": "decline"}),
+            (AskedKind::Approval, Choice::Allow | Choice::Always) => {
+                json!({"action": "accept", "content": {}, "_meta": null})
+            }
+            (AskedKind::Approval, _) => {
+                json!({"action": "decline", "content": null, "_meta": null})
+            }
         };
         Ok(vec![CodexEffect::Send(Outbound::Answer {
             id: asked.id,
             result,
         })])
+    }
+
+    /// The user's answer on an MCP server's question (7b.36, c19): an accepted form checked as a
+    /// Claude session's is ([`crate::elicit::content`]), sent in Codex's terms.
+    pub(super) fn answer_elicitation(
+        &mut self,
+        live: &mut LiveSession,
+        request_id: &str,
+        reply: crate::elicit::ElicitReply,
+        now: Instant,
+    ) -> Result<Vec<CodexEffect>, String> {
+        let card = live
+            .state
+            .elicitations
+            .iter()
+            .find(|c| c.request_id == request_id)
+            .ok_or("That question is no longer asked.")?;
+        let result = match reply {
+            crate::elicit::ElicitReply::Accept { values } => {
+                let content = crate::elicit::content(card, &values)?;
+                json!({"action": "accept", "content": content, "_meta": null})
+            }
+            crate::elicit::ElicitReply::Decline => {
+                json!({"action": "decline", "content": null, "_meta": null})
+            }
+            crate::elicit::ElicitReply::Cancel => {
+                json!({"action": "cancel", "content": null, "_meta": null})
+            }
+        };
+        let id = self
+            .elicits
+            .remove(request_id)
+            .ok_or("That question is no longer asked.")?;
+        live.state
+            .elicitations
+            .retain(|c| c.request_id != request_id);
+        live.last_used = now;
+        live.changed = true;
+        Ok(vec![CodexEffect::Send(Outbound::Answer { id, result })])
     }
 
     /// One line from the process.
@@ -689,9 +741,11 @@ impl CodexSession {
                         .unwrap_or("no reason given");
                     live.state.notice = Some(format!("The turn failed: {why}"));
                 }
-                // The cards were the turn's.
+                // The cards were the turn's, an MCP server's questions too.
                 self.asked.clear();
                 live.state.cards.clear();
+                self.elicits.clear();
+                live.state.elicitations.clear();
                 // A message the turn took is kept until its row is read, as a Claude session's; one
                 // still waiting for its turn is kept as it is (review finding 3).
                 let sent: Vec<String> = live
@@ -766,6 +820,20 @@ impl CodexSession {
                 let Some(resolved) = params.get("requestId").cloned() else {
                     return Vec::new();
                 };
+                // An MCP server's question settled elsewhere goes from the chat.
+                let settled: Vec<String> = self
+                    .elicits
+                    .iter()
+                    .filter(|(_, id)| **id == resolved)
+                    .map(|(request_id, _)| request_id.clone())
+                    .collect();
+                for request_id in &settled {
+                    self.elicits.remove(request_id);
+                    live.state
+                        .elicitations
+                        .retain(|c| &c.request_id != request_id);
+                    live.changed = true;
+                }
                 self.withdraw(|id| *id == resolved)
             }
             Notification::Other { method, params, .. } if method == "error" => {
@@ -912,6 +980,62 @@ impl CodexSession {
                 c.questions = questions;
                 (c, AskedKind::Question(ids))
             }
+            // An MCP server asks the user (7b.36, c19 on 0.169.0). Codex asks its own approval of an
+            // MCP tool the same way, marked in `_meta`: that goes on a permission card.
+            ServerRequest::Other { method, params }
+                if method == "mcpServer/elicitation/request"
+                    && params.pointer("/_meta/codex_approval_kind").is_some() =>
+            {
+                let text = |pointer: &str| params.pointer(pointer).and_then(Value::as_str);
+                let server = text("/serverName").unwrap_or("an MCP server");
+                let tool = text("/_meta/tool_name").unwrap_or("a tool");
+                let mut c = card(
+                    &format!("mcp__{server}__{tool}"),
+                    "Codex asks to run an MCP tool",
+                    text("/message").map(str::to_owned),
+                    json!({"server": server, "tool": tool,
+                        "arguments": params.pointer("/_meta/tool_params")})
+                    .to_string(),
+                );
+                // Allowed for this call: how Codex takes a lasting choice is not recorded.
+                c.rule = None;
+                (c, AskedKind::Approval)
+            }
+            ServerRequest::Other { method, params }
+                if method == "mcpServer/elicitation/request" =>
+            {
+                let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_owned);
+                let asked = hive_protocol::control::ElicitationRequest {
+                    server: text("serverName").unwrap_or_default(),
+                    message: text("message").unwrap_or_default(),
+                    mode: text("mode"),
+                    requested_schema: params
+                        .get("requestedSchema")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                    // Codex lists the properties in its own order already.
+                    property_order: Vec::new(),
+                };
+                live.last_used = now;
+                live.changed = true;
+                let Some(made) = crate::elicit::card(&request_id, &asked, now_ms()) else {
+                    // A mode Hive shows no card for (`url`) is declined at once, and said, as a
+                    // Claude session's is.
+                    live.state.notice = Some(format!(
+                        "The MCP server {} asked something Hive shows no card for ({} mode); Hive \
+                         declined it.",
+                        asked.server,
+                        asked.mode.as_deref().unwrap_or("no")
+                    ));
+                    return vec![CodexEffect::Send(Outbound::Answer {
+                        id,
+                        result: json!({"action": "decline", "content": null, "_meta": null}),
+                    })];
+                };
+                self.elicits.insert(request_id, id);
+                live.state.elicitations.push(made);
+                return Vec::new();
+            }
             ServerRequest::Other { method, params } if method == "item/tool/call" => {
                 let server = params
                     .get("namespace")
@@ -1003,6 +1127,7 @@ impl CodexSession {
         self.unnamed.clear();
         self.changes.clear();
         self.asked.clear();
+        self.elicits.clear();
         self.tool_calls.clear();
         self.withdrawals.clear();
         self.reply = None;

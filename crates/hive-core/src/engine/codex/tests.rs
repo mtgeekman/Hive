@@ -202,12 +202,13 @@ fn a_question_is_answered_by_its_ids_and_a_skip_answers_nothing() {
     assert_eq!(lines[0]["result"], json!({"answers": {}}));
 }
 
+/// The example was an MCP server's question until 7b.36 served it (below).
 #[test]
 fn a_request_hive_does_not_serve_is_refused_not_left_waiting() {
     let (mut codex, mut live) = ready();
     let effects = codex.on_message(
         &mut live,
-        parse(r#"{"method":"mcpServer/elicitation/request","id":8,"params":{}}"#),
+        parse(r#"{"method":"attestation/generate","id":8,"params":{}}"#),
         Instant::now(),
     );
     let lines = sent(&effects);
@@ -216,9 +217,168 @@ fn a_request_hive_does_not_serve_is_refused_not_left_waiting() {
         lines[0]["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("mcpServer/elicitation/request")
+            .contains("attestation/generate")
     );
     assert!(live.state.cards.is_empty());
+}
+
+/// The `mcpServer/elicitation/request` lines probe c19 recorded (Codex 0.169.0), by their id: 0
+/// the server's question outside a turn, 2 Codex's approval of the MCP tool in a turn, 3 the
+/// server's question in that turn.
+fn c19(id: u64) -> String {
+    let file = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codex-0.169.0/stream/c19-mcp-elicitation.jsonl");
+    std::fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|r| r["msg"]["method"] == "mcpServer/elicitation/request" && r["msg"]["id"] == id)
+        .map(|r| r["msg"].to_string())
+        .unwrap_or_else(|| panic!("c19 holds request {id}"))
+}
+
+fn value(name: &str, value: crate::elicit::Value_) -> crate::elicit::FieldValue {
+    crate::elicit::FieldValue {
+        name: name.into(),
+        value,
+    }
+}
+
+/// 7b.36 (deferred from 7b.35): an MCP server's question in a Codex session is the question card
+/// a Claude session's is; the form, checked, is sent as Codex takes it, as the recording's
+/// answers were.
+#[test]
+fn an_mcp_servers_question_is_a_card_answered_in_codexs_terms() {
+    use crate::elicit::{ElicitReply, Value_};
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    assert!(codex.on_message(&mut live, parse(&c19(3)), now).is_empty());
+    assert!(live.state.cards.is_empty(), "a question, not a permission");
+    let card = live.state.elicitations[0].clone();
+    assert_eq!(card.server, "hive-ask");
+    assert_eq!(card.message, "Which colour should the probe use?");
+    let names: Vec<&str> = card.fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["colour", "loud", "note"]);
+    // A required field left out is refused, and the card stays.
+    let none = codex.answer_elicitation(
+        &mut live,
+        &card.request_id,
+        ElicitReply::Accept { values: vec![] },
+        now,
+    );
+    assert!(none.is_err());
+    assert_eq!(live.state.elicitations.len(), 1);
+    let filled = ElicitReply::Accept {
+        values: vec![
+            value("colour", Value_::Text("blue".into())),
+            value("loud", Value_::Boolean(true)),
+        ],
+    };
+    let lines = sent(
+        &codex
+            .answer_elicitation(&mut live, &card.request_id, filled, now)
+            .unwrap(),
+    );
+    assert_eq!(lines[0]["id"], 3);
+    assert_eq!(
+        lines[0]["result"],
+        json!({"action": "accept", "content": {"colour": "blue", "loud": true}, "_meta": null})
+    );
+    assert!(live.state.elicitations.is_empty());
+
+    // Declined, outside a turn (request 0).
+    let _ = codex.on_message(&mut live, parse(&c19(0)), now);
+    let card = live.state.elicitations[0].request_id.clone();
+    let lines = sent(
+        &codex
+            .answer_elicitation(&mut live, &card, ElicitReply::Decline, now)
+            .unwrap(),
+    );
+    assert_eq!(lines[0]["id"], 0);
+    assert_eq!(
+        lines[0]["result"],
+        json!({"action": "decline", "content": null, "_meta": null})
+    );
+    assert!(
+        codex
+            .answer_elicitation(&mut live, &card, ElicitReply::Decline, now)
+            .is_err(),
+        "answered once"
+    );
+}
+
+/// 7b.36: Codex asks its approval of an MCP tool as an MCP question with an empty form, marked in
+/// `_meta` (c19's request 2): a permission card naming the tool, Allow and Deny only.
+#[test]
+fn codexs_approval_of_an_mcp_tool_is_a_permission_card() {
+    let (mut codex, mut live) = ready();
+    let id = card(&mut codex, &mut live, &c19(2));
+    assert!(live.state.elicitations.is_empty());
+    let made = &live.state.cards[0];
+    assert_eq!(made.tool, "mcp__hive-ask__ask");
+    assert_eq!(
+        made.description.as_deref(),
+        Some("Allow the hive-ask MCP server to run tool \"ask\"?")
+    );
+    assert_eq!(made.rule, None, "no Always: its answer is not recorded");
+    let lines = sent(
+        &codex
+            .answer(&mut live, &id, Choice::Allow, Instant::now())
+            .unwrap(),
+    );
+    assert_eq!(lines[0]["id"], 2);
+    assert_eq!(
+        lines[0]["result"],
+        json!({"action": "accept", "content": {}, "_meta": null})
+    );
+    let id = card(&mut codex, &mut live, &c19(2));
+    let lines = sent(
+        &codex
+            .answer(
+                &mut live,
+                &id,
+                Choice::Deny { message: None },
+                Instant::now(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(
+        lines[0]["result"],
+        json!({"action": "decline", "content": null, "_meta": null})
+    );
+}
+
+/// 7b.36: a question goes with its turn's end, when Codex settles it elsewhere, and with the
+/// process; one in a mode Hive shows no card for is declined at once, and said.
+#[test]
+fn a_question_goes_with_its_turn_its_settling_or_its_process() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.on_message(&mut live, parse(&c19(3)), now);
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"u","status":"completed","items":[]}}}"#),
+        now,
+    );
+    assert!(live.state.elicitations.is_empty(), "the turn's end");
+    let _ = codex.on_message(&mut live, parse(&c19(0)), now);
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"serverRequest/resolved","params":{"threadId":"th-1","requestId":0}}"#),
+        now,
+    );
+    assert!(live.state.elicitations.is_empty(), "settled elsewhere");
+    let _ = codex.on_message(&mut live, parse(&c19(0)), now);
+    codex.exited(&mut live);
+    assert!(codex.elicits.is_empty(), "the process's end");
+
+    let url = c19(0).replace(r#""mode":"form""#, r#""mode":"url""#);
+    let lines = sent(&codex.on_message(&mut live, parse(&url), now));
+    assert_eq!(
+        lines[0]["result"],
+        json!({"action": "decline", "content": null, "_meta": null})
+    );
+    assert!(live.state.notice.as_deref().unwrap().contains("url mode"));
 }
 
 #[test]
