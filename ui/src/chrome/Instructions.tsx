@@ -19,17 +19,20 @@ import { Tip } from "./Tip";
  */
 export function useSaved<K extends SavedFile["kind"]>(project: string, kind: K, reread: (file: Extract<SavedFile, { kind: K }>["file"]) => void): void {
   const saved = useHive((s) => s.instructionsSaved);
-  const seen = useRef(saved?.serial ?? 0);
+  const seen = useRef(saved.at(-1)?.serial ?? 0);
   const latest = useRef(reread);
   useLayoutEffect(() => {
     latest.current = reread;
   });
   useEffect(() => {
-    if (saved === null || saved.serial === seen.current) return;
-    seen.current = saved.serial;
-    if (saved.project !== project || saved.saved.kind !== kind) return;
-    // The kind is checked just above: the file is that kind's.
-    (latest.current as (file: SavedFile["file"]) => void)(saved.saved.file);
+    // Every write since the last one seen, two that landed together included (review finding 4).
+    for (const one of saved) {
+      if (one.serial <= seen.current) continue;
+      seen.current = one.serial;
+      if (one.project !== project || one.saved.kind !== kind) continue;
+      // The kind is checked just above: the file is that kind's.
+      (latest.current as (file: SavedFile["file"]) => void)(one.saved.file);
+    }
   }, [saved, project, kind]);
 }
 

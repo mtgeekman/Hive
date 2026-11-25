@@ -265,7 +265,7 @@ describe("Accept & Save", () => {
     expect([...card.querySelectorAll(".card-actions button")].map((b) => b.textContent)).toEqual(["Decline", "Accept", "Accept & Save"]);
     fireEvent.click(within(card).getByRole("button", { name: "Accept & Save" }));
     await waitFor(() => expect(fake.calls).toContain(`answerProposal ${session} ${id} true save`));
-    await waitFor(() => expect(useHive.getState().instructionsSaved?.saved).toEqual({ kind: "claudeMd", file: "project" }));
+    await waitFor(() => expect(useHive.getState().instructionsSaved.at(-1)?.saved).toEqual({ kind: "claudeMd", file: "project" }));
     expect(useHive.getState().claudeMdOpen).toBeNull();
     expect(useHive.getState().claudeMdEdits).toEqual([]);
   });
@@ -341,6 +341,22 @@ describe("Accept & Save", () => {
     act(() => void fake.live.propose(session, ATLAS, claudeMd));
     card = await cardOf();
     expect(card.textContent).not.toContain("Accept & Save writes the file now.");
+  });
+
+  // Review finding 4: two writes that land together each reach the editor: both files read again.
+  test("two Accept & Saves that land together each read their file again", async () => {
+    await openChat();
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    const reads = (which: string) => fake.calls.filter((c) => c.startsWith(`claudeMdRead ${which}`)).length;
+    await waitFor(() => expect(reads("project")).toBe(1));
+    await waitFor(() => expect(reads("global")).toBe(1));
+    act(() => {
+      fake.emitInstructionsSaved({ project: ATLAS, saved: { kind: "claudeMd", file: "project" } });
+      fake.emitInstructionsSaved({ project: ATLAS, saved: { kind: "claudeMd", file: "global" } });
+    });
+    await waitFor(() => expect(reads("project")).toBe(2));
+    await waitFor(() => expect(reads("global")).toBe(2));
   });
 
   test("an open CLAUDE.md editor with nothing unsaved reads the file again once it is written", async () => {
@@ -444,6 +460,31 @@ describe("one git status", () => {
     await waitFor(() => expect(logs()).toBe(before + 1));
     // Re-review RR1: a read that finds the head moved (the menu's Pull) reads it again too.
     fake.git.status = { ...fake.git.status!, head: "1111111" };
+    await act(() => useHive.getState().readGit(root));
+    await waitFor(() => expect(logs()).toBe(before + 2));
+  });
+
+  // Third round C: a pane act that moves the head reads the log once, not twice. D: a shared read
+  // that finds the counts against the upstream changed (the menu's Fetch, Push) reads it again,
+  // for its origin labels.
+  test("History reads its log once per pane act, and again when the upstream counts move", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    act(() => useHive.getState().setGitOpen(true));
+    const pane = await screen.findByRole("region", { name: "Git pane" });
+    fireEvent.click(within(pane).getByRole("tab", { name: /^History/ }));
+    const logs = () => fake.calls.filter((c) => c.startsWith("gitLog")).length;
+    await within(pane).findByRole("list", { name: "Commits" });
+    const before = logs();
+    fireEvent.click(within(pane).getByRole("button", { name: "main" }));
+    const menu = await within(pane).findByRole("menu", { name: "Branches" });
+    fireEvent.click(await within(menu).findByRole("menuitemradio", { name: "feature/git-pane" }));
+    await waitFor(() => expect(useHive.getState().gitRepos[Object.keys(useHive.getState().gitRepos)[0]!]?.status?.branch).toBe("feature/git-pane"));
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    expect(logs()).toBe(before + 1);
+    const root = Object.keys(useHive.getState().gitRepos)[0]!;
+    fake.git.status = { ...fake.git.status!, behind: fake.git.status!.behind + 3 };
     await act(() => useHive.getState().readGit(root));
     await waitFor(() => expect(logs()).toBe(before + 2));
   });
