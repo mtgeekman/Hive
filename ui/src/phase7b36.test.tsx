@@ -297,6 +297,74 @@ describe("the skills list", () => {
   });
 });
 
+// One git status for the Git button's menu, the git pane and the dock (deferred from 7b.34, review
+// finding 5): each read on its own, so their counts could disagree and git ran three times.
+describe("one git status", () => {
+  test("asks while a read runs share one read after it, which sees what came before them", async () => {
+    let finish: (() => void) | null = null;
+    let calls = 0;
+    const real = fake.gitStatus.bind(fake);
+    fake.gitStatus = async (root) => {
+      calls += 1;
+      if (calls === 1) await new Promise<void>((done) => (finish = done));
+      return real(root);
+    };
+    const read = useHive.getState().readGit;
+    const first = read("E:\\r");
+    // A change lands while the first read runs; the asks after it must see it.
+    fake.git.status = { ...fake.git.status!, ahead: 7 };
+    const second = read("E:\\r");
+    const third = read("E:\\r");
+    expect(second).toBe(third);
+    await waitFor(() => expect(finish).not.toBeNull());
+    expect(calls).toBe(1);
+    finish!();
+    expect(await first).toBeNull();
+    expect(await second).toBeNull();
+    expect(calls).toBe(2);
+    expect(useHive.getState().gitRepos["E:\\r"]?.status?.ahead).toBe(7);
+    expect(useHive.getState().gitRepos["E:\\r"]?.reads).toBe(2);
+    // Once both are done, the next ask reads at once.
+    await read("E:\\r");
+    expect(calls).toBe(3);
+  });
+
+  test("a read that fails says why and keeps the last status", async () => {
+    const read = useHive.getState().readGit;
+    await read("E:\\r");
+    const was = useHive.getState().gitRepos["E:\\r"];
+    fake.gitStatus = async () => {
+      throw "a lock is held";
+    };
+    expect(await read("E:\\r")).toBe("a lock is held");
+    expect(useHive.getState().gitRepos["E:\\r"]).toBe(was);
+  });
+
+  test("a commit in the pane changes the dock's count at once, with no read of its own", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    act(() => useHive.getState().setGitOpen(true));
+    const pane = await screen.findByRole("region", { name: "Git pane" });
+    const count = () => {
+      const st = fake.git.status!;
+      return st.staged.length + st.changed.length + st.conflicted.length;
+    };
+    const before = count();
+    expect(before).toBeGreaterThan(0);
+    const summary = await screen.findByRole("button", { name: /^Open git: / });
+    expect(summary.getAttribute("aria-label")).toContain(`${before} change`);
+    const staged = fake.git.status!.staged.length;
+    expect(staged).toBeGreaterThan(0);
+    fireEvent.change(within(pane).getByRole("textbox", { name: /commit message/i }), { target: { value: "A commit" } });
+    const reads = fake.calls.filter((c) => c.startsWith("gitStatus")).length;
+    fireEvent.click(within(pane).getByRole("button", { name: /^Commit/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Open git: / }).getAttribute("aria-label")).toContain(`${before - staged} change`));
+    // One read after the commit served the pane and the dock both.
+    expect(fake.calls.filter((c) => c.startsWith("gitStatus")).length).toBe(reads + 1);
+  });
+});
+
 // The pane's tabs: a running agent's has a pulsing dot, an ended one's is dimmed with a mark for how
 // it ended (the user's choice, 2026-11-25), so the two read apart without switching tabs.
 describe("the pane's tabs", () => {

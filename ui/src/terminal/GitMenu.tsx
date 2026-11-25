@@ -30,7 +30,12 @@ function GitQuick({ root }: { root: string }) {
   const askGitCommit = useHive((s) => s.askGitCommit);
   const setQuickMenu = useHive((s) => s.setQuickMenu);
   const [open, setOpen] = useState(false);
-  const [status, setStatus] = useState<GitStatus | null | undefined>(undefined);
+  // The store's one read, which the git pane and the dock share (7b.36), shown only once this
+  // opening's own read is in, so Pull and Push carry counts read as the menu opened.
+  const readGit = useHive((s) => s.readGit);
+  const [fresh, setFresh] = useState(false);
+  const stored = useHive((s) => s.gitRepos[root]?.status);
+  const status: GitStatus | null | undefined = fresh ? stored : undefined;
   // A read that failed says why; null status is git's own word that this is no repository
   // (review finding 8).
   const [failed, setFailed] = useState<string | null>(null);
@@ -41,19 +46,15 @@ function GitQuick({ root }: { root: string }) {
 
   /** Reads the repository; answers why it could not, if it could not. */
   const read = async (): Promise<string | null> => {
-    try {
-      setStatus(await ipc().gitStatus(root));
-      setFailed(null);
-      return null;
-    } catch (e) {
-      setFailed(errorText(e));
-      return errorText(e);
-    }
+    const why = await readGit(root);
+    if (why === null) setFresh(true);
+    setFailed(why);
+    return why;
   };
 
   const show = () => {
     setOpen(true);
-    setStatus(undefined);
+    setFresh(false);
     setFailed(null);
     setSaid(null);
     void read();

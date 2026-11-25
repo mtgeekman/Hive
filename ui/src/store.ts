@@ -68,6 +68,7 @@ import {
   type SkillFile,
   type AgentFile,
   type SavedFile,
+  type GitStatus,
   type UsageGoal,
   type PeriodSpend,
   type SpendLimits,
@@ -493,6 +494,18 @@ export type HiveStore = {
   gitCommitPending: string | null;
   askGitCommit(): void;
   gitCommitTaken(): void;
+  /**
+   * Each repository's status as last read, by its folder (7b.36, 7b.34 review finding 5): the Git
+   * button's menu, the git pane and the dock show one read, so their counts agree. `reads` counts
+   * the reads, which the pane's History reads its log again on. None for a folder never read.
+   */
+  gitRepos: Record<string, { status: GitStatus | null; reads: number }>;
+  /**
+   * Reads `root`'s repository into `gitRepos`, answering why it could not, if it could not. A read
+   * asked while one runs waits for a read that starts after it, so it sees what was done before it
+   * was asked (a commit, a pull); asks that come together share that one.
+   */
+  readGit(root: string): Promise<string | null>;
   /** Opens or closes the task list's pane beside the shown project's chat (7b.33). */
   setTasksOpen(open: boolean): void;
   /** Each project's task list read this run (7b.33), by key. */
@@ -1233,6 +1246,8 @@ export const useHive = create<HiveStore>()((set, get) => {
   let runs = 0;
   /** Jumps to a message, counted, so the same message can be jumped to twice. */
   let jumps = 0;
+  /** Each repository's read running, and the one asked after it started (see `readGit`). */
+  const gitReading = new Map<string, { now: Promise<string | null>; next: Promise<string | null> | null }>();
 
   /**
    * Saves a project's notes or its commands, either answering with the whole of what is kept: in
@@ -2007,6 +2022,35 @@ export const useHive = create<HiveStore>()((set, get) => {
       else if (panes[view.project] === "git") set({ sidePane: withPane(panes, view.project, null) });
     },
     gitCommitPending: null,
+    gitRepos: {},
+    readGit(root) {
+      const start = (): Promise<string | null> =>
+        ipc()
+          .gitStatus(root)
+          .then(
+            (status) => {
+              const was = get().gitRepos[root];
+              set({ gitRepos: { ...get().gitRepos, [root]: { status, reads: (was?.reads ?? 0) + 1 } } });
+              return null;
+            },
+            (e: unknown) => errorText(e),
+          );
+      // The read that runs now; gone from the map when it ends with none asked after it.
+      const begin = (): Promise<string | null> => {
+        const now = start();
+        gitReading.set(root, { now, next: null });
+        void now.then(() => {
+          const held = gitReading.get(root);
+          if (held?.now === now && held.next === null) gitReading.delete(root);
+        });
+        return now;
+      };
+      const going = gitReading.get(root);
+      if (!going) return begin();
+      // One more read, after the one running: every ask made meanwhile shares it.
+      going.next ??= going.now.then(begin);
+      return going.next;
+    },
     askGitCommit() {
       const view = get().view;
       if (view.kind !== "session") return;

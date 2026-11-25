@@ -70,7 +70,11 @@ export function GitPane({ root }: { root: string }) {
   const width = dragged ?? keptWidth ?? PREVIEW_WIDTH_DEFAULT;
   const setGitOpen = useHive((s) => s.setGitOpen);
   const now = useNow();
-  const [status, setStatus] = useState<GitStatus | null | undefined>(undefined);
+  // The repository as last read, by this pane, the Git button's menu or the dock (7b.36): one
+  // read for all three. None until a first read ends.
+  const repo = useHive((s) => s.gitRepos[root]);
+  const status = repo?.status;
+  const readGit = useHive((s) => s.readGit);
   const [shown, setShown] = useState<Shown>({ kind: "changes" });
   // Commit… from the Git button's menu (7b.34): the changes, the cursor in the commit box, once,
   // when the box is there (the repository read); a later read takes no focus.
@@ -89,18 +93,15 @@ export function GitPane({ root }: { root: string }) {
   const [message, setMessage] = useState("");
   const [branchMenu, setBranchMenu] = useState(false);
   // Each read of the repository, which the History tab reads its log again on (review finding 7).
-  const [reads, setReads] = useState(0);
+  const reads = repo?.reads ?? 0;
 
   const read = useCallback(async () => {
-    try {
-      setStatus(await ipc().gitStatus(root));
-      setReads((n) => n + 1);
-    } catch (e) {
-      setSaid({ text: errorText(e), failed: true });
-      // The commit box will not come: a Commit… ask goes (re-review RR1).
-      if (useHive.getState().gitCommitPending !== null) useHive.getState().gitCommitTaken();
-    }
-  }, [root]);
+    const why = await readGit(root);
+    if (why === null) return;
+    setSaid({ text: why, failed: true });
+    // The commit box will not come: a Commit… ask goes (re-review RR1).
+    if (useHive.getState().gitCommitPending !== null) useHive.getState().gitCommitTaken();
+  }, [root, readGit]);
 
   // An ask reaching a pane with no repository read (its last read failed) reads again now, so it
   // is taken or dropped at once, not at the window's next focus (third round T1).
@@ -111,33 +112,13 @@ export function GitPane({ root }: { root: string }) {
   }, [commitAsked, status, read]);
 
   // Read as it shows, and when the window gains the focus. Another project's folder is a pane of
-  // its own (the chat keys it by the folder), so nothing read here carries over.
+  // its own (the chat keys it by the folder); what the store read of it shows at once.
   useEffect(() => {
-    let current = true;
-    const load = () => {
-      ipc()
-        .gitStatus(root)
-        .then(
-          (s) => {
-            if (!current) return;
-            setStatus(s);
-            setReads((n) => n + 1);
-          },
-          (e: unknown) => {
-            if (!current) return;
-            setSaid({ text: errorText(e), failed: true });
-            // The commit box will not come: a Commit… ask goes (re-review RR1).
-            if (useHive.getState().gitCommitPending !== null) useHive.getState().gitCommitTaken();
-          },
-        );
-    };
+    const load = () => void read();
     load();
     window.addEventListener("focus", load);
-    return () => {
-      current = false;
-      window.removeEventListener("focus", load);
-    };
-  }, [root]);
+    return () => window.removeEventListener("focus", load);
+  }, [read]);
 
   /** Runs what the user clicked, says what git said, and reads the repository again. */
   const act = async (what: GitAct, doing: string): Promise<boolean> => {
@@ -283,20 +264,16 @@ export function GitPane({ root }: { root: string }) {
  * the window gains the focus (decided 2026-11-11); none for a folder in no repository.
  */
 function useGitSummary(root: string): { status: GitStatus | null; count: number; where: string } {
-  const [status, setStatus] = useState<GitStatus | null>(null);
+  // The store's one read, which the pane and the Git button's menu share (7b.36); a read that fails
+  // leaves the strip as it was.
+  const status = useHive((s) => s.gitRepos[root]?.status ?? null);
+  const readGit = useHive((s) => s.readGit);
   useEffect(() => {
-    let current = true;
-    const read = () =>
-      ipc()
-        .gitStatus(root)
-        .then((s) => current && setStatus(s), () => undefined);
-    void read();
+    const read = () => void readGit(root);
+    read();
     window.addEventListener("focus", read);
-    return () => {
-      current = false;
-      window.removeEventListener("focus", read);
-    };
-  }, [root]);
+    return () => window.removeEventListener("focus", read);
+  }, [root, readGit]);
   const count = status ? status.staged.length + status.changed.length + status.conflicted.length : 0;
   const where = status ? `${status.branch ?? "detached"}${status.ahead ? ` ↑${status.ahead}` : ""}${status.behind ? ` ↓${status.behind}` : ""}` : "";
   return { status, count, where };
