@@ -1076,11 +1076,6 @@ const previewAwaiting = new Map<string, string | null>();
  */
 const previewShown = new Map<string, string>();
 
-/**
- * Whether something Hive draws over the window hides the preview's page, a native surface nothing
- * can be drawn over: the settings page, Ctrl K, the close dialog, an image, a link's menu (7b.6
- * review finding 9), the commands dialog or the CLAUDE.md dialog.
- */
 /** How many of Accept & Save's writes the store keeps for the editors (`instructionsSaved`). */
 const SAVES_KEPT = 20;
 
@@ -1163,6 +1158,11 @@ const ROOM_CLOSED = {
   agentsLeaving: false,
 } as const;
 
+/**
+ * Whether something Hive draws over the window hides the preview's page, a native surface nothing
+ * can be drawn over: the settings page, Ctrl K, the close dialog, an image, a link's menu (7b.6
+ * review finding 9), the commands dialog or the CLAUDE.md dialog.
+ */
 export function previewCovered(s: HiveStore): boolean {
   // A quick menu (Commands, the header's More, the terminal's shell picker) drops down over the
   // preview too (the user's report, 2026-11-11).
