@@ -334,12 +334,16 @@ function Editor({ project, name }: { project: string; name: string }) {
                   <h3 className="skills-group">{SCOPE_WORDS[scope]}</h3>
                   {here.map((skill) => {
                     const inside = open?.file.scope === scope && open.file.skill === skill.name;
+                    // A skill with a file holding unsaved text says so on its own row, so it shows
+                    // while its files are folded away (7b.36, the user's report of 2026-11-25).
+                    const unsaved = Object.values(files).some((of) => of.file.scope === scope && of.file.skill === skill.name && dirty(of));
                     return (
                       <div key={skill.name}>
                         <Tip text={skill.description ?? skill.folder}>
                           <button
                             type="button"
-                            className={`skills-skill${inside ? " on" : ""}`}
+                            className={`skills-skill${inside ? " on" : ""}${unsaved ? " unsaved" : ""}`}
+                            aria-label={unsaved ? `${skill.name}, unsaved` : undefined}
                             aria-expanded={inside}
                             onClick={() => show({ scope, skill: skill.name, path: SKILL_MD })}
                           >

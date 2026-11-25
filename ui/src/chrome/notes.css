@@ -154,13 +154,14 @@
   color: var(--text);
 }
 
-/* A file with unsaved text (item 195): its name, which a star at its end could be cut from. */
+/* A file with unsaved text (item 195): its name, which a star at its end could be cut from. A
+   skill holding one says so too, folded or not (7b.36, the user's report of 2026-11-25). */
 .skills-file.unsaved,
 .skills-file.unsaved.on,
 .skills-file.unsaved:hover,
-.agents-pane .skills-skill.unsaved,
-.agents-pane .skills-skill.unsaved.on,
-.agents-pane .skills-skill.unsaved:hover {
+.skills-skill.unsaved,
+.skills-skill.unsaved.on,
+.skills-skill.unsaved:hover {
   color: var(--honey-text);
 }
 

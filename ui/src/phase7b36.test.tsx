@@ -271,6 +271,32 @@ describe("Accept & Save", () => {
   });
 });
 
+// The skills list: a skill whose file holds unsaved text says so on its own row, so it shows while
+// its files are folded away (the user's report of 2026-11-25: nothing showed until it was opened).
+describe("the skills list", () => {
+  test("a folded skill holding unsaved text reads as unsaved; saved again, it does not", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    fireEvent.click(within(await screen.findByRole("tablist", { name: "Agent Instructions" })).getByRole("tab", { name: "Skills" }));
+    const pane = await screen.findByRole("region", { name: /^Skills for / });
+    fireEvent.click(await within(pane).findByRole("button", { name: "style" }));
+    fireEvent.click(within(pane).getByRole("button", { name: "Edit" }));
+    fireEvent.change(await within(pane).findByRole("textbox"), { target: { value: "# Style, typed" } });
+    // Another skill opened: style's files fold away, and its row keeps the sign.
+    fireEvent.click(within(pane).getByRole("button", { name: "local" }));
+    await waitFor(() => expect(within(pane).queryByRole("list", { name: "Files of style" })).toBeNull());
+    const style = within(pane).getByRole("button", { name: "style, unsaved" });
+    expect(style.className).toContain("unsaved");
+    expect(within(pane).getByRole("button", { name: "local" }).className).not.toContain("unsaved");
+    // Back, and Save: the sign goes.
+    fireEvent.click(style);
+    fireEvent.click(await within(pane).findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(within(pane).getByRole("button", { name: "style" }).className).not.toContain("unsaved"));
+  });
+});
+
 // The pane's tabs: a running agent's has a pulsing dot, an ended one's is dimmed with a mark for how
 // it ended (the user's choice, 2026-11-25), so the two read apart without switching tabs.
 describe("the pane's tabs", () => {
