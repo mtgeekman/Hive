@@ -31,7 +31,7 @@ import { Sheet } from "./Sheet";
 import { GroupTabs } from "./GroupTabs";
 import { Tabs } from "./Tabs";
 import { Transcript } from "./Transcript";
-import { ActiveAgents, runningAgents } from "./ActiveAgents";
+import { ActiveAgents, useRunningAgents } from "./ActiveAgents";
 import { TerminalDock } from "../terminal/TerminalDock";
 import "./chat.css";
 import "./code.css";
@@ -192,7 +192,7 @@ export function ChatView() {
   const agentsOpen = useHive((s) => s.agentsOpen);
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
   const activeAgentsOpen = useHive(agentsPaneOpen);
-  const running = useHive((s) => (view.kind === "session" ? runningAgents(s, view.session) : 0));
+  const running = useRunningAgents(view.kind === "session" ? view.session : null);
   const gitOpen = useHive(gitPaneOpen);
   const setGitOpen = useHive((s) => s.setGitOpen);
   const tasksOpen = useHive(tasksPaneOpen);

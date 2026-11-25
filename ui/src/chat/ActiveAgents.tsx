@@ -10,7 +10,7 @@
 
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 import { useNow } from "../clock";
-import { AGENTS_RECENT_DEFAULT, type AgentRun, PREVIEW_WIDTH_DEFAULT, type SideJob } from "../generated/core";
+import { AGENTS_RECENT_DEFAULT, type AgentRun, type LiveState, PREVIEW_WIDTH_DEFAULT, type SideJob } from "../generated/core";
 import { type HiveStore, processRuns, useHive } from "../store";
 import { AgentsGrip } from "./PreviewGrip";
 import { sideJobs } from "./RightPanel";
@@ -47,9 +47,24 @@ function runGoing(run: AgentRun): boolean {
  * agents button shows. A tab the user closed still counts while its agent runs.
  */
 export function runningAgents(s: Pick<HiveStore, "facts" | "live" | "overview">, session: string): number {
-  const live = s.live[session];
-  const subagents = sideJobs(s.facts[session]?.jobs ?? [], live, processRuns(s, session)).filter((job) => isAgent(job) && job.state === "started").length;
+  return countRunning(s.facts[session]?.jobs, s.live[session], processRuns(s, session));
+}
+
+/** [`runningAgents`] from what it reads: the session's side jobs, its live state, whether its process runs. */
+export function countRunning(jobs: SideJob[] | undefined, live: LiveState | undefined, up: boolean): number {
+  const subagents = sideJobs(jobs ?? [], live, up).filter((job) => isAgent(job) && job.state === "started").length;
   return subagents + (live?.agents ?? NO_RUNS).filter(runGoing).length;
+}
+
+/**
+ * The header's count for the session in view (7b.36): its inputs are selected, and the side jobs
+ * merged only when one of them changed, not at every store update (review finding 9).
+ */
+export function useRunningAgents(session: string | null): number {
+  const jobs = useHive((s) => (session === null ? undefined : s.facts[session]?.jobs));
+  const live = useHive((s) => (session === null ? undefined : s.live[session]));
+  const up = useHive((s) => session !== null && processRuns(s, session));
+  return useMemo(() => (session === null ? 0 : countRunning(jobs, live, up)), [session, jobs, live, up]);
 }
 
 /** The prefix a Codex agent's model carries (`agent_runs::CODEX_PREFIX`). */
