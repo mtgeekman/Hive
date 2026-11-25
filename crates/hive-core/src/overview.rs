@@ -292,6 +292,21 @@ pub fn build(
     let mut tiles = Vec::new();
     let mut hidden = Vec::new();
     let keys = present(index);
+    // A project of agents' sessions alone is left out, unless a project shown is inside it: one is
+    // drawn only inside its parent, so it would go too (7b.36 review finding 2).
+    let agents_only: HashSet<&str> = keys
+        .iter()
+        .copied()
+        .filter(|key| {
+            let sessions = &by_key[key].sessions;
+            !sessions.is_empty() && sessions.iter().all(|s| agents.contains(&s.id))
+        })
+        .collect();
+    let holding: HashSet<&str> = keys
+        .iter()
+        .filter(|key| !agents_only.contains(*key) && !layout.is_hidden(key))
+        .filter_map(|key| layout.parent_of(key, &keys))
+        .collect();
     for &key in &keys {
         let project = by_key[key];
         if layout.is_hidden(key) {
@@ -309,7 +324,7 @@ pub fn build(
         let Some(cell) = layout.layout().projects.get(placed).and_then(|p| p.cell) else {
             continue;
         };
-        if !project.sessions.is_empty() && project.sessions.iter().all(|s| agents.contains(&s.id)) {
+        if agents_only.contains(key) && !holding.contains(key) {
             continue;
         }
         let mut sessions: Vec<SessionSummary> = project

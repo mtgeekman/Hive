@@ -66,3 +66,27 @@ fn a_project_of_agents_alone_is_not_shown_and_one_of_the_users_is() {
         .unwrap();
     assert_eq!(game.sessions.len(), 2);
 }
+
+/// 7b.36 review finding 2: a project of agents alone that holds a project of the user's (placed
+/// inside it) still shows, or the user's project, drawn only inside its parent, would vanish too.
+#[test]
+fn a_project_of_agents_holding_a_project_of_the_users_still_shows() {
+    let tmp = tempfile::tempdir().unwrap();
+    transcript(&tmp, "E--work", "E:/work", "parent");
+    transcript(&tmp, "E--work-game", "E:/work/game", "agent-1");
+    transcript(&tmp, "E--work-game-assets", "E:/work/game/assets", "mine");
+    let mut state = open(&tmp);
+    let key = |state: &State, name: &str| {
+        state
+            .overview()
+            .tiles
+            .into_iter()
+            .find(|t| t.name == name)
+            .unwrap()
+            .key
+    };
+    let (game, assets) = (key(&state, "game"), key(&state, "assets"));
+    state.set_parent(&assets, Some(&game)).unwrap();
+    state.remember_agent("agent-1", "parent").unwrap();
+    assert_eq!(names(&state), ["assets", "game", "work"]);
+}
