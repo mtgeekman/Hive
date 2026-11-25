@@ -493,7 +493,7 @@ pub enum Proposed {
     },
     /// Text of a CLAUDE.md (item 161): `what` of `file`, which reads `before` at byte `start`, or
     /// all of it when `whole`. Accepted, it goes to the editor unsaved; only the user's Save writes
-    /// the file.
+    /// the file, or Accept & Save (7b.36) while the editor holds no unsaved text of it.
     ClaudeMd {
         file: crate::claude_md::ClaudeMdKind,
         whole: bool,
@@ -514,7 +514,7 @@ pub enum Proposed {
         start: u64,
     },
     /// The whole text of an agent's file (item 206); `new` when there is no such file yet, whose
-    /// `before` is then empty. Accepted, it goes to the editor unsaved; only the user's Save writes.
+    /// `before` is then empty. Accepted, it goes to the editor unsaved; only the user's Save writes, or Accept & Save (7b.36).
     Agent {
         file: crate::agents::AgentFile,
         new: bool,
