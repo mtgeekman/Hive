@@ -457,8 +457,12 @@ impl CodexSession {
                 json!({"decision": "acceptForSession"})
             }
             (AskedKind::Command | AskedKind::FileChange, _) => json!({"decision": "decline"}),
-            (AskedKind::Approval, Choice::Allow | Choice::Always) => {
+            (AskedKind::Approval, Choice::Allow) => {
                 json!({"action": "accept", "content": {}, "_meta": null})
+            }
+            // Remembered for the session, as Codex's own "Allow for this session" (c20).
+            (AskedKind::Approval, Choice::Always) => {
+                json!({"action": "accept", "content": {}, "_meta": {"persist": "session"}})
             }
             (AskedKind::Approval, _) => {
                 json!({"action": "decline", "content": null, "_meta": null})
@@ -1017,8 +1021,15 @@ impl CodexSession {
                         "arguments": params.pointer("/_meta/tool_params")})
                     .to_string(),
                 );
-                // Allowed for this call: how Codex takes a lasting choice is not recorded.
-                c.rule = None;
+                // Always, when Codex offers to remember the choice for the session (`persist`, c20:
+                // a remembered approval is not asked again); else Allow for this call alone.
+                let remembers = params
+                    .pointer("/_meta/persist")
+                    .and_then(Value::as_array)
+                    .is_some_and(|p| p.iter().any(|v| v == "session"));
+                if !remembers {
+                    c.rule = None;
+                }
                 (c, AskedKind::Approval)
             }
             ServerRequest::Other { method, params }

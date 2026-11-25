@@ -320,7 +320,8 @@ fn codexs_approval_of_an_mcp_tool_is_a_permission_card() {
         made.description.as_deref(),
         Some("Allow the hive-ask MCP server to run tool \"ask\"?")
     );
-    assert_eq!(made.rule, None, "no Always: its answer is not recorded");
+    // Codex offers `persist: [session, always]`: Always, for this session (c20).
+    assert_eq!(made.rule.as_deref(), Some(FOR_THIS_SESSION));
     let lines = sent(
         &codex
             .answer(&mut live, &id, Choice::Allow, Instant::now())
@@ -383,6 +384,53 @@ fn a_turns_end_takes_its_own_questions_and_answers_them_cancelled() {
     // Another turn's end leaves it too.
     let _ = codex.on_message(&mut live, parse(&turn_ends("other")), now);
     assert_eq!(live.state.elicitations.len(), 1);
+}
+
+/// 7b.36 (deferred at its close, done in it): Always on Codex's approval of an MCP tool answers
+/// accept with `_meta.persist: session`, which probe c20 (0.169.0) shows Codex keeps: the
+/// tool's second call in the turn asked no approval.
+#[test]
+fn always_on_an_mcp_tools_approval_asks_codex_to_remember_it_for_the_session() {
+    let file = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codex-0.169.0/stream/c20-mcp-approval-persist.jsonl");
+    let rows: Vec<Value> = std::fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let asked: Vec<&Value> = rows
+        .iter()
+        .filter(|r| r["msg"]["method"] == "mcpServer/elicitation/request")
+        .map(|r| &r["msg"])
+        .collect();
+    let approvals = asked
+        .iter()
+        .filter(|m| m["params"]["_meta"]["codex_approval_kind"] == "mcp_tool_call")
+        .count();
+    assert_eq!(
+        (approvals, asked.len()),
+        (1, 3),
+        "remembered: one approval, two questions"
+    );
+
+    let (mut codex, mut live) = ready();
+    let id = card(&mut codex, &mut live, &asked[0].to_string());
+    let lines = sent(
+        &codex
+            .answer(&mut live, &id, Choice::Always, Instant::now())
+            .unwrap(),
+    );
+    assert_eq!(
+        lines[0]["result"],
+        json!({"action": "accept", "content": {}, "_meta": {"persist": "session"}})
+    );
+    // An approval that offers no persist gets no Always.
+    let bare = asked[0]
+        .to_string()
+        .replace(r#""persist":["session","always"],"#, "");
+    assert!(!bare.contains("persist"));
+    let _ = card(&mut codex, &mut live, &bare);
+    assert_eq!(live.state.cards.last().unwrap().rule, None);
 }
 
 /// 7b.36: a question goes with its turn's end, when Codex settles it elsewhere, and with the

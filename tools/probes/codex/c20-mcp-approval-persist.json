@@ -1,0 +1,24 @@
+{
+  "description": "Codex 0.169.0, 7b.36: whether Codex remembers an MCP tool approval answered with _meta.persist (the TUI's 'Allow for this session'). Every mcpServer/elicitation/request is answered accept with the form filled and _meta {persist: session}; the model calls hive-ask's ask tool twice in one turn. Remembered, the second call asks no approval: one mcp_tool_call approval and two server questions.",
+  "config": [
+    "mcp_servers.hive-ask.command=\"node\"",
+    "mcp_servers.hive-ask.args=[\"hive-ask-mcp.mjs\"]"
+  ],
+  "steps": [
+    {
+      "kind": "answers",
+      "answers": {
+        "mcpServer/elicitation/request": {"action": "accept", "content": {"colour": "red"}, "_meta": {"persist": "session"}}
+      }
+    },
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}, "capabilities": {"experimentalApi": true, "requestAttestation": false}}},
+    {"kind": "notify", "method": "initialized"},
+    {
+      "method": "thread/start",
+      "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "sandbox": "read-only"},
+      "keep": {"thread": "result.thread.id"}
+    },
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Call the ask tool of the hive-ask MCP server, then call it a second time, then reply with both results."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}
