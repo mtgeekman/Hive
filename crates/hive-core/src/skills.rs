@@ -747,7 +747,11 @@ pub fn settle(scope: &Scope, change: &Proposed, answer: claude_md::Answer) -> Se
                 read.version.as_deref(),
             )
         };
-        match claude_md::save_now(draft, write) {
+        let elsewhere = file.scope == SkillScope::Global
+            && claude_md::held_elsewhere(scope, |e| {
+                e.skills.drafts.iter().any(|d| d.file == *file)
+            });
+        match claude_md::save_now(draft || elsewhere, write) {
             Ok(()) => {
                 return Settled {
                     saved: Some(file.clone()),
@@ -1296,6 +1300,40 @@ mod tests {
                     .unwrap()
                     .ends_with("# Two\nnewer\n")
             );
+        });
+    }
+
+    /// 7b.36 review finding 1: a global skill is every project's, so another project's editor
+    /// holding unsaved text of the file keeps Accept & Save from writing it.
+    #[test]
+    fn accept_and_save_leaves_a_global_skill_another_project_holds_unsaved() {
+        let p = place();
+        with(&p, SkillsHeld::default(), |scope| {
+            scope
+                .editors
+                .lock()
+                .entry("elsewhere".into())
+                .or_default()
+                .skills
+                .drafts
+                .push(SkillDraft {
+                    file: global("SKILL.md"),
+                    text: "typed elsewhere".into(),
+                });
+            let call = SkillCall::ReplaceSection {
+                file: global("SKILL.md"),
+                heading: "Two".to_owned(),
+                text: "# Two\nnew".to_owned(),
+            };
+            let Asked::Propose(change) = run(scope, call, &mut None) else {
+                panic!("a card");
+            };
+            let path = p.data.join("skills/style/SKILL.md");
+            let before = fs::read_to_string(&path).unwrap();
+            let settled = settle(scope, &change, Answer::AcceptAndSave);
+            assert_eq!(settled.saved, None);
+            assert!(settled.problem.unwrap().contains(claude_md::HELD));
+            assert_eq!(fs::read_to_string(&path).unwrap(), before);
         });
     }
 

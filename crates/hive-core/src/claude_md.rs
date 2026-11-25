@@ -543,6 +543,17 @@ pub(crate) fn save_now(
     write().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Whether another project's editor holds unsaved text of a global file, as `held` reads an
+/// editor (7b.36 review finding 1): the global CLAUDE.md, a global skill and a global agent are
+/// every project's, while each project's editor keeps its own drafts of them.
+pub(crate) fn held_elsewhere(scope: &Scope, held: impl Fn(&EditorState) -> bool) -> bool {
+    scope
+        .editors
+        .lock()
+        .iter()
+        .any(|(project, editor)| project != scope.project && held(editor))
+}
+
 /// What the session is told, and the user's notice, when Accept & Save went to the editor instead.
 pub(crate) fn not_saved(why: &str) -> (String, String) {
     (
@@ -621,7 +632,9 @@ pub fn settle(scope: &Scope, change: &Proposed, answer: Answer) -> Settled {
             }
             save_at(&path, &edited, read.version.as_deref())
         };
-        match save_now(draft, write) {
+        let elsewhere =
+            *file == ClaudeMdKind::Global && held_elsewhere(scope, |e| e.global_draft.is_some());
+        match save_now(draft || elsewhere, write) {
             Ok(()) => {
                 return Settled {
                     saved: Some(*file),
@@ -1080,6 +1093,49 @@ mod tests {
             fs::read_to_string(bench.data.join(NAME)).unwrap(),
             "# Global\n"
         );
+    }
+
+    /// 7b.36 review finding 1: the global file is every project's, so another project's editor
+    /// holding unsaved text of it keeps Accept & Save from writing it, as this project's does.
+    #[test]
+    fn accept_and_save_leaves_the_global_file_another_project_holds_unsaved() {
+        let bench = Bench::new(FILE);
+        bench.editors.lock().insert(
+            "elsewhere".into(),
+            EditorState {
+                global_draft: Some("# Global, typed elsewhere\n".into()),
+                ..EditorState::default()
+            },
+        );
+        let global = Proposed::ClaudeMd {
+            file: ClaudeMdKind::Global,
+            whole: true,
+            what: "x".into(),
+            before: "# Global\n".into(),
+            after: "# Global, new\n".into(),
+            start: 0,
+        };
+        let settled = settle(&bench.scope(), &global, Answer::AcceptAndSave);
+        assert_eq!(settled.saved, None);
+        assert!(settled.problem.unwrap().contains(HELD));
+        assert_eq!(
+            fs::read_to_string(bench.data.join(NAME)).unwrap(),
+            "# Global\n"
+        );
+        // The project's own file is that project's alone: another's drafts are no bar to it.
+        bench.editors.lock().insert(
+            "elsewhere".into(),
+            EditorState {
+                project_draft: Some("theirs".into()),
+                ..EditorState::default()
+            },
+        );
+        let settled = settle(
+            &bench.scope(),
+            &change("Intro", "Hello", 8),
+            Answer::AcceptAndSave,
+        );
+        assert_eq!(settled.saved, Some(P));
     }
 
     #[test]

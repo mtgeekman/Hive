@@ -484,7 +484,11 @@ pub fn settle(scope: &Scope, change: &Proposed, answer: claude_md::Answer) -> Se
                 version.as_deref(),
             )
         };
-        match claude_md::save_now(draft, write) {
+        let elsewhere = file.scope == SkillScope::Global
+            && claude_md::held_elsewhere(scope, |e| {
+                e.agents.drafts.iter().any(|d| d.file == *file)
+            });
+        match claude_md::save_now(draft || elsewhere, write) {
             Ok(()) => {
                 return Settled {
                     saved: Some(file.clone()),
@@ -783,6 +787,46 @@ mod tests {
         assert_eq!(settled.edit, Some((reviewer, "Review it best.\n".into())));
         assert!(settled.problem.unwrap().contains(claude_md::HELD));
         assert_eq!(fs::read_to_string(&global).unwrap(), "Review it well.\n");
+    }
+
+    /// 7b.36 review finding 1: a global agent is every project's, so another project's editor
+    /// holding unsaved text of it keeps Accept & Save from writing it; a project's agent is that
+    /// project's alone.
+    #[test]
+    fn accept_and_save_leaves_a_global_agent_another_project_holds_unsaved() {
+        let f = fixture();
+        let editors = claude_md::Editors::default();
+        let scope = Scope {
+            editors: &editors,
+            project: "P",
+            root: &f.project,
+            data: &f.data,
+        };
+        let reviewer = file(SkillScope::Global, "reviewer");
+        editors
+            .lock()
+            .entry("elsewhere".into())
+            .or_default()
+            .agents
+            .drafts
+            .push(AgentDraft {
+                file: reviewer.clone(),
+                text: "Typed elsewhere.\n".into(),
+            });
+        let Asked::Propose(change) = run(
+            &scope,
+            AgentCall::Propose {
+                file: reviewer,
+                text: "Review it well.\n".into(),
+            },
+        ) else {
+            panic!("a card")
+        };
+        let settled = settle(&scope, &change, Answer::AcceptAndSave);
+        assert_eq!(settled.saved, None);
+        assert!(settled.problem.unwrap().contains(claude_md::HELD));
+        let path = claude_paths::agents_folder(&f.data).join("reviewer.md");
+        assert!(fs::read_to_string(path).unwrap().contains("Review it."));
     }
 
     #[test]
