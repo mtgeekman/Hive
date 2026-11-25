@@ -3,6 +3,30 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.16.0 (2026-11-25)
+
+Hive 0.16.0 makes Agent Instructions one of the side panes, adds Accept & Save to a session's proposed changes, shows which agents are running, and answers a Codex session's MCP questions on a card.
+
+- **Agent Instructions is a side pane** like Active agents, Tasks, Git and the preview: one shows at a time, each header button opens its own, it takes their width, and each project keeps it open as you left it. Opening another pane keeps your unsaved edits for when you come back, and Esc typed in an editor no longer stops a turn
+- **Accept & Save** on a session's proposed change to a CLAUDE.md, a skill or an agent writes the file at once, as Save would, while the editor holds nothing unsaved of that file (of any project's editor, for a global one). Accept still puts the change in the editor
+- **Active agents** counts the agents running on its header button, and its tabs show which are running (a pulsing dot) and which have ended (dimmed, with how they ended)
+- **A skill holding unsaved text** says so on its row in the skills list, even with its files folded away
+- **A Codex session's MCP servers** can ask you questions on the same card as a Claude session's, and Codex's request to run an MCP tool comes as a permission card, whose Always remembers it for the session. A Codex session's MCP tool calls now show in its chat
+- **Agents run in a subfolder** no longer make it a project of its own: a folder holding only agents' sessions stays out of the rail and the Hive view, its agents a click away in Active agents
+- **One git status** for the Git button's menu, the git pane and the terminal's dock, so their counts agree, and the history refreshes after a pull, a fetch or a push from the menu
+- **The Commands and More menus** close when something else takes the focus, so a dialog opened over them gets its Esc
+- **Settings of a project that is gone** (its hidden sub-projects, folded parts, pinned and hidden tabs, preview tabs) are cleared at the next start
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings, notes and task lists are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, and Codex sessions need OpenAI's Codex CLI, installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322 and 2.1.325, and shows a banner on any other version, 2.1.330 included for now. It is tested on Codex 0.167.2 and 0.169.0.
+
 ## 0.15.0 (2026-11-20)
 
 Hive 0.15.0 adds a menu to the Git button, answers your MCP servers' questions on a card, lets a session ask to make a task phase active, and makes Hive's own tools cost sessions far less of their context.

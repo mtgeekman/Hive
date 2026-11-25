@@ -32,7 +32,7 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 
 ![A question card: Claude asks which error a missing stash should return, with options, a code preview of the option and a box for your own answer](.github/assets/question.png)
 
-When Claude asks you something, you get a real card with the options, a preview of each, room for your own answer and a note beside each answer. Your picks stay put while you look at another session. When one of your MCP servers asks you something mid-call, you get a card with the form it asked for, and it receives what you fill in, or that you declined.
+When Claude asks you something, you get a real card with the options, a preview of each, room for your own answer and a note beside each answer. Your picks stay put while you look at another session. When one of your MCP servers asks you something mid-call, you get a card with the form it asked for, and it receives what you fill in, or that you declined, in a Codex session too.
 
 ### Every tool call, on the record
 
@@ -55,9 +55,9 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 ### Your own models, and Codex
 
 - **Your own model servers**, added in Settings' Local models: an address, a model id and a context window, with the key kept in the Windows Credential Manager and never in Hive's files, and a Test button. A new session's model picker lists them beside Claude's models. A session on one runs your own `claude` against the server, counts tokens rather than dollars, and offers no Auto mode. Sessions at once caps how many run on a server: an idle one stops to make room, and a start is refused when every one is busy. Show thinking on the Thinking row streams the model's reasoning as it writes.
-- **Codex sessions**, with OpenAI's Codex CLI installed and logged in. The model picker lists Codex's models, read from Codex's own list, and Codex sessions sit in the Hive view beside Claude's, opening from Codex's own files without starting anything. A live one streams, asks on cards for commands, file changes, permissions and questions, stops and resumes, with its model, effort and one of Read only, Default and Full access, which asks you first. Hive's preview and project tools work in new Codex sessions. Codex's plan limits show in the top bar beside Claude's. An image Codex generates shows in the chat as a row with its picture. Codex sessions take text only for now, and count tokens rather than dollars.
+- **Codex sessions**, with OpenAI's Codex CLI installed and logged in. The model picker lists Codex's models, read from Codex's own list, and Codex sessions sit in the Hive view beside Claude's, opening from Codex's own files without starting anything. A live one streams, asks on cards for commands, file changes, permissions, questions and running an MCP server's tool (Always remembers it for the session), stops and resumes, with its model, effort and one of Read only, Default and Full access, which asks you first. Hive's preview and project tools work in new Codex sessions. Codex's plan limits show in the top bar beside Claude's. An image Codex generates shows in the chat as a row with its picture. Codex sessions take text only for now, and count tokens rather than dollars.
 - **Continue on another model:** a session writes a handoff you can edit, and a new session starts with it on any Claude model, server or Codex model. The prompt it asks with is yours to change in Settings.
-- **Agents on other models:** a session can start an agent on one of your servers or a Codex model, after you allow it on a card the first time, and then watch it, message it, stop it, or compact a local one. Each agent has a tab in Active agents, whose bar shows how much context the agent is using (against the server's window for a local one), and an agent's session stays off the project's session tabs.
+- **Agents on other models:** a session can start an agent on one of your servers or a Codex model, after you allow it on a card the first time, and then watch it, message it, stop it, or compact a local one. Each agent has a tab in Active agents, whose bar shows how much context the agent is using (against the server's window for a local one), and an agent's session stays off the project's session tabs; a folder holding only agents' sessions doesn't show as a project of its own.
 
 ### A task list for each project
 
@@ -73,18 +73,18 @@ The Git button in the project's header opens a pane run by your own `git`: the b
 
 ### And also
 
-- **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. A tab can run PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have, and a project's command can say which shell it needs. Each session keeps its own terminal, CLAUDE.md editor and skills pane open or closed as you left them.
+- **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. A tab can run PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have, and a project's command can say which shell it needs. Each session keeps its own terminal open or closed as you left it.
 - **Code Mode sessions**, from Claude Code's experimental mode in a terminal: each script is one row with its description, its code, its output and the tool calls it made. Hive can't resume one itself, so its banner offers Resume in the terminal, with Code Mode on.
 - **Run on a code block** in a reply, including a plain one whose lines are all commands on your PATH: running a single line only types it, and you press Enter. Running the whole block presses Enter for each line, after asking you first.
-- **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, newest on the left, so you can watch several side by side. Each tab says when the agent started, how long it has run and its model. A subagent a session picks up again with SendMessage shows as running again.
+- **Active agents** beside a session: a tab for each subagent that is running or ended in the last minutes, newest on the left, so you can watch several side by side. A running agent's tab pulses and an ended one is dimmed with how it ended, and the header's button counts the agents running. Each tab says when the agent started, how long it has run and its model. A subagent a session picks up again with SendMessage shows as running again.
 - **hive:// links**: a link to a session, such as a session-search hit, opens it in Hive at its line, once you turn the links on in Settings. A second start of Hive brings the running one forward.
-- **Agent Instructions** beside a session: your CLAUDE.md files, skills and agents, each a tab, with token estimates, undo and a diff of what you have not saved against the file. Optimize asks the session to tighten a CLAUDE.md, in words you can change in Settings. Sessions can read all three and propose changes as cards, each with the session's summary and a marked diff that picks out the changed words. A plugin's skills and agents are read-only; you can make new agents.
+- **Agent Instructions** beside a session, one of its side panes: your CLAUDE.md files, skills and agents, each a tab, with token estimates, undo and a diff of what you have not saved against the file. Optimize asks the session to tighten a CLAUDE.md, in words you can change in Settings. Sessions can read all three and propose changes as cards, each with the session's summary and a marked diff that picks out the changed words; Accept puts a change in the editor, and Accept & Save writes it at once while the editor holds nothing unsaved of that file. A plugin's skills and agents are read-only; you can make new agents.
 - **Clean up old sessions**: move one, or all those older than a month, to the Recycle Bin, where you can restore them.
 - **A code review's report** as a ranked list, each finding with its file, its detail a click away, and how it went once that's known. A review run as a forked skill shows its findings under its row, a click away, and its run as it goes.
 - **A file browser** in the right panel: a Markdown file opens formatted, and a right click opens a file or folder in Explorer, copies its path, or makes a folder, renames, moves or deletes it (to the Recycle Bin). A text file can be edited and saved there, and an edit you have not saved waits for you.
 - **Spend per project**, a **daily goal** on the 7-day limit, and **spend limits** for a day, a week or a month when you log in with an API key or an enterprise account. They count what the CLI recorded in this machine's sessions, so your account's own figure can be higher.
 - **Lean tools for sessions**: Hive's preview and project tools cost a session less of its context. Their instructions are a third of the size, the CLAUDE.md, skill and agent tools are seven in place of eighteen, a page read answers 6,000 characters unless asked for more, and the agent tools are left out when there is nothing to run an agent on.
-- **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. It opens web pages and files, on your drives or a network share. Sites other than your own machine, and files outside a session's project folder, need your approval on a card; Claude Code's own data folder is closed to sessions. Each project keeps its preview and Active agents pane open or closed as you left them.
+- **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. It opens web pages and files, on your drives or a network share. Sites other than your own machine, and files outside a session's project folder, need your approval on a card; Claude Code's own data folder is closed to sessions. Each project keeps its side pane (the preview, Active agents, Tasks, git or Agent Instructions) open or closed as you left it, one at a time and all one width.
 - **Project notes, a wiki link and a repository link**, which sessions can read, and can change only if you accept. Hive can fill the repository link from the folder's git origin.
 - **Remote Control** for a session Hive runs, so you can carry on from your phone. A permission you answer there clears from Hive at once.
 - **A settings page** in sections, with a search, for the conversation's font, size, width and background, the terminal's key and shell, and more.
@@ -103,10 +103,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 586 ms | 800 ms |
-| Switching view | 47 ms | 50 ms |
-| Opening a session, to its newest row | 172 ms | 300 ms |
-| Memory with 10 sessions open | 253 MB | 400 MB |
+| Launch to interactive | 633 ms | 800 ms |
+| Switching view | 41 ms | 50 ms |
+| Opening a session, to its newest row | 150 ms | 300 ms |
+| Memory with 10 sessions open | 267 MB | 400 MB |
 
 ## Getting started
 
