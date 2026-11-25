@@ -569,7 +569,6 @@ describe("item 174: the CLAUDE.md pane's divider", () => {
     fireEvent.pointerUp(grip, { pointerId: 1, clientX: 400 });
     expect(widths()).toEqual(["setPreviewWidth 600"]);
     await waitFor(() => expect(fake.settingsState.previewWidth).toBe(600));
-    expect(fake.calls.some((c) => c.startsWith("setClaudeMdWidth"))).toBe(false);
   });
 
   test("it keeps its own least width and the conversation's", async () => {

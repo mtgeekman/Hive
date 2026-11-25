@@ -171,7 +171,6 @@ const NO_SETTINGS: Settings = {
   terminalKey: null,
   composerHeight: null,
   previewWidth: null,
-  claudeMdWidth: null,
   filePaneHeight: null,
   chatWidth: null,
   compactAt: null,
@@ -689,7 +688,6 @@ export type HiveStore = {
   /** The preview pane's share of the chat's width, one for all projects; `null` for its default. */
   setPreviewWidth(share: number | null): Promise<void>;
   setFilePaneHeight(px: number | null): Promise<void>;
-  setClaudeMdWidth(share: number | null): Promise<void>;
   /** How wide the conversation runs, in thousandths from its column to full width (item 189). */
   setChatWidth(share: number | null): Promise<void>;
   /** The context size past which Hive suggests compacting, or none for off (item 192). */
@@ -2779,10 +2777,6 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setPreviewWidth(share) {
       pick({ previewWidth: share });
       await kept(["previewWidth"], () => ipc().setPreviewWidth(share));
-    },
-    async setClaudeMdWidth(share) {
-      pick({ claudeMdWidth: share });
-      await kept(["claudeMdWidth"], () => ipc().setClaudeMdWidth(share));
     },
     async setSubTabs(key, shown) {
       const was = get().settings?.subTabs ?? [];

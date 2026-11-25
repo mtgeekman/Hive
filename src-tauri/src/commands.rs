@@ -473,13 +473,6 @@ pub async fn set_chat_width(hive: Hold<'_>, share: Option<u32>) -> Result<Settin
         .await?
 }
 
-/// Keeps the CLAUDE.md pane's width as dragged; `None` for its default.
-#[tauri::command]
-pub async fn set_claude_md_width(hive: Hold<'_>, share: Option<u32>) -> Result<Settings, String> {
-    hive.with_state(move |state| state.set_claude_md_width(share))
-        .await?
-}
-
 /// Keeps the file browser's height as dragged; `None` for its default.
 #[tauri::command]
 pub async fn set_file_pane_height(hive: Hold<'_>, px: Option<u32>) -> Result<Settings, String> {

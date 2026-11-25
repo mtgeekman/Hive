@@ -32,40 +32,27 @@ impl Root {
     }
 }
 
-/// Item 174.
+/// Item 174's own width for the CLAUDE.md pane is gone since 7b.36, which gave the Agent
+/// Instructions room the side panes' one width (the user's choice, 2026-11-25): a file that still
+/// keeps it reads with no notice, the preview's width as it was, and the next save drops it.
 #[test]
-fn the_claude_md_width_is_kept_apart_from_the_previews_and_refused_outside_its_range() {
+fn a_settings_file_keeping_the_old_claude_md_width_reads_and_drops_it() {
     let r = Root::new();
+    fs::write(
+        r.file("settings.json"),
+        format!(r#"{{"version": {SETTINGS_VERSION}, "previewWidth": 520, "claudeMdWidth": 620}}"#),
+    )
+    .unwrap();
     let mut state = r.open();
-    assert_eq!(state.settings().claude_md_width, None);
-    let now = state.set_claude_md_width(Some(620)).unwrap();
-    assert_eq!(now.claude_md_width, Some(620));
-    assert_eq!(now.preview_width, None, "the preview keeps its own");
+    assert_eq!(state.overview().layout_notice, None);
+    assert_eq!(state.settings().preview_width, Some(520));
+    state
+        .set_preview_width(Some(PREVIEW_WIDTHS.start() + 10))
+        .unwrap();
     let file: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(r.file("settings.json")).unwrap()).unwrap();
-    assert_eq!(file["claudeMdWidth"], 620);
-    assert_eq!(file["version"], SETTINGS_VERSION);
-    for share in [PREVIEW_WIDTHS.start() - 1, PREVIEW_WIDTHS.end() + 1] {
-        assert!(state.set_claude_md_width(Some(share)).is_err(), "{share}");
-    }
-    assert_eq!(state.settings().claude_md_width, Some(620));
-    drop(state);
-    let mut again = r.open();
-    assert_eq!(again.settings().claude_md_width, Some(620));
-    assert_eq!(
-        again.set_claude_md_width(None).unwrap().claude_md_width,
-        None
-    );
-}
-
-/// Item 174.
-#[test]
-fn a_settings_file_from_before_the_claude_md_width_reads_with_its_default() {
-    let r = Root::new();
-    fs::write(r.file("settings.json"), r#"{"version": 10}"#).unwrap();
-    let state = r.open();
-    assert_eq!(state.settings().claude_md_width, None);
-    assert_eq!(state.overview().layout_notice, None);
+    assert!(file.get("claudeMdWidth").is_none(), "{file}");
+    assert_eq!(file["previewWidth"], PREVIEW_WIDTHS.start() + 10);
 }
 
 const KEY: &str = "E:\\p";

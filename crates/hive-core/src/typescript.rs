@@ -28,9 +28,9 @@ use crate::render::{
     SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable, UserMessage,
 };
 use crate::settings::{
-    CHAT_WIDTHS, CLAUDE_MD_WIDTH_DEFAULT, COMMANDS_FOLD, COMPACT_AT_DEFAULT, COMPACT_ATS,
-    COMPOSER_HEIGHTS, FILE_PANE_HEIGHT_DEFAULT, FILE_PANE_HEIGHTS, LinkClick, PANEL_PARTS,
-    PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTHS, PreviewTabs, Settings, TERMINAL_KEY,
+    CHAT_WIDTHS, COMMANDS_FOLD, COMPACT_AT_DEFAULT, COMPACT_ATS, COMPOSER_HEIGHTS,
+    FILE_PANE_HEIGHT_DEFAULT, FILE_PANE_HEIGHTS, LinkClick, PANEL_PARTS, PREVIEW_WIDTH_DEFAULT,
+    PREVIEW_WIDTHS, PreviewTabs, Settings, TERMINAL_KEY,
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
@@ -254,7 +254,6 @@ pub fn typescript() -> String {
         PREVIEW_WIDTHS.start(),
         PREVIEW_WIDTHS.end()
     );
-    out += &format!("export const CLAUDE_MD_WIDTH_DEFAULT = {CLAUDE_MD_WIDTH_DEFAULT};\n");
     out += &format!(
         "export const AGENTS_RECENT_MIN = {};\nexport const AGENTS_RECENT_MAX = {};\nexport const AGENTS_RECENT_DEFAULT = {};\n",
         crate::settings::AGENTS_RECENTS.start(),
