@@ -159,8 +159,9 @@ pub(super) struct CodexSession {
     changes: HashMap<String, Vec<FileChange>>,
     asked: HashMap<String, Asked>,
     /// An MCP server's questions on the elicitation card (7b.36, c19): the JSON-RPC id each
-    /// answer goes under, by its card's request id.
-    elicits: HashMap<String, Value>,
+    /// answer goes under, and the turn that asked it (none outside a turn), by its card's request
+    /// id.
+    elicits: HashMap<String, (Value, Option<String>)>,
     cards_made: u64,
     seq: u64,
     /// Hive's tools, as `thread/start` names them (7b.30); none for an agent.
@@ -496,7 +497,7 @@ impl CodexSession {
                 json!({"action": "cancel", "content": null, "_meta": null})
             }
         };
-        let id = self
+        let (id, _) = self
             .elicits
             .remove(request_id)
             .ok_or("That question is no longer asked.")?;
@@ -741,11 +742,29 @@ impl CodexSession {
                         .unwrap_or("no reason given");
                     live.state.notice = Some(format!("The turn failed: {why}"));
                 }
-                // The cards were the turn's, an MCP server's questions too.
+                // The cards were the turn's. So are the MCP questions it asked, each answered
+                // cancelled so its server is not left waiting; one asked outside a turn waits on
+                // (review finding 3).
                 self.asked.clear();
                 live.state.cards.clear();
-                self.elicits.clear();
-                live.state.elicitations.clear();
+                let theirs: Vec<String> = self
+                    .elicits
+                    .iter()
+                    .filter(|(_, (_, asked_in))| asked_in.as_deref() == Some(turn.id.as_str()))
+                    .map(|(request_id, _)| request_id.clone())
+                    .collect();
+                let mut cancelled = Vec::new();
+                for request_id in theirs {
+                    if let Some((id, _)) = self.elicits.remove(&request_id) {
+                        cancelled.push(CodexEffect::Send(Outbound::Answer {
+                            id,
+                            result: json!({"action": "cancel", "content": null, "_meta": null}),
+                        }));
+                    }
+                    live.state
+                        .elicitations
+                        .retain(|c| c.request_id != request_id);
+                }
                 // A message the turn took is kept until its row is read, as a Claude session's; one
                 // still waiting for its turn is kept as it is (review finding 3).
                 let sent: Vec<String> = live
@@ -760,7 +779,8 @@ impl CodexSession {
                 }
                 live.changed = true;
                 // A call the turn left unanswered is no one's now.
-                let mut effects = self.withdraw(|_| true);
+                let mut effects = cancelled;
+                effects.extend(self.withdraw(|_| true));
                 effects.push(CodexEffect::Grew);
                 effects.extend(self.flush(live));
                 effects
@@ -824,7 +844,7 @@ impl CodexSession {
                 let settled: Vec<String> = self
                     .elicits
                     .iter()
-                    .filter(|(_, id)| **id == resolved)
+                    .filter(|(_, (id, _))| *id == resolved)
                     .map(|(request_id, _)| request_id.clone())
                     .collect();
                 for request_id in &settled {
@@ -1032,7 +1052,11 @@ impl CodexSession {
                         result: json!({"action": "decline", "content": null, "_meta": null}),
                     })];
                 };
-                self.elicits.insert(request_id, id);
+                let asked_in = params
+                    .get("turnId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                self.elicits.insert(request_id, (id, asked_in));
                 live.state.elicitations.push(made);
                 return Vec::new();
             }

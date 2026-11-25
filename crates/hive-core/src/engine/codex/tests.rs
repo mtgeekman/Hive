@@ -348,6 +348,43 @@ fn codexs_approval_of_an_mcp_tool_is_a_permission_card() {
     );
 }
 
+/// The turn c19's request 3 was asked in.
+const C19_TURN: &str = "01a21383-c3bb-7a13-879f-17fdf16b7feb";
+
+fn turn_ends(turn: &str) -> String {
+    format!(
+        r#"{{"method":"turn/completed","params":{{"threadId":"th-1","turn":{{"id":"{turn}","status":"completed","items":[]}}}}}}"#
+    )
+}
+
+/// 7b.36 review finding 3: a turn's end takes the questions that turn asked, and leaves one asked
+/// outside any turn (c19's request 0, turnId null) waiting for the user's answer; a question
+/// taken away is cancelled, so its server is not left waiting.
+#[test]
+fn a_turns_end_takes_its_own_questions_and_answers_them_cancelled() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.on_message(&mut live, parse(&c19(0)), now);
+    let _ = codex.on_message(&mut live, parse(&c19(3)), now);
+    assert_eq!(live.state.elicitations.len(), 2);
+    let lines = sent(&codex.on_message(&mut live, parse(&turn_ends(C19_TURN)), now));
+    assert_eq!(
+        live.state.elicitations.len(),
+        1,
+        "the one outside the turn stays"
+    );
+    assert_eq!(live.state.elicitations[0].request_id, "codex-1");
+    let cancelled: Vec<&Value> = lines.iter().filter(|l| l["id"] == 3).collect();
+    assert_eq!(cancelled.len(), 1, "{lines:?}");
+    assert_eq!(
+        cancelled[0]["result"],
+        json!({"action": "cancel", "content": null, "_meta": null})
+    );
+    // Another turn's end leaves it too.
+    let _ = codex.on_message(&mut live, parse(&turn_ends("other")), now);
+    assert_eq!(live.state.elicitations.len(), 1);
+}
+
 /// 7b.36: a question goes with its turn's end, when Codex settles it elsewhere, and with the
 /// process; one in a mode Hive shows no card for is declined at once, and said.
 #[test]
@@ -355,11 +392,7 @@ fn a_question_goes_with_its_turn_its_settling_or_its_process() {
     let (mut codex, mut live) = ready();
     let now = Instant::now();
     let _ = codex.on_message(&mut live, parse(&c19(3)), now);
-    let _ = codex.on_message(
-        &mut live,
-        parse(r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"u","status":"completed","items":[]}}}"#),
-        now,
-    );
+    let _ = codex.on_message(&mut live, parse(&turn_ends(C19_TURN)), now);
     assert!(live.state.elicitations.is_empty(), "the turn's end");
     let _ = codex.on_message(&mut live, parse(&c19(0)), now);
     let _ = codex.on_message(
