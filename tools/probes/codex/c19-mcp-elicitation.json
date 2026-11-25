@@ -1,0 +1,39 @@
+{
+  "description": "Codex 0.169.0, 7b.36: an MCP server's question to the user (mcpServer/elicitation/request), from p54's stand-in server (hive-ask, started from the sandbox through -c config, never config.toml). The server's ask tool is called first by the client (mcpServer/tool/call, no model turn), answered accept with the form filled, then decline; then a turn in which the model calls it, answered accept, which shows the request inside a turn (turnId set). mcpServerStatus/list first shows the server connected and its capabilities.",
+  "config": [
+    "mcp_servers.hive-ask.command=\"node\"",
+    "mcp_servers.hive-ask.args=[\"hive-ask-mcp.mjs\"]"
+  ],
+  "steps": [
+    {
+      "kind": "answers",
+      "answers": {
+        "mcpServer/elicitation/request": {"action": "accept", "content": {"colour": "green", "note": "from the recorder", "loud": true}, "_meta": null}
+      }
+    },
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}, "capabilities": {"experimentalApi": true, "requestAttestation": false}}},
+    {"kind": "notify", "method": "initialized"},
+    {
+      "method": "thread/start",
+      "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "sandbox": "read-only"},
+      "keep": {"thread": "result.thread.id"}
+    },
+    {"method": "mcpServerStatus/list", "params": {"threadId": "$thread", "serverName": "hive-ask"}},
+    {"method": "mcpServer/tool/call", "params": {"threadId": "$thread", "server": "hive-ask", "tool": "ask", "arguments": {}}},
+    {
+      "kind": "answers",
+      "answers": {
+        "mcpServer/elicitation/request": {"action": "decline", "content": null, "_meta": null}
+      }
+    },
+    {"method": "mcpServer/tool/call", "params": {"threadId": "$thread", "server": "hive-ask", "tool": "ask", "arguments": {}}},
+    {
+      "kind": "answers",
+      "answers": {
+        "mcpServer/elicitation/request": {"action": "accept", "content": {"colour": "blue"}, "_meta": null}
+      }
+    },
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Call the ask tool of the hive-ask MCP server once, then reply with exactly what it returned."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}

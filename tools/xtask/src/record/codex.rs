@@ -56,6 +56,9 @@ pub fn run(args: &Args) -> Result<(), String> {
     let probes = probes(&args.probes_dir, args.only.as_deref())?;
     fs::create_dir_all(&args.sandbox)
         .map_err(|e| format!("cannot make {}: {e}", args.sandbox.display()))?;
+    // p54's stand-in MCP server, which c19 starts from the sandbox (7b.36).
+    let ask = args.sandbox.join("hive-ask-mcp.mjs");
+    fs::write(&ask, super::ASK_MCP).map_err(|e| format!("cannot write {}: {e}", ask.display()))?;
     println!(
         "record-codex: codex {version}, {} probes, into {}",
         probes.len(),
@@ -78,11 +81,15 @@ pub fn run(args: &Args) -> Result<(), String> {
             .flatten()
             .filter_map(|c| c.as_str().map(str::to_owned))
             .collect();
+        let ours = mcp_servers(&config);
         let started = Instant::now();
         let mut recorded = record(&args.program, &args.sandbox, steps, &config)?;
         let mut text = String::new();
         for row in &recorded.rows {
-            let line = scrub_text(&serde_json::to_string(&scrub_keyed(row)).unwrap(), &id);
+            let line = scrub_text(
+                &serde_json::to_string(&scrub_keyed(row, &ours)).unwrap(),
+                &id,
+            );
             text.push_str(&line);
             text.push('\n');
         }
@@ -131,7 +138,7 @@ pub fn run(args: &Args) -> Result<(), String> {
             let mut scrubbed = String::new();
             for line in raw.lines() {
                 let line = match serde_json::from_str::<Value>(line) {
-                    Ok(v) => serde_json::to_string(&scrub_keyed(&v)).unwrap(),
+                    Ok(v) => serde_json::to_string(&scrub_keyed(&v, &ours)).unwrap(),
                     Err(_) => line.to_owned(),
                 };
                 scrubbed.push_str(&scrub_text(&line, &id));
@@ -262,24 +269,45 @@ fn identity(program: &str, sandbox: &Path) -> Result<Identity, String> {
 }
 
 /// `row` with every keyed value replaced, wherever it sits.
-fn scrub_keyed(row: &Value) -> Value {
+/// Replaces the [`KEYED`] values wherever they sit, but for a `serverName` naming one of the
+/// probe's own MCP servers (`ours`, from its `mcp_servers.<name>` config): an MCP server's question
+/// (`mcpServer/elicitation/request`, 7b.36) names its server under the same key as the remote
+/// control status names the machine. The text scrub and the leak check still run after this.
+fn scrub_keyed(row: &Value, ours: &[String]) -> Value {
     match row {
         Value::Object(m) => Value::Object(
             m.iter()
                 .map(|(k, v)| {
                     let keyed = KEYED.iter().find(|(key, _)| key == k);
                     match (keyed, v) {
+                        (Some(_), Value::String(s))
+                            if k == "serverName" && ours.iter().any(|o| o == s) =>
+                        {
+                            (k.clone(), v.clone())
+                        }
                         (Some((_, placeholder)), Value::String(_)) => {
                             (k.clone(), json!(placeholder))
                         }
-                        _ => (k.clone(), scrub_keyed(v)),
+                        _ => (k.clone(), scrub_keyed(v, ours)),
                     }
                 })
                 .collect(),
         ),
-        Value::Array(a) => Value::Array(a.iter().map(scrub_keyed).collect()),
+        Value::Array(a) => Value::Array(a.iter().map(|v| scrub_keyed(v, ours)).collect()),
         other => other.clone(),
     }
+}
+
+/// The MCP servers a probe's `config` names (`mcp_servers.<name>.<field>=...`).
+fn mcp_servers(config: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = config
+        .iter()
+        .filter_map(|c| c.strip_prefix("mcp_servers."))
+        .filter_map(|rest| rest.split('.').next())
+        .map(str::to_owned)
+        .collect();
+    names.dedup();
+    names
 }
 
 struct Recorded {
@@ -624,10 +652,35 @@ fn fill(value: &Value, kept: &BTreeMap<String, Value>) -> Value {
 mod tests {
     use super::*;
 
+    /// 7b.36: an MCP server's question names its server as `serverName`, the key the remote control
+    /// status names the machine under: the probe's own server's name stays, any other goes.
+    #[test]
+    fn the_probes_own_mcp_server_keeps_its_name() {
+        let config = vec![
+            "mcp_servers.hive-ask.command=\"node\"".to_owned(),
+            "mcp_servers.hive-ask.args=[\"hive-ask-mcp.mjs\"]".to_owned(),
+            "model=\"x\"".to_owned(),
+        ];
+        let ours = mcp_servers(&config);
+        assert_eq!(ours, ["hive-ask"]);
+        let asked = json!({"method": "mcpServer/elicitation/request", "params": {"serverName": "hive-ask"}});
+        assert_eq!(
+            scrub_keyed(&asked, &ours)["params"]["serverName"],
+            "hive-ask"
+        );
+        let status =
+            json!({"method": "remoteControl/status/changed", "params": {"serverName": "a-host"}});
+        assert_eq!(
+            scrub_keyed(&status, &ours)["params"]["serverName"],
+            "MACHINE"
+        );
+        assert_eq!(scrub_keyed(&asked, &[])["params"]["serverName"], "MACHINE");
+    }
+
     #[test]
     fn keyed_values_are_replaced_wherever_they_sit() {
         let row = json!({"msg": {"method": "remoteControl/status/changed", "params": {"serverName": "geekman", "installationId": "0c62", "nested": [{"email": "me@x.example"}]}}});
-        let scrubbed = scrub_keyed(&row);
+        let scrubbed = scrub_keyed(&row, &[]);
         assert_eq!(scrubbed["msg"]["params"]["serverName"], "MACHINE");
         assert_eq!(
             scrubbed["msg"]["params"]["installationId"],

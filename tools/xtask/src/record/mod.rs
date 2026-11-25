@@ -53,7 +53,7 @@ const PROBE_MEMORY: &str = "This project is a sandbox for Hive's recordings.
 /// The slow stand-in MCP server p26 starts from the sandbox (`node hive-slow-mcp.mjs`).
 const SLOW_MCP: &str = include_str!("../../../probes/assets/hive-slow-mcp.mjs");
 /// Probe p54's server (7b.35): a tool that asks the user through MCP elicitation.
-const ASK_MCP: &str = include_str!("../../../probes/assets/hive-ask-mcp.mjs");
+pub(crate) const ASK_MCP: &str = include_str!("../../../probes/assets/hive-ask-mcp.mjs");
 
 pub struct Args {
     pub repo: PathBuf,
