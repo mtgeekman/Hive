@@ -8,14 +8,14 @@
 
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
-import { ClaudeMdGrip } from "../chat/PreviewGrip";
-import { type AgentEntry, type AgentFile, type AgentsHeld, CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type SkillScope } from "../generated/core";
+import { InstructionsGrip } from "../chat/PreviewGrip";
+import { type AgentEntry, type AgentFile, type AgentsHeld, type ClaudeMd, PREVIEW_WIDTH_DEFAULT, type SkillScope } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { projectFolder, useHive } from "../store";
 import { aboutTokens, CHANGED_SINCE, difference, TELL_MS } from "./ClaudeMd";
 import { DraftDiff } from "./DraftDiff";
 import { type History, historyKey, NO_HISTORY, recorded, redone, undone } from "./editHistory";
-import { InstructionsTabs } from "./Instructions";
+import { InstructionsHead } from "./Instructions";
 import { SCOPE_WORDS } from "./Skills";
 import { Tip } from "./Tip";
 
@@ -60,9 +60,9 @@ function Editor({ project, name }: { project: string; name: string }) {
   const waitingHere = useCallback(() => useHive.getState().agentEdits.some((e) => e.project === project), [project]);
   const editTaken = useHive((s) => s.agentEditTaken);
   // It takes the room and the width of the CLAUDE.md pane, whose divider it shares (item 174).
-  const keptWidth = useHive((s) => s.settings?.claudeMdWidth ?? null);
+  const keptWidth = useHive((s) => s.settings?.previewWidth ?? null);
   const [dragged, setDragged] = useState<number | null>(null);
-  const width = dragged ?? keptWidth ?? CLAUDE_MD_WIDTH_DEFAULT;
+  const width = dragged ?? keptWidth ?? PREVIEW_WIDTH_DEFAULT;
   const [before] = useState(() => away.get(project));
   const [agents, setAgents] = useState<AgentEntry[] | null>(null);
   const [listProblem, setListProblem] = useState<string | null>(null);
@@ -270,7 +270,7 @@ function Editor({ project, name }: { project: string; name: string }) {
       className="claude-md claude-md-pane skills-pane agents-pane"
       role="region"
       aria-label={`Agents for ${name}`}
-      style={{ "--claude-md-width": `${width / 10}%` } as CSSProperties}
+      style={{ "--preview-width": `${width / 10}%` } as CSSProperties}
       onKeyDown={(e) => {
         const way = historyKey(e);
         if (way === null) return;
@@ -278,13 +278,8 @@ function Editor({ project, name }: { project: string; name: string }) {
         step(way);
       }}
     >
-      <ClaudeMdGrip width={width} onDrag={setDragged} />
-      <div className="commands-head">
-        <InstructionsTabs project={project} current="agents" />
-        <button type="button" className="button commands-close" onClick={() => closeAgents(false)}>
-          Close <kbd>Esc</kbd>
-        </button>
-      </div>
+      <InstructionsGrip width={width} onDrag={setDragged} />
+      <InstructionsHead project={project} current="agents" onClose={() => closeAgents(false)} />
       <div className="skills-body">
         <nav className="skills-list" aria-label="Agents">
           <button type="button" className="button" aria-expanded={making !== null} onClick={() => setMaking(making ? null : { name: "", scope: "project", problem: null })}>

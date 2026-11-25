@@ -9,9 +9,9 @@ import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, u
 import { highlightOnce, languageOfFile } from "../chat/code";
 import { Markdown } from "../chat/Markdown";
 import { DraftDiff } from "./DraftDiff";
-import { InstructionsTabs } from "./Instructions";
-import { ClaudeMdGrip } from "../chat/PreviewGrip";
-import { CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type Skill, type SkillFile, type SkillScope, type SkillsHeld } from "../generated/core";
+import { InstructionsHead } from "./Instructions";
+import { InstructionsGrip } from "../chat/PreviewGrip";
+import { type ClaudeMd, PREVIEW_WIDTH_DEFAULT, type Skill, type SkillFile, type SkillScope, type SkillsHeld } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { projectFolder, useHive } from "../store";
 import { aboutTokens, CHANGED_SINCE, difference, TELL_MS } from "./ClaudeMd";
@@ -68,9 +68,9 @@ function Editor({ project, name }: { project: string; name: string }) {
   const waitingHere = useCallback(() => useHive.getState().skillEdits.some((e) => e.project === project), [project]);
   const editTaken = useHive((s) => s.skillEditTaken);
   // It takes the room and the width of the CLAUDE.md pane, whose divider it shares (item 174).
-  const keptWidth = useHive((s) => s.settings?.claudeMdWidth ?? null);
+  const keptWidth = useHive((s) => s.settings?.previewWidth ?? null);
   const [dragged, setDragged] = useState<number | null>(null);
-  const width = dragged ?? keptWidth ?? CLAUDE_MD_WIDTH_DEFAULT;
+  const width = dragged ?? keptWidth ?? PREVIEW_WIDTH_DEFAULT;
   const [before] = useState(() => away.get(project));
   const [skills, setSkills] = useState<Skill[] | null>(null);
   const [listProblem, setListProblem] = useState<string | null>(null);
@@ -298,7 +298,7 @@ function Editor({ project, name }: { project: string; name: string }) {
       className="claude-md claude-md-pane skills-pane"
       role="region"
       aria-label={`Skills for ${name}`}
-      style={{ "--claude-md-width": `${width / 10}%` } as CSSProperties}
+      style={{ "--preview-width": `${width / 10}%` } as CSSProperties}
       onKeyDown={(e) => {
         const way = historyKey(e);
         if (way === null) return;
@@ -306,13 +306,8 @@ function Editor({ project, name }: { project: string; name: string }) {
         step(way);
       }}
     >
-      <ClaudeMdGrip width={width} onDrag={setDragged} />
-      <div className="commands-head">
-        <InstructionsTabs project={project} current="skills" />
-        <button type="button" className="button commands-close" onClick={() => closeSkills(false)}>
-          Close <kbd>Esc</kbd>
-        </button>
-      </div>
+      <InstructionsGrip width={width} onDrag={setDragged} />
+      <InstructionsHead project={project} current="skills" onClose={() => closeSkills(false)} />
       <div className="skills-body">
         <nav className="skills-list" aria-label="Skills">
           {listProblem && <p className="notes-problem">{listProblem}</p>}

@@ -20,11 +20,6 @@ import { matches, terminalKey } from "./terminal/shortcut";
 import { TerminalDock } from "./terminal/TerminalDock";
 import "./shell.css";
 
-/** Whether a key comes from the conversation beside the CLAUDE.md pane, where Esc still stops a turn. */
-function inChatBox(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest(".chat-main") !== null;
-}
-
 /**
  * Whether a key event comes from the terminal's screen, which takes every key; the dock's own
  * buttons do not (review R14).
@@ -157,15 +152,10 @@ export function App() {
       } else if (e.key === "Escape" && useHive.getState().commandsOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // The commands dialog sits over the window too (Phase 7b.8, item 48).
         useHive.getState().closeCommands();
-      } else if (e.key === "Escape" && useHive.getState().skillsOpen !== null && !inChatBox(e.target) && !paletteOpen && !e.defaultPrevented) {
-        // As the CLAUDE.md pane below: Esc in the message box still stops a turn.
-        useHive.getState().closeSkills(false);
-      } else if (e.key === "Escape" && useHive.getState().agentsOpen !== null && !inChatBox(e.target) && !paletteOpen && !e.defaultPrevented) {
-        // The agents tab of the same room (item 206).
-        useHive.getState().closeAgents(false);
-      } else if (e.key === "Escape" && useHive.getState().claudeMdOpen !== null && !inChatBox(e.target) && !paletteOpen && !e.defaultPrevented) {
-        // The CLAUDE.md editor goes first, asking when it holds changes; but beside a session, Esc
-        // in the message box still stops a turn.
+      } else if (e.key === "Escape" && view.kind !== "session" && useHive.getState().claudeMdOpen !== null && !paletteOpen && !e.defaultPrevented) {
+        // The CLAUDE.md dialog of the Focus view goes first, asking when it holds changes. Beside a
+        // session the Agent Instructions room is a side pane, which Esc leaves be as it does the
+        // others (7b.36, the user's choice of 2026-11-25).
         useHive.getState().closeClaudeMd(false);
       } else if (e.key === "Escape" && useHive.getState().messagesOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // The list of the user's messages pops up over the composer: it goes first (Phase 7b.7).

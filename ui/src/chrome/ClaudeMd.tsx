@@ -11,9 +11,9 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
 import { DraftDiff } from "./DraftDiff";
-import { InstructionsTabs } from "./Instructions";
-import { ClaudeMdGrip } from "../chat/PreviewGrip";
-import { CLAUDE_MD_WIDTH_DEFAULT, type ClaudeMd, type ClaudeMdKind, DEFAULT_OPTIMIZE_PROMPT, type EditorState } from "../generated/core";
+import { InstructionsHead } from "./Instructions";
+import { InstructionsGrip } from "../chat/PreviewGrip";
+import { type ClaudeMd, type ClaudeMdKind, DEFAULT_OPTIMIZE_PROMPT, type EditorState, PREVIEW_WIDTH_DEFAULT } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { projectFolder, useHive } from "../store";
 import { type History, historyKey, NO_HISTORY, recorded, redone, undone } from "./editHistory";
@@ -140,10 +140,11 @@ function Editor({ project, name, className, modal, session }: { project: string;
   const arrived = useHive((s) => s.claudeMdEdits.find((e) => e.project === project && e.version !== undefined) ?? null);
   const waitingHere = useCallback(() => useHive.getState().claudeMdEdits.some((e) => e.project === project), [project]);
   const editTaken = useHive((s) => s.claudeMdEditTaken);
-  // The pane's width: as its divider is being dragged, else as kept, else its default (item 174).
-  const keptWidth = useHive((s) => s.settings?.claudeMdWidth ?? null);
+  // The pane's width: as its divider is being dragged, else as kept, else its default. The side
+  // panes' one width since 7b.36 (the user's choice, 2026-11-25), so switching panes never jumps.
+  const keptWidth = useHive((s) => s.settings?.previewWidth ?? null);
   const [dragged, setDragged] = useState<number | null>(null);
-  const width = dragged ?? keptWidth ?? CLAUDE_MD_WIDTH_DEFAULT;
+  const width = dragged ?? keptWidth ?? PREVIEW_WIDTH_DEFAULT;
   const [before] = useState(() => away.get(project));
   const [kind, setKind] = useState<ClaudeMdKind>(before?.kind ?? (root === null ? "global" : "project"));
   const [editing, setEditing] = useState(before?.editing ?? false);
@@ -353,7 +354,7 @@ function Editor({ project, name, className, modal, session }: { project: string;
       role={modal ? "dialog" : "region"}
       aria-modal={modal || undefined}
       aria-label={`CLAUDE.md for ${name}`}
-      style={modal ? undefined : ({ "--claude-md-width": `${width / 10}%` } as CSSProperties)}
+      style={modal ? undefined : ({ "--preview-width": `${width / 10}%` } as CSSProperties)}
       onKeyDown={(e) => {
         const way = historyKey(e);
         if (way === null) return;
@@ -361,13 +362,17 @@ function Editor({ project, name, className, modal, session }: { project: string;
         step(way);
       }}
     >
-      {!modal && <ClaudeMdGrip width={width} onDrag={setDragged} />}
-      <div className="commands-head">
-        {modal ? <h2>CLAUDE.md</h2> : <InstructionsTabs project={project} current="claudeMd" />}
-        <button type="button" className="button commands-close" onClick={() => closeClaudeMd(false)}>
-          Close <kbd>Esc</kbd>
-        </button>
-      </div>
+      {!modal && <InstructionsGrip width={width} onDrag={setDragged} />}
+      {modal ? (
+        <div className="commands-head">
+          <h2>CLAUDE.md</h2>
+          <button type="button" className="button commands-close" onClick={() => closeClaudeMd(false)}>
+            Close <kbd>Esc</kbd>
+          </button>
+        </div>
+      ) : (
+        <InstructionsHead project={project} current="claudeMd" onClose={() => closeClaudeMd(false)} />
+      )}
       <div className="claude-md-bar">
         <div role="tablist" aria-label="Which file" className="claude-md-tabs">
           {tab("project", "This project")}

@@ -360,11 +360,10 @@
 
 /* Beside the conversation, so a session and the file are in view together (item 161). */
 .claude-md-pane {
-  /* As the preview's (`.preview`): the width as dragged or core's default, never under its least
-     while the window has room, and only the pane gives way when it has not. 380px is
-     `CLAUDE_MD_MIN` in PreviewGrip.tsx. */
+  /* The side panes' one width (7b.36), never under its least while the window has room, and only
+     the pane gives way when it has not. 380px is `INSTRUCTIONS_MIN` in PreviewGrip.tsx. */
   position: relative;
-  flex: 0 1 max(380px, var(--claude-md-width));
+  flex: 0 1 max(380px, var(--preview-width));
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -373,6 +372,26 @@
   padding: 14px 18px;
   border-left: 1px solid var(--hairline);
   background: var(--panel);
+}
+
+/* Its close, as the git pane's (7b.36). */
+.pane-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.pane-close:hover {
+  color: var(--text);
+  background: var(--hover-ground);
 }
 
 .claude-md-pane h2 {

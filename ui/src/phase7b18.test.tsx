@@ -18,7 +18,7 @@ import { InstructionsButton } from "./chrome/Instructions";
 import { ClaudeMdPane, forgetAway } from "./chrome/ClaudeMd";
 import notesCss from "./chrome/notes.css?raw";
 import { createFake, type Fake } from "./fake";
-import { CLAUDE_MD_WIDTH_DEFAULT, type ProposalCard, type SentPrompt, type SessionSummary, TEXT_MAX_BYTES } from "./generated/core";
+import { PREVIEW_WIDTH_DEFAULT, type ProposalCard, type SentPrompt, type SessionSummary, TEXT_MAX_BYTES } from "./generated/core";
 import { setIpc } from "./ipc";
 import { previewCovered, useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -524,10 +524,12 @@ describe("item 175: a code block's Run", () => {
   });
 });
 
+// Since 7b.36 the pane takes the side panes' one width (the user's choice, 2026-11-25), so switching
+// panes never moves the divider; its own least width stays.
 describe("item 174: the CLAUDE.md pane's divider", () => {
   const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 0, height: 0, x: left, y: 0, toJSON: () => ({}) });
-  const widths = () => fake.calls.filter((c) => c.startsWith("setClaudeMdWidth"));
-  const share = (pane: HTMLElement) => pane.style.getPropertyValue("--claude-md-width");
+  const widths = () => fake.calls.filter((c) => c.startsWith("setPreviewWidth"));
+  const share = (pane: HTMLElement) => pane.style.getPropertyValue("--preview-width");
 
   async function pane(px = 460) {
     // The view first: a move to a place opens what that place kept (items 190, 193).
@@ -543,13 +545,19 @@ describe("item 174: the CLAUDE.md pane's divider", () => {
     vi.spyOn(section, "getBoundingClientRect").mockReturnValue(rect(1000 - px, px));
     vi.spyOn(section.previousElementSibling!, "getBoundingClientRect").mockReturnValue(rect(0, 1000 - px));
     vi.spyOn(section.parentElement!, "getBoundingClientRect").mockReturnValue(rect(0, 1000));
-    return { section, grip: screen.getByRole("separator", { name: "CLAUDE.md width" }) };
+    return { section, grip: screen.getByRole("separator", { name: "Agent Instructions width" }) };
   }
 
-  test("opens at core's default, and the stylesheet takes that width", async () => {
+  test("opens at the side panes' default, and the stylesheet takes that width", async () => {
     const { section } = await pane();
-    expect(share(section)).toBe(`${CLAUDE_MD_WIDTH_DEFAULT / 10}%`);
-    expect(rule(notesCss, ".claude-md-pane")).toContain("var(--claude-md-width)");
+    expect(share(section)).toBe(`${PREVIEW_WIDTH_DEFAULT / 10}%`);
+    expect(rule(notesCss, ".claude-md-pane")).toContain("max(380px, var(--preview-width))");
+  });
+
+  test("opens at the width the other side panes were left at", async () => {
+    act(() => useHive.setState({ settings: { ...useHive.getState().settings!, previewWidth: 520 } }));
+    const { section } = await pane();
+    expect(share(section)).toBe("52%");
   });
 
   test("a drag moves it as it goes and keeps the width at its end", async () => {
@@ -559,26 +567,26 @@ describe("item 174: the CLAUDE.md pane's divider", () => {
     expect(share(section)).toBe("60%");
     expect(widths()).toEqual([]);
     fireEvent.pointerUp(grip, { pointerId: 1, clientX: 400 });
-    expect(widths()).toEqual(["setClaudeMdWidth 600"]);
-    await waitFor(() => expect(fake.settingsState.claudeMdWidth).toBe(600));
-    expect(fake.calls.some((c) => c.startsWith("setPreviewWidth"))).toBe(false);
+    expect(widths()).toEqual(["setPreviewWidth 600"]);
+    await waitFor(() => expect(fake.settingsState.previewWidth).toBe(600));
+    expect(fake.calls.some((c) => c.startsWith("setClaudeMdWidth"))).toBe(false);
   });
 
   test("it keeps its own least width and the conversation's", async () => {
     const { grip } = await pane();
     fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 540 });
     fireEvent.pointerUp(grip, { pointerId: 1, clientX: 990 });
-    expect(widths()).toEqual(["setClaudeMdWidth 380"]);
+    expect(widths()).toEqual(["setPreviewWidth 380"]);
     fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 540 });
     fireEvent.pointerUp(grip, { pointerId: 1, clientX: 10 });
-    expect(widths()).toEqual(["setClaudeMdWidth 380", "setClaudeMdWidth 640"]);
+    expect(widths()).toEqual(["setPreviewWidth 380", "setPreviewWidth 640"]);
   });
 
   test("a double click puts the default back, and Left moves it from the keyboard", async () => {
     const { grip } = await pane();
     fireEvent.doubleClick(grip);
-    expect(widths()).toEqual(["setClaudeMdWidth null"]);
+    expect(widths()).toEqual(["setPreviewWidth null"]);
     fireEvent.keyDown(grip, { key: "ArrowLeft" });
-    expect(widths()).toEqual(["setClaudeMdWidth null", "setClaudeMdWidth 480"]);
+    expect(widths()).toEqual(["setPreviewWidth null", "setPreviewWidth 480"]);
   });
 });

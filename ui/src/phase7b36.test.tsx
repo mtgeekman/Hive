@@ -6,10 +6,13 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { runningAgents } from "./chat/ActiveAgents";
+import { forgetAgentsAway } from "./chrome/Agents";
+import { forgetAway } from "./chrome/ClaudeMd";
+import { forgetSkillsAway } from "./chrome/Skills";
 import { createFake, type Fake } from "./fake";
 import type { AgentRun, SideJob } from "./generated/core";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { previewIsOpen, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -27,7 +30,13 @@ beforeEach(() => {
   setIpc(fake);
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  // An editor's unsaved text outlives its pane, by design: no test's draft reaches the next.
+  forgetAway();
+  forgetSkillsAway();
+  forgetAgentsAway();
+});
 
 describe("runningAgents", () => {
   const jobs = [
@@ -88,6 +97,110 @@ describe("the header's button", () => {
     expect(runningAgents(useHive.getState(), SESSION)).toBe(0);
     expect(within(button()).queryByLabelText(/running$/)).toBeNull();
     expect(button().textContent).toBe("Active agents");
+  });
+});
+
+// Agent Instructions is one of the side panes (the user's request of 2026-11-24, the choices of
+// 2026-11-25): its button and the others' take turns, an editor's unsaved text waits while another
+// pane shows, Esc leaves it be, and it takes the others' width.
+describe("Agent Instructions among the side panes", () => {
+  async function chat() {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+  }
+  const pressed = (name: RegExp) => screen.getByRole("button", { name }).getAttribute("aria-pressed");
+  const room = () => screen.queryByRole("region", { name: /^CLAUDE\.md for / });
+
+  test("its button and Git's take turns, each pressed only while its pane shows", async () => {
+    await chat();
+    fireEvent.click(screen.getByRole("button", { name: /^Git$/ }));
+    await screen.findByRole("region", { name: "Git pane" });
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    expect(await screen.findByRole("region", { name: /^CLAUDE\.md for / })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Git pane" })).toBeNull();
+    expect(pressed(/^Agent Instructions/)).toBe("true");
+    expect(pressed(/^Git$/)).toBe("false");
+    // Closing it shows nothing under it: the git pane gave it the room.
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    expect(room()).toBeNull();
+    expect(screen.queryByRole("region", { name: "Git pane" })).toBeNull();
+    // Git again takes the room from it.
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    fireEvent.click(screen.getByRole("button", { name: /^Git$/ }));
+    await screen.findByRole("region", { name: "Git pane" });
+    expect(room()).toBeNull();
+    expect(pressed(/^Agent Instructions/)).toBe("false");
+    expect(pressed(/^Git$/)).toBe("true");
+  });
+
+  test("another pane's button keeps the editor's unsaved text for its return, starring the button", async () => {
+    await chat();
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    const pane = await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    fireEvent.click(within(pane).getByRole("button", { name: "Edit" }));
+    const box = await within(pane).findByRole("textbox");
+    fireEvent.change(box, { target: { value: "# Typed, not saved" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    await screen.findByRole("region", { name: "Active agents" });
+    // No ask: the pane went, the text waits.
+    expect(room()).toBeNull();
+    expect(screen.getByRole("button", { name: /^Agent Instructions/ }).textContent).toBe("Agent Instructions *");
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    const back = await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    expect((within(back).getByRole("textbox") as HTMLTextAreaElement).value).toBe("# Typed, not saved");
+    // Its own close still asks, as before.
+    fireEvent.click(within(back).getByRole("button", { name: "Close Agent Instructions" }));
+    expect(useHive.getState().claudeMdLeaving).toBe(true);
+    expect(room()).not.toBeNull();
+  });
+
+  test("Esc does what it does with any pane open: back to the hive, the room kept for the return", async () => {
+    await chat();
+    const view = useHive.getState().view;
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    const pane = await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    fireEvent.keyDown(within(pane).getByRole("button", { name: "Close Agent Instructions" }), { key: "Escape" });
+    // Not closed first, as a dialog is: the view went, asking nothing.
+    expect(useHive.getState().view.kind).toBe("hive");
+    expect(useHive.getState().claudeMdLeaving).toBe(false);
+    act(() => useHive.setState({ view }));
+    expect(await screen.findByRole("region", { name: /^CLAUDE\.md for / })).toBeTruthy();
+  });
+
+  test("a preview a session opens under it waits, unpressed, until it closes", async () => {
+    await chat();
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    const project = useHive.getState().view.kind === "session" ? (useHive.getState().view as { project: string }).project : "";
+    act(() => useHive.setState((s) => ({ sidePane: { ...s.sidePane, [project]: "preview" } })));
+    expect(previewIsOpen(useHive.getState())).toBe(false);
+    expect(pressed(/^Preview$/)).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    expect(room()).toBeNull();
+    expect(previewIsOpen(useHive.getState())).toBe(true);
+  });
+
+  test("its head has a close as the git pane's, not a dialog's Close with Esc", async () => {
+    await chat();
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    const pane = await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    expect(within(pane).queryByText("Esc")).toBeNull();
+    for (const tab of ["Skills", "Agents"]) {
+      fireEvent.click(within(screen.getByRole("tablist", { name: "Agent Instructions" })).getByRole("tab", { name: tab }));
+      const shown = await screen.findByRole("region", { name: new RegExp(`^${tab} for `) });
+      expect(within(shown).getByRole("button", { name: "Close Agent Instructions" })).toBeTruthy();
+      expect(within(shown).queryByText("Esc")).toBeNull();
+    }
+  });
+
+  test("it takes the side panes' width", async () => {
+    await chat();
+    act(() => useHive.setState((s) => ({ settings: { ...s.settings!, previewWidth: 450 } })));
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    const pane = await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    expect(pane.style.getPropertyValue("--preview-width")).toBe("45%");
   });
 });
 

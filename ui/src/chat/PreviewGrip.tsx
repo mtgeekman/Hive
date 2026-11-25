@@ -98,20 +98,24 @@ export function TasksGrip({ width, onDrag }: { width: number; onDrag: (share: nu
   );
 }
 
-/** The CLAUDE.md pane's least width: its toolbar's room. The stylesheet has it too. */
-const CLAUDE_MD_MIN = 380;
+/** The Agent Instructions pane's least width: its toolbar's room. The stylesheet has it too. */
+const INSTRUCTIONS_MIN = 380;
 
-export function ClaudeMdGrip({ width, onDrag }: { width: number; onDrag: (share: number | null) => void }) {
-  const setClaudeMdWidth = useHive((s) => s.setClaudeMdWidth);
+/**
+ * The Agent Instructions pane's divider (item 174): the room's width since 7b.36 (the user's choice,
+ * 2026-11-25), shared with the other side panes, never under its toolbar's room.
+ */
+export function InstructionsGrip({ width, onDrag }: { width: number; onDrag: (share: number | null) => void }) {
+  const setPreviewWidth = useHive((s) => s.setPreviewWidth);
   return (
     <PaneGrip
       pane=".claude-md-pane"
-      label="CLAUDE.md width"
-      tip="Drag to resize the CLAUDE.md pane; double-click for its default width"
-      least={CLAUDE_MD_MIN}
+      label="Agent Instructions width"
+      tip="Drag to resize the Agent Instructions pane; double-click for its default width"
+      least={INSTRUCTIONS_MIN}
       width={width}
       onDrag={onDrag}
-      keep={setClaudeMdWidth}
+      keep={setPreviewWidth}
     />
   );
 }

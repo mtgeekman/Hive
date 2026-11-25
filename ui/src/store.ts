@@ -1069,19 +1069,36 @@ function withPane(panes: Record<string, SidePane>, project: string, pane: SidePa
   return next;
 }
 
+/** What decides which side pane shows beside the session in view. */
+type Room = Pick<HiveStore, "view" | "sidePane" | "claudeMdOpen" | "skillsOpen" | "agentsOpen">;
+
+/** The Agent Instructions room (CLAUDE.md, skills or agents) is open in `project`. */
+export function instructionsShown(s: Pick<HiveStore, "claudeMdOpen" | "skillsOpen" | "agentsOpen">, project: string): boolean {
+  return s.claudeMdOpen === project || s.skillsOpen === project || s.agentsOpen === project;
+}
+
+/**
+ * `pane` shows beside the session in view: its project keeps it, and the Agent Instructions room is
+ * not open there. The room is one of the side panes since 7b.36 (the user's request of 2026-11-24):
+ * one shows at a time, so a pane a session opened under it waits for the room to close.
+ */
+function paneShown(s: Room, pane: SidePane): boolean {
+  return s.view.kind === "session" && s.sidePane[s.view.project] === pane && !instructionsShown(s, s.view.project);
+}
+
 /** Whether the preview pane is open beside the session in view, as its project keeps it. */
-export function previewIsOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean {
-  return s.view.kind === "session" && s.sidePane[s.view.project] === "preview";
+export function previewIsOpen(s: Room): boolean {
+  return paneShown(s, "preview");
 }
 
 /** Whether the active agents pane is open beside the session in view, as its project keeps it. */
-export function agentsPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean {
-  return s.view.kind === "session" && s.sidePane[s.view.project] === "agents";
+export function agentsPaneOpen(s: Room): boolean {
+  return paneShown(s, "agents");
 }
 
 /** The task list's pane is open beside the shown project's chat (7b.33). */
-export function tasksPaneOpen(s: Pick<HiveStore, "view" | "sidePane" | "settings">): boolean {
-  return s.view.kind === "session" && s.sidePane[s.view.project] === "tasks" && tasksOn(s);
+export function tasksPaneOpen(s: Room & Pick<HiveStore, "settings">): boolean {
+  return paneShown(s, "tasks") && tasksOn(s);
 }
 
 /** The task lists are on in Settings (7b.33, off by default). */
@@ -1090,9 +1107,25 @@ export function tasksOn(s: Pick<HiveStore, "settings">): boolean {
 }
 
 /** The git pane is open beside the shown project's chat (item 265). */
-export function gitPaneOpen(s: Pick<HiveStore, "view" | "sidePane">): boolean {
-  return s.view.kind === "session" && s.sidePane[s.view.project] === "git";
+export function gitPaneOpen(s: Room): boolean {
+  return paneShown(s, "git");
 }
+
+/**
+ * The Agent Instructions room closed, keeping what its editor held: as a switch of its tabs, the
+ * editor going keeps unsaved text in its `away` and stars the button (items 190, 193).
+ */
+const ROOM_CLOSED = {
+  claudeMdOpen: null,
+  claudeMdDirty: false,
+  claudeMdLeaving: false,
+  skillsOpen: null,
+  skillsDirty: false,
+  skillsLeaving: false,
+  agentsOpen: null,
+  agentsDirty: false,
+  agentsLeaving: false,
+} as const;
 
 export function previewCovered(s: HiveStore): boolean {
   // A quick menu (Commands, the header's More, the terminal's shell picker) drops down over the
@@ -1357,6 +1390,24 @@ export const useHive = create<HiveStore>()((set, get) => {
   function closePreviewIn(project: string) {
     const panes = get().sidePane;
     if (panes[project] === "preview") set({ sidePane: withPane(panes, project, null) });
+  }
+
+  /**
+   * The user opened `pane` beside the session in view (7b.36): it takes the room, from the Agent
+   * Instructions room too, whose editor keeps its unsaved text for its return.
+   */
+  function showPane(project: string, pane: SidePane) {
+    set({ sidePane: withPane(get().sidePane, project, pane), ...(instructionsShown(get(), project) ? ROOM_CLOSED : {}) });
+  }
+
+  /**
+   * The Agent Instructions room opens in `project` (7b.36): beside the session in view it takes the
+   * room from the other side panes, as each of them does from the rest. In the Focus view, where the
+   * CLAUDE.md editor is a dialog, nothing beside a session changes.
+   */
+  function roomTaken(project: string): Pick<HiveStore, "sidePane"> | Record<string, never> {
+    const view = get().view;
+    return view.kind === "session" && view.project === project ? { sidePane: withPane(get().sidePane, project, null) } : {};
   }
 
   /**
@@ -1877,7 +1928,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     openSkills(project) {
       // One room, three tabs (item 206): what another pane held waits in its `away`, as on leaving a project.
-      set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "skills" });
+      set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "skills", ...roomTaken(project) });
     },
     agentsOpen: null,
     agentsDirty: false,
@@ -1893,7 +1944,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ agentEdits: get().agentEdits.filter((e) => e.serial !== serial) });
     },
     openAgents(project) {
-      set({ agentsOpen: project, agentsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, instructionsTab: "agents" });
+      set({ agentsOpen: project, agentsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, instructionsTab: "agents", ...roomTaken(project) });
     },
     setAgentsDirty(agentsDirty) {
       set({ agentsDirty });
@@ -1942,7 +1993,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (view.kind !== "session") return;
       const panes = get().sidePane;
       // One side pane at a time: the agents pane takes the preview's place (item 238).
-      if (open) set({ sidePane: withPane(panes, view.project, "agents") });
+      if (open) showPane(view.project, "agents");
       else if (panes[view.project] === "agents") set({ sidePane: withPane(panes, view.project, null) });
     },
     setGitOpen(open) {
@@ -1950,18 +2001,17 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (view.kind !== "session") return;
       const panes = get().sidePane;
       // One side pane at a time, as the others (item 265).
-      if (open) set({ sidePane: withPane(panes, view.project, "git") });
+      if (open) showPane(view.project, "git");
       else if (panes[view.project] === "git") set({ sidePane: withPane(panes, view.project, null) });
     },
     gitCommitPending: null,
     askGitCommit() {
       const view = get().view;
       if (view.kind !== "session") return;
+      // The git pane takes the room from Agent Instructions too (7b.36), so it shows and takes the
+      // ask at once.
       get().setGitOpen(true);
-      // A pane over the room (CLAUDE.md, skills, agents) keeps the git pane from showing: no ask
-      // waits for it to take the focus later (re-review RR1).
-      const covered = [get().claudeMdOpen, get().skillsOpen, get().agentsOpen].includes(view.project);
-      set({ gitCommitPending: covered ? null : view.project });
+      set({ gitCommitPending: view.project });
     },
     gitCommitTaken() {
       set({ gitCommitPending: null });
@@ -1971,7 +2021,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (view.kind !== "session") return;
       const panes = get().sidePane;
       // One side pane at a time, as the others (7b.33).
-      if (open) set({ sidePane: withPane(panes, view.project, "tasks") });
+      if (open) showPane(view.project, "tasks");
       else if (panes[view.project] === "tasks") set({ sidePane: withPane(panes, view.project, null) });
     },
     previewTabs: {},
@@ -2218,7 +2268,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           const edits = [...get().claudeMdEdits, edit];
           if (viewProject(get().view) === project) {
             // One room, two panes, as `openClaudeMd` has it.
-            set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdits: edits, skillsOpen: null, skillsDirty: false, skillsLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "claudeMd" });
+            set({ claudeMdOpen: project, claudeMdLeaving: false, claudeMdEdits: edits, skillsOpen: null, skillsDirty: false, skillsLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "claudeMd", ...roomTaken(project) });
           }
           else {
             set({ claudeMdEdits: edits });
@@ -2234,7 +2284,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           const edits = [...get().skillEdits, edit];
           // Only beside a session: the Focus view draws no skills pane, so it waits as elsewhere.
           if (get().view.kind === "session" && viewProject(get().view) === project) {
-            set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "skills", skillEdits: edits });
+            set({ skillsOpen: project, skillsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "skills", skillEdits: edits, ...roomTaken(project) });
           } else {
             set({ skillEdits: edits });
             get().setSkillsHeld(project, true);
@@ -2248,7 +2298,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           const edit = waiting(project, file, text, ++agentEdits);
           const edits = [...get().agentEdits, edit];
           if (get().view.kind === "session" && viewProject(get().view) === project) {
-            set({ agentsOpen: project, agentsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, instructionsTab: "agents", agentEdits: edits });
+            set({ agentsOpen: project, agentsLeaving: false, claudeMdOpen: null, claudeMdDirty: false, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, instructionsTab: "agents", agentEdits: edits, ...roomTaken(project) });
           } else {
             set({ agentEdits: edits });
             get().setAgentsHeld(project, true);
@@ -2556,7 +2606,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       const view = get().view;
       if (view.kind !== "session") return;
       // One side pane at a time: the preview takes the active agents pane's place (item 238).
-      if (open) set({ sidePane: withPane(get().sidePane, view.project, "preview") });
+      if (open) showPane(view.project, "preview");
       else closePreviewIn(view.project);
     },
     async loadPreviewTabs(project) {
@@ -2842,7 +2892,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ notesOpen: null });
     },
     openClaudeMd(project) {
-      set({ claudeMdOpen: project, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "claudeMd" });
+      set({ claudeMdOpen: project, claudeMdLeaving: false, skillsOpen: null, skillsDirty: false, skillsLeaving: false, agentsOpen: null, agentsDirty: false, agentsLeaving: false, instructionsTab: "claudeMd", ...roomTaken(project) });
     },
     setClaudeMdDirty(claudeMdDirty) {
       set({ claudeMdDirty });
@@ -2968,14 +3018,14 @@ export const useHive = create<HiveStore>()((set, get) => {
         get().openLink(given);
         return;
       }
-      set({ sidePane: withPane(get().sidePane, view.project, "preview") });
+      showPane(view.project, "preview");
       const project = view.project;
       nextPreviewLoad(() => loadInPreview(project, url), { project, url });
     },
     openCanvas(url) {
       const view = get().view;
       if (view.kind !== "session") return;
-      set({ sidePane: withPane(get().sidePane, view.project, "preview") });
+      showPane(view.project, "preview");
       const project = view.project;
       const wanted = url.trim();
       nextPreviewLoad(async () => {

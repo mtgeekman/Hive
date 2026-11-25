@@ -2,7 +2,10 @@
 // how to work, the CLAUDE.md files, the skills and the agents, each a tab, opened by one button.
 // One tab shows at a time; switching keeps what another held unsaved, as leaving a project does,
 // and the button's star says so. Each session keeps which tab was open (items 190, 193). In the
-// Focus view, which has no room for a pane, the button opens the CLAUDE.md dialog alone.
+// Focus view, which has no room for a pane, the button opens the CLAUDE.md dialog alone. Since 7b.36
+// (the user's request of 2026-11-24) the room is one of the side panes beside a session, as Active
+// agents, Tasks, Git and Preview are: one shows at a time, their buttons take turns, it takes their
+// width, and Esc leaves it be.
 
 import { useHive } from "../store";
 import { Tip } from "./Tip";
@@ -46,7 +49,24 @@ export function InstructionsTabs({ project, current }: { project: string; curren
   );
 }
 
-/** The one button that opens the room, at the tab last open; a star while any tab holds unsaved text. */
+/**
+ * The room's head: its tabs, and a close as the git pane's (7b.36, the user's request of
+ * 2026-11-24: one of the side panes, not a dialog over them, so no Esc). Closing with unsaved text
+ * still asks first; another pane's button opening keeps the text instead, as a switch of tabs does.
+ */
+export function InstructionsHead({ project, current, onClose }: { project: string; current: InstructionsTab; onClose: () => void }) {
+  return (
+    <div className="commands-head">
+      <InstructionsTabs project={project} current={current} />
+      <Tip text="Close Agent Instructions; the header's button opens it again">
+        <button type="button" className="pane-close" aria-label="Close Agent Instructions" onClick={onClose}>
+          ×
+        </button>
+      </Tip>
+    </div>
+  );
+}
+
 /** What the Agent Instructions button shows and does: the pane it has open, unsaved text, its toggle. */
 export function useInstructions(project: string): { showing: InstructionsTab | null; held: boolean; toggle: () => void; beside: boolean } {
   const beside = useHive((s) => s.view.kind === "session");
@@ -73,7 +93,7 @@ export function InstructionsButton({ project }: { project: string }) {
   const { showing, held, toggle, beside } = useInstructions(project);
   return (
     <Tip text={beside ? "This project's CLAUDE.md and the global one, your skills and your agents" : "View or edit this project's CLAUDE.md and the global one"}>
-      <button type="button" className="button" aria-expanded={showing !== null} onClick={toggle}>
+      <button type="button" className="button" aria-pressed={showing !== null} onClick={toggle}>
         Agent Instructions{held ? " *" : ""}
       </button>
     </Tip>

@@ -117,11 +117,15 @@ describe("7b.34 review: finished phases", () => {
 });
 
 describe("7b.34 re-review", () => {
-  test("RR1: a Commit… ask with another pane over the git pane does not wait to steal the focus", async () => {
+  // Since 7b.36 Agent Instructions is one of the side panes: the git pane takes the room from it,
+  // so a Commit… ask shows the commit box at once instead of being dropped.
+  test("RR1: a Commit… ask with Agent Instructions open takes the room and the ask", async () => {
     await openChat();
-    act(() => useHive.setState({ claudeMdOpen: ATLAS }));
+    act(() => useHive.getState().openClaudeMd(ATLAS));
     act(() => useHive.getState().askGitCommit());
-    expect(useHive.getState().gitCommitPending).toBeNull();
+    expect(useHive.getState().claudeMdOpen).toBeNull();
+    await screen.findByRole("region", { name: "Git pane" });
+    await waitFor(() => expect(useHive.getState().gitCommitPending).toBeNull());
   });
 
   test("RR1: a pane whose read fails drops the ask", async () => {
