@@ -406,7 +406,6 @@ describe("one git status", () => {
     expect(await second).toBeNull();
     expect(calls).toBe(2);
     expect(useHive.getState().gitRepos["E:\\r"]?.status?.ahead).toBe(7);
-    expect(useHive.getState().gitRepos["E:\\r"]?.reads).toBe(2);
     // Once both are done, the next ask reads at once.
     await read("E:\\r");
     expect(calls).toBe(3);
@@ -443,6 +442,24 @@ describe("one git status", () => {
     // The pane's own.
     fireEvent.click(within(pane).getByRole("button", { name: "Read the repository again" }));
     await waitFor(() => expect(logs()).toBe(before + 1));
+    // Re-review RR1: a read that finds the head moved (the menu's Pull) reads it again too.
+    fake.git.status = { ...fake.git.status!, head: "1111111" };
+    await act(() => useHive.getState().readGit(root));
+    await waitFor(() => expect(logs()).toBe(before + 2));
+  });
+
+  // Re-review RR3: Esc on a checkbox in a pane is not typing: it does what Esc does elsewhere.
+  test("Esc on a checkbox in a side pane still goes back", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    act(() => useHive.getState().setGitOpen(true));
+    const pane = await screen.findByRole("region", { name: "Git pane" });
+    fireEvent.click(within(pane).getByRole("tab", { name: /^Tags/ }));
+    const box = await within(pane).findByRole("checkbox", { name: /Annotated/ });
+    act(() => box.focus());
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(useHive.getState().view.kind).toBe("hive");
   });
 
   test("a commit in the pane changes the dock's count at once, with no read of its own", async () => {

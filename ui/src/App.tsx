@@ -23,7 +23,9 @@ import "./shell.css";
 /** Whether a key comes from a text box inside a side pane beside the chat (`.side-pane`). */
 function inSidePaneBox(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement) || target.closest(".side-pane") === null) return false;
-  return target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement || target.isContentEditable;
+  // A box one types in: not a checkbox, a radio button or the like (re-review RR3).
+  const typed = target instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image"].includes(target.type);
+  return target instanceof HTMLTextAreaElement || typed || target.isContentEditable;
 }
 
 /**

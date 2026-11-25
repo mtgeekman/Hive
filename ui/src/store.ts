@@ -508,10 +508,10 @@ export type HiveStore = {
   gitCommitTaken(): void;
   /**
    * Each repository's status as last read, by its folder (7b.36, 7b.34 review finding 5): the Git
-   * button's menu, the git pane and the dock show one read, so their counts agree. `reads` counts
-   * the reads, which the pane's History reads its log again on. None for a folder never read.
+   * button's menu, the git pane and the dock show one read, so their counts agree. None for a
+   * folder never read.
    */
-  gitRepos: Record<string, { status: GitStatus | null; reads: number }>;
+  gitRepos: Record<string, { status: GitStatus | null }>;
   /**
    * Reads `root`'s repository into `gitRepos`, answering why it could not, if it could not. A read
    * asked while one runs waits for a read that starts after it, so it sees what was done before it
@@ -2043,8 +2043,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           .gitStatus(root)
           .then(
             (status) => {
-              const was = get().gitRepos[root];
-              set({ gitRepos: { ...get().gitRepos, [root]: { status, reads: (was?.reads ?? 0) + 1 } } });
+              set({ gitRepos: { ...get().gitRepos, [root]: { status } } });
               return null;
             },
             (e: unknown) => errorText(e),

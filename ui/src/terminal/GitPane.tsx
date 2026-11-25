@@ -254,7 +254,7 @@ export function GitPane({ root }: { root: string }) {
             ) : shown.kind === "tags" ? (
               <Tags root={root} head={status.head} busy={busy !== null} onAct={act} />
             ) : (
-              <History root={root} reads={reads} onOpen={(sha, file) => setShown({ kind: "commitDiff", sha, file })} />
+              <History root={root} reads={`${reads} ${status?.branch ?? ""} ${status?.head ?? ""}`} onOpen={(sha, file) => setShown({ kind: "commitDiff", sha, file })} />
             )}
           </>
         )}
@@ -449,8 +449,12 @@ function Changes({
   );
 }
 
-/** The history, read again at each of the pane's own reads of the repository (`reads`): a branch switch, a pull or a commit changes it (review finding 7). */
-function History({ root, reads, onOpen }: { root: string; reads: number; onOpen: (sha: string, file: GitFile) => void }) {
+/**
+ * The history, read again at each of the pane's own reads of the repository, and at any read that
+ * finds the head or the branch moved (`reads` holds all three): a branch switch, a pull or a commit
+ * changes it (review finding 7), the Git button's menu's Pull included (7b.36 re-review RR1).
+ */
+function History({ root, reads, onOpen }: { root: string; reads: string; onOpen: (sha: string, file: GitFile) => void }) {
   const [log, setLog] = useState<GitCommit[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
