@@ -92,15 +92,18 @@ export function GitPane({ root }: { root: string }) {
   const [said, setSaid] = useState<{ text: string; failed: boolean } | null>(null);
   const [message, setMessage] = useState("");
   const [branchMenu, setBranchMenu] = useState(false);
-  // Each of this pane's own reads of the repository (as it shows, at a focus, after an act, on its
-  // refresh), which the History tab reads its log again on (review finding 7). Not the reads the
-  // dock and the Git button's menu share with it since 7b.36 (its review finding 8).
+  // This pane's own reads of the repository (as it shows, at a focus, after an act, on its
+  // refresh) that moved none of `logKey`'s parts. With those parts, it is what the History tab reads
+  // its log again on (review finding 7): a read that moved them reads it through them, once (7b.36
+  // third round), whoever asked for it; the dock's and the Git button's menu's other reads do not
+  // (review finding 8).
   const [reads, setReads] = useState(0);
 
   const read = useCallback(async () => {
+    const was = logKey(useHive.getState().gitRepos[root]?.status);
     const why = await readGit(root);
     if (why === null) {
-      setReads((n) => n + 1);
+      if (logKey(useHive.getState().gitRepos[root]?.status) === was) setReads((n) => n + 1);
       return;
     }
     setSaid({ text: why, failed: true });
@@ -254,7 +257,7 @@ export function GitPane({ root }: { root: string }) {
             ) : shown.kind === "tags" ? (
               <Tags root={root} head={status.head} busy={busy !== null} onAct={act} />
             ) : (
-              <History root={root} reads={`${reads} ${status?.branch ?? ""} ${status?.head ?? ""}`} onOpen={(sha, file) => setShown({ kind: "commitDiff", sha, file })} />
+              <History root={root} reads={`${reads} ${logKey(status)}`} onOpen={(sha, file) => setShown({ kind: "commitDiff", sha, file })} />
             )}
           </>
         )}
@@ -450,9 +453,18 @@ function Changes({
 }
 
 /**
+ * What a read moving changes the log the History tab shows: the branch and the head (a switch, a
+ * pull, a commit; 7b.36 re-review RR1), and the counts against the upstream and the upstream
+ * itself, which move the log's `origin/...` labels (a fetch, a push; its third round).
+ */
+function logKey(status: GitStatus | null | undefined): string {
+  return JSON.stringify([status?.branch, status?.head, status?.ahead, status?.behind, status?.upstream]);
+}
+
+/**
  * The history, read again at each of the pane's own reads of the repository, and at any read that
- * finds the head or the branch moved (`reads` holds all three): a branch switch, a pull or a commit
- * changes it (review finding 7), the Git button's menu's Pull included (7b.36 re-review RR1).
+ * moves what `logKey` holds (`reads` holds both): a branch switch, a pull or a commit changes it
+ * (review finding 7), the Git button's menu's acts included (7b.36 re-review RR1).
  */
 function History({ root, reads, onOpen }: { root: string; reads: string; onOpen: (sha: string, file: GitFile) => void }) {
   const [log, setLog] = useState<GitCommit[] | null>(null);
