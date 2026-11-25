@@ -119,6 +119,20 @@ fn a_question_ends_with_its_turn_its_process_or_the_clis_cancel() {
     assert!(s.state.elicitations.is_empty(), "the process's end");
 }
 
+/// Deferred from 7b.35, done in 7b.36: the turn's end takes a question still waiting away, as it
+/// does a site's or a proposal's card, and an answer after it is refused, with nothing sent.
+#[test]
+fn a_question_still_waiting_goes_with_its_turns_end() {
+    let now = Instant::now();
+    let mut s = session();
+    s.on_event(super::phase6_tests::turn_starts(), now);
+    s.on_event(p54("e1", "form"), now);
+    assert_eq!(s.state.elicitations.len(), 1);
+    s.on_event(super::phase6_tests::turn_ends(), now);
+    assert!(s.state.elicitations.is_empty(), "the turn's end");
+    assert!(s.answer_elicitation("e1", ElicitReply::Decline).is_err());
+}
+
 /// MCP's url mode asks the user to open an address: Hive shows no card for it, declines it at
 /// once, and says so, naming the server.
 #[test]
