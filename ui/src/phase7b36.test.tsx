@@ -214,6 +214,23 @@ describe("Agent Instructions among the side panes", () => {
     expect(room()).toBeNull();
   });
 
+  // Review finding 5 (the user's choice, 2026-11-25): Esc typed in a side pane's text box does
+  // nothing, so it neither stops a turn nor leaves the session from inside an editor.
+  test("Esc in a side pane's text box leaves the turn and the view be", async () => {
+    await chat();
+    const view = useHive.getState().view;
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    const pane = await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    fireEvent.click(within(pane).getByRole("button", { name: "Edit" }));
+    fireEvent.keyDown(await within(pane).findByRole("textbox"), { key: "Escape" });
+    expect(useHive.getState().view).toBe(view);
+    fireEvent.click(screen.getByRole("button", { name: /^Git$/ }));
+    const git = await screen.findByRole("region", { name: "Git pane" });
+    fireEvent.keyDown(await within(git).findByRole("textbox", { name: /commit message/i }), { key: "Escape" });
+    expect(useHive.getState().view).toBe(view);
+    expect(fake.calls.some((c) => c.startsWith("interrupt"))).toBe(false);
+  });
+
   test("it takes the side panes' width", async () => {
     await chat();
     act(() => useHive.setState((s) => ({ settings: { ...s.settings!, previewWidth: 450 } })));
@@ -277,6 +294,53 @@ describe("Accept & Save", () => {
     // Another editor's unsaved text is no bar.
     act(() => void fake.live.propose(session, ATLAS, skill));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Accept & Save" })).toHaveLength(1));
+  });
+
+  // Review finding 1: the global file is every project's, so another project's unsaved text in
+  // that editor turns Accept & Save off for a change to it; for this project's file it does not.
+  test("another project's unsaved text turns it off for a global file only", async () => {
+    const session = await openChat();
+    act(() => useHive.getState().setClaudeMdHeld("E:\\dev\\cinder", true));
+    act(() => void fake.live.propose(session, ATLAS, { ...claudeMd, file: "global" }));
+    let card = await cardOf();
+    expect(within(card).queryByRole("button", { name: "Accept & Save" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+    act(() => void fake.live.propose(session, ATLAS, claudeMd));
+    card = await cardOf();
+    expect(within(card).getByRole("button", { name: "Accept & Save" })).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+    // A global skill and a global agent alike; a project's own is that project's alone.
+    act(() => useHive.getState().setSkillsHeld("E:\\dev\\cinder", true));
+    act(() => void fake.live.propose(session, ATLAS, skill));
+    card = await cardOf();
+    expect(within(card).queryByRole("button", { name: "Accept & Save" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+    act(() => useHive.getState().setAgentsHeld("E:\\dev\\cinder", true));
+    act(() => void fake.live.propose(session, ATLAS, { ...agent, file: { scope: "global", name: "reviewer" } }));
+    card = await cardOf();
+    expect(within(card).queryByRole("button", { name: "Accept & Save" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+    act(() => void fake.live.propose(session, ATLAS, agent));
+    card = await cardOf();
+    expect(within(card).getByRole("button", { name: "Accept & Save" })).toBeTruthy();
+  });
+
+  // Review finding 6: the card's line names Accept & Save only while it is offered.
+  test("the card's line names Accept & Save only while it is offered", async () => {
+    const session = await openChat();
+    act(() => void fake.live.propose(session, ATLAS, claudeMd));
+    let card = await cardOf();
+    expect(card.textContent).toContain("Accept & Save writes the file now.");
+    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+    act(() => useHive.getState().setClaudeMdHeld(ATLAS, true));
+    act(() => void fake.live.propose(session, ATLAS, claudeMd));
+    card = await cardOf();
+    expect(card.textContent).not.toContain("Accept & Save writes the file now.");
   });
 
   test("an open CLAUDE.md editor with nothing unsaved reads the file again once it is written", async () => {
@@ -357,6 +421,28 @@ describe("one git status", () => {
     };
     expect(await read("E:\\r")).toBe("a lock is held");
     expect(useHive.getState().gitRepos["E:\\r"]).toBe(was);
+  });
+
+  // Review finding 8: History reads its log again at the pane's own reads, not at every read the
+  // dock or the menu shares with it.
+  test("History reads its log again at the pane's own reads, not the dock's or the menu's", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    act(() => useHive.getState().setGitOpen(true));
+    const pane = await screen.findByRole("region", { name: "Git pane" });
+    fireEvent.click(within(pane).getByRole("tab", { name: /^History/ }));
+    const logs = () => fake.calls.filter((c) => c.startsWith("gitLog")).length;
+    await waitFor(() => expect(logs()).toBeGreaterThan(0));
+    const root = Object.keys(useHive.getState().gitRepos)[0]!;
+    const before = logs();
+    // Reads the dock or the menu asks for.
+    await act(() => useHive.getState().readGit(root));
+    await act(() => useHive.getState().readGit(root));
+    expect(logs()).toBe(before);
+    // The pane's own.
+    fireEvent.click(within(pane).getByRole("button", { name: "Read the repository again" }));
+    await waitFor(() => expect(logs()).toBe(before + 1));
   });
 
   test("a commit in the pane changes the dock's count at once, with no read of its own", async () => {

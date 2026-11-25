@@ -395,28 +395,42 @@ export function AgentCardRow({ session, card }: { session: string; card: AgentCa
 }
 
 /**
+ * Whether the editor a change to `kind` goes to holds unsaved text in `project`: open with changes,
+ * kept away with them (its button's star), or a change accepted that it has not taken yet. Accept &
+ * Save is offered only while it does not (7b.36, the user's choice of 2026-11-25), so one click
+ * never writes text the card did not show; core checks again, by the file, before it writes. A
+ * global file (`global`: the global CLAUDE.md, a global skill or agent) is every project's, so any
+ * project's editor holding unsaved text counts (review finding 1); the store knows which project,
+ * not which file, so any of that editor's unsaved text does.
+ */
+export function editorHolds(s: HiveStore, project: string, kind: "claudeMd" | "skill" | "agent", global = false): boolean {
+  const here = (p: string) => global || p === project;
+  const anyHeld = (held: Record<string, boolean>) => Object.entries(held).some(([p, h]) => h && here(p));
+  if (kind === "claudeMd") return anyHeld(s.claudeMdHeld) || (s.claudeMdOpen !== null && here(s.claudeMdOpen) && s.claudeMdDirty) || s.claudeMdEdits.some((e) => here(e.project));
+  if (kind === "skill") return anyHeld(s.skillsHeld) || (s.skillsOpen !== null && here(s.skillsOpen) && s.skillsDirty) || s.skillEdits.some((e) => here(e.project));
+  return anyHeld(s.agentsHeld) || (s.agentsOpen !== null && here(s.agentsOpen) && s.agentsDirty) || s.agentEdits.some((e) => here(e.project));
+}
+
+/** Whether a change goes to a file every project shares: the global CLAUDE.md, a global skill or agent. */
+function globalFile(change: ProposalCard["change"]): boolean {
+  if (change.kind === "claudeMd") return change.file === "global";
+  if (change.kind === "skill" || change.kind === "agent") return change.file.scope === "global";
+  return false;
+}
+
+/**
  * A session proposed a change to its project's notes or wiki link through Hive's project tools
  * (Phase 7b.7, item 43, decided 2026-10-28): the card shows what the change replaces beside what
  * it would be, and nothing is written before Accept. Accept is refused, with nothing written, when
  * the notes changed since the proposal; the session is told either way.
  */
-/**
- * Whether the editor a change to `kind` goes to holds unsaved text in `project`: open with changes,
- * kept away with them (its button's star), or a change accepted that it has not taken yet. Accept &
- * Save is offered only while it does not (7b.36, the user's choice of 2026-11-25), so one click
- * never writes text the card did not show; core checks again, by the file, before it writes.
- */
-export function editorHolds(s: HiveStore, project: string, kind: "claudeMd" | "skill" | "agent"): boolean {
-  if (kind === "claudeMd") return s.claudeMdHeld[project] === true || (s.claudeMdOpen === project && s.claudeMdDirty) || s.claudeMdEdits.some((e) => e.project === project);
-  if (kind === "skill") return s.skillsHeld[project] === true || (s.skillsOpen === project && s.skillsDirty) || s.skillEdits.some((e) => e.project === project);
-  return s.agentsHeld[project] === true || (s.agentsOpen === project && s.agentsDirty) || s.agentEdits.some((e) => e.project === project);
-}
-
 export function ProposalRow({ session, card }: { session: string; card: ProposalCard }) {
   const answerProposal = useHive((s) => s.answerProposal);
   const kind = card.change.kind;
   const savable = kind === "claudeMd" || kind === "skill" || kind === "agent" ? kind : null;
-  const held = useHive((s) => savable !== null && editorHolds(s, card.project, savable));
+  const held = useHive((s) => savable !== null && editorHolds(s, card.project, savable, globalFile(card.change)));
+  // Accept & Save is named on the card only while it is offered (review finding 6).
+  const saveNow = savable !== null && !held ? " Accept & Save writes the file now." : "";
   const runCard = useHive((s) => s.runCard);
   const typed = useHive((s) => s.typedCards[card.requestId] === true);
   const now = useNow(1000);
@@ -499,11 +513,11 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
       )}
       <div className="card-why mono">
         {change.kind === "claudeMd"
-          ? "The session proposed this. Accept puts it in the CLAUDE.md editor, unsaved: the file changes only when you save it. Accept & Save writes the file now."
+          ? `The session proposed this. Accept puts it in the CLAUDE.md editor, unsaved: the file changes only when you save it.${saveNow}`
           : change.kind === "skill"
-            ? `The session proposed this. Accept puts it in the skills editor, unsaved: the file changes only when you save it. Accept & Save writes the file now.${/\.(md|markdown)$/i.test(change.file.path) ? "" : " A skill can run this file, so read it closely."}`
+            ? `The session proposed this. Accept puts it in the skills editor, unsaved: the file changes only when you save it.${saveNow}${/\.(md|markdown)$/i.test(change.file.path) ? "" : " A skill can run this file, so read it closely."}`
             : change.kind === "agent"
-              ? "The session proposed this. Accept puts it in the agents editor, unsaved: the file is written only when you save it. Accept & Save writes the file now."
+              ? `The session proposed this. Accept puts it in the agents editor, unsaved: the file is written only when you save it.${saveNow}`
               : change.kind === "phase"
                 ? "The session asked through Hive's task tools. Only you make a phase active: nothing changes until you accept."
                 : "The session proposed this through Hive's project tools. Nothing changes until you accept."}

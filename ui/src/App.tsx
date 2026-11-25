@@ -20,6 +20,12 @@ import { matches, terminalKey } from "./terminal/shortcut";
 import { TerminalDock } from "./terminal/TerminalDock";
 import "./shell.css";
 
+/** Whether a key comes from a text box inside a side pane beside the chat (`.side-pane`). */
+function inSidePaneBox(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement) || target.closest(".side-pane") === null) return false;
+  return target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement || target.isContentEditable;
+}
+
 /**
  * Whether a key event comes from the terminal's screen, which takes every key; the dock's own
  * buttons do not (review R14).
@@ -152,6 +158,10 @@ export function App() {
       } else if (e.key === "Escape" && useHive.getState().commandsOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // The commands dialog sits over the window too (Phase 7b.8, item 48).
         useHive.getState().closeCommands();
+      } else if (e.key === "Escape" && inSidePaneBox(e.target) && !paletteOpen && !e.defaultPrevented) {
+        // Typed in a side pane's text box (an editor, the commit message), Esc does nothing: it
+        // neither stops a turn nor leaves the session from inside one (7b.36 review finding 5, the
+        // user's choice of 2026-11-25).
       } else if (e.key === "Escape" && view.kind !== "session" && useHive.getState().claudeMdOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // The CLAUDE.md dialog of the Focus view goes first, asking when it holds changes. Beside a
         // session the Agent Instructions room is a side pane, which Esc leaves be as it does the

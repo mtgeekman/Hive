@@ -92,12 +92,17 @@ export function GitPane({ root }: { root: string }) {
   const [said, setSaid] = useState<{ text: string; failed: boolean } | null>(null);
   const [message, setMessage] = useState("");
   const [branchMenu, setBranchMenu] = useState(false);
-  // Each read of the repository, which the History tab reads its log again on (review finding 7).
-  const reads = repo?.reads ?? 0;
+  // Each of this pane's own reads of the repository (as it shows, at a focus, after an act, on its
+  // refresh), which the History tab reads its log again on (review finding 7). Not the reads the
+  // dock and the Git button's menu share with it since 7b.36 (its review finding 8).
+  const [reads, setReads] = useState(0);
 
   const read = useCallback(async () => {
     const why = await readGit(root);
-    if (why === null) return;
+    if (why === null) {
+      setReads((n) => n + 1);
+      return;
+    }
     setSaid({ text: why, failed: true });
     // The commit box will not come: a Commit… ask goes (re-review RR1).
     if (useHive.getState().gitCommitPending !== null) useHive.getState().gitCommitTaken();
@@ -444,7 +449,7 @@ function Changes({
   );
 }
 
-/** The history, read again at each read of the repository (`reads`): a branch switch, a pull or a commit changes it (review finding 7). */
+/** The history, read again at each of the pane's own reads of the repository (`reads`): a branch switch, a pull or a commit changes it (review finding 7). */
 function History({ root, reads, onOpen }: { root: string; reads: number; onOpen: (sha: string, file: GitFile) => void }) {
   const [log, setLog] = useState<GitCommit[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
