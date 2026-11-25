@@ -495,7 +495,9 @@ const NOTHING_HIGHLIGHTED: &str =
     "The user has nothing highlighted in the skills editor. Ask them to highlight the text.";
 
 /// Runs one call; `read` is as [`claude_md::run`]'s.
-pub fn run(scope: &Scope, call: SkillCall, read: &mut Option<String>) -> Asked {
+/// `read`: the file and the highlighted text this session last read in the skills editor, which a
+/// replace must follow ([`claude_md::run`]'s).
+pub fn run(scope: &Scope, call: SkillCall, read: &mut Option<(SkillFile, String)>) -> Asked {
     let writable = |file: &SkillFile| {
         (file.scope == SkillScope::Plugin).then(|| {
             Asked::Refused(format!(
@@ -556,7 +558,7 @@ pub fn run(scope: &Scope, call: SkillCall, read: &mut Option<String>) -> Asked {
         },
         SkillCall::ReadHighlighted => match highlight(scope) {
             Some(seen) => {
-                *read = Some(seen.text.clone());
+                *read = Some((seen.file.clone(), seen.text.clone()));
                 Asked::Answer(format!(
                     "Highlighted in {}:\n\n{}",
                     name_of(&seen.file),
@@ -611,7 +613,7 @@ pub fn run(scope: &Scope, call: SkillCall, read: &mut Option<String>) -> Asked {
             if let Some(no) = writable(&seen.file) {
                 return no;
             }
-            if read.as_deref() != Some(seen.text.as_str()) {
+            if read.as_ref() != Some(&(seen.file.clone(), seen.text.clone())) {
                 return Asked::Refused(
                     "The highlighted text is not what you last read: the user may have moved it. \
                      Call read_highlighted first."

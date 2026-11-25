@@ -184,7 +184,10 @@ pub(super) struct LiveSession {
     /// The project's folder and the CLAUDE.md editors, for the project's tools (item 161).
     pub claude_md_at: Option<(String, crate::claude_md::Editors)>,
     /// The highlighted text the model last read; a replace must follow a read of what is there.
-    highlight_read: Option<String>,
+    highlight_read: claude_md::HighlightRead,
+    /// The same for the skills editor: each editor's replace follows a read in that editor
+    /// (7b.35 review finding 8).
+    skill_highlight_read: Option<(crate::skills::SkillFile, String)>,
     /// Proposals waiting on their card, by request id: the JSON-RPC id their answer goes under.
     proposing: HashMap<String, Value>,
 }
@@ -238,6 +241,7 @@ impl LiveSession {
             agent_tools: true,
             claude_md_at: None,
             highlight_read: None,
+            skill_highlight_read: None,
             proposing: HashMap::new(),
         }
     }
@@ -1481,7 +1485,7 @@ impl LiveSession {
             root: Path::new(root),
             data: &data,
         };
-        crate::skills::run(&scope, call, &mut self.highlight_read)
+        crate::skills::run(&scope, call, &mut self.skill_highlight_read)
     }
 
     fn agent_call(&mut self, project: &str, call: crate::agents::AgentCall) -> Asked {

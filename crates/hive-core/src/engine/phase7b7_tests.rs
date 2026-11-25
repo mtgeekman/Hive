@@ -521,6 +521,93 @@ fn a_proposal_with_no_shell_keeps_the_commands() {
     }
 }
 
+/// Deferred from 7b.35 (review finding 8), done in 7b.36: replace_highlighted follows a read of
+/// the same file's highlight. The same words highlighted in the other editor, or the other CLAUDE.md,
+/// are not what the session read, and get no card.
+#[test]
+fn replace_highlighted_needs_a_read_in_the_editor_and_file_it_replaces() {
+    use crate::claude_md::{ClaudeMdKind, EditorState, Editors, Highlight};
+    use crate::skills::{SkillFile, SkillHighlight, SkillScope, SkillsHeld};
+
+    let (_dir, mut s, _, _) = with_notes("# Marigold");
+    let project = tempfile::tempdir().unwrap();
+    let editors = Editors::default();
+    s.claude_md_at = Some((project.path().display().to_string(), editors.clone()));
+    let now = Instant::now();
+    // What the session was told at once; a card waiting on the user tells it nothing yet.
+    let call = |s: &mut LiveSession, n: u64, tool: &str, args: Value| {
+        let id = format!("h{n}");
+        let answer = s.on_event(project_call(&id, n, tool, args), now);
+        if answer.is_empty() {
+            return "(a card)".to_owned();
+        }
+        text_of(&replied(&answer, &id)).to_owned()
+    };
+    let in_claude_md = |file| EditorState {
+        highlight: Some(Highlight {
+            file,
+            start: 0,
+            text: "the rule".into(),
+        }),
+        ..EditorState::default()
+    };
+    let in_skill = EditorState {
+        skills: SkillsHeld {
+            drafts: Vec::new(),
+            highlight: Some(SkillHighlight {
+                file: SkillFile {
+                    scope: SkillScope::Global,
+                    skill: "style".into(),
+                    path: "SKILL.md".into(),
+                },
+                start: 0,
+                text: "the rule".into(),
+            }),
+        },
+        ..EditorState::default()
+    };
+    let replace = json!({"text": "a better rule", "summary": "Says it better."});
+
+    // Read in this project's CLAUDE.md; the same words highlighted in a skill.
+    editors
+        .lock()
+        .insert(PROJECT.to_owned(), in_claude_md(ClaudeMdKind::Project));
+    call(&mut s, 1, "read_highlighted", json!({}));
+    editors.lock().insert(PROJECT.to_owned(), in_skill.clone());
+    let said = call(&mut s, 2, "replace_highlighted", replace.clone());
+    assert!(said.contains("read_highlighted"), "{said}");
+    assert!(
+        s.state.proposals.is_empty(),
+        "no card for a skill's text never read"
+    );
+
+    // Read in the skill; the same words highlighted in the global CLAUDE.md.
+    call(&mut s, 3, "read_highlighted", json!({}));
+    editors
+        .lock()
+        .insert(PROJECT.to_owned(), in_claude_md(ClaudeMdKind::Global));
+    let said = call(&mut s, 4, "replace_highlighted", replace.clone());
+    assert!(said.contains("read_highlighted"), "{said}");
+    assert!(s.state.proposals.is_empty());
+
+    // Read in this project's CLAUDE.md; the global one's same words are another file's.
+    editors
+        .lock()
+        .insert(PROJECT.to_owned(), in_claude_md(ClaudeMdKind::Project));
+    call(&mut s, 5, "read_highlighted", json!({}));
+    editors
+        .lock()
+        .insert(PROJECT.to_owned(), in_claude_md(ClaudeMdKind::Global));
+    let said = call(&mut s, 6, "replace_highlighted", replace.clone());
+    assert!(said.contains("read_highlighted"), "{said}");
+    assert!(s.state.proposals.is_empty());
+
+    // Read where it is replaced: a card, as before.
+    call(&mut s, 7, "read_highlighted", json!({}));
+    call(&mut s, 8, "replace_highlighted", replace);
+    assert_eq!(s.state.proposals.len(), 1);
+}
+
 /// 7b.35 sub-phase G: read_highlighted reads the highlight of whichever editor holds one, the
 /// CLAUDE.md editor's or the skills editor's, and says plainly when neither does.
 #[test]

@@ -379,9 +379,13 @@ pub(crate) fn outline_text(name: &str, text: &str) -> String {
     }
 }
 
-/// Runs one call. `read` holds the highlighted text this session last read: a replace must follow a
-/// read of what is highlighted now, so it cannot land on text the model has not seen.
-pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Asked {
+/// The file and the highlighted text a session last read in the CLAUDE.md editor.
+pub type HighlightRead = Option<(ClaudeMdKind, String)>;
+
+/// Runs one call. `read` holds the highlighted text this session last read, with its file: a
+/// replace must follow a read of what is highlighted now, in that file, so it cannot land on text
+/// the model has not seen (the same words in the other CLAUDE.md included: 7b.35 review finding 8).
+pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut HighlightRead) -> Asked {
     let refused = Asked::Refused;
     let whole = |file| current(scope, file);
     match call {
@@ -413,7 +417,7 @@ pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Aske
         },
         ClaudeMdCall::ReadHighlighted => match highlight(scope) {
             Some(seen) => {
-                *read = Some(seen.text.clone());
+                *read = Some((seen.file, seen.text.clone()));
                 Asked::Answer(format!(
                     "Highlighted in {}:\n\n{}",
                     file_name(seen.file),
@@ -458,7 +462,7 @@ pub fn run(scope: &Scope, call: ClaudeMdCall, read: &mut Option<String>) -> Aske
             let Some(seen) = highlight(scope) else {
                 return refused(NOTHING_HIGHLIGHTED.to_owned());
             };
-            if read.as_deref() != Some(seen.text.as_str()) {
+            if read.as_ref() != Some(&(seen.file, seen.text.clone())) {
                 return refused(
                     "The highlighted text is not what you last read: the user may have moved it. \
                      Call read_highlighted first."
@@ -821,7 +825,7 @@ mod tests {
         fn hold(&self, state: EditorState) {
             self.editors.lock().insert("p".into(), state);
         }
-        fn run(&self, call: ClaudeMdCall, read: &mut Option<String>) -> Asked {
+        fn run(&self, call: ClaudeMdCall, read: &mut HighlightRead) -> Asked {
             run(&self.scope(), call, read)
         }
     }
@@ -1167,7 +1171,7 @@ mod tests {
     fn a_second_accept_keeps_the_first() {
         let bench = Bench::new("## A\nold a\n\n## B\nold b\n");
         let mut read = None;
-        let propose = |heading: &str, text: &str, read: &mut Option<String>| {
+        let propose = |heading: &str, text: &str, read: &mut HighlightRead| {
             let call = ClaudeMdCall::ReplaceSection {
                 file: P,
                 heading: heading.into(),
