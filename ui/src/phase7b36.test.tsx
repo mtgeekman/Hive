@@ -2,7 +2,7 @@
 // (the user's request of 2026-11-24, counting the session in view, running or waiting on the user:
 // the user's choice of 2026-11-25), and shows no number when none does.
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { runningAgents } from "./chat/ActiveAgents";
@@ -10,7 +10,7 @@ import { forgetAgentsAway } from "./chrome/Agents";
 import { forgetAway } from "./chrome/ClaudeMd";
 import { forgetSkillsAway } from "./chrome/Skills";
 import { createFake, type Fake } from "./fake";
-import type { AgentRun, SideJob } from "./generated/core";
+import type { AgentRun, Proposed, SideJob } from "./generated/core";
 import { setIpc } from "./ipc";
 import { previewIsOpen, useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -201,6 +201,73 @@ describe("Agent Instructions among the side panes", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
     const pane = await screen.findByRole("region", { name: /^CLAUDE\.md for / });
     expect(pane.style.getPropertyValue("--preview-width")).toBe("45%");
+  });
+});
+
+// Accept & Save on a CLAUDE.md's, a skill's or an agent's card (the user's request of 2026-11-25):
+// a third button that writes the file at once, offered only while the editor holds no unsaved text
+// (the user's choice), so one click never writes what the card did not show.
+describe("Accept & Save", () => {
+  const ATLAS = "E:\\dev\\atlas";
+  async function openChat(): Promise<string> {
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await screen.findByRole("region", { name: "Conversation" });
+    const view = useHive.getState().view;
+    return view.kind === "session" ? view.session : "";
+  }
+  const claudeMd: Proposed = { kind: "claudeMd", file: "project", whole: true, what: "the whole of", before: "# Old\n", after: "# New\n", start: 0 };
+  const skill: Proposed = { kind: "skill", file: { scope: "global", skill: "style", path: "SKILL.md" }, whole: true, what: "the whole of", before: "a", after: "b", start: 0 };
+  const agent: Proposed = { kind: "agent", file: { scope: "project", name: "reviewer" }, new: true, before: "", after: "Review it.\n" };
+  const cardOf = async () => (await screen.findAllByRole("button", { name: "Decline" }))[0]!.closest("section")!;
+
+  test("a CLAUDE.md's card has Decline, Accept and Accept & Save; Accept & Save writes and opens no editor", async () => {
+    const session = await openChat();
+    let id = "";
+    act(() => void (id = fake.live.propose(session, ATLAS, claudeMd).requestId));
+    const card = await cardOf();
+    expect([...card.querySelectorAll(".card-actions button")].map((b) => b.textContent)).toEqual(["Decline", "Accept", "Accept & Save"]);
+    fireEvent.click(within(card).getByRole("button", { name: "Accept & Save" }));
+    await waitFor(() => expect(fake.calls).toContain(`answerProposal ${session} ${id} true save`));
+    await waitFor(() => expect(useHive.getState().instructionsSaved?.saved).toEqual({ kind: "claudeMd", file: "project" }));
+    expect(useHive.getState().claudeMdOpen).toBeNull();
+    expect(useHive.getState().claudeMdEdits).toEqual([]);
+  });
+
+  test("a skill's and an agent's card have it too; a note's does not", async () => {
+    const session = await openChat();
+    for (const change of [skill, agent]) {
+      act(() => void fake.live.propose(session, ATLAS, change));
+      const card = await cardOf();
+      expect(within(card).getByRole("button", { name: "Accept & Save" })).toBeTruthy();
+      fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
+      await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+    }
+    act(() => void fake.live.propose(session, ATLAS, { kind: "notes", before: "", after: "# Notes" }));
+    const card = await cardOf();
+    expect(within(card).queryByRole("button", { name: "Accept & Save" })).toBeNull();
+  });
+
+  test("off while the editor holds unsaved text, saying why; Accept still puts it beside that text", async () => {
+    const session = await openChat();
+    act(() => useHive.getState().setClaudeMdHeld(ATLAS, true));
+    act(() => void fake.live.propose(session, ATLAS, claudeMd));
+    const card = await cardOf();
+    expect(within(card).queryByRole("button", { name: "Accept & Save" })).toBeNull();
+    expect(card.textContent).toContain("Accept & Save is off: the editor holds unsaved changes.");
+    // Another editor's unsaved text is no bar.
+    act(() => void fake.live.propose(session, ATLAS, skill));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Accept & Save" })).toHaveLength(1));
+  });
+
+  test("an open CLAUDE.md editor with nothing unsaved reads the file again once it is written", async () => {
+    const session = await openChat();
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("claudeMdRead project")).length).toBe(1));
+    act(() => void fake.live.propose(session, ATLAS, claudeMd));
+    fireEvent.click(within(await cardOf()).getByRole("button", { name: "Accept & Save" }));
+    await waitFor(() => expect(fake.calls.filter((c) => c.startsWith("claudeMdRead project")).length).toBe(2));
   });
 });
 

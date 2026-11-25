@@ -39,6 +39,8 @@ pub const CLAUDE_MD_EVENT: &str = "claude-md-edit";
 pub const SKILL_EVENT: &str = "skill-edit";
 /// An agent's change or new agent the user accepted on a card, for the agents editor (item 206).
 pub const AGENT_EVENT: &str = "agent-edit";
+/// The user's Accept & Save wrote a session's change to a file (7b.36), for an editor holding it.
+pub const SAVED_EVENT: &str = "instructions-saved";
 /// The user asked to close Hive while a turn ran, a card waited, Remote Control was on or a
 /// terminal ran a command (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
@@ -83,6 +85,14 @@ struct AgentEdit {
     project: String,
     file: hive_core::agents::AgentFile,
     text: String,
+}
+
+/// The `instructions-saved` event.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Saved {
+    project: String,
+    saved: hive_core::engine::SavedFile,
 }
 
 /// The `session-renamed` event.
@@ -305,6 +315,15 @@ pub async fn forward(
                         project,
                         file,
                         text,
+                    },
+                );
+            }
+            Update::InstructionsSaved { project, file } => {
+                let _ = app.emit(
+                    SAVED_EVENT,
+                    Saved {
+                        project,
+                        saved: file,
                     },
                 );
             }

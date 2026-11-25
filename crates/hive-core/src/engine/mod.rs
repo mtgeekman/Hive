@@ -935,6 +935,18 @@ pub enum Update {
         file: crate::agents::AgentFile,
         text: String,
     },
+    /// The user's Accept & Save wrote a session's change to a file (7b.36): an editor holding the
+    /// file, unchanged, reads it again.
+    InstructionsSaved { project: String, file: SavedFile },
+}
+
+/// A file Accept & Save wrote (7b.36), as the editor that shows it names it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", content = "file", rename_all = "camelCase")]
+pub enum SavedFile {
+    ClaudeMd(crate::claude_md::ClaudeMdKind),
+    Skill(crate::skills::SkillFile),
+    Agent(crate::agents::AgentFile),
 }
 
 /// What fills a session's context, as its process reported it (Phase 7b.3): the CLI's
@@ -1322,6 +1334,8 @@ enum Command {
         session: String,
         request_id: String,
         accept: bool,
+        /// Accept & Save (7b.36).
+        save: bool,
     },
     /// The user's answer on an MCP server's question (7b.35).
     AnswerElicitation {
@@ -1572,17 +1586,21 @@ impl Engine {
 
     /// The user's word on a proposal card. Accepted, the change is written, unless what it
     /// replaces changed since it was proposed: then nothing is, and the refusal says so. Either
-    /// way the session is told the outcome.
+    /// way the session is told the outcome. A CLAUDE.md's, a skill's or an agent's change goes to
+    /// its editor, unsaved; with `save` (Accept & Save, 7b.36) it is written to the file at once
+    /// while the editor holds no unsaved text of it.
     pub async fn answer_proposal(
         &self,
         session: &str,
         request_id: &str,
         accept: bool,
+        save: bool,
     ) -> Result<(), String> {
         self.call(Command::AnswerProposal {
             session: session.to_owned(),
             request_id: request_id.to_owned(),
             accept,
+            save,
         })
         .await
     }

@@ -16,9 +16,10 @@ use super::pool::{self, Slot};
 use super::session::{Effect, LiveSession, now_ms};
 use super::{
     Call, Command, ContextBreakdown, EngineConfig, PlanUsage, PreviewCall, Process, Proposed,
-    Refusal, Shared, SiteAnswer, Start, Target, Update, spawn_options,
+    Refusal, SavedFile, Shared, SiteAnswer, Start, Target, Update, spawn_options,
 };
 use crate::agent_runs::{self, AgentMode, AgentRunCall, AgentState};
+use crate::claude_md;
 use crate::host_server::Outcome;
 use crate::index::Engine;
 use crate::live::{self, Live, Whereabouts};
@@ -382,7 +383,11 @@ impl Owner {
                 session,
                 request_id,
                 accept,
+                save,
             } => {
+                // Accept & Save is offered on a CLAUDE.md's, a skill's and an agent's card (7b.36);
+                // any other card takes it as Accept.
+                let answer = claude_md::Answer::of(accept, save);
                 let store = self.notes.clone().ok_or("Hive serves no project notes.")?;
                 let (id, card) = self.hosting(&session)?.take_proposal(&request_id)?;
                 if matches!(card.change, Proposed::Phase { .. }) {
@@ -401,44 +406,65 @@ impl Owner {
                     };
                 }
                 if matches!(card.change, Proposed::ClaudeMd { .. }) {
-                    let settled = self.hosting(&session)?.settle_claude_md(&card, accept);
-                    let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
-                    self.apply(&session, vec![answer]);
+                    let settled = self.hosting(&session)?.settle_claude_md(&card, answer);
+                    let said = LiveSession::project_answer(&request_id, &id, &settled.outcome);
+                    self.apply(&session, vec![said]);
                     if let Some((file, text)) = settled.edit {
-                        let project = card.project;
+                        let project = card.project.clone();
                         let _ = self.updates.send(Update::ClaudeMdEdit {
                             project,
                             file,
                             text,
                         });
                     }
+                    if let Some(file) = settled.saved {
+                        let project = card.project;
+                        let file = SavedFile::ClaudeMd(file);
+                        let _ = self
+                            .updates
+                            .send(Update::InstructionsSaved { project, file });
+                    }
                     return settled.problem.map_or(Ok(()), Err);
                 }
                 if matches!(card.change, Proposed::Agent { .. }) {
-                    let settled = self.hosting(&session)?.settle_agent(&card, accept);
-                    let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
-                    self.apply(&session, vec![answer]);
+                    let settled = self.hosting(&session)?.settle_agent(&card, answer);
+                    let said = LiveSession::project_answer(&request_id, &id, &settled.outcome);
+                    self.apply(&session, vec![said]);
                     if let Some((file, text)) = settled.edit {
-                        let project = card.project;
+                        let project = card.project.clone();
                         let _ = self.updates.send(Update::AgentEdit {
                             project,
                             file,
                             text,
                         });
                     }
+                    if let Some(file) = settled.saved {
+                        let project = card.project;
+                        let file = SavedFile::Agent(file);
+                        let _ = self
+                            .updates
+                            .send(Update::InstructionsSaved { project, file });
+                    }
                     return settled.problem.map_or(Ok(()), Err);
                 }
                 if matches!(card.change, Proposed::Skill { .. }) {
-                    let settled = self.hosting(&session)?.settle_skill(&card, accept);
-                    let answer = LiveSession::project_answer(&request_id, &id, &settled.outcome);
-                    self.apply(&session, vec![answer]);
+                    let settled = self.hosting(&session)?.settle_skill(&card, answer);
+                    let said = LiveSession::project_answer(&request_id, &id, &settled.outcome);
+                    self.apply(&session, vec![said]);
                     if let Some((file, text)) = settled.edit {
-                        let project = card.project;
+                        let project = card.project.clone();
                         let _ = self.updates.send(Update::SkillEdit {
                             project,
                             file,
                             text,
                         });
+                    }
+                    if let Some(file) = settled.saved {
+                        let project = card.project;
+                        let file = SavedFile::Skill(file);
+                        let _ = self
+                            .updates
+                            .send(Update::InstructionsSaved { project, file });
                     }
                     return settled.problem.map_or(Ok(()), Err);
                 }
@@ -3690,6 +3716,7 @@ mod agent_tests {
                 session: "parent".into(),
                 request_id: "c1".into(),
                 accept: true,
+                save: false,
             })
             .unwrap();
         assert_eq!(store.lock().get("p").phases[0].status, Status::Active);
@@ -3753,6 +3780,7 @@ mod agent_tests {
             session: "parent".into(),
             request_id: "c1".into(),
             accept: true,
+            save: false,
         });
         assert!(
             said.as_ref()

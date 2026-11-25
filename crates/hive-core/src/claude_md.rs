@@ -498,21 +498,77 @@ pub(crate) fn place(text: &str, before: &str, start: usize) -> Option<usize> {
     found.next().is_none().then_some(first)
 }
 
+/// The user's word on a card proposing a change to a CLAUDE.md, a skill's file or an agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Decline,
+    /// The change goes to the editor, unsaved.
+    Accept,
+    /// Accept & Save (7b.36, the user's request of 2026-11-25): the change is written to the file
+    /// at once, while the editor holds no unsaved text of that file; else it goes to the editor as
+    /// Accept's does, and why it was not saved is told (pillar 1, amendment 2026-11-25).
+    AcceptAndSave,
+}
+
+impl Answer {
+    pub fn of(accept: bool, save: bool) -> Self {
+        match (accept, save) {
+            (false, _) => Self::Decline,
+            (true, false) => Self::Accept,
+            (true, true) => Self::AcceptAndSave,
+        }
+    }
+}
+
+/// What the session is told when Accept put a change in the editor.
+pub(crate) const ACCEPTED: &str = "The user accepted: the change is in the editor, not saved. The file changes only when the user saves it.";
+/// What the session is told when Accept & Save wrote the file.
+pub(crate) const SAVED: &str = "The user accepted and saved: the file is changed on disk.";
+/// Why Accept & Save wrote nothing while the editor held the file's unsaved text.
+pub(crate) const HELD: &str = "the editor holds unsaved changes to this file";
+
+/// Accept & Save's write: refused while the editor holds a draft of the file (`draft`), else
+/// `write`'s, which checks the file is still what the change was built on.
+pub(crate) fn save_now(
+    draft: bool,
+    write: impl FnOnce() -> io::Result<ClaudeMd>,
+) -> Result<(), String> {
+    if draft {
+        return Err(HELD.to_owned());
+    }
+    write().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// What the session is told, and the user's notice, when Accept & Save went to the editor instead.
+pub(crate) fn not_saved(why: &str) -> (String, String) {
+    (
+        format!(
+            "The user accepted and asked to save, but it was not saved ({why}): the change is in \
+             the editor, not saved. The file changes only when the user saves it."
+        ),
+        format!("The change is in the editor, not saved: {why}."),
+    )
+}
+
 /// How a CLAUDE.md proposal the user answered came out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settled {
     pub outcome: Outcome,
     /// Accepted: the file and its text as the editor is to hold it, unsaved.
     pub edit: Option<(ClaudeMdKind, String)>,
+    /// Accept & Save wrote this file (7b.36): an editor that has it open, unchanged, reads it again.
+    pub saved: Option<ClaudeMdKind>,
     pub problem: Option<String>,
 }
 
-/// Settles a proposal. Nothing here writes a file: accepted, the text goes to the editor, and only
-/// the user's Save writes it (pillar 1, amendment 2026-11-02). What it replaces must still be there.
-pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
+/// Settles a proposal. Accepted, the text goes to the editor, and only the user's Save writes it
+/// (pillar 1, amendment 2026-11-02), or the user's Accept & Save while the editor holds no unsaved
+/// text of the file (amendment 2026-11-25). What it replaces must still be there.
+pub fn settle(scope: &Scope, change: &Proposed, answer: Answer) -> Settled {
     let told = |text: &str| Settled {
         outcome: Outcome::Text(text.to_owned()),
         edit: None,
+        saved: None,
         problem: None,
     };
     let Proposed::ClaudeMd {
@@ -526,7 +582,7 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
     else {
         return told("That was no change to a CLAUDE.md.");
     };
-    if !accept {
+    if answer == Answer::Decline {
         return told("The user declined the change. The file and the editor are unchanged.");
     }
     let stale = || {
@@ -535,7 +591,7 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
         ..told("The text changed after this proposal (the user edited it), so nothing was changed. Read it again before proposing a change.")
     }
     };
-    let Ok((text, _)) = current(scope, *file) else {
+    let Ok((text, draft)) = current(scope, *file) else {
         return stale();
     };
     let edited = if *whole {
@@ -547,6 +603,30 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
     let Some(edited) = edited else {
         return stale();
     };
+    let mut unsaved = None;
+    if answer == Answer::AcceptAndSave {
+        let write = || {
+            let path = target(*file, Some(scope.root), scope.data)?;
+            let read = read_at(&path)?;
+            // As the user's Save: against the version the change was built on.
+            if read.text != text {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "this file changed on disk since Hive read it, so nothing was saved",
+                ));
+            }
+            save_at(&path, &edited, read.version.as_deref())
+        };
+        match save_now(draft, write) {
+            Ok(()) => {
+                return Settled {
+                    saved: Some(*file),
+                    ..told(SAVED)
+                };
+            }
+            Err(why) => unsaved = Some(not_saved(&why)),
+        }
+    }
     // What the editor is about to hold: the next Accept builds on it, whatever the UI has said yet.
     let mut editors = scope.editors.lock();
     let editor = editors.entry(scope.project.to_owned()).or_default();
@@ -557,11 +637,16 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
     *held = Some(edited.clone());
     editor.highlight = None;
     drop(editors);
-    Settled {
-        edit: Some((*file, edited)),
-        ..told(
-            "The user accepted: the change is in the editor, not saved. The file changes only when the user saves it.",
-        )
+    match unsaved {
+        Some((said, notice)) => Settled {
+            edit: Some((*file, edited)),
+            problem: Some(notice),
+            ..told(&said)
+        },
+        None => Settled {
+            edit: Some((*file, edited)),
+            ..told(ACCEPTED)
+        },
     }
 }
 
@@ -909,7 +994,7 @@ mod tests {
     #[test]
     fn accept_gives_the_editor_the_text_and_writes_nothing() {
         let bench = Bench::new(FILE);
-        let settled = settle(&bench.scope(), &change("Intro", "Hello", 8), true);
+        let settled = settle(&bench.scope(), &change("Intro", "Hello", 8), Answer::Accept);
         let (file, text) = settled.edit.unwrap();
         assert_eq!(file, P);
         assert!(text.starts_with("# Title\nHello\n"));
@@ -924,11 +1009,85 @@ mod tests {
         assert!(told.contains("not saved"));
     }
 
+    /// 7b.36: Accept & Save writes the file at once while the editor holds none of its text.
+    #[test]
+    fn accept_and_save_writes_the_file_when_the_editor_holds_none_of_it() {
+        let bench = Bench::new(FILE);
+        let settled = settle(
+            &bench.scope(),
+            &change("Intro", "Hello", 8),
+            Answer::AcceptAndSave,
+        );
+        assert_eq!(settled.saved, Some(P));
+        assert_eq!(settled.edit, None, "nothing goes to the editor");
+        assert_eq!(settled.problem, None);
+        assert_eq!(settled.outcome, Outcome::Text(SAVED.to_owned()));
+        let written = fs::read_to_string(bench.root.join(NAME)).unwrap();
+        assert!(written.starts_with("# Title\nHello\n"), "{written}");
+        // The editor holds no draft of it afterwards: the next proposal builds on the file.
+        assert_eq!(bench.editors.lock().get("p"), None);
+    }
+
+    /// 7b.36: with the user's unsaved text in the editor, nothing is written; the change joins that
+    /// text in the editor, as Accept's does, and both the session and the user are told why.
+    #[test]
+    fn accept_and_save_goes_to_the_editor_while_it_holds_unsaved_text() {
+        let bench = Bench::new(FILE);
+        let typed = FILE.replace("End", "End, typed");
+        bench.hold(EditorState {
+            project_draft: Some(typed.clone()),
+            ..EditorState::default()
+        });
+        let settled = settle(
+            &bench.scope(),
+            &change("Intro", "Hello", 8),
+            Answer::AcceptAndSave,
+        );
+        assert_eq!(settled.saved, None);
+        let (file, text) = settled.edit.unwrap();
+        assert_eq!(file, P);
+        assert!(
+            text.contains("Hello") && text.contains("End, typed"),
+            "{text}"
+        );
+        assert_eq!(fs::read_to_string(bench.root.join(NAME)).unwrap(), FILE);
+        assert!(settled.problem.unwrap().contains(HELD));
+        let Outcome::Text(told) = settled.outcome else {
+            panic!()
+        };
+        assert!(told.contains("not saved") && told.contains(HELD), "{told}");
+    }
+
+    /// 7b.36: a draft of the other file is no bar: only the file the change is to is checked.
+    #[test]
+    fn accept_and_save_minds_only_the_file_it_changes() {
+        let bench = Bench::new(FILE);
+        bench.hold(EditorState {
+            global_draft: Some("# Global, typed\n".into()),
+            ..EditorState::default()
+        });
+        let settled = settle(
+            &bench.scope(),
+            &change("Intro", "Hello", 8),
+            Answer::AcceptAndSave,
+        );
+        assert_eq!(settled.saved, Some(P));
+        assert_eq!(
+            fs::read_to_string(bench.data.join(NAME)).unwrap(),
+            "# Global\n"
+        );
+    }
+
     #[test]
     fn decline_changes_nothing() {
         let bench = Bench::new(FILE);
         assert_eq!(
-            settle(&bench.scope(), &change("Intro", "Hello", 8), false).edit,
+            settle(
+                &bench.scope(),
+                &change("Intro", "Hello", 8),
+                Answer::Decline
+            )
+            .edit,
             None
         );
     }
@@ -940,7 +1099,7 @@ mod tests {
             project_draft: Some(format!("# New top\n{FILE}")),
             ..EditorState::default()
         });
-        let (_, text) = settle(&bench.scope(), &change("Intro", "Hello", 8), true)
+        let (_, text) = settle(&bench.scope(), &change("Intro", "Hello", 8), Answer::Accept)
             .edit
             .unwrap();
         assert!(text.contains("# New top\n# Title\nHello\n"));
@@ -953,7 +1112,7 @@ mod tests {
             project_draft: Some("no such words".into()),
             ..EditorState::default()
         });
-        let gone = settle(&bench.scope(), &change("Intro", "Hello", 8), true);
+        let gone = settle(&bench.scope(), &change("Intro", "Hello", 8), Answer::Accept);
         assert_eq!(gone.edit, None);
         assert!(gone.problem.unwrap().contains("nothing was changed"));
         bench.hold(EditorState {
@@ -961,7 +1120,7 @@ mod tests {
             ..EditorState::default()
         });
         assert_eq!(
-            settle(&bench.scope(), &change("Intro", "Hello", 0), true).edit,
+            settle(&bench.scope(), &change("Intro", "Hello", 0), Answer::Accept).edit,
             None
         );
     }
@@ -977,7 +1136,9 @@ mod tests {
             let Asked::Propose(proposed) = bench.run(call, &mut None) else {
                 panic!("a proposal")
             };
-            let (_, text) = settle(&bench.scope(), &proposed, true).edit.unwrap();
+            let (_, text) = settle(&bench.scope(), &proposed, Answer::Accept)
+                .edit
+                .unwrap();
             assert_eq!(text, "# New\n");
         }
     }
@@ -995,7 +1156,9 @@ mod tests {
         let Asked::Propose(proposed) = bench.run(call, &mut read) else {
             panic!("a proposal")
         };
-        let (_, text) = settle(&bench.scope(), &proposed, true).edit.unwrap();
+        let (_, text) = settle(&bench.scope(), &proposed, Answer::Accept)
+            .edit
+            .unwrap();
         assert_eq!(text, "## A\nnew\n\n## B\nx\n");
     }
 
@@ -1017,8 +1180,10 @@ mod tests {
         };
         let first = propose("A", "## A\nnew a\n\n", &mut read);
         let second = propose("B", "## B\nnew b\n", &mut read);
-        settle(&bench.scope(), &first, true).edit.unwrap();
-        let (_, text) = settle(&bench.scope(), &second, true).edit.unwrap();
+        settle(&bench.scope(), &first, Answer::Accept).edit.unwrap();
+        let (_, text) = settle(&bench.scope(), &second, Answer::Accept)
+            .edit
+            .unwrap();
         assert_eq!(text, "## A\nnew a\n\n## B\nnew b\n");
     }
 
@@ -1039,7 +1204,7 @@ mod tests {
             ..EditorState::default()
         });
         assert_eq!(
-            settle(&empty.scope(), &proposed, true).edit,
+            settle(&empty.scope(), &proposed, Answer::Accept).edit,
             None,
             "an empty file, typed in since"
         );
@@ -1053,7 +1218,7 @@ mod tests {
             ..EditorState::default()
         });
         assert_eq!(
-            settle(&full.scope(), &proposed, true).edit,
+            settle(&full.scope(), &proposed, Answer::Accept).edit,
             None,
             "appended to since"
         );

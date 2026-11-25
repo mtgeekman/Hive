@@ -1256,9 +1256,11 @@ pub async fn answer_proposal(
     session: String,
     request_id: String,
     accept: bool,
+    save: Option<bool>,
 ) -> Result<(), String> {
+    // Accept & Save on a CLAUDE.md's, a skill's or an agent's card (7b.36); absent, Accept.
     hive.engine()
-        .answer_proposal(&session, &request_id, accept)
+        .answer_proposal(&session, &request_id, accept, save.unwrap_or(false))
         .await
 }
 

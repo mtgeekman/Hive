@@ -850,8 +850,8 @@ fn tools() -> Value {
                 heading in the text too. A skill's file must exist; an agent is made new when \
                 there is none of that name (lowercase letters, digits and hyphens). A plugin's \
                 are read-only. The user accepts or declines it on a card in Hive; the call answers \
-                which. Accepted, it goes into the editor unsaved, and only the user's Save writes \
-                the file.",
+                which. Accepted, it goes into the editor unsaved, or is saved: the answer says \
+                which.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

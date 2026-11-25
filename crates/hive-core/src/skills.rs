@@ -680,14 +680,18 @@ pub struct Settled {
     pub outcome: Outcome,
     /// Accepted: the file and its text as the editor is to hold it, unsaved.
     pub edit: Option<(SkillFile, String)>,
+    /// Accept & Save wrote this file (7b.36): an editor that has it open, unchanged, reads it again.
+    pub saved: Option<SkillFile>,
     pub problem: Option<String>,
 }
 
-/// Settles a proposal. Nothing here writes a file: accepted, the text goes to the editor.
-pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
+/// Settles a proposal. Accepted, the text goes to the editor; Accept & Save writes it at once while
+/// the editor holds no unsaved text of the file ([`claude_md::Answer`]).
+pub fn settle(scope: &Scope, change: &Proposed, answer: claude_md::Answer) -> Settled {
     let told = |text: &str| Settled {
         outcome: Outcome::Text(text.to_owned()),
         edit: None,
+        saved: None,
         problem: None,
     };
     let Proposed::Skill {
@@ -701,7 +705,7 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
     else {
         return told("That was no change to a skill.");
     };
-    if !accept {
+    if answer == claude_md::Answer::Decline {
         return told("The user declined the change. The file and the editor are unchanged.");
     }
     let stale = || {
@@ -710,7 +714,7 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
         ..told("The text changed after this proposal (the user edited it), so nothing was changed. Read it again before proposing a change.")
     }
     };
-    let Ok((text, _)) = current(scope, file) else {
+    let Ok((text, draft)) = current(scope, file) else {
         return stale();
     };
     let edited = if *whole {
@@ -722,6 +726,35 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
     let Some(edited) = edited else {
         return stale();
     };
+    let mut unsaved = None;
+    if answer == claude_md::Answer::AcceptAndSave {
+        let write = || {
+            let read = read_in(file, Some(scope.root), scope.data)?;
+            // As the user's Save: against the version the change was built on.
+            if read.text != text {
+                return Err(refused(
+                    io::ErrorKind::AlreadyExists,
+                    "this file changed on disk since Hive read it, so nothing was saved",
+                ));
+            }
+            save_in(
+                file,
+                Some(scope.root),
+                scope.data,
+                &edited,
+                read.version.as_deref(),
+            )
+        };
+        match claude_md::save_now(draft, write) {
+            Ok(()) => {
+                return Settled {
+                    saved: Some(file.clone()),
+                    ..told(claude_md::SAVED)
+                };
+            }
+            Err(why) => unsaved = Some(claude_md::not_saved(&why)),
+        }
+    }
     // What the editor is about to hold: the next Accept builds on it, whatever the UI has said yet.
     let mut editors = scope.editors.lock();
     let held = &mut editors.entry(scope.project.to_owned()).or_default().skills;
@@ -732,16 +765,22 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
     });
     held.highlight = None;
     drop(editors);
-    Settled {
-        edit: Some((file.clone(), edited)),
-        ..told(
-            "The user accepted: the change is in the editor, not saved. The file changes only when the user saves it.",
-        )
+    match unsaved {
+        Some((said, notice)) => Settled {
+            edit: Some((file.clone(), edited)),
+            problem: Some(notice),
+            ..told(&said)
+        },
+        None => Settled {
+            edit: Some((file.clone(), edited)),
+            ..told(claude_md::ACCEPTED)
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::claude_md::Answer;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -1204,8 +1243,8 @@ mod tests {
                 panic!("a card");
             };
             let before = fs::read(p.data.join("skills/style/SKILL.md")).unwrap();
-            assert!(settle(scope, &change, false).edit.is_none());
-            let settled = settle(scope, &change, true);
+            assert!(settle(scope, &change, Answer::Decline).edit.is_none());
+            let settled = settle(scope, &change, Answer::Accept);
             let (file, text) = settled.edit.unwrap();
             assert_eq!(file, global("SKILL.md"));
             assert!(text.ends_with("# One\nfirst\n# Two\nnew\n"), "{text}");
@@ -1222,7 +1261,39 @@ mod tests {
                 &mut None,
             ));
             assert!(read.contains("unsaved changes"), "{read}");
-            assert!(settle(scope, &change, true).problem.is_some());
+            assert!(settle(scope, &change, Answer::Accept).problem.is_some());
+        });
+    }
+
+    /// 7b.36: Accept & Save writes the skill's file at once; afterwards the editor holds nothing of
+    /// it, so a second change builds on the file and is written too.
+    #[test]
+    fn accept_and_save_writes_the_skills_file() {
+        let p = place();
+        with(&p, SkillsHeld::default(), |scope| {
+            let propose = |text: &str| {
+                let call = SkillCall::ReplaceSection {
+                    file: global("SKILL.md"),
+                    heading: "Two".to_owned(),
+                    text: text.to_owned(),
+                };
+                let Asked::Propose(change) = run(scope, call, &mut None) else {
+                    panic!("a card");
+                };
+                change
+            };
+            let settled = settle(scope, &propose("# Two\nnew"), Answer::AcceptAndSave);
+            assert_eq!(settled.saved, Some(global("SKILL.md")));
+            assert_eq!(settled.edit, None);
+            let path = p.data.join("skills/style/SKILL.md");
+            assert!(fs::read_to_string(&path).unwrap().ends_with("# Two\nnew\n"));
+            let settled = settle(scope, &propose("# Two\nnewer"), Answer::AcceptAndSave);
+            assert_eq!(settled.saved, Some(global("SKILL.md")));
+            assert!(
+                fs::read_to_string(&path)
+                    .unwrap()
+                    .ends_with("# Two\nnewer\n")
+            );
         });
     }
 
@@ -1267,7 +1338,10 @@ mod tests {
             let Asked::Propose(change) = run(scope, replace(), &mut read) else {
                 panic!("a card");
             };
-            assert_eq!(settle(scope, &change, true).edit.unwrap().1, "echo bye\n");
+            assert_eq!(
+                settle(scope, &change, Answer::Accept).edit.unwrap().1,
+                "echo bye\n"
+            );
         });
     }
 }

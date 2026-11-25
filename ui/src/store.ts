@@ -67,6 +67,7 @@ import {
   type ClaudeMdKind,
   type SkillFile,
   type AgentFile,
+  type SavedFile,
   type UsageGoal,
   type PeriodSpend,
   type SpendLimits,
@@ -801,7 +802,10 @@ export type HiveStore = {
   answerAgent(session: string, requestId: string, answer: SiteAnswer): void;
   setAgentSession(session: string, on: boolean): Promise<void>;
   /** The user's Accept or Decline on a proposal to change the project's notes (Phase 7b.7). */
-  answerProposal(session: string, requestId: string, accept: boolean): void;
+  /** `save`: Accept & Save on a CLAUDE.md's, a skill's or an agent's card (7b.36). */
+  answerProposal(session: string, requestId: string, accept: boolean, save?: boolean): void;
+  /** The last file Accept & Save wrote (7b.36), counted, for an editor holding it to read again. */
+  instructionsSaved: { serial: number; project: string; saved: SavedFile } | null;
   /** Answers an MCP server's question (7b.35); a form core refuses shows why, as any command's refusal does. */
   answerElicitation(session: string, requestId: string, reply: ElicitReply): void;
   /** Lets a session's preview open any host but a closed site, or takes it back (the right panel's Stop). */
@@ -2292,6 +2296,10 @@ export const useHive = create<HiveStore>()((set, get) => {
           );
         }),
         // The same for an agent's file, or a new agent (item 206).
+        // Accept & Save wrote a file (7b.36): an editor holding it, unchanged, reads it again.
+        ipc().onInstructionsSaved(({ project, saved }) =>
+          set({ instructionsSaved: { serial: (get().instructionsSaved?.serial ?? 0) + 1, project, saved } }),
+        ),
         ipc().onAgentEdit(({ project, file, text }) => {
           const edit = waiting(project, file, text, ++agentEdits);
           const edits = [...get().agentEdits, edit];
@@ -3108,10 +3116,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     answerElicitation(session, requestId, reply) {
       engineCommand(() => ipc().answerElicitation(session, requestId, reply));
     },
-    answerProposal(session, requestId, accept) {
-      // A refusal (the notes changed since the proposal) shows as any engine command's does.
-      engineCommand(() => ipc().answerProposal(session, requestId, accept));
+    answerProposal(session, requestId, accept, save = false) {
+      // A refusal (the notes changed since the proposal) shows as any engine command's does, and so
+      // does why Accept & Save put the change in the editor instead (7b.36).
+      engineCommand(() => ipc().answerProposal(session, requestId, accept, save));
     },
+    instructionsSaved: null,
     async setOpenSite(session, open) {
       const others = (get().settings?.openSites ?? []).filter((s) => s !== session);
       pick({ openSites: open ? [...others, session].sort() : others });

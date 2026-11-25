@@ -1556,10 +1556,15 @@ impl LiveSession {
     }
 
     /// Settles a proposal on an agent the user answered: nothing is written (item 206).
-    pub fn settle_agent(&self, card: &ProposalCard, accept: bool) -> crate::agents::Settled {
+    pub fn settle_agent(
+        &self,
+        card: &ProposalCard,
+        answer: claude_md::Answer,
+    ) -> crate::agents::Settled {
         let refused = |why: String| crate::agents::Settled {
             outcome: Outcome::Error(why.clone()),
             edit: None,
+            saved: None,
             problem: Some(why),
         };
         let Some((root, editors)) = &self.claude_md_at else {
@@ -1575,14 +1580,20 @@ impl LiveSession {
             root: Path::new(root),
             data: &data,
         };
-        crate::agents::settle(&scope, &card.change, accept)
+        crate::agents::settle(&scope, &card.change, answer)
     }
 
-    /// Settles a proposal on a skill's file the user answered: nothing is written.
-    pub fn settle_skill(&self, card: &ProposalCard, accept: bool) -> crate::skills::Settled {
+    /// Settles a proposal on a skill's file the user answered: nothing is written but on Accept &
+    /// Save.
+    pub fn settle_skill(
+        &self,
+        card: &ProposalCard,
+        answer: claude_md::Answer,
+    ) -> crate::skills::Settled {
         let refused = |why: String| crate::skills::Settled {
             outcome: Outcome::Error(why.clone()),
             edit: None,
+            saved: None,
             problem: Some(why),
         };
         let Some((root, editors)) = &self.claude_md_at else {
@@ -1598,14 +1609,19 @@ impl LiveSession {
             root: Path::new(root),
             data: &data,
         };
-        crate::skills::settle(&scope, &card.change, accept)
+        crate::skills::settle(&scope, &card.change, answer)
     }
 
-    /// Settles a CLAUDE.md proposal the user answered: nothing is written.
-    pub fn settle_claude_md(&self, card: &ProposalCard, accept: bool) -> claude_md::Settled {
+    /// Settles a CLAUDE.md proposal the user answered: nothing is written but on Accept & Save.
+    pub fn settle_claude_md(
+        &self,
+        card: &ProposalCard,
+        answer: claude_md::Answer,
+    ) -> claude_md::Settled {
         let refused = |why: String| claude_md::Settled {
             outcome: Outcome::Error(why.clone()),
             edit: None,
+            saved: None,
             problem: Some(why),
         };
         let Some((root, editors)) = &self.claude_md_at else {
@@ -1621,7 +1637,7 @@ impl LiveSession {
             root: Path::new(root),
             data: &data,
         };
-        claude_md::settle(&scope, &card.change, accept)
+        claude_md::settle(&scope, &card.change, answer)
     }
 
     /// Takes a proposal card the user answered: the JSON-RPC id its answer goes under, and the

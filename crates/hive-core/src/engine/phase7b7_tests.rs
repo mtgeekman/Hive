@@ -429,7 +429,7 @@ fn a_claude_md_change_waits_on_a_card_and_settling_it_writes_nothing() {
         Some("The rule says New.")
     );
     let (_, card) = s.take_proposal("c3").unwrap();
-    let settled = s.settle_claude_md(&card, true);
+    let settled = s.settle_claude_md(&card, crate::claude_md::Answer::Accept);
     assert_eq!(
         settled.edit,
         Some((

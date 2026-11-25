@@ -9,7 +9,7 @@ import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, u
 import { highlightOnce, languageOfFile } from "../chat/code";
 import { Markdown } from "../chat/Markdown";
 import { DraftDiff } from "./DraftDiff";
-import { InstructionsHead } from "./Instructions";
+import { InstructionsHead, useSaved } from "./Instructions";
 import { InstructionsGrip } from "../chat/PreviewGrip";
 import { type ClaudeMd, PREVIEW_WIDTH_DEFAULT, type Skill, type SkillFile, type SkillScope, type SkillsHeld } from "../generated/core";
 import { errorText, ipc } from "../ipc";
@@ -194,6 +194,18 @@ function Editor({ project, name }: { project: string; name: string }) {
   });
 
   const now = useRef({ files, shown, editing });
+  // Accept & Save wrote a skill's file (7b.36): one open here unchanged reads again.
+  useSaved(project, "skill", (file) => {
+    const key = keyOf(file);
+    const of = now.current.files[key];
+    if (!of || of.read === null || dirty(of)) return;
+    ipc()
+      .skillRead(file, root)
+      .then(
+        (read) => setFiles((was) => (was[key] && !dirty(was[key]) ? { ...was, [key]: { ...was[key], read, draft: read.text, problem: null, saved: false } } : was)),
+        (e: unknown) => change(key, { problem: errorText(e) }),
+      );
+  });
   const discarded = useRef(false);
   useLayoutEffect(() => {
     now.current = { files, shown, editing };

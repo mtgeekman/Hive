@@ -15,7 +15,7 @@ import { projectFolder, useHive } from "../store";
 import { aboutTokens, CHANGED_SINCE, difference, TELL_MS } from "./ClaudeMd";
 import { DraftDiff } from "./DraftDiff";
 import { type History, historyKey, NO_HISTORY, recorded, redone, undone } from "./editHistory";
-import { InstructionsHead } from "./Instructions";
+import { InstructionsHead, useSaved } from "./Instructions";
 import { SCOPE_WORDS } from "./Skills";
 import { Tip } from "./Tip";
 
@@ -161,6 +161,20 @@ function Editor({ project, name }: { project: string; name: string }) {
   });
 
   const now = useRef({ files, shown, editing });
+  // Accept & Save wrote an agent (7b.36): a new one joins the list, and one open here unchanged
+  // reads again.
+  useSaved(project, "agent", (file) => {
+    list();
+    const key = keyOf(file);
+    const of = now.current.files[key];
+    if (!of || of.read === null || dirty(of)) return;
+    ipc()
+      .agentRead(file, root)
+      .then(
+        (read) => setFiles((was) => (was[key] && !dirty(was[key]) ? { ...was, [key]: { ...was[key], read, draft: read.text, problem: null, saved: false } } : was)),
+        (e: unknown) => change(key, { problem: errorText(e) }),
+      );
+  });
   const discarded = useRef(false);
   useLayoutEffect(() => {
     now.current = { files, shown, editing };

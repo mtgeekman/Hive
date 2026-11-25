@@ -165,6 +165,7 @@ pub fn typescript() -> String {
         crate::skills::SkillHighlight::decl(&cfg),
         crate::agents::AgentEntry::decl(&cfg),
         crate::agents::AgentFile::decl(&cfg),
+        crate::engine::SavedFile::decl(&cfg),
         crate::agents::AgentsHeld::decl(&cfg),
         crate::agents::AgentDraft::decl(&cfg),
         crate::settings::UsageGoal::decl(&cfg),

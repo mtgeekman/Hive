@@ -41,7 +41,7 @@ import type {
   SearchHit,
 } from "./generated/core";
 import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
-import type { AgentEntry, AgentFile, ClaudeMd, ClaudeMdKind, FolderEntry, ProjectSpends, Skill, SkillFile, TabsView } from "./generated/core";
+import type { AgentEntry, AgentFile, ClaudeMd, ClaudeMdKind, FolderEntry, ProjectSpends, SavedFile, Skill, SkillFile, TabsView } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -207,6 +207,7 @@ export type Fake = Ipc & {
   agents: AgentEntry[];
   agentFiles: Record<string, ClaudeMd>;
   emitAgentEdit(edit: { project: string; file: AgentFile; text: string }): void;
+  emitInstructionsSaved(saved: { project: string; saved: SavedFile }): void;
   /** The file browser's folders, by their path from the project's folder; "" is its own. */
   projectFiles: Record<string, FolderEntry[]>;
   /** The session engine's half: live states, streamed text, growth, and controls for tests. */
@@ -664,6 +665,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   const claudeMdEditHandlers = new Set<(e: { project: string; file: ClaudeMdKind; text: string }) => void>();
   const skillEditHandlers = new Set<(e: { project: string; file: SkillFile; text: string }) => void>();
   const agentEditHandlers = new Set<(e: { project: string; file: AgentFile; text: string }) => void>();
+  const savedHandlers = new Set<(e: { project: string; saved: SavedFile }) => void>();
   const skillKey = (file: SkillFile) => `${file.scope}/${file.skill}/${file.path}`;
 
   /** Keeps a project's notes as core does, none kept when nothing is in them; what was kept. */
@@ -1622,8 +1624,8 @@ export function createFake(options: FakeOptions = {}): Fake {
       }
       fake.live.takeElicitation(session, requestId);
     },
-    async answerProposal(session, requestId, accept) {
-      fake.calls.push(`answerProposal ${session} ${requestId} ${accept}`);
+    async answerProposal(session, requestId, accept, save = false) {
+      fake.calls.push(`answerProposal ${session} ${requestId} ${accept}${save ? " save" : ""}`);
       const card = fake.live.takeProposal(session, requestId);
       if (!accept) return;
       // As core: nothing is written when what the change replaces changed since.
@@ -1635,11 +1637,14 @@ export function createFake(options: FakeOptions = {}): Fake {
         fake.emitTasks(card.project, list);
         return;
       }
-      if (change.kind === "skill") {
-        fake.emitSkillEdit({ project: card.project, file: change.file, text: change.after });
-      }
-      if (change.kind === "claudeMd") {
-        fake.emitClaudeMdEdit({ project: card.project, file: change.file, text: change.after });
+      // As core: Accept & Save writes the file; Accept puts the change in its editor (7b.36).
+      if (change.kind === "skill" || change.kind === "claudeMd" || change.kind === "agent") {
+        if (save) {
+          const saved: SavedFile = change.kind === "claudeMd" ? { kind: "claudeMd", file: change.file } : change.kind === "skill" ? { kind: "skill", file: change.file } : { kind: "agent", file: change.file };
+          fake.emitInstructionsSaved({ project: card.project, saved });
+        } else if (change.kind === "skill") fake.emitSkillEdit({ project: card.project, file: change.file, text: change.after });
+        else if (change.kind === "claudeMd") fake.emitClaudeMdEdit({ project: card.project, file: change.file, text: change.after });
+        else fake.emitAgentEdit({ project: card.project, file: change.file, text: change.after });
         return;
       }
       let kept: ProjectNotes;
@@ -1722,6 +1727,10 @@ export function createFake(options: FakeOptions = {}): Fake {
     onClaudeMdEdit: (handler) => listener(claudeMdEditHandlers, handler),
     onSkillEdit: (handler) => listener(skillEditHandlers, handler),
     onAgentEdit: (handler) => listener(agentEditHandlers, handler),
+    onInstructionsSaved: (handler) => listener(savedHandlers, handler),
+    emitInstructionsSaved(saved) {
+      savedHandlers.forEach((h) => h(saved));
+    },
     emitAgentEdit(edit) {
       agentEditHandlers.forEach((h) => h(edit));
     },

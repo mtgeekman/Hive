@@ -7,8 +7,31 @@
 // agents, Tasks, Git and Preview are: one shows at a time, their buttons take turns, it takes their
 // width, and Esc leaves it be.
 
+import { useEffect, useLayoutEffect, useRef } from "react";
+import type { SavedFile } from "../generated/core";
 import { useHive } from "../store";
 import { Tip } from "./Tip";
+
+/**
+ * Accept & Save wrote one of `kind`'s files in `project` (7b.36): `reread` runs once for each such
+ * write after the editor opened, so an editor holding that file, unchanged, reads it again. One
+ * holding unsaved text of it is not touched: core wrote nothing then.
+ */
+export function useSaved<K extends SavedFile["kind"]>(project: string, kind: K, reread: (file: Extract<SavedFile, { kind: K }>["file"]) => void): void {
+  const saved = useHive((s) => s.instructionsSaved);
+  const seen = useRef(saved?.serial ?? 0);
+  const latest = useRef(reread);
+  useLayoutEffect(() => {
+    latest.current = reread;
+  });
+  useEffect(() => {
+    if (saved === null || saved.serial === seen.current) return;
+    seen.current = saved.serial;
+    if (saved.project !== project || saved.saved.kind !== kind) return;
+    // The kind is checked just above: the file is that kind's.
+    (latest.current as (file: SavedFile["file"]) => void)(saved.saved.file);
+  }, [saved, project, kind]);
+}
 
 export type InstructionsTab = "claudeMd" | "skills" | "agents";
 

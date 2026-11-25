@@ -1589,6 +1589,8 @@ path: string, };
 
 export type AgentFile = { scope: SkillScope, name: string, };
 
+export type SavedFile = { "kind": "claudeMd", "file": ClaudeMdKind } | { "kind": "skill", "file": SkillFile } | { "kind": "agent", "file": AgentFile };
+
 export type AgentsHeld = { drafts: Array<AgentDraft>, };
 
 export type AgentDraft = { file: AgentFile, text: string, };

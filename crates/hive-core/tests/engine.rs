@@ -258,6 +258,7 @@ impl Rig {
                 Update::ClaudeMdEdit { .. }
                 | Update::SkillEdit { .. }
                 | Update::AgentEdit { .. }
+                | Update::InstructionsSaved { .. }
                 | Update::Renamed { .. }
                 | Update::LocalSession { .. }
                 | Update::AgentStarted { .. }
@@ -1026,7 +1027,7 @@ async fn a_declined_proposal_tells_the_model_and_writes_nothing() {
     let mut rig = Rig::hosted(vec![replay_311("p37-two-host-servers", P37)]);
     let (card, store) = p37_proposes(&mut rig).await;
     rig.engine
-        .answer_proposal(P37, &card.request_id, false)
+        .answer_proposal(P37, &card.request_id, false, false)
         .await
         .unwrap();
     p37_answered(&mut rig).await;
@@ -1034,7 +1035,7 @@ async fn a_declined_proposal_tells_the_model_and_writes_nothing() {
     assert!(rig.notes.is_empty());
     let again = rig
         .engine
-        .answer_proposal(P37, &card.request_id, true)
+        .answer_proposal(P37, &card.request_id, true, false)
         .await
         .unwrap_err();
     assert!(again.contains("already answered"), "{again}");
@@ -1045,7 +1046,7 @@ async fn an_accepted_proposal_is_written_and_the_shell_is_told() {
     let mut rig = Rig::hosted(vec![replay_311("p37-two-host-servers", P37)]);
     let (card, store) = p37_proposes(&mut rig).await;
     rig.engine
-        .answer_proposal(P37, &card.request_id, true)
+        .answer_proposal(P37, &card.request_id, true, false)
         .await
         .unwrap();
     p37_answered(&mut rig).await;
@@ -1072,7 +1073,7 @@ async fn accept_after_the_user_edited_the_notes_writes_nothing_and_says_so() {
         .unwrap();
     let refused = rig
         .engine
-        .answer_proposal(P37, &card.request_id, true)
+        .answer_proposal(P37, &card.request_id, true, false)
         .await
         .unwrap_err();
     assert!(refused.contains("nothing was written"), "{refused}");

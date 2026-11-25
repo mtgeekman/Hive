@@ -22,7 +22,7 @@ import type {
   SiteCard,
 } from "../generated/core";
 import { Tip } from "../chrome/Tip";
-import { cardKey, useHive } from "../store";
+import { cardKey, type HiveStore, useHive } from "../store";
 import { AttachedPreview, attachedClass, sentAttached } from "./Attached";
 import { giveBack } from "./Composer";
 import { RowTime } from "./RowTime";
@@ -400,8 +400,23 @@ export function AgentCardRow({ session, card }: { session: string; card: AgentCa
  * it would be, and nothing is written before Accept. Accept is refused, with nothing written, when
  * the notes changed since the proposal; the session is told either way.
  */
+/**
+ * Whether the editor a change to `kind` goes to holds unsaved text in `project`: open with changes,
+ * kept away with them (its button's star), or a change accepted that it has not taken yet. Accept &
+ * Save is offered only while it does not (7b.36, the user's choice of 2026-11-25), so one click
+ * never writes text the card did not show; core checks again, by the file, before it writes.
+ */
+export function editorHolds(s: HiveStore, project: string, kind: "claudeMd" | "skill" | "agent"): boolean {
+  if (kind === "claudeMd") return s.claudeMdHeld[project] === true || (s.claudeMdOpen === project && s.claudeMdDirty) || s.claudeMdEdits.some((e) => e.project === project);
+  if (kind === "skill") return s.skillsHeld[project] === true || (s.skillsOpen === project && s.skillsDirty) || s.skillEdits.some((e) => e.project === project);
+  return s.agentsHeld[project] === true || (s.agentsOpen === project && s.agentsDirty) || s.agentEdits.some((e) => e.project === project);
+}
+
 export function ProposalRow({ session, card }: { session: string; card: ProposalCard }) {
   const answerProposal = useHive((s) => s.answerProposal);
+  const kind = card.change.kind;
+  const savable = kind === "claudeMd" || kind === "skill" || kind === "agent" ? kind : null;
+  const held = useHive((s) => savable !== null && editorHolds(s, card.project, savable));
   const runCard = useHive((s) => s.runCard);
   const typed = useHive((s) => s.typedCards[card.requestId] === true);
   const now = useNow(1000);
@@ -484,11 +499,11 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
       )}
       <div className="card-why mono">
         {change.kind === "claudeMd"
-          ? "The session proposed this. Accept puts it in the CLAUDE.md editor, unsaved: the file changes only when you save it."
+          ? "The session proposed this. Accept puts it in the CLAUDE.md editor, unsaved: the file changes only when you save it. Accept & Save writes the file now."
           : change.kind === "skill"
-            ? `The session proposed this. Accept puts it in the skills editor, unsaved: the file changes only when you save it.${/\.(md|markdown)$/i.test(change.file.path) ? "" : " A skill can run this file, so read it closely."}`
+            ? `The session proposed this. Accept puts it in the skills editor, unsaved: the file changes only when you save it. Accept & Save writes the file now.${/\.(md|markdown)$/i.test(change.file.path) ? "" : " A skill can run this file, so read it closely."}`
             : change.kind === "agent"
-              ? "The session proposed this. Accept puts it in the agents editor, unsaved: the file is written only when you save it."
+              ? "The session proposed this. Accept puts it in the agents editor, unsaved: the file is written only when you save it. Accept & Save writes the file now."
               : change.kind === "phase"
                 ? "The session asked through Hive's task tools. Only you make a phase active: nothing changes until you accept."
                 : "The session proposed this through Hive's project tools. Nothing changes until you accept."}
@@ -512,7 +527,15 @@ export function ProposalRow({ session, card }: { session: string; card: Proposal
         <button type="button" className="button accent" onClick={() => answerProposal(session, card.requestId, true)}>
           Accept
         </button>
+        {savable !== null && !held && (
+          <Tip text="Accept, and write the file now: no Save in the editor">
+            <button type="button" className="button" onClick={() => answerProposal(session, card.requestId, true, true)}>
+              Accept & Save
+            </button>
+          </Tip>
+        )}
       </div>
+      {savable !== null && held && <p className="card-why">Accept & Save is off: the editor holds unsaved changes. Accept puts this beside them.</p>}
     </section>
   );
 }

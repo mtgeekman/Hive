@@ -48,7 +48,7 @@ import type {
   TaskList,
   UserChange,
   UserMessage,
-  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, FileShown, FolderList, ProjectSpends, UsageGoal, PeriodSpend, SpendLimits,
+  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, SavedFile, FileShown, FolderList, ProjectSpends, UsageGoal, PeriodSpend, SpendLimits,
   ToolDetail,
   ElicitReply,
 } from "./generated/core";
@@ -351,7 +351,8 @@ export interface Ipc {
    * The user's Accept or Decline on a proposal card (Phase 7b.7): refused, with nothing written,
    * when the notes changed since the session proposed it. A change arrives as `onNotes`.
    */
-  answerProposal(session: string, requestId: string, accept: boolean): Promise<void>;
+  /** `save`: Accept & Save on a CLAUDE.md's, a skill's or an agent's card (7b.36). */
+  answerProposal(session: string, requestId: string, accept: boolean, save?: boolean): Promise<void>;
   /** The user's answer to an MCP server's question (7b.35). */
   answerElicitation(session: string, requestId: string, reply: ElicitReply): Promise<void>;
   /** A project's notes changed as the user accepted a session's proposal (Phase 7b.7). */
@@ -363,6 +364,8 @@ export interface Ipc {
   onSkillEdit(handler: (edit: { project: string; file: SkillFile; text: string }) => void): Promise<Unsubscribe>;
   /** An agent's change or a new agent the user accepted on a card (item 206). */
   onAgentEdit(handler: (edit: { project: string; file: AgentFile; text: string }) => void): Promise<Unsubscribe>;
+  /** The user's Accept & Save wrote a session's change to a file (7b.36). */
+  onInstructionsSaved(handler: (saved: { project: string; saved: SavedFile }) => void): Promise<Unsubscribe>;
   agentsList(root: string | null): Promise<AgentEntry[]>;
   agentRead(file: AgentFile, root: string | null): Promise<ClaudeMd>;
   /** The user's Save: an existing agent's file as read (`version`), or a new agent (`version` null). */
@@ -614,13 +617,14 @@ export const tauriIpc: Ipc = {
   answerSite: (session, requestId, answer) => invoke("answer_site", { session, requestId, answer }),
   answerAgent: (session, requestId, answer) => invoke("answer_agent", { session, requestId, answer }),
   setAgentSession: (session, on) => invoke("set_agent_session", { session, on }),
-  answerProposal: (session, requestId, accept) => invoke("answer_proposal", { session, requestId, accept }),
+  answerProposal: (session, requestId, accept, save = false) => invoke("answer_proposal", { session, requestId, accept, save }),
   answerElicitation: (session, requestId, reply) => invoke("answer_elicitation", { session, requestId, reply }),
   onNotes: (handler) => subscribe("notes-changed", handler),
   onTasks: (handler) => subscribe("tasks-changed", handler),
   onClaudeMdEdit: (handler) => subscribe("claude-md-edit", handler),
   onSkillEdit: (handler) => subscribe("skill-edit", handler),
   onAgentEdit: (handler) => subscribe("agent-edit", handler),
+  onInstructionsSaved: (handler) => subscribe("instructions-saved", handler),
   agentsList: (root) => invoke("agents_list", { root }),
   agentRead: (file, root) => invoke("agent_read", { file, root }),
   agentSave: (file, root, text, version) => invoke("agent_save", { file, root, text, version }),

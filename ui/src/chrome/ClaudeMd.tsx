@@ -11,7 +11,7 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
 import { DraftDiff } from "./DraftDiff";
-import { InstructionsHead } from "./Instructions";
+import { InstructionsHead, useSaved } from "./Instructions";
 import { InstructionsGrip } from "../chat/PreviewGrip";
 import { type ClaudeMd, type ClaudeMdKind, DEFAULT_OPTIMIZE_PROMPT, type EditorState, PREVIEW_WIDTH_DEFAULT } from "../generated/core";
 import { errorText, ipc } from "../ipc";
@@ -254,6 +254,11 @@ function Editor({ project, name, className, modal, session }: { project: string;
     if (root !== null && now.current.files.project.read === null) void load("project");
     if (now.current.files.global.read === null) void load("global");
   }, [root, load]);
+  // Accept & Save wrote a CLAUDE.md (7b.36): read again here while it holds nothing unsaved of it.
+  useSaved(project, "claudeMd", (which) => {
+    const of = now.current.files[which];
+    if (of.read !== null && !dirty(of)) void load(which);
+  });
   // Going from view with unsaved text keeps it, in `away` and in core; anything else is over.
   const setHeld = useHive((s) => s.setClaudeMdHeld);
   useEffect(() => {

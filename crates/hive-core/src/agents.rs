@@ -418,15 +418,19 @@ pub struct Settled {
     pub outcome: Outcome,
     /// Accepted: the file and its text as the editor is to hold it, unsaved.
     pub edit: Option<(AgentFile, String)>,
+    /// Accept & Save wrote this file (7b.36): an editor that has it open, unchanged, reads it again.
+    pub saved: Option<AgentFile>,
     pub problem: Option<String>,
 }
 
-/// Settles a proposal. Nothing here writes a file: accepted, the text goes to the editor, and
-/// only the user's Save writes it, a new agent's included.
-pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
+/// Settles a proposal. Accepted, the text goes to the editor, and only the user's Save writes it, a
+/// new agent's included; or the user's Accept & Save, while the editor holds no unsaved text of the
+/// agent ([`claude_md::Answer`]).
+pub fn settle(scope: &Scope, change: &Proposed, answer: claude_md::Answer) -> Settled {
     let told = |text: &str| Settled {
         outcome: Outcome::Text(text.to_owned()),
         edit: None,
+        saved: None,
         problem: None,
     };
     let Proposed::Agent {
@@ -438,7 +442,7 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
     else {
         return told("That was no change to an agent.");
     };
-    if !accept {
+    if answer == claude_md::Answer::Decline {
         return told("The user declined the change. The file and the editor are unchanged.");
     }
     let stale = || Settled {
@@ -452,9 +456,43 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
              Read it again before proposing a change.",
         )
     };
-    match current(scope, file) {
-        Ok((text, _, _)) if text == *before => {}
+    let draft = match current(scope, file) {
+        Ok((text, draft, _)) if text == *before => draft,
         _ => return stale(),
+    };
+    let mut unsaved = None;
+    if answer == claude_md::Answer::AcceptAndSave {
+        let write = || {
+            // As the user's Save: against the version the change was built on, or none for a new
+            // agent, whose file must still not be there.
+            let version = match read_in(file, Some(scope.root), scope.data) {
+                Ok(read) if read.text == *before => read.version,
+                Ok(_) => {
+                    return Err(refused(
+                        io::ErrorKind::AlreadyExists,
+                        "this file changed on disk since Hive read it, so nothing was saved",
+                    ));
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound && before.is_empty() => None,
+                Err(e) => return Err(e),
+            };
+            save_in(
+                file,
+                Some(scope.root),
+                scope.data,
+                after,
+                version.as_deref(),
+            )
+        };
+        match claude_md::save_now(draft, write) {
+            Ok(()) => {
+                return Settled {
+                    saved: Some(file.clone()),
+                    ..told(claude_md::SAVED)
+                };
+            }
+            Err(why) => unsaved = Some(claude_md::not_saved(&why)),
+        }
     }
     let mut editors = scope.editors.lock();
     let held = &mut editors.entry(scope.project.to_owned()).or_default().agents;
@@ -464,18 +502,23 @@ pub fn settle(scope: &Scope, change: &Proposed, accept: bool) -> Settled {
         text: after.clone(),
     });
     drop(editors);
-    Settled {
-        edit: Some((file.clone(), after.clone())),
-        ..told(
-            "The user accepted: the change is in the editor, not saved. The file changes only \
-             when the user saves it.",
-        )
+    match unsaved {
+        Some((said, notice)) => Settled {
+            edit: Some((file.clone(), after.clone())),
+            problem: Some(notice),
+            ..told(&said)
+        },
+        None => Settled {
+            edit: Some((file.clone(), after.clone())),
+            ..told(claude_md::ACCEPTED)
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::claude_md::Answer;
 
     struct Fixture {
         _tmp: tempfile::TempDir,
@@ -652,7 +695,7 @@ mod tests {
             panic!("a card")
         };
         assert!(matches!(&new, Proposed::Agent { new: true, before, .. } if before.is_empty()));
-        let settled = settle(&scope, &new, true);
+        let settled = settle(&scope, &new, Answer::Accept);
         assert_eq!(
             settled.edit,
             Some((
@@ -676,6 +719,70 @@ mod tests {
             read.contains("unsaved") && read.contains("Write tests."),
             "{read}"
         );
+    }
+
+    /// 7b.36: Accept & Save writes a new agent's file, its folder made, and changes an existing
+    /// one; with the agent's unsaved text in the editor it goes to the editor instead.
+    #[test]
+    fn accept_and_save_writes_an_agent_unless_the_editor_holds_its_text() {
+        let f = fixture();
+        let editors = claude_md::Editors::default();
+        let scope = Scope {
+            editors: &editors,
+            project: "P",
+            root: &f.project,
+            data: &f.data,
+        };
+        let propose = |file: AgentFile, text: &str| {
+            let Asked::Propose(change) = run(
+                &scope,
+                AgentCall::Propose {
+                    file,
+                    text: text.into(),
+                },
+            ) else {
+                panic!("a card")
+            };
+            change
+        };
+        let writer = file(SkillScope::Project, "test-writer");
+        let settled = settle(
+            &scope,
+            &propose(writer.clone(), "Write tests.\n"),
+            Answer::AcceptAndSave,
+        );
+        assert_eq!(settled.saved, Some(writer.clone()));
+        assert_eq!(settled.edit, None);
+        let path = claude_paths::project_agents(&f.project).join("test-writer.md");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "Write tests.\n");
+
+        let reviewer = file(SkillScope::Global, "reviewer");
+        let settled = settle(
+            &scope,
+            &propose(reviewer.clone(), "Review it well.\n"),
+            Answer::AcceptAndSave,
+        );
+        assert_eq!(settled.saved, Some(reviewer.clone()));
+        let global = claude_paths::agents_folder(&f.data).join("reviewer.md");
+        assert_eq!(fs::read_to_string(&global).unwrap(), "Review it well.\n");
+
+        // The user types in the editor: the next Accept & Save leaves the file be.
+        editors
+            .lock()
+            .entry("P".into())
+            .or_default()
+            .agents
+            .drafts
+            .push(AgentDraft {
+                file: reviewer.clone(),
+                text: "Review it well, typed.\n".into(),
+            });
+        let change = propose(reviewer.clone(), "Review it best.\n");
+        let settled = settle(&scope, &change, Answer::AcceptAndSave);
+        assert_eq!(settled.saved, None);
+        assert_eq!(settled.edit, Some((reviewer, "Review it best.\n".into())));
+        assert!(settled.problem.unwrap().contains(claude_md::HELD));
+        assert_eq!(fs::read_to_string(&global).unwrap(), "Review it well.\n");
     }
 
     #[test]
@@ -716,7 +823,7 @@ mod tests {
             "Edited.\n",
         )
         .unwrap();
-        let stale = settle(&scope, &change, true);
+        let stale = settle(&scope, &change, Answer::Accept);
         assert_eq!(stale.edit, None);
         assert!(stale.problem.is_some());
         assert!(matches!(
@@ -739,7 +846,7 @@ mod tests {
             ),
             Asked::Refused(_)
         ));
-        assert!(settle(&scope, &change, false).edit.is_none());
+        assert!(settle(&scope, &change, Answer::Decline).edit.is_none());
     }
 
     #[test]
