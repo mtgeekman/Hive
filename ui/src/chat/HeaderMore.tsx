@@ -70,7 +70,7 @@ export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null, b
 }
 
 /** The buttons a narrow header folds away, as a menu; Esc closes it and stops no turn. */
-export function HeaderMore({ project, canFocus }: { project: string; canFocus: boolean }) {
+export function HeaderMore({ project, canFocus, running = 0 }: { project: string; canFocus: boolean; running?: number }) {
   const link = useHive((s) => s.notes?.[project]?.link ?? null);
   const repo = useHive((s) => s.notes?.[project]?.repo ?? null);
   const previewOpen = useHive(previewIsOpen);
@@ -141,7 +141,7 @@ export function HeaderMore({ project, canFocus }: { project: string; canFocus: b
             Agent Instructions{instructions.held ? " *" : ""}
           </button>
           <button type="button" role="menuitemcheckbox" aria-checked={activeAgentsOpen} onClick={act(() => s().setActiveAgentsOpen(!activeAgentsOpen))}>
-            Active agents
+            Active agents{running > 0 ? ` (${running} running)` : ""}
           </button>
           {tasksShown && (
             <button type="button" role="menuitemcheckbox" aria-checked={tasksOpen} onClick={act(() => s().setTasksOpen(!tasksOpen))}>

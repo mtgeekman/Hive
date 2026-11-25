@@ -11,7 +11,7 @@
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 import { useNow } from "../clock";
 import { AGENTS_RECENT_DEFAULT, type AgentRun, PREVIEW_WIDTH_DEFAULT, type SideJob } from "../generated/core";
-import { processRuns, useHive } from "../store";
+import { type HiveStore, processRuns, useHive } from "../store";
 import { AgentsGrip } from "./PreviewGrip";
 import { sideJobs } from "./RightPanel";
 import { clockTime, span, tokens, wholeTime } from "./format";
@@ -25,11 +25,31 @@ import { Transcript } from "./Transcript";
  */
 export function recentAgents(jobs: SideJob[], nowMs: number, minutes: number): SideJob[] {
   return jobs.filter((job) => {
-    const agent = job.kind === "agent" || (job.kind === "skill" && job.forked !== false);
-    if (!agent) return false;
+    if (!isAgent(job)) return false;
     if (job.state === "started") return true;
     return job.ended !== null && nowMs - Date.parse(job.ended) <= minutes * 60_000;
   });
+}
+
+/** A job the pane gives a tab to: a subagent, or a skill that forked or may have. */
+function isAgent(job: SideJob): boolean {
+  return job.kind === "agent" || (job.kind === "skill" && job.forked !== false);
+}
+
+/** An agent of Hive's tools that has not ended: running, or waiting on the user. */
+function runGoing(run: AgentRun): boolean {
+  return run.state === "running" || run.state === "waiting";
+}
+
+/**
+ * How many of `session`'s agents run now (7b.36, the user's request of 2026-11-24): the pane's
+ * running tabs, its subagents and the agents of Hive's tools alike, which the header's Active
+ * agents button shows. A tab the user closed still counts while its agent runs.
+ */
+export function runningAgents(s: Pick<HiveStore, "facts" | "live" | "overview">, session: string): number {
+  const live = s.live[session];
+  const subagents = sideJobs(s.facts[session]?.jobs ?? [], live, processRuns(s, session)).filter((job) => isAgent(job) && job.state === "started").length;
+  return subagents + (live?.agents ?? NO_RUNS).filter(runGoing).length;
 }
 
 /** The prefix a Codex agent's model carries (`agent_runs::CODEX_PREFIX`). */
@@ -103,7 +123,7 @@ const NO_RUNS: AgentRun[] = [];
  * the bar says how it ended without how long it ran.
  */
 export function runAsJob(run: AgentRun, serverName: string | null): SideJob {
-  const going = run.state === "running" || run.state === "waiting";
+  const going = runGoing(run);
   return {
     id: run.session,
     kind: "run",

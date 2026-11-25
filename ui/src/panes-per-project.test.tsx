@@ -13,7 +13,7 @@ const initial = useHive.getState();
 let fake: Fake;
 const key = (name: string) => `E:\\dev\\${name}`;
 const preview = () => screen.queryByRole("region", { name: "Preview" });
-const agents = () => screen.queryByRole("region", { name: "Active agents" });
+const agents = () => screen.queryByRole("region", { name: /^Active agents/ });
 
 beforeEach(() => {
   useHive.setState(initial, true);
@@ -36,14 +36,14 @@ describe("each project keeps its own side pane", () => {
     render(<App />);
     fireEvent.click(await findTile("cinder"));
     await screen.findByText("Reply 119");
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
-    expect(await screen.findByRole("region", { name: "Active agents" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    expect(await screen.findByRole("region", { name: /^Active agents/ })).toBeTruthy();
 
     // Another project shows neither until it opens one of its own.
     await show("atlas");
     expect(agents()).toBeNull();
     expect(preview()).toBeNull();
-    expect(screen.getByRole("button", { name: "Active agents" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: /^Active agents/ }).getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(preview()).toBeTruthy();
 

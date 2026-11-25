@@ -31,7 +31,7 @@ import { Sheet } from "./Sheet";
 import { GroupTabs } from "./GroupTabs";
 import { Tabs } from "./Tabs";
 import { Transcript } from "./Transcript";
-import { ActiveAgents } from "./ActiveAgents";
+import { ActiveAgents, runningAgents } from "./ActiveAgents";
 import { TerminalDock } from "../terminal/TerminalDock";
 import "./chat.css";
 import "./code.css";
@@ -192,6 +192,7 @@ export function ChatView() {
   const agentsOpen = useHive((s) => s.agentsOpen);
   const setPreviewOpen = useHive((s) => s.setPreviewOpen);
   const activeAgentsOpen = useHive(agentsPaneOpen);
+  const running = useHive((s) => (view.kind === "session" ? runningAgents(s, view.session) : 0));
   const gitOpen = useHive(gitPaneOpen);
   const setGitOpen = useHive((s) => s.setGitOpen);
   const tasksOpen = useHive(tasksPaneOpen);
@@ -259,12 +260,12 @@ export function ChatView() {
           </div>
           <div className="project-actions" ref={setActions}>
             <NotesButtons project={view.project} compact={compact} />
-            {compact && <HeaderMore project={view.project} canFocus={tile !== undefined} />}
+            {compact && <HeaderMore project={view.project} canFocus={tile !== undefined} running={running} />}
             {!compact && (
               <>
             <Tip text="The session's subagents, running or lately ended, beside the chat">
               <button type="button" className="button" aria-pressed={activeAgentsOpen} onClick={() => setActiveAgentsOpen(!activeAgentsOpen)}>
-                Active agents
+                Active agents{running > 0 && <span className="count-badge" aria-label={`${running} running`}> {running}</span>}
               </button>
             </Tip>
             {tasksShown && (

@@ -24,8 +24,8 @@ describe("the project's header", () => {
     const { container } = render(<App />);
     fireEvent.click(await findTile("cinder"));
     await screen.findByText("Reply 119");
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
-    const pane = await screen.findByRole("region", { name: "Active agents" });
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    const pane = await screen.findByRole("region", { name: /^Active agents/ });
     const chat = screen.getByRole("region", { name: "Chat" });
     const head = container.querySelector(".chat-center > .project-head")!;
     expect(head).not.toBeNull();
@@ -35,7 +35,7 @@ describe("the project's header", () => {
     expect(row.contains(chat) && row.contains(pane)).toBe(true);
     expect(head.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Every pane's button is in it, beside the project's name.
-    for (const name of ["Active agents", "Git", "Preview", "Back to the hive Esc"]) {
+    for (const name of [/^Active agents/, "Git", "Preview", "Back to the hive Esc"]) {
       expect(within(head as HTMLElement).getByRole("button", { name })).toBeTruthy();
     }
   });

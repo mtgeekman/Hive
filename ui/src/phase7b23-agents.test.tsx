@@ -61,8 +61,8 @@ describe("the active agents pane (item 238)", () => {
 
   test("opens from its button with a tab per subagent, and the first one's transcript", async () => {
     await chat();
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
-    const pane = await screen.findByRole("region", { name: "Active agents" });
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    const pane = await screen.findByRole("region", { name: /^Active agents/ });
     const tabs = within(pane).getAllByRole("tab").map((t) => t.textContent);
     // cinder-s0's skill (running, not known to be inline) and its Explore, ended 5 minutes ago;
     // not its shell.
@@ -74,14 +74,14 @@ describe("the active agents pane (item 238)", () => {
 
   test("a tab closes, and the pane and the preview take turns in one place", async () => {
     await chat();
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
-    const pane = await screen.findByRole("region", { name: "Active agents" });
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    const pane = await screen.findByRole("region", { name: /^Active agents/ });
     fireEvent.click(within(pane).getByRole("button", { name: "Close doc-reconcile" }));
     expect(within(pane).getAllByRole("tab")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    expect(screen.queryByRole("region", { name: "Active agents" })).toBeNull();
+    expect(screen.queryByRole("region", { name: /^Active agents/ })).toBeNull();
     expect(screen.getByRole("region", { name: "Preview" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
     expect(screen.queryByRole("region", { name: "Preview" })).toBeNull();
     expect(previewIsOpen(useHive.getState())).toBe(false);
   });
@@ -91,8 +91,8 @@ describe("the active agents pane (item 238)", () => {
     fake = createFake({ now: Date.now() - 6 * 60_000 });
     setIpc(fake);
     await chat();
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
-    const pane = await screen.findByRole("region", { name: "Active agents" });
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    const pane = await screen.findByRole("region", { name: /^Active agents/ });
     // Within the default 15 minutes.
     expect(within(pane).getAllByRole("tab")).toHaveLength(2);
     act(() => useHive.setState({ settings: { ...useHive.getState().settings!, agentsRecent: 10 } }));

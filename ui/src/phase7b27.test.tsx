@@ -74,8 +74,8 @@ describe("item 263: an agent tab's status bar", () => {
     render(<App />);
     fireEvent.click(await findTile("cinder"));
     await screen.findByText("Reply 119");
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
-    const pane = await screen.findByRole("region", { name: "Active agents" });
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    const pane = await screen.findByRole("region", { name: /^Active agents/ });
     fireEvent.click(within(pane).getByRole("tab", { name: /Found 23/ }));
     expect(await within(pane).findByText("The task given to cinder-s0-j2")).toBeTruthy();
     const bar = within(pane).getByRole("status", { name: "Agent status" });
@@ -128,8 +128,8 @@ describe("item 264: agents a session starts on another model", () => {
     await chat();
     const run = { session: "cinder-s1", model: "qwen", mode: "readOnly" as const, task: "Count the files.", startedMs: Date.now() - 5_000, state: "running" as const };
     act(() => fake.live.emitState({ ...fake.live.liveState(SESSION)!, agents: [run], revision: 5000 }));
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
-    const pane = await screen.findByRole("region", { name: "Active agents" });
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    const pane = await screen.findByRole("region", { name: /^Active agents/ });
     // Titled by its server and start time since 7b.31, the task in its tooltip.
     fireEvent.click(within(pane).getByRole("tab", { name: /^Qwen on llama · / }));
     await vi.waitFor(() => expect(fake.calls).toContain("openSession cinder-s1"));

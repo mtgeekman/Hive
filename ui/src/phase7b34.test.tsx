@@ -32,7 +32,7 @@ async function openChat() {
 describe("a side pane's divider and the header's menus", () => {
   test("the bug: the Commands menu draws over a side pane's divider, its highlight included", async () => {
     await openChat();
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
     const grip = await screen.findByRole("separator", { name: "Active agents width" });
     fireEvent.click(screen.getByRole("button", { name: "Run a command" }));
     const menu = await screen.findByRole("menu", { name: "Run a command" });

@@ -92,8 +92,8 @@ describe("the pane (the user's reports, 2026-11-12 and 13)", () => {
     fireEvent.click(await findTile("cinder"));
     await screen.findByText("Reply 119");
     await act(() => fake.live.warm({ session: SESSION, cwd: "E:/dev/cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
-    return screen.findByRole("region", { name: "Active agents" });
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    return screen.findByRole("region", { name: /^Active agents/ });
   }
 
   test("two agents whose tasks begin alike have tabs that read apart, the task in each tooltip", async () => {

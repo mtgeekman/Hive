@@ -142,8 +142,8 @@ describe("7b.24 review", () => {
     render(<App />);
     fireEvent.click(await findTile("atlas"));
     await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
-    fireEvent.click(screen.getByRole("button", { name: "Active agents" }));
-    const pane = await screen.findByRole("region", { name: "Active agents" });
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    const pane = await screen.findByRole("region", { name: /^Active agents/ });
     const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 800, height: 800, x: left, y: 0, toJSON: () => ({}) });
     vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(rect(550, 450));
     vi.spyOn(pane.previousElementSibling!, "getBoundingClientRect").mockReturnValue(rect(0, 550));
