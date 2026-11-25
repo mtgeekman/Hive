@@ -86,11 +86,13 @@ describe("item 190: the terminal's dock", () => {
   });
 });
 
+// Since 7b.36 (the user's decision of 2026-11-25) the room beside a session is kept per project, as
+// the other side panes are; item 193 kept it per session.
 describe("item 193: the CLAUDE.md editor", () => {
-  test("open in a session is closed in another of the same project, and open again on coming back", () => {
+  test("open in a session stays open in another of the same project", () => {
     act(() => state().openClaudeMd(P));
     go(b);
-    expect(state().claudeMdOpen).toBeNull();
+    expect(state().claudeMdOpen).toBe(P);
     go(a);
     expect(state().claudeMdOpen).toBe(P);
   });
@@ -111,16 +113,24 @@ describe("item 193: the CLAUDE.md editor", () => {
     expect(state().claudeMdOpen).toBeNull();
   });
 
-  test("leaving with unsaved text asks nothing, and the pane is clean on coming back", () => {
+  test("leaving the project with unsaved text asks nothing, and the pane is clean on coming back", () => {
     act(() => state().openClaudeMd(P));
     act(() => state().setClaudeMdDirty(true));
-    go(b);
+    go(c);
     expect(state().claudeMdOpen).toBeNull();
     expect(state().claudeMdDirty).toBe(false);
     expect(state().claudeMdLeaving).toBe(false);
     go(a);
     expect(state().claudeMdOpen).toBe(P);
     expect(state().claudeMdLeaving).toBe(false);
+  });
+
+  test("another session of the project keeps the editor mounted, with its unsaved state", () => {
+    act(() => state().openClaudeMd(P));
+    act(() => state().setClaudeMdDirty(true));
+    go(b);
+    expect(state().claudeMdOpen).toBe(P);
+    expect(state().claudeMdDirty).toBe(true);
   });
 
   // 7b.20 review finding 3: open in both sessions, the editor stays mounted across the switch and
@@ -157,11 +167,12 @@ describe("item 193: the CLAUDE.md editor", () => {
 });
 
 describe("item 193: the skills pane", () => {
-  test("open in a session is closed in another, and open again on coming back", () => {
+  test("open in a project stays open across its sessions, closed in another project, back on return", () => {
     act(() => state().openSkills(P));
     go(b);
-    expect(state().skillsOpen).toBeNull();
+    expect(state().skillsOpen).toBe(P);
     go(c);
+    expect(state().skillsOpen).toBeNull();
     go(a);
     expect(state().skillsOpen).toBe(P);
     expect(state().claudeMdOpen).toBeNull();
@@ -175,15 +186,18 @@ describe("item 193: the skills pane", () => {
     expect(state().skillsOpen).toBeNull();
   });
 
-  test("a session keeps whichever of the two panes it had", () => {
+  test("a project keeps whichever tab it had last, whichever session showed it", () => {
     act(() => state().openSkills(P));
     go(b);
     act(() => state().openClaudeMd(P));
     go(a);
-    expect(state().skillsOpen).toBe(P);
-    expect(state().claudeMdOpen).toBeNull();
-    go(b);
     expect(state().claudeMdOpen).toBe(P);
     expect(state().skillsOpen).toBeNull();
+    go(c);
+    act(() => state().openSkills(Q));
+    go(b);
+    expect(state().claudeMdOpen).toBe(P);
+    go(c);
+    expect(state().skillsOpen).toBe(Q);
   });
 });

@@ -235,15 +235,27 @@ export function viewProject(view: View): string | null {
   return view.kind === "hive" ? null : view.project;
 }
 
-/** What a place keeps open while the user is elsewhere (items 190, 193). */
-export type Kept = { dock: boolean; pane: "claudeMd" | "skills" | "agents" | null };
+/** What a place keeps open while the user is elsewhere: its dock (item 190). */
+export type Kept = { dock: boolean };
+
+/** Which tab of the Agent Instructions room is open, kept where `roomOf` says. */
+export type RoomPane = "claudeMd" | "skills" | "agents";
 
 /**
- * Where a view keeps its terminal, CLAUDE.md editor and skills pane open or closed (items 190,
- * 193): a session for itself, a project's Focus view for itself; the hive keeps none.
+ * Where a view keeps its terminal open or closed (item 190): a session for itself, a project's
+ * Focus view for itself; the hive keeps none.
  */
 export function placeOf(view: View): string | null {
   return view.kind === "session" ? `session:${view.session}` : view.kind === "focus" ? `focus:${view.project}` : null;
+}
+
+/**
+ * Where a view keeps the Agent Instructions room open or closed: beside a session, its project,
+ * as the other side panes are kept (7b.36, the user's decision of 2026-11-25, which replaced item
+ * 193's per-session rule); a project's Focus view, whose CLAUDE.md editor is a dialog, for itself.
+ */
+export function roomOf(view: View): string | null {
+  return view.kind === "session" ? `room:${view.project}` : view.kind === "focus" ? `focus:${view.project}` : null;
 }
 
 /** The key a payload or patch is kept under: its session and where it is on disk. */
@@ -599,8 +611,10 @@ export type HiveStore = {
    * only. Each other place's is in `kept`.
    */
   dockOpen: boolean;
-  /** What each place the user left keeps open, by `placeOf`, for the run (items 190, 193). */
+  /** Whether each place the user left keeps its dock open, by `placeOf`, for the run (item 190). */
   kept: Record<string, Kept>;
+  /** The Agent Instructions tab each place left open, by `roomOf`, for the run (7b.36). */
+  rooms: Record<string, RoomPane>;
   dockHeight: number;
   /**
    * Counts the times the dock's key opened the dock: each asks it to start the project's terminal
@@ -2220,6 +2234,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     dockOpen: false,
     kept: {},
+    rooms: {},
     dockHeight: DOCK_HEIGHT,
     terminalAsked: 0,
     terminalRun: null,
@@ -2426,17 +2441,22 @@ export const useHive = create<HiveStore>()((set, get) => {
             if (now.notesOpen !== null && now.view !== before.view && viewProject(now.view) !== now.notesOpen) set({ notesOpen: null });
             if (now.gitCommitPending !== null && now.view !== before.view && viewProject(now.view) !== now.gitCommitPending) set({ gitCommitPending: null });
             if (now.commandsOpen !== null && now.view !== before.view && viewProject(now.view) !== now.commandsOpen) set({ commandsOpen: null });
-            // The terminal, the CLAUDE.md editor and the skills pane are each place's own (items
-            // 190, 193): what the place left had open is kept, and the place shown gets back what
-            // it had, or nothing. Leaving asks nothing: an editor's unsaved text waits in its
-            // `away` for the pane's return. The skills pane stands only beside a session.
+            // The terminal is each place's own (item 190), and the Agent Instructions room each
+            // project's beside its sessions, as the other side panes (7b.36): what was left open is
+            // kept, and the view shown gets back what it had, or nothing. Leaving asks nothing: an
+            // editor's unsaved text waits in its `away` for the pane's return. The skills and agents
+            // tabs stand only beside a session.
             const from = placeOf(before.view);
             const to = placeOf(now.view);
-            if (now.view !== before.view && from !== to) {
+            const fromRoom = roomOf(before.view);
+            const toRoom = roomOf(now.view);
+            if (now.view !== before.view && (from !== to || fromRoom !== toRoom)) {
               const left = viewProject(before.view);
               const kept = { ...now.kept };
-              if (from !== null) {
-                const pane =
+              if (from !== null) kept[from] = { dock: now.dockOpen };
+              const rooms = { ...now.rooms };
+              if (fromRoom !== null) {
+                const pane: RoomPane | null =
                   now.claudeMdOpen !== null && now.claudeMdOpen === left
                     ? "claudeMd"
                     : now.skillsOpen !== null && now.skillsOpen === left
@@ -2444,13 +2464,15 @@ export const useHive = create<HiveStore>()((set, get) => {
                       : now.agentsOpen !== null && now.agentsOpen === left
                         ? "agents"
                         : null;
-                kept[from] = { dock: now.dockOpen, pane };
+                if (pane === null) delete rooms[fromRoom];
+                else rooms[fromRoom] = pane;
               }
               const back = to === null ? undefined : kept[to];
+              const room = toRoom === null ? null : (rooms[toRoom] ?? null);
               const project = viewProject(now.view);
-              const claudeMdOpen = back?.pane === "claudeMd" ? project : null;
-              const skillsOpen = back?.pane === "skills" && now.view.kind === "session" ? project : null;
-              const agentsOpen = back?.pane === "agents" && now.view.kind === "session" ? project : null;
+              const claudeMdOpen = room === "claudeMd" ? project : null;
+              const skillsOpen = room === "skills" && now.view.kind === "session" ? project : null;
+              const agentsOpen = room === "agents" && now.view.kind === "session" ? project : null;
               // A pane open on both sides stays mounted and tells its unsaved state only when that
               // changes, so what it told is kept; any other is a new pane (7b.20 review finding 3).
               const claudeMdStays = claudeMdOpen !== null && claudeMdOpen === now.claudeMdOpen;
@@ -2458,6 +2480,7 @@ export const useHive = create<HiveStore>()((set, get) => {
               const agentsStay = agentsOpen !== null && agentsOpen === now.agentsOpen;
               set({
                 kept,
+                rooms,
                 dockOpen: back?.dock ?? false,
                 claudeMdOpen,
                 claudeMdDirty: claudeMdStays && now.claudeMdDirty,

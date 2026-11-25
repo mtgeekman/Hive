@@ -197,6 +197,23 @@ describe("Agent Instructions among the side panes", () => {
     }
   });
 
+  test("kept per project as the other panes: another session of the project still shows it", async () => {
+    await chat();
+    const view = useHive.getState().view as { kind: "session"; project: string; session: string };
+    const other = useHive.getState().overview!.tiles.find((t) => t.key === view.project)!.sessions.find((s) => s.id !== view.session)!.id;
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    await screen.findByRole("region", { name: /^CLAUDE\.md for / });
+    act(() => useHive.setState({ view: { ...view, session: other } }));
+    expect(await screen.findByRole("region", { name: /^CLAUDE\.md for / })).toBeTruthy();
+    expect(pressed(/^Agent Instructions/)).toBe("true");
+    // As the git pane does.
+    fireEvent.click(screen.getByRole("button", { name: /^Git$/ }));
+    await screen.findByRole("region", { name: "Git pane" });
+    act(() => useHive.setState({ view }));
+    expect(await screen.findByRole("region", { name: "Git pane" })).toBeTruthy();
+    expect(room()).toBeNull();
+  });
+
   test("it takes the side panes' width", async () => {
     await chat();
     act(() => useHive.setState((s) => ({ settings: { ...s.settings!, previewWidth: 450 } })));

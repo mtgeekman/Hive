@@ -1,7 +1,7 @@
 // The Agent Instructions room (item 206): one pane beside a session for the files that tell Claude
 // how to work, the CLAUDE.md files, the skills and the agents, each a tab, opened by one button.
 // One tab shows at a time; switching keeps what another held unsaved, as leaving a project does,
-// and the button's star says so. Each session keeps which tab was open (items 190, 193). In the
+// and the button's star says so. Each project keeps which tab was open beside its sessions (7b.36; item 193 kept it per session). In the
 // Focus view, which has no room for a pane, the button opens the CLAUDE.md dialog alone. Since 7b.36
 // (the user's request of 2026-11-24) the room is one of the side panes beside a session, as Active
 // agents, Tasks, Git and Preview are: one shows at a time, their buttons take turns, it takes their
