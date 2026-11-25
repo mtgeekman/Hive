@@ -65,8 +65,8 @@ describe("the active agents pane (item 238)", () => {
     const pane = await screen.findByRole("region", { name: /^Active agents/ });
     const tabs = within(pane).getAllByRole("tab").map((t) => t.textContent);
     // cinder-s0's skill (running, not known to be inline) and its Explore, ended 5 minutes ago;
-    // not its shell.
-    expect(tabs).toEqual(["doc-reconcile", "Found 23 #[pyfunction] exports in 6 files"]);
+    // not its shell. The ended one's tab starts with its mark (7b.36).
+    expect(tabs).toEqual(["doc-reconcile", "✓Found 23 #[pyfunction] exports in 6 files"]);
     fireEvent.click(within(pane).getByRole("tab", { name: /Found 23/ }));
     await waitFor(() => expect(fake.calls).toContain("openAgent cinder-s0 cinder-s0-j2"));
     expect(await within(pane).findByText("The task given to cinder-s0-j2")).toBeTruthy();

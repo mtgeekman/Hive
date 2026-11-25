@@ -91,6 +91,9 @@ export function elapsed(seconds: number): string {
 
 const ENDED: Record<string, string> = { done: "Done", failed: "Failed", stopped: "Stopped" };
 
+/** An ended agent's tab's mark (7b.36): a check for one that finished, others as they ended. */
+export const ENDED_MARK: Record<string, string> = { done: "✓", failed: "!", stopped: "■" };
+
 /**
  * The bar over an agent's tab (item 263): its start, how long it has run (ticking while it runs)
  * or ran, and its model, read from the newest reply among its own rows as its sheet's head does.
@@ -201,10 +204,17 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
         {jobs.map((job) => {
           const name = tabTitle(job);
           const about = job.kind === "run" && job.detail ? `${name}: ${job.detail}` : name;
+          const running = job.state === "started";
           return (
-            <span key={job.id} className={`preview-tab${job === shown ? " on" : ""}`}>
-              <button type="button" role="tab" className="preview-tab-name" aria-selected={job === shown} title={`${about} (${job.state === "started" ? "running" : job.state})`} onClick={() => setChosen(job.id)}>
-                <span className={`agent-dot ${job.state === "started" ? "running" : "ended"}`} aria-hidden="true" />
+            <span key={job.id} className={`preview-tab${job === shown ? " on" : ""}${running ? "" : " ended"}`}>
+              <button type="button" role="tab" className="preview-tab-name" aria-selected={job === shown} title={`${about} (${running ? "running" : job.state})`} onClick={() => setChosen(job.id)}>
+                {running ? (
+                  <span className="agent-dot running" aria-hidden="true" />
+                ) : (
+                  <span className={`agent-mark ${job.state}`} aria-hidden="true">
+                    {ENDED_MARK[job.state] ?? ENDED_MARK.stopped}
+                  </span>
+                )}
                 {name}
               </button>
               <button type="button" className="preview-tab-close" aria-label={`Close ${name}`} onClick={() => setClosed(new Set([...closed, job.id]))}>

@@ -2698,6 +2698,15 @@
   min-height: 0;
 }
 
+/* Inline-block: the tab's name is a text line, cut with an ellipsis, so an inline dot took no width
+   and was never seen (7b.36, measured 0 px wide in the pane). */
+.agent-dot,
+.agent-mark {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
 .agent-dot {
   flex: none;
   width: 7px;
@@ -2708,6 +2717,36 @@
 
 .agent-dot.running {
   background: var(--blue);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-dot.running {
+    animation: hive-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+/* An ended agent's tab is dimmed, its mark saying how it ended (7b.36, the user's choice of
+   2026-11-25), so running and ended read apart without switching tabs. The tab shown keeps full
+   strength. */
+.preview-tab.ended:not(.on) .preview-tab-name {
+  opacity: 0.55;
+}
+
+.agent-mark {
+  flex: none;
+  width: 9px;
+  font-size: 10px;
+  line-height: 1;
+  text-align: center;
+  color: var(--idle);
+}
+
+.agent-mark.done {
+  color: var(--green);
+}
+
+.agent-mark.failed {
+  color: var(--coral);
 }
 
 .chat-view:has(.claude-md-pane) .chat-main {
