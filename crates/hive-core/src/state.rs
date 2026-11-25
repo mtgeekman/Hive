@@ -478,7 +478,20 @@ impl State {
             .or(self.settings_notice.as_deref())
             .or(self.notes_notice.as_deref())
             .or(self.tasks_notice.as_deref());
-        overview::build(&self.index, &self.layout, self.live.as_ref(), notice)
+        let agents: HashSet<String> = self
+            .settings
+            .settings()
+            .agent_parents
+            .keys()
+            .cloned()
+            .collect();
+        overview::build(
+            &self.index,
+            &self.layout,
+            self.live.as_ref(),
+            notice,
+            &agents,
+        )
     }
 
     fn stamp(&self, mut overview: Overview) -> Overview {

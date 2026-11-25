@@ -276,11 +276,16 @@ pub fn hue(key: &str) -> u32 {
 
 /// Builds the model. Projects the layout has not given a cell are left out, so settle the
 /// layout first ([`LayoutStore::settle`]).
+/// The overview. `agents` are the sessions agent tools started (`Settings::agent_parents`): a
+/// project holding only those is not shown (7b.36, the user's choice of 2026-11-25), since each
+/// is reached from its parent session's Active agents pane, as an agent run in its parent's own
+/// folder is. An agent run in a subfolder had made that folder a project of its own.
 pub fn build(
     index: &Index,
     layout: &LayoutStore,
     live: Option<&Live>,
     layout_notice: Option<&str>,
+    agents: &HashSet<String>,
 ) -> Overview {
     let listing = Listing::new(index, live);
     let by_key: HashMap<&str, &Project> = index.projects.iter().map(|p| (p.key(), p)).collect();
@@ -304,6 +309,9 @@ pub fn build(
         let Some(cell) = layout.layout().projects.get(placed).and_then(|p| p.cell) else {
             continue;
         };
+        if !project.sessions.is_empty() && project.sessions.iter().all(|s| agents.contains(&s.id)) {
+            continue;
+        }
         let mut sessions: Vec<SessionSummary> = project
             .sessions
             .iter()
@@ -548,7 +556,7 @@ mod tests {
     fn tiles_carry_names_cells_and_sessions_newest_first() {
         let index = index();
         let (_tmp, store) = settled(&index);
-        let overview = build(&index, &store, None, None);
+        let overview = build(&index, &store, None, None, &HashSet::new());
         let names: Vec<&str> = overview.tiles.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["New", "Mid", "Old"]);
         let new = &overview.tiles[0];
@@ -567,7 +575,7 @@ mod tests {
         let (_tmp, mut store) = settled(&index);
         store.set_hidden("E:\\dev\\Mid", true);
         store.set_hidden("E:\\gone", true);
-        let overview = build(&index, &store, None, Some("note"));
+        let overview = build(&index, &store, None, Some("note"), &HashSet::new());
         let names: Vec<&str> = overview.tiles.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["New", "Old"]);
         let hidden: Vec<&str> = overview.hidden.iter().map(|h| h.name.as_str()).collect();
@@ -589,7 +597,7 @@ mod tests {
             agent("fresh", "e:/dev/old/", "idle"),
             agent("stray", "E:\\nowhere", "busy"),
         ]);
-        let overview = build(&index, &store, Some(&live), None);
+        let overview = build(&index, &store, Some(&live), None, &HashSet::new());
         let new = &overview.tiles[0];
         assert_eq!(
             (new.live, new.busy),
@@ -622,7 +630,7 @@ mod tests {
         let index = index();
         let (_tmp, store) = settled(&index);
         let live = Live::Unavailable("agents --json failed".into());
-        let overview = build(&index, &store, Some(&live), None);
+        let overview = build(&index, &store, Some(&live), None, &HashSet::new());
         assert_eq!(overview.live.sessions, None);
         assert_eq!(
             overview.live.unavailable.as_deref(),
