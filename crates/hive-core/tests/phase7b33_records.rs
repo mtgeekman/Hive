@@ -130,3 +130,43 @@ fn hidden_sub_projects_and_finished_phases_are_kept() {
             .contains(&key)
     );
 }
+
+/// Deferred from 7b.34 (review finding 9's other half), done in 7b.36: a project's keys in
+/// `hidden_subprojects`, and their twin `sub_tabs`, go at startup once the project is no longer
+/// on disk, as a gone session's records do; the projects still there keep theirs.
+#[test]
+fn a_gone_projects_rail_and_tab_keys_go_at_startup() {
+    let tmp = tempfile::tempdir().unwrap();
+    transcript(&tmp, "parent");
+    let other = tmp.path().join("claude").join("projects").join("E--other");
+    fs::create_dir_all(&other).unwrap();
+    let line = json!({"type": "user", "uuid": "p-o", "parentUuid": null, "isSidechain": false,
+                      "cwd": "E:/other", "timestamp": "2026-11-16T10:00:00.000Z",
+                      "message": {"role": "user", "content": "hi"}});
+    fs::write(other.join("o.jsonl"), format!("{line}\n")).unwrap();
+    let mut state = open(&tmp);
+    let keys: Vec<String> = state
+        .overview()
+        .tiles
+        .iter()
+        .map(|t| t.key.clone())
+        .collect();
+    assert_eq!(keys.len(), 2);
+    for key in &keys {
+        state.set_subprojects_hidden(key, true).unwrap();
+        state.set_sub_tabs(key, true).unwrap();
+    }
+    drop(state);
+    // The other project's folder goes; this project stays.
+    fs::remove_dir_all(&other).unwrap();
+    let again = open(&tmp);
+    let kept = again.overview().tiles[0].key.clone();
+    let settings = again.settings();
+    assert_eq!(
+        settings.hidden_subprojects.iter().collect::<Vec<_>>(),
+        [&kept]
+    );
+    assert_eq!(settings.sub_tabs.iter().collect::<Vec<_>>(), [&kept]);
+    let saved = fs::read_to_string(tmp.path().join("Hive").join("settings.json")).unwrap();
+    assert!(!saved.contains("other"), "{saved}");
+}

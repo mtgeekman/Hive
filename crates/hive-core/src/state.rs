@@ -74,6 +74,23 @@ fn records_to_drop(index: &Index, settings: &Settings) -> (Vec<String>, Vec<Stri
     )
 }
 
+/// The project keys in `hidden_subprojects` and `sub_tabs` that name no project on disk now
+/// (deferred from 7b.34, done in 7b.36), with [`records_to_drop`]'s guard: a scan that read no
+/// project, or hit a problem, drops nothing, since a project it missed is not gone.
+fn project_keys_to_drop(index: &Index, settings: &Settings) -> (Vec<String>, Vec<String>) {
+    if index.projects.is_empty() || !index.problems.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let present = overview::present(index);
+    let gone = |keys: &std::collections::BTreeSet<String>| -> Vec<String> {
+        keys.iter()
+            .filter(|key| !present.contains(&key.as_str()))
+            .cloned()
+            .collect()
+    };
+    (gone(&settings.hidden_subprojects), gone(&settings.sub_tabs))
+}
+
 /// What [`State::for_engine`] holds.
 pub struct ForEngine {
     open_sites: std::collections::BTreeSet<String>,
@@ -308,7 +325,9 @@ impl State {
             );
         }
         let (agents, local) = records_to_drop(&self.index, self.settings.settings());
-        if agents.is_empty() && local.is_empty() {
+        // A gone project's keys go too (7b.36): the rail's hidden sub-projects and the shown tabs.
+        let (hidden, tabs) = project_keys_to_drop(&self.index, self.settings.settings());
+        if agents.is_empty() && local.is_empty() && hidden.is_empty() && tabs.is_empty() {
             return;
         }
         let saved = self.settings.change(|s| {
@@ -318,12 +337,20 @@ impl State {
             for id in &local {
                 s.local_sessions.remove(id);
             }
+            for key in &hidden {
+                s.hidden_subprojects.remove(key);
+            }
+            for key in &tabs {
+                s.sub_tabs.remove(key);
+            }
         });
         if let Err(e) = saved {
             // Kept in memory as dropped; the next startup tries again.
             eprintln!(
-                "hive: the records of {} sessions no longer on disk were not removed: {e}",
-                agents.len() + local.len()
+                "hive: the records of {} sessions and {} projects no longer on disk were not \
+                 removed: {e}",
+                agents.len() + local.len(),
+                hidden.len() + tabs.len()
             );
         }
     }
