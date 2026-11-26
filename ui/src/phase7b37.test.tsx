@@ -85,6 +85,12 @@ describe("the preview's page size", () => {
     fireEvent.click(within(pane).getByRole("button", { name: "Reset the page size" }));
     expect((await within(pane).findByRole("alert")).textContent).toContain("was not reset");
     expect(within(pane).getByLabelText("Page size").textContent).toBe("1440 x 900");
+    // Third round T2: a reset that works after it takes the failure's word away.
+    fake.previewViewportReset = async (p, t) => fake.emitPreviewViewport(p, t, null);
+    fireEvent.click(within(pane).getByRole("button", { name: "Reset the page size" }));
+    await act(async () => {});
+    expect(within(pane).queryByText(/was not reset/)).toBeNull();
+    expect(within(pane).queryByLabelText("Page size")).toBeNull();
   });
 });
 

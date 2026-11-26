@@ -23,7 +23,7 @@
 //! A page is a native surface over Hive's, so nothing the UI draws can cover it; the UI hides it
 //! instead whenever something should (another view, a dialog, the settings page).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -372,6 +372,9 @@ struct Fits {
     sent: HashMap<String, Option<Told>>,
     /// Each page's frame as the shell last set it (shown or out of view), by its label.
     frames: HashMap<String, Rect>,
+    /// The tabs that have closed this run (a tab's id is never handed out again), so a failure
+    /// that lands after puts no size back for one (third round T1).
+    closed: HashSet<(String, u32)>,
 }
 
 /// A page size and the scale it is drawn at, as a page was told them.
@@ -474,7 +477,13 @@ impl Fits {
 
     /// Tab `key` has closed: answers whether it kept a size, which the UI is then told is gone.
     fn tab_gone(&mut self, key: &(String, u32)) -> bool {
+        self.closed.insert(key.clone());
         self.kept.remove(key).is_some()
+    }
+
+    /// Whether tab `key` is still open, its page made or not.
+    fn is_open(&self, key: &(String, u32)) -> bool {
+        !self.closed.contains(key)
     }
 
     /// The last call to `label` failed: it is not taken as told, so the next placement tries again
@@ -614,8 +623,9 @@ pub async fn preview_viewport_reset(
 }
 
 /// Sets (or with `None` resets) tab `tab`'s page size and waits for the page to take it. On a
-/// failure the size it had is put back, the UI told, and the page told it again, while the tab
-/// still holds this page; a tab closed during the wait keeps nothing (re-review RR1, RR3).
+/// failure the size it had is put back and the UI told while the tab is open, its page closed
+/// during the wait or not (third round T1), and the page told it again while the tab still holds
+/// it; a tab closed during the wait keeps nothing (re-review RR1, RR3).
 async fn set_fit(
     app: &AppHandle,
     project: &str,
@@ -629,9 +639,11 @@ async fn set_fit(
     let Err(e) = told_fit(app, webview).await else {
         return Ok(());
     };
+    if pages(app).fits.is_open(&key) {
+        set_viewport(app, project, tab, before);
+    }
     let held = pages(app).labels.get(&key).map(String::as_str) == Some(webview.label());
     if held {
-        set_viewport(app, project, tab, before);
         fit(app, webview);
     }
     Err(e)
@@ -1934,6 +1946,19 @@ mod tests {
         assert_eq!(fits.scale("p1"), 1.0);
         assert_eq!(fits.span("p1"), Some((1440.0, 900.0)));
         assert_eq!(fits.call(&tab(1), "p1", frame(1440.0, 900.0)), None);
+    }
+
+    /// Third round T1: a tab whose page closed is still open, so a failed call puts its size back;
+    /// a tab that closed is said so, and gets none back.
+    #[test]
+    fn t1_only_a_closed_tab_is_closed() {
+        let mut fits = Fits::default();
+        fits.keep(tab(1), Some((390, 844)));
+        fits.page_gone(&tab(1), Some("p1"));
+        assert!(fits.is_open(&tab(1)));
+        fits.tab_gone(&tab(1));
+        assert!(!fits.is_open(&tab(1)));
+        assert!(fits.is_open(&tab(2)));
     }
 
     /// Re-review RR3: a failure that lands after the page closed leaves nothing behind for it.

@@ -95,6 +95,8 @@ export function PreviewPane({ project }: { project: string }) {
   const field = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState(kept ?? "");
   const [refused, setRefused] = useState<string | null>(null);
+  // A reset of the page size that failed (7b.37 re-review RR1), until one works (third round T2).
+  const [sizeProblem, setSizeProblem] = useState<string | null>(null);
   const showing = kept !== null && tab !== null && !covered;
 
   // The project's tabs are read once the pane shows it.
@@ -106,7 +108,10 @@ export function PreviewPane({ project }: { project: string }) {
   // link followed, a session's call) puts that address in the bar.
   const [shownFor, setShownFor] = useState({ project, tab, kept });
   if (shownFor.project !== project || shownFor.tab !== tab || shownFor.kept !== kept) {
-    if (shownFor.project !== project) setRefused(null);
+    if (shownFor.project !== project) {
+      setRefused(null);
+      setSizeProblem(null);
+    }
     setShownFor({ project, tab, kept });
     setTyped(kept ?? "");
   }
@@ -255,7 +260,15 @@ export function PreviewPane({ project }: { project: string }) {
           <span className="preview-viewport">
             <span className="mono" aria-label="Page size">{`${viewports[tab].width} x ${viewports[tab].height}`}</span>
             <Tip text="A session laid this page out at this size, scaled to fit. Reset to the pane's own size">
-              <button type="button" className="icon-button" aria-label="Reset the page size" onClick={() => void ipc().previewViewportReset(project, tab).catch((e: unknown) => setRefused(String(e)))}>
+              <button type="button" className="icon-button" aria-label="Reset the page size" onClick={() =>
+                  void ipc()
+                    .previewViewportReset(project, tab)
+                    .then(
+                      () => setSizeProblem(null),
+                      (e: unknown) => setSizeProblem(String(e)),
+                    )
+                }
+              >
                 ×
               </button>
             </Tip>
@@ -271,6 +284,7 @@ export function PreviewPane({ project }: { project: string }) {
         </Tip>
       </form>
       {refused && <p className="preview-refused" role="alert">{refused}</p>}
+      {sizeProblem && <p className="preview-refused" role="alert">{sizeProblem}</p>}
       <div ref={surface} className="preview-surface">
         {kept === null && <p className="preview-empty">Type an address above to preview it here. Each project remembers its tabs.</p>}
       </div>
