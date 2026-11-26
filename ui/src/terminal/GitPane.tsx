@@ -543,9 +543,8 @@ function History({ root, reads, onOpen }: { root: string; reads: string; onOpen:
  * (that one tag to origin; Push in the header sends no tags), and a form tagging the commit checked
  * out, annotated with a message or lightweight. Whether origin has a tag is not known without asking
  * it, so every tag offers Push; git says when there was nothing to send.
- */
-/**
- * The tags, read again at the pane's own reads and any read that moves what `logKey` holds
+ *
+ * The tags are read again at the pane's own reads and any read that moves what `logKey` holds
  * (`paneReads`, as History's), and after a tag is made here: the pane's refresh left the list as it
  * was (the user's report, 2026-11-26).
  */
@@ -561,7 +560,12 @@ function Tags({ root, head, busy, onAct, paneReads }: { root: string; head: stri
     ipc()
       .gitTags(root)
       .then(
-        (t) => current && setTags(t),
+        (t) => {
+          if (!current) return;
+          setTags(t);
+          // A read that works clears the one before's failure (review finding 7).
+          setProblem(null);
+        },
         (e: unknown) => current && setProblem(errorText(e)),
       );
     return () => {

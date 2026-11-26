@@ -85,4 +85,24 @@ describe("the git pane's Tags tab", () => {
     fireEvent.click(within(pane).getByRole("button", { name: "Read the repository again" }));
     expect(await within(pane).findByText("v9.9.9")).toBeTruthy();
   });
+
+  // Review finding 7: one failed read hid the list for good, since a read that worked never
+  // cleared the problem it left.
+  test("a read that works after one that failed shows the list again", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    act(() => useHive.getState().setGitOpen(true));
+    const pane = await screen.findByRole("region", { name: "Git pane" });
+    const real = fake.gitTags.bind(fake);
+    fake.gitTags = async () => {
+      fake.gitTags = real;
+      throw "fatal: Unable to read the tags: the repository is locked";
+    };
+    fireEvent.click(within(pane).getByRole("tab", { name: /^Tags/ }));
+    expect(await within(pane).findByText(/the repository is locked/)).toBeTruthy();
+    fireEvent.click(within(pane).getByRole("button", { name: "Read the repository again" }));
+    expect(await within(pane).findByRole("list", { name: "Tags" })).toBeTruthy();
+    expect(within(pane).queryByText(/the repository is locked/)).toBeNull();
+  });
 });
