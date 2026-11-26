@@ -167,12 +167,12 @@ fn mcp_messages_are_read_whole() {
         );
     }
     assert_eq!(
-        versions, 6,
-        "p36 and p37 are on 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322 and 2.1.325"
+        versions, 7,
+        "p36 and p37 are on 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325 and 2.1.332"
     );
 }
 
-/// p54 (2.1.325, 7b.35): each MCP server's question the CLI handed over is read whole: the server
+/// p54 (2.1.325 and 2.1.332, 7b.35): each MCP server's question the CLI handed over is read whole: the server
 /// that asks, its message, the form mode, the schema and the order of its fields.
 #[test]
 fn elicitations_are_read_whole() {
@@ -193,7 +193,10 @@ fn elicitations_are_read_whole() {
             asked += 1;
         }
     }
-    assert_eq!(asked, 2, "p54 asked twice: one accepted, one declined");
+    assert_eq!(
+        asked, 4,
+        "p54 asked twice on each of 2.1.325 and 2.1.332: one accepted, one declined"
+    );
 }
 
 /// What Hive's encoder writes for the message a recorded in line carried, with the recorded

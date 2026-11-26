@@ -24,7 +24,8 @@ use crate::transcript::tool_result::{Lenient, ToolUseResult, Usage};
 /// copies of what each API request sent (up to 65 KB a line in its fixtures); 2.1.305 also writes
 /// `isolation-latch` (one session in the user's data, 2026-10-21). `tools-used` (the names of the
 /// tools a session has used, beside `cost-state`) came with 2.1.311 (two sessions in the user's
-/// data, 2026-10-27).
+/// data, 2026-10-27). 2.1.332 adds `data-flow-records` (the API response ids each request listed,
+/// in every probe) and `derived-from` (a fork's parent session, p21), recorded 2026-11-26.
 const IGNORED: &[&str] = &[
     "api-request",
     "api-request-blob",
@@ -34,6 +35,8 @@ const IGNORED: &[&str] = &[
     "atis-latch",
     "bridge-session",
     "cost-state",
+    "data-flow-records",
+    "derived-from",
     "dev-mods",
     "file-history-delta",
     "file-history-snapshot",

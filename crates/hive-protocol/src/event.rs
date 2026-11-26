@@ -353,6 +353,9 @@ pub enum StreamEvent {
         stop_reason: Option<String>,
     },
     MessageStop,
+    /// A keepalive the model's server sends while a reply is slow to start (probe p51 on 2.1.332,
+    /// a local server's, twenty seconds in). It carries nothing.
+    Ping,
     /// A stream event type Hive does not model, or a known one whose fields did not fit.
     Unknown(Value),
 }
@@ -619,6 +622,7 @@ impl StreamEvent {
                 stop_reason: d.delta.stop_reason,
             }),
             Some("message_stop") => Ok(Self::MessageStop),
+            Some("ping") => Ok(Self::Ping),
             _ => return Self::Unknown(value),
         };
         parsed.unwrap_or(Self::Unknown(value))
@@ -864,9 +868,12 @@ mod tests {
         }));
         assert_eq!(delta.kind(), "stream_event");
         assert!(!delta.is_fully_known());
-        let new_event = event(json!({"type": "stream_event", "event": {"type": "ping"}}));
+        let new_event = event(json!({"type": "stream_event", "event": {"type": "heartbeat"}}));
         assert_eq!(new_event.kind(), "stream_event");
         assert!(!new_event.is_fully_known());
+        // A server's keepalive, which p51 recorded on 2.1.332, is modeled.
+        let ping = event(json!({"type": "stream_event", "event": {"type": "ping"}}));
+        assert!(ping.is_fully_known());
         let assistant = event(json!({
             "type": "assistant",
             "message": {"id": "m", "content": [{"type": "redacted_thinking", "data": "x"}]}
