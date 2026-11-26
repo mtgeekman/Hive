@@ -852,7 +852,7 @@ fn tools() -> Value {
             "description": "A PNG of the preview page as drawn, with the page's size in CSS \
                 pixels. click and type take CSS pixels from the top left of what shows: for a \
                 point in the picture, take its share of the picture's width and height and \
-                multiply by the page's.",
+                multiply by the page's (or the span it says).",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {

@@ -451,6 +451,14 @@ impl Fits {
         self.frames.insert(label.to_owned(), frame);
     }
 
+    /// The CSS pixels a picture of the page `label` spans, when it was told a size: its frame at
+    /// the scale it is drawn at, from the top left.
+    fn span(&self, label: &str) -> Option<(f64, f64)> {
+        let (_, scale) = self.sent.get(label).copied().flatten()?;
+        let frame = self.frame(label)?;
+        Some((frame.width / scale, frame.height / scale))
+    }
+
     /// The page `label`'s frame as last set.
     fn frame(&self, label: &str) -> Option<Rect> {
         self.frames.get(label).copied()
@@ -1148,7 +1156,11 @@ async fn tool(
             line_chars,
         } => console(&existing()?, hosts, errors_only, lines, line_chars).await,
         PreviewTool::RunScript { code } => run_script(&existing()?, hosts, &code).await,
-        PreviewTool::Screenshot => screenshot(&existing()?, hosts).await,
+        PreviewTool::Screenshot => {
+            let webview = existing()?;
+            let spans = pages(app).fits.span(webview.label());
+            screenshot(&webview, hosts, spans).await
+        }
         PreviewTool::Viewport { size } => {
             let tab = tab.ok_or_else(none)?;
             let webview = existing()?;
@@ -1491,7 +1503,11 @@ async fn run_script(webview: &Webview, hosts: &Hosts, code: &str) -> Result<Outc
 
 /// The page as drawn, read through the gate before and after: a page that is, or went, on a host
 /// the session may not open gives no picture.
-async fn screenshot(webview: &Webview, hosts: &Hosts) -> Result<Outcome, String> {
+async fn screenshot(
+    webview: &Webview,
+    hosts: &Hosts,
+    spans: Option<(f64, f64)>,
+) -> Result<Outcome, String> {
     call(webview, hosts, "where", &[]).await?;
     let (tx, rx) = oneshot::channel::<Captured>();
     by_controller(webview, ByController::Capture(tx))?;
@@ -1500,7 +1516,7 @@ async fn screenshot(webview: &Webview, hosts: &Hosts) -> Result<Outcome, String>
         .map_err(|_| "WebView2 did not draw the picture in 10 s".to_owned())?
         .map_err(|_| "the page went away before it was drawn".to_owned())??;
     let here = call(webview, hosts, "where", &[]).await?;
-    let text = drawn(&here, png_size(&png));
+    let text = drawn(&here, png_size(&png), spans);
     Ok(Outcome::Image {
         png_base64: base64::engine::general_purpose::STANDARD.encode(png),
         text,
@@ -1521,17 +1537,30 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// What a screenshot says with its picture (7b.6 review finding 10): the page's size in CSS
-/// pixels, which click and type take from the top left of what shows, and the picture's own. How
+/// pixels, which click and type take from the top left of what shows, the CSS pixels the picture
+/// spans when they differ (`spans`, a page at a size a session asked for), and the picture's own. How
 /// a point read off the picture becomes CSS pixels (a share of its width and height, since the
 /// model may see the picture at another size than WebView2 drew it: re-review RR5) is said once,
 /// in the tool's description, not with every picture (7b.35, sub-phase D).
-fn drawn(here: &Value, picture: Option<(u32, u32)>) -> String {
+fn drawn(here: &Value, picture: Option<(u32, u32)>, spans: Option<(f64, f64)>) -> String {
     let (width, height) = (&here["width"], &here["height"]);
     let size = picture
         .map(|(wide, high)| format!(", in a {wide} x {high} picture"))
         .unwrap_or_default();
+    // A page laid out at a size a session asked for is drawn from the top left at its scale, the
+    // rest of the picture empty: the picture spans more CSS pixels than the page has (review
+    // finding 6), which the description's rule multiplies by.
+    let spanned = spans
+        .map(|(wide, high)| {
+            format!(
+                ", drawn from the top left of a picture that spans {} x {} of them",
+                wide.round(),
+                high.round()
+            )
+        })
+        .unwrap_or_default();
     format!(
-        "The page at {}: {width} x {height} CSS pixels{size}.",
+        "The page at {}: {width} x {height} CSS pixels{spanned}{size}.",
         here["url"].as_str().unwrap_or("its address"),
     )
 }
@@ -1671,7 +1700,7 @@ mod tests {
     fn rv10_a_screenshot_says_how_its_pixels_meet_the_pages() {
         let here = json!({"url": "http://localhost:3000/", "width": 800, "height": 600});
         for picture in [Some((1200, 900)), Some((800, 600)), None] {
-            let said = drawn(&here, picture);
+            let said = drawn(&here, picture, None);
             assert!(said.contains("800 x 600 CSS pixels"), "{said}");
             assert!(!said.contains("0.667"), "no factor of pixels: {said}");
             // 7b.35: the caption holds the address and sizes only.
@@ -1681,9 +1710,43 @@ mod tests {
             );
         }
         assert_eq!(
-            drawn(&here, Some((1200, 900))),
+            drawn(&here, Some((1200, 900)), None),
             "The page at http://localhost:3000/: 800 x 600 CSS pixels, in a 1200 x 900 picture."
         );
+    }
+
+    /// Review finding 6: with a size kept, the page is drawn from the top left of its frame at its
+    /// scale, and the rest of the picture is empty, so the picture spans more CSS pixels than the
+    /// page has. The screenshot says how many, and a point's share of the picture times those is
+    /// where the click lands.
+    #[test]
+    fn rf6_a_scaled_pages_picture_says_the_css_pixels_it_spans() {
+        let mut fits = Fits::default();
+        fits.keep(tab(1), Some((1440, 900)));
+        fits.framed("p1", frame(720.0, 900.0));
+        fits.call(&tab(1), "p1", frame(720.0, 900.0));
+        let spans = fits.span("p1");
+        assert_eq!(spans, Some((1440.0, 1800.0)));
+        // The element at the middle of the page (720, 450) is drawn at (360, 225) in the picture:
+        // its share of the picture's 720 x 900, times the span, is where it is.
+        let (wide, high) = spans.unwrap();
+        assert_eq!((360.0 / 720.0 * wide, 225.0 / 900.0 * high), (720.0, 450.0));
+        let here = json!({"url": "http://localhost:3000/", "width": 1440, "height": 900});
+        assert_eq!(
+            drawn(&here, Some((720, 900)), spans),
+            "The page at http://localhost:3000/: 1440 x 900 CSS pixels, drawn from the top left \
+             of a picture that spans 1440 x 1800 of them, in a 720 x 900 picture."
+        );
+        // A small size at its own scale spans the frame.
+        fits.keep(tab(2), Some((390, 844)));
+        fits.framed("p2", frame(720.0, 900.0));
+        fits.call(&tab(2), "p2", frame(720.0, 900.0));
+        assert_eq!(fits.span("p2"), Some((720.0, 900.0)));
+        // A page told no size spans its own.
+        assert_eq!(fits.span("p3"), None);
+        fits.keep(tab(1), None);
+        fits.call(&tab(1), "p1", frame(720.0, 900.0));
+        assert_eq!(fits.span("p1"), None);
     }
 
     #[test]
