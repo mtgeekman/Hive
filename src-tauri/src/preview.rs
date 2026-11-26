@@ -226,14 +226,22 @@ fn stow(app: &AppHandle, webview: &Webview) -> Result<(), String> {
         .and_then(|()| webview.set_position(LogicalPosition::new(at.x, at.y)))
         .and_then(|()| webview.set_size(LogicalSize::new(at.width.max(1.0), at.height.max(1.0))))
         .and_then(|()| webview.show())
-        .map_err(|e| format!("the preview could not be put out of view: {e}"))
+        .map_err(|e| format!("the preview could not be put out of view: {e}"))?;
+    pages(app).fits.framed(webview.label(), at);
+    fit(app, webview);
+    Ok(())
 }
 
-fn place(webview: &Webview, at: Rect) -> Result<(), String> {
+/// Puts a page where the pane is, and tells it its size there (review finding 2: a tab shown
+/// again in a pane of another size is drawn to fit it).
+fn place(app: &AppHandle, webview: &Webview, at: Rect) -> Result<(), String> {
     webview
         .set_position(LogicalPosition::new(at.x, at.y))
         .and_then(|()| webview.set_size(LogicalSize::new(at.width.max(1.0), at.height.max(1.0))))
-        .map_err(|e| format!("the preview could not be placed: {e}"))
+        .map_err(|e| format!("the preview could not be placed: {e}"))?;
+    pages(app).fits.framed(webview.label(), at);
+    fit(app, webview);
+    Ok(())
 }
 
 /// A label for a new page.
@@ -331,10 +339,12 @@ fn make(
     pages(app)
         .labels
         .insert((project.to_owned(), tab), label.to_owned());
-    if !shown {
+    if shown {
+        pages(app).fits.framed(label, at);
+        fit(app, &webview);
+    } else {
         stow(app, &webview)?;
     }
-    apply_viewport(app, project, tab, &webview);
     Ok(webview)
 }
 
@@ -348,23 +358,24 @@ fn set_viewport(app: &AppHandle, project: &str, tab: u32, size: Option<(u32, u32
     );
 }
 
-/// The scale a page `size` is shown at to fit the pane as last placed: at most 1, so a size
-/// smaller than the pane shows at its own size, from the top left.
-fn viewport_scale(app: &AppHandle, size: Option<(u32, u32)>) -> f64 {
-    let Some((width, height)) = size else {
-        return 1.0;
-    };
-    let pane = pages(app).placed.unwrap_or(HIDDEN_AT);
-    fit_scale(pane, width, height)
-}
-
 /// The page sizes sessions asked for (`viewport`, 7b.37), kept apart from the pages so the rules
 /// of when a page is told its size are tested without one.
 #[derive(Default)]
 struct Fits {
-    /// The size each tab's page lays out at, in CSS pixels, by project and tab id.
+    /// The size each tab's page lays out at, in CSS pixels, by project and tab id: kept until the
+    /// session or the user resets it or the tab closes, through its page closing and being made
+    /// again (review finding 3).
     kept: HashMap<(String, u32), (u32, u32)>,
+    /// What each page was last told, by its label: the size and the scale it is drawn at, or
+    /// `None` after a call that failed, when what the page holds is not known. A page with no entry
+    /// lays out at its own frame, so it is told nothing (review finding 5).
+    sent: HashMap<String, Option<Told>>,
+    /// Each page's frame as the shell last set it (shown or out of view), by its label.
+    frames: HashMap<String, Rect>,
 }
+
+/// A page size and the scale it is drawn at, as a page was told them.
+type Told = ((u32, u32), f64);
 
 /// What a page is told of its size, through WebView2's DevTools protocol.
 #[derive(Debug, Clone, PartialEq)]
@@ -393,6 +404,11 @@ impl FitCall {
 }
 
 impl Fits {
+    /// The size kept for tab `key`.
+    fn kept(&self, key: &(String, u32)) -> Option<(u32, u32)> {
+        self.kept.get(key).copied()
+    }
+
     /// Keeps (or with `None` forgets) a tab's page size.
     fn keep(&mut self, key: (String, u32), size: Option<(u32, u32)>) {
         match size {
@@ -401,20 +417,62 @@ impl Fits {
         };
     }
 
-    /// What tells the page `label` of tab `key`, in `frame`, the size kept for it.
-    fn call(&mut self, key: &(String, u32), _label: &str, frame: Rect) -> Option<FitCall> {
-        Some(match self.kept.get(key) {
-            Some(&(width, height)) => FitCall::Set {
-                size: (width, height),
-                scale: fit_scale(frame, width, height),
-            },
-            None => FitCall::Clear,
-        })
+    /// What tells the page `label` of tab `key`, now in `frame`, the size kept for it, taken as
+    /// told; none when it was told already. The scale fits the page's own frame, so a page placed
+    /// or put out of view at another size is told again (review finding 2).
+    fn call(&mut self, key: &(String, u32), label: &str, frame: Rect) -> Option<FitCall> {
+        match self.kept.get(key) {
+            Some(&size) => {
+                let told = (size, fit_scale(frame, size.0, size.1));
+                if self.sent.get(label) == Some(&Some(told)) {
+                    return None;
+                }
+                self.sent.insert(label.to_owned(), Some(told));
+                Some(FitCall::Set {
+                    size,
+                    scale: told.1,
+                })
+            }
+            None => self.sent.remove(label).map(|_| FitCall::Clear),
+        }
     }
 
-    /// Tab `key`'s page, `label`, has closed.
-    fn page_gone(&mut self, key: &(String, u32), _label: Option<&str>) {
-        self.kept.remove(key);
+    /// The scale tab `key`'s page is drawn at, as last told: 1 at its own frame.
+    fn scale(&self, label: &str) -> f64 {
+        self.sent
+            .get(label)
+            .copied()
+            .flatten()
+            .map_or(1.0, |(_, scale)| scale)
+    }
+
+    /// The page `label` now has `frame`.
+    fn framed(&mut self, label: &str, frame: Rect) {
+        self.frames.insert(label.to_owned(), frame);
+    }
+
+    /// The page `label`'s frame as last set.
+    fn frame(&self, label: &str) -> Option<Rect> {
+        self.frames.get(label).copied()
+    }
+
+    /// Tab `key`'s page, `label`, has closed; the tab keeps its size for its next page.
+    fn page_gone(&mut self, _key: &(String, u32), label: Option<&str>) {
+        if let Some(label) = label {
+            self.sent.remove(label);
+            self.frames.remove(label);
+        }
+    }
+
+    /// Tab `key` has closed: answers whether it kept a size, which the UI is then told is gone.
+    fn tab_gone(&mut self, key: &(String, u32)) -> bool {
+        self.kept.remove(key).is_some()
+    }
+
+    /// The last call to `label` failed: it is not taken as told, so the next placement tries again
+    /// (review finding 4).
+    fn unsent(&mut self, label: &str) {
+        self.sent.insert(label.to_owned(), None);
     }
 }
 
@@ -437,15 +495,32 @@ fn viewport_said(size: Option<(u32, u32)>, scale: f64) -> String {
     }
 }
 
-/// Lays a tab's page out at its kept size, scaled to fit the pane, or at the pane's own when it
-/// has none (`Emulation.setDeviceMetricsOverride`, its `scale` the fit), through WebView2's
-/// DevTools protocol. A failure is said, never silent: the page keeps the size it had.
-fn apply_viewport(app: &AppHandle, project: &str, tab: u32, webview: &Webview) {
-    let frame = pages(app).placed.unwrap_or(HIDDEN_AT);
-    let call = pages(app)
-        .fits
-        .call(&(project.to_owned(), tab), webview.label(), frame);
-    let Some(call) = call else { return };
+/// Tells a page the size kept for its tab, scaled to fit the frame it was last given, or its own
+/// frame again after a reset (`Emulation.setDeviceMetricsOverride`, its `scale` the fit), through
+/// WebView2's DevTools protocol; nothing when the page was told already (review finding 5). The
+/// answer comes on the receiver. A call that could not be made is not taken as told.
+fn tell_fit(
+    app: &AppHandle,
+    webview: &Webview,
+) -> Result<Option<oneshot::Receiver<hive_platform::Called>>, String> {
+    let label = webview.label().to_owned();
+    let call = {
+        let mut inner = pages(app);
+        let Some(key) = inner
+            .labels
+            .iter()
+            .find(|(_, l)| **l == label)
+            .map(|(key, _)| key.clone())
+        else {
+            return Ok(None);
+        };
+        let frame = inner
+            .fits
+            .frame(&label)
+            .unwrap_or(inner.placed.unwrap_or(HIDDEN_AT));
+        inner.fits.call(&key, &label, frame)
+    };
+    let Some(call) = call else { return Ok(None) };
     let (method, params) = call.devtools();
     let (tx, rx) = oneshot::channel::<hive_platform::Called>();
     if let Err(e) = by_controller(
@@ -456,14 +531,48 @@ fn apply_viewport(app: &AppHandle, project: &str, tab: u32, webview: &Webview) {
             done: tx,
         },
     ) {
-        eprintln!("hive: a preview page's size was not set: {e}");
-        return;
+        pages(app).fits.unsent(&label);
+        return Err(e);
     }
-    tauri::async_runtime::spawn(async move {
-        if let Ok(Err(e)) = rx.await {
-            eprintln!("hive: a preview page's size was not set: {e}");
+    Ok(Some(rx))
+}
+
+/// `tell_fit` as a page is made, placed or put out of view. A failure is said on stderr and not
+/// taken as told, so the page's next placement tries again (review finding 4).
+fn fit(app: &AppHandle, webview: &Webview) {
+    let label = webview.label().to_owned();
+    match tell_fit(app, webview) {
+        Ok(None) => {}
+        Ok(Some(rx)) => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let failed = match rx.await {
+                    Ok(Ok(_)) => return,
+                    Ok(Err(e)) => e,
+                    Err(_) => "the page went away".to_owned(),
+                };
+                pages(&app).fits.unsent(&label);
+                eprintln!("hive: a preview page's size was not set: {failed}");
+            });
         }
-    });
+        Err(e) => eprintln!("hive: a preview page's size was not set: {e}"),
+    }
+}
+
+/// `tell_fit` for a session's or the user's change of a page's size, waited for: answers why it
+/// failed, which the page is then put back from (review finding 4).
+async fn told_fit(app: &AppHandle, webview: &Webview) -> Result<(), String> {
+    let Some(rx) = tell_fit(app, webview)? else {
+        return Ok(());
+    };
+    let failed = match tokio::time::timeout(CAPTURE_WAIT, rx).await {
+        Ok(Ok(Ok(_))) => return Ok(()),
+        Ok(Ok(Err(e))) => e,
+        Ok(Err(_)) => "the page went away".to_owned(),
+        Err(_) => "WebView2 did not answer in 10 s".to_owned(),
+    };
+    pages(app).fits.unsent(webview.label());
+    Err(failed)
 }
 
 /// The user's reset of a tab's page size, from the pane (7b.37).
@@ -475,7 +584,9 @@ pub async fn preview_viewport_reset(
 ) -> Result<(), String> {
     set_viewport(&app, &project, tab, None);
     if let Some(webview) = page(&app, &project, tab) {
-        apply_viewport(&app, &project, tab, &webview);
+        told_fit(&app, &webview)
+            .await
+            .map_err(|e| format!("the page size was not reset: {e}"))?;
     }
     Ok(())
 }
@@ -615,7 +726,7 @@ pub async fn preview_show(
             .navigate(url)
             .map_err(|e| format!("the preview could not go there: {e}"))?;
     }
-    place(&webview, at)?;
+    place(&app, &webview, at)?;
     webview
         .show()
         .map_err(|e| format!("the preview could not be shown: {e}"))?;
@@ -633,8 +744,7 @@ pub async fn preview_place(
     pages(&app).placed = Some(at);
     match page(&app, &project, tab) {
         Some(webview) => {
-            place(&webview, at)?;
-            apply_viewport(&app, &project, tab, &webview);
+            place(&app, &webview, at)?;
             Ok(())
         }
         None => Ok(()),
@@ -680,6 +790,15 @@ fn close_page(app: &AppHandle, project: &str, tab: u32) -> Result<(), String> {
     }
 }
 
+/// Closes a tab's page as its tab closes, and forgets the tab's page size, telling the UI.
+fn close_tab_page(app: &AppHandle, project: &str, tab: u32) -> Result<(), String> {
+    let closed = close_page(app, project, tab);
+    if pages(app).fits.tab_gone(&(project.to_owned(), tab)) {
+        set_viewport(app, project, tab, None);
+    }
+    closed
+}
+
 /// Closes `project`'s pages whose tab core no longer holds: a tab can close while its page is being
 /// made, whose close then found no page to close (7b.13, item 114). Run after a page is made: core
 /// forgets a tab before its page closes, so whichever comes last, this or that close, sees it gone.
@@ -701,7 +820,7 @@ async fn sweep(app: &AppHandle, project: &str) {
     };
     for tab in preview_tabs::without_tab(&view, held) {
         eprintln!("hive: closing the page of preview tab {tab}, which was closed as it was made");
-        if let Err(e) = close_page(app, project, tab) {
+        if let Err(e) = close_tab_page(app, project, tab) {
             eprintln!("hive: {e}");
         }
     }
@@ -735,7 +854,7 @@ pub async fn preview_close_tab(
     let tabs = hive
         .with_state(move |state| state.close_preview_tab(&key, tab))
         .await??;
-    close_page(&app, &project, tab)?;
+    close_tab_page(&app, &project, tab)?;
     Ok(tabs)
 }
 
@@ -957,7 +1076,7 @@ async fn tab_tool(
                 Ok(tabs) => {
                     let text = preview_tabs::closed_text(&tabs, tab);
                     tabs_changed(app, project, tabs, false);
-                    close_page(app, project, tab).map(|()| Outcome::Text(text))
+                    close_tab_page(app, project, tab).map(|()| Outcome::Text(text))
                 }
                 Err(e) => Err(e),
             }
@@ -1037,12 +1156,17 @@ async fn tool(
             if let Some(host) = refused_at(webview.url().ok().as_ref(), hosts) {
                 return Err(blocked(&host));
             }
+            let before = pages(app).fits.kept(&(project.to_owned(), tab));
             set_viewport(app, project, tab, size);
-            apply_viewport(app, project, tab, &webview);
-            Ok(Outcome::Text(viewport_said(
-                size,
-                viewport_scale(app, size),
-            )))
+            if let Err(e) = told_fit(app, &webview).await {
+                set_viewport(app, project, tab, before);
+                fit(app, &webview);
+                return Ok(Outcome::Error(format!(
+                    "The page size was not set, and the page keeps the one it had: {e}"
+                )));
+            }
+            let scale = pages(app).fits.scale(webview.label());
+            Ok(Outcome::Text(viewport_said(size, scale)))
         }
         PreviewTool::ListTabs
         | PreviewTool::OpenTab { .. }
@@ -1602,6 +1726,98 @@ mod tests {
             viewport_said(Some((1440, 900)), 0.5).contains("1440 x 900 CSS pixels, shown at 50%")
         );
         assert!(viewport_said(None, 1.0).contains("pane's own size"));
+    }
+
+    fn frame(width: f64, height: f64) -> Rect {
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        }
+    }
+
+    fn tab(t: u32) -> (String, u32) {
+        ("E:/dev/cinder".to_owned(), t)
+    }
+
+    /// Review finding 5: a page with no size kept is told nothing as the pane moves, so a divider's
+    /// drag sends no DevTools call per frame.
+    #[test]
+    fn rf5_a_page_with_no_size_is_told_nothing() {
+        let mut fits = Fits::default();
+        assert_eq!(fits.call(&tab(1), "p1", frame(720.0, 900.0)), None);
+        assert_eq!(fits.call(&tab(1), "p1", frame(700.0, 900.0)), None);
+    }
+
+    /// Review finding 2: the scale follows the page's own frame, sent again only when it changes, so a
+    /// tab shown again in a wider pane is drawn to fill it.
+    #[test]
+    fn rf2_a_page_is_told_its_scale_again_when_its_frame_changes() {
+        let mut fits = Fits::default();
+        fits.keep(tab(1), Some((1440, 900)));
+        let set = |scale| {
+            Some(FitCall::Set {
+                size: (1440, 900),
+                scale,
+            })
+        };
+        assert_eq!(fits.call(&tab(1), "p1", frame(720.0, 900.0)), set(0.5));
+        assert_eq!(fits.call(&tab(1), "p1", frame(720.0, 900.0)), None);
+        assert_eq!(fits.call(&tab(1), "p1", frame(1440.0, 900.0)), set(1.0));
+        // A reset clears the page once.
+        fits.keep(tab(1), None);
+        assert_eq!(
+            fits.call(&tab(1), "p1", frame(1440.0, 900.0)),
+            Some(FitCall::Clear)
+        );
+        assert_eq!(fits.call(&tab(1), "p1", frame(1440.0, 900.0)), None);
+    }
+
+    /// Review finding 3: the pane's close button closes the pages but keeps the tabs, and each
+    /// tab's size with them: its page made again lays out at it, as the bar still says.
+    #[test]
+    fn rf3_a_tabs_size_outlives_its_page_until_the_tab_closes() {
+        let mut fits = Fits::default();
+        fits.keep(tab(1), Some((1440, 900)));
+        assert!(fits.call(&tab(1), "p1", frame(720.0, 900.0)).is_some());
+        fits.page_gone(&tab(1), Some("p1"));
+        assert_eq!(
+            fits.call(&tab(1), "p2", frame(720.0, 900.0)),
+            Some(FitCall::Set {
+                size: (1440, 900),
+                scale: 0.5
+            })
+        );
+        assert!(fits.tab_gone(&tab(1)), "a size was kept, so the UI is told");
+        assert!(!fits.tab_gone(&tab(1)));
+        // Another tab's size stays.
+        fits.keep(tab(2), Some((390, 844)));
+        fits.tab_gone(&tab(1));
+        assert!(fits.call(&tab(2), "p3", frame(720.0, 900.0)).is_some());
+    }
+
+    /// Review finding 4: a call that failed is not taken as told, so the next placement tries again.
+    #[test]
+    fn rf4_a_failed_call_is_sent_again() {
+        let mut fits = Fits::default();
+        fits.keep(tab(1), Some((1440, 900)));
+        let first = fits.call(&tab(1), "p1", frame(720.0, 900.0));
+        assert!(first.is_some());
+        fits.unsent("p1");
+        assert_eq!(fits.call(&tab(1), "p1", frame(720.0, 900.0)), first);
+        // A reset whose clear failed is cleared again.
+        fits.keep(tab(1), None);
+        assert_eq!(
+            fits.call(&tab(1), "p1", frame(720.0, 900.0)),
+            Some(FitCall::Clear)
+        );
+        fits.unsent("p1");
+        assert_eq!(
+            fits.call(&tab(1), "p1", frame(720.0, 900.0)),
+            Some(FitCall::Clear)
+        );
+        assert_eq!(fits.call(&tab(1), "p1", frame(720.0, 900.0)), None);
     }
 
     /// 7b.37: the shared browser keeps drawing and running what it cannot see, so a page out of
