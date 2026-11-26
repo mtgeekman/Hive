@@ -74,6 +74,8 @@ export function tabLabel(tab: TabView, title?: string): string {
 export function PreviewPane({ project }: { project: string }) {
   const view = useHive((s) => s.previewTabs[project]);
   const titles = useHive((s) => s.previewTitles[project]);
+  // The page size a session asked for this tab (7b.37), which the bar says and can reset.
+  const viewports = useHive((s) => s.previewViewports[project]);
   // Plain values, not the object shownTab builds: a new object each read would draw forever.
   const tab = useHive((s) => shownTab(s, project)?.tab ?? null);
   const kept = useHive((s) => shownTab(s, project)?.url ?? null);
@@ -249,6 +251,16 @@ export function PreviewPane({ project }: { project: string }) {
         <button type="submit" className="button">
           Go
         </button>
+        {tab !== null && viewports?.[tab] && (
+          <span className="preview-viewport">
+            <span className="mono" aria-label="Page size">{`${viewports[tab].width} x ${viewports[tab].height}`}</span>
+            <Tip text="A session laid this page out at this size, scaled to fit. Reset to the pane's own size">
+              <button type="button" className="icon-button" aria-label="Reset the page size" onClick={() => void ipc().previewViewportReset(project, tab)}>
+                ×
+              </button>
+            </Tip>
+          </span>
+        )}
         <button type="button" className="button" disabled={kept === null} onClick={() => kept && openLink(kept)}>
           Open in browser
         </button>

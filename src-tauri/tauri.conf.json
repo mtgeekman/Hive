@@ -16,7 +16,7 @@
         "width": 1280,
         "height": 800,
         "dragDropEnabled": false,
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --js-flags=\"--max-semi-space-size=8 --initial-old-space-size=16 --heap-growing-percent=30\""
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --js-flags=\"--max-semi-space-size=8 --initial-old-space-size=16 --heap-growing-percent=30\""
       }
     ],
     "security": {

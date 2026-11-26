@@ -537,6 +537,8 @@ export type HiveStore = {
   previewTabs: Record<string, TabsView>;
   /** Each tab's page's title as the page last said it, by project then tab id; this run only. */
   previewTitles: Record<string, Record<number, string>>;
+  /** Each tab's page size a session asked for (7b.37), by project and tab: none at the pane's own. */
+  previewViewports: Record<string, Record<number, { width: number; height: number }>>;
   /** The fonts installed on the machine, once the settings page has asked; the error if it could not. */
   fonts: string[] | null;
   fontsError: string | null;
@@ -2092,6 +2094,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     previewTabs: {},
     previewTitles: {},
+    previewViewports: {},
     linkMenu: null,
     linkCard: null,
     closeLinkCard: () => set({ linkCard: null }),
@@ -2388,6 +2391,12 @@ export const useHive = create<HiveStore>()((set, get) => {
           // pane, as the user's does (review F7), in the session's project, which keeps its own.
           if (reveal) set({ sidePane: withPane(get().sidePane, project, "preview") });
           else if (get().previewTabs[project]?.tabs.length === 0) closePreviewIn(project);
+        }),
+        ipc().onPreviewViewport((project, tab, size) => {
+          const held = { ...get().previewViewports[project] };
+          if (size === null) delete held[tab];
+          else held[tab] = size;
+          set({ previewViewports: { ...get().previewViewports, [project]: held } });
         }),
         ipc().onPreviewTitle((project, tab, title) =>
           set({ previewTitles: { ...get().previewTitles, [project]: { ...get().previewTitles[project], [tab]: title } } }),

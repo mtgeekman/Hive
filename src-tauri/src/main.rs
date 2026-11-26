@@ -182,6 +182,7 @@ fn main() {
                 preview::preview_show,
                 preview::preview_place,
                 preview::preview_hide,
+                preview::preview_viewport_reset,
                 preview::preview_go,
                 preview::preview_close,
                 commands::notes,

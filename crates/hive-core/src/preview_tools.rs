@@ -93,6 +93,12 @@ pub enum PreviewTool {
         submit: bool,
     },
     Screenshot,
+    /// 7b.37 (the user's request of 2026-11-26): the tab's page laid out at a width and height in
+    /// CSS pixels, shown scaled to fit the pane, which keeps its size; it stays for the tab until
+    /// reset. `None` resets it to the pane's own size.
+    Viewport {
+        size: Option<(u32, u32)>,
+    },
     Console {
         errors_only: bool,
         /// How many of the last lines to answer.
@@ -182,6 +188,9 @@ pub fn codex_tools() -> Value {
     host_server::codex_namespace(&PREVIEW, INSTRUCTIONS)
 }
 
+/// A side of a page size `viewport` takes, in CSS pixels: a phone's narrowest to a large screen's.
+pub const VIEWPORT_SIDES: std::ops::RangeInclusive<u32> = 240..=3840;
+
 /// Reads a call's tab and arguments, or says what is wrong with them.
 fn aimed(name: &str, args: &Value) -> Result<Aimed, String> {
     let tool = tool(name, args)?;
@@ -253,6 +262,30 @@ fn tool(name: &str, args: &Value) -> Result<PreviewTool, String> {
             submit: flag("submit"),
         },
         "screenshot" => PreviewTool::Screenshot,
+        "viewport" => {
+            let side = |key: &str| match args.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(n) => n
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| VIEWPORT_SIDES.contains(n))
+                    .map(Some)
+                    .ok_or_else(|| {
+                        format!(
+                            "{key} is a whole number of CSS pixels from {} to {}",
+                            VIEWPORT_SIDES.start(),
+                            VIEWPORT_SIDES.end()
+                        )
+                    }),
+            };
+            match (side("width")?, side("height")?) {
+                (Some(width), Some(height)) => PreviewTool::Viewport {
+                    size: Some((width, height)),
+                },
+                (None, None) => PreviewTool::Viewport { size: None },
+                _ => return Err("viewport needs both width and height, or neither to reset".into()),
+            }
+        }
         "console" => {
             let count = |key: &str, default: u32, max: u32| match args.get(key) {
                 None | Some(Value::Null) => Ok(default),
@@ -822,6 +855,15 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
+            "name": "viewport",
+            "description": "Lay the page out at width x height CSS pixels, shown scaled to fit \
+                the pane, until reset (neither resets).",
+            "inputSchema": {"type": "object", "properties": {
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+            }},
+        },
+        {
             "name": "console",
             "description": format!("What the preview page wrote to its console, and its uncaught \
                 errors, since it loaded: by default the last {CONSOLE_LINES} lines, each cut at \
@@ -934,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn the_handshake_answers_as_p36_recorded_and_lists_eleven_tools() {
+    fn the_handshake_answers_as_p36_recorded_and_lists_twelve_tools() {
         let Handled::Reply(init) =
             handle(&json!({"method": "initialize", "jsonrpc": "2.0", "id": 0,
             "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}))
@@ -968,6 +1010,7 @@ mod tests {
                 "click",
                 "type",
                 "screenshot",
+                "viewport",
                 "console",
                 "run_script",
                 "list_tabs",
@@ -979,6 +1022,36 @@ mod tests {
         for tool in list["result"]["tools"].as_array().unwrap() {
             assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
         }
+    }
+
+    /// 7b.37: viewport takes both sides or neither (a reset), each a whole number in
+    /// VIEWPORT_SIDES, and the tab it acts on.
+    #[test]
+    fn viewport_takes_both_sides_or_neither() {
+        assert_eq!(
+            tool("viewport", &json!({"width": 390, "height": 844})),
+            Ok(PreviewTool::Viewport {
+                size: Some((390, 844))
+            })
+        );
+        assert_eq!(
+            tool("viewport", &json!({})),
+            Ok(PreviewTool::Viewport { size: None })
+        );
+        assert_eq!(
+            tool("viewport", &json!({"width": null, "height": null})),
+            Ok(PreviewTool::Viewport { size: None })
+        );
+        assert!(tool("viewport", &json!({"width": 390})).is_err());
+        assert!(tool("viewport", &json!({"width": 100, "height": 844})).is_err());
+        assert!(tool("viewport", &json!({"width": 390, "height": 5000})).is_err());
+        assert!(tool("viewport", &json!({"width": 390.5, "height": 844})).is_err());
+        assert_eq!(
+            aimed("viewport", &json!({"tab": 2, "width": 1440, "height": 900}))
+                .unwrap()
+                .tab,
+            Some(2)
+        );
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! The only crate in Hive allowed to depend on the `windows` or `windows-sys` crates, and the only
 //! one allowed to hold `cfg(windows)` code, bar one split in the shell: `src-tauri/src/preview.rs`
-//! hands a preview page's WebView2 controller to `capture_preview` under one `cfg(windows)` and
-//! one `cfg(not(windows))`. `cargo xtask gates` fails on either anywhere else.
+//! hands a preview page's WebView2 controller to `capture_preview` or `devtools_call` (7b.37)
+//! under one `cfg(windows)` and one `cfg(not(windows))`. `cargo xtask gates` fails on either anywhere else.
 
 mod capture;
 mod credentials;
+mod devtools;
 mod fonts;
 mod instance;
 mod link;
@@ -22,6 +23,9 @@ pub use capture::Captured;
 #[cfg(windows)]
 pub use capture::{Controller, capture_preview};
 pub use credentials::{TARGET_PREFIX, read_key, remove_key, save_key};
+pub use devtools::Called;
+#[cfg(windows)]
+pub use devtools::devtools_call;
 pub use fonts::installed_fonts;
 pub use instance::{MESSAGE_MAX, hand_over, hands_over, listen, pipe_name};
 pub use link::{MAX_LINK, check_link, open_link};

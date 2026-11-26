@@ -341,6 +341,10 @@ export interface Ipc {
   onPreviewTabs(handler: (project: string, tabs: TabsView, reveal: boolean) => void): Promise<Unsubscribe>;
   /** A tab's page's title changed (Phase 7b.8). */
   onPreviewTitle(handler: (project: string, tab: number, title: string) => void): Promise<Unsubscribe>;
+  /** A tab's page size a session asked for (7b.37), or none since a reset. */
+  onPreviewViewport(handler: (project: string, tab: number, size: { width: number; height: number } | null) => void): Promise<Unsubscribe>;
+  /** Resets a tab's page size to the pane's own (7b.37). */
+  previewViewportReset(project: string, tab: number): Promise<void>;
   /** The user's word on a preview site card. */
   answerSite(session: string, requestId: string, answer: SiteAnswer): Promise<void>;
   /** The user's word on an agent card (item 264). */
@@ -614,6 +618,9 @@ export const tauriIpc: Ipc = {
     subscribe<{ project: string; tabs: TabsView; reveal: boolean }>("preview-tabs", (e) => handler(e.project, e.tabs, e.reveal)),
   onPreviewTitle: (handler) =>
     subscribe<{ project: string; tab: number; title: string }>("preview-title", (e) => handler(e.project, e.tab, e.title)),
+  onPreviewViewport: (handler) =>
+    subscribe<{ project: string; tab: number; size: { width: number; height: number } | null }>("preview-viewport", (e) => handler(e.project, e.tab, e.size)),
+  previewViewportReset: (project, tab) => invoke("preview_viewport_reset", { project, tab }),
   answerSite: (session, requestId, answer) => invoke("answer_site", { session, requestId, answer }),
   answerAgent: (session, requestId, answer) => invoke("answer_agent", { session, requestId, answer }),
   setAgentSession: (session, on) => invoke("set_agent_session", { session, on }),

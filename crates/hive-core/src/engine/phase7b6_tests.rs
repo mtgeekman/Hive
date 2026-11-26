@@ -148,8 +148,9 @@ fn the_handshake_and_the_tool_list_are_answered_at_once() {
             .as_array()
             .unwrap()
             .len(),
-        // Seven since 7b.6; eleven since 7b.8 added the tab tools (item 52).
-        11
+        // Seven since 7b.6; eleven since 7b.8 added the tab tools (item 52); twelve since 7b.37
+        // added viewport.
+        12
     );
     assert!(s.state.cards.is_empty() && s.state.sites.is_empty());
 }

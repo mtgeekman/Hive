@@ -163,6 +163,7 @@ export type Fake = Ipc & {
   emitPreviewDriven(project: string, url: string): void;
   /** A tab's page saying its title (Phase 7b.8). */
   emitPreviewTitle(project: string, tab: number, title: string): void;
+  emitPreviewViewport(project: string, tab: number, size: { width: number; height: number } | null): void;
   /** A page asking for a new window at `url`, as the shell answers it: a new tab, or the page
    * itself at the cap (Phase 7b.8). */
   emitNewWindow(project: string, from: number, url: string): void;
@@ -650,6 +651,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   const drivenHandlers = new Set<(e: { project: string; tab: number; url: string }) => void>();
   const tabsHandlers = new Set<(e: { project: string; tabs: TabsView; reveal?: boolean }) => void>();
   const titleHandlers = new Set<(e: { project: string; tab: number; title: string }) => void>();
+  const viewportHandlers = new Set<(e: { project: string; tab: number; size: { width: number; height: number } | null }) => void>();
   const notesHandlers = new Set<(e: NotesChanged) => void>();
   const tasksHandlers = new Set<(e: TasksChanged) => void>();
   const linkHandlers = new Set<(e: null) => void>();
@@ -1923,6 +1925,14 @@ export function createFake(options: FakeOptions = {}): Fake {
     onPreviewDriven: (handler) => listener(drivenHandlers, (e) => handler(e.project, e.tab, e.url)),
     onPreviewTabs: (handler) => listener(tabsHandlers, (e) => handler(e.project, e.tabs, e.reveal ?? false)),
     onPreviewTitle: (handler) => listener(titleHandlers, (e) => handler(e.project, e.tab, e.title)),
+    onPreviewViewport: (handler) => listener(viewportHandlers, (e) => handler(e.project, e.tab, e.size)),
+    emitPreviewViewport(project, tab, size) {
+      viewportHandlers.forEach((h) => h({ project, tab, size }));
+    },
+    async previewViewportReset(project, tab) {
+      fake.calls.push(`previewViewportReset ${tab}`);
+      viewportHandlers.forEach((h) => h({ project, tab, size: null }));
+    },
     emitSwitchTab(project, tab) {
       fake.tabsState = { ...fake.tabsState, [project]: { ...tabsOf(project), shown: tab } };
       const view = changedView(project);

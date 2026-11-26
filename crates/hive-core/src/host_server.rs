@@ -338,7 +338,9 @@ mod tests {
                 // 14,000 characters off every default read; D: screenshot's click rule, said
                 // once here in place of about 280 characters with every picture; E: console's
                 // lines and line_chars, against up to 300,000 characters off a full console.
-                6_000,
+                // 7b.37: viewport, the user's request (a page size for a session's checks), its
+                // description trimmed to one line: about 330 characters.
+                6_350,
             ),
             (
                 "hive-project",
@@ -398,7 +400,8 @@ mod tests {
             }
         }
         for (name, namespace, max) in [
-            ("hive-preview", crate::preview_tools::codex_tools(), 6_700),
+            // 7b.37: viewport, as above.
+            ("hive-preview", crate::preview_tools::codex_tools(), 7_100),
             (
                 "hive-project",
                 crate::project_tools::codex_tools(crate::project_tools::Served::ALL),

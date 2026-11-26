@@ -3673,3 +3673,16 @@
   color: var(--text-faint);
   font-size: 12px;
 }
+
+/* A page size a session asked for (7b.37), with its reset, in the preview's bar. */
+.preview-viewport {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}

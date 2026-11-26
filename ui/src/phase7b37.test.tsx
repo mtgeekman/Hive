@@ -48,6 +48,27 @@ describe("Active agents and Agents stay", () => {
   });
 });
 
+// A session lays a tab's page out at a size (viewport, the user's request of 2026-11-26): the bar
+// says the size, and the user can reset it.
+describe("the preview's page size", () => {
+  test("shows the size a session asked for, and resets it", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    const project = (useHive.getState().view as { project: string }).project;
+    await act(() => useHive.getState().openPreviewTab(project, "http://localhost:5173/", true));
+    act(() => useHive.getState().setPreviewOpen(true));
+    const pane = await screen.findByRole("region", { name: "Preview" });
+    const tab = useHive.getState().previewTabs[project]!.shown!;
+    expect(within(pane).queryByLabelText("Page size")).toBeNull();
+    act(() => fake.emitPreviewViewport(project, tab, { width: 1440, height: 900 }));
+    expect(within(pane).getByLabelText("Page size").textContent).toBe("1440 x 900");
+    fireEvent.click(within(pane).getByRole("button", { name: "Reset the page size" }));
+    expect(fake.calls).toContain(`previewViewportReset ${tab}`);
+    expect(within(pane).queryByLabelText("Page size")).toBeNull();
+  });
+});
+
 // The git pane's refresh left the Tags tab's list as it was: a tag made outside Hive (a terminal,
 // a fetch) showed only once the tab was opened again.
 describe("the git pane's Tags tab", () => {

@@ -65,6 +65,8 @@ pub const DRIVEN_EVENT: &str = "preview-driven";
 pub const TABS_EVENT: &str = "preview-tabs";
 /// A tab's page's title changed (Phase 7b.8): the strip calls the tab by it.
 pub const TITLE_EVENT: &str = "preview-title";
+/// A tab's page size a session asked for changed (7b.37): the pane says it, and offers a reset.
+pub const VIEWPORT_EVENT: &str = "preview-viewport";
 
 /// How long `navigate` waits for the page to load.
 const LOAD_WAIT: Duration = Duration::from_secs(30);
@@ -135,6 +137,9 @@ struct Inner {
     next: u64,
     /// Where the pane was last placed: a hidden page is drawn the same size.
     placed: Option<Rect>,
+    /// The page size a session asked for each tab (`viewport`, 7b.37), in CSS pixels, by its
+    /// project and tab id: kept for the run, applied whenever the tab's page is made or placed.
+    viewports: HashMap<(String, u32), (u32, u32)>,
     /// Each page's loads as the shell asked them, by its label.
     navs: HashMap<String, Nav>,
     /// Each tab's page's title, by its project and tab id, as the page last said it.
@@ -207,6 +212,22 @@ fn may_go(app: &AppHandle, label: &str, to: &Url) -> bool {
 fn page(app: &AppHandle, project: &str, tab: u32) -> Option<Webview> {
     let label = pages(app).labels.get(&(project.to_owned(), tab)).cloned()?;
     app.get_webview(&label)
+}
+
+/// Puts a page out of view (7b.37, the user's choice of 2026-11-26): outside the window at the size
+/// the pane was last placed, still visible to WebView2, which draws only a visible page, so a
+/// session's screenshot, and the page's timers, work while the user has another pane, another
+/// project or view up, or Hive down. The page was hidden until then, and a hidden page draws
+/// nothing ("WebView2 did not draw the picture in 10 s"). It is hidden for a moment first, which
+/// takes the keyboard's focus from it, so it cannot keep the user's keys out of sight.
+fn stow(app: &AppHandle, webview: &Webview) -> Result<(), String> {
+    let at = made_at(pages(app).placed.unwrap_or(HIDDEN_AT), false);
+    webview
+        .hide()
+        .and_then(|()| webview.set_position(LogicalPosition::new(at.x, at.y)))
+        .and_then(|()| webview.set_size(LogicalSize::new(at.width.max(1.0), at.height.max(1.0))))
+        .and_then(|()| webview.show())
+        .map_err(|e| format!("the preview could not be put out of view: {e}"))
 }
 
 fn place(webview: &Webview, at: Rect) -> Result<(), String> {
@@ -312,11 +333,102 @@ fn make(
         .labels
         .insert((project.to_owned(), tab), label.to_owned());
     if !shown {
-        webview
-            .hide()
-            .map_err(|e| format!("the preview could not be hidden: {e}"))?;
+        stow(app, &webview)?;
     }
+    apply_viewport(app, project, tab, &webview);
     Ok(webview)
+}
+
+/// Keeps (or with `None` forgets) a tab's page size and tells the UI.
+fn set_viewport(app: &AppHandle, project: &str, tab: u32, size: Option<(u32, u32)>) {
+    let key = (project.to_owned(), tab);
+    match size {
+        Some(size) => pages(app).viewports.insert(key, size),
+        None => pages(app).viewports.remove(&key),
+    };
+    let _ = app.emit_to(
+        MAIN,
+        VIEWPORT_EVENT,
+        json!({ "project": project, "tab": tab, "size": size.map(|(w, h)| json!({"width": w, "height": h})) }),
+    );
+}
+
+/// The scale a page `size` is shown at to fit the pane as last placed: at most 1, so a size
+/// smaller than the pane shows at its own size, from the top left.
+fn viewport_scale(app: &AppHandle, size: Option<(u32, u32)>) -> f64 {
+    let Some((width, height)) = size else {
+        return 1.0;
+    };
+    let pane = pages(app).placed.unwrap_or(HIDDEN_AT);
+    fit_scale(pane, width, height)
+}
+
+/// What scale shows a page `width` x `height` inside `pane`, at most 1.
+fn fit_scale(pane: Rect, width: u32, height: u32) -> f64 {
+    (pane.width / f64::from(width))
+        .min(pane.height / f64::from(height))
+        .clamp(0.05, 1.0)
+}
+
+/// What the session is told of a size set or reset.
+fn viewport_said(size: Option<(u32, u32)>, scale: f64) -> String {
+    match size {
+        Some((width, height)) => format!(
+            "The page lays out at {width} x {height} CSS pixels, shown at {}% to fit the pane, \
+             until reset. A screenshot is of what shows.",
+            (scale * 100.0).round()
+        ),
+        None => "The page lays out at the pane's own size again.".to_owned(),
+    }
+}
+
+/// Lays a tab's page out at its kept size, scaled to fit the pane, or at the pane's own when it
+/// has none (`Emulation.setDeviceMetricsOverride`, its `scale` the fit), through WebView2's
+/// DevTools protocol. A failure is said, never silent: the page keeps the size it had.
+fn apply_viewport(app: &AppHandle, project: &str, tab: u32, webview: &Webview) {
+    let size = pages(app)
+        .viewports
+        .get(&(project.to_owned(), tab))
+        .copied();
+    let (method, params) = match size {
+        Some((width, height)) => (
+            "Emulation.setDeviceMetricsOverride",
+            json!({"width": width, "height": height, "deviceScaleFactor": 0, "mobile": false,
+                   "scale": viewport_scale(app, size)}),
+        ),
+        None => ("Emulation.clearDeviceMetricsOverride", json!({})),
+    };
+    let (tx, rx) = oneshot::channel::<hive_platform::Called>();
+    if let Err(e) = by_controller(
+        webview,
+        ByController::DevTools {
+            method: method.to_owned(),
+            params: params.to_string(),
+            done: tx,
+        },
+    ) {
+        eprintln!("hive: a preview page's size was not set: {e}");
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Ok(Err(e)) = rx.await {
+            eprintln!("hive: a preview page's size was not set: {e}");
+        }
+    });
+}
+
+/// The user's reset of a tab's page size, from the pane (7b.37).
+#[tauri::command]
+pub async fn preview_viewport_reset(
+    app: AppHandle,
+    project: String,
+    tab: u32,
+) -> Result<(), String> {
+    set_viewport(&app, &project, tab, None);
+    if let Some(webview) = page(&app, &project, tab) {
+        apply_viewport(&app, &project, tab, &webview);
+    }
+    Ok(())
 }
 
 /// Where a page is made: at `at` when it shows; when it is made hidden, outside the window at the
@@ -348,7 +460,14 @@ const OFF_WINDOW: f64 = 64.0;
 /// 40.7 and a budget of 50. A semi-space of 4 MB saved 3 MB more but took switches to 50.4, and
 /// `--optimize-for-size` over budget too. The old space's start without the growth's limit kept
 /// the high readings.
-pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+///
+/// Since 7b.37 the browser also stops pausing what it cannot see (Chromium's own switches: no
+/// background timer throttling, no renderer backgrounding, no backgrounding of occluded windows,
+/// and Windows' occlusion not worked out), so a preview page out of view, or Hive minimized, keeps
+/// running and drawing for a session's tools (the user's choice of 2026-11-26).
+pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
+     --disable-background-timer-throttling --disable-renderer-backgrounding \
+     --disable-backgrounding-occluded-windows \
      --js-flags=\"--max-semi-space-size=8 --initial-old-space-size=16 --heap-growing-percent=30\"";
 
 /// A page asked for a new window at `to`: a new tab there, unless the project holds its cap of
@@ -384,7 +503,7 @@ async fn opened(app: &AppHandle, project: &str, from: u32, to: Url) {
     }
 }
 
-/// Hides every page but the tab's: one shows at a time.
+/// Puts every page but the tab's out of view: one shows at a time.
 fn hide_others(app: &AppHandle, project: &str, tab: u32) {
     let others: Vec<String> = pages(app)
         .labels
@@ -394,7 +513,7 @@ fn hide_others(app: &AppHandle, project: &str, tab: u32) {
         .collect();
     for label in others {
         if let Some(webview) = app.get_webview(&label) {
-            let _ = webview.hide();
+            let _ = stow(app, &webview);
         }
     }
 }
@@ -464,7 +583,11 @@ pub async fn preview_place(
 ) -> Result<(), String> {
     pages(&app).placed = Some(at);
     match page(&app, &project, tab) {
-        Some(webview) => place(&webview, at),
+        Some(webview) => {
+            place(&webview, at)?;
+            apply_viewport(&app, &project, tab, &webview);
+            Ok(())
+        }
         None => Ok(()),
     }
 }
@@ -479,15 +602,13 @@ fn labels_of(app: &AppHandle, project: &str) -> Vec<String> {
         .collect()
 }
 
-/// Hides `project`'s pages, keeping them for when they show again; a session's calls still reach
-/// them.
+/// Puts `project`'s pages out of view (`stow`), keeping them for when they show again; a session's
+/// calls still reach them, a screenshot included (7b.37).
 #[tauri::command]
 pub async fn preview_hide(app: AppHandle, project: String) -> Result<(), String> {
     for label in labels_of(&app, &project) {
         if let Some(webview) = app.get_webview(&label) {
-            webview
-                .hide()
-                .map_err(|e| format!("the preview could not be hidden: {e}"))?;
+            stow(&app, &webview)?;
         }
     }
     Ok(())
@@ -496,6 +617,7 @@ pub async fn preview_hide(app: AppHandle, project: String) -> Result<(), String>
 /// Closes a tab's page, if it has one, and forgets its loads.
 fn close_page(app: &AppHandle, project: &str, tab: u32) -> Result<(), String> {
     pages(app).titles.remove(&(project.to_owned(), tab));
+    pages(app).viewports.remove(&(project.to_owned(), tab));
     let label = pages(app).labels.remove(&(project.to_owned(), tab));
     let Some(label) = label else { return Ok(()) };
     pages(app).navs.remove(&label);
@@ -857,6 +979,16 @@ async fn tool(
         } => console(&existing()?, hosts, errors_only, lines, line_chars).await,
         PreviewTool::RunScript { code } => run_script(&existing()?, hosts, &code).await,
         PreviewTool::Screenshot => screenshot(&existing()?, hosts).await,
+        PreviewTool::Viewport { size } => {
+            let tab = tab.ok_or_else(none)?;
+            let webview = existing()?;
+            set_viewport(app, project, tab, size);
+            apply_viewport(app, project, tab, &webview);
+            Ok(Outcome::Text(viewport_said(
+                size,
+                viewport_scale(app, size),
+            )))
+        }
         PreviewTool::ListTabs
         | PreviewTool::OpenTab { .. }
         | PreviewTool::CloseTab { .. }
@@ -1183,7 +1315,7 @@ async fn run_script(webview: &Webview, hosts: &Hosts, code: &str) -> Result<Outc
 async fn screenshot(webview: &Webview, hosts: &Hosts) -> Result<Outcome, String> {
     call(webview, hosts, "where", &[]).await?;
     let (tx, rx) = oneshot::channel::<Captured>();
-    capture(webview, tx)?;
+    by_controller(webview, ByController::Capture(tx))?;
     let png = tokio::time::timeout(CAPTURE_WAIT, rx)
         .await
         .map_err(|_| "WebView2 did not draw the picture in 10 s".to_owned())?
@@ -1225,26 +1357,52 @@ fn drawn(here: &Value, picture: Option<(u32, u32)>) -> String {
     )
 }
 
-/// WebView2's own picture of the page, through its controller: the one `cfg(windows)` site in
-/// the shell (spec decision 2026-10-28).
+/// What the shell asks of a page's WebView2 controller.
+enum ByController {
+    /// WebView2's own picture of the page.
+    Capture(oneshot::Sender<Captured>),
+    /// A DevTools protocol method on the page (7b.37: the page size a session asked for).
+    DevTools {
+        method: String,
+        params: String,
+        done: oneshot::Sender<hive_platform::Called>,
+    },
+}
+
+/// Hands the page's controller to `hive-platform` for `asked`: the one `cfg(windows)` site in the
+/// shell (spec decision 2026-10-28; a DevTools call since 7b.37 goes the same way).
 #[cfg(windows)]
-fn capture(webview: &Webview, done: oneshot::Sender<Captured>) -> Result<(), String> {
+fn by_controller(webview: &Webview, asked: ByController) -> Result<(), String> {
     webview
         .with_webview(move |platform| {
             let controller = platform.controller();
-            hive_platform::capture_preview(
-                &controller,
-                Box::new(move |captured| {
-                    let _ = done.send(captured);
-                }),
-            );
+            match asked {
+                ByController::Capture(done) => hive_platform::capture_preview(
+                    &controller,
+                    Box::new(move |captured| {
+                        let _ = done.send(captured);
+                    }),
+                ),
+                ByController::DevTools {
+                    method,
+                    params,
+                    done,
+                } => hive_platform::devtools_call(
+                    &controller,
+                    &method,
+                    &params,
+                    Box::new(move |called| {
+                        let _ = done.send(called);
+                    }),
+                ),
+            }
         })
-        .map_err(|e| format!("the page could not be captured: {e}"))
+        .map_err(|e| format!("the page's WebView2 could not be reached: {e}"))
 }
 
 #[cfg(not(windows))]
-fn capture(_: &Webview, _: oneshot::Sender<Captured>) -> Result<(), String> {
-    Err("a screenshot needs WebView2, on Windows".into())
+fn by_controller(_: &Webview, _: ByController) -> Result<(), String> {
+    Err("this needs WebView2, on Windows".into())
 }
 
 #[cfg(test)]
@@ -1366,6 +1524,43 @@ mod tests {
             "a header without PNG's signature"
         );
         assert_eq!(png_size(b"GIF89a, not a png at all"), None);
+    }
+
+    /// 7b.37: a page size shows scaled to fit the pane, never above its own size, and the session
+    /// is told the scale.
+    #[test]
+    fn a_page_size_fits_the_pane() {
+        let pane = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 720.0,
+            height: 900.0,
+        };
+        assert_eq!(fit_scale(pane, 1440, 900), 0.5);
+        assert_eq!(fit_scale(pane, 390, 1800), 0.5);
+        assert_eq!(
+            fit_scale(pane, 390, 844),
+            1.0,
+            "a small size shows at its own"
+        );
+        assert!(
+            viewport_said(Some((1440, 900)), 0.5).contains("1440 x 900 CSS pixels, shown at 50%")
+        );
+        assert!(viewport_said(None, 1.0).contains("pane's own size"));
+    }
+
+    /// 7b.37: the shared browser keeps drawing and running what it cannot see, so a page out of
+    /// view, or Hive minimized, still takes a session's screenshot and runs its timers.
+    #[test]
+    fn the_browser_pauses_no_page_it_cannot_see() {
+        for flag in [
+            "CalculateNativeWinOcclusion",
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows",
+        ] {
+            assert!(BROWSER_ARGS.contains(flag), "{flag}");
+        }
     }
 
     /// Review finding 11: a page made hidden (a session's first call, another project in view) is
