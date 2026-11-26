@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { createFake, type Fake } from "./fake";
+import type { AgentRun } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -18,6 +19,34 @@ beforeEach(() => {
 });
 
 afterEach(() => cleanup());
+
+// An agent Hive's tools started (a qwen agent) kept its tab in Active agents for ever once it
+// ended: "Agents stay" timed only subagents, and the run kept no end to time from.
+describe("Active agents and Agents stay", () => {
+  test("an agent of Hive's tools leaves its tab once it ended longer ago than Agents stay", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    const session = "cinder-s0";
+    await act(() => fake.live.warm({ session, cwd: "E:/dev/cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
+    fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
+    const region = await screen.findByRole("region", { name: "Active agents" });
+    const minutes = useHive.getState().settings?.agentsRecent ?? 15;
+    const at = Date.now();
+    const run = (id: string, state: AgentRun["state"], endedMs: number | null, model: string) => ({ session: id, model, mode: "edits" as const, task: "t", startedMs: at - 3_600_000, state, endedMs });
+    act(() =>
+      fake.live.emitState({
+        ...fake.live.liveState(session)!,
+        agents: [run("r-old", "done", at - (minutes + 1) * 60_000, "old-model"), run("r-new", "done", at - 60_000, "new-model"), run("r-going", "running", null, "going-model")],
+        revision: 5000,
+      }),
+    );
+    const titles = () => within(region).getAllByRole("tab").map((t) => t.textContent ?? "");
+    expect(titles().some((t) => t.includes("old-model"))).toBe(false);
+    expect(titles().some((t) => t.includes("new-model"))).toBe(true);
+    expect(titles().some((t) => t.includes("going-model"))).toBe(true);
+  });
+});
 
 // The git pane's refresh left the Tags tab's list as it was: a tag made outside Hive (a terminal,
 // a fetch) showed only once the tab was opened again.

@@ -24,7 +24,8 @@ const SESSION = "cinder-s0";
 const job = (id: string, kind: string, state: string, forked?: boolean): SideJob =>
   ({ id, kind, name: id, detail: null, state, started: "2026-11-25T10:00:00.000Z", ended: state === "started" ? null : "2026-11-25T10:05:00.000Z", task: null, forked }) as SideJob;
 
-const run = (session: string, state: AgentRun["state"]): AgentRun => ({ session, model: "qwen", mode: "readOnly", task: "t", startedMs: Date.now(), state });
+// An ended run carries its end, as core records it since 7b.37.
+const run = (session: string, state: AgentRun["state"]): AgentRun => ({ session, model: "qwen", mode: "readOnly", task: "t", startedMs: Date.now(), state, endedMs: state === "running" || state === "waiting" ? null : Date.now() });
 
 beforeEach(() => {
   useHive.setState(initial, true);

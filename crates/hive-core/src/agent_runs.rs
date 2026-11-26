@@ -172,6 +172,37 @@ pub struct AgentRun {
     /// When it was started, in milliseconds since the epoch.
     pub started_ms: u64,
     pub state: AgentState,
+    /// When it ended (done, failed or stopped), in milliseconds since the epoch; none while it
+    /// runs or waits on the user (7b.37: the Active agents pane times "Agents stay" from it, as it
+    /// does a subagent's end; without it an ended agent's tab never left).
+    pub ended_ms: Option<u64>,
+}
+
+impl AgentState {
+    /// Whether it has ended: done, failed or stopped.
+    pub fn ended(self) -> bool {
+        matches!(
+            self,
+            AgentState::Done | AgentState::Failed | AgentState::Stopped
+        )
+    }
+}
+
+impl AgentRun {
+    /// Takes `state` at `now_ms`, answering whether anything changed: the first end is kept as
+    /// `ended_ms`, and going again (a message started it) clears it.
+    pub fn moved_to(&mut self, state: AgentState, now_ms: u64) -> bool {
+        if self.state == state {
+            return false;
+        }
+        if !state.ended() {
+            self.ended_ms = None;
+        } else if !self.state.ended() {
+            self.ended_ms = Some(now_ms);
+        }
+        self.state = state;
+        true
+    }
 }
 
 /// The most of a task a card or a tab shows, in characters.
@@ -532,6 +563,33 @@ pub fn status_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 7b.37 (the user's report of 2026-11-26): a run keeps when it ended, which the Active agents
+    /// pane times "Agents stay" from; going again clears it, and a state that stays ended keeps
+    /// the first time.
+    #[test]
+    fn a_run_keeps_when_it_ended_and_forgets_it_going_again() {
+        let mut run = AgentRun {
+            session: "a".into(),
+            model: "llama".into(),
+            mode: AgentMode::Edits,
+            task: "t".into(),
+            started_ms: 100,
+            state: AgentState::Running,
+            ended_ms: None,
+        };
+        assert!(!run.moved_to(AgentState::Running, 150));
+        assert!(run.moved_to(AgentState::Waiting, 180));
+        assert_eq!(run.ended_ms, None, "waiting on the user is not an end");
+        assert!(run.moved_to(AgentState::Done, 200));
+        assert_eq!(run.ended_ms, Some(200));
+        assert!(run.moved_to(AgentState::Failed, 300));
+        assert_eq!(run.ended_ms, Some(200), "still ended: the first end stands");
+        assert!(run.moved_to(AgentState::Running, 400));
+        assert_eq!(run.ended_ms, None, "a message started it again");
+        assert!(run.moved_to(AgentState::Stopped, 500));
+        assert_eq!(run.ended_ms, Some(500));
+    }
 
     fn read_ok(name: &str, args: Value) -> AgentRunCall {
         read(name, &args).expect("an agent tool").expect("read")

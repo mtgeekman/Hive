@@ -126,7 +126,7 @@ describe("item 264: agents a session starts on another model", () => {
 
   test("an agent started gets a tab in the pane showing its own session, with the bar", async () => {
     await chat();
-    const run = { session: "cinder-s1", model: "qwen", mode: "readOnly" as const, task: "Count the files.", startedMs: Date.now() - 5_000, state: "running" as const };
+    const run = { session: "cinder-s1", model: "qwen", mode: "readOnly" as const, task: "Count the files.", startedMs: Date.now() - 5_000, state: "running" as const, endedMs: null as number | null };
     act(() => fake.live.emitState({ ...fake.live.liveState(SESSION)!, agents: [run], revision: 5000 }));
     fireEvent.click(screen.getByRole("button", { name: /^Active agents/ }));
     const pane = await screen.findByRole("region", { name: /^Active agents/ });
@@ -136,7 +136,7 @@ describe("item 264: agents a session starts on another model", () => {
     expect(useHive.getState().view).toMatchObject({ session: SESSION }, );
     const bar = within(pane).getByRole("status", { name: "Agent status" });
     expect(bar.textContent).toContain("Running");
-    act(() => fake.live.emitState({ ...fake.live.liveState(SESSION)!, agents: [{ ...run, state: "done" as const }], revision: 5001 }));
+    act(() => fake.live.emitState({ ...fake.live.liveState(SESSION)!, agents: [{ ...run, state: "done" as const, endedMs: Date.now() }], revision: 5001 }));
     expect(within(pane).getByRole("status", { name: "Agent status" }).textContent).toContain("Done");
   });
 
@@ -145,7 +145,7 @@ describe("item 264: agents a session starts on another model", () => {
     render(<App />);
     const tile = await findTile("cinder");
     await act(() => fake.live.warm({ session: SESSION, cwd: "E:/dev/cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
-    const run = { session: "cinder-s1", model: "qwen", mode: "readOnly" as const, task: "Count the files.", startedMs: Date.now(), state: "running" as const };
+    const run = { session: "cinder-s1", model: "qwen", mode: "readOnly" as const, task: "Count the files.", startedMs: Date.now(), state: "running" as const, endedMs: null as number | null };
     act(() => fake.live.emitState({ ...fake.live.liveState(SESSION)!, agents: [run], revision: 5000 }));
     fireEvent.keyDown(tile, { key: "f" });
     await screen.findByRole("button", { name: /^cinder session 1,/ });

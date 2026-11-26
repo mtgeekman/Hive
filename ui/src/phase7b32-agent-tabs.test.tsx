@@ -36,7 +36,7 @@ describe("an agent's session has no tab of its own", () => {
     await open();
     expect(screen.getAllByRole("tab", { name: /cinder session 2/ }).length).toBeGreaterThan(0);
     await act(() => fake.live.warm({ session: SESSION, cwd: "E:/dev/cinder", start: { kind: "resume" }, model: null, effort: null, mode: null, resumeUnknown: false }));
-    const run = { session: AGENT, model: "qwen", mode: "readOnly" as const, task: "Count the files.", startedMs: Date.now(), state: "running" as const };
+    const run = { session: AGENT, model: "qwen", mode: "readOnly" as const, task: "Count the files.", startedMs: Date.now(), state: "running" as const, endedMs: null as number | null };
     act(() => fake.live.emitState({ ...fake.live.liveState(SESSION)!, agents: [run], revision: 5000 }));
     expect(screen.queryByRole("tab", { name: /cinder session 2/ })).toBeNull();
   });

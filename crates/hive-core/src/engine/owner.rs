@@ -1473,6 +1473,7 @@ impl Owner {
             task: agent_runs::cut(&task, agent_runs::TASK_PREVIEW_CHARS),
             started_ms: now_ms(),
             state: AgentState::Running,
+            ended_ms: None,
         });
         entry.live.changed = true;
         let _ = self.updates.send(Update::LocalSession {
@@ -1604,6 +1605,7 @@ impl Owner {
             task: agent_runs::cut(&task, agent_runs::TASK_PREVIEW_CHARS),
             started_ms: now_ms(),
             state: AgentState::Running,
+            ended_ms: None,
         });
         entry.live.changed = true;
         self.apply_codex(&agent, effects);
@@ -1883,9 +1885,8 @@ impl Owner {
                     .agents
                     .iter_mut()
                     .find(|a| a.session == agent)
-                && view.state != state
+                && view.moved_to(state, now_ms())
             {
-                view.state = state;
                 entry.live.changed = true;
             }
         }

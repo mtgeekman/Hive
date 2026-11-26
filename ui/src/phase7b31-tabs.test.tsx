@@ -37,7 +37,7 @@ const run = (session: string, startedMs: number, model = "qwen"): AgentRun => ({
   mode: "readOnly",
   task: TASK,
   startedMs,
-  state: "running",
+  state: "running", endedMs: null
 });
 
 beforeEach(() => {

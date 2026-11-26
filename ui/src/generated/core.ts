@@ -720,7 +720,13 @@ task: string,
 /**
  * When it was started, in milliseconds since the epoch.
  */
-startedMs: number, state: AgentState, };
+startedMs: number, state: AgentState, 
+/**
+ * When it ended (done, failed or stopped), in milliseconds since the epoch; none while it
+ * runs or waits on the user (7b.37: the Active agents pane times "Agents stay" from it, as it
+ * does a subagent's end; without it an ended agent's tab never left).
+ */
+endedMs: number | null, };
 
 export type AgentState = "running" | "waiting" | "done" | "failed" | "stopped";
 

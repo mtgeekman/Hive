@@ -137,8 +137,8 @@ const NO_RUNS: AgentRun[] = [];
 
 /**
  * An agent the session started through Hive's agent tools (item 264), as the bar and the tab take a
- * side job: running while it runs or waits on the user, else as it ended. Its end is not kept, so
- * the bar says how it ended without how long it ran.
+ * side job: running while it runs or waits on the user, else as it ended, and when (7b.37), so the
+ * bar says how long it ran and Agents stay times its tab.
  */
 export function runAsJob(run: AgentRun, serverName: string | null): SideJob {
   const going = runGoing(run);
@@ -150,9 +150,19 @@ export function runAsJob(run: AgentRun, serverName: string | null): SideJob {
     detail: run.task,
     state: going ? "started" : run.state,
     started: new Date(run.startedMs).toISOString(),
-    ended: null,
+    ended: going || run.endedMs === null ? null : new Date(run.endedMs).toISOString(),
     task: null,
   };
+}
+
+/**
+ * Whether an agent of Hive's tools keeps its tab: while it runs or waits on the user, or ended no
+ * more than `minutes` before `nowMs`, as a subagent's tab (7b.37, the user's report of 2026-11-26:
+ * an ended qwen agent's tab never left). One whose end was not recorded has none.
+ */
+export function recentRun(run: AgentRun, nowMs: number, minutes: number): boolean {
+  if (runGoing(run)) return true;
+  return run.endedMs !== null && nowMs - run.endedMs <= minutes * 60_000;
 }
 
 /** An agent's own session in its tab (item 264): read once, then grown as the session grows. */
@@ -196,7 +206,7 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
     () =>
       newestFirst([
         ...recentAgents(sideJobs(history ?? [], live, up), now, minutes),
-        ...runs.map((run) => runAsJob(run, servers?.find((k) => k.id === run.model)?.name ?? null)),
+        ...runs.filter((run) => recentRun(run, now, minutes)).map((run) => runAsJob(run, servers?.find((k) => k.id === run.model)?.name ?? null)),
       ]).filter((job) => !closed.has(job.id)),
     [history, live, up, now, minutes, closed, runs, servers],
   );
