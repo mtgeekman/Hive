@@ -144,6 +144,7 @@ impl PreviewTool {
                 | Self::Screenshot
                 | Self::Console { .. }
                 | Self::RunScript { .. }
+                | Self::Viewport { .. }
         )
     }
 }
@@ -1026,6 +1027,21 @@ mod tests {
 
     /// 7b.37: viewport takes both sides or neither (a reset), each a whole number in
     /// VIEWPORT_SIDES, and the tab it acts on.
+    #[test]
+    /// Review finding 1 (7b.37): `viewport` acts on the page there, so a page on a host the session
+    /// may not act on is refused or asks on a card first, as a screenshot is.
+    fn rf1_a_page_size_is_set_only_where_the_session_may_act() {
+        assert!(
+            PreviewTool::Viewport {
+                size: Some((390, 844))
+            }
+            .acts_on_a_page()
+        );
+        assert!(PreviewTool::Viewport { size: None }.acts_on_a_page());
+        // The tab tools still act on no page.
+        assert!(!PreviewTool::ListTabs.acts_on_a_page());
+    }
+
     #[test]
     fn viewport_takes_both_sides_or_neither() {
         assert_eq!(

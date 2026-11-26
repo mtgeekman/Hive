@@ -982,6 +982,10 @@ async fn tool(
         PreviewTool::Viewport { size } => {
             let tab = tab.ok_or_else(none)?;
             let webview = existing()?;
+            // As every other page tool's gate does (review finding 1): never on a page there.
+            if let Some(host) = refused_at(webview.url().ok().as_ref(), hosts) {
+                return Err(blocked(&host));
+            }
             set_viewport(app, project, tab, size);
             apply_viewport(app, project, tab, &webview);
             Ok(Outcome::Text(viewport_said(
