@@ -25,7 +25,8 @@ use crate::transcript::tool_result::{Lenient, ToolUseResult, Usage};
 /// `isolation-latch` (one session in the user's data, 2026-10-21). `tools-used` (the names of the
 /// tools a session has used, beside `cost-state`) came with 2.1.311 (two sessions in the user's
 /// data, 2026-10-27). 2.1.332 adds `data-flow-records` (the API response ids each request listed,
-/// in every probe) and `derived-from` (a fork's parent session, p21), recorded 2026-11-26.
+/// in every probe) and `derived-from` (a fork's parent session, p21), recorded 2026-11-26, and
+/// `data-flow-incomplete` (`{v, sessionId, codes}`, in ten sessions of the user's data that day).
 const IGNORED: &[&str] = &[
     "api-request",
     "api-request-blob",
@@ -35,6 +36,7 @@ const IGNORED: &[&str] = &[
     "atis-latch",
     "bridge-session",
     "cost-state",
+    "data-flow-incomplete",
     "data-flow-records",
     "derived-from",
     "dev-mods",
@@ -1109,6 +1111,11 @@ mod tests {
         assert_eq!(
             line(json!({"type": "isolation-latch", "side": "connectors", "sessionId": "s"})),
             Line::Ignored("isolation-latch".into())
+        );
+        // Seen in the user's data on 2.1.332 (2026-11-26's no-write corpus check, 10 sessions).
+        assert_eq!(
+            line(json!({"type": "data-flow-incomplete", "v": 1, "sessionId": "s", "codes": []})),
+            Line::Ignored("data-flow-incomplete".into())
         );
         // Seen in the user's data on 2.1.311 (2026-10-27's no-write corpus check).
         assert_eq!(
