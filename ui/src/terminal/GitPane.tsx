@@ -255,7 +255,7 @@ export function GitPane({ root }: { root: string }) {
                 onAct={act}
               />
             ) : shown.kind === "tags" ? (
-              <Tags root={root} head={status.head} busy={busy !== null} onAct={act} />
+              <Tags root={root} head={status.head} busy={busy !== null} onAct={act} paneReads={`${reads} ${logKey(status)}`} />
             ) : (
               <History root={root} reads={`${reads} ${logKey(status)}`} onOpen={(sha, file) => setShown({ kind: "commitDiff", sha, file })} />
             )}
@@ -544,7 +544,12 @@ function History({ root, reads, onOpen }: { root: string; reads: string; onOpen:
  * out, annotated with a message or lightweight. Whether origin has a tag is not known without asking
  * it, so every tag offers Push; git says when there was nothing to send.
  */
-function Tags({ root, head, busy, onAct }: { root: string; head: string | null; busy: boolean; onAct: (act: GitAct, doing: string) => Promise<boolean> }) {
+/**
+ * The tags, read again at the pane's own reads and any read that moves what `logKey` holds
+ * (`paneReads`, as History's), and after a tag is made here: the pane's refresh left the list as it
+ * was (the user's report, 2026-11-26).
+ */
+function Tags({ root, head, busy, onAct, paneReads }: { root: string; head: string | null; busy: boolean; onAct: (act: GitAct, doing: string) => Promise<boolean>; paneReads: string }) {
   const [tags, setTags] = useState<GitTag[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -562,7 +567,7 @@ function Tags({ root, head, busy, onAct }: { root: string; head: string | null; 
     return () => {
       current = false;
     };
-  }, [root, reads]);
+  }, [root, reads, paneReads]);
   const ready = name.trim() !== "" && (!annotated || message.trim() !== "") && head !== null;
   return (
     <div className="git-tags">
