@@ -84,7 +84,7 @@ The Git button in the project's header opens a pane run by your own `git`: the b
 - **A file browser** in the right panel: a Markdown file opens formatted, and a right click opens a file or folder in Explorer, copies its path, or makes a folder, renames, moves or deletes it (to the Recycle Bin). A text file can be edited and saved there, and an edit you have not saved waits for you.
 - **Spend per project**, a **daily goal** on the 7-day limit, and **spend limits** for a day, a week or a month when you log in with an API key or an enterprise account. They count what the CLI recorded in this machine's sessions, so your account's own figure can be higher.
 - **Lean tools for sessions**: Hive's preview and project tools cost a session less of its context. Their instructions are a third of the size, the CLAUDE.md, skill and agent tools are seven in place of eighteen, a page read answers 6,000 characters unless asked for more, and the agent tools are left out when there is nothing to run an agent on.
-- **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. It opens web pages and files, on your drives or a network share. Sites other than your own machine, and files outside a session's project folder, need your approval on a card; Claude Code's own data folder is closed to sessions. Each project keeps its side pane (the preview, Active agents, Tasks, git or Agent Instructions) open or closed as you left it, one at a time and all one width.
+- **A browser preview** beside the conversation, with tabs, which sessions can drive through Hive's own tools. It opens web pages and files, on your drives or a network share. Sites other than your own machine, and files outside a session's project folder, need your approval on a card; Claude Code's own data folder is closed to sessions. A session's preview tools work while the preview is out of view or Hive is minimized, and a session can lay a page out at a width and height it asks for, scaled to fit inside the pane, which keeps its size; the bar shows the size and puts the page back on a click. Each project keeps its side pane (the preview, Active agents, Tasks, git or Agent Instructions) open or closed as you left it, one at a time and all one width.
 - **Project notes, a wiki link and a repository link**, which sessions can read, and can change only if you accept. Hive can fill the repository link from the folder's git origin.
 - **Remote Control** for a session Hive runs, so you can carry on from your phone. A permission you answer there clears from Hive at once.
 - **A settings page** in sections, with a search, for the conversation's font, size, width and background, the terminal's key and shell, and more.
@@ -103,17 +103,17 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 633 ms | 800 ms |
-| Switching view | 41 ms | 50 ms |
-| Opening a session, to its newest row | 150 ms | 300 ms |
-| Memory with 10 sessions open | 267 MB | 400 MB |
+| Launch to interactive | 583 ms | 800 ms |
+| Switching view | 49 ms | 50 ms |
+| Opening a session, to its newest row | 119 ms | 300 ms |
+| Memory with 10 sessions open | 263 MB | 400 MB |
 
 ## Getting started
 
 ### You'll need
 
 - Windows, with the WebView2 runtime. Hive is developed on Windows 11, which includes it, and hasn't been tried on Windows 10
-- [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322 and 2.1.325, and shows a banner on any other version
+- [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325 and 2.1.332, and shows a banner on any other version
 - For Codex sessions, OpenAI's Codex CLI, installed and logged in (optional). Hive is tested on Codex 0.167.2 and 0.169.0
 
 ### Download
