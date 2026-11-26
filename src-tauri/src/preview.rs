@@ -17,8 +17,8 @@
 //! project's tabs (`tab_tool`), which tell the UI as `preview-tabs`. Each page tool runs
 //! Hive's own script in the page (`preview_page.js`) through Tauri's `eval_with_callback`, which
 //! first checks the page is on a host the session may open (7b.6 review finding 2); the
-//! screenshot is WebView2's own, in `hive-platform`, reached from the one `cfg(windows)` site the
-//! spec allows outside it (decided 2026-10-28).
+//! screenshot is WebView2's own, in `hive-platform`, as is the DevTools call for a page's size,
+//! both reached from the one `cfg(windows)` site the spec allows outside it (decided 2026-10-28).
 //!
 //! A page is a native surface over Hive's, so nothing the UI draws can cover it; the UI hides it
 //! instead whenever something should (another view, a dialog, the settings page).
