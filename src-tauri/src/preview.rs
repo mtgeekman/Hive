@@ -479,8 +479,19 @@ impl Fits {
 
     /// The last call to `label` failed: it is not taken as told, so the next placement tries again
     /// (review finding 4).
-    fn unsent(&mut self, label: &str) {
-        self.sent.insert(label.to_owned(), None);
+    /// Only what that call told is taken back: a newer call told since stays (re-review RR2), and
+    /// a page that has closed keeps nothing (RR3).
+    fn unsent(&mut self, label: &str, failed: &FitCall) {
+        if !self.frames.contains_key(label) {
+            return;
+        }
+        let still = match failed {
+            FitCall::Set { size, scale } => self.sent.get(label) == Some(&Some((*size, *scale))),
+            FitCall::Clear => !self.sent.contains_key(label),
+        };
+        if still {
+            self.sent.insert(label.to_owned(), None);
+        }
     }
 }
 
@@ -510,7 +521,7 @@ fn viewport_said(size: Option<(u32, u32)>, scale: f64) -> String {
 fn tell_fit(
     app: &AppHandle,
     webview: &Webview,
-) -> Result<Option<oneshot::Receiver<hive_platform::Called>>, String> {
+) -> Result<Option<(oneshot::Receiver<hive_platform::Called>, FitCall)>, String> {
     let label = webview.label().to_owned();
     let call = {
         let mut inner = pages(app);
@@ -530,6 +541,7 @@ fn tell_fit(
     };
     let Some(call) = call else { return Ok(None) };
     let (method, params) = call.devtools();
+    let failed = call.clone();
     let (tx, rx) = oneshot::channel::<hive_platform::Called>();
     if let Err(e) = by_controller(
         webview,
@@ -539,10 +551,10 @@ fn tell_fit(
             done: tx,
         },
     ) {
-        pages(app).fits.unsent(&label);
+        pages(app).fits.unsent(&label, &failed);
         return Err(e);
     }
-    Ok(Some(rx))
+    Ok(Some((rx, failed)))
 }
 
 /// `tell_fit` as a page is made, placed or put out of view. A failure is said on stderr and not
@@ -551,7 +563,7 @@ fn fit(app: &AppHandle, webview: &Webview) {
     let label = webview.label().to_owned();
     match tell_fit(app, webview) {
         Ok(None) => {}
-        Ok(Some(rx)) => {
+        Ok(Some((rx, call))) => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 let failed = match rx.await {
@@ -559,7 +571,7 @@ fn fit(app: &AppHandle, webview: &Webview) {
                     Ok(Err(e)) => e,
                     Err(_) => "the page went away".to_owned(),
                 };
-                pages(&app).fits.unsent(&label);
+                pages(&app).fits.unsent(&label, &call);
                 eprintln!("hive: a preview page's size was not set: {failed}");
             });
         }
@@ -570,7 +582,7 @@ fn fit(app: &AppHandle, webview: &Webview) {
 /// `tell_fit` for a session's or the user's change of a page's size, waited for: answers why it
 /// failed, which the page is then put back from (review finding 4).
 async fn told_fit(app: &AppHandle, webview: &Webview) -> Result<(), String> {
-    let Some(rx) = tell_fit(app, webview)? else {
+    let Some((rx, call)) = tell_fit(app, webview)? else {
         return Ok(());
     };
     let failed = match tokio::time::timeout(CAPTURE_WAIT, rx).await {
@@ -579,7 +591,7 @@ async fn told_fit(app: &AppHandle, webview: &Webview) -> Result<(), String> {
         Ok(Err(_)) => "the page went away".to_owned(),
         Err(_) => "WebView2 did not answer in 10 s".to_owned(),
     };
-    pages(app).fits.unsent(webview.label());
+    pages(app).fits.unsent(webview.label(), &call);
     Err(failed)
 }
 
@@ -590,13 +602,39 @@ pub async fn preview_viewport_reset(
     project: String,
     tab: u32,
 ) -> Result<(), String> {
-    set_viewport(&app, &project, tab, None);
-    if let Some(webview) = page(&app, &project, tab) {
-        told_fit(&app, &webview)
+    match page(&app, &project, tab) {
+        Some(webview) => set_fit(&app, &project, tab, &webview, None)
             .await
-            .map_err(|e| format!("the page size was not reset: {e}"))?;
+            .map_err(|e| format!("The page size was not reset, and the page keeps it: {e}")),
+        None => {
+            set_viewport(&app, &project, tab, None);
+            Ok(())
+        }
     }
-    Ok(())
+}
+
+/// Sets (or with `None` resets) tab `tab`'s page size and waits for the page to take it. On a
+/// failure the size it had is put back, the UI told, and the page told it again, while the tab
+/// still holds this page; a tab closed during the wait keeps nothing (re-review RR1, RR3).
+async fn set_fit(
+    app: &AppHandle,
+    project: &str,
+    tab: u32,
+    webview: &Webview,
+    size: Option<(u32, u32)>,
+) -> Result<(), String> {
+    let key = (project.to_owned(), tab);
+    let before = pages(app).fits.kept(&key);
+    set_viewport(app, project, tab, size);
+    let Err(e) = told_fit(app, webview).await else {
+        return Ok(());
+    };
+    let held = pages(app).labels.get(&key).map(String::as_str) == Some(webview.label());
+    if held {
+        set_viewport(app, project, tab, before);
+        fit(app, webview);
+    }
+    Err(e)
 }
 
 /// Where a page is made: at `at` when it shows; when it is made hidden, outside the window at the
@@ -1168,11 +1206,7 @@ async fn tool(
             if let Some(host) = refused_at(webview.url().ok().as_ref(), hosts) {
                 return Err(blocked(&host));
             }
-            let before = pages(app).fits.kept(&(project.to_owned(), tab));
-            set_viewport(app, project, tab, size);
-            if let Err(e) = told_fit(app, &webview).await {
-                set_viewport(app, project, tab, before);
-                fit(app, &webview);
+            if let Err(e) = set_fit(app, project, tab, &webview, size).await {
                 return Ok(Outcome::Error(format!(
                     "The page size was not set, and the page keeps the one it had: {e}"
                 )));
@@ -1538,7 +1572,8 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 
 /// What a screenshot says with its picture (7b.6 review finding 10): the page's size in CSS
 /// pixels, which click and type take from the top left of what shows, the CSS pixels the picture
-/// spans when they differ (`spans`, a page at a size a session asked for), and the picture's own. How
+/// spans when the page was told a size (`spans`, a page at a size a session asked for), and the
+/// picture's own. How
 /// a point read off the picture becomes CSS pixels (a share of its width and height, since the
 /// model may see the picture at another size than WebView2 drew it: re-review RR5) is said once,
 /// in the tool's description, not with every picture (7b.35, sub-phase D).
@@ -1854,10 +1889,11 @@ mod tests {
         );
         assert!(fits.tab_gone(&tab(1)), "a size was kept, so the UI is told");
         assert!(!fits.tab_gone(&tab(1)));
-        // Another tab's size stays.
+        // Another tab's size stays as one with a size closes.
+        fits.keep(tab(1), Some((1440, 900)));
         fits.keep(tab(2), Some((390, 844)));
-        fits.tab_gone(&tab(1));
-        assert!(fits.call(&tab(2), "p3", frame(720.0, 900.0)).is_some());
+        assert!(fits.tab_gone(&tab(1)));
+        assert_eq!(fits.kept(&tab(2)), Some((390, 844)));
     }
 
     /// Review finding 4: a call that failed is not taken as told, so the next placement tries again.
@@ -1866,8 +1902,9 @@ mod tests {
         let mut fits = Fits::default();
         fits.keep(tab(1), Some((1440, 900)));
         let first = fits.call(&tab(1), "p1", frame(720.0, 900.0));
+        fits.framed("p1", frame(720.0, 900.0));
         assert!(first.is_some());
-        fits.unsent("p1");
+        fits.unsent("p1", first.as_ref().unwrap());
         assert_eq!(fits.call(&tab(1), "p1", frame(720.0, 900.0)), first);
         // A reset whose clear failed is cleared again.
         fits.keep(tab(1), None);
@@ -1875,12 +1912,41 @@ mod tests {
             fits.call(&tab(1), "p1", frame(720.0, 900.0)),
             Some(FitCall::Clear)
         );
-        fits.unsent("p1");
+        fits.unsent("p1", &FitCall::Clear);
         assert_eq!(
             fits.call(&tab(1), "p1", frame(720.0, 900.0)),
             Some(FitCall::Clear)
         );
         assert_eq!(fits.call(&tab(1), "p1", frame(720.0, 900.0)), None);
+    }
+
+    /// Re-review RR2: a call's failure that lands after a newer call was told takes back only what
+    /// that call told, never the newer one, so the scale and the span stay right.
+    #[test]
+    fn rr2_a_late_failure_leaves_a_newer_call_told() {
+        let mut fits = Fits::default();
+        fits.keep(tab(1), Some((1440, 900)));
+        fits.framed("p1", frame(720.0, 900.0));
+        let older = fits.call(&tab(1), "p1", frame(720.0, 900.0)).unwrap();
+        fits.framed("p1", frame(1440.0, 900.0));
+        assert!(fits.call(&tab(1), "p1", frame(1440.0, 900.0)).is_some());
+        fits.unsent("p1", &older);
+        assert_eq!(fits.scale("p1"), 1.0);
+        assert_eq!(fits.span("p1"), Some((1440.0, 900.0)));
+        assert_eq!(fits.call(&tab(1), "p1", frame(1440.0, 900.0)), None);
+    }
+
+    /// Re-review RR3: a failure that lands after the page closed leaves nothing behind for it.
+    #[test]
+    fn rr3_a_failure_after_the_page_closed_keeps_nothing() {
+        let mut fits = Fits::default();
+        fits.keep(tab(1), Some((1440, 900)));
+        fits.framed("p1", frame(720.0, 900.0));
+        let told = fits.call(&tab(1), "p1", frame(720.0, 900.0)).unwrap();
+        fits.page_gone(&tab(1), Some("p1"));
+        fits.unsent("p1", &told);
+        fits.unsent("p1", &FitCall::Clear);
+        assert!(fits.sent.is_empty(), "{:?}", fits.sent);
     }
 
     /// 7b.37: the shared browser keeps drawing and running what it cannot see, so a page out of

@@ -67,6 +67,25 @@ describe("the preview's page size", () => {
     expect(fake.calls).toContain(`previewViewportReset ${tab}`);
     expect(within(pane).queryByLabelText("Page size")).toBeNull();
   });
+
+  // Re-review RR1: a reset that failed is said, and the bar keeps the size the page still has.
+  test("a reset that failed says so and keeps the size", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    const project = (useHive.getState().view as { project: string }).project;
+    await act(() => useHive.getState().openPreviewTab(project, "http://localhost:5173/", true));
+    act(() => useHive.getState().setPreviewOpen(true));
+    const pane = await screen.findByRole("region", { name: "Preview" });
+    const tab = useHive.getState().previewTabs[project]!.shown!;
+    act(() => fake.emitPreviewViewport(project, tab, { width: 1440, height: 900 }));
+    fake.previewViewportReset = async () => {
+      throw "The page size was not reset, and the page keeps it: WebView2 did not answer in 10 s";
+    };
+    fireEvent.click(within(pane).getByRole("button", { name: "Reset the page size" }));
+    expect((await within(pane).findByRole("alert")).textContent).toContain("was not reset");
+    expect(within(pane).getByLabelText("Page size").textContent).toBe("1440 x 900");
+  });
 });
 
 // The git pane's refresh left the Tags tab's list as it was: a tag made outside Hive (a terminal,

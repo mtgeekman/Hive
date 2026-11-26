@@ -255,7 +255,7 @@ export function PreviewPane({ project }: { project: string }) {
           <span className="preview-viewport">
             <span className="mono" aria-label="Page size">{`${viewports[tab].width} x ${viewports[tab].height}`}</span>
             <Tip text="A session laid this page out at this size, scaled to fit. Reset to the pane's own size">
-              <button type="button" className="icon-button" aria-label="Reset the page size" onClick={() => void ipc().previewViewportReset(project, tab)}>
+              <button type="button" className="icon-button" aria-label="Reset the page size" onClick={() => void ipc().previewViewportReset(project, tab).catch((e: unknown) => setRefused(String(e)))}>
                 ×
               </button>
             </Tip>

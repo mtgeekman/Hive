@@ -1025,11 +1025,9 @@ mod tests {
         }
     }
 
-    /// 7b.37: viewport takes both sides or neither (a reset), each a whole number in
-    /// VIEWPORT_SIDES, and the tab it acts on.
-    #[test]
     /// Review finding 1 (7b.37): `viewport` acts on the page there, so a page on a host the session
     /// may not act on is refused or asks on a card first, as a screenshot is.
+    #[test]
     fn rf1_a_page_size_is_set_only_where_the_session_may_act() {
         assert!(
             PreviewTool::Viewport {
@@ -1042,6 +1040,8 @@ mod tests {
         assert!(!PreviewTool::ListTabs.acts_on_a_page());
     }
 
+    /// 7b.37: viewport takes both sides or neither (a reset), each a whole number in
+    /// VIEWPORT_SIDES, and the tab it acts on.
     #[test]
     fn viewport_takes_both_sides_or_neither() {
         assert_eq!(
