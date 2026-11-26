@@ -137,9 +137,8 @@ struct Inner {
     next: u64,
     /// Where the pane was last placed: a hidden page is drawn the same size.
     placed: Option<Rect>,
-    /// The page size a session asked for each tab (`viewport`, 7b.37), in CSS pixels, by its
-    /// project and tab id: kept for the run, applied whenever the tab's page is made or placed.
-    viewports: HashMap<(String, u32), (u32, u32)>,
+    /// The page sizes sessions asked for (`viewport`, 7b.37) and what each page was told.
+    fits: Fits,
     /// Each page's loads as the shell asked them, by its label.
     navs: HashMap<String, Nav>,
     /// Each tab's page's title, by its project and tab id, as the page last said it.
@@ -341,11 +340,7 @@ fn make(
 
 /// Keeps (or with `None` forgets) a tab's page size and tells the UI.
 fn set_viewport(app: &AppHandle, project: &str, tab: u32, size: Option<(u32, u32)>) {
-    let key = (project.to_owned(), tab);
-    match size {
-        Some(size) => pages(app).viewports.insert(key, size),
-        None => pages(app).viewports.remove(&key),
-    };
+    pages(app).fits.keep((project.to_owned(), tab), size);
     let _ = app.emit_to(
         MAIN,
         VIEWPORT_EVENT,
@@ -361,6 +356,66 @@ fn viewport_scale(app: &AppHandle, size: Option<(u32, u32)>) -> f64 {
     };
     let pane = pages(app).placed.unwrap_or(HIDDEN_AT);
     fit_scale(pane, width, height)
+}
+
+/// The page sizes sessions asked for (`viewport`, 7b.37), kept apart from the pages so the rules
+/// of when a page is told its size are tested without one.
+#[derive(Default)]
+struct Fits {
+    /// The size each tab's page lays out at, in CSS pixels, by project and tab id.
+    kept: HashMap<(String, u32), (u32, u32)>,
+}
+
+/// What a page is told of its size, through WebView2's DevTools protocol.
+#[derive(Debug, Clone, PartialEq)]
+enum FitCall {
+    /// Lay out at `size`, drawn at `scale`.
+    Set { size: (u32, u32), scale: f64 },
+    /// Lay out at the page's own frame again.
+    Clear,
+}
+
+impl FitCall {
+    /// The DevTools method and its parameters.
+    fn devtools(&self) -> (&'static str, Value) {
+        match self {
+            Self::Set {
+                size: (width, height),
+                scale,
+            } => (
+                "Emulation.setDeviceMetricsOverride",
+                json!({"width": width, "height": height, "deviceScaleFactor": 0, "mobile": false,
+                       "scale": scale}),
+            ),
+            Self::Clear => ("Emulation.clearDeviceMetricsOverride", json!({})),
+        }
+    }
+}
+
+impl Fits {
+    /// Keeps (or with `None` forgets) a tab's page size.
+    fn keep(&mut self, key: (String, u32), size: Option<(u32, u32)>) {
+        match size {
+            Some(size) => self.kept.insert(key, size),
+            None => self.kept.remove(&key),
+        };
+    }
+
+    /// What tells the page `label` of tab `key`, in `frame`, the size kept for it.
+    fn call(&mut self, key: &(String, u32), _label: &str, frame: Rect) -> Option<FitCall> {
+        Some(match self.kept.get(key) {
+            Some(&(width, height)) => FitCall::Set {
+                size: (width, height),
+                scale: fit_scale(frame, width, height),
+            },
+            None => FitCall::Clear,
+        })
+    }
+
+    /// Tab `key`'s page, `label`, has closed.
+    fn page_gone(&mut self, key: &(String, u32), _label: Option<&str>) {
+        self.kept.remove(key);
+    }
 }
 
 /// What scale shows a page `width` x `height` inside `pane`, at most 1.
@@ -386,18 +441,12 @@ fn viewport_said(size: Option<(u32, u32)>, scale: f64) -> String {
 /// has none (`Emulation.setDeviceMetricsOverride`, its `scale` the fit), through WebView2's
 /// DevTools protocol. A failure is said, never silent: the page keeps the size it had.
 fn apply_viewport(app: &AppHandle, project: &str, tab: u32, webview: &Webview) {
-    let size = pages(app)
-        .viewports
-        .get(&(project.to_owned(), tab))
-        .copied();
-    let (method, params) = match size {
-        Some((width, height)) => (
-            "Emulation.setDeviceMetricsOverride",
-            json!({"width": width, "height": height, "deviceScaleFactor": 0, "mobile": false,
-                   "scale": viewport_scale(app, size)}),
-        ),
-        None => ("Emulation.clearDeviceMetricsOverride", json!({})),
-    };
+    let frame = pages(app).placed.unwrap_or(HIDDEN_AT);
+    let call = pages(app)
+        .fits
+        .call(&(project.to_owned(), tab), webview.label(), frame);
+    let Some(call) = call else { return };
+    let (method, params) = call.devtools();
     let (tx, rx) = oneshot::channel::<hive_platform::Called>();
     if let Err(e) = by_controller(
         webview,
@@ -617,8 +666,10 @@ pub async fn preview_hide(app: AppHandle, project: String) -> Result<(), String>
 /// Closes a tab's page, if it has one, and forgets its loads.
 fn close_page(app: &AppHandle, project: &str, tab: u32) -> Result<(), String> {
     pages(app).titles.remove(&(project.to_owned(), tab));
-    pages(app).viewports.remove(&(project.to_owned(), tab));
     let label = pages(app).labels.remove(&(project.to_owned(), tab));
+    pages(app)
+        .fits
+        .page_gone(&(project.to_owned(), tab), label.as_deref());
     let Some(label) = label else { return Ok(()) };
     pages(app).navs.remove(&label);
     match app.get_webview(&label) {
