@@ -77,7 +77,7 @@ import {
   type ElicitReply,
 } from "./generated/core";
 import { openItems } from "./tasks/lists";
-import { holders, isChat } from "./chats";
+import { holders, isChat, isChatSession } from "./chats";
 import { type FocusSet, setKey } from "./focus/sets";
 import { periodStarts } from "./chrome/spendLimits";
 import { goalNotice } from "./chrome/usageGoal";
@@ -757,7 +757,8 @@ export type HiveStore = {
   chooseProjectFolder(): Promise<void>;
   /**
    * Points new chats at `folder`, one that exists, or back at the default with `null` (7b.40):
-   * core's reason when it refuses, else `null`.
+   * what core said went wrong, else `null`. Core may hold a folder it could not save, so the
+   * overview and settings are read again either way: they say where chats start.
    */
   setChatFolder(folder: string | null): Promise<string | null>;
   /** The folder picker, then `setChatFolder`: its reason, or `null` once set or when cancelled. */
@@ -3546,6 +3547,11 @@ export const useHive = create<HiveStore>()((set, get) => {
       const cwd = cwdOf(from);
       if (project === null || cwd === null) {
         set({ error: "Hive does not know this session's folder, so it cannot start another there." });
+        return false;
+      }
+      // A chat stays on Claude (7b.40 re-review RR1): no new chat is started for a Codex model.
+      if (codexOf(model) !== null && isChatSession(get().overview, get().drafts, from)) {
+        set({ error: "A chat runs on Claude. Start a session in a project to use Codex." });
         return false;
       }
       const id = get().newSession(project, cwd);

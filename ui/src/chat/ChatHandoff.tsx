@@ -4,7 +4,7 @@
 // as the notes panel saves). Both pick the project in one picker. Hive sends nothing itself.
 
 import { useMemo, useState } from "react";
-import { holders, isChat } from "../chats";
+import { holders, isChatSession } from "../chats";
 import type { Item } from "../generated/core";
 import { useHive } from "../store";
 import { prefill } from "./Composer";
@@ -18,18 +18,9 @@ export function replyText(item: Item): string {
     .join("\n\n");
 }
 
-/** Whether `session` is a chat's: listed under a chat folder, or a new one started there. */
-function useIsChatSession(session: string): boolean {
-  return useHive((s) => {
-    const draft = s.drafts[session];
-    if (draft) return isChat(s.overview, draft.project);
-    return holders(s.overview).some((h) => h.chat && h.sessions.some((one) => one.id === session));
-  });
-}
-
 /** A chat reply's menu: Start in project and Save to project notes. Nothing for a project's reply. */
 export function ReplyMenu({ session, item }: { session: string; item: Item }) {
-  const chat = useIsChatSession(session);
+  const chat = useHive((s) => isChatSession(s.overview, s.drafts, session));
   const open = useHive((s) => s.openChatHandoff);
   const [shown, setShown] = useState(false);
   const text = replyText(item);

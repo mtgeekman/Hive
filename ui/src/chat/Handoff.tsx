@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from "react";
 import type { Item, LiveState, LocalServer, ModelChoice } from "../generated/core";
+import { isChatSession } from "../chats";
 import { useHive } from "../store";
 import { codexChoice, isHandoffPrompt, localChoice } from "./live";
 
@@ -91,7 +92,9 @@ function Dialog({
   const catalog = useHive((s) => s.claudeCatalog);
   const claude = models ?? (catalog !== null && !("failed" in catalog) ? catalog : undefined);
   const codexRead = useHive((s) => s.codexModels);
-  const codexModels = codexRead !== null && !("failed" in codexRead) ? codexRead.models : NO_CODEX;
+  // A chat stays on Claude (7b.40 re-review RR1): its handoff lists no Codex model.
+  const chat = useHive((s) => isChatSession(s.overview, s.drafts, from));
+  const codexModels = !chat && codexRead !== null && !("failed" in codexRead) ? codexRead.models : NO_CODEX;
   const loadCodexModels = useHive((s) => s.loadCodexModels);
   const loadClaudeModels = useHive((s) => s.loadClaudeModels);
   useEffect(() => {

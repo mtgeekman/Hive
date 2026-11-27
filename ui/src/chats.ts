@@ -43,6 +43,13 @@ export function isChat(overview: Overview | null | undefined, key: string): bool
   return samePath(key, overview.chat.folder) || overview.chat.folders.some((f) => f.key === key || (f.path !== null && samePath(f.path, key)));
 }
 
+/** Whether `session` is a chat's: listed under a chat folder, or a new one started in one. */
+export function isChatSession(overview: Overview | null | undefined, drafts: Record<string, { project: string }>, session: string): boolean {
+  const draft = drafts[session];
+  if (draft) return isChat(overview, draft.project);
+  return holders(overview).some((h) => h.chat && h.sessions.some((one) => one.id === session));
+}
+
 /** Every chat folder's sessions, newest first. */
 export function chatSessions(overview: Overview | null | undefined): SessionSummary[] {
   if (!overview) return [];

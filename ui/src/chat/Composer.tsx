@@ -38,7 +38,7 @@ import { ComposerGrip } from "./ComposerGrip";
 import { MessageJumps } from "./Jumps";
 import { listEdit, type ListEdit } from "./lists";
 import { onWay } from "./live";
-import { holders } from "../chats";
+import { holders, isChatSession } from "../chats";
 import { tokens } from "./format";
 import {
   canSend,
@@ -541,7 +541,9 @@ export function Composer({ session }: { session: string }) {
   const models = live?.info?.models ?? (catalog !== null && !("failed" in catalog) ? catalog : NO_MODELS);
   // Codex's list as read, or none: not read yet, or Codex could not list it.
   const listed = codexRead !== null && !("failed" in codexRead) ? codexRead : null;
-  const codexModels = listed?.models ?? NO_CODEX;
+  // A chat stays on Claude (7b.40 re-review RR2): its picker lists no Codex model.
+  const chat = useHive((s) => isChatSession(s.overview, s.drafts, session));
+  const codexModels = chat ? NO_CODEX : (listed?.models ?? NO_CODEX);
   // A new session picks Claude, a local server or Codex; one started stays on its own (item 259,
   // and 7b.29 for Codex).
   const fresh = draft?.start.kind === "new";

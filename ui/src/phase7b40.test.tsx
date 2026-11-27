@@ -282,6 +282,38 @@ describe("7b.40 review", () => {
     expect(useHive.getState().settings?.chatFolder).toBe("D:\\chats");
   });
 
+  test("RR1: Continue on another model from a chat refuses a Codex model and starts nothing", async () => {
+    withChats();
+    render(<App />);
+    await findTile("cinder");
+    act(() => useHive.getState().openSession(CHAT_DEFAULT, "chat-new"));
+    await screen.findByRole("heading", { name: "Chat" });
+    const drafts = Object.keys(useHive.getState().drafts).length;
+    fake.calls.length = 0;
+    const went = await act(() => useHive.getState().continueOn("chat-new", "The plan so far", "codex:gpt-5"));
+    expect(went).toBe(false);
+    expect(Object.keys(useHive.getState().drafts).length).toBe(drafts);
+    expect(fake.calls.some((c) => c.startsWith("send "))).toBe(false);
+    expect(useHive.getState().error).toContain("A chat runs on Claude");
+  });
+
+  test("RR2: a chat's model picker lists no Codex model; a project's does", async () => {
+    render(<App />);
+    await findTile("cinder");
+    act(() => {
+      useHive.getState().newChat();
+    });
+    await act(async () => {
+      fireEvent.focus(await screen.findByRole("textbox", { name: "Message" }));
+    });
+    await waitFor(() => expect(useHive.getState().codexModels).not.toBeNull());
+    expect(screen.getByRole("combobox", { name: "Model" }).querySelector("optgroup[label=Codex]")).toBeNull();
+    act(() => {
+      useHive.getState().newSession("E:\\dev\\cinder", "E:\\dev\\cinder");
+    });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" }).querySelector("optgroup[label=Codex]")).not.toBeNull());
+  });
+
   test("5: a chat of an earlier folder opens under that folder's key", async () => {
     withChats();
     render(<App />);
