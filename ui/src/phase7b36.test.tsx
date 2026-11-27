@@ -257,6 +257,12 @@ describe("Accept & Save", () => {
   const skill: Proposed = { kind: "skill", file: { scope: "global", skill: "style", path: "SKILL.md" }, whole: true, what: "the whole of", before: "a", after: "b", start: 0 };
   const agent: Proposed = { kind: "agent", file: { scope: "project", name: "reviewer" }, new: true, before: "", after: "Review it.\n" };
   const cardOf = async () => (await screen.findAllByRole("button", { name: "Decline" }))[0]!.closest("section")!;
+  // Declines a card and waits for it to go. The wait is 5 s, not testing-library's 1 s: MiniServer's
+  // check:windows runs these about three times slower than a desktop, and 1 s ran out there.
+  const decline = async (card: HTMLElement) => {
+    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0), { timeout: 5_000 });
+  };
 
   test("a CLAUDE.md's card has Decline, Accept and Accept & Save; Accept & Save writes and opens no editor", async () => {
     const session = await openChat();
@@ -277,8 +283,7 @@ describe("Accept & Save", () => {
       act(() => void fake.live.propose(session, ATLAS, change));
       const card = await cardOf();
       expect(within(card).getByRole("button", { name: "Accept & Save" })).toBeTruthy();
-      fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
-      await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+      await decline(card);
     }
     act(() => void fake.live.propose(session, ATLAS, { kind: "notes", before: "", after: "# Notes" }));
     const card = await cardOf();
@@ -299,32 +304,34 @@ describe("Accept & Save", () => {
 
   // Review finding 1: the global file is every project's, so another project's unsaved text in
   // that editor turns Accept & Save off for a change to it; for this project's file it does not.
+  // Three tests, one per editor, so each fits the 15 s limit on MiniServer (7b.37's pipelines).
   test("another project's unsaved text turns it off for a global file only", async () => {
     const session = await openChat();
     act(() => useHive.getState().setClaudeMdHeld("E:\\dev\\cinder", true));
     act(() => void fake.live.propose(session, ATLAS, { ...claudeMd, file: "global" }));
     let card = await cardOf();
     expect(within(card).queryByRole("button", { name: "Accept & Save" })).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
-    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+    await decline(card);
     act(() => void fake.live.propose(session, ATLAS, claudeMd));
     card = await cardOf();
     expect(within(card).getByRole("button", { name: "Accept & Save" })).toBeTruthy();
-    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
-    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
-    // A global skill and a global agent alike; a project's own is that project's alone.
+  });
+
+  test("another project's unsaved text in the skills editor turns it off for a global skill", async () => {
+    const session = await openChat();
     act(() => useHive.getState().setSkillsHeld("E:\\dev\\cinder", true));
     act(() => void fake.live.propose(session, ATLAS, skill));
-    card = await cardOf();
+    const card = await cardOf();
     expect(within(card).queryByRole("button", { name: "Accept & Save" })).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
-    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+  });
+
+  test("another project's unsaved text in the agents editor turns it off for a global agent only", async () => {
+    const session = await openChat();
     act(() => useHive.getState().setAgentsHeld("E:\\dev\\cinder", true));
     act(() => void fake.live.propose(session, ATLAS, { ...agent, file: { scope: "global", name: "reviewer" } }));
-    card = await cardOf();
+    let card = await cardOf();
     expect(within(card).queryByRole("button", { name: "Accept & Save" })).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
-    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+    await decline(card);
     act(() => void fake.live.propose(session, ATLAS, agent));
     card = await cardOf();
     expect(within(card).getByRole("button", { name: "Accept & Save" })).toBeTruthy();
@@ -336,8 +343,7 @@ describe("Accept & Save", () => {
     act(() => void fake.live.propose(session, ATLAS, claudeMd));
     let card = await cardOf();
     expect(card.textContent).toContain("Accept & Save writes the file now.");
-    fireEvent.click(within(card).getByRole("button", { name: "Decline" }));
-    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Decline" })).toHaveLength(0));
+    await decline(card);
     act(() => useHive.getState().setClaudeMdHeld(ATLAS, true));
     act(() => void fake.live.propose(session, ATLAS, claudeMd));
     card = await cardOf();
