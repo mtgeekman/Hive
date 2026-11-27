@@ -3,6 +3,27 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.17.1 (2026-11-27)
+
+Hive 0.17.1 lets a session use the preview while you look at something else, lets it lay a page out at the size it needs to check, and runs on Claude Code 2.1.332. It is 0.17.0 built again: 0.17.0's Windows build stopped on two tests, and no release was made from it.
+
+- **The preview works out of view**: a session's preview tools (a screenshot, a page read, a click or typing) work while another side pane is up, the preview is closed, you are in another project or view, or Hive is minimized
+- **A page size for a session's checks**: a session can ask for a page laid out at a width and height, a phone's or a large screen's, and the page is scaled to fit inside the pane, which keeps its size and your divider where you left it. The pane's bar shows the size, and its × puts the page back to the pane's own. A screenshot of a scaled page says how its picture meets the page, so a session's clicks land
+- **Claude Code 2.1.332** is a tested version, and Hive reads the new lines it writes
+- **Agents Hive starts on your servers or Codex** leave Active agents once they have been done longer than Agents stay, as subagents do
+- **The git pane's refresh** reads the Tags tab's list again, and a tag read that failed once no longer hides the list
+- **Two tests made to fit the Windows build machine**, whose speed stopped 0.17.0's build; Hive itself is the same as 0.17.0
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings, notes and task lists are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, and Codex sessions need OpenAI's Codex CLI, installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325 and 2.1.332, and shows a banner on any other version. It is tested on Codex 0.167.2 and 0.169.0.
+
 ## 0.17.0 (2026-11-26)
 
 Hive 0.17.0 lets a session use the preview while you look at something else, lets it lay a page out at the size it needs to check, and runs on Claude Code 2.1.332.
