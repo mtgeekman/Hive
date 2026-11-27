@@ -550,7 +550,8 @@ export function Composer({ session }: { session: string }) {
   // Read when a new session's or a Codex session's box or picker takes the focus, as a Claude
   // session's process is warmed then: never only because a view showed.
   const wantCodex = () => {
-    if (fresh || codex) loadCodexModels();
+    // A chat lists no Codex model, so it reads none (7b.40 third round).
+    if ((fresh && !chat) || codex) loadCodexModels();
   };
   const server = sessionServer(servers, fresh, choices?.local ?? null, live?.local ?? recordedServer, live?.model ?? facts?.model ?? placedModel);
   // A Codex session's model: the one chosen, else the one it runs or last ran on, else Codex's
@@ -769,7 +770,7 @@ export function Composer({ session }: { session: string }) {
                 e.target.value = "";
               }}
             />
-            <Tip text={codexRead !== null && "failed" in codexRead && (fresh || codex) ? `The model for this session. Codex's models are not listed: ${codexRead.failed}` : "The model for this session"}>
+            <Tip text={codexRead !== null && "failed" in codexRead && ((fresh && !chat) || codex) ? `The model for this session. Codex's models are not listed: ${codexRead.failed}` : "The model for this session"}>
               <select
                 aria-label="Model"
                 className="composer-select"

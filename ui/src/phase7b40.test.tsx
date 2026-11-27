@@ -305,11 +305,16 @@ describe("7b.40 review", () => {
     });
     await act(async () => {
       fireEvent.focus(await screen.findByRole("textbox", { name: "Message" }));
+      fireEvent.focus(screen.getByRole("combobox", { name: "Model" }));
     });
-    await waitFor(() => expect(useHive.getState().codexModels).not.toBeNull());
     expect(screen.getByRole("combobox", { name: "Model" }).querySelector("optgroup[label=Codex]")).toBeNull();
+    // A chat reads no Codex model, so a failed read never speaks over its picker (third round).
+    expect(fake.calls).not.toContain("codexModels");
     act(() => {
       useHive.getState().newSession("E:\\dev\\cinder", "E:\\dev\\cinder");
+    });
+    await act(async () => {
+      fireEvent.focus(await screen.findByRole("textbox", { name: "Message" }));
     });
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" }).querySelector("optgroup[label=Codex]")).not.toBeNull());
   });
