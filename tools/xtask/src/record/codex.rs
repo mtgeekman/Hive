@@ -83,7 +83,7 @@ pub fn run(args: &Args) -> Result<(), String> {
             .collect();
         let ours = mcp_servers(&config);
         let started = Instant::now();
-        let mut recorded = record(&args.program, &args.sandbox, steps, &config)?;
+        let mut recorded = record(&args.program, &args.sandbox, steps, &app_server(&config))?;
         let mut text = String::new();
         for row in &recorded.rows {
             let line = scrub_text(
@@ -196,7 +196,7 @@ fn version(program: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{program} --version printed no version: {text}"))
 }
 
-fn probes(dir: &Path, only: Option<&[String]>) -> Result<Vec<String>, String> {
+pub(super) fn probes(dir: &Path, only: Option<&[String]>) -> Result<Vec<String>, String> {
     let mut found: Vec<String> = fs::read_dir(dir)
         .map_err(|e| format!("cannot list {}: {e}", dir.display()))?
         .filter_map(|e| e.ok())
@@ -219,7 +219,7 @@ fn probes(dir: &Path, only: Option<&[String]>) -> Result<Vec<String>, String> {
     Ok(found)
 }
 
-fn read_json(path: &Path) -> Result<Value, String> {
+pub(super) fn read_json(path: &Path) -> Result<Value, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("{} is not JSON: {e}", path.display()))
@@ -232,7 +232,7 @@ fn identity(program: &str, sandbox: &Path) -> Result<Identity, String> {
         json!({"kind": "notify", "method": "initialized"}),
         json!({"method": "account/read", "params": {}, "keep": {"email": "result.account.email", "accountId": "result.workspaceRouting.chatgptAccountId"}}),
     ];
-    let asked = record(program, sandbox, &steps, &[])?;
+    let asked = record(program, sandbox, &steps, &app_server(&[]))?;
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .map_err(|_| "neither USERPROFILE nor HOME is set".to_owned())?;
@@ -310,10 +310,21 @@ fn mcp_servers(config: &[String]) -> Vec<String> {
     names
 }
 
-struct Recorded {
-    rows: Vec<Value>,
-    kept: BTreeMap<String, Value>,
-    problems: Vec<String>,
+/// `codex app-server`'s arguments: each `config` as a `-c` flag, then the subcommand.
+fn app_server(config: &[String]) -> Vec<String> {
+    let mut args = Vec::new();
+    for c in config {
+        args.push("-c".to_owned());
+        args.push(c.clone());
+    }
+    args.push("app-server".to_owned());
+    args
+}
+
+pub(super) struct Recorded {
+    pub(super) rows: Vec<Value>,
+    pub(super) kept: BTreeMap<String, Value>,
+    pub(super) problems: Vec<String>,
     /// Every rollout file a thread of the run named (`thread.path`), in the order first seen.
     rollouts: Vec<String>,
 }
@@ -323,7 +334,7 @@ enum Out {
     End,
 }
 
-/// One running `codex app-server`.
+/// One running JSON-RPC server (`codex app-server`, or `agy acp` for record-agy).
 struct Proc {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
@@ -331,19 +342,15 @@ struct Proc {
     errors: std::thread::JoinHandle<Vec<String>>,
 }
 
-fn spawn(program: &str, cwd: &Path, config: &[String]) -> Result<Proc, String> {
-    let mut command = Command::new(program);
-    for c in config {
-        command.arg("-c").arg(c);
-    }
-    let mut child = command
-        .arg("app-server")
+fn spawn(program: &str, cwd: &Path, args: &[String]) -> Result<Proc, String> {
+    let mut child = Command::new(program)
+        .args(args)
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("cannot start {program} app-server: {e}"))?;
+        .map_err(|e| format!("cannot start {program} {}: {e}", args.join(" ")))?;
     let stdin = child.stdin.take().expect("piped");
     let stdout = child.stdout.take().expect("piped");
     let stderr = child.stderr.take().expect("piped");
@@ -386,7 +393,7 @@ fn finish(proc: Proc, problems: &mut Vec<String>) -> Vec<String> {
             Ok(Some(_)) => break,
             _ if Instant::now() >= wait_until => {
                 let _ = child.kill();
-                problems.push("the app-server did not exit on its closed stdin".into());
+                problems.push("the server did not exit on its closed stdin".into());
                 break;
             }
             _ => std::thread::sleep(Duration::from_millis(100)),
@@ -397,15 +404,28 @@ fn finish(proc: Proc, problems: &mut Vec<String>) -> Vec<String> {
         tail.push(line);
     }
     for line in errors.join().unwrap_or_default() {
-        eprintln!("codex: {line}");
+        eprintln!("server: {line}");
     }
     tail
 }
 
 /// The answer to a server request: the probe's answer for its method, where an answer of
 /// `"firstOption"` (the question card, whose question ids are the model's) picks each question's
-/// first option.
+/// first option, and `{"pickKind": <kind>}` picks the permission option of that kind (ACP's
+/// `session/request_permission`, whose option ids are the agent's: 7b.38).
 fn answer_for(answers: &BTreeMap<String, Value>, method: &str, params: &Value) -> Value {
+    if let Some(kind) = answers.get(method).and_then(|a| a["pickKind"].as_str()) {
+        let picked = params["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|o| o["kind"] == kind)
+            .and_then(|o| o["optionId"].as_str());
+        return match picked {
+            Some(id) => json!({"outcome": {"outcome": "selected", "optionId": id}}),
+            None => json!({"outcome": {"outcome": "cancelled"}}),
+        };
+    }
     match answers.get(method) {
         Some(Value::String(s)) if s == "firstOption" => {
             let mut chosen = serde_json::Map::new();
@@ -491,16 +511,19 @@ fn rollout_of(found: &str) -> Option<PathBuf> {
     None
 }
 
-/// Runs `codex app-server` through `steps`, every line both ways kept. A `restart` step ends
-/// the process and starts another (a thread resumed in a new process, as Hive resumes one); the
-/// rows before it are a setup and are not kept.
-fn record(
+/// Runs `program` with `args` (a JSON-RPC server on stdio) through `steps`, every line both ways
+/// kept. A `restart` step ends the process and starts another (a thread resumed in a new process,
+/// as Hive resumes one); the rows before it are a setup and are not kept. A `send` step sends a
+/// request without waiting for its answer, keeping its id under its `as`; a `reply` step waits for
+/// the answer to the request kept under its `of` (ACP's `session/prompt` answers only as its turn
+/// ends, so a cancel goes between the two: 7b.38).
+pub(super) fn record(
     program: &str,
     cwd: &Path,
     steps: &[Value],
-    config: &[String],
+    args: &[String],
 ) -> Result<Recorded, String> {
-    let mut proc = spawn(program, cwd, config)?;
+    let mut proc = spawn(program, cwd, args)?;
     let start = Instant::now();
     let mut rows = Vec::new();
     let mut kept = BTreeMap::new();
@@ -526,14 +549,28 @@ fn record(
                 let _ = finish(proc, &mut problems);
                 rows.clear();
                 next_id = 0;
-                proc = spawn(program, cwd, config)?;
+                proc = spawn(program, cwd, args)?;
             }
-            "notify" => send(
-                json!({"jsonrpc": "2.0", "method": step["method"]}),
-                &mut rows,
-                stdin,
-            )?,
-            "request" | "turn" | "wait" => {
+            "notify" => {
+                let mut msg = json!({"jsonrpc": "2.0", "method": step["method"]});
+                if step.get("params").is_some() {
+                    msg["params"] = fill(&step["params"], &kept);
+                }
+                send(msg, &mut rows, stdin)?
+            }
+            "send" => {
+                next_id += 1;
+                let params = fill(&step["params"], &kept);
+                send(
+                    json!({"jsonrpc": "2.0", "id": next_id, "method": step["method"], "params": params}),
+                    &mut rows,
+                    stdin,
+                )?;
+                if let Some(name) = step["as"].as_str() {
+                    kept.insert(name.to_owned(), json!(next_id));
+                }
+            }
+            "request" | "turn" | "wait" | "reply" => {
                 let wanted = if kind == "request" {
                     next_id += 1;
                     let params = fill(&step["params"], &kept);
@@ -543,6 +580,13 @@ fn record(
                         stdin,
                     )?;
                     Some(next_id)
+                } else if kind == "reply" {
+                    let of = step["of"].as_str().unwrap_or_default();
+                    Some(
+                        kept.get(of)
+                            .and_then(Value::as_u64)
+                            .ok_or_else(|| format!("a reply step names no request sent as {of}"))?,
+                    )
                 } else {
                     None
                 };
@@ -558,7 +602,7 @@ fn record(
                     let line = match proc.inbox.recv_timeout(left) {
                         Ok(Out::Line(line)) => line,
                         Ok(Out::End) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            break Err("the app-server ended".to_owned());
+                            break Err("the server ended".to_owned());
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             break Err(format!("no answer in {} s", timeout.as_secs()));
@@ -590,7 +634,12 @@ fn record(
                         {
                             break Ok(msg);
                         }
-                        None if kind == "wait" && msg["method"] == step["method"] => break Ok(msg),
+                        None if kind == "wait"
+                            && msg["method"] == step["method"]
+                            && matches(&msg, &step["match"]) =>
+                        {
+                            break Ok(msg);
+                        }
                         _ => {}
                     }
                 };
@@ -612,7 +661,10 @@ fn record(
                     Err(why) => {
                         problems.push(format!(
                             "{}: {why}",
-                            step["method"].as_str().unwrap_or(kind)
+                            step["method"]
+                                .as_str()
+                                .or(step["of"].as_str())
+                                .unwrap_or(kind)
                         ));
                         break;
                     }
@@ -631,6 +683,21 @@ fn record(
         kept,
         problems,
         rollouts,
+    })
+}
+
+/// Whether `msg` holds each of `wanted`'s values at its dotted path (a `wait` step's `match`, as
+/// `{"params.update.sessionUpdate": "agent_message_chunk"}`: ACP sends every update as one
+/// method, 7b.38). No `match` matches everything.
+fn matches(msg: &Value, wanted: &Value) -> bool {
+    wanted.as_object().is_none_or(|m| {
+        m.iter().all(|(path, want)| {
+            let mut v = msg;
+            for part in path.split('.') {
+                v = &v[part];
+            }
+            v == want
+        })
     })
 }
 
@@ -715,6 +782,55 @@ mod tests {
             json!({}),
             "a method without an answer gets an empty one"
         );
+    }
+
+    /// 7b.38: ACP's permission request is answered with the option of the kind the probe names, or
+    /// cancelled when it offers none.
+    #[test]
+    fn a_permission_is_answered_with_the_option_of_its_kind() {
+        let answers = BTreeMap::from([(
+            "session/request_permission".to_owned(),
+            json!({"pickKind": "reject_once"}),
+        )]);
+        let params = json!({"options": [
+            {"optionId": "a1", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "r1", "name": "Reject", "kind": "reject_once"}
+        ]});
+        assert_eq!(
+            answer_for(&answers, "session/request_permission", &params),
+            json!({"outcome": {"outcome": "selected", "optionId": "r1"}})
+        );
+        assert_eq!(
+            answer_for(
+                &answers,
+                "session/request_permission",
+                &json!({"options": []})
+            ),
+            json!({"outcome": {"outcome": "cancelled"}})
+        );
+    }
+
+    #[test]
+    fn a_wait_matches_the_values_it_names() {
+        let msg = json!({"method": "session/update", "params": {"update": {"sessionUpdate": "agent_message_chunk"}}});
+        assert!(matches(&msg, &Value::Null));
+        assert!(matches(
+            &msg,
+            &json!({"params.update.sessionUpdate": "agent_message_chunk"})
+        ));
+        assert!(!matches(
+            &msg,
+            &json!({"params.update.sessionUpdate": "usage_update"})
+        ));
+    }
+
+    #[test]
+    fn codex_gets_its_config_as_flags_before_the_subcommand() {
+        assert_eq!(
+            app_server(&["model=\"x\"".to_owned()]),
+            ["-c", "model=\"x\"", "app-server"]
+        );
+        assert_eq!(app_server(&[]), ["app-server"]);
     }
 
     #[test]

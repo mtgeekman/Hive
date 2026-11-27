@@ -1,0 +1,69 @@
+{
+  "description": "agy 1.5.18 over ACP, Default mode: the same command's permission rejected once; what the tool call and the reply say then.",
+  "steps": [
+    {
+      "kind": "answers",
+      "answers": {
+        "session/request_permission": {
+          "pickKind": "reject_once"
+        }
+      }
+    },
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "hive-recorder",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$cwd",
+        "mcpServers": []
+      },
+      "keep": {
+        "session": "result.sessionId"
+      }
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "$session",
+        "configId": "model",
+        "value": "gemini-3.8-flash"
+      }
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "$session",
+        "configId": "thought_level",
+        "value": "low"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "$session",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Run the shell command `echo hive` in the terminal and tell me what it printed. Use your command tool; do not answer from memory."
+          }
+        ]
+      },
+      "timeout": 240
+    }
+  ]
+}

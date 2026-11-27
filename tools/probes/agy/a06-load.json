@@ -1,0 +1,103 @@
+{
+  "description": "agy 1.5.18 over ACP: resuming a session in a new process, as Hive resumes one. A setup process starts a session and runs one prompt (not kept); a second loads it (session/load, which replays its history as updates) and asks about the first.",
+  "steps": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "hive-recorder",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$cwd",
+        "mcpServers": []
+      },
+      "keep": {
+        "session": "result.sessionId"
+      }
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "$session",
+        "configId": "model",
+        "value": "gemini-3.8-flash"
+      }
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "$session",
+        "configId": "thought_level",
+        "value": "low"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "$session",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Remember the word heather. Reply with ok."
+          }
+        ]
+      },
+      "timeout": 240
+    },
+    {
+      "kind": "restart"
+    },
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "hive-recorder",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "method": "session/load",
+      "params": {
+        "sessionId": "$session",
+        "cwd": "$cwd",
+        "mcpServers": []
+      },
+      "timeout": 120
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "$session",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Which word did I ask you to remember? Reply with just the word."
+          }
+        ]
+      },
+      "timeout": 240
+    }
+  ]
+}

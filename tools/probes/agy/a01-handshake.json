@@ -1,0 +1,6 @@
+{
+  "description": "agy 1.5.18 over ACP: the handshake only (initialize), no session and no prompt. Its capabilities and sign-in methods.",
+  "steps": [
+    {"method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": {"name": "hive-recorder", "version": "0"}}}
+  ]
+}

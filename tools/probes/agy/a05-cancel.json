@@ -1,0 +1,90 @@
+{
+  "description": "agy 1.5.18 over ACP: Stop. A long answer written in the reply (no tools; a permission, should one come, is rejected) is cancelled with the session/cancel notification once its text streams; session/prompt then answers with its stop reason.",
+  "steps": [
+    {
+      "kind": "answers",
+      "answers": {
+        "session/request_permission": {
+          "pickKind": "reject_once"
+        }
+      }
+    },
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "hive-recorder",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$cwd",
+        "mcpServers": []
+      },
+      "keep": {
+        "session": "result.sessionId"
+      }
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "$session",
+        "configId": "model",
+        "value": "gemini-3.8-flash"
+      }
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "$session",
+        "configId": "thought_level",
+        "value": "low"
+      }
+    },
+    {
+      "kind": "send",
+      "method": "session/prompt",
+      "as": "prompt",
+      "params": {
+        "sessionId": "$session",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Do not use any tools. In your reply itself, write the numbers from 1 to 400, one per line, with nothing else."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "wait",
+      "method": "session/update",
+      "match": {
+        "params.update.sessionUpdate": "agent_message_chunk"
+      },
+      "timeout": 120
+    },
+    {
+      "kind": "notify",
+      "method": "session/cancel",
+      "params": {
+        "sessionId": "$session"
+      }
+    },
+    {
+      "kind": "reply",
+      "of": "prompt",
+      "timeout": 120
+    }
+  ]
+}

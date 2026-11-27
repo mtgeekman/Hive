@@ -1,0 +1,227 @@
+//! Records `agy acp` probes (Google's Antigravity CLI over the Agent Client Protocol, 7b.38) into
+//! sanitized fixtures under `fixtures/agy-<version>/`, through the step runner the Codex recorder
+//! uses ([`super::codex::record`]). A probe (`tools/probes/agy/*.json`) is a list of steps; ACP's
+//! `session/prompt` answers only as its turn ends, so a probe that cancels a turn `send`s the
+//! prompt, waits for its reply to stream, sends `session/cancel` and then waits for the prompt's
+//! `reply`. `$cwd` in a step's params is the sandbox folder, which ACP wants as an absolute path.
+//! Every `agy` is started with `--disable-telemetry` (the spec's amendment of 2026-11-27).
+//!
+//! Sanitizing: ACP has no call that names the account, so the home folder, the user's name and
+//! the machine's name are scrubbed, and the run fails if any email address survives, as well as
+//! on anything the Codex recorder's leak check finds. Output is staged beside the destination and
+//! swapped in only once it is clean. Each prompt spends the user's Antigravity plan.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+use regex::Regex;
+use serde_json::{Value, json};
+
+use super::codex::{probes, read_json, record};
+use super::sanitize::{Identity, leaks_in, scrub_text};
+
+/// The arguments every recorded `agy` runs with.
+pub const ACP_ARGS: &[&str] = &["acp", "--disable-telemetry"];
+
+pub struct Args {
+    pub repo: PathBuf,
+    pub probes_dir: PathBuf,
+    pub only: Option<Vec<String>>,
+    pub sandbox: PathBuf,
+    pub dest: Option<PathBuf>,
+    pub program: String,
+}
+
+pub fn run(args: &Args) -> Result<(), String> {
+    let version = version(&args.program)?;
+    let dest = args
+        .dest
+        .clone()
+        .unwrap_or_else(|| args.repo.join(format!("fixtures/agy-{version}")));
+    let probes = probes(&args.probes_dir, args.only.as_deref())?;
+    fs::create_dir_all(&args.sandbox)
+        .map_err(|e| format!("cannot make {}: {e}", args.sandbox.display()))?;
+    let sandbox = fs::canonicalize(&args.sandbox)
+        .map_err(|e| format!("cannot resolve {}: {e}", args.sandbox.display()))?;
+    let cwd = plain_path(&sandbox);
+    println!(
+        "record-agy: agy {version}, {} probes, into {}",
+        probes.len(),
+        dest.display()
+    );
+    let id = identity()?;
+    let staging = dest.with_extension("staging");
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(staging.join("stream"))
+        .map_err(|e| format!("cannot make {}: {e}", staging.display()))?;
+    let launch: Vec<String> = ACP_ARGS.iter().map(|a| (*a).to_owned()).collect();
+    let mut index = BTreeMap::new();
+    for probe in &probes {
+        let script = read_json(&args.probes_dir.join(format!("{probe}.json")))?;
+        let steps: Vec<Value> = script["steps"]
+            .as_array()
+            .ok_or_else(|| format!("{probe}.json has no steps"))?
+            .iter()
+            .map(|s| with_cwd(s, &cwd))
+            .collect();
+        let started = Instant::now();
+        let recorded = record(&args.program, &sandbox, &steps, &launch)?;
+        let mut text = String::new();
+        for row in &recorded.rows {
+            text.push_str(&scrub_text(&serde_json::to_string(row).unwrap(), &id));
+            text.push('\n');
+        }
+        let mut leaks = leaks_in(&text, &id);
+        leaks.extend(emails_in(&text));
+        if !leaks.is_empty() {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!(
+                "{probe}: something personal survived the scrub: {}",
+                leaks.join(", ")
+            ));
+        }
+        fs::write(staging.join("stream").join(format!("{probe}.jsonl")), &text)
+            .map_err(|e| format!("cannot write {probe}: {e}"))?;
+        index.insert(
+            probe.clone(),
+            json!({"args": {"main": ACP_ARGS}, "rows": recorded.rows.len(), "problems": recorded.problems}),
+        );
+        println!(
+            "record-agy: {probe}: {} rows in {:.1} s{}",
+            recorded.rows.len(),
+            started.elapsed().as_secs_f32(),
+            if recorded.problems.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", recorded.problems.join("; "))
+            }
+        );
+    }
+    let index = json!({"version": version, "probes": index});
+    fs::write(
+        staging.join("index.json"),
+        format!("{}\n", serde_json::to_string_pretty(&index).unwrap()),
+    )
+    .map_err(|e| format!("cannot write the index: {e}"))?;
+    let aside = dest.with_extension("old");
+    let _ = fs::remove_dir_all(&aside);
+    if dest.exists() {
+        fs::rename(&dest, &aside)
+            .map_err(|e| format!("cannot move {} aside: {e}", dest.display()))?;
+    }
+    fs::rename(&staging, &dest).map_err(|e| format!("cannot put the fixtures in place: {e}"))?;
+    let _ = fs::remove_dir_all(&aside);
+    println!("record-agy: done");
+    Ok(())
+}
+
+/// `agy --version`'s version: its first line, `major.minor.patch`.
+fn version(program: &str) -> Result<String, String> {
+    let out = Command::new(program)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("cannot run {program} --version: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    version_of(&text)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{program} --version printed no version: {text}"))
+}
+
+/// The version on the first line of `agy --version`'s output.
+fn version_of(text: &str) -> Option<&str> {
+    let line = text.lines().next()?.trim();
+    let parts: Vec<&str> = line.split('.').collect();
+    (parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
+    .then_some(line)
+}
+
+/// A path as ACP takes it: absolute, with Windows' verbatim prefix (`\\?\`) taken off.
+fn plain_path(path: &Path) -> String {
+    let s = path.display().to_string();
+    s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s)
+}
+
+/// `step` with each `"$cwd"` string replaced by the sandbox's path.
+fn with_cwd(step: &Value, cwd: &str) -> Value {
+    match step {
+        Value::String(s) if s == "$cwd" => json!(cwd),
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, v)| (k.clone(), with_cwd(v, cwd)))
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(|v| with_cwd(v, cwd)).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Who is to be scrubbed: the home folder, the user's name and the machine's.
+fn identity() -> Result<Identity, String> {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map_err(|_| "neither USERPROFILE nor HOME is set".to_owned())?;
+    let user = Path::new(&home)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("cannot name the user from the home folder")?
+        .to_owned();
+    let mut values = Vec::new();
+    if let Ok(machine) = std::env::var("COMPUTERNAME")
+        && !machine.is_empty()
+    {
+        values.push((machine, "MACHINE".to_owned()));
+    }
+    Ok(Identity {
+        values,
+        home,
+        user,
+        canaries: Vec::new(),
+    })
+}
+
+/// Every email address in `text` but the scrub's own placeholders (`@example.com`).
+fn emails_in(text: &str) -> Vec<String> {
+    let found = Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}").unwrap();
+    let mut out: Vec<String> = found
+        .find_iter(text)
+        .map(|m| m.as_str().to_owned())
+        .filter(|m| !m.to_ascii_lowercase().ends_with("@example.com"))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_is_the_first_lines_number() {
+        assert_eq!(version_of("1.5.18\n"), Some("1.5.18"));
+        assert_eq!(version_of("agy version 1.5.18"), None);
+        assert_eq!(version_of(""), None);
+    }
+
+    #[test]
+    fn an_email_left_in_a_recording_is_found() {
+        assert_eq!(
+            emails_in(r#"{"user":"someone@gmail.com","x":"user@example.com"}"#),
+            ["someone@gmail.com"]
+        );
+        assert!(emails_in(r#"{"ok":true}"#).is_empty());
+    }
+
+    #[test]
+    fn the_cwd_placeholder_is_the_sandbox() {
+        let step = json!({"method": "session/new", "params": {"cwd": "$cwd", "mcpServers": []}});
+        assert_eq!(with_cwd(&step, "E:/sb")["params"]["cwd"], "E:/sb");
+        assert_eq!(plain_path(Path::new(r"\\?\E:\sb")), r"E:\sb");
+    }
+}

@@ -24,6 +24,7 @@
 //!
 //! The sandbox is a throwaway project the recorder owns; Hive itself never writes there.
 
+pub mod agy;
 pub mod codex;
 pub mod harness;
 pub mod sanitize;

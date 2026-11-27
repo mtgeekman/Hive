@@ -91,6 +91,22 @@ enum Command {
         #[arg(long)]
         local: Option<String>,
     },
+    /// Record `agy acp` probes into fixtures/agy-<version> (needs Antigravity's sign-in; each
+    /// prompt spends the Antigravity plan).
+    RecordAgy {
+        /// Record only these probes (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+        /// Folder the probes run in; defaults to Hive-agy-sandbox beside the repository.
+        #[arg(long)]
+        sandbox: Option<PathBuf>,
+        /// Fixture folder to write; defaults to fixtures/agy-<version>.
+        #[arg(long)]
+        dest: Option<PathBuf>,
+        /// The Antigravity CLI to record.
+        #[arg(long, default_value = "agy")]
+        program: String,
+    },
     /// Record `codex app-server` probes into fixtures/codex-<version> (needs Codex's login;
     /// each turn spends the ChatGPT plan's limits).
     RecordCodex {
@@ -691,6 +707,30 @@ fn main() -> ExitCode {
             seed,
             force,
         } => run_synth(out, &profile, seed, force),
+        Command::RecordAgy {
+            only,
+            sandbox,
+            dest,
+            program,
+        } => {
+            let repo = workspace_root();
+            let sandbox = sandbox.unwrap_or_else(|| repo.join("../Hive-agy-sandbox"));
+            let args = record::agy::Args {
+                probes_dir: repo.join("tools/probes/agy"),
+                repo,
+                only,
+                sandbox,
+                dest,
+                program,
+            };
+            match record::agy::run(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("record-agy: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Command::RecordCodex {
             only,
             sandbox,

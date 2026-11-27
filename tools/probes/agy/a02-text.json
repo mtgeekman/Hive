@@ -1,0 +1,8 @@
+{
+  "description": "agy 1.5.18 over ACP: a new session in the sandbox and one short prompt answered in text. session/new's answer (its modes, models or config options) and the stream of session/update until session/prompt answers with its stop reason.",
+  "steps": [
+    {"method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"method": "session/new", "params": {"cwd": "$cwd", "mcpServers": []}, "keep": {"session": "result.sessionId"}},
+    {"method": "session/prompt", "params": {"sessionId": "$session", "prompt": [{"type": "text", "text": "Reply with exactly the word: hive. Nothing else."}]}, "timeout": 240}
+  ]
+}
