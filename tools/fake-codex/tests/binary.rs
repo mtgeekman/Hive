@@ -31,3 +31,24 @@ fn without_a_fixture_it_refuses_with_exit_2() {
         .expect("fake-codex runs");
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// 7b.38: fake-agy says its fixtures' version as `agy --version` does, and refuses an `agy`
+/// started without telemetry off.
+#[test]
+fn fake_agy_says_its_version_and_wants_telemetry_off() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/agy-1.5.18/stream/a01-handshake.jsonl");
+    let out = Command::new(env!("CARGO_BIN_EXE_fake-agy"))
+        .arg("--version")
+        .env("FAKE_AGY_FIXTURE", &fixture)
+        .output()
+        .expect("fake-agy runs");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1.5.18");
+    let out = Command::new(env!("CARGO_BIN_EXE_fake-agy"))
+        .arg("acp")
+        .env("FAKE_AGY_FIXTURE", &fixture)
+        .output()
+        .expect("fake-agy runs");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
