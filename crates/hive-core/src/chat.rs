@@ -92,7 +92,8 @@ pub fn folder_problem(
     }
     let project = projects
         .iter()
-        .filter(|p| !p.sessions.is_empty() && !chats.holds(p))
+        // One kept with no sessions (item 219) is a project too (7b.40 review finding 3).
+        .filter(|p| !chats.holds(p))
         .filter_map(|p| p.path.as_deref())
         .any(|p| same_path(p) == here);
     project.then(|| format!("{shown} is a project's folder; chats need a folder of their own"))
@@ -178,13 +179,18 @@ mod tests {
         std::fs::create_dir(&mine).unwrap();
         let atlas = dir.path().join("atlas");
         std::fs::create_dir(&atlas).unwrap();
+        let kept = dir.path().join("kept");
+        std::fs::create_dir(&kept).unwrap();
         let projects = [
             project("atlas", Some(&atlas.to_string_lossy()), 2),
-            // A project with no sessions left (kept for its notes) holds no sessions to mix.
-            project("gone", Some(&mine.to_string_lossy()), 0),
+            // A project with no sessions left, kept for its notes or a pin (item 219): still a
+            // project, so its folder is no chat folder (7b.40 review finding 3).
+            project("kept", Some(&kept.to_string_lossy()), 0),
         ];
         let none = ChatFolders::new(r"Z:\elsewhere", &[]);
         assert_eq!(folder_problem(&mine, &claude, &projects, &none), None);
+        let listed = folder_problem(&kept, &claude, &projects, &none).unwrap();
+        assert!(listed.contains("is a project's folder"), "{listed}");
         let missing = folder_problem(&dir.path().join("nope"), &claude, &projects, &none).unwrap();
         assert!(
             missing.ends_with("is not a folder that exists"),
