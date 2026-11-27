@@ -57,6 +57,9 @@ const DIRECTIONS: Cell[] = [
   { q: 1, r: -1 },
 ];
 
+/** The default chat folder (7b.40), as core makes it in Hive's own folder. */
+export const CHAT_DEFAULT = "C:\\Users\\you\\AppData\\Roaming\\Hive\\chat";
+
 /** Cells nearest (0, 0) first, as core's first launch places tiles. */
 export function spiral(count: number): Cell[] {
   const out: Cell[] = [{ q: 0, r: 0 }];
@@ -332,7 +335,7 @@ export function sampleOverview(now: number, count: number): Overview {
     revision: 1,
     tiles,
     regions,
-    chat: { folder: "C:\\Users\\you\\AppData\\Roaming\\Hive\\chat", folders: [] },
+    chat: { folder: CHAT_DEFAULT, folders: [] },
     hidden: [],
     pinned: [],
     groups: [],
@@ -1105,7 +1108,8 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async openSession(session) {
       fake.calls.push(`openSession ${session}`);
-      if (!fake.state.tiles.some((t) => t.sessions.some((s) => s.id === session))) {
+      const listed = [...fake.state.tiles, ...fake.state.chat.folders].some((t) => t.sessions.some((s) => s.id === session));
+      if (!listed) {
         throw `there is no session ${session}`;
       }
       const items = open.get(session) ?? sessionItems(session, itemCount, now);
@@ -1408,6 +1412,19 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (folder !== null && folder.trim() === "") throw "a folder needs a path";
       fake.settingsState = { ...fake.settingsState, version: 3, projectFolder: folder?.trim() ?? null };
       return structuredClone(fake.settingsState);
+    },
+    // 7b.40: as core, the folder chats left joins the earlier ones; the fake cannot tell whether a
+    // folder exists, so it refuses only a blank one and one a tile's project holds.
+    async setChatFolder(folder) {
+      fake.calls.push(`setChatFolder ${folder}`);
+      if (folder !== null && folder.trim() === "") throw "a folder needs a path";
+      if (folder !== null && fake.state.tiles.some((t) => t.path === folder)) throw `${folder} is a project's folder; chats need a folder of their own`;
+      const old = fake.state.chat.folder;
+      const next = folder?.trim() ?? CHAT_DEFAULT;
+      const before = [old, ...fake.settingsState.chatFoldersBefore.filter((f) => f !== old)].filter((f) => f !== next);
+      fake.state.chat = { ...fake.state.chat, folder: next };
+      fake.settingsState = { ...fake.settingsState, chatFolder: folder?.trim() ?? null, chatFoldersBefore: before };
+      return served();
     },
     // Phase 7b.6's settings. The terminal's key is refused for a few of core's reasons only
     // (`settings::key_problem` holds them all), with core's words.

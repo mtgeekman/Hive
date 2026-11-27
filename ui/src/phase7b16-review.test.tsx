@@ -30,7 +30,7 @@ beforeEach(() => {
       claudeMdDirty: false,
       claudeMdLeaving: false,
       claudeMdEdits: [],
-      overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never,
+      overview: { chat: { folder: "", folders: [] }, tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never,
     }),
   );
 });

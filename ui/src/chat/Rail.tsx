@@ -10,6 +10,7 @@
 // Since Phase 7b.5 it also stands beside the Hive view (no project is current there), where the
 // pointer on a hex lifts that project's tile.
 
+import { RailChat } from "./ChatHex";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
@@ -384,6 +385,8 @@ export function Rail({ current = null, home = false }: { current?: string | null
         />
       )}
       {open && filter.trim() !== "" && groups.length === 0 && <p className="rail-none">No project matches</p>}
+      {/* Chat (7b.40) is no project, so a filter of the projects hides it. */}
+      {filter.trim() === "" && <RailChat current={current} open={open} />}
       {groups.map((g, i) => (
         <div key={g.name} className="rail-group" role="group" aria-label={g.name}>
           {i > 0 && !open && <span className="rail-divider" aria-hidden="true" />}

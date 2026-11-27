@@ -95,7 +95,7 @@ describe("what Optimize sends", () => {
 describe("which file it names", () => {
   test("the project's, when the pane shows it", async () => {
     const hive = useHive.getState();
-    const folder = { ...hive.overview, tiles: [{ key: PROJECT, path: PROJECT }] };
+    const folder = { chat: { folder: "", folders: [] }, ...hive.overview, tiles: [{ key: PROJECT, path: PROJECT }] };
     act(() => useHive.setState({ overview: folder as never }));
     liveAs("live", "idle");
     fireEvent.click(await openPane());

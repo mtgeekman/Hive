@@ -34,7 +34,7 @@ afterEach(() => {
 
 async function claudeMd() {
   // The project's folder, which the editor reads its CLAUDE.md from.
-  act(() => useHive.setState({ claudeMdOpen: PROJECT, overview: { tiles: [{ key: PROJECT, name: "p", path: "E:/p" }] } as never }));
+  act(() => useHive.setState({ claudeMdOpen: PROJECT, overview: { chat: { folder: "", folders: [] }, tiles: [{ key: PROJECT, name: "p", path: "E:/p" }] } as never }));
   render(<ClaudeMdPane project={PROJECT} name="p" session="s" />);
   const pane = await screen.findByRole("region", { name: "CLAUDE.md for p" });
   await within(pane).findByRole("heading", { name: "The project" });

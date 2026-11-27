@@ -77,6 +77,7 @@ import {
   type ElicitReply,
 } from "./generated/core";
 import { openItems } from "./tasks/lists";
+import { holders, isChat } from "./chats";
 import { type FocusSet, setKey } from "./focus/sets";
 import { periodStarts } from "./chrome/spendLimits";
 import { goalNotice } from "./chrome/usageGoal";
@@ -754,6 +755,13 @@ export type HiveStore = {
   setLinkClick(click: LinkClick): Promise<void>;
   /** Asks for the folder Add project opens in, and keeps it. */
   chooseProjectFolder(): Promise<void>;
+  /**
+   * Points new chats at `folder`, one that exists, or back at the default with `null` (7b.40):
+   * core's reason when it refuses, else `null`.
+   */
+  setChatFolder(folder: string | null): Promise<string | null>;
+  /** The folder picker, then `setChatFolder`: its reason, or `null` once set or when cancelled. */
+  chooseChatFolder(): Promise<string | null>;
   closeSheet(): void;
   /**
    * Opens the transcript of the subagent the session's call `job` started, for the sheet to show
@@ -910,6 +918,8 @@ export type HiveStore = {
   setMode(session: string, mode: string): void;
   /** A tab for a new session in `project`, run in `cwd`; its id. */
   newSession(project: string, cwd: string): string;
+  /** A new chat (7b.40) in the folder new chats start in, opened; null before the overview is in. */
+  newChat(): string | null;
   /**
    * Codex's models for the new-session picker's Codex group (7b.29): read once a run, when a new
    * session's composer or picker takes the focus (`loadCodexModels`), from Codex's cache since
@@ -1006,6 +1016,8 @@ export type HiveStore = {
  * in there (a project added this run, with no transcript yet).
  */
 export function projectFolder(state: HiveStore, project: string): string | null {
+  // A chat folder holds no project (7b.40): no terminal, and the editors show the global files only.
+  if (isChat(state.overview, project)) return null;
   const tile = state.overview?.tiles.find((t) => t.key === project);
   if (tile) return tile.path;
   return Object.values(state.drafts).find((d) => d.project === project)?.cwd ?? null;
@@ -1204,7 +1216,7 @@ let agentEdits = 0;
 
 /** A project's name: its tile's, else its key's last folder. */
 export function projectName(state: HiveStore, project: string): string {
-  const tile = state.overview?.tiles.find((t) => t.key === project);
+  const tile = holders(state.overview).find((t) => t.key === project);
   return tile?.name ?? project.split(/[\\/]/).filter(Boolean).pop() ?? project;
 }
 
@@ -1252,7 +1264,7 @@ export function overOrStuck(call: Promise<unknown>, stuck = PANE_STUCK): Promise
 /** Whether a process runs a session now, in Hive or elsewhere, as far as Hive can tell. */
 export function processRuns(s: Pick<HiveStore, "live" | "overview">, session: string): boolean {
   const live = s.live[session];
-  for (const tile of s.overview?.tiles ?? []) {
+  for (const tile of holders(s.overview)) {
     const found = tile.sessions.find((one) => one.id === session);
     if (found) return processUp(found, live);
   }
@@ -1382,14 +1394,14 @@ export const useHive = create<HiveStore>()((set, get) => {
 
   /** The project a session belongs to: its tile's key, or the project it was started in. */
   function projectOf(session: string): string | null {
-    const tile = get().overview?.tiles.find((t) => t.sessions.some((s) => s.id === session));
+    const tile = holders(get().overview).find((t) => t.sessions.some((s) => s.id === session));
     return tile?.key ?? get().drafts[session]?.project ?? null;
   }
 
   /** Whose session it is: `codex` for a Codex session (7b.28), else Claude's (`null`). */
   function engineOf(session: string): "codex" | null {
     if (get().drafts[session]?.engine === "codex") return "codex";
-    const tile = get().overview?.tiles.find((t) => t.sessions.some((s) => s.id === session));
+    const tile = holders(get().overview).find((t) => t.sessions.some((s) => s.id === session));
     return tile?.sessions.find((s) => s.id === session)?.engine === "codex" ? "codex" : null;
   }
 
@@ -1397,7 +1409,7 @@ export const useHive = create<HiveStore>()((set, get) => {
   function cwdOf(session: string): string | null {
     const draft = get().drafts[session];
     if (draft) return draft.cwd;
-    const tile = get().overview?.tiles.find((t) => t.sessions.some((s) => s.id === session));
+    const tile = holders(get().overview).find((t) => t.sessions.some((s) => s.id === session));
     return tile?.path ?? null;
   }
 
@@ -2914,6 +2926,29 @@ export const useHive = create<HiveStore>()((set, get) => {
       pick({ linkClick: click });
       await kept(["linkClick"], () => ipc().setLinkClick(click));
     },
+    async setChatFolder(folder) {
+      try {
+        takeOverview(await ipc().setChatFolder(folder));
+      } catch (e) {
+        return errorText(e);
+      }
+      // Core moved the folder chats left into the earlier ones: read what it kept.
+      try {
+        set({ settings: await ipc().settings() });
+      } catch (e) {
+        set({ error: errorText(e) });
+      }
+      return null;
+    },
+    async chooseChatFolder() {
+      let folder: string | null;
+      try {
+        folder = await ipc().pickFolder("chat");
+      } catch (e) {
+        return errorText(e);
+      }
+      return folder === null ? null : get().setChatFolder(folder);
+    },
     async chooseProjectFolder() {
       try {
         const folder = await ipc().pickFolder("default");
@@ -2954,7 +2989,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       return { kind: "turn", id, instructions: view.instructions, ended: view.ended, last: items.at(-1)?.pos ?? null };
     },
     async setRemoteControl(session, enabled) {
-      const tile = get().overview?.tiles.find((t) => t.sessions.some((s) => s.id === session));
+      const tile = holders(get().overview).find((t) => t.sessions.some((s) => s.id === session));
       const summary = tile?.sessions.find((s) => s.id === session);
       const title = summary?.title ?? summary?.lastPrompt ?? session;
       const name = enabled ? `${tile?.name ?? "Hive"}: ${title}`.slice(0, REMOTE_NAME_CHARS) : null;
@@ -3007,7 +3042,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       }
       // The one on screen went: the project's newest takes its place, or the hive.
       const view = get().view;
-      const left = get().overview?.tiles.find((t) => t.key === project)?.sessions ?? [];
+      const left = holders(get().overview).find((t) => t.key === project)?.sessions ?? [];
       if (view.kind === "session" && sessions.includes(view.session) && !left.some((s) => s.id === view.session)) {
         const next = left[0];
         if (next) get().openSession(project, next.id);
@@ -3363,16 +3398,22 @@ export const useHive = create<HiveStore>()((set, get) => {
     newSession(project, cwd) {
       const id = crypto.randomUUID();
       const { defaultModel = null, defaultEffort = null, defaultMode = null } = get().settings ?? {};
+      // A chat (7b.40) is a Claude session that starts in plan mode, whatever the defaults say.
+      const chat = isChat(get().overview, project);
       // A Codex model as the default makes the draft Codex's (7b.31), on Codex's default preset:
       // the mode kept is a Claude mode.
-      const codexModel = defaultModel === null ? null : codexOf(defaultModel);
-      const model = codexModel ?? defaultModel;
-      const mode = codexModel !== null ? null : defaultMode;
+      const codexModel = defaultModel === null || chat ? null : codexOf(defaultModel);
+      const model = chat && defaultModel !== null && codexOf(defaultModel) !== null ? null : (codexModel ?? defaultModel);
+      const mode = chat ? "plan" : codexModel !== null ? null : defaultMode;
       if (model !== null || defaultEffort !== null || mode !== null) {
         set({ choices: { ...get().choices, [id]: { ...NO_CHOICES, model, effort: defaultEffort, mode } } });
       }
       draftTab(project, id, { project, cwd, start: { kind: "new" }, ...(codexModel !== null ? { engine: "codex" as const } : {}) });
       return id;
+    },
+    newChat() {
+      const folder = get().overview?.chat.folder;
+      return folder === undefined ? null : get().newSession(folder, folder);
     },
     loadClaudeModels() {
       if (claudeReading || get().claudeCatalog !== null) return;

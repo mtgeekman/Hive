@@ -22,9 +22,10 @@ beforeEach(() => {
   // tested in phase7b21-rail-groups).
   fake.state.regions = [];
   setIpc(fake);
-  // jsdom lays nothing out: each rail hex is a 40 px row, in its order in the rail.
+  // jsdom lays nothing out: each rail hex is a 40 px row, in its order in the rail. The Chat entry
+  // above the projects (7b.40) is left out: pins move among the projects' rows only.
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    const items = [...document.querySelectorAll(".rail-item")];
+    const items = projectRows();
     const at = items.indexOf(this);
     const top = at < 0 ? 0 : at * ROW;
     return { top, bottom: top + ROW, height: ROW, left: 0, right: 76, width: 76, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
@@ -36,13 +37,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** The rail's project rows, top to bottom: every hex but the Chat entry's (7b.40). */
+function projectRows(): Element[] {
+  return [...document.querySelectorAll(".rail-item")].filter((el) => !el.closest(".rail-chat"));
+}
+
 const key = (name: string) => `E:\\dev\\${name}`;
 const rail = () => screen.getByRole("navigation", { name: "Projects" });
 const item = (name: string) => within(rail()).getByRole("button", { name: new RegExp(`^${name}\\b`) });
 const pinnedNames = () =>
   [...within(rail()).getByRole("group", { name: "Pinned" }).querySelectorAll<HTMLElement>(".rail-item")].map((b) => b.getAttribute("aria-label")!.split(/[,(]/)[0]!.trim());
 /** The middle of the n-th hex in the rail, top to bottom. */
-const middle = (name: string) => [...document.querySelectorAll(".rail-item")].indexOf(item(name)) * ROW + ROW / 2;
+const middle = (name: string) => projectRows().indexOf(item(name)) * ROW + ROW / 2;
 
 /** The home screen with cinder, delta-api and atlas pinned, in that order. */
 async function pinned() {

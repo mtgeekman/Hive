@@ -37,7 +37,8 @@ describe("the rail on the home screen", () => {
   test("shows the chat's sections and codes, with no project current", async () => {
     const r = await home();
     const groups = within(r).getAllByRole("group").map((g) => g.getAttribute("aria-label"));
-    expect(groups).toEqual(["Live", "Other projects"]);
+    // The Chat entry above the projects (7b.40), on the home screen too.
+    expect(groups).toEqual(["Chat", "Live", "Other projects"]);
     expect(item("atlas").textContent).toBe("AT");
     expect(r.querySelector(".rail-item.current")).toBeNull();
     expect(item("atlas").getAttribute("aria-label")).not.toContain("current project");

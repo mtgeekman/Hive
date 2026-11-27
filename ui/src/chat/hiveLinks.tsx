@@ -3,6 +3,7 @@
 // line it names. The scheme is Hive's own: react-markdown's default filter would drop it, and GFM
 // makes only http, www and mail addresses into links, so a bare one is made a link here.
 
+import { holders } from "../chats";
 import { defaultUrlTransform } from "react-markdown";
 import { isHiveLink, useHive } from "../store";
 import { sessionName } from "./Tabs";
@@ -60,7 +61,7 @@ export function remarkHiveLinks() {
 /** A hive:// link as the chat shows it: the session's name, then the link in parentheses. */
 export function HiveLinkText({ href }: { href: string }) {
   const session = linkedSession(href);
-  const summary = useHive((s) => (session === null ? undefined : s.overview?.tiles.flatMap((t) => t.sessions).find((x) => x.id === session)));
+  const summary = useHive((s) => (session === null ? undefined : holders(s.overview).flatMap((t) => t.sessions).find((x) => x.id === session)));
   const name = summary ? sessionName(summary) : session !== null ? `session ${session.slice(0, 8)}` : href;
   return (
     <>

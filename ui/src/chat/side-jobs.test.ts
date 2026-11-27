@@ -69,7 +69,7 @@ describe("side jobs", () => {
   describe("processRuns", () => {
     const tile = (id: string, state: SessionLive) => ({ sessions: [{ id, live: state }] });
     const store = (tiles: unknown[], kind?: string) =>
-      ({ live: kind ? { s1: { process: { kind } } } : {}, overview: { tiles } }) as unknown as Parameters<typeof processRuns>[0];
+      ({ live: kind ? { s1: { process: { kind } } } : {}, overview: { chat: { folder: "", folders: [] }, tiles } }) as unknown as Parameters<typeof processRuns>[0];
 
     test("a process of Hive's, starting or live, runs it", () => {
       expect(processRuns(store([], "live"), "s1")).toBe(true);

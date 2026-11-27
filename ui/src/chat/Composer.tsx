@@ -38,6 +38,7 @@ import { ComposerGrip } from "./ComposerGrip";
 import { MessageJumps } from "./Jumps";
 import { listEdit, type ListEdit } from "./lists";
 import { onWay } from "./live";
+import { holders } from "../chats";
 import { tokens } from "./format";
 import {
   canSend,
@@ -186,7 +187,7 @@ export function Composer({ session }: { session: string }) {
   // A Codex session (7b.28) takes text only; its pickers list Codex's models, efforts and presets
   // (7b.29).
   const codex = useHive(
-    (s) => s.drafts[session]?.engine === "codex" || (s.overview?.tiles.some((t) => t.sessions.some((x) => x.id === session && x.engine === "codex")) ?? false),
+    (s) => s.drafts[session]?.engine === "codex" || holders(s.overview).some((t) => t.sessions.some((x) => x.id === session && x.engine === "codex")),
   );
   const where = useHive((s) => s.whereabouts[session]);
   const facts = useHive((s) => s.facts[session]);

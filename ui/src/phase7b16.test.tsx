@@ -331,7 +331,7 @@ describe("the CLAUDE.md viewer and editor (item 157)", () => {
   let fake: Fake;
   const NAME = "p";
   const open = () => {
-    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, overview: { tiles: [{ key: PROJECT, name: NAME, path: "E:\\p" }] } as never }));
+    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, overview: { chat: { folder: "", folders: [] }, tiles: [{ key: PROJECT, name: NAME, path: "E:\\p" }] } as never }));
     return render(<ClaudeMdDialog project={PROJECT} name={NAME} />);
   };
   const edit = () => fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -443,8 +443,8 @@ describe("a project's spend (item 158)", () => {
   let fake: Fake;
   const show = (spend: ProjectSpend, sessions: SessionSpend[], live: Record<string, unknown> = {}, active = 1) => {
     fake.spends[PROJECT] = { spend, sessions };
-    act(() => useHive.setState({ overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p", sessions: [], lastActiveMs: active }] } as never, live: live as never }));
-    return render(<Spend project={PROJECT} />);
+    act(() => useHive.setState({ overview: { chat: { folder: "", folders: [] }, tiles: [{ key: PROJECT, name: "p", path: "E:\\p", sessions: [], lastActiveMs: active }] } as never, live: live as never }));
+    return render(<Spend projects={[PROJECT]} />);
   };
 
   beforeEach(() => {
@@ -499,7 +499,7 @@ describe("a project's spend (item 158)", () => {
     const view = show({ micros: 1_000_000, models: [], counted: 1, leftOut: 0 }, []);
     await screen.findByRole("button", { name: "$1.00" });
     fake.spends[PROJECT] = { spend: { micros: 2_000_000, models: [], counted: 1, leftOut: 0 }, sessions: [] };
-    act(() => useHive.setState({ overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p", sessions: [], lastActiveMs: 2 }] } as never }));
+    act(() => useHive.setState({ overview: { chat: { folder: "", folders: [] }, tiles: [{ key: PROJECT, name: "p", path: "E:\\p", sessions: [], lastActiveMs: 2 }] } as never }));
     expect(await screen.findByRole("button", { name: "$2.00" })).toBeTruthy();
     view.unmount();
   });
@@ -594,7 +594,7 @@ describe("a daily goal on the 7-day limit (item 159)", () => {
 describe("working with a session in the CLAUDE.md editor (items 160 and 161)", () => {
   let fake: Fake;
   const open = () => {
-    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, claudeMdEdits: [], overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never }));
+    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, claudeMdEdits: [], overview: { chat: { folder: "", folders: [] }, tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never }));
     return render(<ClaudeMdPane project={PROJECT} name="p" />);
   };
   const told = () => fake.calls.filter((c) => c.startsWith("claudeMdEditor"));
@@ -732,7 +732,7 @@ describe("undo and redo in the CLAUDE.md editor (item 162)", () => {
   let fake: Fake;
   const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
   const open = async () => {
-    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, claudeMdEdits: [], overview: { tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never }));
+    act(() => useHive.setState({ claudeMdOpen: PROJECT, claudeMdDirty: false, claudeMdLeaving: false, claudeMdEdits: [], overview: { chat: { folder: "", folders: [] }, tiles: [{ key: PROJECT, name: "p", path: "E:\\p" }] } as never }));
     render(<ClaudeMdPane project={PROJECT} name="p" />);
     await screen.findByRole("heading", { name: "The project" });
     await waitFor(() => expect(screen.getByRole("tab", { name: /^Global/ }).textContent).toContain("about"));

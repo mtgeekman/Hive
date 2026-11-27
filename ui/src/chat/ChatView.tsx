@@ -33,6 +33,10 @@ import { Tabs } from "./Tabs";
 import { Transcript } from "./Transcript";
 import { ActiveAgents, useRunningAgents } from "./ActiveAgents";
 import { TerminalDock } from "../terminal/TerminalDock";
+import { CHAT_NAME, chatSessions, isChat } from "../chats";
+import { Spend } from "../chrome/Spend";
+import { InstructionsButton } from "../chrome/Instructions";
+import { ChatHex } from "./ChatHex";
 import "./chat.css";
 import "./code.css";
 import "./live.css";
@@ -223,23 +227,31 @@ export function ChatView() {
   }, [session, revision, checkWhereabouts]);
 
   if (view.kind !== "session") return null;
-  const tile = overview?.tiles.find((t) => t.key === view.project);
+  // A chat (7b.40) belongs to no project: every chat folder's sessions are its tabs, and it has no
+  // project folder, so no files, git, terminal, notes or Focus.
+  const chat = isChat(overview, view.project);
+  const chats = chat ? chatSessions(overview) : [];
+  const tile = chat ? undefined : overview?.tiles.find((t) => t.key === view.project);
   const draft = drafts[view.session];
-  const summary = tile?.sessions.find((s) => s.id === view.session) ?? (draft ? draftSummary(view.session, draft, now) : undefined);
+  const listed = chat ? chats : (tile?.sessions ?? []);
+  const summary = listed.find((s) => s.id === view.session) ?? (draft ? draftSummary(view.session, draft, now) : undefined);
   const state = sessions[view.session];
-  const root = tile?.path ?? draft?.cwd ?? null;
+  const root = chat ? null : (tile?.path ?? draft?.cwd ?? null);
   const colors = tile ? tint(tile.hue, freshness(tile.lastActiveMs, now)) : null;
   const tabs = [
     ...Object.entries(drafts)
-      .filter(([, d]) => d.project === view.project)
+      .filter(([, d]) => (chat ? isChat(overview, d.project) : d.project === view.project))
       .map(([id, d]) => draftSummary(id, d, now)),
     // An agent is watched from its parent's Active agents pane; one opened on purpose keeps its tab.
-    ...(tile?.sessions ?? []).filter((s) => s.id === view.session || !agents.has(s.id)),
+    ...listed.filter((s) => s.id === view.session || !agents.has(s.id)),
   ];
-  const count = tile?.sessions.length ?? 0;
-  const where = [root ?? view.project, facts?.branch, `${count} ${count === 1 ? "session" : "sessions"}`]
-    .filter((part): part is string => !!part)
-    .join(" · ");
+  const count = listed.length;
+  const where = chat
+    ? [overview?.chat.folder ?? view.project, `${count} ${count === 1 ? "chat" : "chats"}`].join(" · ")
+    : [root ?? view.project, facts?.branch, `${count} ${count === 1 ? "session" : "sessions"}`]
+        .filter((part): part is string => !!part)
+        .join(" · ");
+  const name = chat ? CHAT_NAME : (tile?.name ?? folderName(view.project));
 
   return (
     <div className="chat-view" style={PANE_LIMITS}>
@@ -251,17 +263,33 @@ export function ChatView() {
             into More only when the window itself is narrow (7b.32, the user's request of
             2026-11-14: switching panes through More was clicks the header can save). */}
         <div className="project-head" ref={setHead}>
-          <span className="project-hex hex" style={colors ? { background: colors.rim } : undefined} aria-hidden="true">
-            <span className="hex" style={colors ? { background: colors.fill } : undefined} />
-          </span>
+          {chat ? (
+            <ChatHex className="project-hex" />
+          ) : (
+            <span className="project-hex hex" style={colors ? { background: colors.rim } : undefined} aria-hidden="true">
+              <span className="hex" style={colors ? { background: colors.fill } : undefined} />
+            </span>
+          )}
           <div className="project-titles">
-            <h1>{tile?.name ?? folderName(view.project)}</h1>
+            <h1>{name}</h1>
             <span className="mono project-where">{where}</span>
           </div>
           <div className="project-actions" ref={setActions}>
-            <NotesButtons project={view.project} compact={compact} />
-            {compact && <HeaderMore project={view.project} canFocus={tile !== undefined} running={running} />}
-            {!compact && (
+            {chat ? (
+              <>
+                <Spend key="chat" projects={overview?.chat.folders.map((f) => f.key) ?? []} whose="the chats'" what="the chats have" />
+                <InstructionsButton project={view.project} />
+                <Tip text="A browser beside the chat">
+                  <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
+                    Preview
+                  </button>
+                </Tip>
+              </>
+            ) : (
+              <NotesButtons project={view.project} compact={compact} />
+            )}
+            {!chat && compact && <HeaderMore project={view.project} canFocus={tile !== undefined} running={running} />}
+            {!chat && !compact && (
               <>
             <Tip text="The session's subagents, running or lately ended, beside the chat">
               <button type="button" className="button" aria-pressed={activeAgentsOpen} onClick={() => setActiveAgentsOpen(!activeAgentsOpen)}>
@@ -297,26 +325,30 @@ export function ChatView() {
         </div>
         <div className="chat-row">
           <section className="chat-main" aria-label="Chat">
-            {(root || tabs.length > 0) && <Tabs project={view.project} sessions={tabs} current={view.session} root={root} />}
-            <GroupTabs project={view.project} current={view.session} />
+            {chat ? (
+              <Tabs project={view.project} sessions={tabs} current={view.session} root={overview?.chat.folder ?? null} />
+            ) : (
+              (root || tabs.length > 0) && <Tabs project={view.project} sessions={tabs} current={view.session} root={root} />
+            )}
+            {!chat && <GroupTabs project={view.project} current={view.session} />}
             <Banner session={view.session} project={view.project} />
             {state?.error && <div className="chat-error">{state.error}</div>}
             {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}
             <div className="chat-body">
               <Transcript key={view.session} session={view.session} root={root} />
               {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
-              <NotesPanel project={view.project} name={tile?.name ?? folderName(view.project)} />
+              {!chat && <NotesPanel project={view.project} name={name} />}
               <ContextDialog session={view.session} />
-              <CleanupDialog project={view.project} sessions={tile?.sessions ?? []} />
-              <CommandsDialog project={view.project} name={tile?.name ?? folderName(view.project)} />
+              <CleanupDialog project={view.project} sessions={chat ? (overview?.chat.folders.find((f) => f.key === view.project)?.sessions ?? []) : (tile?.sessions ?? [])} />
+              {!chat && <CommandsDialog project={view.project} name={name} />}
             </div>
             <SearchBar session={view.session} />
             <Composer key={`composer:${view.session}`} session={view.session} />
           </section>
           {/* The two share the room beside the conversation; the preview's tabs stay to come back to. */}
-          {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={tile?.name ?? folderName(view.project)} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : agentsOpen === view.project ? <AgentsPane project={view.project} name={tile?.name ?? folderName(view.project)} /> : activeAgentsOpen ? <ActiveAgents key={view.session} session={view.session} root={root} /> : gitOpen && tile?.path ? <GitPane key={tile.path} root={tile.path} /> : tasksOpen ? <TasksPane key={view.project} project={view.project} /> : previewOpen && <PreviewPane project={view.project} />}
+          {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={name} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={name} /> : agentsOpen === view.project ? <AgentsPane project={view.project} name={name} /> : chat ? previewOpen && <PreviewPane project={view.project} /> : activeAgentsOpen ? <ActiveAgents key={view.session} session={view.session} root={root} /> : gitOpen && tile?.path ? <GitPane key={tile.path} root={tile.path} /> : tasksOpen ? <TasksPane key={view.project} project={view.project} /> : previewOpen && <PreviewPane project={view.project} />}
         </div>
-        <TerminalDock key={view.project} project={view.project} />
+        {!chat && <TerminalDock key={view.project} project={view.project} />}
       </div>
       <RightPanel key={view.session} session={view.session} project={view.project} summary={summary} root={root} />
     </div>

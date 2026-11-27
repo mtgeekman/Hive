@@ -43,7 +43,7 @@ const summary = (id: string) => ({ id, title: id, lastPrompt: null, modifiedMs: 
 describe("finding 3: a move that went only part of the way", () => {
   test("shows what went, says what did not, leaves a view on a gone session, and can go again", async () => {
     const tile = { key: PROJECT, sessions: [summary("kept")] };
-    const overview = { revision: 99, tiles: [tile] } as unknown as Overview;
+    const overview = { revision: 99, chat: { folder: "", folders: [] }, tiles: [tile] } as unknown as Overview;
     const asked: string[][] = [];
     setIpc({
       ...fake,
@@ -61,7 +61,7 @@ describe("finding 3: a move that went only part of the way", () => {
   });
 
   test("a view on a session that stayed does not move", async () => {
-    const overview = { revision: 99, tiles: [{ key: PROJECT, sessions: [summary("stayed")] }] } as unknown as Overview;
+    const overview = { revision: 99, chat: { folder: "", folders: [] }, tiles: [{ key: PROJECT, sessions: [summary("stayed")] }] } as unknown as Overview;
     setIpc({ ...fake, deleteSessions: async () => ({ overview, problem: "stopped" }) } as never);
     const opened = vi.fn();
     act(() => useHive.setState({ view: { kind: "session", project: PROJECT, session: "stayed" }, openSession: opened }));
@@ -247,7 +247,7 @@ describe("re-review", () => {
   });
 
   test("2: with the dialog still open it says so there, and not twice", async () => {
-    const overview = { revision: 99, tiles: [{ key: PROJECT, sessions: [summary("s")] }] } as unknown as Overview;
+    const overview = { revision: 99, chat: { folder: "", folders: [] }, tiles: [{ key: PROJECT, sessions: [summary("s")] }] } as unknown as Overview;
     setIpc({ ...fake, deleteSessions: async () => ({ overview, problem: "a file was locked" }) } as never);
     act(() => useHive.setState({ cleanup: { project: PROJECT, session: "s" }, view: { kind: "session", project: PROJECT, session: "s" } }));
     expect(await useHive.getState().deleteSessions(PROJECT, ["s"])).toBe("a file was locked");

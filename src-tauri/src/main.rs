@@ -121,6 +121,7 @@ fn main() {
                 commands::set_chat_font,
                 commands::set_chat_ground,
                 commands::set_project_folder,
+                commands::set_chat_folder,
                 commands::set_terminal_key,
                 commands::set_composer_height,
                 commands::set_preview_width,

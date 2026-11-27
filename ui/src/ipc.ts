@@ -246,10 +246,13 @@ export interface Ipc {
   placeSetSession(projects: string[], group: string | null, session: string, cell: Cell): Promise<Placement>;
   /** Asks the user for a project folder; `null` when cancelled. */
   /** A folder from the picker: for Add project, or ("default") the folder Add project opens in. */
-  pickFolder(purpose?: "default"): Promise<string | null>;
+  pickFolder(purpose?: "default" | "chat"): Promise<string | null>;
   setChatFont(family: string | null, size: number | null): Promise<Settings>;
   setChatGround(colour: string | null): Promise<Settings>;
   setProjectFolder(folder: string | null): Promise<Settings>;
+  /** The folder new chats start in (7b.40), one that exists; 
+ull for the default. */
+  setChatFolder(folder: string | null): Promise<Overview>;
   /** The terminal dock's combination (Phase 7b.6); `null` for Ctrl+`. */
   setTerminalKey(combo: string | null): Promise<Settings>;
   /** The composer's height as dragged, in pixels; `null` for its default. */
@@ -559,6 +562,7 @@ export const tauriIpc: Ipc = {
   setChatFont: (family, size) => invoke("set_chat_font", { family, size }),
   setChatGround: (colour) => invoke("set_chat_ground", { colour }),
   setProjectFolder: (folder) => invoke("set_project_folder", { folder }),
+  setChatFolder: (folder) => invoke("set_chat_folder", { folder }),
   setTerminalKey: (combo) => invoke("set_terminal_key", { combo }),
   setComposerHeight: (px) => invoke("set_composer_height", { px }),
   setPreviewWidth: (share) => invoke("set_preview_width", { share }),

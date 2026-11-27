@@ -466,7 +466,7 @@ describe("item 220: the file pane writes, on the user's own act", () => {
 describe("items 215 to 217: changes accepted while their editor is not open", () => {
   const P = "E:\\p";
   async function listening() {
-    act(() => useHive.setState({ view: { kind: "hive" }, claudeMdHeld: {}, claudeMdEdits: [], overview: { tiles: [{ key: P, name: "p", path: P }] } as never }));
+    act(() => useHive.setState({ view: { kind: "hive" }, claudeMdHeld: {}, claudeMdEdits: [], overview: { chat: { folder: "", folders: [] }, tiles: [{ key: P, name: "p", path: P }] } as never }));
     let stop = () => undefined as void;
     await act(async () => {
       stop = useHive.getState().start();

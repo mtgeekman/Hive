@@ -1,9 +1,11 @@
 // Phase 7b.40: chat sessions, and the git pane's History read deferred from 7b.37.
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
-import { createFake, type Fake } from "./fake";
+import { CHAT_DEFAULT, createFake, type Fake } from "./fake";
+import { addSpends } from "./chrome/Spend";
+import { isChat } from "./chats";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -18,6 +20,135 @@ beforeEach(() => {
 });
 
 afterEach(cleanup);
+
+const OLD_CHATS = "D:\\old chats";
+
+/** Two chats in the default folder and one in a folder chats used before. */
+function withChats() {
+  const now = Date.now();
+  const summary = (id: string, title: string, at: number) => ({ id, title, lastPrompt: null, modifiedMs: at, live: "notLive" as const });
+  fake.state.chat = {
+    folder: CHAT_DEFAULT,
+    folders: [
+      { key: CHAT_DEFAULT, path: CHAT_DEFAULT, lastActiveMs: now - 1_000, sessions: [summary("chat-new", "Plan a recipe app", now - 1_000), summary("chat-mid", "A WebView2 question", now - 5_000)], live: 0, busy: 0, unsaved: 0 },
+      { key: OLD_CHATS, path: OLD_CHATS, lastActiveMs: now - 9_000, sessions: [summary("chat-old", "Tauri memory", now - 9_000)], live: 0, busy: 0, unsaved: 0 },
+    ],
+  };
+}
+
+describe("chat sessions", () => {
+  test("Ctrl+Shift+N starts a chat in the chat folder, in plan mode, with Chat's own header", async () => {
+    render(<App />);
+    await findTile("cinder");
+    fireEvent.keyDown(window, { key: "N", ctrlKey: true, shiftKey: true });
+    const view = useHive.getState().view;
+    expect(view.kind).toBe("session");
+    if (view.kind !== "session") return;
+    expect(view.project).toBe(CHAT_DEFAULT);
+    expect(useHive.getState().drafts[view.session]?.cwd).toBe(CHAT_DEFAULT);
+    expect(useHive.getState().choices[view.session]?.mode).toBe("plan");
+    expect(await screen.findByRole("heading", { name: "Chat" })).toBeTruthy();
+    const head = document.querySelector(".project-head") as HTMLElement;
+    expect(within(head).getByRole("button", { name: "Agent Instructions" })).toBeTruthy();
+    expect(within(head).getByRole("button", { name: "Preview" })).toBeTruthy();
+    for (const gone of ["Notes", "Commands", "Active agents", "Git", "Focus project"]) {
+      expect(within(head).queryByRole("button", { name: gone })).toBeNull();
+    }
+    // No terminal and no project files: a chat folder holds no project.
+    expect(screen.queryByRole("region", { name: /terminal/i })).toBeNull();
+    expect(screen.queryByRole("region", { name: /project files/i })).toBeNull();
+  });
+
+  test("a new chat ignores a Codex default model and the default mode", async () => {
+    render(<App />);
+    await findTile("cinder");
+    act(() => useHive.setState({ settings: { ...useHive.getState().settings!, defaultMode: "acceptEdits", defaultModel: "codex:gpt-5" } }));
+    let id: string | null = null;
+    act(() => {
+      id = useHive.getState().newChat();
+    });
+    expect(id).not.toBeNull();
+    expect(useHive.getState().choices[id!]?.mode).toBe("plan");
+    expect(useHive.getState().choices[id!]?.model).toBeNull();
+    expect(useHive.getState().drafts[id!]?.engine).toBeUndefined();
+    // A project's new session keeps the defaults.
+    let other: string | null = null;
+    act(() => {
+      other = useHive.getState().newSession("E:\\dev\\cinder", "E:\\dev\\cinder");
+    });
+    expect(useHive.getState().choices[other!]?.mode).toBeNull();
+    expect(useHive.getState().drafts[other!]?.engine).toBe("codex");
+  });
+
+  test("the rail's Chat opens the newest chat, whose tabs hold every chat folder's chats", async () => {
+    withChats();
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    const chat = screen.getByRole("group", { name: "Chat" });
+    fireEvent.click(within(chat).getByRole("button", { name: /^Chat/ }));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ kind: "session", project: CHAT_DEFAULT, session: "chat-new" }));
+    const tabs = await screen.findByRole("tablist");
+    for (const title of ["Plan a recipe app", "A WebView2 question", "Tauri memory"]) {
+      expect(within(tabs).getByText(title)).toBeTruthy();
+    }
+    // The chat is no project: no tile for its folder in the rail's project groups.
+    expect(screen.queryByRole("button", { name: /^chat\b/ })).toBeNull();
+    expect(isChat(useHive.getState().overview, OLD_CHATS)).toBe(true);
+    expect(isChat(useHive.getState().overview, "E:\\dev\\cinder")).toBe(false);
+  });
+
+  test("a chat in a folder chats used before resumes in that folder", async () => {
+    withChats();
+    render(<App />);
+    await findTile("cinder");
+    act(() => useHive.getState().openSession(OLD_CHATS, "chat-old"));
+    await screen.findByRole("heading", { name: "Chat" });
+    const real = fake.send.bind(fake);
+    let sent: Parameters<typeof fake.send>[0] | null = null;
+    fake.send = async (target, message) => {
+      sent = target;
+      return real(target, message);
+    };
+    await act(() => useHive.getState().send("chat-old", "And the memory?", []));
+    expect(sent).toMatchObject({ session: "chat-old", cwd: OLD_CHATS, start: { kind: "resume" } });
+  });
+
+  test("with no chats yet, the rail's Chat starts one", async () => {
+    render(<App />);
+    await findTile("cinder");
+    const chat = screen.getByRole("group", { name: "Chat" });
+    fireEvent.click(within(chat).getByRole("button", { name: /^Chat/ }));
+    const view = useHive.getState().view;
+    expect(view).toMatchObject({ kind: "session", project: CHAT_DEFAULT });
+  });
+
+  test("Settings points new chats at another folder and lists the earlier one", async () => {
+    render(<App />);
+    await findTile("cinder");
+    const problem = await act(() => useHive.getState().setChatFolder("D:\\notes\\chats"));
+    expect(problem).toBeNull();
+    expect(useHive.getState().overview?.chat.folder).toBe("D:\\notes\\chats");
+    expect(useHive.getState().settings?.chatFoldersBefore).toEqual([CHAT_DEFAULT]);
+    act(() => useHive.getState().setSettingsOpen(true));
+    act(() => useHive.getState().setSettingsSection("projects"));
+    expect(await screen.findByText("D:\\notes\\chats")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Earlier chat folders" })).getByText(CHAT_DEFAULT)).toBeTruthy();
+    // A project's folder is refused, with core's reason shown.
+    const refused = await act(() => useHive.getState().setChatFolder("E:\\dev\\cinder"));
+    expect(refused).toContain("is a project's folder");
+  });
+
+  test("the chats' spend adds up every folder's", () => {
+    const one = { spend: { micros: 2_000_000, models: [{ model: "opus", micros: 2_000_000, input: 10, output: 5, cacheRead: 1, cacheCreation: 0 }], counted: 2, leftOut: 0 }, sessions: [] };
+    const two = { spend: { micros: 500_000, models: [{ model: "opus", micros: 500_000, input: 3, output: 1, cacheRead: 0, cacheCreation: 2 }], counted: 1, leftOut: 1 }, sessions: [] };
+    const both = addSpends([one, two]);
+    expect(both.spend.micros).toBe(2_500_000);
+    expect(both.spend.counted).toBe(3);
+    expect(both.spend.leftOut).toBe(1);
+    expect(both.spend.models).toEqual([{ model: "opus", micros: 2_500_000, input: 13, output: 6, cacheRead: 1, cacheCreation: 2 }]);
+  });
+});
 
 // Deferred from 7b.37: a failed read of a commit's details took the History's alert, which hid
 // the commit list, and the pane's refresh never read that commit's details again.

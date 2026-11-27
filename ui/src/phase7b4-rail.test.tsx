@@ -52,7 +52,8 @@ describe("the closed rail", () => {
   test("lists the live projects first, divided from the rest, each hex with its code", async () => {
     const rail = await openAtlas();
     const g = groups(rail);
-    expect(Object.keys(g)).toEqual(["Live", "Other projects"]);
+    // The Chat entry sits above the projects in a group of its own (7b.40).
+    expect(Object.keys(g)).toEqual(["Chat", "Live", "Other projects"]);
     expect(g.Live).toEqual(["atlas", "beacon"]);
     expect(g["Other projects"]![0]).toBe("cinder");
     expect(within(rail).getByRole("group", { name: "Other projects" }).querySelector(".rail-divider")).not.toBeNull();
@@ -128,7 +129,7 @@ describe("the open rail", () => {
     expect(fake.calls).toContain("setRailOpen true");
     expect(item(rail, "atlas").textContent).toBe("ATatlas1 live");
     expect(item(rail, "cinder").textContent).toMatch(/^CIcinder\d+[a-z]+ ago$/);
-    expect(within(rail).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["Live", "Recent"]);
+    expect(within(rail).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["Chat", "Live", "Recent"]);
     // Open, the name shows in the rail, so a hex has no tip.
     fireEvent.pointerEnter(item(rail, "atlas"));
     await new Promise((r) => setTimeout(r, TIP_DELAY + 50));

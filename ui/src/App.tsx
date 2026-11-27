@@ -1,3 +1,4 @@
+import { isNewChatKey } from "./chat/ChatHex";
 import { useEffect } from "react";
 import { working } from "./chat/live";
 import { HandoffDialog } from "./chat/Handoff";
@@ -134,6 +135,10 @@ export function App() {
         useHive.getState().setSettingsOpen(false);
       } else if (fromTerminal(e)) {
         // The terminal takes Ctrl+K, Esc and the rest (PSReadLine uses both).
+      } else if (isNewChatKey(e)) {
+        // A new chat, from any view (7b.40); never with the settings page over the window.
+        e.preventDefault();
+        if (!useHive.getState().settingsOpen) useHive.getState().newChat();
       } else if (e.ctrlKey && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
         setPaletteOpen(true);

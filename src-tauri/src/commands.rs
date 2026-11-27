@@ -404,6 +404,13 @@ pub async fn set_project_folder(
         .await?
 }
 
+/// Points new chats at an existing folder of the user's, or back at the default with none (7b.40).
+#[tauri::command]
+pub async fn set_chat_folder(hive: Hold<'_>, folder: Option<String>) -> Result<Overview, String> {
+    hive.with_state(move |state| state.set_chat_folder(folder))
+        .await?
+}
+
 /// Sets the combination that opens and closes the terminal dock; `None` for Ctrl+`.
 #[tauri::command]
 pub async fn set_terminal_key(hive: Hold<'_>, combo: Option<String>) -> Result<Settings, String> {
@@ -1545,6 +1552,7 @@ pub async fn pick_folder(
         .await?;
     let title = match purpose.as_deref() {
         Some("default") => "Choose the folder Add project opens in",
+        Some("chat") => "Choose the folder new chats start in",
         _ => "Add a project folder",
     };
     tauri::async_runtime::spawn_blocking(move || {

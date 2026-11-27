@@ -356,3 +356,18 @@
 .local-server-form {
   margin: 8px 0;
 }
+
+/* The folders chats used before (7b.40), one to a line. */
+.settings-folders {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.settings-folders li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

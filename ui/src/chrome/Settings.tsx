@@ -525,7 +525,7 @@ export const SECTIONS = [
     ],
   },
   { id: "terminal", label: "Terminal", settings: ["Open and close the terminal", "New terminals run"] },
-  { id: "projects", label: "Projects", settings: ["Add project opens in"] },
+  { id: "projects", label: "Projects", settings: ["Add project opens in", "New chats start in"] },
   { id: "instructions", label: "Agent Instructions", settings: ["What Optimize asks the session", "What a handoff asks the session"] },
   { id: "features", label: "Features", settings: ["Task lists"] },
   { id: "about", label: "About", settings: ["Version", "Licences"] },
@@ -956,9 +956,58 @@ function ProjectsSettings() {
         )}
       </div>
       {folder !== null && <p className="settings-note">A folder that is gone by then is passed over: the picker opens where Windows would.</p>}
+      <ChatFolderSetting />
     </>
   );
 }
+
+/**
+ * The folder new chats start in (7b.40): Hive's own `chat` folder, or one of the user's that
+ * exists; the folders chats used before are listed, as their chats stay under Chat.
+ */
+function ChatFolderSetting() {
+  const current = useHive((s) => s.overview?.chat.folder ?? null);
+  const chosen = useHive((s) => s.settings?.chatFolder ?? null);
+  const before = useHive((s) => s.settings?.chatFoldersBefore ?? NO_FOLDERS);
+  const setChatFolder = useHive((s) => s.setChatFolder);
+  const chooseChatFolder = useHive((s) => s.chooseChatFolder);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <>
+      <div className="settings-row">
+        <span>New chats start in</span>
+        <span className="settings-folder mono">{current ?? "Hive's own chat folder"}</span>
+        <button type="button" className="button" aria-label="Choose the folder new chats start in" onClick={() => void chooseChatFolder().then(setProblem)}>
+          Choose…
+        </button>
+        {chosen !== null && (
+          <button type="button" className="button" onClick={() => void setChatFolder(null).then(setProblem)}>
+            Use the default
+          </button>
+        )}
+      </div>
+      {problem !== null && (
+        <p className="settings-note warn" role="alert">
+          {problem}
+        </p>
+      )}
+      <p className="settings-note">Chats belong to no project. Choose a folder that already exists; Hive makes no folder outside its own.</p>
+      {before.length > 0 && (
+        <div className="settings-row">
+          <span>Earlier chat folders</span>
+          <ul className="settings-folders mono" aria-label="Earlier chat folders">
+            {before.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {before.length > 0 && <p className="settings-note">Their chats stay under Chat.</p>}
+    </>
+  );
+}
+
+const NO_FOLDERS: string[] = [];
 
 /** Hive's version and Claude Code's, and the licences (item 250). */
 function About() {
