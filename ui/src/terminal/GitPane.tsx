@@ -494,6 +494,12 @@ function History({ root, reads, onOpen }: { root: string; reads: string; onOpen:
     };
   }, [root, reads]);
   // Read again at the pane's reads too, so a refresh retries a commit whose read failed.
+  // Another commit picked shows none of the last one's failure (7b.40 review finding 8).
+  const [shownFor, setShownFor] = useState(picked);
+  if (shownFor !== picked) {
+    setShownFor(picked);
+    setDetailProblem(null);
+  }
   useEffect(() => {
     if (!picked) return;
     let current = true;

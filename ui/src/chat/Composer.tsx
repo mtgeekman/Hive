@@ -99,17 +99,17 @@ renameHooks.add((from, to) => {
 const NO_CODEX: ModelChoice[] = [];
 const NO_MODELS: ModelChoice[] = [];
 
+/** Puts `text` in a session's box before it shows, unsent: Start in project from a chat (7b.40). */
+export function prefill(session: string, text: string) {
+  typed.set(session, text);
+}
+
 /**
  * A message refused goes back to the box, ahead of what was typed or attached since (7b.13, item
  * 106), so neither is lost; so does one withdrawn for Edit (item 256, decided 2026-11-10). A box whose send never let go of the message has no `typed` entry, since
  * a send drops it and none is kept while one goes: that box still shows the message and keeps what
  * it shows.
  */
-/** Puts `text` in a session's box before it shows, unsent: Start in project from a chat (7b.40). */
-export function prefill(session: string, text: string) {
-  typed.set(session, text);
-}
-
 export function giveBack(session: string, text: string, attached: Attached[]) {
   const holding = !typed.has(session);
   const since = typed.get(session);

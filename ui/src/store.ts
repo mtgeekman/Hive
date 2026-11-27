@@ -2605,7 +2605,12 @@ export const useHive = create<HiveStore>()((set, get) => {
       else if (tile) get().openFocus(tile.key);
     },
 
-    openSession(project, session) {
+    openSession(asked, session) {
+      // A chat opens under the folder that holds it, whichever chat folder's tab it was opened
+      // from, so its key is the one core and Cleanup know it by (7b.40 review finding 5).
+      const overview = get().overview;
+      const holder = isChat(overview, asked) ? holders(overview).find((h) => h.chat && h.sessions.some((s) => s.id === session)) : undefined;
+      const project = holder?.key ?? asked;
       const from = get().view.kind;
       const backTo = from === "focus" ? "focus" : from === "hive" ? "hive" : get().backTo;
       set({ view: { kind: "session", project, session }, backTo });
@@ -2938,10 +2943,18 @@ export const useHive = create<HiveStore>()((set, get) => {
       await kept(["linkClick"], () => ipc().setLinkClick(click));
     },
     async setChatFolder(folder) {
+      let problem: string | null = null;
       try {
         takeOverview(await ipc().setChatFolder(folder));
       } catch (e) {
-        return errorText(e);
+        problem = errorText(e);
+        // A change core holds but could not save still holds for this run (7b.40 review
+        // finding 4): read where chats start now, whatever the answer was.
+        try {
+          takeOverview(await ipc().overview());
+        } catch (again) {
+          set({ error: errorText(again) });
+        }
       }
       // Core moved the folder chats left into the earlier ones: read what it kept.
       try {
@@ -2949,7 +2962,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       } catch (e) {
         set({ error: errorText(e) });
       }
-      return null;
+      return problem;
     },
     async chooseChatFolder() {
       let folder: string | null;
@@ -3323,6 +3336,12 @@ export const useHive = create<HiveStore>()((set, get) => {
       const server = localOf(value);
       const codexModel = codexOf(value);
       const draft = get().drafts[session];
+      // A chat is a Claude session (7b.40 review finding 2): Codex would be offered tools a chat
+      // refuses, and would leave plan mode.
+      if (codexModel !== null && isChat(get().overview, draft?.project ?? projectOf(session) ?? "")) {
+        set({ error: "A chat runs on Claude. Start a session in a project to use Codex." });
+        return;
+      }
       if (draft?.start.kind === "new") {
         // A new session's engine is the model's (7b.29): a Codex model makes it Codex's, any other
         // Claude's, and a mode of the other engine's goes with the switch.

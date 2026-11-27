@@ -112,6 +112,8 @@ export function App() {
     // And the list of the user's messages: left open, it would take the next Esc in another view
     // (Phase 7b.7 review F7).
     useHive.getState().closeMessages();
+    // And a chat's message on its way to a project (7b.40 review finding 1).
+    useHive.getState().closeChatHandoff();
   }, [view]);
 
   useEffect(() => {
@@ -162,6 +164,10 @@ export function App() {
       } else if (e.key === "Escape" && useHive.getState().cleanup !== null && !paletteOpen && !e.defaultPrevented) {
         // Over the window, and over a pane beside a session: it goes first.
         useHive.getState().closeCleanup();
+      } else if (e.key === "Escape" && useHive.getState().chatHandoff !== null && !paletteOpen && !e.defaultPrevented) {
+        // Start in project's picker or the notes dialog sits over the chat, wherever the focus
+        // is: it goes before a turn stops (7b.40 review finding 1).
+        useHive.getState().closeChatHandoff();
       } else if (e.key === "Escape" && useHive.getState().commandsOpen !== null && !paletteOpen && !e.defaultPrevented) {
         // The commands dialog sits over the window too (Phase 7b.8, item 48).
         useHive.getState().closeCommands();

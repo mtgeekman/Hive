@@ -226,6 +226,73 @@ describe("chat sessions", () => {
   });
 });
 
+// The 7b.40 review's findings, each test named for the one it pins.
+describe("7b.40 review", () => {
+  /** A chat on screen with Start in project's picker open. */
+  async function pickerOpen() {
+    withChats();
+    render(<App />);
+    await findTile("cinder");
+    act(() => useHive.getState().openSession(CHAT_DEFAULT, "chat-new"));
+    await screen.findByRole("heading", { name: "Chat" });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Message actions" })).at(-1)!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start in project..." }));
+    return screen.getByRole("dialog", { name: "Start in project" });
+  }
+
+  test("1: Esc closes the picker first, wherever the focus is, and a view change closes it", async () => {
+    const picker = await pickerOpen();
+    // A click on a project's row leaves the focus outside the dialog's own key handler.
+    fireEvent.click(within(picker).getAllByRole("option")[0]!);
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(useHive.getState().view).toMatchObject({ kind: "session", session: "chat-new" });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Message actions" })).at(-1)!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start in project..." }));
+    expect(useHive.getState().chatHandoff).not.toBeNull();
+    act(() => useHive.getState().back());
+    expect(useHive.getState().chatHandoff).toBeNull();
+  });
+
+  test("2: a chat stays on Claude: a Codex model is refused, and plan mode stays", async () => {
+    render(<App />);
+    await findTile("cinder");
+    let id: string | null = null;
+    act(() => {
+      id = useHive.getState().newChat();
+    });
+    act(() => useHive.getState().setModel(id!, "codex:gpt-5"));
+    expect(useHive.getState().drafts[id!]?.engine).toBeUndefined();
+    expect(useHive.getState().choices[id!]?.mode).toBe("plan");
+    expect(useHive.getState().error).toContain("A chat runs on Claude");
+  });
+
+  test("4: a folder core took but could not save still shows, and new chats start there", async () => {
+    render(<App />);
+    await findTile("cinder");
+    const real = fake.setChatFolder.bind(fake);
+    fake.setChatFolder = async (folder) => {
+      await real(folder);
+      throw "the folder holds until Hive closes, but was not saved: access denied";
+    };
+    const problem = await act(() => useHive.getState().setChatFolder("D:\\chats"));
+    expect(problem).toContain("was not saved");
+    expect(useHive.getState().overview?.chat.folder).toBe("D:\\chats");
+    expect(useHive.getState().settings?.chatFolder).toBe("D:\\chats");
+  });
+
+  test("5: a chat of an earlier folder opens under that folder's key", async () => {
+    withChats();
+    render(<App />);
+    await findTile("cinder");
+    act(() => useHive.getState().openSession(CHAT_DEFAULT, "chat-new"));
+    const tabs = await screen.findByRole("tablist");
+    fireEvent.click(within(tabs).getByText("Tauri memory"));
+    await waitFor(() => expect(useHive.getState().view).toMatchObject({ kind: "session", project: OLD_CHATS, session: "chat-old" }));
+  });
+});
+
 // Deferred from 7b.37: a failed read of a commit's details took the History's alert, which hid
 // the commit list, and the pane's refresh never read that commit's details again.
 describe("the git pane's History", () => {
@@ -245,6 +312,24 @@ describe("the git pane's History", () => {
     expect(within(pane).getByRole("list", { name: "Commits" })).toBeTruthy();
     fireEvent.click(within(pane).getByRole("button", { name: "Read the repository again" }));
     expect(await within(pane).findByText("The body.")).toBeTruthy();
+    expect(within(pane).queryByText(/the repository is locked/)).toBeNull();
+  });
+
+  // 7b.40 review finding 8: another commit picked while its read is on its way shows no error of
+  // the one before.
+  test("a failed commit's error goes as soon as another commit is picked", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    act(() => useHive.getState().setGitOpen(true));
+    const pane = await screen.findByRole("region", { name: "Git pane" });
+    fake.gitCommitDetail = async (_root, sha) => {
+      if (sha.startsWith("57942b5")) throw "fatal: unable to read tree: the repository is locked";
+      return new Promise(() => {});
+    };
+    fireEvent.click(within(pane).getByRole("tab", { name: /^History/ }));
+    expect(await within(pane).findByText(/the repository is locked/)).toBeTruthy();
+    fireEvent.click(within(pane).getByRole("button", { name: /^70ca688/ }));
     expect(within(pane).queryByText(/the repository is locked/)).toBeNull();
   });
 });

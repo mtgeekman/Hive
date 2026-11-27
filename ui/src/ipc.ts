@@ -250,8 +250,7 @@ export interface Ipc {
   setChatFont(family: string | null, size: number | null): Promise<Settings>;
   setChatGround(colour: string | null): Promise<Settings>;
   setProjectFolder(folder: string | null): Promise<Settings>;
-  /** The folder new chats start in (7b.40), one that exists; 
-ull for the default. */
+  /** The folder new chats start in (7b.40), one that exists; `null` for the default. */
   setChatFolder(folder: string | null): Promise<Overview>;
   /** The terminal dock's combination (Phase 7b.6); `null` for Ctrl+`. */
   setTerminalKey(combo: string | null): Promise<Settings>;
