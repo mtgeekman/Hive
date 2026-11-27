@@ -324,6 +324,16 @@ fn chat_target_problem(name: &str, args: &Value) -> Option<String> {
     })
 }
 
+/// The project server's tools as a Codex session takes them: a chat's when it is one (7b.40
+/// review finding 2), else those `served` names.
+pub fn codex_tools_for(served: Served, chat: bool) -> Value {
+    if chat {
+        host_server::codex_namespace(&CHAT, CHAT_INSTRUCTIONS)
+    } else {
+        codex_tools(served)
+    }
+}
+
 /// Reads one message from a chat's session (7b.40).
 pub fn handle_chat(message: &Value) -> Handled {
     host_server::handle(message, &CHAT)
@@ -1871,6 +1881,22 @@ mod tests {
             let read = call("read_instructions", json!({"target": target}));
             assert!(matches!(read, Handled::Call { .. }), "{read:?}");
         }
+    }
+
+    /// 7b.40 review finding 2: a chat on Codex is offered the chat's tools, as on Claude.
+    #[test]
+    fn a_chat_on_codex_is_offered_the_chats_tools() {
+        let names = |namespace: Value| -> Vec<String> {
+            namespace["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(names(codex_tools_for(Served::ALL, true)), CHAT_TOOLS);
+        let project = names(codex_tools_for(Served::ALL, false));
+        assert!(project.contains(&"read_notes".to_owned()), "{project:?}");
     }
 
     /// 7b.35 sub-phase H: with nothing to run an agent on, the project server lists none of the agent

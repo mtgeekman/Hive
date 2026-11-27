@@ -928,7 +928,10 @@ impl Owner {
         if hosted(self.config.host_tools, &entry.target) && !entry.live.is_agent {
             tools.push(crate::preview_tools::codex_tools());
             if entry.live.notes_at.is_some() {
-                tools.push(crate::project_tools::codex_tools(entry.live.served()));
+                tools.push(crate::project_tools::codex_tools_for(
+                    entry.live.served(),
+                    entry.live.chat,
+                ));
             }
         }
         let effects = match entry.codex.as_mut() {
