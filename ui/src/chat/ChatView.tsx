@@ -37,6 +37,7 @@ import { CHAT_NAME, chatSessions, isChat } from "../chats";
 import { Spend } from "../chrome/Spend";
 import { InstructionsButton } from "../chrome/Instructions";
 import { ChatHex } from "./ChatHex";
+import { ChatHandoffDialog, FromChatBanner } from "./ChatHandoff";
 import "./chat.css";
 import "./code.css";
 import "./live.css";
@@ -332,6 +333,7 @@ export function ChatView() {
             )}
             {!chat && <GroupTabs project={view.project} current={view.session} />}
             <Banner session={view.session} project={view.project} />
+            {!chat && <FromChatBanner session={view.session} />}
             {state?.error && <div className="chat-error">{state.error}</div>}
             {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}
             <div className="chat-body">
@@ -341,6 +343,7 @@ export function ChatView() {
               <ContextDialog session={view.session} />
               <CleanupDialog project={view.project} sessions={chat ? (overview?.chat.folders.find((f) => f.key === view.project)?.sessions ?? []) : (tile?.sessions ?? [])} />
               {!chat && <CommandsDialog project={view.project} name={name} />}
+              {chat && <ChatHandoffDialog />}
             </div>
             <SearchBar session={view.session} />
             <Composer key={`composer:${view.session}`} session={view.session} />

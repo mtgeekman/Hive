@@ -3728,3 +3728,163 @@
   font-size: 12px;
   white-space: nowrap;
 }
+
+/* A chat's reply goes on to a project (7b.40): its menu, the project picker, the notes dialog,
+   and the banner over the session Start in project began. */
+.reply-body {
+  position: relative;
+}
+
+.reply-menu {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 3;
+}
+
+.reply-menu-button {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.reply:hover .reply-menu-button,
+.reply-menu-button:focus-visible,
+.reply-menu-button[aria-expanded="true"] {
+  opacity: 1;
+  color: var(--honey-text);
+  border-color: var(--honey-edge);
+}
+
+.reply-menu-list {
+  right: 0;
+  top: 28px;
+  min-width: 220px;
+}
+
+.chat-handoff-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(5, 7, 10, 0.7);
+}
+
+.chat-handoff {
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: var(--card);
+  border: 1px solid var(--card-edge);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+.chat-handoff.notes {
+  width: min(720px, calc(100vw - 32px));
+}
+
+.chat-handoff h2 {
+  margin: 0;
+  font-family: var(--font-label);
+  font-size: 17px;
+}
+
+.chat-handoff-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.chat-handoff-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  max-height: 320px;
+}
+
+.chat-handoff-list li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.chat-handoff-list li.chosen,
+.chat-handoff-list li:hover {
+  background: var(--hover-ground);
+}
+
+.chat-handoff-name {
+  flex: none;
+}
+
+.chat-handoff-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.chat-handoff-none {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.chat-handoff-text {
+  min-height: 280px;
+  resize: vertical;
+  padding: 10px 12px;
+  background: var(--ground);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.chat-handoff-problem {
+  margin: 0;
+  color: var(--coral);
+  font-size: 13px;
+}
+
+.chat-handoff-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.from-chat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 16px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--honey-edge);
+  border-radius: 10px;
+  background: var(--honey-ground);
+  color: var(--honey-text);
+  font-size: 13px;
+}
+
+.from-chat > span {
+  flex: 1;
+  min-width: 220px;
+}

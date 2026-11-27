@@ -948,6 +948,17 @@ export type HiveStore = {
   handoff: { from: string; uuid: string; asked: string; seen: string[]; error: string | null; turns: number } | null;
   askHandoff(session: string): Promise<void>;
   closeHandoff(): void;
+  /**
+   * A chat's message on its way to a project (7b.40): Start in project or Save to project notes,
+   * with the project picker open until `project` is chosen; for the notes, their dialog then.
+   */
+  chatHandoff: { action: "start" | "notes"; from: string; text: string; project: string | null } | null;
+  openChatHandoff(action: "start" | "notes", from: string, text: string): void;
+  closeChatHandoff(): void;
+  /** The project picked: Start in project opens a new session there, Save to notes its dialog. */
+  pickChatHandoff(project: string): string | null;
+  /** The chat each session started by Start in project came from, for its banner. */
+  fromChat: Record<string, string>;
   /** A new session in `from`'s folder on `model` (a picker's value), `text` its first message. */
   continueOn(from: string, text: string, model: string): Promise<boolean>;
   /** A tab for a copy of `session` under a new id, run in Hive. */
@@ -3467,6 +3478,28 @@ export const useHive = create<HiveStore>()((set, get) => {
         onWay.set(to, way);
       }
       for (const hook of renameHooks) hook(from, to);
+    },
+    chatHandoff: null,
+    fromChat: {},
+    openChatHandoff(action, from, text) {
+      set({ chatHandoff: { action, from, text, project: null } });
+    },
+    closeChatHandoff() {
+      set({ chatHandoff: null });
+    },
+    pickChatHandoff(project) {
+      const asked = get().chatHandoff;
+      const tile = get().overview?.tiles.find((t) => t.key === project);
+      if (!asked || !tile) return null;
+      if (asked.action === "notes") {
+        set({ chatHandoff: { ...asked, project } });
+        return null;
+      }
+      // Nothing is sent: the message waits in the new session's box for the user's Send.
+      set({ chatHandoff: null });
+      const id = get().newSession(tile.key, tile.path ?? tile.key);
+      set({ fromChat: { ...get().fromChat, [id]: asked.from } });
+      return id;
     },
     handoff: null,
     async askHandoff(session) {

@@ -10,6 +10,7 @@ import { rowKey, sourceKey, useHive } from "../store";
 import { imageLabel, Thumbnail } from "./Images";
 import { Markdown } from "./Markdown";
 import { RowTime } from "./RowTime";
+import { ReplyMenu } from "./ChatHandoff";
 import { HandbackRow, ToolRow, utf8Bytes } from "./ToolRow";
 
 type Props = { session: string; item: Item; root: string | null };
@@ -118,6 +119,8 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
             <span className="hex" />
           </span>
           <div className="reply-body">
+            {/* A chat's reply goes on to a project from here (7b.40). */}
+            <ReplyMenu session={session} item={item} />
             {/* A tool call says its own, so a reply that opens with one needs no other. */}
             {body.blocks[0]?.kind !== "tool" && <RowTime time={item.time} />}
             {body.apiError !== null && <div className="note-row failed">API error: {body.apiError}</div>}

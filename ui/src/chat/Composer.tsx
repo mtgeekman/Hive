@@ -105,6 +105,11 @@ const NO_MODELS: ModelChoice[] = [];
  * a send drops it and none is kept while one goes: that box still shows the message and keeps what
  * it shows.
  */
+/** Puts `text` in a session's box before it shows, unsent: Start in project from a chat (7b.40). */
+export function prefill(session: string, text: string) {
+  typed.set(session, text);
+}
+
 export function giveBack(session: string, text: string, attached: Attached[]) {
   const holding = !typed.has(session);
   const since = typed.get(session);

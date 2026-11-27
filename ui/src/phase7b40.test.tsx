@@ -139,6 +139,82 @@ describe("chat sessions", () => {
     expect(refused).toContain("is a project's folder");
   });
 
+  /** A chat open on screen, its rows read. */
+  async function inChat() {
+    withChats();
+    render(<App />);
+    await findTile("cinder");
+    act(() => useHive.getState().openSession(CHAT_DEFAULT, "chat-new"));
+    await screen.findByRole("heading", { name: "Chat" });
+    const menus = await screen.findAllByRole("button", { name: "Message actions" });
+    return menus.at(-1)!;
+  }
+
+  test("a project's reply has no menu", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    expect(screen.queryByRole("button", { name: "Message actions" })).toBeNull();
+  });
+
+  test("a chat's reply has the menu: Start in project, Save to project notes", async () => {
+    const menu = await inChat();
+    fireEvent.click(menu);
+    const list = screen.getByRole("menu", { name: "Message actions" });
+    expect(within(list).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Start in project...", "Save to project notes..."]);
+  });
+
+  test("Start in project opens a session there with the reply in its box, unsent", async () => {
+    const menu = await inChat();
+    const reply = menu.closest(".reply")!.querySelector(".reply-body")!.textContent!;
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start in project..." }));
+    const picker = screen.getByRole("dialog", { name: "Start in project" });
+    fireEvent.change(within(picker).getByRole("textbox", { name: "Filter projects" }), { target: { value: "cind" } });
+    fireEvent.click(within(picker).getByRole("button", { name: "Open session" }));
+    const view = useHive.getState().view;
+    expect(view).toMatchObject({ kind: "session", project: "E:\\dev\\cinder" });
+    if (view.kind !== "session") return;
+    expect(useHive.getState().drafts[view.session]?.cwd).toBe("E:\\dev\\cinder");
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    expect(box.value.length).toBeGreaterThan(0);
+    expect(reply).toContain(box.value.split("\n")[0]!);
+    expect(fake.calls.some((c) => c.startsWith("send "))).toBe(false);
+    const banner = screen.getByRole("note");
+    expect(banner.textContent).toContain('From the chat "Plan a recipe app"');
+    fireEvent.click(within(banner).getByRole("button", { name: "Open the chat" }));
+    expect(useHive.getState().view).toMatchObject({ kind: "session", project: CHAT_DEFAULT, session: "chat-new" });
+  });
+
+  test("Save to project notes shows the notes with the reply after them, and saves only on Save", async () => {
+    const menu = await inChat();
+    await act(() => useHive.getState().saveNotes("E:\\dev\\cinder", "# Where it stands", ""));
+    fake.calls.length = 0;
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Save to project notes..." }));
+    const picker = screen.getByRole("dialog", { name: "Save to project notes" });
+    fireEvent.change(within(picker).getByRole("textbox", { name: "Filter projects" }), { target: { value: "cinder" } });
+    fireEvent.click(within(picker).getByRole("button", { name: "Open notes" }));
+    const dialog = screen.getByRole("dialog", { name: "Save to cinder's notes" });
+    const text = within(dialog).getByRole<HTMLTextAreaElement>("textbox", { name: "cinder's notes" });
+    expect(text.value.startsWith("# Where it stands\n\n")).toBe(true);
+    expect(text.value.length).toBeGreaterThan("# Where it stands\n\n".length);
+    // Cancel writes nothing.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fake.calls.filter((c) => c.startsWith("setNotes"))).toEqual([]);
+    // Again, and Save: the notes and the reply, as shown.
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Save to project notes..." }));
+    fireEvent.change(within(screen.getByRole("dialog")).getByRole("textbox", { name: "Filter projects" }), { target: { value: "cinder" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open notes" }));
+    const again = screen.getByRole("dialog", { name: "Save to cinder's notes" });
+    const shown = within(again).getByRole<HTMLTextAreaElement>("textbox", { name: "cinder's notes" }).value;
+    fireEvent.click(within(again).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(fake.calls.filter((c) => c.startsWith("setNotes"))).toEqual([`setNotes E:\\dev\\cinder ${JSON.stringify(shown)} ""`]);
+  });
+
   test("the chats' spend adds up every folder's", () => {
     const one = { spend: { micros: 2_000_000, models: [{ model: "opus", micros: 2_000_000, input: 10, output: 5, cacheRead: 1, cacheCreation: 0 }], counted: 2, leftOut: 0 }, sessions: [] };
     const two = { spend: { micros: 500_000, models: [{ model: "opus", micros: 500_000, input: 3, output: 1, cacheRead: 0, cacheCreation: 2 }], counted: 1, leftOut: 1 }, sessions: [] };
