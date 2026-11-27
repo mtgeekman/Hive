@@ -471,6 +471,8 @@ function History({ root, reads, onOpen }: { root: string; reads: string; onOpen:
   const [picked, setPicked] = useState<string | null>(null);
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // A commit's own read keeps its failure apart from the log's, so it never hides the list (7b.40).
+  const [detailProblem, setDetailProblem] = useState<string | null>(null);
   // A read overtaken by a newer one is dropped, so an older log never lands last (re-review RR4);
   // one that succeeds clears a failed one's alert (RR5).
   useEffect(() => {
@@ -491,19 +493,24 @@ function History({ root, reads, onOpen }: { root: string; reads: string; onOpen:
       current = false;
     };
   }, [root, reads]);
+  // Read again at the pane's reads too, so a refresh retries a commit whose read failed.
   useEffect(() => {
     if (!picked) return;
     let current = true;
     ipc()
       .gitCommitDetail(root, picked)
       .then(
-        (d) => current && setDetail(d),
-        (e: unknown) => current && setProblem(errorText(e)),
+        (d) => {
+          if (!current) return;
+          setDetail(d);
+          setDetailProblem(null);
+        },
+        (e: unknown) => current && setDetailProblem(errorText(e)),
       );
     return () => {
       current = false;
     };
-  }, [root, picked]);
+  }, [root, picked, reads]);
   if (problem) return <p className="git-empty" role="alert">{problem}</p>;
   if (!log) return <p className="git-empty">Reading the history…</p>;
   if (log.length === 0) return <p className="git-empty">No commits yet.</p>;
@@ -519,7 +526,9 @@ function History({ root, reads, onOpen }: { root: string; reads: string; onOpen:
           </li>
         ))}
       </ul>
-      {detail && detail.commit.sha === picked && (
+      {detailProblem ? (
+        <p className="git-empty" role="alert">{detailProblem}</p>
+      ) : detail && detail.commit.sha === picked && (
         <div className="git-commit-detail">
           <p className="git-commit-title">{detail.commit.subject}</p>
           <p className="git-note">
