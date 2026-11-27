@@ -660,7 +660,17 @@ hiddenSubprojects: Array<string>,
  * Since version 29 (7b.34): the Tasks pane shows finished phases (done or dropped); off,
  * the user's choice of default, they are hidden until shown.
  */
-tasksFinishedShown: boolean, };
+tasksFinishedShown: boolean, 
+/**
+ * Since version 30 (7b.40): the folder new chats start in, one that already exists; `None`
+ * for [`crate::chat::DEFAULT_FOLDER`] in Hive's own folder.
+ */
+chatFolder: string | null, 
+/**
+ * Since version 30 (7b.40): the folders chats started in before, newest first, so their
+ * sessions stay under Chat.
+ */
+chatFoldersBefore: Array<string>, };
 
 export type LocalServer = { 
 /**
@@ -1101,6 +1111,10 @@ groups: Array<RailGroup>,
  */
 folded: Array<string>, live: LiveCount, 
 /**
+ * Chat sessions (7b.40): the chat folders' sessions, which no tile, region or Focus set shows.
+ */
+chat: Chat, 
+/**
  * What the user should know about the layout file (moved aside, newer, or not saved) or,
  * failing that, about how the settings or notes file loaded. The user can dismiss it for
  * the run (`State::dismiss_notice`).
@@ -1161,6 +1175,26 @@ export type SessionSummary = { id: string, title: string | null, lastPrompt: str
 engine?: Engine, };
 
 export type SessionLive = "notLive" | "idle" | "busy" | "unknown";
+
+export type Chat = { 
+/**
+ * The folder new chats start in.
+ */
+folder: string, 
+/**
+ * The chat folders the index has sessions in, most recently active first.
+ */
+folders: Array<ChatFolder>, };
+
+export type ChatFolder = { 
+/**
+ * [`Project::key`], which the session commands take as any project's.
+ */
+key: string, path: string | null, lastActiveMs: number, 
+/**
+ * Newest first.
+ */
+sessions: Array<SessionSummary>, live: number, busy: number, unsaved: number, };
 
 export type HiddenProject = { key: string, name: string, path: string | null, };
 

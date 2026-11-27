@@ -64,6 +64,8 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     taskLists: false,
     hiddenSubprojects: [],
     tasksFinishedShown: false,
+    chatFolder: null,
+    chatFoldersBefore: [],
   };
   if (read) {
     const settle = fake.settings.bind(fake);

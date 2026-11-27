@@ -201,6 +201,8 @@ const NO_SETTINGS: Settings = {
   taskLists: false,
   hiddenSubprojects: [],
   tasksFinishedShown: false,
+  chatFolder: null,
+  chatFoldersBefore: [],
 };
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */

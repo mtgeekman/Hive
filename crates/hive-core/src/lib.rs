@@ -16,6 +16,7 @@
 pub mod agent_runs;
 pub mod agents;
 pub mod cache;
+pub mod chat;
 pub mod claude_md;
 pub mod claude_paths;
 pub mod codex_paths;

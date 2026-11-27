@@ -17,8 +17,8 @@ use crate::layout::{Cell, Region};
 use crate::live::{Agent, Whereabouts};
 use crate::notes::{ProjectCommand, ProjectNotes};
 use crate::overview::{
-    CliStatus, HiddenProject, LiveCount, LoginState, Overview, SessionLive, SessionSummary, Tile,
-    VersionState,
+    Chat, ChatFolder, CliStatus, HiddenProject, LiveCount, LoginState, Overview, SessionLive,
+    SessionSummary, Tile, VersionState,
 };
 use crate::preview_tabs::{TabView, TabsView};
 use crate::render::{
@@ -119,6 +119,8 @@ pub fn typescript() -> String {
         Tile::decl(&cfg),
         SessionSummary::decl(&cfg),
         SessionLive::decl(&cfg),
+        Chat::decl(&cfg),
+        ChatFolder::decl(&cfg),
         HiddenProject::decl(&cfg),
         LiveCount::decl(&cfg),
         CliStatus::decl(&cfg),

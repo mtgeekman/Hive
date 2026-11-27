@@ -266,6 +266,8 @@ pub struct State {
     revision: AtomicU64,
     /// Each project's preview tabs' ids this run (Phase 7b.8, item 52).
     tabs: preview_tabs::Ids,
+    /// The default chat folder (7b.40): [`crate::chat::DEFAULT_FOLDER`] in Hive's own folder.
+    chat_default: PathBuf,
 }
 
 impl State {
@@ -315,6 +317,7 @@ impl State {
             cache: Arc::new(MemoryCache::new()),
             revision: AtomicU64::new(0),
             tabs: preview_tabs::Ids::default(),
+            chat_default: layout_dir.join(crate::chat::DEFAULT_FOLDER),
         };
         state.keep_touched();
         state.settle();
@@ -491,7 +494,81 @@ impl State {
             self.live.as_ref(),
             notice,
             &agents,
+            &self.chat_folders(),
         )
+    }
+
+    /// The chat folders (7b.40): the one Settings names, else the default, then the earlier ones.
+    pub fn chat_folders(&self) -> crate::chat::ChatFolders {
+        let settings = self.settings.settings();
+        let current = settings
+            .chat_folder
+            .clone()
+            .unwrap_or_else(|| self.chat_default.to_string_lossy().into_owned());
+        crate::chat::ChatFolders::new(&current, &settings.chat_folders_before)
+    }
+
+    /// The folder a new chat starts in, made first when it is the default and missing: the CLI
+    /// needs its folder to exist. A folder the user chose is never made; one gone since is
+    /// refused, so the user picks again.
+    pub fn chat_folder_ready(&self) -> Result<String, String> {
+        let folders = self.chat_folders();
+        let current = folders.current();
+        if Path::new(current) == self.chat_default.as_path() {
+            std::fs::create_dir_all(&self.chat_default)
+                .map_err(|e| format!("the chat folder {current} could not be made: {e}"))?;
+        } else if !Path::new(current).is_dir() {
+            return Err(format!(
+                "the chat folder {current} is gone; choose another in Settings"
+            ));
+        }
+        Ok(current.to_owned())
+    }
+
+    /// Points new chats at `folder`, an existing folder of the user's (7b.40), or back at the
+    /// default with `None`. The folder chats used until now joins the earlier ones, so their
+    /// sessions stay under Chat. Refused for a folder [`crate::chat::folder_problem`] names. The
+    /// change holds for this run even when the file cannot be written, which the error says.
+    pub fn set_chat_folder(&mut self, folder: Option<String>) -> Result<Overview, String> {
+        let folder = folder.map(|f| f.trim().to_owned());
+        if folder.as_deref() == Some("") {
+            return Err("a folder needs a path".to_owned());
+        }
+        if let Some(f) = &folder
+            && let Some(problem) =
+                crate::chat::folder_problem(Path::new(f), self.root.dir(), &self.index.projects)
+        {
+            return Err(problem);
+        }
+        let folders = self.chat_folders();
+        let new = folder
+            .clone()
+            .unwrap_or_else(|| self.chat_default.to_string_lossy().into_owned());
+        let before = crate::chat::earlier_after(folders.current(), &new, &folders.all()[1..]);
+        let saved = self.settings.change(|s| {
+            s.chat_folder = folder;
+            s.chat_folders_before = before;
+        });
+        // A folder that held a project's cell (a chat folder now) gives it up, and one that is no
+        // chat folder any more takes one.
+        self.settle();
+        saved.map_err(|e| format!("the folder holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.overview())
+    }
+
+    /// Project keys the grid places: [`State::present`] without the chat folders' (7b.40).
+    fn placed(&self) -> Vec<String> {
+        let chat = self.chat_folders();
+        let chats: HashSet<&str> = self
+            .index
+            .projects
+            .iter()
+            .filter(|p| chat.holds(p))
+            .map(crate::index::Project::key)
+            .collect();
+        let mut present = self.present();
+        present.retain(|key| !chats.contains(key.as_str()));
+        present
     }
 
     fn stamp(&self, mut overview: Overview) -> Overview {
@@ -1457,6 +1534,10 @@ impl State {
         if !known {
             return Err(format!("{root} is not the folder of a project Hive lists"));
         }
+        // A chat folder holds no project (7b.40): its chats get no file pane and no git pane.
+        if self.chat_folders().is_folder(root) {
+            return Err(format!("{root} is a chat folder, not a project's"));
+        }
         crate::project_files::Writable::new(Path::new(root), self.root.dir())
             .map_err(|e| format!("Hive cannot write in {root}: {e}"))
     }
@@ -1474,6 +1555,10 @@ impl State {
             .any(|path| overview::same_path(path) == overview::same_path(root));
         if !known {
             return Err(format!("{root} is not the folder of a project Hive lists"));
+        }
+        // A chat folder holds no project (7b.40): its chats get no file pane and no git pane.
+        if self.chat_folders().is_folder(root) {
+            return Err(format!("{root} is a chat folder, not a project's"));
         }
         Ok((PathBuf::from(root), self.root.dir().to_path_buf()))
     }
@@ -1604,7 +1689,7 @@ impl State {
 
     /// Moves a tile; a shown tile on `cell` swaps with it.
     pub fn place(&mut self, key: &str, cell: Cell) -> Overview {
-        let present = self.present();
+        let present = self.placed();
         if self.layout.place(&refs(&present), key, cell) {
             self.save();
         }
@@ -1612,7 +1697,7 @@ impl State {
     }
 
     pub fn set_hidden(&mut self, key: &str, hidden: bool) -> Overview {
-        let present = self.present();
+        let present = self.placed();
         let changed = if hidden {
             let was = self.layout.is_hidden(key);
             self.layout.set_hidden(key, true);
@@ -1708,7 +1793,7 @@ impl State {
     /// `None`, beside the project it was in. One level only: a project with sub-projects of its
     /// own cannot go inside another, nor can one go inside a sub-project or itself.
     pub fn set_parent(&mut self, key: &str, parent: Option<&str>) -> Result<Overview, String> {
-        let present = self.present();
+        let present = self.placed();
         let keys = refs(&present);
         if !keys.contains(&key) {
             return Err(format!("there is no project {key}"));
@@ -1857,7 +1942,7 @@ impl State {
 
     /// Moves a region by `offset` with the projects on it; see [`LayoutStore::move_region`].
     pub fn move_region(&mut self, id: &str, offset: Cell) -> Result<Overview, RegionError> {
-        let present = self.present();
+        let present = self.placed();
         if self.layout.move_region(&refs(&present), id, offset)? {
             self.save();
         }
@@ -1871,7 +1956,7 @@ impl State {
     }
 
     pub fn tidy(&mut self) -> Overview {
-        let present = self.present();
+        let present = self.placed();
         if self.layout.tidy(&refs(&present)) {
             self.save();
         }
@@ -2146,7 +2231,7 @@ impl State {
     }
 
     fn settle(&mut self) {
-        let present = self.present();
+        let present = self.placed();
         if self.layout.settle(&refs(&present)) {
             self.save();
         }

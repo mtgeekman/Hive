@@ -11,6 +11,7 @@ use hive_protocol::{Support, TESTED};
 use serde::Serialize;
 use ts_rs::TS;
 
+use crate::chat::ChatFolders;
 use crate::index::{Index, Project};
 use crate::layout::{Cell, LayoutStore, Region};
 use crate::live::Live;
@@ -34,6 +35,8 @@ pub struct Overview {
     /// The groups folded in the rail, by id, a region's included.
     pub folded: Vec<String>,
     pub live: LiveCount,
+    /// Chat sessions (7b.40): the chat folders' sessions, which no tile, region or Focus set shows.
+    pub chat: Chat,
     /// What the user should know about the layout file (moved aside, newer, or not saved) or,
     /// failing that, about how the settings or notes file loaded. The user can dismiss it for
     /// the run (`State::dismiss_notice`).
@@ -67,6 +70,31 @@ pub struct Tile {
     /// Of those, the ones with no transcript to list: a process run with
     /// `--no-session-persistence`, or one that has not written its first line (item 168). Matched
     /// by `cwd`, so it counts here and has no row in `sessions`.
+    pub unsaved: u32,
+}
+
+/// Chat sessions (7b.40): where new chats start, and each chat folder's sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Chat {
+    /// The folder new chats start in.
+    pub folder: String,
+    /// The chat folders the index has sessions in, most recently active first.
+    pub folders: Vec<ChatFolder>,
+}
+
+/// One chat folder's sessions: a project to the CLI, so what a tile holds of it, but no cell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFolder {
+    /// [`Project::key`], which the session commands take as any project's.
+    pub key: String,
+    pub path: Option<String>,
+    pub last_active_ms: u64,
+    /// Newest first.
+    pub sessions: Vec<SessionSummary>,
+    pub live: u32,
+    pub busy: u32,
     pub unsaved: u32,
 }
 
@@ -279,19 +307,39 @@ pub fn hue(key: &str) -> u32 {
 /// The overview. `agents` are the sessions agent tools started (`Settings::agent_parents`): a
 /// project holding only those is not shown (7b.36, the user's choice of 2026-11-25), since each
 /// is reached from its parent session's Active agents pane, as an agent run in its parent's own
-/// folder is. An agent run in a subfolder had made that folder a project of its own.
+/// folder is. An agent run in a subfolder had made that folder a project of its own. The chat
+/// folders' projects (7b.40) are no tiles: they go to [`Overview::chat`].
 pub fn build(
     index: &Index,
     layout: &LayoutStore,
     live: Option<&Live>,
     layout_notice: Option<&str>,
     agents: &HashSet<String>,
+    chat: &ChatFolders,
 ) -> Overview {
     let listing = Listing::new(index, live);
     let by_key: HashMap<&str, &Project> = index.projects.iter().map(|p| (p.key(), p)).collect();
     let mut tiles = Vec::new();
     let mut hidden = Vec::new();
-    let keys = present(index);
+    let mut chat_folders = Vec::new();
+    let mut keys = present(index);
+    keys.retain(|key| {
+        let project = by_key[key];
+        if !chat.holds(project) {
+            return true;
+        }
+        let (live, busy, unsaved) = listing.project(key);
+        chat_folders.push(ChatFolder {
+            key: (*key).to_owned(),
+            path: project.path.clone(),
+            last_active_ms: last_active(project),
+            sessions: summaries(project, &listing),
+            live,
+            busy,
+            unsaved,
+        });
+        false
+    });
     // A project of agents' sessions alone is left out, unless a project shown is inside it: one is
     // drawn only inside its parent, so it would go too (7b.36 review finding 2).
     let agents_only: HashSet<&str> = keys
@@ -327,24 +375,7 @@ pub fn build(
         if agents_only.contains(key) && !holding.contains(key) {
             continue;
         }
-        let mut sessions: Vec<SessionSummary> = project
-            .sessions
-            .iter()
-            .map(|s| SessionSummary {
-                id: s.id.clone(),
-                title: s.title.clone(),
-                last_prompt: s.last_prompt.clone(),
-                modified_ms: s.modified_ms,
-                // Claude's listing never names a Codex thread (7b.28 review).
-                live: if s.engine == crate::index::Engine::Codex {
-                    SessionLive::NotLive
-                } else {
-                    listing.state(&s.id)
-                },
-                engine: (s.engine != crate::index::Engine::Claude).then_some(s.engine),
-            })
-            .collect();
-        sessions.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
+        let sessions = summaries(project, &listing);
         let (live, busy, unsaved) = listing.project(key);
         let alias = layout.alias(key).map(str::to_owned);
         tiles.push(Tile {
@@ -376,8 +407,35 @@ pub fn build(
         tiles,
         hidden,
         live: listing.count,
+        chat: Chat {
+            folder: chat.current().to_owned(),
+            folders: chat_folders,
+        },
         layout_notice: layout_notice.map(str::to_owned),
     }
+}
+
+/// A project's sessions as its tile or chat folder lists them, newest first.
+fn summaries(project: &Project, listing: &Listing) -> Vec<SessionSummary> {
+    let mut sessions: Vec<SessionSummary> = project
+        .sessions
+        .iter()
+        .map(|s| SessionSummary {
+            id: s.id.clone(),
+            title: s.title.clone(),
+            last_prompt: s.last_prompt.clone(),
+            modified_ms: s.modified_ms,
+            // Claude's listing never names a Codex thread (7b.28 review).
+            live: if s.engine == crate::index::Engine::Codex {
+                SessionLive::NotLive
+            } else {
+                listing.state(&s.id)
+            },
+            engine: (s.engine != crate::index::Engine::Claude).then_some(s.engine),
+        })
+        .collect();
+    sessions.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
+    sessions
 }
 
 /// Live sessions, by session id, with the project each belongs to.
@@ -504,6 +562,10 @@ mod tests {
     use crate::index::{Session, TitleFrom};
     use crate::live::Agent;
 
+    fn no_chat() -> ChatFolders {
+        ChatFolders::new(r"Z:\no chats here", &[])
+    }
+
     fn session(id: &str, modified_ms: u64) -> Session {
         Session {
             id: id.to_owned(),
@@ -552,6 +614,50 @@ mod tests {
         }
     }
 
+    // 7b.40: a chat folder's sessions are listed under Chat, never as a tile, even when the layout
+    // gave the folder a cell, and a pin of it does not show.
+    #[test]
+    fn a_chat_folder_is_no_tile() {
+        let mut index = index();
+        index.projects.push(project(
+            r"C:\Hive\chat",
+            vec![session("c1", 95), session("c2", 20)],
+        ));
+        index
+            .projects
+            .push(project(r"D:\oldchats", vec![session("d1", 5)]));
+        let (_tmp, mut store) = settled(&index);
+        store.set_pinned(r"C:\Hive\chat", true);
+        let chat = ChatFolders::new(r"C:\Hive\chat", &[r"D:\oldchats".to_owned()]);
+        let overview = build(&index, &store, None, None, &HashSet::new(), &chat);
+        let tiles: Vec<&str> = overview.tiles.iter().map(|t| t.key.as_str()).collect();
+        assert_eq!(tiles, [r"E:\dev\New", r"E:\dev\Mid", r"E:\dev\Old"]);
+        assert!(overview.pinned.is_empty());
+        assert_eq!(overview.chat.folder, r"C:\Hive\chat");
+        let folders: Vec<(&str, Vec<&str>)> = overview
+            .chat
+            .folders
+            .iter()
+            .map(|f| {
+                (
+                    f.key.as_str(),
+                    f.sessions.iter().map(|s| s.id.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            folders,
+            [
+                (r"C:\Hive\chat", vec!["c1", "c2"]),
+                (r"D:\oldchats", vec!["d1"])
+            ]
+        );
+        // Without chat folders, the same folder is a project like any other.
+        let plain = build(&index, &store, None, None, &HashSet::new(), &no_chat());
+        assert!(plain.tiles.iter().any(|t| t.key == r"C:\Hive\chat"));
+        assert!(plain.chat.folders.is_empty());
+    }
+
     fn settled(index: &Index) -> (tempfile::TempDir, LayoutStore) {
         let tmp = tempfile::tempdir().unwrap();
         let mut store = LayoutStore::load(tmp.path()).store;
@@ -571,7 +677,7 @@ mod tests {
     fn tiles_carry_names_cells_and_sessions_newest_first() {
         let index = index();
         let (_tmp, store) = settled(&index);
-        let overview = build(&index, &store, None, None, &HashSet::new());
+        let overview = build(&index, &store, None, None, &HashSet::new(), &no_chat());
         let names: Vec<&str> = overview.tiles.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["New", "Mid", "Old"]);
         let new = &overview.tiles[0];
@@ -590,7 +696,14 @@ mod tests {
         let (_tmp, mut store) = settled(&index);
         store.set_hidden("E:\\dev\\Mid", true);
         store.set_hidden("E:\\gone", true);
-        let overview = build(&index, &store, None, Some("note"), &HashSet::new());
+        let overview = build(
+            &index,
+            &store,
+            None,
+            Some("note"),
+            &HashSet::new(),
+            &no_chat(),
+        );
         let names: Vec<&str> = overview.tiles.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["New", "Old"]);
         let hidden: Vec<&str> = overview.hidden.iter().map(|h| h.name.as_str()).collect();
@@ -612,7 +725,14 @@ mod tests {
             agent("fresh", "e:/dev/old/", "idle"),
             agent("stray", "E:\\nowhere", "busy"),
         ]);
-        let overview = build(&index, &store, Some(&live), None, &HashSet::new());
+        let overview = build(
+            &index,
+            &store,
+            Some(&live),
+            None,
+            &HashSet::new(),
+            &no_chat(),
+        );
         let new = &overview.tiles[0];
         assert_eq!(
             (new.live, new.busy),
@@ -645,7 +765,14 @@ mod tests {
         let index = index();
         let (_tmp, store) = settled(&index);
         let live = Live::Unavailable("agents --json failed".into());
-        let overview = build(&index, &store, Some(&live), None, &HashSet::new());
+        let overview = build(
+            &index,
+            &store,
+            Some(&live),
+            None,
+            &HashSet::new(),
+            &no_chat(),
+        );
         assert_eq!(overview.live.sessions, None);
         assert_eq!(
             overview.live.unavailable.as_deref(),
