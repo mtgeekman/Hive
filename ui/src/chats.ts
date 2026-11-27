@@ -47,7 +47,9 @@ export function isChat(overview: Overview | null | undefined, key: string): bool
 export function isChatSession(overview: Overview | null | undefined, drafts: Record<string, { project: string }>, session: string): boolean {
   const draft = drafts[session];
   if (draft) return isChat(overview, draft.project);
-  return holders(overview).some((h) => h.chat && h.sessions.some((one) => one.id === session));
+  // Only the chat folders are searched, not every tile: each reply row asks this on every store
+  // change, and a project's session switch was over its budget with the tiles in the search.
+  return overview?.chat.folders.some((f) => f.sessions.some((one) => one.id === session)) ?? false;
 }
 
 /** Every chat folder's sessions, newest first. */
