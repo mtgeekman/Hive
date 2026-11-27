@@ -45,6 +45,7 @@ fn target(session: &str, start: Start) -> Target {
         local_env: Default::default(),
         tools: None,
         agent_of: None,
+        chat: false,
         engine: Some(Cli::Codex),
     }
 }

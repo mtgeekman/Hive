@@ -170,6 +170,7 @@ fn codex_draft() -> hive_core::engine::Target {
         local_env: Default::default(),
         tools: None,
         agent_of: None,
+        chat: false,
         engine: Some(hive_core::index::Engine::Codex),
     }
 }

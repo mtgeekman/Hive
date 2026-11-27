@@ -873,6 +873,7 @@ impl Owner {
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
         entry.live.agent_tools = agents;
+        entry.live.chat = entry.target.chat;
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -918,6 +919,7 @@ impl Owner {
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
         entry.live.agent_tools = agents;
+        entry.live.chat = entry.target.chat;
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -1441,6 +1443,7 @@ impl Owner {
             local_env: crate::local::LocalEnv::for_server(&server, key),
             tools: mode.tools().map(str::to_owned),
             agent_of: Some(parent.to_owned()),
+            chat: false,
             engine: None,
         };
         // A start refused (its server at its limit, say) leaves no session behind: the agent
@@ -1573,6 +1576,7 @@ impl Owner {
             local_env: Default::default(),
             tools: None,
             agent_of: Some(parent.to_owned()),
+            chat: false,
             engine: Some(Engine::Codex),
         };
         // As a local agent's (review finding 2): a start that fails keeps no session of the agent
@@ -2246,6 +2250,7 @@ mod agent_tests {
             local_env: Default::default(),
             tools: None,
             agent_of: None,
+            chat: false,
             engine: None,
         };
         owner.entries.insert(
@@ -2587,6 +2592,7 @@ mod agent_tests {
             local,
             tools: None,
             agent_of: None,
+            chat: false,
             engine: None,
         };
         let now = Instant::now();
@@ -2678,6 +2684,7 @@ mod agent_tests {
             local_env: crate::local::LocalEnv::for_server(&server(), None),
             tools: None,
             agent_of: None,
+            chat: false,
             engine: None,
         };
         let (a, b) = (target("draft-a"), target("draft-b"));
@@ -3678,6 +3685,20 @@ mod agent_tests {
             !r.owner.entries["parent"].live.agent_tools,
             "no server, and no Codex on this machine"
         );
+        r.owner.stop("parent", now);
+    }
+
+    /// 7b.40: a chat's session is served the chat's project tools from its start; any other is not.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_chats_session_is_served_the_chats_tools() {
+        let mut r = rig();
+        let now = Instant::now();
+        r.owner.spawn("parent", now).unwrap();
+        assert!(!r.owner.entries["parent"].live.chat, "no chat");
+        r.owner.stop("parent", now);
+        r.owner.entries.get_mut("parent").unwrap().target.chat = true;
+        r.owner.spawn("parent", now).unwrap();
+        assert!(r.owner.entries["parent"].live.chat, "a chat");
         r.owner.stop("parent", now);
     }
 

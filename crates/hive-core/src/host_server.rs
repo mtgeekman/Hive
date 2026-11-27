@@ -329,7 +329,10 @@ mod tests {
     fn each_server_stays_within_its_size_budget() {
         // (server, its handler, instructions ceiling, tool list ceiling), in characters.
         // 7b.35 F: the instructions cut to routing (908 and 1,803 before).
-        let budgets: [(&str, Handler, usize, usize); 4] = [
+        // 7b.40: measured at 313 and 3,512.
+        const CHAT_INSTRUCTIONS_MAX: usize = 350;
+        const CHAT_TOOLS_MAX: usize = 3_600;
+        let budgets: [(&str, Handler, usize, usize); 5] = [
             (
                 "hive-preview",
                 &|m| reply(crate::preview_tools::handle(m)),
@@ -383,6 +386,13 @@ mod tests {
                 },
                 500,
                 7_600,
+            ),
+            (
+                // 7b.40: a chat's session, the global proposals only.
+                "hive-project, chat",
+                &|m| reply(crate::project_tools::handle_chat(m)),
+                CHAT_INSTRUCTIONS_MAX,
+                CHAT_TOOLS_MAX,
             ),
         ];
         let mut over = vec![];

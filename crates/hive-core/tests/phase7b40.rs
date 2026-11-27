@@ -95,6 +95,28 @@ fn the_default_chat_folder_is_made_when_a_chat_starts() {
 }
 
 #[test]
+fn a_session_in_a_chat_folder_is_a_chat() {
+    let root = Root::new();
+    let atlas = root.folder("atlas");
+    let earlier = root.folder("earlier");
+    let mut state = root.open();
+    state.set_chat_folder(Some(earlier.clone())).unwrap();
+    root.session(&earlier, ONE);
+    state.set_chat_folder(None).unwrap();
+    // Chats may move back to a folder they used, which holds their sessions now.
+    state.set_chat_folder(Some(earlier.clone())).unwrap();
+    state.set_chat_folder(None).unwrap();
+    assert!(!state.chat_at(&atlas).unwrap());
+    // The current one, the default, is made for the chat to start in.
+    assert!(state.chat_at(&root.chat()).unwrap());
+    assert!(Path::new(&root.chat()).is_dir());
+    // An earlier one is a chat too; it is the user's, never made.
+    fs::remove_dir(&earlier).unwrap();
+    assert!(state.chat_at(&earlier).unwrap());
+    assert!(!Path::new(&earlier).exists());
+}
+
+#[test]
 fn the_file_and_git_panes_refuse_a_chat_folder() {
     let root = Root::new();
     let atlas = root.folder("atlas");

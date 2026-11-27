@@ -1138,10 +1138,14 @@ pub fn live_states(hive: Hold<'_>) -> Vec<LiveState> {
 /// UI never sends: the project's tools read and propose that project's notes (Phase 7b.7).
 async fn with_project(hive: &Hold<'_>, mut target: Target) -> Result<Target, String> {
     let cwd = target.cwd.clone();
-    let key = hive
-        .with_state(move |state| state.project_key_at(&cwd))
-        .await?;
+    let (key, chat) = hive
+        .with_state(move |state| {
+            Ok::<_, String>((state.project_key_at(&cwd), state.chat_at(&cwd)?))
+        })
+        .await??;
     target.project = Some(key);
+    // A chat (7b.40) is told by its folder: the UI never says so itself.
+    target.chat = chat;
     // On a local server, by core's rule (item 260); its key comes from the Credential Manager.
     hive.with_window(move |window| window.place_local(target, hive_platform::read_key))
         .await?

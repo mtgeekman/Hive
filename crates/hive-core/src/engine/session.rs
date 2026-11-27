@@ -181,6 +181,9 @@ pub(super) struct LiveSession {
     /// Whether the agent tools are served (7b.35): set by the owner before each start, as there
     /// is something to run an agent on; served until it says otherwise.
     pub agent_tools: bool,
+    /// A chat's session (7b.40): the project's tools are the chat's set
+    /// (`project_tools::handle_chat`). Set by the owner before each start, from the target.
+    pub chat: bool,
     /// The project's folder and the CLAUDE.md editors, for the project's tools (item 161).
     pub claude_md_at: Option<(String, crate::claude_md::Editors)>,
     /// The highlighted text the model last read; a replace must follow a read of what is there.
@@ -239,6 +242,7 @@ impl LiveSession {
             notes_at: None,
             tasks: None,
             agent_tools: true,
+            chat: false,
             claude_md_at: None,
             highlight_read: None,
             skill_highlight_read: None,
@@ -1190,7 +1194,12 @@ impl LiveSession {
     /// told so.
     fn project_message(&mut self, request_id: &str, message: &Value) -> Vec<Effect> {
         let reply = |value: Value| Effect::Send(Outbound::Answer(Answer::mcp(request_id, value)));
-        let (id, tool) = match project_tools::handle_with(message, self.served()) {
+        let handled = if self.chat {
+            project_tools::handle_chat(message)
+        } else {
+            project_tools::handle_with(message, self.served())
+        };
+        let (id, tool) = match handled {
             project_tools::Handled::Reply(value) => return vec![reply(value)],
             project_tools::Handled::Cancelled { reply: value, id } => {
                 // A wait the owner holds for an agent call goes too (review finding 4).

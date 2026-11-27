@@ -39,6 +39,7 @@ fn target(session: &str, cwd: &Path) -> Target {
         local_env: Default::default(),
         tools: None,
         agent_of: None,
+        chat: false,
         engine: None,
     }
 }

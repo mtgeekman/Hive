@@ -220,6 +220,12 @@ pub struct Target {
     #[serde(skip_deserializing)]
     #[ts(skip)]
     pub agent_of: Option<String>,
+    /// A chat's session (7b.40): it runs in a chat folder, and is served the preview tools and the
+    /// global proposals only. The shell sets it from the folder (`State::chat_folders`), never the
+    /// UI.
+    #[serde(skip_deserializing)]
+    #[ts(skip)]
+    pub chat: bool,
     /// Set for a Codex session (7b.28): its process is `codex app-server`, its thread the
     /// session's. A Claude session leaves it out.
     #[serde(default)]
@@ -1756,7 +1762,11 @@ fn spawn_options(
     options.program = config.program.clone();
     options.model = target.model.clone();
     options.effort = target.effort.clone();
-    options.permission_mode = target.mode.clone();
+    // A new chat starts in plan mode unless the UI named one (7b.40, the user's choice).
+    options.permission_mode = target
+        .mode
+        .clone()
+        .or_else(|| (target.chat && target.start == Start::New).then(|| "plan".to_owned()));
     options.env = config.env.clone();
     // A local session runs on its server's key, not the user's claude.ai login (item 260).
     let local = !target.local_env.is_empty();
@@ -1850,6 +1860,7 @@ mod tests {
             local_env: Default::default(),
             tools: None,
             agent_of: None,
+            chat: false,
             engine: None,
         };
         let config = EngineConfig::new("claude".into());
@@ -1885,6 +1896,21 @@ mod tests {
             args[args.len() - 7..].join(" "),
             "haiku --effort low --permission-mode plan --resume s-new"
         );
+        // 7b.40: a new chat with no mode named starts in plan mode; a mode named, a resume, or a
+        // session that is no chat keeps what it had.
+        let mode = |chat: bool, start: Start, mode: Option<&str>| {
+            let mut t = target(start);
+            t.chat = chat;
+            t.mode = mode.map(str::to_owned);
+            spawn_options(&config, &t, false, false).permission_mode
+        };
+        assert_eq!(mode(true, Start::New, None).as_deref(), Some("plan"));
+        assert_eq!(
+            mode(true, Start::New, Some("default")).as_deref(),
+            Some("default")
+        );
+        assert_eq!(mode(true, Start::Resume, None), None);
+        assert_eq!(mode(false, Start::New, None), None);
     }
 
     /// A local session (item 260) gets its server's environment and never the claude.ai login's
@@ -1912,6 +1938,7 @@ mod tests {
             local_env: crate::local::LocalEnv::for_server(&server, Some("k".into())),
             tools: None,
             agent_of: None,
+            chat: false,
             engine: None,
         };
         let config = EngineConfig::new("claude".into());

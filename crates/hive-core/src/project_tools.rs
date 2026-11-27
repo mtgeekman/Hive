@@ -258,6 +258,77 @@ const PROJECT_NEITHER: Server<ProjectTool> = Server {
     },
 };
 
+/// What a chat's session is told (7b.40).
+const CHAT_INSTRUCTIONS: &str = "These tools work on the user's global instructions in Hive's \
+    editor: the global CLAUDE.md, and the user's global skills and agents. This session is a chat, \
+    which belongs to no project, so no project's files are served. A change is a proposal: the \
+    user accepts or declines it on a card, and the call answers which.";
+
+/// The tools a chat's session is served (7b.40, the user's choice of 2026-11-27): the global
+/// proposals, and what reading them needs. Each call is refused a project's file
+/// ([`chat_target_problem`]). Notes, links, commands, tasks, agent runs and the highlight tools are
+/// left out: a chat has no project, and the editor a highlight is in may be a project's.
+pub const CHAT_TOOLS: [&str; 5] = [
+    "list_skills",
+    "list_agents",
+    "outline_instructions",
+    "read_instructions",
+    "propose_instructions",
+];
+
+const CHAT: Server<ProjectTool> = Server {
+    name: SERVER,
+    instructions: CHAT_INSTRUCTIONS,
+    tools: chat_tools,
+    read: chat_tool,
+};
+
+fn chat_tools() -> Value {
+    let mut all = tools();
+    if let Some(list) = all.as_array_mut() {
+        list.retain(|t| CHAT_TOOLS.contains(&t["name"].as_str().unwrap_or_default()));
+    }
+    all
+}
+
+fn chat_tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
+    if !CHAT_TOOLS.contains(&name) {
+        return Err(format!(
+            "{name} is not served in a chat: a chat belongs to no project."
+        ));
+    }
+    if let Some(problem) = chat_target_problem(name, args) {
+        return Err(problem);
+    }
+    tool(name, args)
+}
+
+/// Why a chat may not make this call, if it may not: it names a project's CLAUDE.md (a CLAUDE.md
+/// with no file named is the project's), or a project's skill or agent.
+fn chat_target_problem(name: &str, args: &Value) -> Option<String> {
+    let given = match args.get("target")? {
+        Value::String(text) => serde_json::from_str(text).ok()?,
+        other => other.clone(),
+    };
+    let field = |key: &str| given.get(key).and_then(Value::as_str).map(str::trim);
+    let project = match field("kind")? {
+        "claude_md" => field("file") != Some("global"),
+        "skill" | "agent" => field("scope") == Some("project"),
+        _ => false,
+    };
+    project.then(|| {
+        format!(
+            "{name}: a chat belongs to no project, so only the global files are served: a \
+             CLAUDE.md target needs file global, and a skill or agent scope global or plugin."
+        )
+    })
+}
+
+/// Reads one message from a chat's session (7b.40).
+pub fn handle_chat(message: &Value) -> Handled {
+    host_server::handle(message, &CHAT)
+}
+
 fn server(served: Served) -> &'static Server<ProjectTool> {
     match (served.tasks, served.agents) {
         (true, true) => &PROJECT,
@@ -1713,6 +1784,93 @@ mod tests {
                 skill: Some("wiki-docs".into())
             })
         );
+    }
+
+    /// 7b.40: a chat is served the global proposals and what reading them needs, and every call
+    /// that names a project's file, or a tool left out, is refused with the reason.
+    #[test]
+    fn a_chat_is_served_the_global_proposals_only() {
+        let list = json!({"method": "tools/list", "jsonrpc": "2.0", "id": 1});
+        let init = json!({"method": "initialize", "jsonrpc": "2.0", "id": 0, "params": {}});
+        let Handled::Reply(listed) = handle_chat(&list) else {
+            panic!("a list is a reply")
+        };
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, CHAT_TOOLS);
+        let Handled::Reply(told) = handle_chat(&init) else {
+            panic!("initialize is a reply")
+        };
+        let told = told["result"]["instructions"].as_str().unwrap();
+        assert!(told.contains("belongs to no project"), "{told}");
+        let call = |name: &str, args: Value| {
+            handle_chat(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": name, "arguments": args}}))
+        };
+        let refused = |handled: Handled| match handled {
+            Handled::Reply(v) => v["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+            other => panic!("not refused: {other:?}"),
+        };
+        let propose = |target: Value| json!({"target": target, "text": "# Rules\n", "summary": "Adds a rule."});
+        // Each project's file, and a CLAUDE.md with no file named, which is the project's.
+        for target in [
+            json!({"kind": "claude_md"}),
+            json!({"kind": "claude_md", "file": "project"}),
+            json!({"kind": "skill", "scope": "project", "skill": "s"}),
+            json!({"kind": "agent", "scope": "project", "name": "a"}),
+            // As a model sometimes sends it, an object written out as text.
+            json!(r#"{"kind": "claude_md", "file": "project"}"#),
+        ] {
+            let why = refused(call("propose_instructions", propose(target.clone())));
+            assert!(
+                why.contains("only the global files are served"),
+                "{target}: {why}"
+            );
+        }
+        let why = refused(call(
+            "read_instructions",
+            json!({"target": {"kind": "claude_md"}}),
+        ));
+        assert!(why.contains("only the global files"), "{why}");
+        for left_out in [
+            "read_notes",
+            "propose_notes",
+            "list_commands",
+            "start_agent",
+            "read_highlighted",
+            "add_task",
+        ] {
+            let why = refused(call(left_out, json!({})));
+            assert!(why.contains("is not served in a chat"), "{left_out}: {why}");
+        }
+        // The global ones go through as any session's.
+        let Handled::Call { tool, .. } = call(
+            "propose_instructions",
+            propose(json!({"kind": "claude_md", "file": "global"})),
+        ) else {
+            panic!("a global proposal is a call")
+        };
+        assert!(matches!(
+            tool.summarized().1,
+            ProjectTool::ClaudeMd(ClaudeMdCall::Propose {
+                file: ClaudeMdKind::Global,
+                ..
+            })
+        ));
+        for target in [
+            json!({"kind": "skill", "scope": "global", "skill": "s"}),
+            json!({"kind": "agent", "scope": "plugin", "name": "a"}),
+        ] {
+            let read = call("read_instructions", json!({"target": target}));
+            assert!(matches!(read, Handled::Call { .. }), "{read:?}");
+        }
     }
 
     /// 7b.35 sub-phase H: with nothing to run an agent on, the project server lists none of the agent

@@ -525,6 +525,20 @@ impl State {
         Ok(current.to_owned())
     }
 
+    /// Whether a session in `cwd` is a chat (7b.40), the current chat folder made first when it is
+    /// the default and missing ([`State::chat_folder_ready`]); a session in an earlier chat folder
+    /// is a chat too, and its folder is never made.
+    pub fn chat_at(&self, cwd: &str) -> Result<bool, String> {
+        let folders = self.chat_folders();
+        if !folders.is_folder(cwd) {
+            return Ok(false);
+        }
+        if crate::chat::ChatFolders::new(folders.current(), &[]).is_folder(cwd) {
+            self.chat_folder_ready()?;
+        }
+        Ok(true)
+    }
+
     /// Points new chats at `folder`, an existing folder of the user's (7b.40), or back at the
     /// default with `None`. The folder chats used until now joins the earlier ones, so their
     /// sessions stay under Chat. Refused for a folder [`crate::chat::folder_problem`] names. The
@@ -534,13 +548,17 @@ impl State {
         if folder.as_deref() == Some("") {
             return Err("a folder needs a path".to_owned());
         }
+        let folders = self.chat_folders();
         if let Some(f) = &folder
-            && let Some(problem) =
-                crate::chat::folder_problem(Path::new(f), self.root.dir(), &self.index.projects)
+            && let Some(problem) = crate::chat::folder_problem(
+                Path::new(f),
+                self.root.dir(),
+                &self.index.projects,
+                &folders,
+            )
         {
             return Err(problem);
         }
-        let folders = self.chat_folders();
         let new = folder
             .clone()
             .unwrap_or_else(|| self.chat_default.to_string_lossy().into_owned());

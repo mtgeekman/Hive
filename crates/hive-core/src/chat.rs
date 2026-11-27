@@ -72,8 +72,14 @@ pub fn earlier_after(old: &str, new: &str, earlier: &[String]) -> Vec<String> {
 
 /// Why `folder` cannot be the chat folder, if it cannot: it must already exist (Hive makes no
 /// folder outside its own), and may not be inside the Claude data directory (`claude_dir`) nor be
-/// a listed project's folder, whose sessions would then show as chats.
-pub fn folder_problem(folder: &Path, claude_dir: &Path, projects: &[Project]) -> Option<String> {
+/// a listed project's folder, whose sessions would then show as chats. A folder chats used
+/// (`chats`) holds chats, not a project, so chats may move back to it.
+pub fn folder_problem(
+    folder: &Path,
+    claude_dir: &Path,
+    projects: &[Project],
+    chats: &ChatFolders,
+) -> Option<String> {
     let shown = folder.display();
     if !folder.is_dir() {
         return Some(format!("{shown} is not a folder that exists"));
@@ -86,7 +92,7 @@ pub fn folder_problem(folder: &Path, claude_dir: &Path, projects: &[Project]) ->
     }
     let project = projects
         .iter()
-        .filter(|p| !p.sessions.is_empty())
+        .filter(|p| !p.sessions.is_empty() && !chats.holds(p))
         .filter_map(|p| p.path.as_deref())
         .any(|p| same_path(p) == here);
     project.then(|| format!("{shown} is a project's folder; chats need a folder of their own"))
@@ -177,15 +183,19 @@ mod tests {
             // A project with no sessions left (kept for its notes) holds no sessions to mix.
             project("gone", Some(&mine.to_string_lossy()), 0),
         ];
-        assert_eq!(folder_problem(&mine, &claude, &projects), None);
-        let missing = folder_problem(&dir.path().join("nope"), &claude, &projects).unwrap();
+        let none = ChatFolders::new(r"Z:\elsewhere", &[]);
+        assert_eq!(folder_problem(&mine, &claude, &projects, &none), None);
+        let missing = folder_problem(&dir.path().join("nope"), &claude, &projects, &none).unwrap();
         assert!(
             missing.ends_with("is not a folder that exists"),
             "{missing}"
         );
-        let data = folder_problem(&inside, &claude, &projects).unwrap();
+        let data = folder_problem(&inside, &claude, &projects, &none).unwrap();
         assert!(data.ends_with("is inside Claude's data folder"), "{data}");
-        let taken = folder_problem(&atlas, &claude, &projects).unwrap();
+        let taken = folder_problem(&atlas, &claude, &projects, &none).unwrap();
         assert!(taken.contains("is a project's folder"), "{taken}");
+        // A folder chats used holds chats: they may move back to it.
+        let used = ChatFolders::new(r"Z:\elsewhere", &[atlas.to_string_lossy().into_owned()]);
+        assert_eq!(folder_problem(&atlas, &claude, &projects, &used), None);
     }
 }

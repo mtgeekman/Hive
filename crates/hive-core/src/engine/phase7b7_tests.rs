@@ -455,6 +455,25 @@ fn a_claude_md_change_waits_on_a_card_and_settling_it_writes_nothing() {
     assert_eq!(text_of(&replied(&same, "c4")), UNCHANGED);
 }
 
+/// 7b.40: a chat's session reads its project tool calls as a chat's, so its notes are no tool.
+#[test]
+fn a_chats_session_is_refused_the_notes() {
+    let (_dir, mut s, _, _) = with_notes("# Marigold");
+    s.chat = true;
+    let refused = s.on_event(
+        project_call("c1", 1, "read_notes", json!({})),
+        Instant::now(),
+    );
+    let said = text_of(&replied(&refused, "c1")).to_owned();
+    assert!(said.contains("is not served in a chat"), "{said}");
+    s.chat = false;
+    let read = s.on_event(
+        project_call("c2", 2, "read_notes", json!({})),
+        Instant::now(),
+    );
+    assert!(text_of(&replied(&read, "c2")).contains("Marigold"));
+}
+
 #[test]
 fn a_session_with_no_editors_is_refused_a_claude_md_call() {
     let (_dir, mut s, _, _) = with_notes("# Marigold");
