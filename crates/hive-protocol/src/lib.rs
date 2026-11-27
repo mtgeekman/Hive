@@ -5,6 +5,7 @@
 //! variant for unknown message types and fields, and parsing never panics on them. No Tauri
 //! dependency; Windows-only code belongs in `hive-platform`.
 
+pub mod acp;
 pub mod auth;
 pub mod child_env;
 pub mod codex;
