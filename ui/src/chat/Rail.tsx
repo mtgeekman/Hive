@@ -89,6 +89,12 @@ export function Rail({ current = null, home = false, hidden = false }: { current
   // The open rail's filter (Phase 7b.5): it narrows what shows, so it applies after the places
   // kept; the closed rail has none, and closing the rail clears it.
   const [filter, setFilter] = useState("");
+  // One rail serves both views since 7b.40; a filter typed in one is not the other's.
+  const [filterView, setFilterView] = useState(`${home} ${hidden}`);
+  if (filterView !== `${home} ${hidden}`) {
+    setFilterView(`${home} ${hidden}`);
+    setFilter("");
+  }
   const shown = filterSections(keepPlaces(sections, holding ? held : null), filter, subs);
   const toggle = () => {
     if (open) setFilter("");

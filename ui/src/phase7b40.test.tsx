@@ -374,6 +374,18 @@ describe("a switch between the hive and a session", () => {
     expect(rail.hidden).toBe(true);
   });
 
+  test("a filter typed in the rail goes with a change of view, as the rails of each view's did", async () => {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    if (!useHive.getState().settings?.railOpen) act(() => void useHive.getState().setRailOpen(true));
+    const box = await screen.findByRole("searchbox", { name: "Filter projects" });
+    fireEvent.change(box, { target: { value: "atl" } });
+    expect((screen.getByRole("searchbox", { name: "Filter projects" }) as HTMLInputElement).value).toBe("atl");
+    act(() => useHive.getState().back());
+    expect((screen.getByRole("searchbox", { name: "Filter projects" }) as HTMLInputElement).value).toBe("");
+  });
+
   test("keeps the rows' measures of the newest sessions only", () => {
     let kept: string[] = [];
     for (let i = 0; i <= MEASURED_KEPT; i++) kept = keep(`s${i}`, []);

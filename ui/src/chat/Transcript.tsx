@@ -33,15 +33,13 @@ const HEAD = 56;
  * them finds nothing changed and draws nothing again. Without them a switch into a session drew
  * its rows twice, the second time synchronously in the commit (7b.40, the switch's budget).
  */
-const measured = new Map<string, VirtualItem[]>();
+const measured = new Map<string, { items: VirtualItem[]; rect: Rect | null }>();
 /** How many sessions' measures are kept, the oldest let go first. */
 export const MEASURED_KEPT = 64;
-let lastRect: Rect | null = null;
-
 /** Keeps a session's measures, newest last; past [MEASURED_KEPT] the oldest goes. Its sessions, oldest first. */
-export function keep(session: string, items: VirtualItem[]): string[] {
+export function keep(session: string, items: VirtualItem[], rect: Rect | null = null): string[] {
   measured.delete(session);
-  measured.set(session, items);
+  measured.set(session, { items, rect });
   if (measured.size > MEASURED_KEPT) measured.delete(measured.keys().next().value!);
   return [...measured.keys()];
 }
@@ -201,14 +199,14 @@ export function Transcript({
     anchorTo: "end",
     followOnAppend: true,
     scrollEndThreshold: PINNED_WITHIN,
-    initialMeasurementsCache: measured.get(session) ?? [],
-    initialRect: lastRect ?? undefined,
+    initialMeasurementsCache: measured.get(session)?.items ?? [],
+    // The session's own: another transcript (a sheet's, a side pane's) has another size (review).
+    initialRect: measured.get(session)?.rect ?? undefined,
   });
   // The measures and the size, kept as the transcript goes (see `measured`).
   useEffect(
     () => () => {
-      keep(session, virtualizer.takeSnapshot());
-      if (virtualizer.scrollRect) lastRect = virtualizer.scrollRect;
+      keep(session, virtualizer.takeSnapshot(), virtualizer.scrollRect);
     },
     [session, virtualizer],
   );
