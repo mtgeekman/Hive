@@ -11,7 +11,7 @@
 // under sections (item 145, `commandGroups.ts`): a header folds, kept per project in the settings,
 // and drags and moves as a row does. A command changes section by a drag or by its form.
 
-import { type KeyboardEvent as KeyEvent, type PointerEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent as KeyEvent, type PointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { pinDrop } from "../chat/railRules";
 import { commandDropped, groupsOf, inOrder, inSection, rowKey, sectionKey, sectionMoved, sectionOf, sectionsOf } from "./commandGroups";
 import { CopyButton } from "./CopyButton";
@@ -260,14 +260,18 @@ function useRowDrag(list: RefObject<HTMLUListElement | null>, places: string, on
   const [drag, setDrag] = useState<RowDrag | null>(null);
   const moved = drag?.moved === true;
 
-  const place = (y: number) => {
-    const rows = [...(list.current?.querySelectorAll<HTMLElement>(places) ?? [])].map((el) => {
-      const r = el.getBoundingClientRect();
-      return { key: el.dataset.drop!, mid: r.top + r.height / 2 };
-    });
-    const before = pinDrop(rows, y);
-    setDrag((d) => (d && (!d.moved || d.before !== before) ? { ...d, moved: true, before } : d));
-  };
+  // A callback, so the edge scroll's timer below lists it and never keeps an old `places`.
+  const place = useCallback(
+    (y: number) => {
+      const rows = [...(list.current?.querySelectorAll<HTMLElement>(places) ?? [])].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { key: el.dataset.drop!, mid: r.top + r.height / 2 };
+      });
+      const before = pinDrop(rows, y);
+      setDrag((d) => (d && (!d.moved || d.before !== before) ? { ...d, moved: true, before } : d));
+    },
+    [list, places],
+  );
 
   // The pointer may rest at the edge, where no event comes, so the scroll runs on a timer.
   useEffect(() => {
@@ -282,7 +286,7 @@ function useRowDrag(list: RefObject<HTMLUListElement | null>, places: string, on
       place(lastY.current);
     }, EDGE_EVERY_MS);
     return () => window.clearInterval(tick);
-  }, [moved, list]);
+  }, [moved, list, place]);
 
   const handle = (name: string) => ({
     onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
