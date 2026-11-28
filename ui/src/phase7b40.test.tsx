@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { CHAT_DEFAULT, createFake, type Fake } from "./fake";
 import { addSpends } from "./chrome/Spend";
+import { HandoffDialog } from "./chat/Handoff";
+import type { Item } from "./generated/core";
 import { isChat } from "./chats";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
@@ -317,6 +319,29 @@ describe("7b.40 review", () => {
       fireEvent.focus(await screen.findByRole("textbox", { name: "Message" }));
     });
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" }).querySelector("optgroup[label=Codex]")).not.toBeNull());
+  });
+
+  test("RR1: a chat's Continue on another model dialog lists no Codex model", async () => {
+    const overview = await fake.overview();
+    act(() => useHive.setState({ overview }));
+    let from = "";
+    act(() => {
+      from = useHive.getState().newChat()!;
+    });
+    render(<HandoffDialog />);
+    await act(() => useHive.getState().askHandoff(from));
+    const asked = useHive.getState().handoff!;
+    const prompt = { id: `line:${asked.uuid}`, pos: 0, time: null, abandoned: false, body: { kind: "prompt", text: asked.asked, attachments: [], queued: false } } as unknown as Item;
+    const reply = { id: "reply:r", pos: 1, time: null, abandoned: false, body: { kind: "reply", model: null, apiError: null, blocks: [{ kind: "text", text: "Goal: ship." }] } } as unknown as Item;
+    act(() =>
+      useHive.setState({
+        sessions: { ...useHive.getState().sessions, [from]: { items: [prompt, reply], more: false, complete: true, loading: false, waiting: false, error: null } },
+      }),
+    );
+    await screen.findByLabelText("Handoff");
+    await waitFor(() => expect(useHive.getState().codexModels).not.toBeNull());
+    const picker = screen.getByLabelText<HTMLSelectElement>("Continue on");
+    expect(picker.querySelector("optgroup[label=Codex]")).toBeNull();
   });
 
   test("5: a chat of an earlier folder opens under that folder's key", async () => {
