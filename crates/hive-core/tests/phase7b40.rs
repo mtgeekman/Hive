@@ -74,7 +74,7 @@ fn a_chat_is_listed_under_chat_and_gets_no_cell() {
     root.session(&atlas, ONE);
     root.session(&root.chat(), TWO);
     let state = root.open();
-    assert_eq!(tiles(&state), [atlas.clone()]);
+    assert_eq!(tiles(&state), std::slice::from_ref(&atlas));
     assert_eq!(chat_keys(&state), [root.chat()]);
     assert_eq!(state.overview().chat.folder, root.chat());
     let layout = fs::read_to_string(root.hive().join("layout.json")).unwrap();
