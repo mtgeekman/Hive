@@ -210,24 +210,29 @@ export function App() {
     <div className="app">
       <Header />
       <Banners />
-      <div className="view" hidden={view.kind !== "hive"}>
-        <div className="hive-home">
-          {view.kind === "hive" && <Rail home />}
-          <div className="hive-main">
-            <HiveView active={view.kind === "hive" && !settingsOpen} />
+      {/* One rail for the Hive view and the chat, kept across switches between them: built again
+          with each, it was about a third of a switch's elements (7b.40, the switch's budget). The
+          Focus view has none, so it is hidden there. */}
+      <div className="workspace">
+        <Rail home={view.kind === "hive"} current={view.kind === "session" ? view.project : null} hidden={view.kind === "focus"} />
+        <div className="view" hidden={view.kind !== "hive"}>
+          <div className="hive-home">
+            <div className="hive-main">
+              <HiveView active={view.kind === "hive" && !settingsOpen} />
+            </div>
           </div>
         </div>
+        {view.kind === "focus" && (
+          <div className="view">
+            <FocusView key={view.set ? setKey(view.set) : view.project} project={view.project} set={view.set} />
+          </div>
+        )}
+        {view.kind === "session" && (
+          <div className="view">
+            <ChatView />
+          </div>
+        )}
       </div>
-      {view.kind === "focus" && (
-        <div className="view">
-          <FocusView key={view.set ? setKey(view.set) : view.project} project={view.project} set={view.set} />
-        </div>
-      )}
-      {view.kind === "session" && (
-        <div className="view">
-          <ChatView />
-        </div>
-      )}
       {/* The chat draws its own, under the conversation (item 242). */}
       {view.kind === "focus" && <TerminalDock key={view.project} project={view.project} />}
       <LinkMenu />

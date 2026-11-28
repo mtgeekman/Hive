@@ -7,7 +7,7 @@
 // lies between when it is far above; the rows with matches are marked, and the words found in the
 // rows drawn are highlighted (Phase 7b.4).
 
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { type Rect, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { type Place, rowKey, sourceKey, useHive } from "../store";
 import { ItemRow } from "./ItemRow";
@@ -26,6 +26,25 @@ const PINNED_WITHIN = 8;
  * it shows, so nothing below it moves when it changes.
  */
 const HEAD = 56;
+
+/**
+ * Each session's rows as last measured, and the list's size, kept while another view shows: a
+ * transcript opened again lays its rows out at their sizes from its first render, so measuring
+ * them finds nothing changed and draws nothing again. Without them a switch into a session drew
+ * its rows twice, the second time synchronously in the commit (7b.40, the switch's budget).
+ */
+const measured = new Map<string, VirtualItem[]>();
+/** How many sessions' measures are kept, the oldest let go first. */
+export const MEASURED_KEPT = 64;
+let lastRect: Rect | null = null;
+
+/** Keeps a session's measures, newest last; past [MEASURED_KEPT] the oldest goes. Its sessions, oldest first. */
+export function keep(session: string, items: VirtualItem[]): string[] {
+  measured.delete(session);
+  measured.set(session, items);
+  if (measured.size > MEASURED_KEPT) measured.delete(measured.keys().next().value!);
+  return [...measured.keys()];
+}
 
 function keyOf(line: Row): string {
   return line.kind === "item" ? line.item.id : line.id;
@@ -182,7 +201,17 @@ export function Transcript({
     anchorTo: "end",
     followOnAppend: true,
     scrollEndThreshold: PINNED_WITHIN,
+    initialMeasurementsCache: measured.get(session) ?? [],
+    initialRect: lastRect ?? undefined,
   });
+  // The measures and the size, kept as the transcript goes (see `measured`).
+  useEffect(
+    () => () => {
+      keep(session, virtualizer.takeSnapshot());
+      if (virtualizer.scrollRect) lastRect = virtualizer.scrollRect;
+    },
+    [session, virtualizer],
+  );
 
   // Where to start once there are rows: where the reader left this session, else the bottom.
   const placed = useRef(false);

@@ -329,3 +329,14 @@
   gap: 8px;
   margin-top: 16px;
 }
+
+/* The rail beside the Hive view and the chat, one for both (7b.40), and the view beside it. */
+.workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.workspace > .view {
+  min-width: 0;
+}

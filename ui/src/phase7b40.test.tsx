@@ -6,6 +6,7 @@ import { App } from "./App";
 import { CHAT_DEFAULT, createFake, type Fake } from "./fake";
 import { addSpends } from "./chrome/Spend";
 import { HandoffDialog } from "./chat/Handoff";
+import { keep, MEASURED_KEPT } from "./chat/Transcript";
 import type { Item } from "./generated/core";
 import { isChat } from "./chats";
 import { setIpc } from "./ipc";
@@ -352,6 +353,36 @@ describe("7b.40 review", () => {
     const tabs = await screen.findByRole("tablist");
     fireEvent.click(within(tabs).getByText("Tauri memory"));
     await waitFor(() => expect(useHive.getState().view).toMatchObject({ kind: "session", project: OLD_CHATS, session: "chat-old" }));
+  });
+});
+
+// The switch's budget (7b.40 close): a switch built the rail again each way, and drew a session's
+// rows twice as it measured them.
+describe("a switch between the hive and a session", () => {
+  test("keeps the one rail, hidden only in the Focus view", async () => {
+    render(<App />);
+    await findTile("cinder");
+    const rail = screen.getByRole("navigation", { name: "Projects" });
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    expect(screen.getByRole("navigation", { name: "Projects" })).toBe(rail);
+    expect(within(rail).getByRole("button", { name: /^cinder.*current/ })).toBeTruthy();
+    act(() => useHive.getState().back());
+    expect(screen.getByRole("navigation", { name: "Projects" })).toBe(rail);
+    act(() => useHive.getState().openFocus("E:\\dev\\cinder"));
+    expect(screen.queryByRole("navigation", { name: "Projects" })).toBeNull();
+    expect(rail.hidden).toBe(true);
+  });
+
+  test("keeps the rows' measures of the newest sessions only", () => {
+    let kept: string[] = [];
+    for (let i = 0; i <= MEASURED_KEPT; i++) kept = keep(`s${i}`, []);
+    expect(kept).toHaveLength(MEASURED_KEPT);
+    expect(kept[0]).toBe("s1");
+    // One opened again is the newest, so it is kept the longest.
+    kept = keep("s1", []);
+    expect(kept.at(-1)).toBe("s1");
+    expect(kept[0]).toBe("s2");
   });
 });
 

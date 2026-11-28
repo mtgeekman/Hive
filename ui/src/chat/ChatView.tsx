@@ -25,7 +25,6 @@ import { Tip } from "../chrome/Tip";
 import { NotesButtons, NotesPanel } from "../chrome/Notes";
 import { PANE_LIMITS } from "./PreviewGrip";
 import { PreviewPane } from "./Preview";
-import { Rail } from "./Rail";
 import { SearchBar } from "./Search";
 import { Sheet } from "./Sheet";
 import { GroupTabs } from "./GroupTabs";
@@ -256,7 +255,6 @@ export function ChatView() {
 
   return (
     <div className="chat-view" style={PANE_LIMITS}>
-      <Rail current={view.project} />
       {/* The rail and the right panel run the window's height; the terminal opens under the
           conversation and the pane beside it (item 242, decided 2026-11-06). */}
       <div className="chat-center">

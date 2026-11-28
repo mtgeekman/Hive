@@ -41,8 +41,11 @@ function ungrouped(tiles: Tile[], grouped: Set<string>): Tile[] {
 }
 
 
-/** `current` is the project showing (none in the Hive view); `home` marks the Hive view's rail. */
-export function Rail({ current = null, home = false }: { current?: string | null; home?: boolean }) {
+/**
+ * `current` is the project showing (none in the Hive view); `home` marks the Hive view's rail.
+ * One rail serves both views, kept across switches (7b.40); `hidden` hides it where neither shows.
+ */
+export function Rail({ current = null, home = false, hidden = false }: { current?: string | null; home?: boolean; hidden?: boolean }) {
   const setRailHover = useHive((s) => s.setRailHover);
   // A tile lifted from the rail never outlives the rail.
   useEffect(() => (home ? () => setRailHover(null) : undefined), [home, setRailHover]);
@@ -350,6 +353,7 @@ export function Rail({ current = null, home = false }: { current?: string | null
     <nav
       className={`rail${open ? " open" : ""}`}
       aria-label="Projects"
+      hidden={hidden}
       onPointerEnter={() => {
         setPointerIn(true);
         hold();

@@ -29,7 +29,11 @@ describe("the terminal under the message box (item 242)", () => {
     await screen.findByText("Reply 119");
     const view = container.querySelector(".chat-view")!;
     const children = [...view.children].map((c) => c.className.split(" ")[0]);
-    expect(children[0]).toBe("rail");
+    // Since 7b.40 the rail is the window's, beside the view holding the chat, and runs its height.
+    const workspace = container.querySelector(".workspace")!;
+    expect([...workspace.children].filter((c) => !c.hasAttribute("hidden")).map((c) => c.className.split(" ")[0])).toEqual(["rail", "view"]);
+    expect(workspace.querySelector(":scope > .view:not([hidden]) > .chat-view")).toBe(view);
+    expect(children[0]).toBe("chat-center");
     expect(children.at(-1)).toBe("right-panel");
     const center = view.querySelector(":scope > .chat-center")!;
     // Since 7b.32 the project's header runs across the chat and the pane beside it, over both.
