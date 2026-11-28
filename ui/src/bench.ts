@@ -404,6 +404,24 @@ export async function runBench(): Promise<void> {
     switchMs.push((await nextPaint()) - t0);
   }
   const after: Counters = await ipc().counters();
+  // Where a switch's time goes, apart from the timed ones: React's render and commit (to the end
+  // of the task the change ran in), then the style and layout that the next frame would do.
+  const parts = { inRender: [] as number[], inLayout: [] as number[], outRender: [] as number[], outLayout: [] as number[] };
+  const timeParts = async (go: () => void, render: number[], layout: number[]) => {
+    await nextPaint();
+    const t0 = performance.now();
+    go();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const t1 = performance.now();
+    void document.body.offsetHeight;
+    render.push(t1 - t0);
+    layout.push(performance.now() - t1);
+  };
+  for (let i = 0; i < 40; i++) {
+    const { project, session } = chosen[i % chosen.length]!;
+    await timeParts(() => store.getState().openSession(project, session), parts.inRender, parts.inLayout);
+    await timeParts(() => store.getState().back(), parts.outRender, parts.outLayout);
+  }
   await invoke("bench_pause", { paused: false });
 
   const field = document.querySelector<HTMLElement>(".field")!;
@@ -427,6 +445,7 @@ export async function runBench(): Promise<void> {
       pageLargest,
       storeSizes: storeSizes(),
       switchMs,
+      switchParts: parts,
       dragFrameMs: across.frames,
       dragEngaged: across.engaged,
       edgeFrameMs: atEdge.frames,

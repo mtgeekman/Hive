@@ -389,6 +389,46 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
             "into an open session and back, to the next painted frame",
         ),
         (
+            "switch-in",
+            runs.iter()
+                .flat_map(|r| r.switch_ms.iter().step_by(2).copied())
+                .collect(),
+            None,
+            "the switch's first half: the hive to the open session (bench.ts times them in turn)",
+        ),
+        (
+            "switch-out",
+            runs.iter()
+                .flat_map(|r| r.switch_ms.iter().skip(1).step_by(2).copied())
+                .collect(),
+            None,
+            "its second half: the session back to the hive",
+        ),
+        (
+            "switch-in-render",
+            flat(|r| &r.switch_in_render_ms),
+            None,
+            "into a session: React's render and commit (a diagnostic loop after the timed switches)",
+        ),
+        (
+            "switch-in-layout",
+            flat(|r| &r.switch_in_layout_ms),
+            None,
+            "then the style and layout the next frame does",
+        ),
+        (
+            "switch-out-render",
+            flat(|r| &r.switch_out_render_ms),
+            None,
+            "back to the hive: React's render and commit",
+        ),
+        (
+            "switch-out-layout",
+            flat(|r| &r.switch_out_layout_ms),
+            None,
+            "then its style and layout",
+        ),
+        (
             "cold-open",
             flat(|r| &r.cold_open_ms),
             Some(COLD_OPEN_BUDGET_MS),

@@ -66,6 +66,12 @@ pub struct Run {
     pub tiles: u64,
     pub cold_open_ms: Vec<f64>,
     pub switch_ms: Vec<f64>,
+    /// Where the switches' time goes (bench.ts's diagnostic loop): React's render and commit, then
+    /// style and layout, into a session and out of it.
+    pub switch_in_render_ms: Vec<f64>,
+    pub switch_in_layout_ms: Vec<f64>,
+    pub switch_out_render_ms: Vec<f64>,
+    pub switch_out_layout_ms: Vec<f64>,
     pub drag_frame_ms: Vec<f64>,
     /// Frame times while a drag held the view panning at its edge, at the smallest zoom.
     pub edge_frame_ms: Vec<f64>,
@@ -182,6 +188,17 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             };
             run.cold_open_ms = numbers("coldOpenMs");
             run.switch_ms = numbers("switchMs");
+            let part = |key: &str| -> Vec<f64> {
+                let list = value["switchParts"][key]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                list.iter().filter_map(Value::as_f64).collect()
+            };
+            run.switch_in_render_ms = part("inRender");
+            run.switch_in_layout_ms = part("inLayout");
+            run.switch_out_render_ms = part("outRender");
+            run.switch_out_layout_ms = part("outLayout");
             run.drag_frame_ms = numbers("dragFrameMs");
             run.edge_frame_ms = numbers("edgeFrameMs");
             run.focus_drag_frame_ms = numbers("focusDragFrameMs");
