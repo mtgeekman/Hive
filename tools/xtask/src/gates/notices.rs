@@ -555,7 +555,7 @@ mod tests {
         assert!(supplied["webview2-com@0.39.1"].contains("Copyright (c) 2021 Bill Avery"));
         assert!(supplied["ts-rs@12.0.1"].contains("Copyright (c) 2020 Aleph Alpha GmbH"));
         assert!(supplied["alloc-stdlib@0.3.0"].contains("Dropbox, Inc."));
-        assert!(supplied["selectors@0.38.0"].starts_with("Mozilla Public License Version 2.0"));
+        assert!(supplied["selectors@0.41.0"].starts_with("Mozilla Public License Version 2.0"));
     }
 
     #[test]

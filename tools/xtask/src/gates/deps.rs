@@ -4,7 +4,7 @@
 //! builds for, and walks the normal (shipped) dependencies of every workspace member under
 //! `crates/` or `src-tauri/`. Build and dev dependencies never ship and are not walked.
 //!
-//! The per-target graph matters: `Cargo.lock` lists `reqwest` because tauri 2.12.1 depends on
+//! The per-target graph matters: `Cargo.lock` lists `reqwest` because tauri 2.13.0 depends on
 //! it for Android and iOS only, so a lockfile grep would fail a clean tree.
 
 use std::collections::{HashMap, VecDeque};
