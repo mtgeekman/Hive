@@ -124,7 +124,9 @@ describe("a side job", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Explore: see what it is doing$/ }));
     const sheet = await screen.findByRole("region", { name: /^subagent Explore$/ });
     await within(sheet).findByText("Working on it.");
-    expect(within(sheet).getByText("claude-haiku-5-5", { selector: ".sheet-state" })).toBeDefined();
+    // The rows tell the sheet whose they are in an effect after they draw, so the model comes a
+    // moment after them: waited for, not read at once (it raced on a loaded runner, pipeline 929).
+    expect(await within(sheet).findByText("claude-haiku-5-5", { selector: ".sheet-state" })).toBeDefined();
     expect(sheet.querySelector(".chat-start")?.textContent).toMatch(/^Explore: /);
     // A long one stays on its line, whole on hover (review finding 10).
     expect(sheet.querySelector(".chat-start")?.getAttribute("title")).toMatch(/^Explore: /);
