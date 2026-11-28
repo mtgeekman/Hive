@@ -71,6 +71,10 @@ Turn on Task lists in Settings › Features (it's off by default) and each proje
 
 The Git button in the project's header opens a pane run by your own `git`: the branch (switch or make one), Fetch, Pull and Push with how far behind and ahead you are, your changes to stage and commit, each file's diff, the history, and tags to make and push one at a time. Its arrow opens a quick menu of Fetch, Pull, Push and Commit…, and the terminal's folded dock shows the branch and how much changed.
 
+### Chats, for a question or the start of a plan
+
+The Chat entry at the top of the rail, or `Ctrl+Shift+N` from any view, starts a chat: a Claude session that belongs to no project, in plan mode, for a quick question or a plan you haven't given a home yet. Chats run in a folder of their own, `%APPDATA%\Hive\chat` or one of yours picked in Settings › Projects, and never show as a tile. A chat can use the preview and propose changes to your global CLAUDE.md, skills and agents, and has no project's notes, tasks, files, terminal or git. When a plan is ready, a reply's menu hands it on: Start in project opens a new session in the project you pick with the reply in its message box, unsent, and Save to project notes adds it to that project's notes once you click Save.
+
 ### And also
 
 - **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. A tab can run PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have, and a project's command can say which shell it needs. Each session keeps its own terminal open or closed as you left it.
@@ -92,7 +96,7 @@ The Git button in the project's header opens a pane run by your own `git`: the b
 ## How it treats your data
 
 - **The CLI is the engine.** Hive never touches the agent loop, tools or context. It never writes Claude Code's transcripts, settings or permission rules, nor Codex's files: the CLI does every such write, and a test checks that Hive leaves Claude Code's files unchanged.
-- **Hive's own files stay in its own folders**: settings, layout, notes and task lists in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. There are eight exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own. Clean up moves a session's files to the Recycle Bin, never while it is running. And turning on hive:// links in Settings writes the `hive` scheme's key for you in the registry (`HKCU\Software\Classes\hive`), which turning them off takes away. The git pane's buttons (stage, commit, switch or make a branch, make a tag, pull) run your own `git` in the project's repository, never one inside or holding Claude Code's folder. And Save in Settings' Local models keeps a server's key in the Windows Credential Manager, as `Hive/local-server/<id>`. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved, or is saved at once if you click Accept & Save on its card.
+- **Hive's own files stay in its own folders**: settings, layout, notes and task lists in `%APPDATA%\Hive`, caches in `%LOCALAPPDATA%\Hive`. Chats run in a `chat` folder there, or in a folder of yours that already exists; Hive makes no folder outside its own. There are eight exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own. Clean up moves a session's files to the Recycle Bin, never while it is running. And turning on hive:// links in Settings writes the `hive` scheme's key for you in the registry (`HKCU\Software\Classes\hive`), which turning them off takes away. The git pane's buttons (stage, commit, switch or make a branch, make a tag, pull) run your own `git` in the project's repository, never one inside or holding Claude Code's folder. And Save in Settings' Local models keeps a server's key in the Windows Credential Manager, as `Hive/local-server/<id>`. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved, or is saved at once if you click Accept & Save on its card.
 - **Sessions say they're Hive's.** On a claude.ai login, Hive starts `claude` with `CLAUDE_CODE_ENTRYPOINT=hive`, in place of the CLI's default `sdk-cli`. In one test on one account, `sdk-cli` used about 1.5x as much of the 5-hour limit per token. Anthropic hasn't explained that gap, so it may not last. Any other login keeps the default.
 - **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do, a session on your own server through `claude` too, and a Codex session through your `codex`. A page you open in the preview pane is your own browsing. The git pane's Fetch, Pull and Push run your own `git` against origin, only when you click them.
 - **Switching views costs nothing.** Changing view or project never starts or stops a process, and never parses an already read transcript again.
@@ -103,10 +107,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 583 ms | 800 ms |
-| Switching view | 49 ms | 50 ms |
-| Opening a session, to its newest row | 119 ms | 300 ms |
-| Memory with 10 sessions open | 263 MB | 400 MB |
+| Launch to interactive | 676 ms | 800 ms |
+| Switching view | 37 ms | 50 ms |
+| Opening a session, to its newest row | 176 ms | 300 ms |
+| Memory with 10 sessions open | 248 MB | 400 MB |
 
 ## Getting started
 

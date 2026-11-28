@@ -3,6 +3,25 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.18.0 (2026-11-28)
+
+Hive 0.18.0 adds chats: Claude sessions that belong to no project, for a quick question or the start of a plan you hand on to a project. Switching between the Hive view and a session is quicker too.
+
+- **Chats**: the Chat entry at the top of the rail, or `Ctrl+Shift+N` from any view, starts a chat in plan mode, in a folder of its own: `%APPDATA%\Hive\chat`, or one of yours, picked in Settings › Projects. A chat gets the preview tools and can propose changes to your global CLAUDE.md, skills and agents; it has no project's notes, tasks, files, terminal or git, and stays on Claude
+- **Hand a chat on to a project**: a chat reply's menu has Start in project, which opens a new session there with the reply in its message box, unsent, and Save to project notes, which shows the project's notes with the reply after them, saved only when you click Save
+- **Quicker switching**: going from the Hive view into a session and back takes 37 ms at the 90th percentile, from about 55: the rail stays put between the two, and a session's rows open at the sizes they had
+- **The git pane's History**: a commit whose details fail to read no longer hides the list of commits, and the pane's refresh tries it again
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings, notes and task lists are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, and Codex sessions need OpenAI's Codex CLI, installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325 and 2.1.332, and shows a banner on any other version. It is tested on Codex 0.167.2 and 0.169.0.
+
 ## 0.17.1 (2026-11-27)
 
 Hive 0.17.1 lets a session use the preview while you look at something else, lets it lay a page out at the size it needs to check, and runs on Claude Code 2.1.332. It is 0.17.0 built again: 0.17.0's Windows build stopped on two tests, and no release was made from it.
