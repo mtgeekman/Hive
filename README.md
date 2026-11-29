@@ -107,10 +107,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 676 ms | 800 ms |
-| Switching view | 37 ms | 50 ms |
-| Opening a session, to its newest row | 176 ms | 300 ms |
-| Memory with 10 sessions open | 248 MB | 400 MB |
+| Launch to interactive | 751 ms | 800 ms |
+| Switching view | 39 ms | 50 ms |
+| Opening a session, to its newest row | 209 ms | 300 ms |
+| Memory with 10 sessions open | 258 MB | 400 MB |
 
 ## Getting started
 

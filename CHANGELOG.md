@@ -3,6 +3,24 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.18.1 (2026-11-29)
+
+Hive 0.18.1 brings its dependencies up to date, fixing the security advisories in what it ships. Nothing you use changes.
+
+- **Security fixes**: `cookie` 0.18.3 and `url` 2.5.9, the two packages with advisories that the Windows build contains (RUSTSEC-2026-0594, RUSTSEC-2026-0592)
+- **Tauri 2.13**: the window and its web view move to Tauri 2.13, with wry 0.58
+- **Everything else to its latest**: every Rust crate and npm package Hive builds with is on its newest release, except TypeScript, which stays on 6.0 until its lint tools support 7. One advisory is left, `chrono`'s (unmaintained, no fix), in a tool that only runs while Hive is built; the program itself does not contain it
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings, notes and task lists are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, and Codex sessions need OpenAI's Codex CLI, installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325 and 2.1.332, and shows a banner on any other version. It is tested on Codex 0.167.2 and 0.169.0.
+
 ## 0.18.0 (2026-11-28)
 
 Hive 0.18.0 adds chats: Claude sessions that belong to no project, for a quick question or the start of a plan you hand on to a project. Switching between the Hive view and a session is quicker too.
