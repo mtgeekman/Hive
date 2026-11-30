@@ -219,6 +219,17 @@ describe("item 16: a link to a file on a network share", () => {
   test("the address bar still takes a share's path the user types", () => {
     expect(previewAddress(SHARE)).toBe("file://files.example/share/report.html");
   });
+
+  test("review finding 5: a file address naming no server and no drive is no address, as core has it", () => {
+    inSession();
+    for (const odd of ["file:////files.example/share/report.html", "file:///Windows/win.ini", "file:///c$/Windows/win.ini"]) {
+      expect(previewAddress(odd), odd).toBeNull();
+      expect(useHive.getState().canPreview(odd), odd).toBe(false);
+    }
+    expect(previewAddress("file:///C:/pages/a.html")).toBe("file:///C:/pages/a.html");
+    expect(previewAddress("file://localhost/C:/pages/a.html")).toBe("file:///C:/pages/a.html");
+    expect(previewAddress("C:\\pages\\a.html")).toBe("file:///C:/pages/a.html");
+  });
 });
 
 describe("item 18: the line that resumes a Code Mode session in the terminal", () => {

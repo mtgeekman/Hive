@@ -1053,8 +1053,10 @@ export function previewAddress(address: string): string | null {
   else return null;
   try {
     const url = new URL(asUrl);
-    // A file's path names something past the drive or the share.
-    return url.protocol === "file:" && /[^/:]/.test(url.pathname) ? url.href : null;
+    // A file's path names something past the drive or the share, and the address names a share's
+    // server or a drive, as core's rule has it (7b.42): one with neither is no address core opens.
+    const placed = url.hostname !== "" || /^\/[A-Za-z]:(\/|$)/.test(url.pathname);
+    return url.protocol === "file:" && /[^/:]/.test(url.pathname) && placed ? url.href : null;
   } catch {
     return null;
   }
