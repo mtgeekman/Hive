@@ -1179,8 +1179,8 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`gitStatus ${root}`);
       return fake.git.status ? structuredClone(fake.git.status) : null;
     },
-    async gitDiff(_root, path, staged, untracked) {
-      fake.calls.push(`gitDiff ${path} ${staged} ${untracked}`);
+    async gitDiff(_root, path, staged, untracked, oldPath) {
+      fake.calls.push(`gitDiff ${path} ${staged} ${untracked}${oldPath ? ` from ${oldPath}` : ""}`);
       return {
         lines: [
           { kind: "hunk", old: null, new: null, text: "@@ -1,2 +1,3 @@" },

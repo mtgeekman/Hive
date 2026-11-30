@@ -228,7 +228,7 @@ export function GitPane({ root }: { root: string }) {
             busy={busy !== null}
             onBack={() => setShown({ kind: shown.kind === "diff" ? "changes" : "history" })}
             onStage={async (file, staged) => {
-              const paths = [file.path];
+              const paths = staged ? bothPaths(file) : [file.path];
               if (await act(staged ? { kind: "unstage", paths } : { kind: "stage", paths }, staged ? "Unstaging…" : "Staging…")) setShown({ kind: "changes" });
             }}
           />
@@ -412,7 +412,7 @@ function Changes({
               </button>
             </h3>
             {status.staged.map((f) => (
-              <FileRow key={`s${f.path}`} file={f} staged busy={busy} onOpen={() => onOpen(f, true)} onAct={() => void onAct({ kind: "unstage", paths: [f.path] }, "Unstaging…")} />
+              <FileRow key={`s${f.path}`} file={f} staged busy={busy} onOpen={() => onOpen(f, true)} onAct={() => void onAct({ kind: "unstage", paths: bothPaths(f) }, "Unstaging…")} />
             ))}
           </section>
         )}
@@ -647,6 +647,14 @@ function Tags({ root, head, busy, onAct, paneReads }: { root: string; head: stri
   );
 }
 
+/**
+ * A staged file's paths in the index: a rename's old one too, since taking only the new one out
+ * leaves the old one's deletion staged, for the next commit to record (7b.42).
+ */
+function bothPaths(file: GitFile): string[] {
+  return file.oldPath ? [file.oldPath, file.path] : [file.path];
+}
+
 function DiffView({
   root,
   shown,
@@ -666,7 +674,9 @@ function DiffView({
   useEffect(() => {
     let current = true;
     const asked =
-      shown.kind === "diff" ? ipc().gitDiff(root, file.path, shown.staged, file.kind === "?") : ipc().gitCommitDiff(root, shown.sha, file.path);
+      shown.kind === "diff"
+        ? ipc().gitDiff(root, file.path, shown.staged, file.kind === "?", shown.staged ? file.oldPath : null)
+        : ipc().gitCommitDiff(root, shown.sha, file.path);
     asked.then(
       (d) => current && setDiff(d),
       (e: unknown) => current && setProblem(errorText(e)),

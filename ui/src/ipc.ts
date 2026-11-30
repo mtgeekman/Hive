@@ -141,7 +141,8 @@ export interface Ipc {
   pathPrograms(missed: boolean): Promise<string[]>;
   /** The git pane (item 255): each a run of the user's own git in the repository holding project folder `root`. */
   gitStatus(root: string): Promise<GitStatus | null>;
-  gitDiff(root: string, path: string, staged: boolean, untracked: boolean): Promise<GitDiff>;
+  /** `oldPath` is a rename's old path, without which git shows the file as added whole. */
+  gitDiff(root: string, path: string, staged: boolean, untracked: boolean, oldPath: string | null): Promise<GitDiff>;
   gitLog(root: string): Promise<GitCommit[]>;
   gitCommitDetail(root: string, sha: string): Promise<GitCommitDetail>;
   gitCommitDiff(root: string, sha: string, path: string): Promise<GitDiff>;
@@ -507,7 +508,7 @@ export const tauriIpc: Ipc = {
   taskOutput: (session, task, from) => invoke("task_output", { session, task, from }),
   pathPrograms: (missed) => invoke("path_programs", { missed }),
   gitStatus: (root) => invoke("git_status", { root }),
-  gitDiff: (root, path, staged, untracked) => invoke("git_diff", { root, path, staged, untracked }),
+  gitDiff: (root, path, staged, untracked, oldPath) => invoke("git_diff", { root, path, oldPath, staged, untracked }),
   gitLog: (root) => invoke("git_log", { root }),
   gitCommitDetail: (root, sha) => invoke("git_commit_detail", { root, sha }),
   gitCommitDiff: (root, sha, path) => invoke("git_commit_diff", { root, sha, path }),

@@ -1,0 +1,94 @@
+//! Phase 7b.42, fixes from two outside reviews (`plans/plan-outside-review-fixes`): each test
+//! names the plan's item it pins. The git ones run on real repositories made in a temp folder,
+//! as `phase7b25_git.rs` does.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use hive_core::git::{GitAct, Repo};
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A repository on `main` with `a.txt` committed, and it renamed to `b.txt` in the index.
+fn with_a_staged_rename(tmp: &Path) -> Repo {
+    let dir = tmp.join("r");
+    fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["config", "user.name", "Hive Test"]);
+    git(&dir, &["config", "user.email", "hive@test.invalid"]);
+    git(&dir, &["config", "commit.gpgsign", "false"]);
+    fs::write(dir.join("a.txt"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+    git(&dir, &["add", "a.txt"]);
+    git(&dir, &["commit", "-q", "-m", "first"]);
+    git(&dir, &["mv", "a.txt", "b.txt"]);
+    // A folder beside the repository, never above it: one inside it is refused.
+    let data = tmp.join("claude-data-elsewhere");
+    fs::create_dir_all(&data).unwrap();
+    Repo::holding(&dir, &data).unwrap().expect("a repository")
+}
+
+/// Item 3. The status names both of a rename's paths, which is what the pane sends back.
+#[test]
+fn item_3_a_staged_rename_unstaged_by_both_its_paths_leaves_nothing_staged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let r = with_a_staged_rename(tmp.path());
+    let staged = r.status().unwrap().staged;
+    assert_eq!(staged.len(), 1, "{staged:?}");
+    assert_eq!(staged[0].kind, "R");
+    assert_eq!(staged[0].path, "b.txt");
+    assert_eq!(staged[0].old_path.as_deref(), Some("a.txt"));
+    r.act(&GitAct::Unstage {
+        paths: vec!["a.txt".into(), "b.txt".into()],
+    })
+    .unwrap();
+    let s = r.status().unwrap();
+    assert!(s.staged.is_empty(), "{:?}", s.staged);
+}
+
+/// Item 3. Given the old path too, git reads the rename as one change: a file only moved has
+/// no lines to show, and one moved and edited shows the edit alone.
+#[test]
+fn item_3_a_staged_renames_diff_is_the_rename_not_a_new_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let r = with_a_staged_rename(tmp.path());
+    let moved = r.diff("b.txt", Some("a.txt"), true, false).unwrap();
+    assert!(moved.lines.is_empty(), "{:?}", moved.lines);
+    let root = tmp.path().join("r");
+    fs::write(root.join("b.txt"), "one\ntwo\nTHREE\nfour\nfive\n").unwrap();
+    git(&root, &["add", "b.txt"]);
+    let edited = r.diff("b.txt", Some("a.txt"), true, false).unwrap();
+    let changed: Vec<(&str, &str)> = edited
+        .lines
+        .iter()
+        .filter(|l| l.kind == "add" || l.kind == "del")
+        .map(|l| (l.kind.as_str(), l.text.as_str()))
+        .collect();
+    assert_eq!(changed, [("del", "three"), ("add", "THREE")]);
+    // The old path is checked as the new one is: never an option, never outside the repository.
+    assert!(r.diff("b.txt", Some("--output=x"), true, false).is_err());
+    assert!(r.diff("b.txt", Some("../a.txt"), true, false).is_err());
+}
+
+/// Item 3. A file that was not renamed is read by its one path, as before.
+#[test]
+fn item_3_a_file_not_renamed_diffs_as_before() {
+    let tmp = tempfile::tempdir().unwrap();
+    let r = with_a_staged_rename(tmp.path());
+    let root = tmp.path().join("r");
+    fs::write(root.join("b.txt"), "one\ntwo\nthree\nfour\nFIVE\n").unwrap();
+    let d = r.diff("b.txt", None, false, false).unwrap();
+    assert!(d.lines.iter().any(|l| l.kind == "del" && l.text == "five"));
+    assert!(d.lines.iter().any(|l| l.kind == "add" && l.text == "FIVE"));
+}

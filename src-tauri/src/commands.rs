@@ -754,15 +754,20 @@ pub async fn git_status(
 }
 
 /// A changed file's diff: the working tree's, the staged one, or an untracked file whole.
+/// `old_path` is a rename's old path.
 #[tauri::command]
 pub async fn git_diff(
     hive: Hold<'_>,
     root: String,
     path: String,
+    old_path: Option<String>,
     staged: bool,
     untracked: bool,
 ) -> Result<hive_core::git::GitDiff, String> {
-    in_repo(&hive, root, move |r| r.diff(&path, staged, untracked)).await
+    in_repo(&hive, root, move |r| {
+        r.diff(&path, old_path.as_deref(), staged, untracked)
+    })
+    .await
 }
 
 #[tauri::command]

@@ -298,9 +298,18 @@ impl Repo {
     }
 
     /// A file's diff: the working tree's against the index, or with `staged` the index's
-    /// against HEAD; an untracked file whole, as added.
-    pub fn diff(&self, path: &str, staged: bool, untracked: bool) -> Result<GitDiff, String> {
+    /// against HEAD; an untracked file whole, as added. `old` is a rename's old path, as the
+    /// status gave it: git reads a rename as one change only when asked about both its paths,
+    /// and by the new one alone shows a file added whole (7b.42).
+    pub fn diff(
+        &self,
+        path: &str,
+        old: Option<&str>,
+        staged: bool,
+        untracked: bool,
+    ) -> Result<GitDiff, String> {
         let path = checked_path(path)?;
+        let old = old.map(checked_path).transpose()?;
         if untracked {
             // `--no-index` ends 1 when the two differ, which they do.
             let done = self.run(&[
@@ -321,7 +330,10 @@ impl Repo {
         if staged {
             args.push("--cached");
         }
-        args.extend(["--", path]);
+        match old {
+            Some(old) => args.extend(["-M", "--", old, path]),
+            None => args.extend(["--", path]),
+        }
         Ok(parse_diff(&self.read(&args)?))
     }
 

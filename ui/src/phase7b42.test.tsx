@@ -1,12 +1,14 @@
 // Phase 7b.42, fixes from two outside reviews: each test names the plan's item it pins
 // (plans/plan-outside-review-fixes).
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { App } from "./App";
 import { SourceFile } from "./chat/FilePane";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
+import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -20,6 +22,42 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("item 3: a staged rename in the git pane", () => {
+  const pane = () => screen.getByRole("complementary", { name: "Git" });
+  /** cinder's git pane, with `src/old.rs` renamed to `src/new.rs` and staged. */
+  async function opened() {
+    fake.git.status!.staged = [{ path: "src/new.rs", oldPath: "src/old.rs", kind: "R", added: 0, removed: 0 }];
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    fireEvent.click(screen.getByRole("button", { name: "Git" }));
+    await within(pane()).findByRole("button", { name: "main" });
+  }
+  const acts = () => fake.calls.filter((c) => c.startsWith("gitAct"));
+
+  test("its row unstages both of its paths", async () => {
+    await opened();
+    fireEvent.click(within(pane()).getByRole("button", { name: "Unstage new.rs" }));
+    await waitFor(() => expect(acts()).toEqual(["gitAct unstage src/old.rs,src/new.rs"]));
+  });
+
+  test("its diff is asked for with both paths, and unstages both", async () => {
+    await opened();
+    fireEvent.click(within(pane()).getByRole("button", { name: "src/new.rs: see its diff" }));
+    await waitFor(() => expect(fake.calls).toContain("gitDiff src/new.rs true false from src/old.rs"));
+    fireEvent.click(await within(pane()).findByRole("button", { name: "Unstage file" }));
+    await waitFor(() => expect(acts()).toEqual(["gitAct unstage src/old.rs,src/new.rs"]));
+  });
+
+  test("a file that was not renamed goes by its one path, as before", async () => {
+    await opened();
+    fireEvent.click(within(pane()).getByRole("button", { name: "ui/src/chat/LiveRows.tsx: see its diff" }));
+    await waitFor(() => expect(fake.calls).toContain("gitDiff ui/src/chat/LiveRows.tsx false false"));
+    fireEvent.click(await within(pane()).findByRole("button", { name: "Stage file" }));
+    await waitFor(() => expect(acts()).toEqual(["gitAct stage ui/src/chat/LiveRows.tsx"]));
+  });
 });
 
 describe("item 2: the file editor while a save is pending", () => {

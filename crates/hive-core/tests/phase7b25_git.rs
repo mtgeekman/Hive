@@ -85,10 +85,10 @@ fn stage_unstage_commit_and_read_it_back() {
     );
     assert!(s.staged.is_empty());
     // A file's diff, and an untracked one whole.
-    let d = r.diff("a.txt", false, false).unwrap();
+    let d = r.diff("a.txt", None, false, false).unwrap();
     assert!(d.lines.iter().any(|l| l.kind == "del" && l.text == "two"));
     assert!(d.lines.iter().any(|l| l.kind == "add" && l.text == "TWO"));
-    let fresh = r.diff("new file.txt", false, true).unwrap();
+    let fresh = r.diff("new file.txt", None, false, true).unwrap();
     assert!(
         fresh
             .lines
@@ -102,7 +102,7 @@ fn stage_unstage_commit_and_read_it_back() {
     .unwrap();
     assert_eq!(r.status().unwrap().staged.len(), 1);
     assert!(
-        r.diff("a.txt", true, false)
+        r.diff("a.txt", None, true, false)
             .unwrap()
             .lines
             .iter()
