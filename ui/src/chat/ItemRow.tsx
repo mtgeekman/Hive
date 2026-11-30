@@ -6,7 +6,8 @@
 import { memo, useState } from "react";
 import type { AttachmentRef, Item, Preview, ReplyBlock } from "../generated/core";
 import { errorText, ipc } from "../ipc";
-import { rowKey, sourceKey, useHive } from "../store";
+import { isChat } from "../chats";
+import { type HiveStore, rowKey, sourceKey, useHive } from "../store";
 import { imageLabel, Thumbnail } from "./Images";
 import { Markdown } from "./Markdown";
 import { RowTime } from "./RowTime";
@@ -29,8 +30,16 @@ function Thinking({ session, id, text }: { session: string; id: string; text: st
   );
 }
 
+/**
+ * The project whose terminal a reply's shell blocks run in: the session view's, and none for a
+ * chat, which has no terminal dock, so its Run buttons ran nothing (7b.42).
+ */
+export function runsIn(s: Pick<HiveStore, "view" | "overview">): string | null {
+  return s.view.kind === "session" && !isChat(s.overview, s.view.project) ? s.view.project : null;
+}
+
 function Block({ session, itemId, index, block, root }: { session: string; itemId: string; index: number; block: ReplyBlock; root: string | null }) {
-  const project = useHive((s) => (s.view.kind === "session" ? s.view.project : null));
+  const project = useHive(runsIn);
   switch (block.kind) {
     case "text":
       return <Markdown text={block.text} runIn={project} kept />;

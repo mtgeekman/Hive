@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ChatHandoffDialog } from "./chat/ChatHandoff";
 import { SourceFile } from "./chat/FilePane";
+import { runsIn } from "./chat/ItemRow";
+import { Markdown } from "./chat/Markdown";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { previewCovered, useHive } from "./store";
@@ -116,6 +118,26 @@ describe("items 5 and 6: a chat's handoff dialog", () => {
     render(<ChatHandoffDialog />);
     expect(screen.getByText("Reading the notes...")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("item 8: a reply's shell blocks run in a project's terminal, and a chat has none", () => {
+  test("a project's session names its project, and a chat's names none", async () => {
+    const overview = await fake.overview();
+    const project = overview.tiles[0]!.key;
+    expect(runsIn({ overview, view: { kind: "session", project, session: "s" } })).toBe(project);
+    expect(runsIn({ overview, view: { kind: "session", project: overview.chat.folder, session: "s" } })).toBeNull();
+    expect(runsIn({ overview, view: { kind: "hive" } })).toBeNull();
+  });
+
+  test("with no project to run in, a shell block has no Run button", () => {
+    const text = "```sh\ngit status\n```\n";
+    const drawn = render(<Markdown text={text} runIn={null} />);
+    const runs = () => screen.queryAllByRole("button", { name: /^(Run all|Type in the terminal)/ });
+    expect(runs()).toEqual([]);
+    drawn.unmount();
+    render(<Markdown text={text} runIn="E:/dev/atlas" />);
+    expect(runs().length).toBeGreaterThan(0);
   });
 });
 
