@@ -338,8 +338,10 @@ pub fn content(
                 },
                 Value_::Choices(chosen),
             ) => {
-                // None ticked is left out, so a required list needs one (review finding 5).
-                if chosen.is_empty() && min_items.is_none_or(|m| m == 0) {
+                // None ticked is left out, so a required list needs one (review finding 5), and
+                // an optional one may stay empty whatever its minimum, which counts what is
+                // ticked (7b.42).
+                if chosen.is_empty() {
                     continue;
                 }
                 if let Some(bad) = chosen
@@ -744,6 +746,44 @@ mod tests {
             content(&card, &[text("mail", "  a@b.co  ")])
                 .unwrap_err()
                 .contains("length")
+        );
+    }
+
+    /// 7b.42, item 10: a list's `minItems` counts what is ticked, and a list nobody ticked is left
+    /// out, which only a required one may not be. An optional list with a minimum was refused
+    /// empty, so its form could not be sent without ticking something.
+    #[test]
+    fn an_optional_list_with_a_minimum_may_be_left_empty() {
+        let schema = |required: &[&str]| {
+            json!({"type": "object", "properties": {
+                "tags": {"type": "array", "minItems": 2, "items": {"enum": ["a", "b", "c"]}}},
+                "required": required})
+        };
+        let tags = |t: &[&str]| FieldValue {
+            name: "tags".into(),
+            value: Value_::Choices(t.iter().map(|s| (*s).to_owned()).collect()),
+        };
+        let optional = card("e1", &asked(schema(&[]), &[]), 5).unwrap();
+        assert!(
+            !content(&optional, &[tags(&[])])
+                .unwrap()
+                .contains_key("tags")
+        );
+        // What is ticked is still counted, and a required list still needs its ticks.
+        assert!(
+            content(&optional, &[tags(&["a"])])
+                .unwrap_err()
+                .contains("number of choices")
+        );
+        assert_eq!(
+            content(&optional, &[tags(&["a", "b"])]).unwrap()["tags"],
+            json!(["a", "b"])
+        );
+        let required = card("e1", &asked(schema(&["tags"]), &[]), 5).unwrap();
+        assert!(
+            content(&required, &[tags(&[])])
+                .unwrap_err()
+                .contains("must be filled in")
         );
     }
 }
