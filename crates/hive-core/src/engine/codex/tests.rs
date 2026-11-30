@@ -980,3 +980,32 @@ fn a_rate_limits_report_is_the_plans_usage() {
         1.0
     );
 }
+
+/// 7b.42, item 19: Codex settling a request of its own takes the card that asked it, as it takes
+/// an MCP server's question. The card stayed up until the turn's end, to be answered to nobody.
+#[test]
+fn a_request_codex_settled_itself_takes_its_card() {
+    let (mut codex, mut live) = ready();
+    let id = card(&mut codex, &mut live, COMMAND);
+    let resolved =
+        r#"{"method":"serverRequest/resolved","params":{"threadId":"th-1","requestId":5}}"#;
+    let _ = codex.on_message(&mut live, parse(resolved), Instant::now());
+    assert!(live.state.cards.is_empty(), "{:?}", live.state.cards);
+    assert!(
+        codex
+            .answer(&mut live, &id, Choice::Allow, Instant::now())
+            .is_err(),
+        "nothing left to answer"
+    );
+    // Another request's settling leaves a card where it is.
+    let id = card(&mut codex, &mut live, COMMAND);
+    let other =
+        r#"{"method":"serverRequest/resolved","params":{"threadId":"th-1","requestId":99}}"#;
+    let _ = codex.on_message(&mut live, parse(other), Instant::now());
+    assert_eq!(live.state.cards.len(), 1);
+    assert!(
+        codex
+            .answer(&mut live, &id, Choice::Allow, Instant::now())
+            .is_ok()
+    );
+}

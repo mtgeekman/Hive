@@ -859,6 +859,18 @@ impl CodexSession {
                         .retain(|c| &c.request_id != request_id);
                     live.changed = true;
                 }
+                // So does a card that asked for its leave (7b.42): nobody waits on its answer.
+                let asked: Vec<String> = self
+                    .asked
+                    .iter()
+                    .filter(|(_, asked)| asked.id == resolved)
+                    .map(|(request_id, _)| request_id.clone())
+                    .collect();
+                for request_id in &asked {
+                    self.asked.remove(request_id);
+                    live.state.cards.retain(|c| &c.request_id != request_id);
+                    live.changed = true;
+                }
                 self.withdraw(|id| *id == resolved)
             }
             Notification::Other { method, params, .. } if method == "error" => {
