@@ -229,6 +229,34 @@ fn putting_a_project_in_a_regions_group_moves_its_tile_there() {
     assert!(gone.folded.is_empty(), "a region's fold goes with it");
 }
 
+/// 7b.42, item 9: a full region refuses the project, and a refusal changes nothing. The project
+/// was taken out of the group it was in before the region's cells were counted, so it lost its
+/// group to a move that never happened.
+#[test]
+fn a_full_regions_refusal_leaves_the_project_in_its_group() {
+    use hive_core::layout::Cell;
+    let r = Root::new();
+    let (a, b) = with_projects(&r);
+    let mut state = r.open();
+    let overview = state
+        .create_region("Far", &[Cell { q: 20, r: 20 }])
+        .unwrap();
+    let region = overview.regions[0].id.clone();
+    let week = state.create_group("This week").unwrap().groups[0]
+        .id
+        .clone();
+    state.set_group(&a, Some(&region)).unwrap();
+    state.set_group(&b, Some(&week)).unwrap();
+    let full = state.set_group(&b, Some(&region));
+    assert!(full.is_err_and(|why| why.contains("no free cell")));
+    let members = |state: &mut hive_core::state::State| state.overview().groups[0].members.clone();
+    assert_eq!(members(&mut state), vec![b.clone()]);
+    // And nothing of it is saved: the group holds it after a restart too.
+    state.fold_group(&week, true).unwrap();
+    drop(state);
+    assert_eq!(members(&mut r.open()), vec![b]);
+}
+
 /// Item 197: a layout file from before reads with no groups.
 #[test]
 fn a_layout_file_from_version_5_reads_with_no_groups() {

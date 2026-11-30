@@ -1912,8 +1912,11 @@ impl State {
                     );
                 }
                 let already = tile.is_some_and(|t| region.cells.contains(&t.cell));
-                let mut changed = self.layout.set_group(key, None)?;
-                if !already {
+                // The cell is found before anything changes: a full region's refusal leaves the
+                // project in the group it was in (7b.42).
+                let free = if already {
+                    None
+                } else {
                     let taken: std::collections::HashSet<Cell> = overview
                         .tiles
                         .iter()
@@ -1924,6 +1927,10 @@ impl State {
                     let Some(&free) = free else {
                         return Err(format!("the region {} has no free cell", region.name));
                     };
+                    Some(free)
+                };
+                let mut changed = self.layout.set_group(key, None)?;
+                if let Some(free) = free {
                     self.layout.set_cell(key, Some(free));
                     changed = true;
                 }
