@@ -15,6 +15,9 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { inTauri, setIpc } from "./ipc";
 
+// For the launch bench's breakdown: the page's script has loaded and its modules have run.
+performance.mark("hive-script");
+
 async function boot() {
   // `npm run dev` in a plain browser has no shell to talk to: preview against the fake.
   if (import.meta.env.DEV && !inTauri()) {

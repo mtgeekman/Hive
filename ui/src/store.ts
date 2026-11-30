@@ -1375,6 +1375,8 @@ export const useHive = create<HiveStore>()((set, get) => {
    */
   function takeOverview(overview: Overview) {
     const shown = get().overview;
+    // For the launch bench's breakdown: the first overview is here, before anything is drawn of it.
+    if (!shown) performance.mark("hive-overview");
     if (!shown || overview.revision >= shown.revision) set({ overview });
   }
 

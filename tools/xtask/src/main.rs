@@ -369,6 +369,11 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
     };
     let launch: Vec<f64> = runs.iter().map(|r| r.launch_ms).collect();
     let since_main: Vec<f64> = runs.iter().map(|r| r.since_main_ms).collect();
+    let part = |pick: fn(&launch_bench::LaunchParts) -> f64| -> Vec<f64> {
+        runs.iter()
+            .filter_map(|r| r.launch_parts.as_ref().map(pick))
+            .collect()
+    };
     let rows = [
         (
             "launch",
@@ -381,6 +386,30 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
             since_main,
             None,
             "the same from Rust's main()",
+        ),
+        (
+            "launch-shell",
+            part(|p| p.shell),
+            None,
+            "of that: main() to the page's navigation beginning (the shell's setup, WebView2's start)",
+        ),
+        (
+            "launch-load",
+            part(|p| p.load),
+            None,
+            "then to the page's script loaded and its modules run",
+        ),
+        (
+            "launch-data",
+            part(|p| p.data),
+            None,
+            "then to the first overview in the store (React's first render, core's answer)",
+        ),
+        (
+            "launch-paint",
+            part(|p| p.paint),
+            None,
+            "then to the hive's painted frame",
         ),
         (
             "switch",

@@ -332,11 +332,16 @@ async function dragAtEdge(field: HTMLElement): Promise<Drag> {
 export async function runBench(): Promise<void> {
   const store = useHive;
   await until(() => (store.getState().overview?.tiles.length ?? 0) > 0);
-  await nextPaint();
+  const painted = await nextPaint();
   const tiles = store.getState().overview!.tiles;
   const first = document.querySelector<HTMLElement>(".tile");
   const styled = first !== null && getComputedStyle(first).position === "absolute";
-  await line({ event: "interactive", tiles: tiles.length, styled, window: { width: innerWidth, height: innerHeight } });
+  // Where the launch went, on the page's own clock (ms since its navigation began): the script
+  // loaded and run, the first overview in the store, the hive painted, and this line sent, which
+  // the shell stamps with its own clock, so the time before the page began can be told too.
+  const mark = (name: string) => performance.getEntriesByName(name)[0]?.startTime ?? null;
+  const marks = { script: mark("hive-script"), overview: mark("hive-overview"), painted, sent: performance.now() };
+  await line({ event: "interactive", tiles: tiles.length, styled, window: { width: innerWidth, height: innerHeight }, marks });
 
   const config = await invoke<{ largest: string[]; scenario: string }>("bench_config");
   if (config.scenario === "live") {

@@ -63,6 +63,8 @@ pub struct Args {
 pub struct Run {
     pub launch_ms: f64,
     pub since_main_ms: f64,
+    /// Where the launch went, from `main()` on; `None` for a build whose page marks nothing.
+    pub launch_parts: Option<LaunchParts>,
     pub tiles: u64,
     pub cold_open_ms: Vec<f64>,
     pub switch_ms: Vec<f64>,
@@ -118,6 +120,37 @@ pub struct Run {
     pub largest_id: Option<String>,
 }
 
+/// The launch from `main()` to the painted hive, in ms, by what was going on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LaunchParts {
+    /// `main()` to the page's navigation beginning: the shell's setup and WebView2's start.
+    pub shell: f64,
+    /// Then to the page's script loaded and its modules run.
+    pub load: f64,
+    /// Then to the first overview in the store: React's first render, and core's answer.
+    pub data: f64,
+    /// Then to the hive's painted frame.
+    pub paint: f64,
+}
+
+/// The parts of a launch from the page's marks (ms on its own clock) and the shell's stamp of
+/// the line that carried them; `None` when a mark is missing or they are out of order.
+pub fn launch_parts(marks: &Value, since_main_ms: f64) -> Option<LaunchParts> {
+    let at = |name: &str| marks[name].as_f64();
+    let (script, overview, painted, sent) =
+        (at("script")?, at("overview")?, at("painted")?, at("sent")?);
+    let parts = LaunchParts {
+        shell: since_main_ms - sent,
+        load: script,
+        data: overview - script,
+        paint: painted - overview,
+    };
+    [parts.shell, parts.load, parts.data, parts.paint]
+        .iter()
+        .all(|part| *part >= 0.0)
+        .then_some(parts)
+}
+
 /// One memory reading, in MB, by the part each process plays.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parts {
@@ -166,6 +199,7 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             }
             run.launch_ms = launch_ms;
             run.since_main_ms = value["sinceMainMs"].as_f64().unwrap_or(0.0);
+            run.launch_parts = launch_parts(&value["marks"], run.since_main_ms);
             run.tiles = value["tiles"].as_u64().unwrap_or(0);
             run.window = value["window"]["width"]
                 .as_u64()
@@ -705,5 +739,31 @@ mod tests {
             crate::beside::PROFILE_VAR.as_ref(),
             Some("the profile".as_ref())
         )));
+    }
+
+    #[test]
+    fn a_launchs_parts_come_from_the_pages_marks_and_the_shells_stamp() {
+        let marks = serde_json::json!({"script": 120.0, "overview": 300.0, "painted": 420.0, "sent": 421.0});
+        let parts = launch_parts(&marks, 721.0).unwrap();
+        assert_eq!(
+            parts,
+            LaunchParts {
+                shell: 300.0,
+                load: 120.0,
+                data: 180.0,
+                paint: 120.0
+            }
+        );
+        // A build whose page marks nothing, or marks out of order, gives no parts.
+        assert_eq!(launch_parts(&Value::Null, 721.0), None);
+        let late = serde_json::json!({"script": 320.0, "overview": 300.0, "painted": 420.0, "sent": 421.0});
+        assert_eq!(launch_parts(&late, 721.0), None);
+        // And the line that carries them still reads as a launch.
+        let mut run = Run::default();
+        let line = serde_json::json!({"event": "interactive", "styled": true, "tiles": 3,
+            "sinceMainMs": 721.0, "marks": marks})
+        .to_string();
+        assert!(!take(&mut run, &line, 740.0).unwrap());
+        assert_eq!(run.launch_parts, Some(parts));
     }
 }
