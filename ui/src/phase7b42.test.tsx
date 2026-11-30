@@ -58,6 +58,19 @@ describe("item 3: a staged rename in the git pane", () => {
     await waitFor(() => expect(acts()).toEqual(["gitAct unstage src/old.rs,src/new.rs"]));
   });
 
+  test("review finding 2: a staged copy goes by its own path, leaving the file it was copied from", async () => {
+    fake.git.status!.staged = [{ path: "src/copy.rs", oldPath: "src/old.rs", kind: "C", added: 0, removed: 0 }];
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
+    fireEvent.click(screen.getByRole("button", { name: "Git" }));
+    await within(pane()).findByRole("button", { name: "main" });
+    fireEvent.click(within(pane()).getByRole("button", { name: "src/copy.rs: see its diff" }));
+    await waitFor(() => expect(fake.calls).toContain("gitDiff src/copy.rs true false"));
+    fireEvent.click(await within(pane()).findByRole("button", { name: "Unstage file" }));
+    await waitFor(() => expect(acts()).toEqual(["gitAct unstage src/copy.rs"]));
+  });
+
   test("a file that was not renamed goes by its one path, as before", async () => {
     await opened();
     fireEvent.click(within(pane()).getByRole("button", { name: "ui/src/chat/LiveRows.tsx: see its diff" }));

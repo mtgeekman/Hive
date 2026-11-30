@@ -649,10 +649,17 @@ function Tags({ root, head, busy, onAct, paneReads }: { root: string; head: stri
 
 /**
  * A staged file's paths in the index: a rename's old one too, since taking only the new one out
- * leaves the old one's deletion staged, for the next commit to record (7b.42).
+ * leaves the old one's deletion staged, for the next commit to record (7b.42). A copy has an old
+ * path too, the file it was copied from, which is its own entry and stays as it is.
  */
 function bothPaths(file: GitFile): string[] {
-  return file.oldPath ? [file.oldPath, file.path] : [file.path];
+  const from = renamedFrom(file);
+  return from ? [from, file.path] : [file.path];
+}
+
+/** A renamed file's old path; none for a copy, whose source is another file. */
+function renamedFrom(file: GitFile): string | null {
+  return file.kind === "R" ? file.oldPath : null;
 }
 
 function DiffView({
@@ -675,7 +682,7 @@ function DiffView({
     let current = true;
     const asked =
       shown.kind === "diff"
-        ? ipc().gitDiff(root, file.path, shown.staged, file.kind === "?", shown.staged ? file.oldPath : null)
+        ? ipc().gitDiff(root, file.path, shown.staged, file.kind === "?", shown.staged ? renamedFrom(file) : null)
         : ipc().gitCommitDiff(root, shown.sha, file.path);
     asked.then(
       (d) => current && setDiff(d),
