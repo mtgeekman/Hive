@@ -125,9 +125,12 @@ impl Nav {
                     h.scheme() == "file"
                         && h.host_str().unwrap_or("") == to.host_str().unwrap_or("")
                 };
-                self.heading_to(to)
-                    || here.is_some_and(same_host)
-                    || self.files.contains(&unfragmented(to))
+                // And only to an address the preview opens (7b.42 review finding 9): a file's
+                // own link to one naming no drive and no server goes nowhere.
+                hive_core::preview_tools::preview_address(to.as_str()).is_ok()
+                    && (self.heading_to(to)
+                        || here.is_some_and(same_host)
+                        || self.files.contains(&unfragmented(to)))
             }
             _ => false,
         }
@@ -175,6 +178,9 @@ mod tests {
         assert!(nav.may_go(&url("file://nas/jobs/b.html"), Some(&share)));
         assert!(!nav.may_go(&url("file://other/jobs/b.html"), Some(&share)));
         assert!(!nav.may_go(&url("file:///C:/Windows/win.ini"), Some(&share)));
+        // 7b.42 review finding 9: not to a file naming no drive and no server, its own host or not.
+        assert!(!nav.may_go(&url("file:///Users/me/secrets.json"), Some(&local)));
+        assert!(!nav.may_go(&url("file:///c$/Windows/win.ini"), Some(&local)));
     }
 
     /// Item 251: a web address always; a file only as the shell asked for it, from a file, or

@@ -185,3 +185,32 @@ fn item_15_a_file_address_with_no_server_and_no_drive_is_refused() {
         assert_eq!(host(file).as_deref(), Some(asked), "{file}");
     }
 }
+
+/// Review finding 9. A page can be at an address no session could open: a file page follows its
+/// own link to a file address naming no drive and no server. A session may not act on such a
+/// page, whatever it was allowed: nothing of it could be asked on a card or checked against the
+/// closed folders.
+#[test]
+fn review_9_a_page_at_a_file_address_with_no_drive_and_no_server_is_refused() {
+    use hive_core::preview_tools::{Hosts, blocked, is_closed};
+    for odd in [
+        "file:///Users/me/secrets.json",
+        "file:///c$/Windows/win.ini",
+        "FILE:///Users/me/secrets.json",
+    ] {
+        assert!(is_closed(odd), "{odd}");
+        let refused = Hosts::Any.refuses(odd).expect(odd);
+        let said = blocked(&refused);
+        assert!(said.contains("no drive and no server"), "{said}");
+    }
+    // A page that is no site's, and a drive's file a session may open, are acted on as before.
+    for fine in [
+        "about:blank",
+        "chrome-error://chromewebdata/",
+        "file:///C:/pages/a.html",
+        "http://localhost:3000/",
+    ] {
+        assert!(!is_closed(fine), "{fine}");
+        assert_eq!(Hosts::Any.refuses(fine), None, "{fine}");
+    }
+}

@@ -711,10 +711,20 @@ fn closed_host(host: &str) -> bool {
     CLOSED.iter().chain(OWN).any(|site| on_site(host, site))
 }
 
+/// What [`Hosts::refuses`] names in place of a host for a file page at no drive and no server.
+const NOWHERE: &str = "a file at no drive and no server";
+
+/// Whether `address` is a file's that [`preview_address`] does not take.
+fn nowhere(address: &str) -> bool {
+    address.trim().to_ascii_lowercase().starts_with("file:") && preview_address(address).is_err()
+}
+
 /// Whether a page at `address` is on a closed site.
 pub fn is_closed(address: &str) -> bool {
     let Ok(parsed) = preview_address(address) else {
-        return false;
+        // A file address the preview does not open (no drive, no server) names nothing the
+        // closed folders can be checked against: closed, not open (7b.42 review finding 9).
+        return nowhere(address);
     };
     if parsed.scheme() == "file" {
         if let Some(server) = parsed.host_str().filter(|h| !h.is_empty()) {
@@ -775,7 +785,12 @@ impl Hosts {
     /// open is refused too.
     pub fn refuses(&self, address: &str) -> Option<String> {
         let address = page_address(address);
-        let host = host(address)?;
+        let Some(host) = host(address) else {
+            // A file page at an address the preview does not open, which a file page's own
+            // link can still reach: refused, whatever the session was allowed (7b.42 review
+            // finding 9).
+            return nowhere(address).then(|| NOWHERE.to_owned());
+        };
         (!self.allows(address)).then_some(host)
     }
 
@@ -790,6 +805,11 @@ impl Hosts {
 
 /// What a session is told of a page on a host it may not open.
 pub fn blocked(host: &str) -> String {
+    if host == NOWHERE {
+        return "The preview's page is a file whose address names no drive and no server, which \
+                no session may act on. Open the file by its whole path with navigate."
+            .to_owned();
+    }
     // The page script says a host with its port.
     let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
     if OWN
