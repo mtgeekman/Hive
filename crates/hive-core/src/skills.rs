@@ -356,6 +356,11 @@ fn list_in(project: Option<&Path>, data: &Path) -> Vec<Skill> {
             &claude_paths::project_skills(project),
             "",
         );
+        // Not one whose folder is in the data directory or leads there, which `folder_of`
+        // refuses: the home folder's are the global ones themselves, listed below, and listing
+        // them here too gave entries that would not open (7b.42 review finding 4).
+        let skills = claude_paths::project_skills(project);
+        found.retain(|skill| !layout::inside(&skills.join(&skill.name), data));
     }
     skills_in(
         &mut found,
@@ -1432,5 +1437,42 @@ mod tests {
                 "echo bye\n"
             );
         });
+    }
+
+    /// 7b.42 review finding 4: the home folder as a project has the global skills as its own, and
+    /// a project's skill folder may lead into the data directory. Neither is the project's to
+    /// open, so neither is listed as the project's.
+    #[test]
+    fn a_skill_the_project_cannot_open_is_not_listed_as_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let data = claude_paths::project_skills(home)
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let global = claude_paths::skills_folder(&data);
+        assert_eq!(global, claude_paths::project_skills(home));
+        fs::create_dir_all(global.join("style")).unwrap();
+        fs::write(global.join("style/SKILL.md"), "style").unwrap();
+        let scopes = |listed: &[Skill], name: &str| -> Vec<SkillScope> {
+            listed
+                .iter()
+                .filter(|s| s.name == name)
+                .map(|s| s.scope)
+                .collect()
+        };
+        assert_eq!(
+            scopes(&list_in(Some(home), &data), "style"),
+            [SkillScope::Global]
+        );
+        // A project elsewhere: its own skill is listed, one linked into the data directory is not.
+        let work = tmp.path().join("work");
+        let own = claude_paths::project_skills(&work);
+        fs::create_dir_all(own.join("local")).unwrap();
+        fs::write(own.join("local/SKILL.md"), "local").unwrap();
+        link_folder(&own.join("borrowed"), &global.join("style"));
+        let listed = list_in(Some(&work), &data);
+        assert_eq!(scopes(&listed, "local"), [SkillScope::Project]);
+        assert!(scopes(&listed, "borrowed").is_empty());
     }
 }

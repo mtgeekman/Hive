@@ -183,8 +183,12 @@ fn agents_in(found: &mut Vec<AgentEntry>, scope: SkillScope, folder: &Path, pref
 
 fn list_in(project: Option<&Path>, data: &Path) -> Vec<AgentEntry> {
     let mut found = Vec::new();
+    // A project's own, unless its agents folder is in the data directory or leads there, which
+    // `folder_of` refuses: the home folder's is the global one itself, listed below, and listing
+    // it here too gave entries that would not open (7b.42 review finding 4).
     if let Some(project) = project
         && !layout::inside(project, data)
+        && !layout::inside(&claude_paths::project_agents(project), data)
     {
         agents_in(
             &mut found,
@@ -954,6 +958,49 @@ mod tests {
             claude_paths::project_agents(&own)
                 .join("planted.md")
                 .is_file()
+        );
+    }
+
+    /// 7b.42 review finding 4: the home folder as a project has the global agents folder as its
+    /// own. Its agents are the global ones, listed once, not project agents that will not open.
+    #[test]
+    fn the_home_folders_agents_are_listed_once_as_global() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let data = claude_paths::project_agents(home)
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let global = claude_paths::agents_folder(&data);
+        assert_eq!(global, claude_paths::project_agents(home));
+        fs::create_dir_all(&global).unwrap();
+        fs::write(
+            global.join("reviewer.md"),
+            "Review it.
+",
+        )
+        .unwrap();
+        let listed = list_in(Some(home), &data);
+        let scopes: Vec<SkillScope> = listed
+            .iter()
+            .filter(|a| a.name == "reviewer")
+            .map(|a| a.scope)
+            .collect();
+        assert_eq!(scopes, [SkillScope::Global]);
+        // A project elsewhere lists its own, as before.
+        let work = tmp.path().join("work");
+        fs::create_dir_all(claude_paths::project_agents(&work)).unwrap();
+        fs::write(
+            claude_paths::project_agents(&work).join("mine.md"),
+            "Mine.
+",
+        )
+        .unwrap();
+        let listed = list_in(Some(&work), &data);
+        assert!(
+            listed
+                .iter()
+                .any(|a| a.name == "mine" && a.scope == SkillScope::Project)
         );
     }
 }
