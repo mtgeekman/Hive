@@ -728,6 +728,12 @@ impl LiveSession {
                 self.proposing.remove(&request_id);
                 self.previewing.remove(&request_id);
                 self.page_calls.remove(&request_id);
+                // An agent's start waiting on its card is called off the same way (7b.42): left
+                // up, its Allow would start an agent for a call the CLI had withdrawn.
+                self.state
+                    .agent_cards
+                    .retain(|c| c.request_id != request_id);
+                self.agent_waiting.remove(&request_id);
                 self.changed = true;
             }
             Event::System(system) => self.system(system, now),

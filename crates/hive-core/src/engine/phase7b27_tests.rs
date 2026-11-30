@@ -202,3 +202,29 @@ fn a_cancelled_call_tells_the_owner_its_id() {
         "{effects:?}"
     );
 }
+
+/// 7b.42, item 19: the CLI's cancel of a call takes the card waiting on it, an agent's start
+/// included. Left up, its Allow started an agent for a call the CLI had withdrawn.
+#[test]
+fn the_clis_cancel_of_a_start_takes_its_card() {
+    let mut s = session();
+    s.on_event(start("r1", 1), Instant::now());
+    s.on_event(start("r2", 2), Instant::now());
+    let cancel = json!({"type": "control_cancel_request", "request_id": "r1"}).to_string();
+    s.on_event(parse(&cancel), Instant::now());
+    let left: Vec<&str> = s
+        .state
+        .agent_cards
+        .iter()
+        .map(|c| c.request_id.as_str())
+        .collect();
+    assert_eq!(left, ["r2"], "the other start still waits");
+    assert!(
+        s.answer_agent("r1", SiteAnswer::Allow).is_err(),
+        "nothing left to allow"
+    );
+    assert_eq!(
+        runs(&s.answer_agent("r2", SiteAnswer::Allow).unwrap()).len(),
+        1
+    );
+}
