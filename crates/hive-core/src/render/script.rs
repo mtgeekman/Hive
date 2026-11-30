@@ -65,7 +65,8 @@ pub fn repl_evals(text: &str) -> Vec<(u32, &str, String)> {
     let mut evals = Vec::new();
     for (n, &at) in starts.iter().enumerate() {
         let tag = open_tag(&text[at..]);
-        if attr(tag, "kind") != Some("repl-eval") {
+        // A tag cut off before its `>` is no event: it has no body to read.
+        if !tag.ends_with('>') || attr(tag, "kind") != Some("repl-eval") {
             continue;
         }
         let Some(eval) = attr(tag, "eval").and_then(|e| e.parse().ok()) else {
@@ -103,9 +104,15 @@ fn event_starts(text: &str) -> Vec<usize> {
     text.match_indices("<event ").map(|(at, _)| at).collect()
 }
 
-/// The opening tag at the start of `text`, through its `>`.
+/// The opening tag at the start of `text`, through its `>`. A tag cut off before its `>` ends
+/// where the next event opens, or with the text: it never runs on into another event's tag,
+/// whose `>` and attributes are not its own (7b.42).
 fn open_tag(text: &str) -> &str {
-    text.find('>').map_or(text, |end| &text[..=end])
+    let own = text
+        .get(1..)
+        .and_then(|rest| rest.find("<event "))
+        .map_or(text, |next| &text[..=next]);
+    own.find('>').map_or(own, |end| &own[..=end])
 }
 
 /// An attribute's value in an opening tag.
@@ -217,5 +224,22 @@ mod tests {
         let short = script_code(&json!({"code": "1 + 1"}));
         assert_eq!((short.code.as_str(), short.code_cut), ("1 + 1", false));
         assert_eq!(script_code(&json!({})).code, "");
+    }
+
+    /// 7b.42, item 12: an event whose opening tag is cut off before its `>` is no event, and the
+    /// one after it still reads. The tag was read through to the next event's `>`, which put its
+    /// body's start past the next event's and panicked on the slice.
+    #[test]
+    fn an_event_tag_cut_off_before_its_end_is_passed_over() {
+        let text = "<system>authentic event nonces for this delivery: A1</system>\n\
+                    <event nonce=\"A1\" kind=\"repl-eval\" eval=\"1\" status=\"settled\"\n\
+                    <event nonce=\"A1\" kind=\"repl-eval\" eval=\"2\" status=\"settled\">\n\
+                    <stdout>two</stdout>\n</event>";
+        let evals = repl_evals(text);
+        assert_eq!(evals, [(2, "settled", "two".to_owned())]);
+        // A cut-off tag alone, at the end of the text and in an envelope with no nonces.
+        let cut = "<event nonce=\"A1\" kind=\"repl-eval\" eval=\"3\"";
+        assert!(repl_evals(&format!("{DELIVERY} A1</system>\n{cut}")).is_empty());
+        assert!(repl_evals(cut).is_empty());
     }
 }
