@@ -120,6 +120,7 @@ export type LiveOptions = {
 /** p29's questions, which the preview asks. */
 export const SAMPLE_QUESTIONS: Question[] = [
   {
+    id: null,
     question: "Pick a color",
     header: "Color",
     multiSelect: false,
@@ -129,6 +130,7 @@ export const SAMPLE_QUESTIONS: Question[] = [
     ],
   },
   {
+    id: null,
     question: "Pick sizes",
     header: "Sizes",
     multiSelect: true,
@@ -142,6 +144,7 @@ export const SAMPLE_QUESTIONS: Question[] = [
 /** p33's question, whose options carry previews, and an option without one; the preview asks it. */
 export const PREVIEW_QUESTIONS: Question[] = [
   {
+    id: null,
     question: "Pick a layout",
     header: "Layout",
     multiSelect: false,

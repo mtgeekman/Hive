@@ -60,6 +60,38 @@ describe("item 3: a staged rename in the git pane", () => {
   });
 });
 
+describe("item 4: a card's answers go by a question's id where it has one", () => {
+  const option = (label: string) => ({ label, description: null, preview: null });
+  const asks = (id: string | null, header: string) => ({ id, question: "Which color?", header, options: [option("Red"), option("Blue")], multiSelect: false });
+
+  /** cinder's newest session with a card asking `questions`. */
+  async function card(questions: ReturnType<typeof asks>[]) {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByText("Reply 119");
+    act(() => void fake.live.askQuestions("cinder-s0", questions));
+    return screen.findByRole("region", { name: "Claude asks you" });
+  }
+  const answered = () => fake.calls.filter((c) => c.startsWith("answer"));
+
+  test("two questions of the same words each send their own answer", async () => {
+    const c = await card([asks("fg", "Text"), asks("bg", "Page")]);
+    const [red] = within(c).getAllByRole("radio", { name: /Red/ });
+    const [, blue] = within(c).getAllByRole("radio", { name: /Blue/ });
+    fireEvent.click(red!);
+    fireEvent.click(blue!);
+    fireEvent.click(within(c).getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(answered()).toEqual([`answer cinder-s0 req-1 answers {"fg":"Red","bg":"Blue"}`]));
+  });
+
+  test("a question with no id is answered by its text, as before", async () => {
+    const c = await card([asks(null, "Text")]);
+    fireEvent.click(within(c).getByRole("radio", { name: /Blue/ }));
+    fireEvent.click(within(c).getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(answered()).toEqual([`answer cinder-s0 req-1 answers {"Which color?":"Blue"}`]));
+  });
+});
+
 describe("item 2: the file editor while a save is pending", () => {
   const ROOT = "E:/dev/atlas";
 

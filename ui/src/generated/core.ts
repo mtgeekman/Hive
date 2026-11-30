@@ -1505,9 +1505,15 @@ export type ElicitValue = { "kind": "text", "value": string } | { "kind": "numbe
 
 export type Question = { 
 /**
- * The question's text, which keys its answer.
+ * The question's text, which keys its answer when it has no `id`.
  */
 question: string, 
+/**
+ * What keys its answer in place of its text: Codex names each question so, and may ask two
+ * of the same words (7b.42). Core's own to set: Claude's questions carry none, whatever
+ * their input says (`LiveSession::questions`).
+ */
+id: string | null, 
 /**
  * A short label for it, such as `Color`.
  */

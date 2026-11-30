@@ -102,3 +102,19 @@ fn rr4_two_models_picked_before_the_first_is_answered_end_on_the_second() {
     s.on_event(answered(&second), now);
     assert_eq!(s.state.model.as_deref(), Some("haiku"));
 }
+
+/// 7b.42, item 4: a question's `id` is Codex's and keys its answer. Claude's answers go by a
+/// question's text, so an `id` in its input must not reach the card.
+#[test]
+fn an_id_in_claudes_question_input_keys_nothing() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let questions = json!([{"id": "q1", "question": "Pick one", "options": [{"label": "A"}],
+                            "multiSelect": false}]);
+    s.on_event(
+        asks("AskUserQuestion", json!({"questions": questions})),
+        now,
+    );
+    assert_eq!(s.state.cards[0].questions[0].question, "Pick one");
+    assert_eq!(s.state.cards[0].questions[0].id, None);
+}

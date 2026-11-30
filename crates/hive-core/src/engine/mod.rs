@@ -709,8 +709,13 @@ pub struct PermissionCard {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Question {
-    /// The question's text, which keys its answer.
+    /// The question's text, which keys its answer when it has no `id`.
     pub question: String,
+    /// What keys its answer in place of its text: Codex names each question so, and may ask two
+    /// of the same words (7b.42). Core's own to set: Claude's questions carry none, whatever
+    /// their input says (`LiveSession::questions`).
+    #[serde(default)]
+    pub id: Option<String>,
     /// A short label for it, such as `Color`.
     #[serde(default)]
     pub header: Option<String>,

@@ -210,9 +210,11 @@ function QuestionCard({ session, card }: { session: string; card: PermissionCard
     const sent: Record<string, string> = {};
     const notes: Record<string, string> = {};
     card.questions.forEach((q, i) => {
-      sent[q.question] = answers[i]!;
+      // By its id where it has one (Codex's): two questions may ask the same words (7b.42).
+      const key = q.id ?? q.question;
+      sent[key] = answers[i]!;
       const note = picked[i]?.note?.trim();
-      if (note) notes[q.question] = note;
+      if (note) notes[key] = note;
     });
     answer(session, card.requestId, { kind: "answers", answers: sent, notes });
   };

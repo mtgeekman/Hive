@@ -3,6 +3,7 @@
 
 use super::*;
 use hive_protocol::codex::{Preset, parse};
+use std::collections::BTreeMap;
 
 fn session() -> (CodexSession, LiveSession) {
     let mut codex = CodexSession::new(Begin::Start, "E:/p", TurnSettings::default());
@@ -174,7 +175,7 @@ fn a_question_is_answered_by_its_ids_and_a_skip_answers_nothing() {
     let q = &live.state.cards[0].questions[0];
     assert_eq!(q.question, "Which color?");
     assert_eq!(q.options.len(), 2);
-    let answers = BTreeMap::from([("Which color?".to_owned(), "Blue".to_owned())]);
+    let answers = BTreeMap::from([("color".to_owned(), "Blue".to_owned())]);
     let choice = Choice::Answers {
         answers,
         notes: BTreeMap::new(),
@@ -200,6 +201,37 @@ fn a_question_is_answered_by_its_ids_and_a_skip_answers_nothing() {
             .unwrap(),
     );
     assert_eq!(lines[0]["result"], json!({"answers": {}}));
+}
+
+/// 7b.42, item 4: Codex names each question by an id, and two may ask the same words under
+/// different headers. Keyed by their text, the second answer wrote over the first and one id
+/// went unanswered.
+#[test]
+fn two_questions_of_the_same_words_are_each_answered_by_their_own_id() {
+    let question = r#"{"method":"item/tool/requestUserInput","id":7,"params":{"threadId":"th-1","turnId":"u","itemId":"c","isBlocking":true,"questions":[{"id":"fg","header":"Text","question":"Which color?","options":[{"label":"Red"},{"label":"Blue"}]},{"id":"bg","header":"Page","question":"Which color?","options":[{"label":"Red"},{"label":"Blue"}]}]}}"#;
+    let (mut codex, mut live) = ready();
+    let id = card(&mut codex, &mut live, question);
+    // The card says each question's id, which keys its answer.
+    let shown = serde_json::to_value(&live.state.cards[0].questions).unwrap();
+    assert_eq!(shown[0]["id"], "fg");
+    assert_eq!(shown[1]["id"], "bg");
+    let answers = BTreeMap::from([
+        ("fg".to_owned(), "Red".to_owned()),
+        ("bg".to_owned(), "Blue".to_owned()),
+    ]);
+    let choice = Choice::Answers {
+        answers,
+        notes: BTreeMap::new(),
+    };
+    let lines = sent(
+        &codex
+            .answer(&mut live, &id, choice, Instant::now())
+            .unwrap(),
+    );
+    assert_eq!(
+        lines[0]["result"],
+        json!({"answers": {"fg": {"answers": ["Red"]}, "bg": {"answers": ["Blue"]}}})
+    );
 }
 
 /// The example was an MCP server's question until 7b.36 served it (below).
@@ -603,7 +635,7 @@ fn an_answer_with_a_comma_is_one_answer() {
     let question = r#"{"method":"item/tool/requestUserInput","id":7,"params":{"threadId":"th-1","turnId":"u","itemId":"c","isBlocking":true,"questions":[{"id":"q","header":"Q","question":"Overwrite?","options":[{"label":"Yes, overwrite it"},{"label":"No"}]}]}}"#;
     let (mut codex, mut live) = ready();
     let id = card(&mut codex, &mut live, question);
-    let answers = BTreeMap::from([("Overwrite?".to_owned(), "Yes, overwrite it".to_owned())]);
+    let answers = BTreeMap::from([("q".to_owned(), "Yes, overwrite it".to_owned())]);
     let lines = sent(
         &codex
             .answer(

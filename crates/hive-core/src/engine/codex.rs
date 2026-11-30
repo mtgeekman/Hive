@@ -26,7 +26,7 @@
 //! (`serverRequest/resolved` before Hive answered, or the turn's end) is withdrawn as a Claude
 //! session's cancelled one is.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use hive_protocol::codex::{
@@ -129,8 +129,9 @@ enum AskedKind {
     /// Codex's own approval asked as an MCP question (`_meta.codex_approval_kind`, c19 on 0.169.0:
     /// `mcp_tool_call` before an MCP tool runs in a turn), its form empty: accepted or declined.
     Approval,
-    /// The questions' ids, by their text, which keys the user's answers.
-    Question(BTreeMap<String, String>),
+    /// The questions' ids, which key the user's answers (7b.42: their text did, and two questions
+    /// of the same words lost an answer).
+    Question(Vec<String>),
 }
 
 pub(super) struct CodexSession {
@@ -435,9 +436,9 @@ impl CodexSession {
             (AskedKind::Question(ids), Choice::Answers { answers, .. }) => {
                 let by_id: serde_json::Map<String, Value> = ids
                     .iter()
-                    .filter_map(|(text, id)| {
+                    .filter_map(|id| {
                         // Codex's questions take one answer, commas and all (review finding 4).
-                        let answer = answers.get(text)?;
+                        let answer = answers.get(id)?;
                         Some((id.clone(), json!({"answers": [answer]})))
                     })
                     .collect();
@@ -962,7 +963,7 @@ impl CodexSession {
                 (c, AskedKind::Permissions(asked))
             }
             ServerRequest::Other { method, params } if method == "item/tool/requestUserInput" => {
-                let mut ids = BTreeMap::new();
+                let mut ids = Vec::new();
                 let questions: Vec<Question> = params
                     .get("questions")
                     .and_then(Value::as_array)
@@ -970,9 +971,11 @@ impl CodexSession {
                     .flatten()
                     .filter_map(|q| {
                         let text = q.get("question")?.as_str()?.to_owned();
-                        ids.insert(text.clone(), q.get("id")?.as_str()?.to_owned());
+                        let id = q.get("id")?.as_str()?.to_owned();
+                        ids.push(id.clone());
                         Some(Question {
                             question: text,
+                            id: Some(id),
                             header: q.get("header").and_then(Value::as_str).map(str::to_owned),
                             options: q
                                 .get("options")

@@ -47,7 +47,7 @@ describe("a card's wait counts as it goes", () => {
   });
 
   test("a question card", async () => {
-    const question = { question: "Which?", header: "Pick", multiSelect: false, options: [{ label: "A", description: "", preview: null }] };
+    const question = { id: null, question: "Which?", header: "Pick", multiSelect: false, options: [{ label: "A", description: "", preview: null }] };
     render(<CardRow session="s" card={permission([question])} />);
     await counts();
   });

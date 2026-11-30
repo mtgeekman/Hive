@@ -1905,7 +1905,13 @@ impl LiveSession {
             serde_json::from_value::<Vec<Question>>(questions)
         });
         match read {
-            Some(Ok(questions)) if !questions.is_empty() => questions,
+            Some(Ok(mut questions)) if !questions.is_empty() => {
+                // Claude's answers go by a question's text: an `id` in its input keys nothing.
+                for question in &mut questions {
+                    question.id = None;
+                }
+                questions
+            }
             _ => {
                 self.state.notice = Some(format!(
                     "Hive could not read the questions {} asks; it shows the request as a \
