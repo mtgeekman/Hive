@@ -483,11 +483,15 @@ pub fn preview_address(address: &str) -> Result<url::Url, String> {
         // A file's path names something past the drive or the share, and climbs nowhere by an
         // encoded separator (`..%5C`, 7b.25 re-review RR3): the url crate keeps one as part of a
         // name, and the folder rules below would read the path as inside where it is not.
+        // It also names a share's server or a drive (7b.42): with neither (extra slashes, or
+        // `localhost` as the server, which the url crate drops) there is no host to ask a card
+        // for and no path the closed folders can be checked against.
         "file" => {
             let path = parsed.path().to_ascii_lowercase();
             path.trim_matches('/').contains(|c| c != ':' && c != '/')
                 && !path.contains("%5c")
                 && !path.contains("%2f")
+                && (parsed.host_str().is_some_and(|h| !h.is_empty()) || on_a_drive(&path))
         }
         _ => false,
     };
@@ -497,6 +501,17 @@ pub fn preview_address(address: &str) -> Result<url::Url, String> {
         ));
     }
     Ok(parsed)
+}
+
+/// Whether a file address's path is on a drive: `/c:` alone or `/c:/...`, read by its
+/// characters so it says the same wherever core is built.
+fn on_a_drive(path: &str) -> bool {
+    let b = path.as_bytes();
+    b.len() >= 3
+        && b[0] == b'/'
+        && b[1].is_ascii_alphabetic()
+        && b[2] == b':'
+        && b.get(3).is_none_or(|&c| c == b'/')
 }
 
 /// Whether `text` starts with a drive: a letter, a colon and a slash either way.

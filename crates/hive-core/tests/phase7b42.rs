@@ -140,3 +140,34 @@ fn item_14_hives_own_page_is_closed_to_the_preview_tools() {
     // The account's sites are told as before.
     assert!(blocked("claude.ai").contains("Anthropic account"));
 }
+
+/// Item 15. A file's address names a share's server or a drive's path. One that names neither
+/// (extra slashes, or `localhost` as its server, which the url crate drops) had no host to ask
+/// a card for and no path to check against the closed folders, so it went to the page unasked.
+/// It is no address the preview opens.
+#[test]
+fn item_15_a_file_address_with_no_server_and_no_drive_is_refused() {
+    use hive_core::preview_tools::{host, preview_address};
+    for odd in [
+        "file:////localhost/c$/Windows/win.ini",
+        "file://///localhost/c$/Windows/win.ini",
+        "file://localhost/c$/Windows/win.ini",
+        r"\\localhost\c$\Windows\win.ini",
+        "file:///c$/Windows/win.ini",
+        "file:///Windows/win.ini",
+    ] {
+        assert!(preview_address(odd).is_err(), "{odd}");
+        assert_eq!(host(odd), None, "{odd}");
+    }
+    // A drive's file and a share's are addresses as before, each with a host to ask about.
+    for (file, asked) in [
+        ("file:///C:/pages/a.html", "files in c:/pages"),
+        (r"C:\pages\a.html", "files in c:/pages"),
+        ("file://localhost/c:/pages/a.html", "files in c:/pages"),
+        ("file://server/share/a.html", "server"),
+        (r"\\server\share\a.html", "server"),
+    ] {
+        assert!(preview_address(file).is_ok(), "{file}");
+        assert_eq!(host(file).as_deref(), Some(asked), "{file}");
+    }
+}
