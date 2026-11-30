@@ -1911,13 +1911,7 @@ impl LiveSession {
             serde_json::from_value::<Vec<Question>>(questions)
         });
         match read {
-            Some(Ok(mut questions)) if !questions.is_empty() => {
-                // Claude's answers go by a question's text: an `id` in its input keys nothing.
-                for question in &mut questions {
-                    question.id = None;
-                }
-                questions
-            }
+            Some(Ok(questions)) if !questions.is_empty() => questions,
             _ => {
                 self.state.notice = Some(format!(
                     "Hive could not read the questions {} asks; it shows the request as a \
@@ -2331,6 +2325,11 @@ fn drop_odd_texts(questions: &mut Value) {
         }
     }
     for question in questions.as_array_mut().into_iter().flatten() {
+        // An `id` is Codex's, set by core: whatever Claude's input carries under that name, a
+        // number included, is no part of the card (7b.42 review finding 3).
+        if let Some(fields) = question.as_object_mut() {
+            fields.remove("id");
+        }
         drop_unless_text(question, "header");
         let options = question.get_mut("options").and_then(Value::as_array_mut);
         for option in options.into_iter().flatten() {

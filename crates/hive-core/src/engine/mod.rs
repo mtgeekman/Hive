@@ -713,7 +713,7 @@ pub struct Question {
     pub question: String,
     /// What keys its answer in place of its text: Codex names each question so, and may ask two
     /// of the same words (7b.42). Core's own to set: Claude's questions carry none, whatever
-    /// their input says (`LiveSession::questions`).
+    /// their input says (`drop_odd_texts`).
     #[serde(default)]
     pub id: Option<String>,
     /// A short label for it, such as `Color`.

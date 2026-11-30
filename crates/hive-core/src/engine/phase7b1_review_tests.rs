@@ -118,3 +118,20 @@ fn an_id_in_claudes_question_input_keys_nothing() {
     assert_eq!(s.state.cards[0].questions[0].question, "Pick one");
     assert_eq!(s.state.cards[0].questions[0].id, None);
 }
+
+/// 7b.42 review finding 3: an `id` that is not text, which was an unknown field before the card
+/// had one of its own, must not cost the card its questions.
+#[test]
+fn an_id_of_another_shape_in_claudes_question_input_still_reads() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    let questions = json!([{"id": 1, "question": "Pick one", "options": [{"label": "A"}],
+                            "multiSelect": false}]);
+    s.on_event(
+        asks("AskUserQuestion", json!({"questions": questions})),
+        now,
+    );
+    assert_eq!(s.state.notice, None);
+    assert_eq!(s.state.cards[0].questions.len(), 1);
+    assert_eq!(s.state.cards[0].questions[0].id, None);
+}
