@@ -286,6 +286,9 @@ function Editor({ project, name }: { project: string; name: string }) {
       aria-label={`Agents for ${name}`}
       style={{ "--preview-width": `${width / 10}%` } as CSSProperties}
       onKeyDown={(e) => {
+        // A one-line box in the pane (the New agent form's name) keeps its own undo: the keys
+        // are the open agent's history only from the agent's text or the pane itself (7b.42).
+        if (e.target instanceof HTMLInputElement) return;
         const way = historyKey(e);
         if (way === null) return;
         e.preventDefault();

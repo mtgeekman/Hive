@@ -8,6 +8,9 @@ import { ChatHandoffDialog } from "./chat/ChatHandoff";
 import { SourceFile } from "./chat/FilePane";
 import { runsIn } from "./chat/ItemRow";
 import { Markdown } from "./chat/Markdown";
+import { forgetAgentsAway } from "./chrome/Agents";
+import { forgetAway } from "./chrome/ClaudeMd";
+import { forgetSkillsAway } from "./chrome/Skills";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
 import { previewCovered, useHive } from "./store";
@@ -138,6 +141,45 @@ describe("item 8: a reply's shell blocks run in a project's terminal, and a chat
     drawn.unmount();
     render(<Markdown text={text} runIn="E:/dev/atlas" />);
     expect(runs().length).toBeGreaterThan(0);
+  });
+});
+
+describe("item 11: Ctrl+Z in the Agents pane", () => {
+  beforeEach(() => {
+    forgetAway();
+    forgetSkillsAway();
+    forgetAgentsAway();
+  });
+
+  /** cinder's Agents pane, with the reviewer agent edited to `text`. */
+  async function edited(text: string) {
+    render(<App />);
+    fireEvent.click(await findTile("cinder"));
+    await screen.findByRole("region", { name: "Conversation" });
+    fireEvent.click(screen.getByRole("button", { name: /^Agent Instructions/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Agents" }));
+    const pane = await screen.findByRole("region", { name: /^Agents for / });
+    fireEvent.click(await within(pane).findByRole("button", { name: "reviewer" }));
+    await within(pane).findByText("Review the diff closely.");
+    fireEvent.click(within(pane).getByRole("button", { name: "Edit" }));
+    fireEvent.change(within(pane).getByRole("textbox", { name: "The agent reviewer" }), { target: { value: text } });
+    return pane;
+  }
+  const box = (pane: HTMLElement) => within(pane).getByRole("textbox", { name: "The agent reviewer" }) as HTMLTextAreaElement;
+
+  test("in the New agent name box it is the box's own, and the open agent's text stays", async () => {
+    const pane = await edited("Typed.");
+    fireEvent.click(within(pane).getByRole("button", { name: "New agent" }));
+    const name = within(within(pane).getByRole("form", { name: "New agent" })).getByRole("textbox", { name: "Name" });
+    // Not prevented: the browser's own undo of the box's text goes ahead.
+    expect(fireEvent.keyDown(name, { key: "z", ctrlKey: true })).toBe(true);
+    expect(box(pane).value).toBe("Typed.");
+  });
+
+  test("in the agent's own text it undoes the edit, as before", async () => {
+    const pane = await edited("Typed.");
+    expect(fireEvent.keyDown(box(pane), { key: "z", ctrlKey: true })).toBe(false);
+    await waitFor(() => expect(box(pane).value).not.toBe("Typed."));
   });
 });
 
