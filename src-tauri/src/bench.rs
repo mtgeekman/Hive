@@ -32,6 +32,25 @@ pub fn mark_start() {
     STARTED.get_or_init(Instant::now);
 }
 
+/// The shell's own moments of a launch, for the launch bench's breakdown: each name's first
+/// noting, in ms since `main` began. Kept only in bench mode.
+static MOMENTS: Mutex<Vec<(&'static str, f64)>> = Mutex::new(Vec::new());
+
+/// Notes that `name` happened now; only its first time counts, and only in bench mode.
+pub fn moment(name: &'static str) {
+    if !enabled() {
+        return;
+    }
+    let Some(started) = STARTED.get() else {
+        return;
+    };
+    let at = started.elapsed().as_secs_f64() * 1000.0;
+    let mut moments = MOMENTS.lock().unwrap_or_else(|e| e.into_inner());
+    if moments.iter().all(|(noted, _)| *noted != name) {
+        moments.push((name, at));
+    }
+}
+
 pub fn enabled() -> bool {
     std::env::var_os("HIVE_BENCH").is_some_and(|v| v == "1")
 }
@@ -218,6 +237,13 @@ pub fn bench_line(app: AppHandle, mut line: serde_json::Value, last: bool) -> Re
         .map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0);
     if let Some(fields) = line.as_object_mut() {
         fields.insert("sinceMainMs".into(), since.into());
+        let moments: serde_json::Map<String, serde_json::Value> = MOMENTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(name, at)| ((*name).to_owned(), (*at).into()))
+            .collect();
+        fields.insert("shellMs".into(), moments.into());
     }
     let mut out = std::io::stdout().lock();
     writeln!(out, "{line}")

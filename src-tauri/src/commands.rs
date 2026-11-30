@@ -30,7 +30,16 @@ type Hold<'a> = State<'a, Arc<Hive>>;
 
 #[tauri::command]
 pub async fn overview(hive: Hold<'_>) -> Result<Overview, String> {
-    hive.with_state(|state| state.overview()).await
+    // The moments are the launch bench's (bench mode only): asked, computing, answered.
+    crate::bench::moment("overviewAsked");
+    let overview = hive
+        .with_state(|state| {
+            crate::bench::moment("overviewBegan");
+            state.overview()
+        })
+        .await;
+    crate::bench::moment("overviewMade");
+    overview
 }
 
 #[tauri::command]

@@ -65,6 +65,9 @@ pub struct Run {
     pub since_main_ms: f64,
     /// Where the launch went, from `main()` on; `None` for a build whose page marks nothing.
     pub launch_parts: Option<LaunchParts>,
+    /// The shell's own moments of the launch and the page's, each in ms since `main()`, in the
+    /// order they were noted; empty for a build that notes none.
+    pub moments: Vec<(String, f64)>,
     pub tiles: u64,
     pub cold_open_ms: Vec<f64>,
     pub switch_ms: Vec<f64>,
@@ -170,6 +173,28 @@ pub fn launch_parts(marks: &Value, since_main_ms: f64) -> Option<LaunchParts> {
     .then_some(parts)
 }
 
+/// The moments of a launch on one clock, ms since `main()`: the shell's own (`shellMs`) and the
+/// page's marks, which are on the page's clock and are placed by the line's two stamps.
+pub fn moments(line: &Value, since_main_ms: f64) -> Vec<(String, f64)> {
+    let mut all: Vec<(String, f64)> = line["shellMs"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, at)| Some((name.clone(), at.as_f64()?)))
+        .collect();
+    if let Some(sent) = line["marks"]["sent"].as_f64() {
+        let origin = since_main_ms - sent;
+        all.push(("pageBegan".to_owned(), origin));
+        for name in ["script", "start", "listening", "overview", "painted"] {
+            if let Some(at) = line["marks"][name].as_f64() {
+                all.push((format!("page-{name}"), origin + at));
+            }
+        }
+    }
+    all.sort_by(|a, b| a.1.total_cmp(&b.1));
+    all
+}
+
 /// One memory reading, in MB, by the part each process plays.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Parts {
@@ -219,6 +244,7 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             run.launch_ms = launch_ms;
             run.since_main_ms = value["sinceMainMs"].as_f64().unwrap_or(0.0);
             run.launch_parts = launch_parts(&value["marks"], run.since_main_ms);
+            run.moments = moments(&value, run.since_main_ms);
             run.tiles = value["tiles"].as_u64().unwrap_or(0);
             run.window = value["window"]["width"]
                 .as_u64()

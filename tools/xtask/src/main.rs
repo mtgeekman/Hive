@@ -621,6 +621,24 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
         );
         println!("{:<18}{what}", "");
     }
+    // The launch on one clock: each moment's median over the runs, in the order of the last run.
+    if let Some(last) = runs.last().filter(|r| !r.moments.is_empty()) {
+        let told: Vec<String> = last
+            .moments
+            .iter()
+            .map(|(name, _)| {
+                let at: Vec<f64> = runs
+                    .iter()
+                    .filter_map(|r| r.moments.iter().find(|(n, _)| n == name).map(|(_, at)| *at))
+                    .collect();
+                format!("{name} {:.0}", summarize(&at).p50)
+            })
+            .collect();
+        println!(
+            "the launch's moments, median ms since main(): {}",
+            told.join(", ")
+        );
+    }
     if let Some(last) = runs.last().filter(|r| !r.store_sizes.is_empty()) {
         let fields: Vec<String> = last
             .store_sizes
