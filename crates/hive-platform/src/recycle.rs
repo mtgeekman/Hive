@@ -52,18 +52,20 @@ fn plain(path: &Path) -> io::Result<PathBuf> {
     let Some(text) = path.to_str() else {
         return Ok(path.to_owned());
     };
-    let rest = if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{share}")
+    // What comes before the names, by its parts: a drive (`C:`), or a share's two empty parts,
+    // its server and its share, none of which Windows reads as a file's name.
+    let (rest, before) = if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        (format!(r"\\{share}"), 4)
     } else {
         match text.strip_prefix(r"\\?\") {
             // A drive's path: its letter, then the colon.
-            Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+            Some(rest) if rest.as_bytes().get(1) == Some(&b':') => (rest.to_owned(), 1),
             _ => return Ok(path.to_owned()),
         }
     };
     if let Some(name) = rest
         .split('\\')
-        .skip(1)
+        .skip(before)
         .find(|name| renamed_when_plain(name))
     {
         return Err(io::Error::new(
@@ -213,6 +215,9 @@ mod tests {
             r"\\?\C:\work\com10",
             r"\\?\C:\work\null.txt",
             r"\\?\C:\work\a b\c.d",
+            // A share's server and share are not files' names (re-review nit 2).
+            r"\\?\UNC\aux\share\a.txt",
+            r"\\?\UNC\nas\con\a.txt",
             // Four bytes whose third is inside a letter: read as a name, not cut as a port's.
             "\\\\?\\C:\\work\\ab\u{e9}",
         ] {
