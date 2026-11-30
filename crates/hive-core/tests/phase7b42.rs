@@ -108,3 +108,35 @@ fn item_13_push_refuses_a_branch_name_that_reads_as_an_option() {
     let refused = r.act(&GitAct::Push).unwrap_err();
     assert!(refused.contains("is not a branch name"), "{refused}");
 }
+
+/// Item 14. Tauri serves Hive's own window at `tauri.localhost`, with its IPC and assets beside
+/// it: a name under `.localhost`, which a session's preview tools open without asking. No
+/// session may act on Hive's own page, whatever the user allowed; every other `.localhost`
+/// name stays the user's own dev server.
+#[test]
+fn item_14_hives_own_page_is_closed_to_the_preview_tools() {
+    use hive_core::preview_tools::{Hosts, blocked, is_closed};
+    for own in [
+        "http://tauri.localhost/",
+        "https://tauri.localhost/index.html",
+        "http://tauri.localhost/assets/screen.css",
+        "http://ipc.localhost/x",
+        "http://asset.localhost/x",
+    ] {
+        assert!(is_closed(own), "{own}");
+        assert!(!Hosts::Any.allows(own), "{own}");
+    }
+    for dev in [
+        "http://app.localhost:3000/",
+        "http://localhost:5173/",
+        "http://127.0.0.1:8080/",
+    ] {
+        assert!(!is_closed(dev), "{dev}");
+        assert!(Hosts::Any.allows(dev), "{dev}");
+    }
+    let said = blocked("tauri.localhost");
+    assert!(said.contains("Hive's own page"), "{said}");
+    assert!(!said.contains("Anthropic"), "{said}");
+    // The account's sites are told as before.
+    assert!(blocked("claude.ai").contains("Anthropic account"));
+}

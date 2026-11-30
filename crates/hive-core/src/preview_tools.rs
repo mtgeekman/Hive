@@ -668,17 +668,34 @@ pub fn page_address(address: &str) -> &str {
 /// pillar 3): the user's Anthropic account signs in on them, a sign-in stays in the pane's WebView2
 /// profile, and a session there could act as the user across the whole account. No card asks, and
 /// Always allow does not reach them. The user may still browse them in the pane.
-pub const CLOSED: &[&str] = &["claude.ai", "claude.com", "anthropic.com"];
+///
+/// Hive's own page is closed the same way ([`OWN`], 7b.42): it is a name under `.localhost`,
+/// which a session would otherwise open without asking.
+pub const CLOSED: &[&str] = &[
+    "claude.ai",
+    "claude.com",
+    "anthropic.com",
+    "tauri.localhost",
+    "ipc.localhost",
+    "asset.localhost",
+];
+
+/// The hosts of Hive's own window, as Tauri serves it on Windows: its page, its IPC and its
+/// assets. Each is in [`CLOSED`]; a session is told why in other words than for the account's.
+const OWN: &[&str] = &["tauri.localhost", "ipc.localhost", "asset.localhost"];
+
+/// Whether `host` is `site` or a name under it.
+fn on_site(host: &str, site: &str) -> bool {
+    host == site
+        || host
+            .strip_suffix(site)
+            .is_some_and(|name| name.ends_with('.'))
+}
 
 /// Whether `host`, as [`host`] reads one, is a closed site or a name under one.
 fn closed_host(host: &str) -> bool {
     let host = host.trim_end_matches('.');
-    CLOSED.iter().any(|site| {
-        host == *site
-            || host
-                .strip_suffix(site)
-                .is_some_and(|name| name.ends_with('.'))
-    })
+    CLOSED.iter().any(|site| on_site(host, site))
 }
 
 /// Whether a page at `address` is on a closed site.
@@ -762,6 +779,15 @@ impl Hosts {
 pub fn blocked(host: &str) -> String {
     // The page script says a host with its port.
     let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    if OWN
+        .iter()
+        .any(|site| on_site(name.trim_end_matches('.'), site))
+    {
+        return format!(
+            "{host} is closed to the preview tools: it is Hive's own page, which no session may \
+             open, and the user cannot allow it."
+        );
+    }
     if closed_host(name) {
         return format!(
             "{host} is closed to the preview tools: it is where the user's Anthropic account signs \
