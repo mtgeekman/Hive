@@ -31,7 +31,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use hive_core::engine::PreviewCall;
 use hive_core::preview_tabs::{self, NewWindow, TabsView};
-use hive_core::preview_tools::{self, CLOSED, Hosts, Outcome, PreviewTool, Target, blocked};
+use hive_core::preview_tools::{self, Hosts, Outcome, PreviewTool, Target, blocked};
 use hive_core::state::Aimed;
 use hive_platform::Captured;
 use serde::Serialize;
@@ -1271,7 +1271,8 @@ async fn call(
     }
     let args: Vec<String> = args.iter().map(Value::to_string).collect();
     let listed = json!(hosts.listed());
-    let closed = json!(CLOSED);
+    // The account's sites and Hive's own page (7b.42).
+    let closed = json!(preview_tools::closed_hosts());
     let answer = eval(
         webview,
         format!(

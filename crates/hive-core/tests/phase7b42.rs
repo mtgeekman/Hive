@@ -139,6 +139,20 @@ fn item_14_hives_own_page_is_closed_to_the_preview_tools() {
     assert!(!said.contains("Anthropic"), "{said}");
     // The account's sites are told as before.
     assert!(blocked("claude.ai").contains("Anthropic account"));
+    // The page's own check is handed both kinds; the tools name the account's sites alone.
+    let handed = hive_core::preview_tools::closed_hosts();
+    for site in [
+        "claude.ai",
+        "anthropic.com",
+        "tauri.localhost",
+        "ipc.localhost",
+    ] {
+        assert!(handed.contains(&site), "{site}");
+    }
+    assert_eq!(
+        hive_core::preview_tools::CLOSED,
+        ["claude.ai", "claude.com", "anthropic.com"]
+    );
 }
 
 /// Item 15. A file's address names a share's server or a drive's path. One that names neither

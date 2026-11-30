@@ -682,22 +682,20 @@ pub fn page_address(address: &str) -> &str {
 /// The sites no session's preview tools act on, or any name under them (decided 2026-10-30, spec
 /// pillar 3): the user's Anthropic account signs in on them, a sign-in stays in the pane's WebView2
 /// profile, and a session there could act as the user across the whole account. No card asks, and
-/// Always allow does not reach them. The user may still browse them in the pane.
-///
-/// Hive's own page is closed the same way ([`OWN`], 7b.42): it is a name under `.localhost`,
-/// which a session would otherwise open without asking.
-pub const CLOSED: &[&str] = &[
-    "claude.ai",
-    "claude.com",
-    "anthropic.com",
-    "tauri.localhost",
-    "ipc.localhost",
-    "asset.localhost",
-];
+/// Always allow does not reach them. The user may still browse them in the pane. The tools that
+/// open a page name each of them to the model.
+pub const CLOSED: &[&str] = &["claude.ai", "claude.com", "anthropic.com"];
 
 /// The hosts of Hive's own window, as Tauri serves it on Windows: its page, its IPC and its
-/// assets. Each is in [`CLOSED`]; a session is told why in other words than for the account's.
-const OWN: &[&str] = &["tauri.localhost", "ipc.localhost", "asset.localhost"];
+/// assets. They are closed as [`CLOSED`] is (7b.42): each is a name under `.localhost`, which a
+/// session would otherwise open without asking. A session is told why in other words, and the
+/// tools do not name them: no model has cause to go there.
+pub const OWN: &[&str] = &["tauri.localhost", "ipc.localhost", "asset.localhost"];
+
+/// Every host closed to a session's preview tools, for the page's own check of where it is.
+pub fn closed_hosts() -> Vec<&'static str> {
+    CLOSED.iter().chain(OWN).copied().collect()
+}
 
 /// Whether `host` is `site` or a name under it.
 fn on_site(host: &str, site: &str) -> bool {
@@ -710,7 +708,7 @@ fn on_site(host: &str, site: &str) -> bool {
 /// Whether `host`, as [`host`] reads one, is a closed site or a name under one.
 fn closed_host(host: &str) -> bool {
     let host = host.trim_end_matches('.');
-    CLOSED.iter().any(|site| on_site(host, site))
+    CLOSED.iter().chain(OWN).any(|site| on_site(host, site))
 }
 
 /// Whether a page at `address` is on a closed site.
