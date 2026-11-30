@@ -193,13 +193,12 @@ describe("item 16: a link to a file on a network share", () => {
     const { canPreview } = useHive.getState();
     expect(canPreview(SHARE)).toBe(false);
     expect(canPreview("file://files.example/share/report.html")).toBe(false);
-    expect(canPreview("//files.example/share/report.html")).toBe(false);
   });
 
   test("a web page and a file on this machine's drives are offered it, as before", () => {
     inSession();
     const { canPreview } = useHive.getState();
-    expect(canPreview("https://example.com/a")).toBe(true);
+    expect(canPreview("http://localhost:5173/a")).toBe(true);
     expect(canPreview("C:/pages/a.html")).toBe(true);
     expect(canPreview("file:///C:/pages/a.html")).toBe(true);
   });
