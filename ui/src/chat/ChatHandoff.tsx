@@ -147,6 +147,7 @@ function ProjectPicker() {
 function NotesAppend({ project }: { project: string }) {
   const asked = useHive((s) => s.chatHandoff)!;
   const notes = useHive((s) => s.notes);
+  const failed = useHive((s) => s.notesFailed);
   const name = useHive((s) => s.overview?.tiles.find((t) => t.key === project)?.name ?? project);
   const saveNotes = useHive((s) => s.saveNotes);
   const close = useHive((s) => s.closeChatHandoff);
@@ -170,7 +171,12 @@ function NotesAppend({ project }: { project: string }) {
         }}
       >
         <h2>Save to {name}&apos;s notes</h2>
-        {notes === null ? (
+        {notes === null && failed !== null ? (
+          // Read and refused: they stay closed to saving, as the notes panel keeps them (7b.42).
+          <p className="chat-handoff-problem" role="alert">
+            Hive could not read the notes: {failed}
+          </p>
+        ) : notes === null ? (
           <p className="chat-handoff-note">Reading the notes...</p>
         ) : (
           <>

@@ -4,10 +4,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { ChatHandoffDialog } from "./chat/ChatHandoff";
 import { SourceFile } from "./chat/FilePane";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
-import { useHive } from "./store";
+import { previewCovered, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -89,6 +90,32 @@ describe("item 4: a card's answers go by a question's id where it has one", () =
     fireEvent.click(within(c).getByRole("radio", { name: /Blue/ }));
     fireEvent.click(within(c).getByRole("button", { name: "Submit" }));
     await waitFor(() => expect(answered()).toEqual([`answer cinder-s0 req-1 answers {"Which color?":"Blue"}`]));
+  });
+});
+
+describe("items 5 and 6: a chat's handoff dialog", () => {
+  const asked = { action: "notes" as const, from: "chat-1", text: "Keep this", project: "cinder" };
+
+  test("item 5: the preview's page hides under it", () => {
+    const s = useHive.getState();
+    expect(previewCovered(s)).toBe(false);
+    expect(previewCovered({ ...s, chatHandoff: { ...asked, project: null } })).toBe(true);
+    expect(previewCovered({ ...s, chatHandoff: asked })).toBe(true);
+  });
+
+  test("item 6: notes that could not be read say so, and nothing can be saved over them", () => {
+    act(() => useHive.setState({ chatHandoff: asked, notes: null, notesFailed: "the file is locked" }));
+    render(<ChatHandoffDialog />);
+    expect(screen.getByRole("alert").textContent).toBe("Hive could not read the notes: the file is locked");
+    expect(screen.queryByText("Reading the notes...")).toBeNull();
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test("item 6: notes still being read say that, as before", () => {
+    act(() => useHive.setState({ chatHandoff: asked, notes: null, notesFailed: null }));
+    render(<ChatHandoffDialog />);
+    expect(screen.getByText("Reading the notes...")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 
