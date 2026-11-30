@@ -57,7 +57,9 @@ describe("the preview pane", () => {
     fireEvent.click(await findTile("atlas"));
     await waitFor(() => expect(useHive.getState().view.kind).toBe("session"));
     expect(useHive.getState().canPreview("file:///F:/jobs/hatch.html")).toBe(true);
-    expect(useHive.getState().canPreview("\\\\nas\\jobs\\hatch.html")).toBe(true);
+    // A link to a share's file is not offered it since 7b.42 (decided 2026-11-30): the address
+    // bar takes one the user types.
+    expect(useHive.getState().canPreview("\\\\nas\\jobs\\hatch.html")).toBe(false);
     act(() => useHive.getState().openInPreview("F:\\jobs\\hatch.html"));
     await waitFor(() => expect(fake.calls.some((c) => c.startsWith("previewOpenTab") && c.includes("file:///F:/jobs/hatch.html"))).toBe(true));
   });

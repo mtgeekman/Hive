@@ -13,7 +13,7 @@ import { forgetAway } from "./chrome/ClaudeMd";
 import { forgetSkillsAway } from "./chrome/Skills";
 import { createFake, type Fake } from "./fake";
 import { setIpc } from "./ipc";
-import { previewCovered, useHive } from "./store";
+import { previewAddress, previewCovered, useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
@@ -180,6 +180,31 @@ describe("item 11: Ctrl+Z in the Agents pane", () => {
     const pane = await edited("Typed.");
     expect(fireEvent.keyDown(box(pane), { key: "z", ctrlKey: true })).toBe(false);
     await waitFor(() => expect(box(pane).value).not.toBe("Typed."));
+  });
+});
+
+describe("item 16: a link to a file on a network share", () => {
+  const SHARE = "\\\\files.example\\share\\report.html";
+  const inSession = () => act(() => useHive.setState({ view: { kind: "session", project: "E:/dev/atlas", session: "s" } }));
+
+  test("is not offered the preview, which would connect to its server on a click", () => {
+    inSession();
+    const { canPreview } = useHive.getState();
+    expect(canPreview(SHARE)).toBe(false);
+    expect(canPreview("file://files.example/share/report.html")).toBe(false);
+    expect(canPreview("//files.example/share/report.html")).toBe(false);
+  });
+
+  test("a web page and a file on this machine's drives are offered it, as before", () => {
+    inSession();
+    const { canPreview } = useHive.getState();
+    expect(canPreview("https://example.com/a")).toBe(true);
+    expect(canPreview("C:/pages/a.html")).toBe(true);
+    expect(canPreview("file:///C:/pages/a.html")).toBe(true);
+  });
+
+  test("the address bar still takes a share's path the user types", () => {
+    expect(previewAddress(SHARE)).toBe("file://files.example/share/report.html");
   });
 });
 

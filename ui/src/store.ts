@@ -1060,6 +1060,13 @@ export function previewAddress(address: string): string | null {
   }
 }
 
+/** Whether an address is a file on a network share: a `file:` address with a server. */
+function onAShare(address: string): boolean {
+  const kept = previewAddress(address);
+  if (kept === null || !kept.startsWith("file:")) return false;
+  return new URL(kept).hostname !== "";
+}
+
 /** Whether an address can be kept: see `previewAddress`. */
 export function previewable(address: string): boolean {
   return previewAddress(address) !== null;
@@ -3158,7 +3165,10 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ linkMenu: null });
     },
     canPreview(url) {
-      return get().view.kind === "session" && previewable(url);
+      // A link's, from a reply: a file on a network share is left out (7b.42, decided with the
+      // user 2026-11-30), since opening it connects to a server the reply named, on one click.
+      // The address bar takes a share's path the user types (`previewAddress`).
+      return get().view.kind === "session" && previewable(url) && !onAShare(url);
     },
     openInPreview(given) {
       const view = get().view;
