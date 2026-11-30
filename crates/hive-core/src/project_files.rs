@@ -181,9 +181,29 @@ fn shown(bytes: Vec<u8>, full_len: u64) -> FileShown {
 /// [`crate::state::State::writable`], which knows the project's folder is one.
 pub struct Writable {
     root: PathBuf,
-    /// The Claude data directory, resolved, when it can be: a project's folder may hold it (the
-    /// home folder as a project), so each path written is checked against it.
-    data: Option<PathBuf>,
+    /// The places Hive never writes: the Claude data directory, and what `closing` adds (Codex's
+    /// folder, the CLI's own config file). A project's folder may hold them (the home folder as
+    /// a project), so each path written is checked against them, in lowercase, since Windows
+    /// reads a path in any case (7b.42).
+    closed: Vec<PathBuf>,
+}
+
+/// `place` as paths are compared with it: resolved when it is there, and as its folder resolves
+/// with its own name after it, which is what a link standing at the place is called. Lowercase.
+fn closed_forms(place: &Path) -> Vec<PathBuf> {
+    let spelled = place
+        .parent()
+        .zip(place.file_name())
+        .and_then(|(folder, name)| Some(folder.canonicalize().ok()?.join(name)));
+    [place.canonicalize().ok(), spelled]
+        .into_iter()
+        .flatten()
+        .map(|p| lower(&p))
+        .collect()
+}
+
+fn lower(path: &Path) -> PathBuf {
+    PathBuf::from(path.to_string_lossy().to_lowercase())
 }
 
 fn refused(why: &str) -> io::Error {
@@ -214,18 +234,28 @@ impl Writable {
     pub fn new(root: &Path, data: &Path) -> io::Result<Self> {
         Ok(Self {
             root: root.canonicalize()?,
-            data: data.canonicalize().ok(),
+            closed: closed_forms(data),
         })
     }
 
-    /// `path`, refused when it is the Claude data directory or inside it.
-    fn not_data(&self, path: PathBuf) -> io::Result<PathBuf> {
-        match &self.data {
-            Some(data) if path.starts_with(data) => Err(refused(
-                "that is inside Claude's data folder, which Hive does not write",
-            )),
-            _ => Ok(path),
+    /// With `places` closed as the Claude data directory is: Codex's folder and the CLI's own
+    /// config file, which pillar 1 names beside it.
+    pub fn closing(mut self, places: &[&Path]) -> Self {
+        for place in places {
+            self.closed.extend(closed_forms(place));
         }
+        self
+    }
+
+    /// `path`, refused when it is a place Hive never writes or inside one.
+    fn not_data(&self, path: PathBuf) -> io::Result<PathBuf> {
+        let asked = lower(&path);
+        if self.closed.iter().any(|place| asked.starts_with(place)) {
+            return Err(refused(
+                "that is Claude's or Codex's own data, which Hive does not write",
+            ));
+        }
+        Ok(path)
     }
 
     /// A folder inside the project, resolved; empty for the project's folder.
@@ -253,8 +283,15 @@ impl Writable {
         };
         let folder = self.folder(&parent.to_string_lossy())?;
         let entry = folder.join(name);
-        std::fs::symlink_metadata(&entry)?;
-        self.not_data(entry)
+        // A link is checked where it stands, since it is acted on as itself; anything else by
+        // what it resolves to, so a short name of a closed place is that place (7b.42).
+        let checked = if std::fs::symlink_metadata(&entry)?.file_type().is_symlink() {
+            entry.clone()
+        } else {
+            entry.canonicalize()?
+        };
+        self.not_data(checked)?;
+        Ok(entry)
     }
 
     /// `relative` as the project's own path for the UI, with `/` between its parts.
@@ -635,6 +672,50 @@ mod writes {
             fs::read_to_string(p.join("claude-data/settings.json")).unwrap(),
             "{}"
         );
+    }
+
+    /// 7b.42, item 17: Windows reads a path in any case, so another spelling of the data
+    /// directory's name is the data directory. The entry was compared as the caller spelled it,
+    /// and a capital let a rename, a move and a delete through.
+    #[cfg(windows)]
+    #[test]
+    fn the_data_directory_in_another_case_is_still_the_data_directory() {
+        let (tmp, w) = project();
+        let p = tmp.path().join("p");
+        assert!(w.rename("CLAUDE-DATA", "gone").is_err());
+        assert!(w.move_into("Claude-Data", "src").is_err());
+        assert!(w.to_recycle(&["CLAUDE-data".to_owned()]).is_err());
+        assert!(w.rename("claude-data/SETTINGS.JSON", "gone").is_err());
+        assert!(p.join("claude-data/settings.json").is_file());
+    }
+
+    /// 7b.42, item 17: pillar 1 names Codex's files and the CLI's own config file beside the
+    /// Claude data directory, and the file pane's guard named only the directory.
+    #[test]
+    fn codexs_folder_and_the_clis_config_file_are_closed_too() {
+        let (tmp, w) = project();
+        let p = tmp.path().join("p");
+        fs::create_dir_all(p.join("codex-data")).unwrap();
+        fs::write(p.join("codex-data/auth.json"), "{}").unwrap();
+        fs::write(p.join("claude.json"), "{}").unwrap();
+        let w = w.closing(&[&p.join("codex-data"), &p.join("claude.json")]);
+        assert!(w.rename("codex-data", "gone").is_err());
+        assert!(w.make_folder("codex-data", "x").is_err());
+        assert!(w.move_into("notes.md", "codex-data").is_err());
+        assert!(w.move_into("codex-data/auth.json", "").is_err());
+        assert!(w.to_recycle(&["codex-data".to_owned()]).is_err());
+        assert!(w.rename("claude.json", "gone.json").is_err());
+        assert!(w.to_recycle(&["claude.json".to_owned()]).is_err());
+        let read = read_file(&p, "claude.json").unwrap();
+        assert!(
+            w.save("claude.json", "x", read.version.as_deref().unwrap())
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(p.join("claude.json")).unwrap(), "{}");
+        // The Claude data directory stays closed, and a file beside them all is the user's.
+        assert!(w.rename("claude-data", "gone").is_err());
+        w.rename("notes.md", "kept.md").unwrap();
+        assert!(p.join("kept.md").is_file());
     }
 
     #[test]

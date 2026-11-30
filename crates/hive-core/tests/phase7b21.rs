@@ -505,3 +505,35 @@ fn a_project_hidden_from_a_set_comes_back_to_its_cells() {
         back.placement.cells
     );
 }
+
+/// 7b.42, item 17: the file pane's guard closes the CLI's own config file beside the Claude data
+/// directory, for a project whose folder holds both (a home folder).
+#[test]
+fn the_file_pane_does_not_write_the_clis_config_file() {
+    let r = Root::new();
+    let home = r.tmp.path().to_string_lossy().into_owned();
+    let mangled: String = home
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let dir = r.tmp.path().join("claude/projects").join(mangled);
+    fs::create_dir_all(&dir).unwrap();
+    let line = serde_json::json!({
+        "type": "user", "uuid": "u", "parentUuid": null, "isSidechain": false, "cwd": home,
+        "timestamp": "2026-11-05T00:00:00Z",
+        "message": {"role": "user", "content": "hello"}
+    });
+    fs::write(
+        dir.join("88888888-8888-4888-8888-888888888888.jsonl"),
+        format!("{line}\n"),
+    )
+    .unwrap();
+    fs::write(r.tmp.path().join(".claude.json"), "{}").unwrap();
+    fs::write(r.tmp.path().join("notes.md"), "mine").unwrap();
+    let state = r.open();
+    let w = state.writable(&home).expect("a listed project's folder");
+    assert!(w.to_recycle(&[".claude.json".to_owned()]).is_err());
+    assert!(w.rename(".claude.json", "gone.json").is_err());
+    assert!(w.to_recycle(&["claude".to_owned()]).is_err());
+    assert_eq!(w.to_recycle(&["notes.md".to_owned()]).unwrap().len(), 1);
+}

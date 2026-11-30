@@ -1560,7 +1560,15 @@ impl State {
         if self.chat_folders().is_folder(root) {
             return Err(format!("{root} is a chat folder, not a project's"));
         }
+        // Codex's folder and the CLI's own config file are no more Hive's to write (7b.42).
+        let config = self.root.config_file();
+        let also: Vec<&Path> = config
+            .as_deref()
+            .into_iter()
+            .chain(self.codex.as_ref().map(|codex| codex.dir()))
+            .collect();
         crate::project_files::Writable::new(Path::new(root), self.root.dir())
+            .map(|w| w.closing(&also))
             .map_err(|e| format!("Hive cannot write in {root}: {e}"))
     }
 
