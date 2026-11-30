@@ -1911,6 +1911,12 @@ impl Owner {
             self.shared.pids.lock().remove(&child.pid());
             return;
         }
+        // A stopped child's other lines are no longer its session's (7b.42): `stop` has told the
+        // session its process ended, and a result or a request arriving in the grace would
+        // count a turn or raise a card on a session asleep, or on the process started since.
+        if self.retiring.contains_key(&event.child) {
+            return;
+        }
         let Some(session) = self.children.get(&event.child).cloned() else {
             return;
         };
