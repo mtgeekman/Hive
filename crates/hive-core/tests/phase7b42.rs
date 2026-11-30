@@ -92,3 +92,19 @@ fn item_3_a_file_not_renamed_diffs_as_before() {
     assert!(d.lines.iter().any(|l| l.kind == "del" && l.text == "five"));
     assert!(d.lines.iter().any(|l| l.kind == "add" && l.text == "FIVE"));
 }
+
+/// Item 13. Push reads the branch's name from the repository, where a folder not the user's own
+/// can have written anything: one that starts as an option was handed to `git push` as one.
+#[test]
+fn item_13_push_refuses_a_branch_name_that_reads_as_an_option() {
+    let tmp = tempfile::tempdir().unwrap();
+    let r = with_a_staged_rename(tmp.path());
+    let head = tmp.path().join("r/.git/HEAD");
+    fs::write(
+        &head,
+        "ref: refs/heads/--receive-pack=hive-test-never-run\n",
+    )
+    .unwrap();
+    let refused = r.act(&GitAct::Push).unwrap_err();
+    assert!(refused.contains("is not a branch name"), "{refused}");
+}

@@ -510,6 +510,9 @@ impl Repo {
                 let Some(branch) = branch.ok.then(|| branch.text().trim().to_owned()) else {
                     return Err("No branch is checked out to push.".into());
                 };
+                // The name is the repository's word, not the user's: one that starts as an
+                // option would be one to `git push` (7b.42), so it is checked as a typed one is.
+                let branch = checked_branch(self, &branch)?.to_owned();
                 // An upstream set up, even one pruned since, keeps its remote (re-review RR6):
                 // only a branch with none is made on origin and tracked (2026-11-11).
                 let tracked = self.run(&["config", "--get", &format!("branch.{branch}.remote")])?;
