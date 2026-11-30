@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ChatHandoffDialog } from "./chat/ChatHandoff";
+import { codeModeResume } from "./chat/ChatView";
 import { SourceFile } from "./chat/FilePane";
 import { runsIn } from "./chat/ItemRow";
 import { Markdown } from "./chat/Markdown";
@@ -205,6 +206,20 @@ describe("item 16: a link to a file on a network share", () => {
 
   test("the address bar still takes a share's path the user types", () => {
     expect(previewAddress(SHARE)).toBe("file://files.example/share/report.html");
+  });
+});
+
+describe("item 18: the line that resumes a Code Mode session in the terminal", () => {
+  test("is made for a plain session id, as before", () => {
+    expect(codeModeResume("s-1")).toBe('$env:CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = "1"; claude --resume s-1');
+    expect(codeModeResume("0b3c9a52-7f1e-4c1d-9a55-2d4f1c7e9b10")).toContain("--resume 0b3c9a52-7f1e-4c1d-9a55-2d4f1c7e9b10");
+  });
+
+  test("is not made for an id the shell would read as more than a name", () => {
+    // A session's id is its transcript's file name, which anything may have written.
+    for (const id of ["a; calc", "a b", "$(calc)", "a`calc`", "a|b", "a&b", "-p", "", "a'b", 'a"b', "a\nb"]) {
+      expect(codeModeResume(id), JSON.stringify(id)).toBeNull();
+    }
   });
 });
 

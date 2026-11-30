@@ -95,7 +95,11 @@ export function draftSummary(id: string, draft: Draft, now: number): SessionSumm
  * The line that resumes a Code Mode session in a terminal (7b.33): the CLI refuses to resume one
  * headless, or with Code Mode off, so Hive's own processes cannot (its refusal, 2026-11-16).
  */
-export function codeModeResume(session: string): string {
+export function codeModeResume(session: string): string | null {
+  // The id is a transcript's file name, and the line is typed and run: only a plain name goes
+  // into it (letters, digits, `.`, `_`, `-`, not starting as an option), and any other id gets
+  // no line (7b.42).
+  if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(session)) return null;
   return `$env:CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = "1"; claude --resume ${session}`;
 }
 
@@ -141,14 +145,17 @@ function Banner({ session, project }: { session: string; project: string }) {
   if (codeMode && !(live && live.process.kind !== "asleep")) {
     // The line is PowerShell's: PowerShell 7 when it is here, else Windows PowerShell.
     const shell = shells.some((s) => s.id === "pwsh") ? "pwsh" : "powershell";
+    const line = codeModeResume(session);
     return (
       <div className="read-only-banner code-mode">
         <span className="badge">Code Mode</span>
         This session ran in Code Mode, which only a terminal with Code Mode on can resume, so Hive
         cannot send to it or fork it.
-        <button type="button" className="button accent" onClick={() => runCommand(project, codeModeResume(session), true, shell)}>
-          Resume in the terminal
-        </button>
+        {line !== null && (
+          <button type="button" className="button accent" onClick={() => runCommand(project, line, true, shell)}>
+            Resume in the terminal
+          </button>
+        )}
       </div>
     );
   }
