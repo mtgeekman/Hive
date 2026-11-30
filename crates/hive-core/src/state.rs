@@ -237,6 +237,11 @@ pub struct Counters {
 }
 
 pub struct State {
+    /// The folders the user picked in the system's folder dialog this run (`same_path`'s form):
+    /// a project just added has no transcript yet, so the index does not list it, and its
+    /// editors must still save (7b.42 review finding 1). The dialog is the user's own act, which
+    /// the UI cannot make for them.
+    picked: HashSet<String>,
     root: ClaudeRoot,
     /// Codex's data directory, whose threads the index lists too (7b.28); `None` leaves them out.
     codex: Option<crate::codex_paths::CodexRoot>,
@@ -300,6 +305,7 @@ impl State {
         let (tasks, tasks_notice) = crate::tasks::TasksStore::load(layout_dir);
         let tasks = Arc::new(parking_lot::Mutex::new(tasks));
         let mut state = Self {
+            picked: HashSet::new(),
             root,
             codex,
             index,
@@ -1552,12 +1558,21 @@ impl State {
             .any(|path| overview::same_path(path) == overview::same_path(root))
     }
 
+    /// A folder the user picked in the system's folder dialog: a project's from then on, for its
+    /// editors' saves, though it has no transcript yet.
+    pub fn picked_folder(&mut self, folder: &str) {
+        self.picked.insert(overview::same_path(folder));
+    }
+
     /// Whether the CLAUDE.md, skills or agents editor's Save may name `root` as its project's
     /// folder (7b.42): pillar 1 lets those saves write in a listed project's folder, and the
     /// commands took any folder the UI named. A chat folder is one too: a chat's sessions run
-    /// there and read its CLAUDE.md.
+    /// there and read its CLAUDE.md. So is a folder picked this run (`picked_folder`).
     pub fn editors_folder(&self, root: &str) -> Result<(), String> {
-        if self.lists(root) || self.chat_folders().is_folder(root) {
+        if self.lists(root)
+            || self.chat_folders().is_folder(root)
+            || self.picked.contains(&overview::same_path(root))
+        {
             Ok(())
         } else {
             Err(format!("{root} is not the folder of a project Hive lists"))

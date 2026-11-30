@@ -538,9 +538,15 @@ pub async fn claude_md_read(kind: ClaudeMdKind, root: Option<String>) -> Result<
 
 /// An editor's Save names its project's folder only when Hive lists it (7b.42): pillar 1 lets
 /// these saves write in a listed project's folder, so the UI cannot name another to write in,
-/// as the file pane's cannot (`State::writable`). With no folder, the save is a global one.
-async fn editors_folder(hive: &Hold<'_>, root: &Option<String>) -> Result<(), String> {
-    let Some(root) = root.clone() else {
+/// as the file pane's cannot (`State::writable`). Only a save `in_project` is asked: a global
+/// one writes in no project's folder, whatever folder the pane was opened beside (7b.42 review
+/// finding 1).
+async fn editors_folder(
+    hive: &Hold<'_>,
+    root: &Option<String>,
+    in_project: bool,
+) -> Result<(), String> {
+    let Some(root) = root.clone().filter(|_| in_project) else {
         return Ok(());
     };
     hive.with_state(move |state| state.editors_folder(&root))
@@ -556,7 +562,7 @@ pub async fn claude_md_save(
     text: String,
     version: Option<String>,
 ) -> Result<ClaudeMd, String> {
-    editors_folder(&hive, &root).await?;
+    editors_folder(&hive, &root, kind == ClaudeMdKind::Project).await?;
     tauri::async_runtime::spawn_blocking(move || {
         hive_core::claude_md::save(
             kind,
@@ -629,7 +635,8 @@ pub async fn agent_save(
     text: String,
     version: Option<String>,
 ) -> Result<ClaudeMd, String> {
-    editors_folder(&hive, &root).await?;
+    let in_project = file.scope == hive_core::skills::SkillScope::Project;
+    editors_folder(&hive, &root, in_project).await?;
     tauri::async_runtime::spawn_blocking(move || {
         hive_core::agents::save(
             &file,
@@ -674,7 +681,8 @@ pub async fn skill_save(
     text: String,
     version: Option<String>,
 ) -> Result<ClaudeMd, String> {
-    editors_folder(&hive, &root).await?;
+    let in_project = file.scope == hive_core::skills::SkillScope::Project;
+    editors_folder(&hive, &root, in_project).await?;
     tauri::async_runtime::spawn_blocking(move || {
         hive_core::skills::save(
             &file,
@@ -1577,14 +1585,21 @@ pub async fn pick_folder(
         Some("chat") => "Choose the folder new chats start in",
         _ => "Add a project folder",
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
         let start = start.map(std::path::PathBuf::from);
         hive_platform::pick_folder(&window, title, start.as_deref())
     })
     .await
     .map_err(|e| format!("the folder picker stopped: {e}"))?
     .map(|picked| picked.map(|path| path.to_string_lossy().into_owned()))
-    .map_err(|e| format!("the folder picker failed: {e}"))
+    .map_err(|e| format!("the folder picker failed: {e}"))?;
+    // Core is told: a folder the user picked is a project's for its editors' saves, before it
+    // has a transcript to be listed by (7b.42 review finding 1).
+    if let Some(folder) = picked.clone() {
+        hive.with_state(move |state| state.picked_folder(&folder))
+            .await?;
+    }
+    Ok(picked)
 }
 
 /// Reads what a session's transcript gained since the last read and sends it as `session-grew`:

@@ -562,3 +562,22 @@ fn an_editors_save_names_only_a_listed_projects_folder() {
         "{refused}"
     );
 }
+
+/// 7b.42 review finding 1: a project just added has no transcript, so the index does not list
+/// it. The folder the user picked in the system's dialog is its project's for the editors.
+#[test]
+fn a_folder_the_user_picked_is_one_an_editors_save_may_name() {
+    let r = Root::new();
+    let fresh = r.tmp.path().join("fresh");
+    fs::create_dir_all(&fresh).unwrap();
+    let fresh = fresh.to_string_lossy().into_owned();
+    let mut state = r.open();
+    assert!(state.editors_folder(&fresh).is_err(), "not picked yet");
+    state.picked_folder(&fresh);
+    assert!(state.editors_folder(&fresh).is_ok());
+    assert!(state.editors_folder(&fresh.to_uppercase()).is_ok());
+    // Picking one folder opens no other.
+    let other = r.tmp.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    assert!(state.editors_folder(&other.to_string_lossy()).is_err());
+}
