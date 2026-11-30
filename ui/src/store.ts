@@ -2333,6 +2333,8 @@ export const useHive = create<HiveStore>()((set, get) => {
       previewAwaiting.clear();
       previewShown.clear();
       addressSaves.clear();
+      // For the launch bench's breakdown: React has mounted and the store starts.
+      performance.mark("hive-start");
       // Listen first, then take the snapshots: an event sent before a listener is registered is
       // lost, and the shell sends each change once.
       void Promise.allSettled([
@@ -2440,6 +2442,8 @@ export const useHive = create<HiveStore>()((set, get) => {
           set({ previewTitles: { ...get().previewTitles, [project]: { ...get().previewTitles[project], [tab]: title } } }),
         ),
       ]).then((settled) => {
+        // For the launch bench's breakdown: the shell has answered every listener.
+        performance.mark("hive-listening");
         for (const result of settled) {
           if (result.status === "fulfilled") offs.push(result.value);
         }

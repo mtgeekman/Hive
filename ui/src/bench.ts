@@ -340,7 +340,7 @@ export async function runBench(): Promise<void> {
   // loaded and run, the first overview in the store, the hive painted, and this line sent, which
   // the shell stamps with its own clock, so the time before the page began can be told too.
   const mark = (name: string) => performance.getEntriesByName(name)[0]?.startTime ?? null;
-  const marks = { script: mark("hive-script"), overview: mark("hive-overview"), painted, sent: performance.now() };
+  const marks = { script: mark("hive-script"), start: mark("hive-start"), listening: mark("hive-listening"), overview: mark("hive-overview"), painted, sent: performance.now() };
   await line({ event: "interactive", tiles: tiles.length, styled, window: { width: innerWidth, height: innerHeight }, marks });
 
   const config = await invoke<{ largest: string[]; scenario: string }>("bench_config");

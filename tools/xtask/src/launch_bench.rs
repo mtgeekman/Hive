@@ -127,8 +127,12 @@ pub struct LaunchParts {
     pub shell: f64,
     /// Then to the page's script loaded and its modules run.
     pub load: f64,
-    /// Then to the first overview in the store: React's first render, and core's answer.
-    pub data: f64,
+    /// Then to the store's start: React's first render and mount.
+    pub mount: f64,
+    /// Then to the shell having answered every event listener the store registers.
+    pub listen: f64,
+    /// Then to the first overview in the store: the question, core's answer and its reading.
+    pub overview: f64,
     /// Then to the hive's painted frame.
     pub paint: f64,
 }
@@ -137,18 +141,33 @@ pub struct LaunchParts {
 /// the line that carried them; `None` when a mark is missing or they are out of order.
 pub fn launch_parts(marks: &Value, since_main_ms: f64) -> Option<LaunchParts> {
     let at = |name: &str| marks[name].as_f64();
-    let (script, overview, painted, sent) =
-        (at("script")?, at("overview")?, at("painted")?, at("sent")?);
+    let (script, start, listening, overview, painted, sent) = (
+        at("script")?,
+        at("start")?,
+        at("listening")?,
+        at("overview")?,
+        at("painted")?,
+        at("sent")?,
+    );
     let parts = LaunchParts {
         shell: since_main_ms - sent,
         load: script,
-        data: overview - script,
+        mount: start - script,
+        listen: listening - start,
+        overview: overview - listening,
         paint: painted - overview,
     };
-    [parts.shell, parts.load, parts.data, parts.paint]
-        .iter()
-        .all(|part| *part >= 0.0)
-        .then_some(parts)
+    [
+        parts.shell,
+        parts.load,
+        parts.mount,
+        parts.listen,
+        parts.overview,
+        parts.paint,
+    ]
+    .iter()
+    .all(|part| *part >= 0.0)
+    .then_some(parts)
 }
 
 /// One memory reading, in MB, by the part each process plays.
@@ -743,20 +762,24 @@ mod tests {
 
     #[test]
     fn a_launchs_parts_come_from_the_pages_marks_and_the_shells_stamp() {
-        let marks = serde_json::json!({"script": 120.0, "overview": 300.0, "painted": 420.0, "sent": 421.0});
+        let marks = serde_json::json!({"script": 120.0, "start": 150.0, "listening": 250.0,
+            "overview": 300.0, "painted": 420.0, "sent": 421.0});
         let parts = launch_parts(&marks, 721.0).unwrap();
         assert_eq!(
             parts,
             LaunchParts {
                 shell: 300.0,
                 load: 120.0,
-                data: 180.0,
+                mount: 30.0,
+                listen: 100.0,
+                overview: 50.0,
                 paint: 120.0
             }
         );
         // A build whose page marks nothing, or marks out of order, gives no parts.
         assert_eq!(launch_parts(&Value::Null, 721.0), None);
-        let late = serde_json::json!({"script": 320.0, "overview": 300.0, "painted": 420.0, "sent": 421.0});
+        let late = serde_json::json!({"script": 320.0, "start": 150.0, "listening": 250.0,
+            "overview": 300.0, "painted": 420.0, "sent": 421.0});
         assert_eq!(launch_parts(&late, 721.0), None);
         // And the line that carries them still reads as a launch.
         let mut run = Run::default();

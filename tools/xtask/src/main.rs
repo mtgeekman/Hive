@@ -400,10 +400,22 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
             "then to the page's script loaded and its modules run",
         ),
         (
-            "launch-data",
-            part(|p| p.data),
+            "launch-mount",
+            part(|p| p.mount),
             None,
-            "then to the first overview in the store (React's first render, core's answer)",
+            "then to the store's start (React's first render and mount)",
+        ),
+        (
+            "launch-listen",
+            part(|p| p.listen),
+            None,
+            "then to the shell having answered every event listener the store registers",
+        ),
+        (
+            "launch-overview",
+            part(|p| p.overview),
+            None,
+            "then to the first overview in the store (the question, core's answer, its reading)",
         ),
         (
             "launch-paint",
