@@ -17,26 +17,64 @@ pub fn recycle(paths: &[PathBuf]) -> io::Result<()> {
             format!("{} is not a whole path", path.display()),
         ));
     }
-    let paths: Vec<PathBuf> = paths.iter().map(|path| plain(path)).collect();
+    let paths = paths
+        .iter()
+        .map(|path| plain(path))
+        .collect::<io::Result<Vec<PathBuf>>>()?;
     imp::recycle(&paths)
+}
+
+/// Whether Windows reads `name` as another name once it is not in a `\\?\` path: one ending in
+/// a dot or a space loses it, and a device's name (`nul`, `con`, `com1`..., with any extension)
+/// is the device.
+fn renamed_when_plain(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let device = ["con", "prn", "aux", "nul"]
+        .iter()
+        .any(|d| stem.eq_ignore_ascii_case(d))
+        || (stem.len() == 4
+            && stem.get(..3).is_some_and(|port| {
+                port.eq_ignore_ascii_case("com") || port.eq_ignore_ascii_case("lpt")
+            })
+            && stem.as_bytes()[3].is_ascii_digit());
+    name.ends_with(['.', ' ']) || device
 }
 
 /// `path` as the shell's delete takes it: a resolved path's `\\?\C:\...` as `C:\...`, and its
 /// `\\?\UNC\server\...` as `\\server\...`. The call refuses the first forms (code 124), and
 /// `canonicalize` answers them, so the file pane's every path is one (7b.42). Any other path is
 /// left as it is, a `\\?\Volume{...}` one included: it has no plain form to give.
-fn plain(path: &Path) -> PathBuf {
+///
+/// Refused when the plain form would name another entry (7b.42 review finding 7): a `\\?\` path
+/// is taken letter for letter, a plain one is not, so `notes.` made plain is `notes`, and the
+/// file moved would not be the one the caller checked.
+fn plain(path: &Path) -> io::Result<PathBuf> {
     let Some(text) = path.to_str() else {
-        return path.to_owned();
+        return Ok(path.to_owned());
     };
-    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{share}"));
+    let rest = if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{share}")
+    } else {
+        match text.strip_prefix(r"\\?\") {
+            // A drive's path: its letter, then the colon.
+            Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+            _ => return Ok(path.to_owned()),
+        }
+    };
+    if let Some(name) = rest
+        .split('\\')
+        .skip(1)
+        .find(|name| renamed_when_plain(name))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "Windows reads the name \"{name}\" as another, so Hive cannot move it to the \
+                 Recycle Bin by name; delete it in a terminal"
+            ),
+        ));
     }
-    match text.strip_prefix(r"\\?\") {
-        // A drive's path: its letter, then the colon.
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
-        _ => path.to_owned(),
-    }
+    Ok(PathBuf::from(rest))
 }
 
 #[cfg(windows)]
@@ -129,7 +167,12 @@ mod tests {
 
     #[test]
     fn a_resolved_path_is_handed_over_plain() {
-        let plain = |text: &str| plain(Path::new(text)).to_string_lossy().into_owned();
+        let plain = |text: &str| {
+            plain(Path::new(text))
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
         assert_eq!(plain(r"\\?\C:\work\notes.txt"), r"C:\work\notes.txt");
         assert_eq!(
             plain(r"\\?\UNC\server\share\notes.txt"),
@@ -143,6 +186,38 @@ mod tests {
         );
         let volume = r"\\?\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\notes.txt";
         assert_eq!(plain(volume), volume);
+    }
+
+    /// 7b.42 review finding 7: a name Windows reads as another once the path is plain is not
+    /// handed over, or the file moved would be its neighbour.
+    #[test]
+    fn a_name_windows_would_read_as_another_is_refused() {
+        for odd in [
+            r"\\?\C:\work\notes.",
+            r"\\?\C:\work\notes ",
+            r"\\?\C:\work\inner.\notes.txt",
+            r"\\?\C:\work\nul",
+            r"\\?\C:\work\NUL.txt",
+            r"\\?\C:\work\com1",
+            r"\\?\C:\work\Lpt9.log",
+            r"\\?\UNC\server\share\con",
+        ] {
+            let refused = plain(Path::new(odd)).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{odd}");
+        }
+        // Names that only look like those are the user's own.
+        for fine in [
+            r"\\?\C:\work\notes.txt",
+            r"\\?\C:\work\.gitignore",
+            r"\\?\C:\work\console",
+            r"\\?\C:\work\com10",
+            r"\\?\C:\work\null.txt",
+            r"\\?\C:\work\a b\c.d",
+            // Four bytes whose third is inside a letter: read as a name, not cut as a port's.
+            "\\\\?\\C:\\work\\ab\u{e9}",
+        ] {
+            assert!(plain(Path::new(fine)).is_ok(), "{fine}");
+        }
     }
 
     /// Puts a real file in the real Recycle Bin, so it runs only by hand:
