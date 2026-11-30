@@ -1593,9 +1593,10 @@ pub async fn pick_folder(
     .map_err(|e| format!("the folder picker stopped: {e}"))?
     .map(|picked| picked.map(|path| path.to_string_lossy().into_owned()))
     .map_err(|e| format!("the folder picker failed: {e}"))?;
-    // Core is told: a folder the user picked is a project's for its editors' saves, before it
-    // has a transcript to be listed by (7b.42 review finding 1).
-    if let Some(folder) = picked.clone() {
+    // Core is told: a folder the user picked for Add project is a project's for its editors'
+    // saves, before it has a transcript to be listed by (7b.42 review finding 1). One picked
+    // for another purpose (where Add project opens, where chats start) is no project.
+    if let Some(folder) = picked.clone().filter(|_| purpose.is_none()) {
         hive.with_state(move |state| state.picked_folder(&folder))
             .await?;
     }
