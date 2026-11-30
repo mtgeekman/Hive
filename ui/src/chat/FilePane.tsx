@@ -429,6 +429,7 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
   const save = () => {
     const held = keptDrafts.get(draftKey(root, path));
     if (draft === null || !held) return;
+    const sent = draft;
     setSaving(true);
     ipc()
       // The box gives its text back with \n alone: a file written with \r\n keeps them (review
@@ -437,7 +438,12 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
       .then(
         (saved) => {
           setFile(saved);
-          setDraft(null);
+          // The box stays open while the save runs: text typed since is still an edit, now of
+          // the file as saved, so its own Save is not refused as made on an older one (7b.42).
+          const key = draftKey(root, path);
+          const now = keptDrafts.get(key);
+          if (now && now.text !== sent && saved.version != null) keptDrafts.set(key, { ...now, version: saved.version });
+          else setDraft(null);
           setSaveProblem(null);
         },
         (e: unknown) => setSaveProblem(errorText(e)),
