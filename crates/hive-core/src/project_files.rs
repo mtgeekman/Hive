@@ -676,8 +676,8 @@ mod writes {
 
     /// 7b.42, item 17: Windows reads a path in any case, so another spelling of the data
     /// directory's name is the data directory. The entry was compared as the caller spelled it,
-    /// and a capital let a rename, a move and a delete through.
-    #[cfg(windows)]
+    /// and a capital let a rename, a move and a delete through. Where a file system tells the
+    /// cases apart there is no such entry, and each act is refused for that.
     #[test]
     fn the_data_directory_in_another_case_is_still_the_data_directory() {
         let (tmp, w) = project();

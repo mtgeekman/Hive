@@ -924,11 +924,11 @@ mod tests {
     fn a_projects_agents_folder_that_leads_into_the_data_directory_is_refused() {
         let f = fixture();
         let project = f.data.parent().unwrap().join("borrower");
-        fs::create_dir_all(project.join(".claude")).unwrap();
+        let link = claude_paths::project_agents(&project);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
         let global = claude_paths::agents_folder(&f.data);
         fs::create_dir_all(&global).unwrap();
         // A junction on Windows, which needs no privilege; chosen as it runs.
-        let link = claude_paths::project_agents(&project);
         let mut command = if std::env::consts::OS == "windows" {
             let mut cmd = std::process::Command::new("cmd");
             cmd.args(["/C", "mklink", "/J"]).arg(&link).arg(&global);

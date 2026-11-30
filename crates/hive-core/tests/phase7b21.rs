@@ -528,12 +528,17 @@ fn the_file_pane_does_not_write_the_clis_config_file() {
         format!("{line}\n"),
     )
     .unwrap();
-    fs::write(r.tmp.path().join(".claude.json"), "{}").unwrap();
+    // The config file, where and as `claude_paths` names it.
+    let config = ClaudeRoot::at(r.tmp.path().join("claude"))
+        .config_file()
+        .unwrap();
+    let config_name = config.file_name().unwrap().to_string_lossy().into_owned();
+    fs::write(&config, "{}").unwrap();
     fs::write(r.tmp.path().join("notes.md"), "mine").unwrap();
     let state = r.open();
     let w = state.writable(&home).expect("a listed project's folder");
-    assert!(w.to_recycle(&[".claude.json".to_owned()]).is_err());
-    assert!(w.rename(".claude.json", "gone.json").is_err());
+    assert!(w.to_recycle(std::slice::from_ref(&config_name)).is_err());
+    assert!(w.rename(&config_name, "gone.json").is_err());
     assert!(w.to_recycle(&["claude".to_owned()]).is_err());
     assert_eq!(w.to_recycle(&["notes.md".to_owned()]).unwrap().len(), 1);
 }
