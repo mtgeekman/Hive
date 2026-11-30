@@ -173,7 +173,16 @@ fn folder_of(
                     format!("{} is inside the Claude data directory", project.display()),
                 ));
             }
-            Ok(claude_paths::project_skills(project).join(skill))
+            // Nor one whose folder leads there by a link (7b.42): a link to the user's own
+            // dotfiles is the skill (7b.18), a link into the data directory is not the project's.
+            let folder = claude_paths::project_skills(project).join(skill);
+            if layout::inside(&folder, data) {
+                return Err(refused(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{} leads into the Claude data directory", folder.display()),
+                ));
+            }
+            Ok(folder)
         }
         SkillScope::Plugin => {
             let (plugin, name) = skill.split_once(':').ok_or_else(bad)?;
@@ -986,6 +995,46 @@ mod tests {
             fs::read_to_string(elsewhere.join("SKILL.md")).unwrap(),
             "changed"
         );
+    }
+
+    /// 7b.42, item 17: a project's skill folder may be a link (7b.18), but not one that leads
+    /// into the Claude data directory: a folder not the user's own could bring such a link, and
+    /// a Save through it wrote a file there in the project's name.
+    #[test]
+    fn a_projects_skill_folder_that_leads_into_the_data_directory_is_refused() {
+        let p = place();
+        let global = p.data.join("skills").join("style");
+        link_folder(
+            &claude_paths::project_skills(&p.project).join("borrowed"),
+            &global,
+        );
+        let asked = file(SkillScope::Project, "borrowed", "SKILL.md");
+        let refused = read_in(&asked, Some(&p.project), &p.data).unwrap_err();
+        assert!(
+            refused.to_string().contains("Claude data directory"),
+            "{refused}"
+        );
+        assert!(save_in(&asked, Some(&p.project), &p.data, "x", Some("v")).is_err());
+        assert!(
+            fs::read_to_string(global.join("SKILL.md"))
+                .unwrap()
+                .starts_with("---\nname: style")
+        );
+        // One that leads elsewhere is the skill, as before, and so is the project's own.
+        let elsewhere = p.data.parent().unwrap().join("dotfiles").join("mine");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("SKILL.md"), "mine").unwrap();
+        link_folder(
+            &claude_paths::project_skills(&p.project).join("mine"),
+            &elsewhere,
+        );
+        let mine = file(SkillScope::Project, "mine", "SKILL.md");
+        assert_eq!(
+            read_in(&mine, Some(&p.project), &p.data).unwrap().text,
+            "mine"
+        );
+        let local = file(SkillScope::Project, "local", "SKILL.md");
+        assert!(read_in(&local, Some(&p.project), &p.data).is_ok());
     }
 
     /// The amendment's "no link inside a skill".

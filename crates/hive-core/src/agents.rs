@@ -107,7 +107,15 @@ fn folder_of(
                     format!("{} is inside the Claude data directory", project.display()),
                 ));
             }
-            Ok((claude_paths::project_agents(project), file.name.clone()))
+            // Nor one whose agents folder leads there by a link (7b.42), as for a skill's.
+            let folder = claude_paths::project_agents(project);
+            if layout::inside(&folder, data) {
+                return Err(refused(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{} leads into the Claude data directory", folder.display()),
+                ));
+            }
+            Ok((folder, file.name.clone()))
         }
         SkillScope::Plugin => {
             let (plugin, name) = file.name.split_once(':').ok_or_else(bad)?;
@@ -907,6 +915,45 @@ mod tests {
                 None
             )
             .is_err()
+        );
+    }
+
+    /// 7b.42, item 17: a project's agents folder that is a link into the Claude data directory
+    /// is not the project's: a Save through it made an agent among the user's global ones.
+    #[test]
+    fn a_projects_agents_folder_that_leads_into_the_data_directory_is_refused() {
+        let f = fixture();
+        let project = f.data.parent().unwrap().join("borrower");
+        fs::create_dir_all(project.join(".claude")).unwrap();
+        let global = claude_paths::agents_folder(&f.data);
+        fs::create_dir_all(&global).unwrap();
+        // A junction on Windows, which needs no privilege; chosen as it runs.
+        let link = claude_paths::project_agents(&project);
+        let mut command = if std::env::consts::OS == "windows" {
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.args(["/C", "mklink", "/J"]).arg(&link).arg(&global);
+            cmd
+        } else {
+            let mut ln = std::process::Command::new("ln");
+            ln.arg("-s").arg(&global).arg(&link);
+            ln
+        };
+        assert!(command.output().unwrap().status.success());
+        let asked = file(SkillScope::Project, "planted");
+        let refused = save_in(&asked, Some(&project), &f.data, "x", None).unwrap_err();
+        assert!(
+            refused.to_string().contains("Claude data directory"),
+            "{refused}"
+        );
+        assert!(!global.join("planted.md").exists());
+        // A project's own agents folder takes a new agent, as before.
+        let own = f.data.parent().unwrap().join("owner");
+        fs::create_dir_all(&own).unwrap();
+        save_in(&asked, Some(&own), &f.data, "x", None).unwrap();
+        assert!(
+            claude_paths::project_agents(&own)
+                .join("planted.md")
+                .is_file()
         );
     }
 }

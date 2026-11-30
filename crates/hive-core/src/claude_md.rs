@@ -71,7 +71,16 @@ fn target(kind: ClaudeMdKind, project: Option<&Path>, data: &Path) -> io::Result
                     format!("{} is inside the Claude data directory", project.display()),
                 ));
             }
-            Ok(project.join(NAME))
+            // Nor a file that is a link into it (7b.42): a Save replaces in place, through a
+            // link, which is right for the user's dotfiles and not for Claude's own files.
+            let file = project.join(NAME);
+            if layout::inside(&file, data) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{} leads into the Claude data directory", file.display()),
+                ));
+            }
+            Ok(file)
         }
     }
 }
@@ -719,6 +728,48 @@ mod tests {
                 io::ErrorKind::PermissionDenied
             );
         }
+    }
+
+    /// 7b.42, item 17: a project's CLAUDE.md that is a link into the Claude data directory names
+    /// a file there, which the project's editor must not write. A link to a file is made by the
+    /// system's own command; where that needs a privilege the user lacks (Windows without
+    /// Developer Mode), the test says so and checks nothing.
+    #[test]
+    fn a_projects_claude_md_that_leads_into_the_data_directory_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("claude");
+        let project = tmp.path().join("project");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        fs::write(data.join("settings.json"), "{}").unwrap();
+        // A file beside it is the project's own, with or without the link.
+        let plain = tmp.path().join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        assert!(target(ClaudeMdKind::Project, Some(&plain), &data).is_ok());
+        let link = project.join(NAME);
+        let made = if std::env::consts::OS == "windows" {
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink"])
+                .arg(&link)
+                .arg(data.join("settings.json"))
+                .output()
+        } else {
+            std::process::Command::new("ln")
+                .arg("-s")
+                .arg(data.join("settings.json"))
+                .arg(&link)
+                .output()
+        };
+        if !made.is_ok_and(|done| done.status.success()) {
+            eprintln!("no link to a file could be made here, so the refusal is not checked");
+            return;
+        }
+        assert_eq!(
+            target(ClaudeMdKind::Project, Some(&project), &data)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 
     #[test]
