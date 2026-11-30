@@ -275,6 +275,34 @@ describe("item 2: the file editor while a save is pending", () => {
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Edit pending.txt" })).toBeNull());
   });
 
+  test("review finding 8: an edit begun again from the old text is not passed off as made on the saved file", async () => {
+    fake.readFile = async () => ({ text: "A", fullLen: 1, binary: false, version: "v1" });
+    const versions: string[] = [];
+    let finish = () => {};
+    fake.saveFile = (_root, _path, text, version) => {
+      versions.push(version);
+      return new Promise((done) => {
+        finish = () => done({ text, fullLen: text.length, binary: false, version: "v2" });
+      });
+    };
+    render(<SourceFile root={ROOT} path="again.txt" />);
+    const box = () => screen.getByRole("textbox", { name: "Edit again.txt" }) as HTMLTextAreaElement;
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(box(), { target: { value: "B" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    // The save is still on its way: the edit is given up, and another begun on the old text.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(box().value).toBe("A");
+    fireEvent.change(box(), { target: { value: "A2" } });
+    await act(async () => finish());
+    expect(box().value).toBe("A2");
+    await waitFor(() => expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    // It still says the version it began on, so core refuses it as made on a file since changed.
+    expect(versions).toEqual(["v1", "v1"]);
+  });
+
   test("a save with nothing typed after it ends the edit, as before", async () => {
     fake.readFile = async () => ({ text: "first", fullLen: 5, binary: false, version: "v1" });
     fake.saveFile = async (_root, _path, text) => ({ text, fullLen: text.length, binary: false, version: "v2" });

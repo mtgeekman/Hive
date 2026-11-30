@@ -395,7 +395,9 @@ function crlf(text: string): boolean {
  * decision, 2026-11-06): the text, the version the edit began on, which its Save still hands back so
  * a file changed on disk since is refused, and whether that file's line ends were \r\n.
  */
-const keptDrafts = new Map<string, { text: string; version: string; crlf: boolean }>();
+const keptDrafts = new Map<string, { text: string; version: string; crlf: boolean; edit: number }>();
+/** Each edit's own number, from Edit to its Save or Cancel: a save answers the edit it was of. */
+let edits = 0;
 const draftKey = (root: string, path: string) => `${root}\n${path}`;
 
 /**
@@ -421,7 +423,7 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
       const was = keptDrafts.get(key);
       const base = from ?? file;
       if (was) keptDrafts.set(key, { ...was, text });
-      else if (base?.version != null) keptDrafts.set(key, { text, version: base.version, crlf: crlf(base.text) });
+      else if (base?.version != null) keptDrafts.set(key, { text, version: base.version, crlf: crlf(base.text), edit: ++edits });
     }
   };
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
@@ -440,10 +442,15 @@ export function SourceFile({ root, path, line }: { root: string; path: string; l
           setFile(saved);
           // The box stays open while the save runs: text typed since is still an edit, now of
           // the file as saved, so its own Save is not refused as made on an older one (7b.42).
+          // Only the edit that was saved: one given up meanwhile is gone, and one begun since
+          // began on the file as it was before, so it keeps that version and its Save is
+          // refused as made on a file changed since (7b.42 review finding 8).
           const key = draftKey(root, path);
           const now = keptDrafts.get(key);
-          if (now && now.text !== sent && saved.version != null) keptDrafts.set(key, { ...now, version: saved.version });
-          else setDraft(null);
+          if (now?.edit === held.edit) {
+            if (now.text !== sent && saved.version != null) keptDrafts.set(key, { ...now, version: saved.version });
+            else setDraft(null);
+          }
           setSaveProblem(null);
         },
         (e: unknown) => setSaveProblem(errorText(e)),
