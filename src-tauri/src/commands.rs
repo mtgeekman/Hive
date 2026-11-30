@@ -536,14 +536,27 @@ pub async fn claude_md_read(kind: ClaudeMdKind, root: Option<String>) -> Result<
     .map_err(|e| e.to_string())
 }
 
+/// An editor's Save names its project's folder only when Hive lists it (7b.42): pillar 1 lets
+/// these saves write in a listed project's folder, so the UI cannot name another to write in,
+/// as the file pane's cannot (`State::writable`). With no folder, the save is a global one.
+async fn editors_folder(hive: &Hold<'_>, root: &Option<String>) -> Result<(), String> {
+    let Some(root) = root.clone() else {
+        return Ok(());
+    };
+    hive.with_state(move |state| state.editors_folder(&root))
+        .await?
+}
+
 /// The user's Save in the CLAUDE.md editor: a pillar 1 exception (amendment 2026-11-02).
 #[tauri::command]
 pub async fn claude_md_save(
+    hive: Hold<'_>,
     kind: ClaudeMdKind,
     root: Option<String>,
     text: String,
     version: Option<String>,
 ) -> Result<ClaudeMd, String> {
+    editors_folder(&hive, &root).await?;
     tauri::async_runtime::spawn_blocking(move || {
         hive_core::claude_md::save(
             kind,
@@ -610,11 +623,13 @@ pub async fn agent_read(
 /// existing agent's file as read (`version`), or a new agent (`version` none).
 #[tauri::command]
 pub async fn agent_save(
+    hive: Hold<'_>,
     file: hive_core::agents::AgentFile,
     root: Option<String>,
     text: String,
     version: Option<String>,
 ) -> Result<ClaudeMd, String> {
+    editors_folder(&hive, &root).await?;
     tauri::async_runtime::spawn_blocking(move || {
         hive_core::agents::save(
             &file,
@@ -653,11 +668,13 @@ pub async fn skill_read(file: SkillFile, root: Option<String>) -> Result<ClaudeM
 /// The user's Save in the skills editor (pillar 1's amendment of 2026-11-02, item 176).
 #[tauri::command]
 pub async fn skill_save(
+    hive: Hold<'_>,
     file: SkillFile,
     root: Option<String>,
     text: String,
     version: Option<String>,
 ) -> Result<ClaudeMd, String> {
+    editors_folder(&hive, &root).await?;
     tauri::async_runtime::spawn_blocking(move || {
         hive_core::skills::save(
             &file,

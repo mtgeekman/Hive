@@ -537,3 +537,23 @@ fn the_file_pane_does_not_write_the_clis_config_file() {
     assert!(w.to_recycle(&["claude".to_owned()]).is_err());
     assert_eq!(w.to_recycle(&["notes.md".to_owned()]).unwrap().len(), 1);
 }
+
+/// 7b.42, item 17: the editors' saves name a project's folder, which must be one Hive lists.
+#[test]
+fn an_editors_save_names_only_a_listed_projects_folder() {
+    let r = Root::new();
+    let (a, _) = with_projects(&r);
+    let state = r.open();
+    assert!(state.editors_folder(&a).is_ok());
+    // Another spelling of it is the same folder.
+    assert!(state.editors_folder(&a.to_uppercase()).is_ok());
+    let elsewhere = r.tmp.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let refused = state
+        .editors_folder(&elsewhere.to_string_lossy())
+        .unwrap_err();
+    assert!(
+        refused.contains("not the folder of a project Hive lists"),
+        "{refused}"
+    );
+}

@@ -1543,17 +1543,32 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Whether `root` is the folder of a project Hive lists.
+    fn lists(&self, root: &str) -> bool {
+        self.index
+            .projects
+            .iter()
+            .filter_map(|p| p.path.as_deref())
+            .any(|path| overview::same_path(path) == overview::same_path(root))
+    }
+
+    /// Whether the CLAUDE.md, skills or agents editor's Save may name `root` as its project's
+    /// folder (7b.42): pillar 1 lets those saves write in a listed project's folder, and the
+    /// commands took any folder the UI named. A chat folder is one too: a chat's sessions run
+    /// there and read its CLAUDE.md.
+    pub fn editors_folder(&self, root: &str) -> Result<(), String> {
+        if self.lists(root) || self.chat_folders().is_folder(root) {
+            Ok(())
+        } else {
+            Err(format!("{root} is not the folder of a project Hive lists"))
+        }
+    }
+
     /// Where the file pane may write for project folder `root` (item 220): refused unless `root` is
     /// the folder of a project Hive lists, so the UI cannot name another folder to write in. Each
     /// path written is then checked inside it and outside the Claude data directory.
     pub fn writable(&self, root: &str) -> Result<crate::project_files::Writable, String> {
-        let known = self
-            .index
-            .projects
-            .iter()
-            .filter_map(|p| p.path.as_deref())
-            .any(|path| overview::same_path(path) == overview::same_path(root));
-        if !known {
+        if !self.lists(root) {
             return Err(format!("{root} is not the folder of a project Hive lists"));
         }
         // A chat folder holds no project (7b.40): its chats get no file pane and no git pane.
