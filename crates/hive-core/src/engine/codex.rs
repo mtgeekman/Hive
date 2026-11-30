@@ -867,7 +867,28 @@ impl CodexSession {
                     .map(|(request_id, _)| request_id.clone())
                     .collect();
                 for request_id in &asked {
-                    self.asked.remove(request_id);
+                    let Some(was) = self.asked.remove(request_id) else {
+                        continue;
+                    };
+                    // Kept as a decision, as a Claude card answered elsewhere is, so the call's
+                    // row and the inspector say how it went and how long it waited (7b.42
+                    // review finding 10).
+                    if let Some(card) = live
+                        .state
+                        .cards
+                        .iter()
+                        .find(|c| &c.request_id == request_id)
+                    {
+                        live.state.decisions.push(Decision {
+                            tool_use_id: card.tool_use_id.clone(),
+                            tool: card.tool.clone(),
+                            choice: "elsewhere".to_owned(),
+                            rule: None,
+                            waited_ms: now.saturating_duration_since(was.since).as_millis() as u64,
+                        });
+                        let over = live.state.decisions.len().saturating_sub(50);
+                        live.state.decisions.drain(..over);
+                    }
                     live.state.cards.retain(|c| &c.request_id != request_id);
                     live.changed = true;
                 }

@@ -991,6 +991,14 @@ fn a_request_codex_settled_itself_takes_its_card() {
         r#"{"method":"serverRequest/resolved","params":{"threadId":"th-1","requestId":5}}"#;
     let _ = codex.on_message(&mut live, parse(resolved), Instant::now());
     assert!(live.state.cards.is_empty(), "{:?}", live.state.cards);
+    // Review finding 10: how it went is kept, as for a card answered here.
+    let kept: Vec<(&str, Option<&str>)> = live
+        .state
+        .decisions
+        .iter()
+        .map(|d| (d.choice.as_str(), d.tool_use_id.as_deref()))
+        .collect();
+    assert_eq!(kept, [("elsewhere", Some("exec-1"))]);
     assert!(
         codex
             .answer(&mut live, &id, Choice::Allow, Instant::now())
