@@ -247,7 +247,7 @@ pub struct CloseAsked {
     pub remote: bool,
     /// The projects whose terminal runs a command.
     pub terminals: Vec<String>,
-    /// A CLAUDE.md editor holds unsaved text.
+    /// A CLAUDE.md, skills or agents editor holds unsaved text.
     pub unsaved: bool,
 }
 

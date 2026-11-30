@@ -1213,10 +1213,14 @@ impl State {
 
     /// The settings and the store the engine keeps a copy of or works on, to give it before any
     /// session can start (7b.7 review F8; item 149).
-    /// Whether a CLAUDE.md or skills editor holds unsaved text, which closing Hive would lose.
+    /// Whether a CLAUDE.md, skills or agents editor holds unsaved text, which closing Hive would
+    /// lose.
     pub fn claude_md_unsaved(&self) -> bool {
         self.editors.lock().values().any(|e| {
-            e.project_draft.is_some() || e.global_draft.is_some() || !e.skills.drafts.is_empty()
+            e.project_draft.is_some()
+                || e.global_draft.is_some()
+                || !e.skills.drafts.is_empty()
+                || !e.agents.drafts.is_empty()
         })
     }
 
@@ -3085,5 +3089,35 @@ mod tests {
             state.editors.lock().get("P").is_none(),
             "nothing held, nothing kept"
         );
+    }
+
+    /// 7b.42, item 7: the close warning asks each editor. The agents editor's unsaved text was
+    /// left out, so closing Hive lost it unasked.
+    #[test]
+    fn an_agents_editors_unsaved_text_is_unsaved_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+        let state = State::open(
+            crate::claude_paths::ClaudeRoot::at(tmp.path().join("claude")),
+            &tmp.path().join("Hive"),
+        );
+        assert!(!state.claude_md_unsaved(), "nothing open, nothing unsaved");
+        let draft = crate::agents::AgentDraft {
+            file: crate::agents::AgentFile {
+                scope: crate::skills::SkillScope::Global,
+                name: "reviewer".into(),
+            },
+            text: "Unsaved.".into(),
+        };
+        state.set_agents_editor(
+            "P".into(),
+            Some(crate::agents::AgentsHeld {
+                drafts: vec![draft],
+            }),
+        );
+        assert!(state.claude_md_unsaved());
+        state.set_agents_editor("P".into(), None);
+        assert!(!state.claude_md_unsaved());
     }
 }

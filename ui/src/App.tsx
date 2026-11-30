@@ -41,7 +41,8 @@ function fromTerminal(e: KeyboardEvent): boolean {
 function closeText(asked: CloseAsked, state: HiveStore): string {
   const running = runningText(asked, state);
   if (!asked.unsaved) return running ?? "";
-  const unsaved = "A CLAUDE.md has unsaved changes, which closing Hive loses.";
+  // Core says so for the skills and the agents editors too.
+  const unsaved = "A CLAUDE.md, a skill or an agent has unsaved changes, which closing Hive loses.";
   return running === null ? unsaved : `${running} ${unsaved}`;
 }
 
