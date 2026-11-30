@@ -1189,12 +1189,13 @@ const ROOM_CLOSED = {
 /**
  * Whether something Hive draws over the window hides the preview's page, a native surface nothing
  * can be drawn over: the settings page, Ctrl K, the close dialog, an image, a link's menu (7b.6
- * review finding 9), the commands dialog or the CLAUDE.md dialog.
+ * review finding 9), the commands dialog, the CLAUDE.md dialog, or a chat's handoff dialogs,
+ * which open beside a chat's own preview (7b.42).
  */
 export function previewCovered(s: HiveStore): boolean {
   // A quick menu (Commands, the header's More, the terminal's shell picker) drops down over the
   // preview too (the user's report, 2026-11-11).
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null || s.handoff !== null || s.linkCard !== null || s.quickMenu;
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null || s.handoff !== null || s.chatHandoff !== null || s.linkCard !== null || s.quickMenu;
 }
 
 /** A list of the Context breakdown that opens whole (item 184). */
