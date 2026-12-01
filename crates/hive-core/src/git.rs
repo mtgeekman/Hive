@@ -197,40 +197,19 @@ fn git_at(dir: &Path) -> Command {
     cmd
 }
 
-/// How long a read of the repository may take before Hive stops it (7b.43): a run had no
-/// limit, so one that stalled held its thread until Hive closed. A read (status, a diff, the
-/// log, a list of branches or tags) answers in well under a second, starts nothing and holds no
-/// lock, so stopping one is safe.
+/// How long a finished git's pipes are waited on (7b.43). Something git started may hold them
+/// open long after it (a hook's background job), and the run waited on them for as long as
+/// that lived: what was read by then is the answer.
 ///
-/// An act has no limit, as before 7b.43 (decided with the user 2026-12-01, after two tries at
-/// one): a commit runs the repository's hooks, a switch fills a working tree, and a fetch, pull
-/// or push waits on a network, each for as long as it takes in good order; and a git stopped
-/// mid-act leaves its lock behind and what it started still running, or, stopped with all it
-/// started, takes with it things that are not git's to end. Ending a stalled act is the user's
-/// to ask for, which the pane does not offer yet.
-const READ_LIMIT: Duration = Duration::from_secs(30);
-
-/// How long a finished git's pipes are waited on. Something git started may hold them open
-/// long after it (a hook's background job): what was read by then is the answer.
+/// A run of git itself has no limit. One was tried in 7b.43, three ways, and each failed its
+/// review: git stopped from outside leaves its lock behind (a status refresh's own diff takes
+/// one), leaves what it started running or, stopped with all of that, ends things that were
+/// never git's; and `git` on PATH is often a launcher, so the stop reaches no git at all.
+/// Ending a stalled run is the user's to ask for, which the pane does not offer yet (decided
+/// with the user 2026-12-01).
 const PIPE_GRACE: Duration = Duration::from_secs(2);
 
-/// The limit of the run `args` asks for, by git's own command name: none for an act.
-fn limit_of(args: &[&str]) -> Option<Duration> {
-    match args.first().copied() {
-        Some(
-            "fetch" | "pull" | "push" | "commit" | "switch" | "add" | "restore" | "rm" | "tag",
-        ) => None,
-        _ => Some(READ_LIMIT),
-    }
-}
-
 fn run(dir: &Path, args: &[&str]) -> Result<Run, String> {
-    run_within(dir, args, limit_of(args))
-}
-
-/// Runs git, stopping it when it has a `limit` and has not ended within it: the pane is then
-/// told so, as it is told any other failure.
-fn run_within(dir: &Path, args: &[&str], limit: Option<Duration>) -> Result<Run, String> {
     let mut child = git_at(dir)
         .args(args)
         .spawn()
@@ -238,34 +217,9 @@ fn run_within(dir: &Path, args: &[&str], limit: Option<Duration>) -> Result<Run,
     // Both pipes are read as git writes, or a long answer would fill one and stop it.
     let stdout = read_pipe(child.stdout.take());
     let stderr = read_pipe(child.stderr.take());
-    let status = match limit {
-        None => child
-            .wait()
-            .map_err(|e| format!("Hive lost git's run: {e}"))?,
-        Some(limit) => {
-            let started = Instant::now();
-            let mut pause = Duration::from_millis(1);
-            loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => break status,
-                    Ok(None) if started.elapsed() >= limit => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(format!(
-                            "git {} did not finish in {} seconds, so Hive stopped it.",
-                            args.first().copied().unwrap_or_default(),
-                            limit.as_secs()
-                        ));
-                    }
-                    Ok(None) => {
-                        std::thread::sleep(pause);
-                        pause = (pause * 2).min(Duration::from_millis(10));
-                    }
-                    Err(e) => return Err(format!("Hive lost git's run: {e}")),
-                }
-            }
-        }
-    };
+    let status = child
+        .wait()
+        .map_err(|e| format!("Hive lost git's run: {e}"))?;
     // One wait for both pipes, not one each.
     let until = Instant::now() + PIPE_GRACE;
     Ok(Run {
@@ -1079,47 +1033,19 @@ mod tests {
         assert!(checked_sha("abc1234").is_ok());
     }
 
-    /// 7b.43: a read of the repository has a limit, and one still going at it is stopped and
-    /// said, in about the limit's time and not the run's. An act has none.
+    /// 7b.43: a run of git answers with what it said and how it ended, as `output()` did.
     #[test]
-    fn a_read_past_its_limit_is_stopped_and_said_and_an_act_has_none() {
-        for read in [
-            &["status"][..],
-            &["diff", "--", "a"],
-            &["log", "-n5"],
-            &["rev-parse", "HEAD"],
-            &[],
-        ] {
-            assert_eq!(limit_of(read), Some(READ_LIMIT), "{read:?}");
-        }
-        for act in [
-            "fetch", "pull", "push", "commit", "switch", "add", "restore", "rm", "tag",
-        ] {
-            assert_eq!(limit_of(&[act]), None, "{act}");
-        }
+    fn a_run_of_git_answers_with_what_it_said() {
         let dir = std::env::temp_dir();
-        // An alias git runs through its shell: a run that takes five seconds, whatever it is.
-        let slow = ["-c", "alias.wait=!sleep 5", "wait"];
-        let started = Instant::now();
-        let said = match run_within(&dir, &slow, Some(Duration::from_millis(300))) {
-            Err(said) => said,
-            Ok(run) => panic!("it ended by itself: {}", run.said()),
-        };
-        assert!(said.contains("so Hive stopped it"), "{said}");
+        let version = run(&dir, &["--version"]).unwrap();
         assert!(
-            started.elapsed() < Duration::from_secs(3),
-            "{:?}",
-            started.elapsed()
+            version.ok && version.text().starts_with("git version"),
+            "{}",
+            version.said()
         );
-        // A run inside its limit, and one with none, answer as before.
-        for limit in [Some(READ_LIMIT), None] {
-            let version = run_within(&dir, &["--version"], limit).unwrap();
-            assert!(
-                version.ok && version.text().starts_with("git version"),
-                "{}",
-                version.said()
-            );
-        }
+        let wrong = run(&dir, &["no-such-command"]).unwrap();
+        assert!(!wrong.ok);
+        assert!(wrong.said().contains("no-such-command"), "{}", wrong.said());
     }
 
     /// 7b.43 review finding 5: a git that ended in good order answers though something it
@@ -1135,7 +1061,7 @@ mod tests {
         )
         .replace('\\', "/");
         let started = Instant::now();
-        let run = run_within(tmp.path(), &["-c", &alias, "later"], None).unwrap();
+        let run = run(tmp.path(), &["-c", &alias, "later"]).unwrap();
         assert!(run.ok, "{}", run.said());
         assert_eq!(run.text().trim(), "said");
         assert!(
