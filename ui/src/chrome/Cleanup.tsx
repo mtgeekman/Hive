@@ -39,12 +39,14 @@ function Dialog({ project, sessions, only }: { project: string; sessions: Sessio
   // One that went live since it was picked does not go.
   const going = [...picked].filter((id) => known.has(id));
 
-  const toggle = (id: string) =>
+  const toggle = (id: string) => {
+    setDays(null);
     setPicked((was) => {
       const next = new Set(was);
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  };
 
   return (
     <div className="dialog-backdrop">

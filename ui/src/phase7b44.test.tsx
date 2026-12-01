@@ -78,6 +78,12 @@ describe("Clean up sessions: Pick all", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Pick none" }));
     expect(pressed(dialog)).toEqual([]);
     expect(checked(dialog)).toEqual([false, false, false, false, false]);
+    // A tick by hand makes the pick no age's either (7b.44 review).
+    fireEvent.click(within(dialog).getByRole("button", { name: "30 days" }));
+    expect(pressed(dialog)).toEqual(["30 days"]);
+    fireEvent.click(within(dialog).getAllByRole("checkbox")[0]!);
+    expect(pressed(dialog)).toEqual([]);
+    expect(checked(dialog)).toEqual([true, true, true, false, false]);
     cleanup();
     expect(pressed(open("new"))).toEqual([]);
   });
