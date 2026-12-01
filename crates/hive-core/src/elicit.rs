@@ -313,10 +313,11 @@ pub fn content(
                 if minimum.is_some_and(|m| *n < m) || maximum.is_some_and(|m| *n > m) {
                     return Err(format!("{} is out of its range.", field.title));
                 }
-                // A whole number is sent as one only while a float holds it exactly (2^53):
-                // past that every float is whole, and the cast below would send the nearest
-                // i64, another number than the one typed (7b.43).
-                if *integer && n.abs() > WHOLE_MAX {
+                // A whole number is sent as one only while every whole number of its size has
+                // a float of its own (below 2^53): from there on a number typed may arrive as
+                // its neighbour (2^53 + 1 arrives as 2^53), and the cast below sends the nearest
+                // i64 of whatever arrived (7b.43).
+                if *integer && n.abs() >= WHOLE_MAX {
                     return Err(format!("{} is out of its range.", field.title));
                 }
                 if *integer {
@@ -376,7 +377,8 @@ pub fn content(
     Ok(out)
 }
 
-/// The largest whole number a float holds exactly, 2^53: a form's integer goes no further.
+/// 2^53, where whole numbers stop each having a float of their own: a form's integer stays
+/// below it.
 const WHOLE_MAX: f64 = 9_007_199_254_740_992.0;
 
 /// Whether `text` is in MCP's string `format`: `email`, `uri`, `date` (YYYY-MM-DD) or
@@ -768,14 +770,15 @@ mod tests {
             name: "count".into(),
             value: Value_::Number(n),
         };
-        for huge in [1e30, -1e30, 9_007_199_254_740_994.0] {
+        // 2^53 itself is refused: 2^53 + 1, typed, arrives as it (7b.43 review finding 7).
+        for huge in [1e30, -1e30, 9_007_199_254_740_994.0, WHOLE_MAX, -WHOLE_MAX] {
             let refused = content(&card, &[number(huge)]).unwrap_err();
             assert!(refused.contains("out of its range"), "{huge}: {refused}");
         }
-        // The largest that is exact goes as itself, and so does an everyday one.
+        // The largest below it goes as itself, and so does an everyday one.
         assert_eq!(
-            content(&card, &[number(WHOLE_MAX)]).unwrap()["count"],
-            json!(9_007_199_254_740_992_i64)
+            content(&card, &[number(WHOLE_MAX - 1.0)]).unwrap()["count"],
+            json!(9_007_199_254_740_991_i64)
         );
         assert_eq!(content(&card, &[number(-4.0)]).unwrap()["count"], json!(-4));
     }
