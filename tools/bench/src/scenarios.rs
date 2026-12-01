@@ -77,6 +77,7 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
     let whole_path = max_path.clone();
     let every_path: Vec<PathBuf> = sessions.iter().map(|(path, _)| path.clone()).collect();
 
+    let beside_codex = claude.clone();
     Ok(vec![
         Scenario {
             name: "index",
@@ -185,6 +186,15 @@ pub fn all(root: &Path) -> Result<Vec<Scenario>, String> {
             warm_up: true,
             run: images(every_path),
         },
+        // Last, so the scenarios before it keep their places.
+        Scenario {
+            name: "index-codex",
+            what: "the same scan with Codex's threads listed too, as the app scans at launch"
+                .into(),
+            budget_ms: None,
+            warm_up: false,
+            run: Box::new(move || index_with_codex(&beside_codex)),
+        },
     ])
 }
 
@@ -248,6 +258,37 @@ fn list_sessions(projects: &Path) -> io::Result<Vec<(PathBuf, u64)>> {
         Ok(())
     })?;
     Ok(out)
+}
+
+/// The scan as the app runs it at launch where Codex keeps its data: Claude's sessions and
+/// Codex's threads together (7b.28). Reported with no budget of its own. Until 7b.43 nothing
+/// timed it, and the app's launch waited on a scan four times as long as `index` said.
+/// Codex's data is the user's own, so only the user's own Claude root has it beside it; a
+/// synthetic root has none, and says so.
+fn index_with_codex(claude: &ClaudeRoot) -> io::Result<String> {
+    let own = ClaudeRoot::for_current_user()
+        .and_then(|own| Some(own.dir().canonicalize().ok()? == claude.dir().canonicalize().ok()?));
+    let codex = match own {
+        Some(true) => hive_core::codex_paths::CodexRoot::for_current_user(),
+        _ => None,
+    };
+    let Some(codex) = codex else {
+        return Ok("no Codex data beside this root, so nothing was scanned".into());
+    };
+    let both = Index::rescan_with(claude, Some(&codex), &Index::default()).index;
+    let count = |engine: hive_core::index::Engine| {
+        both.projects
+            .iter()
+            .flat_map(|p| p.sessions.iter())
+            .filter(|s| s.engine == engine)
+            .count()
+    };
+    Ok(format!(
+        "{} Claude sessions, {} Codex threads, {} problems",
+        count(hive_core::index::Engine::Claude),
+        count(hive_core::index::Engine::Codex),
+        both.problems.len()
+    ))
 }
 
 fn index(claude: &ClaudeRoot, layout: &LayoutDir) -> io::Result<String> {
@@ -651,7 +692,8 @@ mod tests {
                 "rescan-grown",
                 "calls-max",
                 "facts-max",
-                "images-heaviest"
+                "images-heaviest",
+                "index-codex"
             ]
         );
         let budgets: Vec<_> = scenarios.iter().map(|s| s.budget_ms).collect();
@@ -661,6 +703,7 @@ mod tests {
                 Some(100.0),
                 Some(100.0),
                 Some(100.0),
+                None,
                 None,
                 None,
                 None,
