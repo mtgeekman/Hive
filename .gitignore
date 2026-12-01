@@ -31,3 +31,6 @@ src-tauri/gen/schemas/
 
 # Bench report written by local runs of the CI bench command
 /bench-synthetic.json
+
+# Outside code reviews of a release, kept locally (file names carry their date)
+/code-reviews/
