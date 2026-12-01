@@ -160,9 +160,12 @@ mod tests {
 
     #[test]
     fn a_process_with_remote_control_on_is_never_stopped() {
-        let now = Instant::now();
+        // Forward from now, never back: an `Instant` counts from the machine's start, and one
+        // taken back half an hour does not exist for the first half hour after a boot (the
+        // test panicked there, 2026-12-01).
+        let long_ago = Instant::now();
         let limits = Limits::default();
-        let long_ago = now - limits.idle - Duration::from_secs(60);
+        let now = long_ago + limits.idle + Duration::from_secs(60);
         let mut slots = vec![slot("a", long_ago), slot("b", long_ago)];
         slots[0].remote = true;
         assert_eq!(to_stop(&slots, &limits, now), ["b"]);
