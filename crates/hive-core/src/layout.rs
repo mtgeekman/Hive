@@ -657,7 +657,12 @@ pub(crate) fn write_whole(dir: &Path, name: &str, value: &impl Serialize) -> io:
     let temp = dir.join(format!("{name}.tmp"));
     let mut text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
     text.push('\n');
-    fs::write(&temp, text)?;
+    // On the disk before it takes the old file's place (7b.43): a rename can outlive a power
+    // loss that the text behind it did not, leaving the file there and empty.
+    let mut file = fs::File::create(&temp)?;
+    io::Write::write_all(&mut file, text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
     fs::rename(&temp, dir.join(name))
 }
 
