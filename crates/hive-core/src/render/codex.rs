@@ -102,15 +102,56 @@ impl Agent {
     }
 }
 
-/// What one line added to the model.
-pub(super) enum Added {
-    Nothing,
-    /// An item at `pos`; `moved_from` when it is an earlier copy of one read before, there.
-    Item {
-        pos: u64,
-        moved_from: Option<u64>,
-    },
-    Unreadable(String),
+use super::foreign::{Added, Foreign};
+
+impl Foreign for Codex {
+    fn add(&mut self, bytes: &[u8], pos: u64, len: u64) -> Added {
+        Codex::add(self, bytes, pos, len)
+    }
+    fn item(&self, pos: u64) -> Option<&Item> {
+        Codex::item(self, pos)
+    }
+    fn item_now(&self, pos: u64) -> Option<Item> {
+        Codex::item_now(self, pos)
+    }
+    fn holds(&self, pos: u64) -> bool {
+        Codex::holds(self, pos)
+    }
+    fn messages(&self) -> usize {
+        Codex::messages(self)
+    }
+    fn settle_notices(&mut self) -> Vec<Change> {
+        Codex::settle_notices(self)
+    }
+    fn take_unknown_kinds(&mut self) -> Vec<(String, u64)> {
+        std::mem::take(&mut self.unknown_kinds)
+            .into_iter()
+            .collect()
+    }
+    fn take_touched(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.touched)
+    }
+    fn child_of(&self, call: &str) -> Option<&str> {
+        Codex::child_of(self, call)
+    }
+    fn model(&self) -> Option<&str> {
+        Codex::model(self)
+    }
+    fn mode(&self) -> Option<&str> {
+        Codex::preset(self)
+    }
+    fn context(&self) -> Option<u64> {
+        Codex::context(self)
+    }
+    fn last_reply(&self) -> Option<&str> {
+        Codex::last_reply(self)
+    }
+    fn jobs(&self) -> Vec<SideJob> {
+        Codex::jobs(self)
+    }
+    fn engine(&self) -> crate::index::Engine {
+        crate::index::Engine::Codex
+    }
 }
 
 impl Codex {

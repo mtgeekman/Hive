@@ -218,8 +218,9 @@ enum Key {
     Retries(u32),
     /// An unreadable line, by offset.
     Offset(u64),
-    /// A Codex session's item or notice row, by offset (7b.28, [`super::codex`]).
-    Codex(u64),
+    /// A non-Claude session's item or notice row, by offset (7b.28 Codex's, [`super::codex`];
+    /// 7b.38 Antigravity's).
+    Foreign(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -384,8 +385,9 @@ pub struct Transcript {
     complete: bool,
     meta: SessionMeta,
     diagnostics: Diagnostics,
-    /// Set for a Codex session, whose lines are a rollout's (7b.28).
-    codex: Option<Box<super::codex::Codex>>,
+    /// Set for a session that is not Claude Code's (7b.28 Codex's, whose lines are a rollout's;
+    /// 7b.38 Antigravity's), whose model makes its items ([`super::foreign`]).
+    foreign: Option<Box<dyn super::foreign::Foreign>>,
     /// Code Mode (7b.33): each script run's output by its eval number, by the offset of the line
     /// that delivered it (a later process can number its runs from 1 again).
     evals: HashMap<u32, BTreeMap<u64, EvalRec>>,
@@ -417,22 +419,29 @@ impl Transcript {
     /// A Codex session's model, read from its rollout's lines (7b.28).
     pub fn new_codex() -> Self {
         Self {
-            codex: Some(Box::default()),
+            foreign: Some(Box::<super::codex::Codex>::default()),
             ..Self::default()
         }
     }
 
     pub fn is_codex(&self) -> bool {
-        self.codex.is_some()
+        self.engine() == crate::index::Engine::Codex
+    }
+
+    /// Whose lines the model reads.
+    pub fn engine(&self) -> crate::index::Engine {
+        self.foreign
+            .as_ref()
+            .map_or(crate::index::Engine::Claude, |f| f.engine())
     }
 
     /// For a Codex session: the child thread its subagent call `call` started (7b.28).
     pub fn codex_child(&self, call: &str) -> Option<String> {
-        self.codex.as_ref()?.child_of(call).map(str::to_owned)
+        self.foreign.as_ref()?.child_of(call).map(str::to_owned)
     }
 
-    /// A Codex rollout's lines: each item line its row, the notices worked out again.
-    fn add_codex(&mut self, chunk: &Chunk) -> Vec<Change> {
+    /// A non-Claude session's lines: each item line its row, the notices worked out again.
+    fn add_foreign(&mut self, chunk: &Chunk) -> Vec<Change> {
         let mut touched = Touched::default();
         for &(offset, len) in &chunk.too_long {
             self.diagnostics.too_long += 1;
@@ -443,41 +452,41 @@ impl Transcript {
             let pos = chunk.offset(i);
             let len = bytes.len() as u64;
             self.diagnostics.lines += 1;
-            let Some(codex) = self.codex.as_mut() else {
+            let Some(foreign) = self.foreign.as_mut() else {
                 break;
             };
-            match codex.add(bytes, pos, len) {
-                super::codex::Added::Item { pos, moved_from } => {
+            match foreign.add(bytes, pos, len) {
+                super::foreign::Added::Item { pos, moved_from } => {
                     if let Some(from) = moved_from {
                         self.order.remove(&from);
                     }
-                    self.order.insert(pos, Key::Codex(pos));
-                    touched.keys.insert(Key::Codex(pos));
+                    self.order.insert(pos, Key::Foreign(pos));
+                    touched.keys.insert(Key::Foreign(pos));
                 }
-                super::codex::Added::Unreadable(why) => {
+                super::foreign::Added::Unreadable(why) => {
                     self.diagnostics.unreadable += 1;
                     self.unreadable_item(pos, len, why, &mut touched);
                 }
-                super::codex::Added::Nothing => {}
+                super::foreign::Added::Nothing => {}
             }
         }
-        let Some(codex) = self.codex.as_mut() else {
+        let Some(foreign) = self.foreign.as_mut() else {
             return Vec::new();
         };
-        for (kind, n) in std::mem::take(&mut codex.unknown_kinds) {
+        for (kind, n) in foreign.take_unknown_kinds() {
             *self.diagnostics.unknown_types.entry(kind).or_default() += n;
         }
         // A spawn whose agent's state moved shows it.
-        for pos in std::mem::take(&mut codex.touched) {
-            if codex.holds(pos) {
-                touched.keys.insert(Key::Codex(pos));
+        for pos in foreign.take_touched() {
+            if foreign.holds(pos) {
+                touched.keys.insert(Key::Foreign(pos));
             }
         }
-        let notices = codex.settle_notices();
+        let notices = foreign.settle_notices();
         for change in &notices {
             match change {
                 Change::Upsert { item } => {
-                    self.order.insert(item.pos, Key::Codex(item.pos));
+                    self.order.insert(item.pos, Key::Foreign(item.pos));
                 }
                 Change::Remove { id } => {
                     if let Some(pos) = id
@@ -494,15 +503,15 @@ impl Transcript {
         changes
     }
 
-    /// A Codex session's facts: the model and preset its newest turn ran on (the preset as the
-    /// mode, 7b.29), the context its newest token count used, and its last reply.
-    fn codex_facts(&self, codex: &super::codex::Codex) -> SessionFacts {
+    /// A non-Claude session's facts: the model and mode its newest turn ran on (a Codex preset
+    /// as the mode, 7b.29), the context its newest count used, its last reply and its jobs.
+    fn foreign_facts(&self, foreign: &dyn super::foreign::Foreign) -> SessionFacts {
         SessionFacts {
-            model: codex.model().map(str::to_owned),
-            mode: codex.preset().map(str::to_owned),
-            context: codex.context(),
-            last_reply: codex.last_reply().map(cut_reply),
-            jobs: codex.jobs(),
+            model: foreign.model().map(str::to_owned),
+            mode: foreign.mode().map(str::to_owned),
+            context: foreign.context(),
+            last_reply: foreign.last_reply().map(cut_reply),
+            jobs: foreign.jobs(),
             ..SessionFacts::default()
         }
     }
@@ -510,8 +519,8 @@ impl Transcript {
     /// Adds one chunk's lines. Chunks may come in any order (newest first for history, newer
     /// for growth); lines within a chunk are in file order. Returns what changed for the UI.
     pub fn add(&mut self, chunk: &Chunk) -> Vec<Change> {
-        if self.codex.is_some() {
-            return self.add_codex(chunk);
+        if self.foreign.is_some() {
+            return self.add_foreign(chunk);
         }
         let mut touched = Touched::default();
         for &(offset, len) in &chunk.too_long {
@@ -625,12 +634,12 @@ impl Transcript {
     /// The items that are prompts, in file order, each made as it is taken (a Codex session's
     /// borrowed, as its reader keeps them made).
     fn prompt_items(&self) -> Box<dyn Iterator<Item = std::borrow::Cow<'_, Item>> + '_> {
-        if let Some(codex) = &self.codex {
+        if let Some(foreign) = &self.foreign {
             return Box::new(
                 self.order
                     .values()
                     .filter_map(|key| match key {
-                        Key::Codex(pos) => codex.item(*pos),
+                        Key::Foreign(pos) => foreign.item(*pos),
                         _ => None,
                     })
                     .filter(|item| matches!(item.body, ItemBody::Prompt(_)))
@@ -715,8 +724,8 @@ impl Transcript {
 
     /// Prompts and replies on the active branch: what "the last screen of messages" counts.
     pub fn messages(&self) -> usize {
-        if let Some(codex) = &self.codex {
-            return codex.messages();
+        if let Some(foreign) = &self.foreign {
+            return foreign.messages();
         }
         self.order
             .values()
@@ -1211,8 +1220,8 @@ impl Transcript {
     fn key_pos(&self, key: Key) -> Option<u64> {
         match key {
             Key::Offset(pos) => self.unreadable.contains_key(&pos).then_some(pos),
-            Key::Codex(pos) => self
-                .codex
+            Key::Foreign(pos) => self
+                .foreign
                 .as_ref()
                 .is_some_and(|c| c.holds(pos))
                 .then_some(pos),
@@ -1228,8 +1237,8 @@ impl Transcript {
             Key::Compaction(id) => format!("compaction:{}", self.names.name(id)),
             Key::Retries(id) => format!("retries:{}", self.names.name(id)),
             Key::Offset(pos) => format!("offset:{pos}"),
-            Key::Codex(pos) => self
-                .codex
+            Key::Foreign(pos) => self
+                .foreign
                 .as_ref()
                 .and_then(|c| c.item(pos))
                 .map_or_else(|| format!("codex-offset:{pos}"), |i| i.id.clone()),
@@ -1369,8 +1378,8 @@ impl Transcript {
 
     /// The item for `key`, built from its lines.
     fn item(&self, key: Key) -> Item {
-        if let Key::Codex(pos) = key
-            && let Some(item) = self.codex.as_ref().and_then(|c| c.item_now(pos))
+        if let Key::Foreign(pos) = key
+            && let Some(item) = self.foreign.as_ref().and_then(|c| c.item_now(pos))
         {
             return item;
         }
@@ -1518,7 +1527,7 @@ impl Transcript {
                     }),
                 }
             }
-            Key::Offset(_) | Key::Codex(_) => unreachable_offset(),
+            Key::Offset(_) | Key::Foreign(_) => unreachable_offset(),
         };
         Item {
             id,
@@ -1802,8 +1811,8 @@ impl Transcript {
 
     /// What the history says beside its rows, from the items on the active branch.
     pub fn facts(&self) -> SessionFacts {
-        if let Some(codex) = &self.codex {
-            return self.codex_facts(codex);
+        if let Some(foreign) = &self.foreign {
+            return self.foreign_facts(foreign.as_ref());
         }
         let mut facts = SessionFacts {
             branch: self.meta.branch().map(str::to_owned),
