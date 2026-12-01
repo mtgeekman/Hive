@@ -271,16 +271,9 @@ pub fn agent_folder(own: &str, cwd: Option<&str>) -> Result<String, String> {
     if real == own_real {
         return Ok(own.to_owned());
     }
-    let dotted = asked.components().any(|part| {
-        matches!(
-            part,
-            std::path::Component::CurDir | std::path::Component::ParentDir
-        )
-    });
-    if !dotted {
-        return Ok(asked.to_string_lossy().into_owned());
-    }
-    // The folder's own names after the session's folder, as the file system has them.
+    // Always by the folder's own names after the session's folder, as the file system has
+    // them: `./sub`, `sub/` and `sub/../sub` are all `sub` (7b.43 review finding 8; a `.` in
+    // the middle of a path is not even a part of it to ask about).
     let inside = real.strip_prefix(&own_real).map_err(|_| refused())?;
     Ok(own_path.join(inside).to_string_lossy().into_owned())
 }
@@ -816,8 +809,13 @@ API error: 500"
         // session's own folder by another spelling is not taken for a new one.
         assert_eq!(agent_folder(&own_text, Some("sub/..")).unwrap(), own_text);
         assert_eq!(agent_folder(&own_text, Some(".")).unwrap(), own_text);
-        let inner = agent_folder(&own_text, Some("sub/./../sub")).unwrap();
-        assert_eq!(std::path::PathBuf::from(inner), own.join("sub"));
+        for spelled in ["sub/./../sub", "./sub", "sub/", "sub/."] {
+            assert_eq!(
+                agent_folder(&own_text, Some(spelled)).unwrap(),
+                own.join("sub").to_string_lossy(),
+                "{spelled}"
+            );
+        }
         // One spelled plainly is answered as it was asked.
         assert_eq!(
             agent_folder(&own_text, Some("sub")).unwrap(),
