@@ -199,32 +199,62 @@ fn git_at(dir: &Path) -> Command {
 
 /// How long a run of git may take before Hive stops it (7b.43, decided with the user
 /// 2026-12-01): a run had no limit, so one that stalled held its thread until Hive closed.
-/// A read answers in well under a second; an act on the repository itself may walk a large
-/// tree; an act that reaches origin waits on a network and may move a great deal.
+/// A read answers in well under a second. An act on the index alone may walk a large tree.
+/// An act that reaches origin waits on a network and may move a great deal, and so may one
+/// that runs the repository's own hooks or fills a working tree (a commit, a switch): those
+/// had no limit before, and a hook's test run is minutes, so they take the long one (review
+/// finding 4).
 const READ_LIMIT: Duration = Duration::from_secs(30);
 const LOCAL_LIMIT: Duration = Duration::from_secs(120);
-const NETWORK_LIMIT: Duration = Duration::from_secs(600);
+const LONG_LIMIT: Duration = Duration::from_secs(600);
+
+/// How long a finished git's pipes are waited on. Something git started may hold them open
+/// long after it (a hook's background job): what was read by then is the answer.
+const PIPE_GRACE: Duration = Duration::from_secs(2);
 
 /// The limit of the run `args` asks for, by git's own command name.
 fn limit_of(args: &[&str]) -> Duration {
     match args.first().copied() {
-        Some("fetch" | "pull" | "push") => NETWORK_LIMIT,
-        Some("add" | "restore" | "rm" | "commit" | "switch" | "tag") => LOCAL_LIMIT,
+        Some("fetch" | "pull" | "push" | "commit" | "switch") => LONG_LIMIT,
+        Some("add" | "restore" | "rm" | "tag") => LOCAL_LIMIT,
         _ => READ_LIMIT,
     }
 }
 
 fn run(dir: &Path, args: &[&str]) -> Result<Run, String> {
-    run_within(dir, args, limit_of(args))
+    // A read starts nothing and changes nothing, so it needs no tree: only the runs that act.
+    let limit = limit_of(args);
+    run_within(dir, args, limit, limit > READ_LIMIT)
 }
 
 /// Runs git, stopping it when it has not ended within `limit`: the pane is then told so, as it
-/// is told any other failure.
-fn run_within(dir: &Path, args: &[&str], limit: Duration) -> Result<Run, String> {
-    let mut child = git_at(dir)
-        .args(args)
-        .spawn()
-        .map_err(|e| format!("Hive could not run git: {e}. Is git installed and on PATH?"))?;
+/// is told any other failure. With `whole`, git runs in a process tree of its own, so stopping
+/// it stops what it started too (a fetch under a pull, a transport helper, a hook); a git that
+/// ended in good order leaves its tree behind to run on.
+fn run_within(dir: &Path, args: &[&str], limit: Duration, whole: bool) -> Result<Run, String> {
+    let not_run =
+        |e: std::io::Error| format!("Hive could not run git: {e}. Is git installed and on PATH?");
+    let mut cmd = git_at(dir);
+    cmd.args(args);
+    if whole {
+        // Last, since it sets the creation flags anew: suspended until adopted, and still with
+        // no console window.
+        hive_platform::prepare(&mut cmd);
+    }
+    let mut child = cmd.spawn().map_err(not_run)?;
+    let mut tree = if whole {
+        match hive_platform::ProcessTree::adopt(child.id()) {
+            Ok(tree) => Some(tree),
+            // No trees on this system: git runs on by itself, as a read does.
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => None,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(not_run(e));
+            }
+        }
+    } else {
+        None
+    };
     // Both pipes are read as git writes, or a long answer would fill one and stop it.
     let stdout = read_pipe(child.stdout.take());
     let stderr = read_pipe(child.stderr.take());
@@ -234,14 +264,12 @@ fn run_within(dir: &Path, args: &[&str], limit: Duration) -> Result<Run, String>
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() >= limit => {
+                // The whole tree where there is one (dropping it ends every process in it),
+                // then git itself either way.
+                drop(tree.take());
                 let _ = child.kill();
                 let _ = child.wait();
-                // The pipes are not waited on: a helper git started may still hold them.
-                return Err(format!(
-                    "git {} did not finish in {} seconds, so Hive stopped it.",
-                    args.first().copied().unwrap_or_default(),
-                    limit.as_secs()
-                ));
+                return Err(stopped(dir, args, limit));
             }
             Ok(None) => {
                 std::thread::sleep(pause);
@@ -250,25 +278,78 @@ fn run_within(dir: &Path, args: &[&str], limit: Duration) -> Result<Run, String>
             Err(e) => return Err(format!("Hive lost git's run: {e}")),
         }
     };
+    // Ended in good order: what it left running is not Hive's to end. A tree that cannot be
+    // let go is dropped, which ends them; nothing more can be done about it here.
+    if let Some(tree) = tree {
+        let _ = tree.release();
+    }
+    // One wait for both pipes, not one each.
+    let until = Instant::now() + PIPE_GRACE;
     Ok(Run {
         ok: status.success(),
         code: status.code(),
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: String::from_utf8_lossy(&stderr.join().unwrap_or_default()).into_owned(),
+        stdout: stdout.read(until),
+        stderr: String::from_utf8_lossy(&stderr.read(until)).into_owned(),
     })
 }
 
-/// Reads a pipe of git's to its end, on a thread of its own.
-fn read_pipe(
-    pipe: Option<impl std::io::Read + Send + 'static>,
-) -> std::thread::JoinHandle<Vec<u8>> {
+/// What the pane is told of a run stopped at its limit. A git stopped mid-act cannot take its
+/// lock away, and every later act on the repository is refused while it is there, in the pane
+/// and in the user's own terminal: it is named, for the user to delete.
+fn stopped(dir: &Path, args: &[&str], limit: Duration) -> String {
+    let mut said = format!(
+        "git {} did not finish in {} seconds, so Hive stopped it.",
+        args.first().copied().unwrap_or_default(),
+        limit.as_secs()
+    );
+    let lock = dir.join(".git").join("index.lock");
+    if lock.is_file() {
+        said.push_str(&format!(
+            " It left its lock behind, {}: delete that file once no git is running here, or \
+             git will refuse to work in this repository.",
+            lock.display()
+        ));
+    }
+    said
+}
+
+/// A pipe of git's being read on a thread of its own.
+struct Piped {
+    read: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    ended: std::sync::mpsc::Receiver<()>,
+}
+
+impl Piped {
+    /// What the pipe gave: all of it once it closes, or what came by `until` when something
+    /// still holds it open.
+    fn read(self, until: Instant) -> Vec<u8> {
+        let _ = self
+            .ended
+            .recv_timeout(until.saturating_duration_since(Instant::now()));
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        read.clone()
+    }
+}
+
+fn read_pipe(pipe: Option<impl std::io::Read + Send + 'static>) -> Piped {
+    let read = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (tell, ended) = std::sync::mpsc::channel();
+    let into = read.clone();
     std::thread::spawn(move || {
-        let mut bytes = Vec::new();
         if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut bytes);
+            let mut some = [0u8; 16 * 1024];
+            while let Ok(n) = pipe.read(&mut some) {
+                if n == 0 {
+                    break;
+                }
+                into.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend_from_slice(&some[..n]);
+            }
         }
-        bytes
-    })
+        let _ = tell.send(());
+    });
+    Piped { read, ended }
 }
 
 impl Repo {
@@ -1032,10 +1113,12 @@ mod tests {
     /// stopped and said, in about the limit's time and not the run's.
     #[test]
     fn a_run_of_git_past_its_limit_is_stopped_and_said() {
-        assert_eq!(limit_of(&["push", "origin", "main"]), NETWORK_LIMIT);
-        assert_eq!(limit_of(&["fetch"]), NETWORK_LIMIT);
-        assert_eq!(limit_of(&["pull", "--ff-only"]), NETWORK_LIMIT);
-        assert_eq!(limit_of(&["commit", "-m", "x"]), LOCAL_LIMIT);
+        assert_eq!(limit_of(&["push", "origin", "main"]), LONG_LIMIT);
+        assert_eq!(limit_of(&["fetch"]), LONG_LIMIT);
+        assert_eq!(limit_of(&["pull", "--ff-only"]), LONG_LIMIT);
+        // A commit runs the repository's hooks and a switch fills a working tree: the long one.
+        assert_eq!(limit_of(&["commit", "-m", "x"]), LONG_LIMIT);
+        assert_eq!(limit_of(&["switch", "main"]), LONG_LIMIT);
         assert_eq!(limit_of(&["add", "--", "a"]), LOCAL_LIMIT);
         assert_eq!(limit_of(&["status"]), READ_LIMIT);
         assert_eq!(limit_of(&[]), READ_LIMIT);
@@ -1043,7 +1126,7 @@ mod tests {
         // An alias git runs through its shell: a run that takes five seconds, whatever it is.
         let slow = ["-c", "alias.wait=!sleep 5", "wait"];
         let started = Instant::now();
-        let said = match run_within(&dir, &slow, Duration::from_millis(300)) {
+        let said = match run_within(&dir, &slow, Duration::from_millis(300), false) {
             Err(said) => said,
             Ok(run) => panic!("it ended by itself: {}", run.said()),
         };
@@ -1053,12 +1136,87 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
-        // A run inside its limit answers as before.
-        let version = run_within(&dir, &["--version"], READ_LIMIT).unwrap();
+        // A run inside its limit answers as before, in a tree or out of one.
+        for whole in [false, true] {
+            let version = run_within(&dir, &["--version"], READ_LIMIT, whole).unwrap();
+            assert!(
+                version.ok && version.text().starts_with("git version"),
+                "{}",
+                version.said()
+            );
+        }
+    }
+
+    /// 7b.43 review finding 1: stopped in a tree of its own, a git takes what it started with
+    /// it. Where the system has no trees (anywhere but Windows) only git itself is stopped,
+    /// and the test checks nothing more.
+    #[test]
+    fn a_stopped_git_takes_what_it_started_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mark = tmp.path().join("mark");
+        let alias = format!("alias.wait=!sleep 2; touch '{}'", mark.display()).replace('\\', "/");
+        let said = run_within(
+            tmp.path(),
+            &["-c", &alias, "wait"],
+            Duration::from_millis(300),
+            true,
+        )
+        .map(|run| run.said())
+        .unwrap_err();
+        assert!(said.contains("so Hive stopped it"), "{said}");
+        std::thread::sleep(Duration::from_secs(4));
+        if std::env::consts::OS == "windows" {
+            assert!(
+                !mark.exists(),
+                "what git started outlived the stop and left its mark"
+            );
+        }
+    }
+
+    /// 7b.43 review findings 1 and 5: a git that ended in good order answers though something
+    /// it started still holds its pipes, within the grace and not at that thing's end; and
+    /// what it started is left to run, not ended with it.
+    #[test]
+    fn a_finished_git_answers_and_leaves_what_it_started_running() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mark = tmp.path().join("mark");
+        let alias = format!(
+            "alias.later=!echo said; (sleep 5; touch '{}') &",
+            mark.display()
+        )
+        .replace('\\', "/");
+        let started = Instant::now();
+        let run = run_within(tmp.path(), &["-c", &alias, "later"], LOCAL_LIMIT, true).unwrap();
+        assert!(run.ok, "{}", run.said());
+        assert_eq!(run.text().trim(), "said");
         assert!(
-            version.ok && version.text().starts_with("git version"),
-            "{}",
-            version.said()
+            started.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            started.elapsed()
+        );
+        // The job in the background was not ended with git: it leaves its mark in its own time.
+        let until = Instant::now() + Duration::from_secs(12);
+        while !mark.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(mark.exists(), "the background job was ended with git");
+    }
+
+    /// 7b.43 review finding 1: a stopped git's lock is named in what the pane is told.
+    #[test]
+    fn a_lock_left_by_a_stopped_git_is_named() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = stopped(tmp.path(), &["add", "-A"], LOCAL_LIMIT);
+        assert_eq!(
+            plain,
+            "git add did not finish in 120 seconds, so Hive stopped it."
+        );
+        std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
+        std::fs::write(tmp.path().join(".git").join("index.lock"), "").unwrap();
+        let locked = stopped(tmp.path(), &["add", "-A"], LOCAL_LIMIT);
+        assert!(
+            locked.contains("index.lock") && locked.contains("delete that file"),
+            "{locked}"
         );
     }
 }
