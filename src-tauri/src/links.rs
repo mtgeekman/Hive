@@ -48,17 +48,24 @@ fn claim_on(data: &Path, link: Option<&str>) -> Claim {
     if hive_platform::hand_over(&name, &message).is_ok() {
         return Claim::HandedOver;
     }
-    let (tx, rx) = mpsc::channel();
-    match hive_platform::listen(&name, move |m| {
-        let _ = tx.send(m);
-    }) {
-        Ok(()) => Claim::Run(Some(rx)),
+    let listen = || {
+        let (tx, rx) = mpsc::channel();
+        hive_platform::listen(&name, move |m| {
+            let _ = tx.send(m);
+        })
+        .map(|()| rx)
+    };
+    match listen() {
+        Ok(rx) => Claim::Run(Some(rx)),
         // Another start won the name between the two calls: it runs, and takes this one's word.
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             if hive_platform::hand_over(&name, &message).is_ok() {
                 Claim::HandedOver
             } else {
-                Claim::Run(None)
+                // The Hive that held the name ended before it could be told: this start is the
+                // one that runs, so it listens, once more (7b.43). It ran unheard before, and a
+                // later start then ran beside it on the same folder.
+                Claim::Run(listen().ok())
             }
         }
         // A pipe that cannot be made leaves this Hive running alone, as before item 244.
