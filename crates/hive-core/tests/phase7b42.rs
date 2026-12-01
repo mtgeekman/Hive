@@ -214,3 +214,21 @@ fn review_9_a_page_at_a_file_address_with_no_drive_and_no_server_is_refused() {
         assert_eq!(Hosts::Any.refuses(fine), None, "{fine}");
     }
 }
+
+/// 7b.43, item 21. A session that asks for a closed file is told it is closed for good. It was
+/// told the user would be asked, which no card does for a closed folder, so it asked again.
+#[test]
+fn item_21_a_closed_file_is_said_to_be_closed_not_to_be_asked_about() {
+    use hive_core::preview_tools::closed_said;
+    let said = closed_said(
+        "file:///C:/Users/me/data/settings.json",
+        "files in c:/users/me/data",
+    );
+    assert!(said.contains("the user cannot allow it"), "{said}");
+    assert!(!said.contains("the user is asked"), "{said}");
+    let share = closed_said("file://127.0.0.1/c$/x.txt", "127.0.0.1");
+    assert!(share.contains("the user cannot allow it"), "{share}");
+    // A closed site is told as before.
+    let site = closed_said("https://claude.ai/chat", "claude.ai");
+    assert!(site.contains("Anthropic account"), "{site}");
+}

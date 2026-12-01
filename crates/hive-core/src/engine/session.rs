@@ -1130,7 +1130,7 @@ impl LiveSession {
                     && preview_tools::is_closed(url)
                     && let Some(host) = preview_tools::host(url)
                 {
-                    let refused = Outcome::Error(preview_tools::blocked(&host));
+                    let refused = Outcome::Error(preview_tools::closed_said(url, &host));
                     return vec![reply(preview_tools::result(&id, &refused))];
                 }
                 // A navigate the shell would refuse asks no card: the user would answer for a

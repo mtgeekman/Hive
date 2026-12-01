@@ -803,6 +803,21 @@ impl Hosts {
     }
 }
 
+/// What a session is told of a closed address it asked to open ([`is_closed`]), whose host is
+/// `host`. A closed file is told as one (7b.43): [`blocked`] knows a host only, and said of a
+/// closed folder that the user would be asked, which no card ever does.
+pub fn closed_said(address: &str, host: &str) -> String {
+    let file = preview_address(address).is_ok_and(|parsed| parsed.scheme() == "file");
+    if file {
+        return format!(
+            "{host} is closed to the preview tools: it is Claude's or Codex's own data, or a \
+             share of this machine itself, so no session may open it, and the user cannot \
+             allow it."
+        );
+    }
+    blocked(host)
+}
+
 /// What a session is told of a page on a host it may not open.
 pub fn blocked(host: &str) -> String {
     if host == NOWHERE {
