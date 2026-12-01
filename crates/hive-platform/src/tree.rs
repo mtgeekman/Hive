@@ -54,6 +54,14 @@ impl ProcessTree {
     pub fn contains(&self, pid: u32) -> io::Result<bool> {
         self.inner.contains(pid)
     }
+
+    /// Ends the tree without ending its processes: whatever is still running in it runs on by
+    /// itself (7b.43). For a child that ended in good order, whose own helpers are not Hive's
+    /// to stop; a tree that could not be released is dropped, which kills them, and the error
+    /// says so.
+    pub fn release(self) -> io::Result<()> {
+        self.inner.release()
+    }
 }
 
 #[cfg(windows)]
@@ -111,6 +119,24 @@ mod imp {
         pub fn kill(&self) -> io::Result<()> {
             // SAFETY: the job handle is open and owned by `self`.
             check(unsafe { TerminateJobObject(raw(&self.job), KILLED_EXIT_CODE) })
+        }
+
+        /// Takes the kill-on-close limit off the job, so closing its handle (as this does, by
+        /// dropping it) ends nothing.
+        #[allow(unsafe_code)]
+        pub fn release(self) -> io::Result<()> {
+            let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            let size = size_of_val(&limits) as u32;
+            // SAFETY: `limits` is the struct this information class expects, `size` is its
+            // size, and it outlives the call; the job handle is open and owned by `self`.
+            check(unsafe {
+                SetInformationJobObject(
+                    raw(&self.job),
+                    JobObjectExtendedLimitInformation,
+                    (&raw const limits).cast(),
+                    size,
+                )
+            })
         }
 
         #[allow(unsafe_code)]
@@ -236,6 +262,11 @@ mod imp {
 
         pub fn contains(&self, _pid: u32) -> io::Result<bool> {
             Err(unsupported())
+        }
+
+        /// There is no tree to end, so nothing in it is ended.
+        pub fn release(self) -> io::Result<()> {
+            Ok(())
         }
     }
 

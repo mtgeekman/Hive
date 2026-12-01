@@ -127,6 +127,32 @@ fn kill_ends_every_process_in_the_tree() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
+/// 7b.43: a tree let go ends nothing. Its processes run on, and are ended here by the test.
+#[test]
+fn a_released_tree_leaves_its_processes_running() {
+    let (mut child, lines) = spawn_parent();
+    let tree = ProcessTree::adopt(child.id()).unwrap();
+    let sleeper = sleeper_pid(&lines, Duration::from_secs(20))
+        .expect("the adopted child never started its own child");
+
+    tree.release().unwrap();
+
+    assert!(
+        !exits_within(sleeper, Duration::from_secs(2)),
+        "the grandchild ended with the released tree"
+    );
+    assert!(child.try_wait().unwrap().is_none(), "the child ended too");
+    // Ended by hand, parent and grandchild.
+    let pid = child.id().to_string();
+    let ended = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", pid.as_str()])
+        .output()
+        .unwrap();
+    assert!(ended.status.success(), "{ended:?}");
+    assert!(exits_within(sleeper, Duration::from_secs(10)));
+    let _ = child.wait();
+}
+
 #[test]
 fn dropping_the_tree_ends_every_process_in_it() {
     let (mut child, lines) = spawn_parent();
