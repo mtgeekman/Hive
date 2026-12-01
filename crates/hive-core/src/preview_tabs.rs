@@ -142,8 +142,8 @@ pub fn listed(view: &TabsView, title: impl Fn(u32) -> Option<String>, hosts: &Ho
 /// host the session may not open, which would be a load of that host with no site card (pillar
 /// 3, amendment 2026-10-28). What it is told is what a page tool refused there is told.
 pub fn may_wake(url: &str, hosts: &Hosts) -> Result<(), String> {
-    match hosts.refuses(url) {
-        Some(host) => Err(preview_tools::blocked(&host)),
+    match hosts.refusal(url) {
+        Some(said) => Err(said),
         None => Ok(()),
     }
 }

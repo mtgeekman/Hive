@@ -219,15 +219,23 @@ fn review_9_a_page_at_a_file_address_with_no_drive_and_no_server_is_refused() {
 /// told the user would be asked, which no card does for a closed folder, so it asked again.
 #[test]
 fn item_21_a_closed_file_is_said_to_be_closed_not_to_be_asked_about() {
-    use hive_core::preview_tools::closed_said;
-    let said = closed_said(
-        "file:///C:/Users/me/data/settings.json",
-        "files in c:/users/me/data",
-    );
+    use hive_core::preview_tools::{close_path, closed_said, files_host, kept_address};
+    let tmp = tempfile::tempdir().unwrap();
+    let closed = tmp.path().join("closed-data");
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("settings.json"), "{}").unwrap();
+    close_path(&closed);
+    let file = kept_address(&closed.join("settings.json").to_string_lossy()).unwrap();
+    let said = closed_said(&file, &files_host(&closed));
     assert!(said.contains("the user cannot allow it"), "{said}");
     assert!(!said.contains("the user is asked"), "{said}");
     let share = closed_said("file://127.0.0.1/c$/x.txt", "127.0.0.1");
     assert!(share.contains("the user cannot allow it"), "{share}");
+    // A file that is not closed is asked about.
+    let open = tmp.path().join("open.html");
+    fs::write(&open, "x").unwrap();
+    let open = kept_address(&open.to_string_lossy()).unwrap();
+    assert!(closed_said(&open, &files_host(tmp.path())).contains("the user is asked"));
     // A closed site is told as before.
     let site = closed_said("https://claude.ai/chat", "claude.ai");
     assert!(site.contains("Anthropic account"), "{site}");
@@ -249,13 +257,23 @@ fn review_6_a_closed_folders_host_is_said_to_be_closed_wherever_it_is_told() {
         assert!(said.contains("the user cannot allow it"), "{said}");
         assert!(!said.contains("the user is asked"), "{said}");
     }
-    for share in ["127.0.0.1", "localhost"] {
-        assert!(
-            blocked(share).contains("the user cannot allow it"),
-            "{share}"
-        );
-    }
-    // A folder that is not closed, and a web host, are asked about as before.
+    // A folder that is not closed, and a web host, are asked about as before. So is a web page
+    // on another loopback address, which a card can allow: only a file's share on this
+    // machine is closed (re-review 1), and that is told from the address.
     assert!(blocked(&files_host(&open)).contains("the user is asked"));
     assert!(blocked("docs.example:8080").contains("the user is asked"));
+    let none = hive_core::preview_tools::Hosts::Only(Default::default());
+    for web in ["http://127.0.0.2:8080/", "http://[::ffff:7f00:1]/x"] {
+        let said = none.refusal(web).expect(web);
+        assert!(said.contains("the user is asked"), "{web}: {said}");
+    }
+    let share = none.refusal("file://127.0.0.1/c$/x.txt").unwrap();
+    assert!(share.contains("the user cannot allow it"), "{share}");
+    // A page in the closed folder says so through the page checks' own way in.
+    let page = hive_core::preview_tools::kept_address(
+        &closed.join("inner").join("a.html").to_string_lossy(),
+    )
+    .unwrap();
+    let said = hive_core::preview_tools::Hosts::Any.refusal(&page).unwrap();
+    assert!(said.contains("the user cannot allow it"), "{said}");
 }

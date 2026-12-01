@@ -1215,8 +1215,8 @@ async fn tool(
             let tab = tab.ok_or_else(none)?;
             let webview = existing()?;
             // As every other page tool's gate does (review finding 1): never on a page there.
-            if let Some(host) = refused_at(webview.url().ok().as_ref(), hosts) {
-                return Err(blocked(&host));
+            if let Some(said) = refusal_at(webview.url().ok().as_ref(), hosts) {
+                return Err(said);
             }
             if let Err(e) = set_fit(app, project, tab, &webview, size).await {
                 return Ok(Outcome::Error(format!(
@@ -1266,8 +1266,8 @@ async fn call(
     function: &str,
     args: &[Value],
 ) -> Result<Value, String> {
-    if let Some(host) = refused_at(webview.url().ok().as_ref(), hosts) {
-        return Err(blocked(&host));
+    if let Some(said) = refusal_at(webview.url().ok().as_ref(), hosts) {
+        return Err(said);
     }
     let args: Vec<String> = args.iter().map(Value::to_string).collect();
     let listed = json!(hosts.listed());
@@ -1285,8 +1285,8 @@ async fn call(
         Some(host) => Err(blocked(host)),
         // A page the call took elsewhere, or that went elsewhere meanwhile: what it answered is
         // not given (re-review RR1).
-        None => match refused_at(webview.url().ok().as_ref(), hosts) {
-            Some(host) => Err(blocked(&host)),
+        None => match refusal_at(webview.url().ok().as_ref(), hosts) {
+            Some(said) => Err(said),
             None => Ok(answer),
         },
     }
@@ -1296,6 +1296,12 @@ async fn call(
 /// (`Hosts::refuses`, 7b.6 re-review RR1).
 fn refused_at(here: Option<&Url>, hosts: &Hosts) -> Option<String> {
     hosts.refuses(here?.as_str())
+}
+
+/// What a session is told of that page, worded from its address (`Hosts::refusal`): a closed
+/// file is said to be closed, not to be asked about.
+fn refusal_at(here: Option<&Url>, hosts: &Hosts) -> Option<String> {
+    hosts.refusal(here?.as_str())
 }
 
 /// Runs `script` in the page and answers its value, as WebView2 gives it back as JSON.

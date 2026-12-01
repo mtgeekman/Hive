@@ -794,6 +794,14 @@ impl Hosts {
         (!self.allows(address)).then_some(host)
     }
 
+    /// What a session is told when it may not act on a page at `address`, or `None` when it
+    /// may: [`Hosts::refuses`], worded from the address, so a closed file is said to be closed
+    /// and not to be asked about (7b.43).
+    pub fn refusal(&self, address: &str) -> Option<String> {
+        let host = self.refuses(address)?;
+        Some(closed_said(page_address(address), &host))
+    }
+
     /// The hosts as the page script takes them: `None` for any.
     pub fn listed(&self) -> Option<Vec<&str>> {
         match self {
@@ -807,8 +815,10 @@ impl Hosts {
 /// `host`. A closed file is told as one (7b.43): [`blocked`] knows a host only, and said of a
 /// closed folder that the user would be asked, which no card ever does.
 pub fn closed_said(address: &str, host: &str) -> String {
+    // By the address, which says what the host alone cannot: that it is a file's, and closed
+    // however it was spelled (a link, a short name, a drive that is this machine's own share).
     let file = preview_address(address).is_ok_and(|parsed| parsed.scheme() == "file");
-    if file {
+    if file && is_closed(address) {
         return format!(
             "{host} is closed to the preview tools: it is Claude's or Codex's own data, or a \
              share of this machine itself, so no session may open it, and the user cannot \
@@ -846,9 +856,6 @@ pub fn blocked(host: &str) -> String {
             "The preview's page is in {host}, which this session may not open without the \
              user's leave: call navigate with the file's path, and the user is asked."
         );
-    }
-    if this_machine(host) {
-        return closed_file();
     }
     // The page script says a host with its port.
     let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
