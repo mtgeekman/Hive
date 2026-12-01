@@ -491,7 +491,9 @@ pub fn preview_address(address: &str) -> Result<url::Url, String> {
             path.trim_matches('/').contains(|c| c != ':' && c != '/')
                 && !path.contains("%5c")
                 && !path.contains("%2f")
-                && (parsed.host_str().is_some_and(|h| !h.is_empty()) || on_a_drive(&path))
+                && (parsed.host_str().is_some_and(|h| !h.is_empty())
+                    || on_a_drive(&path)
+                    || rooted_off_windows(&parsed))
         }
         _ => false,
     };
@@ -503,8 +505,15 @@ pub fn preview_address(address: &str) -> Result<url::Url, String> {
     Ok(parsed)
 }
 
-/// Whether a file address's path is on a drive: `/c:` alone or `/c:/...`, read by its
-/// characters so it says the same wherever core is built.
+/// Whether a file address with no server names a file where there are no drives: off Windows a
+/// rooted path is a whole one, and the closed folders are checked against it as they were
+/// before 7b.42 (whose drive rule closed every such file in CI's Linux run of core's tests,
+/// 2026-12-01). On Windows a path with no drive is no place, and this answers no.
+fn rooted_off_windows(parsed: &url::Url) -> bool {
+    std::env::consts::OS != "windows" && parsed.to_file_path().is_ok()
+}
+
+/// Whether a file address's path is on a drive: `/c:` alone or `/c:/...`.
 fn on_a_drive(path: &str) -> bool {
     let b = path.as_bytes();
     b.len() >= 3

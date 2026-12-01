@@ -155,6 +155,26 @@ fn item_14_hives_own_page_is_closed_to_the_preview_tools() {
     );
 }
 
+/// A file's address as a page's is: a bare path is one only on Windows (`C:\\...`), and CI
+/// runs these on Linux too.
+fn file_address(path: &std::path::Path) -> String {
+    url::Url::from_file_path(path).unwrap().to_string()
+}
+
+/// Whether the tests run on Windows, asked as core asks it: the rule that a file address needs
+/// a drive or a server is Windows', and CI runs these on Linux too.
+fn on_windows() -> bool {
+    std::env::consts::OS == "windows"
+}
+
+/// File addresses that name no drive and no server, written without extra slashes.
+const WINDOWS_ONLY_ODD: [&str; 4] = [
+    "file://localhost/c$/Windows/win.ini",
+    r"\\localhost\c$\Windows\win.ini",
+    "file:///c$/Windows/win.ini",
+    "file:///Windows/win.ini",
+];
+
 /// Item 15. A file's address names a share's server or a drive's path. One that names neither
 /// (extra slashes, or `localhost` as its server, which the url crate drops) had no host to ask
 /// a card for and no path to check against the closed folders, so it went to the page unasked.
@@ -162,14 +182,22 @@ fn item_14_hives_own_page_is_closed_to_the_preview_tools() {
 #[test]
 fn item_15_a_file_address_with_no_server_and_no_drive_is_refused() {
     use hive_core::preview_tools::{host, preview_address};
+    // Where there are no drives a rooted path is a whole one, and is an address as it was.
+    if !on_windows() {
+        assert!(preview_address("file:///srv/pages/a.html").is_ok());
+        assert!(preview_address("file:///").is_err());
+    }
+    for odd in WINDOWS_ONLY_ODD.iter().filter(|_| on_windows()) {
+        assert!(preview_address(odd).is_err(), "{odd}");
+        assert_eq!(host(odd), None, "{odd}");
+    }
     for odd in [
         "file:////localhost/c$/Windows/win.ini",
         "file://///localhost/c$/Windows/win.ini",
-        "file://localhost/c$/Windows/win.ini",
-        r"\\localhost\c$\Windows\win.ini",
-        "file:///c$/Windows/win.ini",
-        "file:///Windows/win.ini",
-    ] {
+    ]
+    .iter()
+    .filter(|_| on_windows())
+    {
         assert!(preview_address(odd).is_err(), "{odd}");
         assert_eq!(host(odd), None, "{odd}");
     }
@@ -197,7 +225,10 @@ fn review_9_a_page_at_a_file_address_with_no_drive_and_no_server_is_refused() {
         "file:///Users/me/secrets.json",
         "file:///c$/Windows/win.ini",
         "FILE:///Users/me/secrets.json",
-    ] {
+    ]
+    .iter()
+    .filter(|_| on_windows())
+    {
         assert!(is_closed(odd), "{odd}");
         let refused = Hosts::Any.refuses(odd).expect(odd);
         let said = blocked(&refused);
@@ -225,7 +256,7 @@ fn item_21_a_closed_file_is_said_to_be_closed_not_to_be_asked_about() {
     fs::create_dir_all(&closed).unwrap();
     fs::write(closed.join("settings.json"), "{}").unwrap();
     close_path(&closed);
-    let file = kept_address(&closed.join("settings.json").to_string_lossy()).unwrap();
+    let file = kept_address(&file_address(&closed.join("settings.json"))).unwrap();
     let said = closed_said(&file, &files_host(&closed));
     assert!(said.contains("the user cannot allow it"), "{said}");
     assert!(!said.contains("the user is asked"), "{said}");
@@ -234,7 +265,7 @@ fn item_21_a_closed_file_is_said_to_be_closed_not_to_be_asked_about() {
     // A file that is not closed is asked about.
     let open = tmp.path().join("open.html");
     fs::write(&open, "x").unwrap();
-    let open = kept_address(&open.to_string_lossy()).unwrap();
+    let open = kept_address(&file_address(&open)).unwrap();
     assert!(closed_said(&open, &files_host(tmp.path())).contains("the user is asked"));
     // A closed site is told as before.
     let site = closed_said("https://claude.ai/chat", "claude.ai");
@@ -270,10 +301,9 @@ fn review_6_a_closed_folders_host_is_said_to_be_closed_wherever_it_is_told() {
     let share = none.refusal("file://127.0.0.1/c$/x.txt").unwrap();
     assert!(share.contains("the user cannot allow it"), "{share}");
     // A page in the closed folder says so through the page checks' own way in.
-    let page = hive_core::preview_tools::kept_address(
-        &closed.join("inner").join("a.html").to_string_lossy(),
-    )
-    .unwrap();
+    let page =
+        hive_core::preview_tools::kept_address(&file_address(&closed.join("inner").join("a.html")))
+            .unwrap();
     let said = hive_core::preview_tools::Hosts::Any.refusal(&page).unwrap();
     assert!(said.contains("the user cannot allow it"), "{said}");
 }
