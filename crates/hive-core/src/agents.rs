@@ -255,6 +255,17 @@ fn save_in(
             "a plugin's agent is read-only, since an update would overwrite it",
         ));
     }
+    // By its bytes, as the editor opens it: a proposal is capped in characters (7b.43).
+    if text.len() as u64 > FILE_MAX {
+        return Err(refused(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "this text is {} bytes, past the {FILE_MAX} Hive opens an agent's file at, so it \
+                 is not saved",
+                text.len()
+            ),
+        ));
+    }
     let path = path_of(file, project, data)?;
     if version.is_none() {
         if !new_name(&file.name) {
@@ -957,6 +968,28 @@ mod tests {
         assert!(
             claude_paths::project_agents(&own)
                 .join("planted.md")
+                .is_file()
+        );
+    }
+
+    /// 7b.43: a save past what the editor opens is refused, by its bytes, and nothing is made.
+    #[test]
+    fn a_save_too_large_to_open_again_is_refused() {
+        let f = fixture();
+        let asked = file(SkillScope::Global, "wide");
+        let wide = "\u{20ac}".repeat(FILE_MAX as usize / 3 + 1);
+        let refused = save_in(&asked, None, &f.data, &wide, None).unwrap_err();
+        assert!(refused.to_string().contains("is not saved"), "{refused}");
+        assert!(
+            !claude_paths::agents_folder(&f.data)
+                .join("wide.md")
+                .exists()
+        );
+        let most = "x".repeat(FILE_MAX as usize);
+        save_in(&asked, None, &f.data, &most, None).unwrap();
+        assert!(
+            claude_paths::agents_folder(&f.data)
+                .join("wide.md")
                 .is_file()
         );
     }

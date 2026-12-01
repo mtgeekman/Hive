@@ -418,7 +418,25 @@ fn save_in(
             "Hive changes a skill's files that exist, and makes none",
         ));
     }
+    too_large_to_open_again(text)?;
     claude_md::save_at(&path_of(file, project, data)?, text, version)
+}
+
+/// Refuses text a save would write past what the editor opens ([`FILE_MAX`], in bytes): a
+/// proposal is capped in characters, which can be three bytes each, so an accepted one could
+/// write a file Hive then could not open (7b.43).
+fn too_large_to_open_again(text: &str) -> io::Result<()> {
+    if text.len() as u64 > FILE_MAX {
+        return Err(refused(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "this text is {} bytes, past the {FILE_MAX} Hive opens a skill's file at, so it \
+                 is not saved",
+                text.len()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn data_dir() -> io::Result<PathBuf> {
@@ -1217,6 +1235,26 @@ mod tests {
         )
         .unwrap();
         assert!(read_in(&global("big.md"), None, &p.data).is_err());
+    }
+
+    /// 7b.43: a save past what the editor opens is refused, by its bytes, and the file stays.
+    #[test]
+    fn a_save_too_large_to_open_again_is_refused() {
+        let p = place();
+        let asked = global("SKILL.md");
+        let read = read_in(&asked, None, &p.data).unwrap();
+        // One character of three bytes each: under a cap counted in characters, over in bytes.
+        let wide = "\u{20ac}".repeat(FILE_MAX as usize / 3 + 1);
+        let refused = save_in(&asked, None, &p.data, &wide, read.version.as_deref()).unwrap_err();
+        assert!(refused.to_string().contains("is not saved"), "{refused}");
+        assert_eq!(read_in(&asked, None, &p.data).unwrap().text, read.text);
+        // At the limit it is saved, and opens again.
+        let most = "x".repeat(FILE_MAX as usize);
+        save_in(&asked, None, &p.data, &most, read.version.as_deref()).unwrap();
+        assert_eq!(
+            read_in(&asked, None, &p.data).unwrap().text.len(),
+            most.len()
+        );
     }
 
     fn with<T>(p: &Place, held: SkillsHeld, then: impl FnOnce(&Scope) -> T) -> T {
