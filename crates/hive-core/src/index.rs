@@ -233,8 +233,14 @@ impl Index {
                 to_read.push((given.len(), file));
                 given.push(None);
             }
-            for (at, read) in codex::read_all(to_read, &names) {
+            let (read, panicked) = codex::read_all(to_read, &names);
+            for (at, read) in read {
                 given[at] = Some(read);
+            }
+            if panicked > 0 {
+                problems.push(format!(
+                    "{panicked} of the Codex rollout readers panicked; some threads are not listed"
+                ));
             }
             for read in given.into_iter().flatten() {
                 match read {

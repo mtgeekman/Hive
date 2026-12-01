@@ -79,41 +79,46 @@ pub(super) enum Read {
     Child(ChildThread),
 }
 
+/// A rollout read, with the place in the list it came with.
+pub(super) type Placed = (usize, Result<Read, String>);
+
 /// Reads every rollout of `to_read` on a few threads, each answered with the place it came
-/// with. A reader that panicked answers nothing for its share, and says so once.
+/// with. The readers take them one at a time from one queue, not a share each: a compressed
+/// rollout costs ten times a plain one to begin reading, and a share of them would hold its
+/// reader long after the others had finished (7b.43). A reader that panicked answers nothing,
+/// and the count of those is the second answer, for the caller to say.
 pub(super) fn read_all(
     to_read: Vec<(usize, Listed)>,
     names: &HashMap<String, String>,
-) -> Vec<(usize, Result<Read, String>)> {
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(16));
-    let per = to_read.len().div_ceil(workers).max(1);
-    let mut work: Vec<Vec<(usize, Listed)>> = Vec::new();
-    let mut iter = to_read.into_iter().peekable();
-    while iter.peek().is_some() {
-        work.push(iter.by_ref().take(per).collect());
-    }
+) -> (Vec<Placed>, usize) {
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get().min(16))
+        .min(to_read.len());
+    let queue = std::sync::Mutex::new(to_read.into_iter());
+    let take = || queue.lock().ok().and_then(|mut queue| queue.next());
     std::thread::scope(|scope| {
-        let handles: Vec<_> = work
-            .into_iter()
-            .map(|batch| {
-                let first = batch.first().map_or(0, |(at, _)| *at);
-                let reader = scope.spawn(move || {
-                    batch
-                        .into_iter()
-                        .map(|(at, listed)| (at, read_session(listed, names)))
-                        .collect::<Vec<_>>()
-                });
-                (first, reader)
-            })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|(first, reader)| {
-                reader.join().unwrap_or_else(|_| {
-                    vec![(first, Err("a Codex rollout reader panicked".to_owned()))]
+        let readers: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut read = Vec::new();
+                    while let Some((at, listed)) = take() {
+                        read.push((at, read_session(listed, names)));
+                    }
+                    read
                 })
             })
-            .collect()
+            .collect();
+        let mut panicked = 0;
+        let read = readers
+            .into_iter()
+            .flat_map(|reader| {
+                reader.join().unwrap_or_else(|_| {
+                    panicked += 1;
+                    Vec::new()
+                })
+            })
+            .collect();
+        (read, panicked)
     })
 }
 
