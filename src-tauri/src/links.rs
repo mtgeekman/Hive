@@ -25,7 +25,7 @@ pub enum Claim {
 
 /// `%APPDATA%\Hive`, or the folder `HIVE_DATA` names: where this start's layout, settings and
 /// notes are, as Tauri's own lookup (the app's identifier) finds it once it runs.
-fn data_folder() -> Option<PathBuf> {
+pub fn data_folder() -> Option<PathBuf> {
     let roaming = std::env::var_os("APPDATA").map(PathBuf::from)?;
     Some(crate::bench::data_folder(roaming.join("Hive")))
 }

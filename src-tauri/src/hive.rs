@@ -172,8 +172,53 @@ impl History {
     }
 }
 
-/// Starts the scan, the CLI check and the tick; called once from Tauri's setup.
-pub fn start(app: &AppHandle) -> Result<(), String> {
+/// The startup scan begun before the window exists (7b.43): Tauri's setup runs only once
+/// WebView2 is up, about a third of a second into a launch, and a scan begun there finished
+/// after the page had asked for its overview, which then waited on it.
+pub struct EarlyScan {
+    /// The Claude data and the folder of Hive's files it scans, to check against Tauri's.
+    root: std::path::PathBuf,
+    layout_dir: std::path::PathBuf,
+    scan: std::thread::JoinHandle<State>,
+}
+
+/// Begins the startup scan on a thread of its own, first thing in `main` once this start is
+/// known to run. Where Hive's files are is worked out as the single-instance claim does, since
+/// Tauri is not there to ask yet; `start` checks that against Tauri's answer and scans again if
+/// they differ, so a wrong guess costs time and never shows another folder's layout.
+pub fn scan_early() -> Option<EarlyScan> {
+    let (root, layout_dir) = match crate::bench::scratch_root() {
+        Some(scratch) => scratch,
+        None => (
+            ClaudeRoot::for_current_user()?,
+            crate::links::data_folder()?,
+        ),
+    };
+    let (scanned, files) = (root.dir().to_path_buf(), layout_dir.clone());
+    let scan = std::thread::Builder::new()
+        .name("hive-scan".into())
+        .spawn(move || open_state(root, &layout_dir))
+        .ok()?;
+    Some(EarlyScan {
+        root: scanned,
+        layout_dir: files,
+        scan,
+    })
+}
+
+/// Opens core's state: the scan of Claude's sessions, and Codex's threads when Codex keeps a
+/// data directory here (7b.28), with Hive's own files from `layout_dir`.
+fn open_state(root: ClaudeRoot, layout_dir: &std::path::Path) -> State {
+    crate::bench::moment("scanBegan");
+    let codex = hive_core::codex_paths::CodexRoot::for_current_user();
+    let state = State::open_with(root, codex, layout_dir);
+    crate::bench::moment("stateOpened");
+    state
+}
+
+/// Starts the scan (or takes the one `main` began), the CLI check and the tick; called once from
+/// Tauri's setup.
+pub fn start(app: &AppHandle, early: Option<EarlyScan>) -> Result<(), String> {
     let layout_dir = crate::bench::data_folder(
         app.path()
             .app_data_dir()
@@ -210,12 +255,16 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         // filled, since a warm or a send waits on the fill and would otherwise reach the engine
         // first, starting a process with no project tools for its life (7b.7 review F8).
         let engine = scanned.engine.clone();
-        crate::bench::moment("scanBegan");
         scanned.state.fill(|| {
-            // Codex's threads join the index when Codex keeps a data directory here (7b.28).
-            let codex = hive_core::codex_paths::CodexRoot::for_current_user();
-            let state = State::open_with(root, codex, &layout_dir);
-            crate::bench::moment("stateOpened");
+            // The scan `main` began, when it was of these same folders and did not panic; else
+            // one made here, as before 7b.43.
+            let early = early
+                .filter(|e| e.root == root.dir() && e.layout_dir == layout_dir)
+                .and_then(|e| e.scan.join().ok());
+            let state = match early {
+                Some(state) => state,
+                None => open_state(root, &layout_dir),
+            };
             let copies = state.for_engine();
             for problem in tauri::async_runtime::block_on(copies.give(&engine)) {
                 eprintln!("hive: {problem}");

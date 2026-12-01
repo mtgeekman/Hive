@@ -28,6 +28,8 @@ fn main() {
         links::Claim::HandedOver => return,
         links::Claim::Run(later) => later,
     };
+    // The scan begins now, beside WebView2's start, not after it (7b.43).
+    let early = hive::scan_early();
     let mut context = tauri::generate_context!();
     bench::open_unfocused(&mut context);
     tauri::Builder::default()
@@ -41,7 +43,7 @@ fn main() {
             bench::shape_window(app.handle());
             bench::mark_tried(app.handle());
             links::serve(app.handle(), link, later);
-            Ok(hive::start(app.handle())?)
+            Ok(hive::start(app.handle(), early)?)
         })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(focused) => hive::focused(window.app_handle(), *focused),
