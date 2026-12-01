@@ -30,6 +30,9 @@ pub async fn save_local_server(
 ) -> Result<Settings, String> {
     // Checked before the key is touched, so a refused server leaves the store as it was.
     let server = hive_core::local::check_server(server)?;
+    // Core's copy and the engine's change together, as every setting with two copies does
+    // (7b.43): two saves at once could otherwise reach them in opposite orders.
+    let _both = hive.both_copies().await;
     let id = server.id.clone();
     let settings = hive
         .with_state(move |state| state.save_local_server(server))
@@ -54,6 +57,7 @@ pub async fn save_local_server(
 /// resumed on the user's login (review finding 2); a session running on it carries on.
 #[tauri::command]
 pub async fn remove_local_server(hive: Hold<'_>, id: String) -> Result<Settings, String> {
+    let _both = hive.both_copies().await;
     let gone = id.clone();
     tokio::task::spawn_blocking(move || hive_platform::remove_key(&gone))
         .await
