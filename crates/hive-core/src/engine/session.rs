@@ -1742,7 +1742,8 @@ impl LiveSession {
                 // What no card can allow: a closed site, or no host to name.
                 let why = host.map_or_else(
                     || format!("The preview cannot act on the page at {address}."),
-                    |host| preview_tools::blocked(&host),
+                    // From the address: a closed file is said to be closed (7b.43).
+                    |host| preview_tools::closed_said(preview_tools::page_address(address), &host),
                 );
                 &Outcome::Error(why)
             }

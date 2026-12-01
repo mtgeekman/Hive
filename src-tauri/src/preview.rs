@@ -1476,7 +1476,9 @@ async fn acted(webview: &Webview, hosts: &Hosts, answer: Value) -> Result<Outcom
     };
     tokio::time::sleep(AFTER_ACT).await;
     // A page that went where the session may not act is said so (7b.35 review finding 9).
-    let refused = refused_at(webview.url().ok().as_ref(), hosts);
+    // Its host, and what the session is told of it, worded from the address (7b.43).
+    let at = webview.url().ok();
+    let refused = refused_at(at.as_ref(), hosts).zip(refusal_at(at.as_ref(), hosts));
     let here = match refused {
         Some(_) => None,
         None => call(webview, hosts, "where", &[]).await.ok(),
@@ -1485,10 +1487,10 @@ async fn acted(webview: &Webview, hosts: &Hosts, answer: Value) -> Result<Outcom
 }
 
 /// What a click or a typing answers, then where the page is: on a host the session may not act
-/// on (`refused`), there (`here`), or still moving.
-fn after_act(text: &str, refused: Option<String>, here: Option<&Value>) -> String {
+/// on (`refused`: the host, and what is said of it), there (`here`), or still moving.
+fn after_act(text: &str, refused: Option<(String, String)>, here: Option<&Value>) -> String {
     match (refused, here) {
-        (Some(host), _) => format!("{text}\nThe page went to {host}: {}", blocked(&host)),
+        (Some((host, said)), _) => format!("{text}\nThe page went to {host}: {said}"),
         (None, Some(here)) => format!(
             "{text}\nNow at {} (title: {})",
             here["url"].as_str().unwrap_or_default(),
@@ -2020,7 +2022,11 @@ mod tests {
     /// says so, not that the page is changing.
     #[test]
     fn rv9_a_click_that_lands_where_the_session_may_not_act_says_so() {
-        let refused = after_act("Clicked a \"Sign in\"", Some("claude.ai".into()), None);
+        let refused = after_act(
+            "Clicked a \"Sign in\"",
+            Some(("claude.ai".into(), blocked("claude.ai"))),
+            None,
+        );
         assert!(refused.contains("closed to the preview tools"), "{refused}");
         let moving = after_act("Clicked a \"Next\"", None, None);
         assert!(moving.contains("The page is changing"), "{moving}");
