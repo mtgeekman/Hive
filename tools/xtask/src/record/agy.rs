@@ -26,6 +26,11 @@ use super::sanitize::{Identity, leaks_in, scrub_text};
 /// The stand-in stdio MCP server probe a09 names in `session/new` (its one tool, `echo`).
 const ECHO_MCP: &str = include_str!("../../../probes/assets/hive-echo-mcp.mjs");
 
+/// The same echo tool as a Streamable HTTP server on 127.0.0.1, for probe a10, which names it in
+/// its `serve` (`{"file": ..., "port": ...}`): the recorder starts it with node before the probe's
+/// steps and ends it after.
+const ECHO_HTTP: &str = include_str!("../../../probes/assets/hive-echo-http.mjs");
+
 /// The arguments every recorded `agy` runs with.
 pub const ACP_ARGS: &[&str] = &["acp", "--disable-telemetry"];
 
@@ -52,6 +57,9 @@ pub fn run(args: &Args) -> Result<(), String> {
     let cwd = plain_path(&sandbox);
     let echo = sandbox.join("hive-echo-mcp.mjs");
     fs::write(&echo, ECHO_MCP).map_err(|e| format!("cannot write {}: {e}", echo.display()))?;
+    let echo_http = sandbox.join("hive-echo-http.mjs");
+    fs::write(&echo_http, ECHO_HTTP)
+        .map_err(|e| format!("cannot write {}: {e}", echo_http.display()))?;
     println!(
         "record-agy: agy {version}, {} probes, into {}",
         probes.len(),
@@ -73,7 +81,27 @@ pub fn run(args: &Args) -> Result<(), String> {
             .map(|s| with_cwd(s, &cwd))
             .collect();
         let started = Instant::now();
-        let recorded = record(&args.program, &sandbox, &steps, &launch)?;
+        let server = match script["serve"].as_object() {
+            Some(serve) => {
+                let file = serve["file"].as_str().unwrap_or_default();
+                let port = serve["port"].as_u64().unwrap_or(47811).to_string();
+                let child = Command::new("node")
+                    .arg(sandbox.join(file))
+                    .arg(&port)
+                    .current_dir(&sandbox)
+                    .spawn()
+                    .map_err(|e| format!("{probe}: cannot start node {file}: {e}"))?;
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                Some(child)
+            }
+            None => None,
+        };
+        let recorded = record(&args.program, &sandbox, &steps, &launch);
+        if let Some(mut child) = server {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let recorded = recorded?;
         let mut text = String::new();
         for row in &recorded.rows {
             text.push_str(&scrub_text(&serde_json::to_string(row).unwrap(), &id));
